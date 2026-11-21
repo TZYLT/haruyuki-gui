@@ -6,7 +6,7 @@
  *   node scripts/tokens/check.mjs --root <dir>      # scan another tree (self-tests)
  *   node scripts/tokens/check.mjs --verbose         # diagnostics on stderr only
  *
- * Four checks, each with its own rule id so a violation names which contract
+ * Seven checks, each with its own rule id so a violation names which contract
  * broke:
  *
  *   T1 slot-coverage   every slot declared in `tokens/slots.ts` has a value in
@@ -17,13 +17,21 @@
  *                      enumerable, not merely documented
  *   T4 contrast        every pair a component actually renders clears WCAG AA:
  *                      text 4.5:1, borders and icon strokes 3:1
- *   T5 known-slot      every `var(--ui-...)` a component references actually
- *                      exists; a typo'd slot renders as an empty value, which is
- *                      invisible in review and silently drops the declaration
+ *   T5 known-slot      every `var(--ui-...)` that any file below the source root
+ *                      references actually exists; a typo'd slot renders as an
+ *                      empty value, which is invisible in review and silently
+ *                      drops the declaration
  *   T6 known-class     every `ui-` class a component names has a rule in the
  *                      stylesheet. A class in the markup with no rule is an
  *                      element that renders unstyled -- which is how a
  *                      visually-hidden live region became a visible word
+ *   T7 var-fallback    no `var(--ui-...)` reference may carry a fallback. A
+ *                      fallback converts "this slot does not exist" into "this
+ *                      renders roughly right": the browser substitutes it and
+ *                      never reports the missing property, so the difference is
+ *                      too small to notice in review, and a fallback that has
+ *                      drifted from the slot's real value becomes a second,
+ *                      invisible source of truth for the same declaration
  *
  * T1 and T4 read the TypeScript sources rather than importing them. Importing
  * would work today, but it would tie the gate to a build step and make a red gate
@@ -34,7 +42,19 @@
  *
  * Scope
  *   Tokens:     packages/ui/src/tokens/**
- *   Components: packages/ui/src/components/** and packages/ui/src/icons/**
+ *   Markup:     packages/ui/src/components/**, packages/ui/src/icons/** and
+ *               packages/ui/src/page/** -- T2 and T6
+ *   References: every file below packages/ui/src -- T5 and T7 share one
+ *               enumeration of that root
+ *
+ * The markup list and the reference enumeration are deliberately different. The
+ * markup rules (T2, T6) read an explicit list of layers, because each of them
+ * needs to know what kind of file it is looking at. The reference rules (T5, T7)
+ * share one enumeration of the whole source root instead: the page layer was
+ * invisible to them for one reason -- it was added after the list was written --
+ * and the frame stylesheet was invisible to the known-slot rule for a second --
+ * it is CSS, and the list named only TypeScript sources. One list cannot leave a
+ * file that one rule reads and the other does not.
  *
  * Exit codes follow scripts/lib/gate-cli.mjs: 0 clean, 1 violations, 2 broken.
  */
@@ -47,8 +67,30 @@ import { fail, runGate, toPosix } from "../lib/gate-cli.mjs";
 /** Where the token layer lives, repo-relative. */
 const TOKENS_DIR = "packages/ui/src/tokens";
 
-/** Where the code that must not name colours lives. */
-const CONSUMER_DIRS = ["packages/ui/src/components", "packages/ui/src/icons"];
+/**
+ * The markup layers whose component sources the markup rules read.
+ *
+ * T2 judges colour literals and T6 judges class names; neither belongs to the
+ * reference rules, which read the whole source root instead.
+ */
+const CONSUMER_DIRS = [
+  "packages/ui/src/components",
+  "packages/ui/src/icons",
+  "packages/ui/src/page",
+];
+
+/**
+ * The root whose files the reference rules read.
+ *
+ * The whole source root rather than a list of layers: a list is what let the page
+ * layer escape the rules written before it. Every file in the root is read, with
+ * no extension filter, because the two shapes of the same declaration live on
+ * both sides of an extension boundary -- `frame/styles.css` is CSS text while
+ * `page/surface-styles.ts` carries its CSS in a template literal -- and an
+ * extension allowlist would leave the next stylesheet uncovered in exactly the
+ * way the directory list left the page layer uncovered.
+ */
+const SOURCE_ROOT = "packages/ui/src";
 
 /** The four theme combinations, in the order the requirement lists them. */
 const THEME_COMBINATIONS = [
@@ -95,9 +137,13 @@ function read(absolute) {
 /**
  * List files below a directory, recursively, by extension.
  *
+ * An empty extension list means "every file": one caller needs to read a whole
+ * source root without deciding in advance which suffixes can carry the text it
+ * looks for.
+ *
  * @param {string} root absolute posix repo root
  * @param {string} relative repo-relative directory
- * @param {string[]} extensions extensions to accept
+ * @param {string[]} extensions extensions to accept; empty accepts every file
  * @returns {string[]} repo-relative posix paths
  */
 function listFiles(root, relative, extensions) {
@@ -109,15 +155,38 @@ function listFiles(root, relative, extensions) {
 
   for (const entry of readdirSync(absolute, { withFileTypes: true })) {
     const child = `${relative}/${entry.name}`;
+    const accepted =
+      extensions.length === 0 || extensions.some((extension) => entry.name.endsWith(extension));
 
     if (entry.isDirectory()) {
       found.push(...listFiles(root, child, extensions));
-    } else if (extensions.some((extension) => entry.name.endsWith(extension))) {
+    } else if (accepted) {
       found.push(child);
     }
   }
 
   return found;
+}
+
+/**
+ * Every file a token reference can be written in, as one list.
+ *
+ * The known-slot rule (T5) and the fallback rule (T7) both consume this, so no
+ * file can be visible to one of them and invisible to the other. Two
+ * enumerations is the shape of the hole this replaces: the frame stylesheet is
+ * plain CSS outside every component directory, so the source-only known-slot
+ * rule never read the file whose two invented slot names started this, and only
+ * the fallback rule looked at it.
+ *
+ * Test files are the one exclusion. They may build a string containing a wrong
+ * name to assert what a rule does with it, and the convention is anchored at the
+ * end of the path for the reason TEST_FILE_PATTERN documents.
+ *
+ * @param {string} root absolute posix repo root
+ * @returns {string[]} repo-relative posix paths
+ */
+function tokenSourceFiles(root) {
+  return listFiles(root, SOURCE_ROOT, []).filter((relative) => !TEST_FILE_PATTERN.test(relative));
 }
 
 /**
@@ -212,7 +281,9 @@ function themeSlots(palettesSource, scalesSource) {
   // below was unreachable: `themes` could only ever hold the four keys the map
   // above produces, so a fifth palette (`SEPIA_NORMAL`) was silently ignored
   // while the check that exists to catch it looked like it was doing its job.
-  for (const match of palettesSource.matchAll(/export const ([A-Z][A-Z0-9_]*)\s*:\s*Palette\s*=/g)) {
+  for (const match of palettesSource.matchAll(
+    /export const ([A-Z][A-Z0-9_]*)\s*:\s*Palette\s*=/g,
+  )) {
     const exportName = match[1];
 
     if (exportName === undefined || nameToTheme.has(exportName)) continue;
@@ -577,10 +648,7 @@ function collectViolations(args) {
           escaped = false;
         } else if (char === "\\") {
           escaped = true;
-        } else if (
-          (state === "single" && char === "'") ||
-          (state === "double" && char === '"')
-        ) {
+        } else if ((state === "single" && char === "'") || (state === "double" && char === '"')) {
           state = "code";
         }
         continue;
@@ -666,7 +734,8 @@ function collectViolations(args) {
               file: relative,
               line: index + 1,
               rule: "T2",
-              message: "colour literal as a var() fallback; it hides exactly the case it should surface",
+              message:
+                "colour literal as a var() fallback; it hides exactly the case it should surface",
             });
           }
         }
@@ -680,31 +749,32 @@ function collectViolations(args) {
   // `var(--ui-typo)` is not a CSS error -- it resolves to nothing, the
   // declaration is dropped, and the element renders with whatever was inherited.
   // That is the quietest possible failure, so it gets its own rule.
+  //
+  // The enumeration is the shared one, not a copy of the markup list: the frame
+  // stylesheet is plain CSS outside every component directory, so a source-only
+  // scan never read the file whose two invented slot names started this. Comments
+  // are stripped as in T2 and T7, so a comment that quotes a reference while
+  // explaining a rule is prose, not a reference.
   const knownSlots = new Set(slots);
   const referencePattern = /var\(\s*(--ui-[A-Za-z0-9-]+)/g;
 
-  for (const directory of CONSUMER_DIRS) {
-    for (const relative of listFiles(args.root, directory, [".ts", ".tsx"])) {
-      if (TEST_FILE_PATTERN.test(relative)) continue;
+  for (const relative of tokenSourceFiles(args.root)) {
+    const lines = codeLines(read(path.join(args.root, relative)));
 
-      const source = read(path.join(args.root, relative));
-      const lines = source.split(/\r?\n/);
+    lines.forEach((line, index) => {
+      for (const match of line.matchAll(referencePattern)) {
+        const slot = match[1];
 
-      lines.forEach((line, index) => {
-        for (const match of line.matchAll(referencePattern)) {
-          const slot = match[1];
-
-          if (slot !== undefined && !knownSlots.has(slot)) {
-            violations.push({
-              file: relative,
-              line: index + 1,
-              rule: "T5",
-              message: `${slot} is not a declared token slot; a var() reference to it resolves to nothing`,
-            });
-          }
+        if (slot !== undefined && !knownSlots.has(slot)) {
+          violations.push({
+            file: relative,
+            line: index + 1,
+            rule: "T5",
+            message: `${slot} is not a declared token slot; a var() reference to it resolves to nothing`,
+          });
         }
-      });
-    }
+      }
+    });
   }
 
   // ---- T6: every ui- class in the markup has a rule.
@@ -812,6 +882,42 @@ function collectViolations(args) {
           }
         }
       }
+    }
+  }
+
+  // ---- T7: no token reference carries a fallback.
+  //
+  // `var(--ui-space-2, 8px)` reads as defensive CSS and is how a wrong slot name
+  // survives review even when T5 reports it: the browser never reports a missing
+  // custom property, it substitutes the fallback, so "the name does not exist" and
+  // "the name is right" render almost the same, and a fallback that has drifted
+  // from the slot's real value quietly overrides the theme. The frame stylesheet
+  // carried two invented slot names and a fallback on every reference, which is
+  // how it read as deliberate.
+  //
+  // This rule and T5 read the same files (tokenSourceFiles), so no file can be
+  // scanned for a fallback but not for its names. The scan is over stripped text,
+  // not raw source, so a comment that explains why a fallback is forbidden does
+  // not fail the gate -- the same reasoning as T2, and it matters more here: the
+  // comment *has* to be able to quote the shape it rejects. The match itself is
+  // not line-anchored, because a fallback list can be wrapped onto its own lines
+  // by a formatter; the line number is computed from the match offset so a
+  // wrapped one still reports its first line.
+  const VAR_WITH_FALLBACK = /var\(\s*(--ui-[A-Za-z0-9-]+)\s*,/g;
+
+  for (const relative of tokenSourceFiles(args.root)) {
+    const stripped = codeLines(read(path.join(args.root, relative))).join("\n");
+
+    for (const match of stripped.matchAll(VAR_WITH_FALLBACK)) {
+      const slot = match[1];
+      const line = stripped.slice(0, match.index).split("\n").length;
+
+      violations.push({
+        file: relative,
+        line,
+        rule: "T7",
+        message: `${slot} is referenced with a fallback; a missing or misspelled slot then renders as the fallback instead of failing`,
+      });
     }
   }
 

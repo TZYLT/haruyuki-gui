@@ -1,0 +1,4 @@
+/* A stylesheet file, not a template literal: the rule has to read CSS text too. */
+.hz-frame {
+  padding: var(--ui-space-1, 2px);
+}

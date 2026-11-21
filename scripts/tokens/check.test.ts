@@ -177,6 +177,109 @@ describe("token gate: each rule fires on its own fixture", () => {
     }
   });
 
+  it("T7 rejects a token reference that carries a fallback", () => {
+    // A fallback is what turns "this slot name does not exist" into "it renders
+    // roughly right": the browser substitutes the fallback and never reports the
+    // missing property, so the visual difference is small enough to pass review.
+    // The component stylesheet is a template literal, which is where this
+    // package writes most of its CSS.
+    const run = runGateOn("red-var-fallback");
+
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toContain("T7");
+    expect(run.output).toContain("components/styles.ts:3");
+    expect(run.output).toContain("--ui-space-1");
+  });
+
+  it("T7 reads a plain CSS stylesheet, not only a template literal", () => {
+    // The frame's rules live in a `.css` file while the other layers carry theirs
+    // in template literals. A rule that only understood the second shape would
+    // leave the one file that had the defect unscanned.
+    const run = runGateOn("red-var-fallback");
+
+    expect(run.output).toMatch(/frame\/styles\.css:\d+ T7/);
+  });
+
+  it("T5 covers the page layer's stylesheet", () => {
+    // The gate listed its consumer directories explicitly, so the page layer --
+    // added afterwards -- was never scanned, and `--ui-color-border` there could
+    // not fail. The fixture puts the same invented name in the same kind of
+    // file; with the page directory missing from the list, this run passes.
+    const run = runGateOn("red-page-unknown-slot");
+
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toContain("T5");
+    expect(run.output).toContain("packages/ui/src/page/surface-styles.ts");
+    expect(run.output).toContain("--ui-color-border");
+  });
+
+  it("T5 reads a plain CSS stylesheet, not only TypeScript sources", () => {
+    // The frame stylesheet is where this started: plain CSS, outside every
+    // component directory, carrying two invented slot names. An enumeration that
+    // named only `.ts`/`.tsx` files could not read it, so the names could not
+    // fail. The fixture is the same mistake with no fallback to hide it.
+    const run = runGateOn("red-css-unknown-slot");
+
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toContain("T5");
+    expect(run.output).toContain("packages/ui/src/frame/styles.css:4");
+    expect(run.output).toContain("--ui-color-border");
+  });
+
+  it("T5 does not fire on a reference named only in a comment", () => {
+    // The known-slot rule now reads CSS and prose-bearing TypeScript, so it has
+    // to let a comment quote the mistake it explains -- otherwise the first
+    // comment that says "this used to read var(--ui-color-border)" turns the gate
+    // red and the explanation gets deleted instead of the bug.
+    const tree = path.join(FIXTURES, "green-complete");
+    const stylesheet = path.join(tree, "packages", "ui", "src", "components", "styles.ts");
+    const saved = readFileSync(stylesheet, "utf8");
+
+    try {
+      writeFileSync(stylesheet, `/* The old rule read var(--ui-color-border) here. */\n${saved}`);
+      const result = spawnSync(process.execPath, [GATE, "--root", tree], {
+        encoding: "utf8",
+        timeout: 30000,
+      });
+
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+    } finally {
+      writeFileSync(stylesheet, saved);
+    }
+  });
+
+  it("T7 covers a fallback written in the page layer", () => {
+    const run = runGateOn("red-page-fallback");
+
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toContain("T7");
+    expect(run.output).toContain("packages/ui/src/page/surface-styles.ts");
+  });
+
+  it("T7 does not fire on a fallback named only in a comment", () => {
+    // The rule has to let a comment quote the shape it forbids, or the next
+    // person deletes the explanation instead of the fallback. The token layer
+    // itself explains this in prose, so the exemption is not hypothetical.
+    const tree = path.join(FIXTURES, "green-complete");
+    const stylesheet = path.join(tree, "packages", "ui", "src", "components", "styles.ts");
+    const saved = readFileSync(stylesheet, "utf8");
+
+    try {
+      writeFileSync(
+        stylesheet,
+        `// Never write var(--ui-space-1, 2px): the fallback hides a missing slot.\n${saved}`,
+      );
+      const result = spawnSync(process.execPath, [GATE, "--root", tree], {
+        encoding: "utf8",
+        timeout: 30000,
+      });
+
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+    } finally {
+      writeFileSync(stylesheet, saved);
+    }
+  });
+
   it("T4 refuses to measure a colour it cannot parse", () => {
     // `luminance()` used `Number.parseInt` on the hex digits, which yields NaN for
     // a malformed value; every comparison against NaN is false, so an unreadable
@@ -188,7 +291,10 @@ describe("token gate: each rule fires on its own fixture", () => {
     try {
       writeFileSync(
         palettes,
-        saved.replace(/"--ui-color-neutral-1": "#[0-9a-fA-F]{3,8}"/, '"--ui-color-neutral-1": "#nope"'),
+        saved.replace(
+          /"--ui-color-neutral-1": "#[0-9a-fA-F]{3,8}"/,
+          '"--ui-color-neutral-1": "#nope"',
+        ),
       );
       const result = spawnSync(process.execPath, [GATE, "--root", tree], {
         encoding: "utf8",

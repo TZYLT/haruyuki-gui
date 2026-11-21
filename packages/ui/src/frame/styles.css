@@ -16,7 +16,7 @@
   display: flex;
   flex: 0 0 auto;
   justify-content: flex-end;
-  padding: 0 var(--ui-space-2, 8px) var(--ui-space-1, 4px);
+  padding: 0 var(--ui-space-2) var(--ui-space-1);
 }
 
 /* The picker is an in-frame overlay rather than a modal: it has to sit inside
@@ -24,15 +24,15 @@
 .hz-frame__picker {
   position: absolute;
   z-index: 20;
-  top: var(--ui-space-6, 32px);
-  right: var(--ui-space-6, 32px);
+  top: var(--ui-space-6);
+  right: var(--ui-space-6);
   max-height: 70%;
   overflow: auto;
-  padding: var(--ui-space-3, 12px);
-  border: 1px solid var(--ui-color-border, #888);
-  border-radius: var(--ui-radius-2, 8px);
-  background: var(--ui-color-surface-1, #fff);
-  box-shadow: var(--ui-shadow-2, 0 8px 24px rgb(0 0 0 / 18%));
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-2);
+  background: var(--ui-color-surface-1);
+  box-shadow: 0 8px 24px var(--ui-color-shadow);
 }
 
 .hz-frame__dock {
@@ -44,7 +44,7 @@
 .hz-frame__empty {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-4, 16px);
+  gap: var(--ui-space-4);
   align-items: center;
   justify-content: center;
   height: 100%;
@@ -53,9 +53,9 @@
 .hz-tab {
   display: inline-flex;
   align-items: center;
-  gap: var(--ui-space-2, 8px);
+  gap: var(--ui-space-2);
   min-width: 0;
-  padding: 0 var(--ui-space-2, 8px);
+  padding: 0 var(--ui-space-2);
 }
 
 .hz-tab__title {
@@ -74,20 +74,20 @@
   border: 0;
   background: transparent;
   cursor: pointer;
-  padding: 0 var(--ui-space-1, 4px);
+  padding: 0 var(--ui-space-1);
 }
 
 .hz-picker {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-3, 12px);
+  gap: var(--ui-space-3);
   max-width: 420px;
 }
 
 .hz-picker__group {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-1, 4px);
+  gap: var(--ui-space-1);
 }
 
 .hz-picker__list {
@@ -96,15 +96,15 @@
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--ui-space-1, 4px);
+  gap: var(--ui-space-1);
 }
 
 .hz-topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--ui-space-2, 8px);
-  padding: 0 var(--ui-space-3, 12px);
+  gap: var(--ui-space-2);
+  padding: 0 var(--ui-space-3);
   min-height: 40px;
 }
 
@@ -113,7 +113,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--ui-space-1, 4px);
+  gap: var(--ui-space-1);
 }
 
 .hz-topbar__menu {
@@ -124,7 +124,7 @@
   display: flex;
   flex-direction: column;
   min-width: 160px;
-  padding: var(--ui-space-1, 4px);
+  padding: var(--ui-space-1);
 }
 
 .hz-topbar__menu button {
@@ -148,8 +148,8 @@
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  gap: var(--ui-space-1, 4px);
-  padding: var(--ui-space-1, 4px) var(--ui-space-2, 8px);
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-1) var(--ui-space-2);
 }
 
 .hz-banner__message {
@@ -158,8 +158,8 @@
 
 .hz-banner__actions {
   display: flex;
-  gap: var(--ui-space-2, 8px);
-  margin-top: var(--ui-space-2, 8px);
+  gap: var(--ui-space-2);
+  margin-top: var(--ui-space-2);
 }
 
 /* ------------------------------------------------------------------ rails -- */
@@ -171,10 +171,10 @@
   display: flex;
   flex: 0 0 auto;
   flex-direction: column;
-  gap: var(--ui-space-1, 4px);
+  gap: var(--ui-space-1);
   width: 160px;
   min-height: 0;
-  padding: var(--ui-space-1, 4px);
+  padding: var(--ui-space-1);
   overflow: hidden auto;
 }
 
@@ -190,10 +190,10 @@
 .hz-rail__entry {
   display: flex;
   align-items: center;
-  gap: var(--ui-space-2, 8px);
+  gap: var(--ui-space-2);
   width: 100%;
   min-width: 0;
-  padding: var(--ui-space-1, 4px);
+  padding: var(--ui-space-1);
   border: 0;
   background: transparent;
   color: inherit;
@@ -213,7 +213,7 @@
 .hz-rail__list {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-1, 4px);
+  gap: var(--ui-space-1);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -232,9 +232,9 @@
 
 .hz-rail__empty {
   margin: 0;
-  padding: var(--ui-space-1, 4px);
+  padding: var(--ui-space-1);
   color: var(--ui-color-neutral-2);
-  font-size: var(--ui-font-size-1, 12px);
+  font-size: var(--ui-font-size-1);
 }
 
 /* ---------------------------------------------------------------- compact -- */
@@ -245,18 +245,18 @@
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: var(--ui-space-1, 4px);
-  padding: var(--ui-space-1, 4px) var(--ui-space-2, 8px);
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-1) var(--ui-space-2);
 }
 
 .hz-compact-bar__menu {
   position: absolute;
   top: 100%;
-  left: var(--ui-space-2, 8px);
+  left: var(--ui-space-2);
   z-index: 10;
   max-height: 60vh;
   overflow-y: auto;
-  padding: var(--ui-space-2, 8px);
+  padding: var(--ui-space-2);
   border: 1px solid var(--ui-color-neutral-3);
   background-color: var(--ui-color-surface-1);
 }
@@ -264,20 +264,20 @@
 .hz-compact-pages {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-2, 8px);
+  gap: var(--ui-space-2);
   min-width: 200px;
 }
 
 .hz-compact-pages__group {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-1, 4px);
+  gap: var(--ui-space-1);
 }
 
 .hz-compact-pages__heading {
   margin: 0;
   color: var(--ui-color-neutral-2);
-  font-size: var(--ui-font-size-1, 12px);
+  font-size: var(--ui-font-size-1);
   font-weight: 500;
 }
 
@@ -304,8 +304,8 @@
   display: flex;
   flex-direction: column;
   flex: 0 0 280px;
-  gap: var(--ui-space-1, 4px);
-  padding: var(--ui-space-2, 8px);
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-2);
 }
 
 .hz-fallback__main {
@@ -318,8 +318,8 @@
 
 .hz-fallback__tabs {
   display: flex;
-  gap: var(--ui-space-1, 4px);
-  padding: var(--ui-space-1, 4px);
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-1);
 }
 
 .hz-fallback__entry {

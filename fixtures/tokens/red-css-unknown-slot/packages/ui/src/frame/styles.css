@@ -1,0 +1,6 @@
+/* A plain stylesheet with a name no theme declares and no fallback to hide it.
+   The known-slot rule has to read CSS text, not only the TypeScript sources. */
+.hz-frame__picker {
+  border: 1px solid var(--ui-color-border);
+  background: var(--ui-color-surface-1);
+}
