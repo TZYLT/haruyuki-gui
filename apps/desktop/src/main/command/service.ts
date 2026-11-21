@@ -92,6 +92,23 @@ export interface CommandServiceOptions {
    * module's own output and must not depend on a consumer that may be absent.
    */
   readonly onMergerChange?: (change: MergerChange) => void;
+  /**
+   * The consumer that turns one change into blocks for a live page.
+   *
+   * A second consumer rather than a replacement for the one above: the session
+   * store keeps turns, badges and usage, while the content model keeps what a
+   * page actually draws. Both read the same change stream, in the same order,
+   * so neither can become a second notion of "what arrived".
+   *
+   * It runs after the store's consumer, because the model's output needs a frame
+   * of its own and a page that drew blocks before the store knew the turn would
+   * have to reconcile two orders.
+   *
+   * Absent means this shell has no live page, and the model is simply never
+   * built. Its output is expected to leave through `send` on the caller's side:
+   * the frame body's shape belongs to the protocol package, not here.
+   */
+  readonly onContentChange?: (change: MergerChange) => void;
 }
 
 /** The handle the composition root keeps for one engine. */
@@ -141,7 +158,7 @@ function terminalEventFrame(change: MergerChange): Frame | null {
  * @returns the service; pool creation happens later, on the engine's `ready`
  */
 export function createCommandService(options: CommandServiceOptions): CommandService {
-  const { engine, send, onMergerChange } = options;
+  const { engine, send, onMergerChange, onContentChange } = options;
   const log = options.log ?? ((): void => undefined);
   const createPool = options.createPool ?? ((source) => createWiredChannelPool(source));
   const createMerger = options.createMerger ?? createEventMerger;
@@ -225,6 +242,14 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
         // consumer that is slow, absent or (in a test) a stand-in.
         if (onMergerChange !== undefined) {
           for (const change of changes) onMergerChange(change);
+        }
+
+        // Then the model that turns changes into drawable blocks. After the
+        // store, never instead of it: a page that received blocks for a turn the
+        // store had not recorded would be rendering a conversation the rest of
+        // the shell does not believe in.
+        if (onContentChange !== undefined) {
+          for (const change of changes) onContentChange(change);
         }
 
         // The remaining changes are the ones nothing rendered before the
