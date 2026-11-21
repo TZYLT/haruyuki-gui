@@ -55,6 +55,13 @@ export {
   type ComposerProps,
   type ComposerState,
 } from "./composer/index.js";
+export {
+  createScrollFollower,
+  FOLLOW_THRESHOLD_PX,
+  type FollowState,
+  type ScrollFollower,
+  type ScrollTarget,
+} from "./scroll-follow.js";
 export { createPageRegistry } from "./registry.js";
 export {
   conversationPage,
