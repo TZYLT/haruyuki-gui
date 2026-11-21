@@ -180,6 +180,18 @@ describe("the conversation page's live half", () => {
     });
   });
 
+  it("keeps the composer out of the scrolling body", () => {
+    mount();
+
+    const scroller = screen.getByTestId("conversation-scroller");
+    const input = screen.getByTestId("composer-input");
+
+    // The composer has to survive a long conversation. Inside the scrolling box it
+    // is pushed below the fold by the very content it exists to comment on, which
+    // is how this page once shipped a conversation nobody could type into.
+    expect(scroller.contains(input)).toBe(false);
+  });
+
   it("draws the arriving answer under the history", () => {
     mount({
       feed: {

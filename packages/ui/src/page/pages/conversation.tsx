@@ -175,7 +175,25 @@ function ConversationPage(_props: PageProps) {
   }
 
   return (
-    <PageSurface title={t("page.conversation.title")} scroll="page">
+    <PageSurface
+      title={t("page.conversation.title")}
+      scroll="page"
+      // The composer is the surface's footer, not part of the body: it has to stay
+      // put while the conversation scrolls under it. Passing it as a child put it
+      // inside the scrolling box, where a long conversation pushed it out of sight
+      // -- which is the one control the page exists for.
+      footer={
+        <Composer
+          value={live.draft}
+          onChange={live.setDraft}
+          onSend={live.submit}
+          onStop={live.composer.stop}
+          state={live.composer.state}
+          error={live.composer.error}
+          notice={noticeText(live.composer.notice, t)}
+        />
+      }
+    >
       <section
         ref={scroller}
         aria-label={t("page.conversation.title")}
@@ -193,15 +211,6 @@ function ConversationPage(_props: PageProps) {
           </div>
         ) : null}
       </section>
-      <Composer
-        value={live.draft}
-        onChange={live.setDraft}
-        onSend={live.submit}
-        onStop={live.composer.stop}
-        state={live.composer.state}
-        error={live.composer.error}
-        notice={noticeText(live.composer.notice, t)}
-      />
     </PageSurface>
   );
 }
