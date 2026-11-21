@@ -21,10 +21,10 @@
  * - `./supervision`: the runtime-marker, process-evidence and reclaim primitives
  *   shared by the desktop shell and, later, the VSCode shell. They are
  *   policy-free: the shell decides when to write a marker or kill a process.
- * - `./layout`: the layout store, validator, draft store and transport-neutral
- *   channel (`layout-store.ts`, `layout-validate.ts`, `draft-store.ts`,
- *   `layout-channel.ts`). The document schema itself is in
- *   `@haruyuki/protocol`; this surface is the core half.
+ * - `./layout`: the layout store, validator, draft store, preference store and
+ *   transport-neutral channel (`layout-store.ts`, `layout-validate.ts`,
+ *   `draft-store.ts`, `prefs-store.ts`, `layout-channel.ts`). The document
+ *   schema itself is in `@haruyuki/protocol`; this surface is the core half.
  * - `./merge`: the engine event merger -- ordered delivery, duplicate refusal,
  *   message assembly, terminal slicing and the diagnostics counters the shells
  *   and the reconnect path read.

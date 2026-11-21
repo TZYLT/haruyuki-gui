@@ -13,4 +13,5 @@ export * from "./layout-validate.js";
 export * from "./layout-merge.js";
 export * from "./layout-store.js";
 export * from "./draft-store.js";
+export * from "./prefs-store.js";
 export * from "./layout-channel.js";

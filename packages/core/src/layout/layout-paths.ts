@@ -2,10 +2,10 @@
  * File names and paths for the layout store.
  *
  * The two shells never share a file: `layout/desktop.json` and
- * `layout/vscode.json` are separate documents, and the two draft files are
- * separate too. Keeping the mapping in one module is what makes "a write for
- * one shell cannot touch the other shell" checkable in one place
- * instead of at every call site.
+ * `layout/vscode.json` are separate documents, the two draft files are separate,
+ * and the two preference files are separate too. Keeping the mapping in one
+ * module is what makes "a write for one shell cannot touch the other shell"
+ * checkable in one place instead of at every call site.
  *
  * Nothing here reads or writes: this is pure name construction, so the store and
  * the draft store can be tested without a filesystem. Every function stays
@@ -25,7 +25,7 @@ export type LayoutShell = "desktop" | "vscode";
 /** Every shell, in stable order; tests iterate this instead of hard-coding the list. */
 export const LAYOUT_SHELLS = ["desktop", "vscode"] as const satisfies readonly LayoutShell[];
 
-/** Directory under `paths.userData` that holds all four files and the backup copies. */
+/** Directory under `paths.userData` that holds every layout-layer file and its backups. */
 export const LAYOUT_DIR_NAME = "layout";
 
 /** The directory that owns every layout file. */
@@ -41,6 +41,17 @@ export function layoutPath(userData: string, shell: LayoutShell): string {
 /** `layout/drafts-desktop.json` or `layout/drafts-vscode.json`. */
 export function draftPath(userData: string, shell: LayoutShell): string {
   return join(layoutDir(userData), `drafts-${shell}.json`);
+}
+
+/**
+ * `layout/prefs-desktop.json` or `layout/prefs-vscode.json`.
+ *
+ * A preference file is not a layout document and does not follow it: the VS Code
+ * shell keeps preferences while keeping no layout, so sharing `desktop.json`
+ * would tie one shell's settings to the other shell's document.
+ */
+export function prefsPath(userData: string, shell: LayoutShell): string {
+  return join(layoutDir(userData), `prefs-${shell}.json`);
 }
 
 /**
