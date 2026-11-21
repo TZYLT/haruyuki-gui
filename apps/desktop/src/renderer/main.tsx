@@ -26,12 +26,18 @@ import {
   StrictMode,
   useEffect,
   useState,
+  useMemo,
   useSyncExternalStore,
   type ReactElement,
   type ReactNode,
 } from "react";
 import { createRoot } from "react-dom/client";
-import type { LayoutDoc, LayoutSnapshotBody, LayoutState } from "@haruyuki/protocol";
+import type {
+  ContentUpdateBody,
+  LayoutDoc,
+  LayoutSnapshotBody,
+  LayoutState,
+} from "@haruyuki/protocol";
 
 import {
   AppFrame,
@@ -45,11 +51,13 @@ import {
   createTranslator,
   DEFAULT_FONT_SCALE,
   layoutBanner,
+  LiveFeedProvider,
   preserveResetTabs,
   registerSamplePages,
   type BannerProps,
   type CommandSender,
   type FontScale,
+  type LiveFeedValue,
   type TerminalRouter,
   type TerminalSignal,
   type ThemeAttrs,
@@ -70,6 +78,7 @@ import { DiagnosticsPanel } from "./diagnostics-panel.js";
 import { DisplayPrefsHost } from "./display-prefs-host.js";
 import { BRIDGE_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS, asPrefFontScale } from "../shared/bridge.js";
 import { createRendererBridge, type BridgeBoot } from "./bridge.js";
+import { createLiveFeedStore } from "./live-feed-store.js";
 import { createTerminalCommandSender } from "./terminal-command.js";
 import { terminalNotices } from "./terminal-notices.js";
 import { terminalPage, wireTerminalPage } from "./terminal-page.js";
@@ -224,6 +233,15 @@ function subscribeLayout(listener: () => void): () => void {
  * runtime's settled answer that there is no conversation to read.
  */
 let runtimeConversationIdentity: ConversationIdentity | null | undefined = undefined;
+
+/**
+ * The live conversation: the frames the engine is still sending.
+ *
+ * Built once per document, beside the identity it reads, so the bridge can write
+ * into it before any component has mounted and the page can subscribe to it
+ * afterwards.
+ */
+const liveFeed = createLiveFeedStore(() => runtimeConversationIdentity?.conversationId ?? null);
 const runtimeConversationListeners = new Set<() => void>();
 
 /** Replace the pair and wake the feed host. */
@@ -399,6 +417,10 @@ if (shellBridge !== undefined && terminalRouter !== null) {
     onNotice: (notice) => notices.publish(notice),
     onReadyError: (error) => console.error("bridge ready failed", error),
     onAccepted: () => engineReady.setBridgeAccepted(),
+    // The live half. Without this the frames were parsed and dropped into
+    // `onContentUpdate?.(undefined)`: the page showed an answer that stopped
+    // mid-sentence, which is the one failure this frame type exists to prevent.
+    onContentUpdate: (body) => liveFeed.apply(body),
     onLayoutSnapshot: (body: LayoutSnapshotBody) => {
       const doc = body.items[0];
 
@@ -746,10 +768,45 @@ function ConversationFeedBoundary({ children }: { children: ReactNode }): ReactE
         bridge={shellBridge ?? null}
         conversationId={resolved?.conversationId ?? null}
       >
-        {children}
+        {/* The live half, inside both, so a frame and a send agree about which
+            conversation the page is showing. */}
+        <LiveFeedBoundary live={liveFeed}>{children}</LiveFeedBoundary>
       </ConversationTransportHost>
     </ConversationFeedHost>
   );
+}
+
+/**
+ * Provide the live conversation to the page.
+ *
+ * A boundary rather than a value threaded through props: the page reads it with a
+ * hook, and the frames arrive on a store the composition root owns, so the two
+ * have no component in common to pass it through.
+ *
+ * @param props the store and the subtree
+ * @returns the provider element
+ */
+function LiveFeedBoundary({
+  live,
+  children,
+}: {
+  readonly live: ReturnType<typeof createLiveFeedStore>;
+  readonly children: ReactNode;
+}): ReactElement {
+  const snapshot = useSyncExternalStore(live.subscribe, live.getSnapshot);
+
+  const value = useMemo<LiveFeedValue>(
+    () => ({
+      blocks: snapshot.blocks,
+      streaming: snapshot.streaming,
+      late: snapshot.late,
+      apply: (body: ContentUpdateBody) => live.apply(body),
+      reset: () => live.reset(),
+    }),
+    [live, snapshot],
+  );
+
+  return <LiveFeedProvider value={value}>{children}</LiveFeedProvider>;
 }
 
 /**

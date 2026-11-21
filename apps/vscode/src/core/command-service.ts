@@ -90,6 +90,13 @@ export interface CommandServiceOptions {
    * belongs to this service's lifetime, so passing both would leave two owners.
    */
   readonly channelPool?: ChannelPool;
+  /**
+   * Receive every content-bearing change, for the panel's live path.
+   *
+   * Absent means no panel page is showing a live conversation, and the changes
+   * stay useful only to the terminal path that already reads them.
+   */
+  readonly onContentChange?: (change: MergerChange) => void;
   /** Test seam for the pool; defaults to the real wired pool. */
   readonly createPool?: CommandPoolFactory;
   /** Test seam for the merger; defaults to the real event merger. */
@@ -269,6 +276,10 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
         for (const change of changes) {
           const frame = terminalEventFrame(change);
           if (frame !== null) route(frame);
+
+          // The live half: the same changes the desktop forwards, offered to
+          // whoever is assembling blocks for a panel page.
+          options.onContentChange?.(change);
         }
 
         changesSeen += changes.length;

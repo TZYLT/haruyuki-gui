@@ -50,8 +50,15 @@ function emptyFeed(): ConversationFeedValue {
   } as unknown as ConversationFeedValue;
 }
 
-/** A live store holding one arriving answer. */
-function liveWith(blocks: readonly Block[], streaming = true): LiveFeedValue {
+/**
+ * A live store holding whatever the case needs.
+ *
+ * `streaming` defaults to whether any block is actually growing, because a store
+ * that reported a turn in flight with nothing arriving would be a state the real
+ * one cannot reach -- and a fixture that can reach it makes the page's own
+ * transitions untestable.
+ */
+function liveWith(blocks: readonly Block[], streaming = blocks.length > 0): LiveFeedValue {
   return {
     blocks,
     streaming,
@@ -205,6 +212,68 @@ describe("the conversation page's live half", () => {
     const drawn = screen.getAllByTestId("message-block-text").map((node) => node.textContent ?? "");
 
     expect(drawn).toEqual(["the earlier turn", "the answer arriving"]);
+  });
+
+  it("offers stop only while a turn is actually arriving", async () => {
+    const Page = conversationPage.component as unknown as () => ReactElement;
+
+    function mountWith(live: LiveFeedValue): void {
+      render(
+        <LocaleProvider locale="zh-CN">
+          <ConversationFeedProvider value={emptyFeed()}>
+            <LiveFeedProvider value={live}>
+              <ConversationTransportProvider value={transport().value}>
+                <Page />
+              </ConversationTransportProvider>
+            </LiveFeedProvider>
+          </ConversationFeedProvider>
+        </LocaleProvider>,
+      );
+    }
+
+    // Nothing arriving: there is no turn to stop, and a stop button over an idle
+    // box offers to interrupt nothing.
+    mountWith(liveWith([]));
+
+    expect(screen.queryByTestId("composer-stop")).toBeNull();
+    expect(screen.getByTestId("composer-send")).toBeTruthy();
+  });
+
+  it("turns the send button into a stop button when the answer starts", async () => {
+    const Page = conversationPage.component as unknown as () => ReactElement;
+
+    const { rerender } = render(
+      <LocaleProvider locale="zh-CN">
+        <ConversationFeedProvider value={emptyFeed()}>
+          <LiveFeedProvider value={liveWith([])}>
+            <ConversationTransportProvider value={transport().value}>
+              <Page />
+            </ConversationTransportProvider>
+          </LiveFeedProvider>
+        </ConversationFeedProvider>
+      </LocaleProvider>,
+    );
+
+    expect(screen.queryByTestId("composer-stop")).toBeNull();
+
+    // The engine started: a block is growing. The page learns that from the frames
+    // alone -- no send callback reports it -- which is why this is a rerender with
+    // a growing block rather than a call into the composer.
+    rerender(
+      <LocaleProvider locale="zh-CN">
+        <ConversationFeedProvider value={emptyFeed()}>
+          <LiveFeedProvider value={liveWith([text("b-1", "m-1", "an answer")])}>
+            <ConversationTransportProvider value={transport().value}>
+              <Page />
+            </ConversationTransportProvider>
+          </LiveFeedProvider>
+        </ConversationFeedProvider>
+      </LocaleProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("composer-stop")).toBeTruthy();
+    });
   });
 
   it("keeps the reader's own text when the send failed", async () => {

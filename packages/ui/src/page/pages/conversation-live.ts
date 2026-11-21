@@ -255,6 +255,31 @@ export function useConversationLive(
     setHasUnseen(false);
   }, []);
 
+  // The turn's own transitions, read from the frames rather than guessed from the
+  // send: an answer that started is the engine's fact, and a send it accepted and
+  // then never ran must not leave the stop button showing over nothing.
+  // `null` until the first render settles, so a page mounted onto a turn that is
+  // already growing adopts it once rather than being told twice. After that, only
+  // a change drives the machine.
+  const wasStreaming = useRef<boolean | null>(null);
+
+  useEffect(() => {
+    const previous = wasStreaming.current;
+
+    wasStreaming.current = live.streaming;
+
+    if (previous === null) {
+      if (live.streaming) composer.turnStarted();
+
+      return;
+    }
+
+    if (previous === live.streaming) return;
+
+    if (live.streaming) composer.turnStarted();
+    else composer.turnEnded();
+  }, [composer, live.streaming]);
+
   // Following the tail has to survive the arrival itself: the block list grows
   // after the reader asked for the bottom, and a follower told about the growth
   // beforehand cannot know how tall the new content is.

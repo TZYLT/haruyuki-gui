@@ -64,6 +64,45 @@ function failureOf(reply: unknown): string | null {
 }
 
 /**
+ * Read one draft reply.
+ *
+ * The channel answers `LayoutChannel.handleDraftGet`'s own shape -- `{ text }` at
+ * the top level -- because the IPC handler passes it through untouched. A reader
+ * that expected a command reply's `data` wrapper answered `null` for every
+ * conversation, which looked exactly like "this conversation has no draft".
+ *
+ * @param reply an untrusted answer
+ * @returns the stored text, or `null` when there is none
+ */
+export function readDraftReply(reply: unknown): string | null {
+  if (typeof reply !== "object" || reply === null) return null;
+
+  const text = (reply as { text?: unknown }).text;
+
+  return typeof text === "string" ? text : null;
+}
+
+/**
+ * Read one send reply.
+ *
+ * `SendResult` is `{ ok, disposition }` or `{ ok: false, code, engineText }`.
+ * Looking for a `completion` field reported every successful send as "queued",
+ * so a message that started answering told the reader to try again later.
+ *
+ * @param reply an untrusted answer
+ * @returns what happened to the message
+ */
+export function readSendReply(reply: unknown): SendOutcome {
+  const failure = failureOf(reply);
+
+  if (failure !== null) return { kind: "failed", reason: failure };
+
+  const disposition = (reply as { disposition?: unknown }).disposition;
+
+  return disposition === "queued" ? { kind: "queued" } : { kind: "accepted" };
+}
+
+/**
  * Provide the conversation page's transport for this window.
  *
  * @param props the bridge, the conversation and the subtree
@@ -84,13 +123,7 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
         // not the one it is showing.
         const reply = await bridge.invoke(BRIDGE_CHANNEL_NAMES.conversationSend, { text });
 
-        const failure = failureOf(reply);
-
-        if (failure !== null) return { kind: "failed", reason: failure };
-
-        const completion = (reply as { completion?: string }).completion;
-
-        return completion === "accepted" ? { kind: "accepted" } : { kind: "queued" };
+        return readSendReply(reply);
       } catch (thrown: unknown) {
         return {
           kind: "failed",
@@ -122,13 +155,8 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
 
       try {
         const reply = await bridge.invoke(BRIDGE_CHANNEL_NAMES.draftRead, { conversationId: id });
-        const data = (reply as { data?: unknown }).data;
 
-        if (typeof data !== "object" || data === null) return null;
-
-        const text = (data as { text?: unknown }).text;
-
-        return typeof text === "string" ? text : null;
+        return readDraftReply(reply);
       } catch {
         // No draft is the ordinary case for a new conversation; a failed read
         // must not stop the page from opening.

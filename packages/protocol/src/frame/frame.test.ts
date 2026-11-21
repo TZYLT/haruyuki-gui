@@ -99,7 +99,10 @@ describe("FRAME_TYPES", () => {
 
   it("names the work package that introduced every row", () => {
     for (const [type, spec] of Object.entries(FRAME_TYPES)) {
-      expect(spec.since, `frame type ${type}`).toMatch(/^[A-Z]\d+$/);
+      // A letter, a number, and an optional sub-item letter: a phase can be split
+      // into parts, and a row introduced by one part has to say so rather than
+      // name its parent and claim to be older than it is.
+      expect(spec.since, `frame type ${type}`).toMatch(/^[A-Z]\d+[a-z]?$/);
     }
   });
 

@@ -152,9 +152,10 @@ export const FRAME_TYPES = {
   "content.update": {
     ch: "stream",
     coalescible: "never",
-    // The content-rendering item this descends from: the live frame is the
-    // streaming half of that same rendering path, not a new family.
-    since: "E2",
+    // The increment that introduced it, by its own name. It descends from the
+    // content-rendering item, but naming a parent would tell a reader the frame
+    // shipped when that item did, which it did not.
+    since: "A1a",
     summary: "one content model update, as blocks to upsert and ids to remove",
   },
 } as const satisfies Record<string, FrameTypeSpec>;
