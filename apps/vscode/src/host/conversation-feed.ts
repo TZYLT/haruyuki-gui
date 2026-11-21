@@ -108,6 +108,19 @@ export interface ConversationFeed {
   resolve(): Promise<void>;
 
   /**
+   * Take a pair the chat half created, and announce it.
+   *
+   * A first send on a fresh home creates the agent the listing could not find,
+   * so the pair exists only after that send. Without this the page stays in its
+   * "no conversation" state for the rest of the session and shows neither the
+   * message just sent nor the answer to it -- the send works and the window
+   * looks empty, which reads as a broken panel rather than as a starting one.
+   *
+   * @param pair the runtime the chat half bound
+   */
+  adopt(pair: ConversationIdentity): void;
+
+  /**
    * Read one page of history.
    *
    * @param before the oldest message id already held, or `null` for the newest page
@@ -168,6 +181,24 @@ export function createConversationFeed(options: {
         // that could say more than the fact that a listener threw.
       }
     }
+  }
+
+  /** Take a pair the chat half created, and tell every listener. */
+  function adopt(pair: ConversationIdentity): void {
+    // A pair equal to the settled one is the chat half reporting a bind the feed
+    // already knew about; announcing it again would re-render a page for nothing.
+    if (
+      identity !== null &&
+      identity.agentId === pair.agentId &&
+      identity.conversationId === pair.conversationId
+    ) {
+      return;
+    }
+
+    identity = pair;
+    settled = true;
+
+    for (const listener of [...listeners]) listener();
   }
 
   async function resolve(): Promise<void> {
@@ -242,6 +273,7 @@ export function createConversationFeed(options: {
     },
 
     resolve,
+    adopt,
     history,
 
     subscribe(listener: ConversationListener): () => void {

@@ -40,6 +40,14 @@ export interface PanelChatDeps {
     load(conversationId: string): Promise<string | null>;
     save(conversationId: string, text: string): Promise<void>;
   };
+  /**
+   * Take the pair this panel bound.
+   *
+   * Called once per bind, after the engine accepted the runtime. A fresh home has
+   * no agent to list, so the pair only exists from here on; the page has to learn
+   * it or it stays in its starting state and shows nothing.
+   */
+  readonly adopt?: (pair: PanelConversation) => void;
   /** Diagnostic sink: codes only, never draft or message text. */
   readonly log: (code: string, detail?: Record<string, unknown>) => void;
 }
@@ -65,7 +73,10 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
         try {
           // The feed's identity is the whole pair or nothing: a conversation id
           // without its agent is not a runtime the engine can bind.
-          const started = await deps.sender.start(deps.knownPair());
+          // Read once: the feed can settle between two reads, and a pair used
+          // for the decision has to be the pair that was sent.
+          const known = deps.knownPair();
+          const started = await deps.sender.start(known);
 
           if (!started.ok) {
             deps.log("PANEL_CHAT_BIND_FAILED", { code: started.code });
@@ -77,6 +88,16 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
           }
 
           bound = started.pair;
+
+          // The one fact a support report cannot do without: whether this panel
+          // created an agent or adopted one. Without it, "the first send did
+          // nothing" cannot be told apart from "the send never arrived".
+          deps.adopt?.(started.pair);
+
+          deps.log("PANEL_CHAT_BOUND", {
+            created: known === null,
+            agentId: started.pair.agentId,
+          });
         } catch (thrown: unknown) {
           deps.log("PANEL_CHAT_BIND_THREW", {});
 

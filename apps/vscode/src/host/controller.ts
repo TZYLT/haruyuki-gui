@@ -323,6 +323,7 @@ export function createController(options: ControllerOptions): Controller {
         ? null
         : { agentId: identity.agentId, conversationId: identity.conversationId };
     },
+    adopt: (pair) => conversation.adopt(pair),
     abort: (conversationId) =>
       abortPanelTurn(
         (call: Parameters<PanelCommandInvoker>[0]) => core.invoke(call),
@@ -709,6 +710,14 @@ export function createController(options: ControllerOptions): Controller {
   const onStatus: StatusListener = (snapshot) => {
     // The status bar owns the phase-to-word mapping, so nothing here repeats it.
     options.status.apply(snapshot);
+
+    // A phase change is the only warning this host gets that the child it is
+    // about to command has gone. Without a line here, a command refused with
+    // "not connected" reads as a command bug rather than as the child's exit.
+    log.event("CORE_STATUS", {
+      phase: snapshot.phase,
+      ...(snapshot.failure === undefined ? {} : { kind: snapshot.failure.kind }),
+    });
 
     // The child's own failure is forwarded whole. It is the crash and
     // start-failed case, and the panel has to be able to render it: the phase
