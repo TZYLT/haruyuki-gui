@@ -49,6 +49,8 @@ import type { ChildWatchHost } from "./child-watch";
 import { versionDegradations } from "./degradations";
 import { toEngineError } from "./errors";
 import { requestAppServerInfo } from "./handshake";
+import { acquireHomeLock, ENGINE_HOME_ENV, isHomeLockHeldError } from "./home-lock";
+import type { HomeLockHandle } from "./home-lock";
 import { waitForWsUrl } from "./port-discovery";
 import { Teardown } from "./shutdown";
 import { SocketSession } from "./socket-session";
@@ -86,6 +88,21 @@ const DEFAULT_HANDSHAKE_TIMEOUT_MS = 5_000;
 
 /** Graceful-stop budget when the caller does not pass one (section 3.3 (c)). */
 const DEFAULT_STOP_TIMEOUT_MS = 5_000;
+
+/**
+ * The engine home the child will actually use, or `null` when the spec names
+ * none.
+ *
+ * Taken from the spawn spec's environment because that is the exact map handed
+ * to the child; a second derivation (from `cwd`, or from the shell's paths) can
+ * disagree with what the engine writes, and a lock on the wrong directory
+ * protects nothing. An unnamed home is a no-op guard, not a guess.
+ */
+function engineHomeOf(spec: EngineSpawnSpec): string | null {
+  const home = spec.env[ENGINE_HOME_ENV];
+
+  return home !== undefined && home.length > 0 ? home : null;
+}
 
 type StateListener = (state: EngineState) => void;
 type ErrorListener = (error: EngineError) => void;
@@ -145,6 +162,15 @@ export class Engine {
   private readonly tokens = new TokenLifecycle();
 
   private readonly watchdog = new WatchdogWatch();
+
+  /**
+   * The home claim held for the current attempt. Never `null` after a start
+   * begins: an unnamed home yields a no-op handle whose release does nothing.
+   */
+  private homeLock: HomeLockHandle | null = null;
+
+  /** A release fired by a teardown that cannot await; the next start joins it. */
+  private homeLockRelease: Promise<void> | null = null;
 
   /**
    * The collaborators' view of this facade.
@@ -323,6 +349,10 @@ export class Engine {
     try {
       assertSpawnSpec(options.spawnSpec);
 
+      // Before the token file and before the child: a home another process owns
+      // must be refused without creating anything in it.
+      await this.claimHome(options.spawnSpec);
+
       const token = generateToken();
       const tokenFile = await this.tokens.write(options.tokenDir, token);
       this.tokens.noteAcl(tokenFile, this.tokenHost);
@@ -378,8 +408,24 @@ export class Engine {
       this.transition("ready");
       return info;
     } catch (error) {
-      return this.failStart(await this.children.rootCause(error, fault, this.childHost));
+      return this.failStart(await this.classifyStartFailure(error, fault));
     }
+  }
+
+  /**
+   * Classify a failed start step.
+   *
+   * A held home is refused with `SPAWN_FAILED`: it is a start precondition, and
+   * the frozen code tuple has no separate code for it. Its detail already names
+   * the holder's pid, start time and the "choose another directory" remedy, so
+   * the failure listener can render it without parsing.
+   */
+  private async classifyStartFailure(error: unknown, fault: FaultSignal): Promise<unknown> {
+    if (isHomeLockHeldError(error)) {
+      return new EngineStartError("SPAWN_FAILED", error.message);
+    }
+
+    return this.children.rootCause(error, fault, this.childHost);
   }
 
   /**
@@ -446,11 +492,13 @@ export class Engine {
       // proof that the token file is gone. Resolving early would make that
       // promise meaningless.
       await this.tokens.ensureRemoved();
+      await this.releaseHomeLock();
       return;
     }
 
     if (this.currentState === "failed") {
       await this.teardown.ensureCleanup();
+      await this.releaseHomeLock();
       return;
     }
 
@@ -463,6 +511,10 @@ export class Engine {
       if (this.teardown.stopInFlight === stopping) {
         this.teardown.stopInFlight = null;
       }
+
+      // The child is gone (or the stop budget ran out) before the home is
+      // unlocked: no teardown write may still need the claim.
+      await this.releaseHomeLock();
     }
   }
 
@@ -494,6 +546,10 @@ export class Engine {
     }
 
     void this.tokens.ensureRemoved();
+    // The child has been signalled but cannot be awaited here; the claim is
+    // dropped now so this emergency path still unlocks the home. A later
+    // `stopGraceful` joins the same release promise.
+    void this.releaseHomeLock();
   }
 
   /** Subscribe to lifecycle transitions. Returns an unsubscribe function. */
@@ -620,6 +676,11 @@ export class Engine {
 
     await this.teardown.ensureCleanup();
 
+    // After the cleanup, so a failed attempt never leaves the home marked in
+    // use: the child is stopped and the token file is gone before the claim is
+    // dropped. `attach` never claimed a home, so its release is a no-op.
+    await this.releaseHomeLock();
+
     throw failure;
   }
 
@@ -634,8 +695,51 @@ export class Engine {
     this.emitError(error);
 
     // A callback cannot await; the cleanup is fired and shared with any later
-    // `stopGraceful` call.
-    void this.teardown.ensureCleanup();
+    // `stopGraceful` call. The claim follows the child: the home stays locked
+    // while teardown writes may still be in flight.
+    void this.teardown.ensureCleanup().then(
+      () => this.releaseHomeLock(),
+      () => this.releaseHomeLock(),
+    );
+  }
+
+  /**
+   * Claim the engine home carried by the spawn spec, after any release fired by
+   * an earlier teardown has settled.
+   */
+  private async claimHome(spec: EngineSpawnSpec): Promise<void> {
+    await this.settleHomeLockRelease();
+    this.homeLock = await acquireHomeLock(engineHomeOf(spec));
+  }
+
+  /** Join a release that a synchronous teardown path could not await. */
+  private async settleHomeLockRelease(): Promise<void> {
+    const pending = this.homeLockRelease;
+
+    if (pending !== null) {
+      await pending;
+    }
+
+    if (this.homeLockRelease === pending) {
+      this.homeLockRelease = null;
+    }
+  }
+
+  /**
+   * Drop the home claim. Release never rejects, so every teardown path may call
+   * this; a second call returns the same in-flight promise.
+   */
+  private releaseHomeLock(): Promise<void> {
+    if (this.homeLock === null) {
+      return this.homeLockRelease ?? Promise.resolve();
+    }
+
+    const lock = this.homeLock;
+    this.homeLock = null;
+    const releasing = lock.release();
+    this.homeLockRelease = releasing;
+
+    return releasing;
   }
 
   /** Write the state first, then notify; one bad listener cannot abort the rest. */
