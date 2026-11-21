@@ -149,6 +149,12 @@ export const FRAME_TYPES = {
     since: "C2",
     summary: "answer to one on-demand selector request",
   },
+  "content.update": {
+    ch: "stream",
+    coalescible: "never",
+    since: "A1a",
+    summary: "one content model update, as blocks to upsert and ids to remove",
+  },
 } as const satisfies Record<string, FrameTypeSpec>;
 
 /**

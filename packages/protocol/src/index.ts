@@ -36,6 +36,7 @@ export type {
  */
 export * from "./frame/frame.js";
 export * from "./frame/frame-types.js";
+export * from "./frame/content-update.js";
 
 /**
  * The layout wire contract: the document schema and the one

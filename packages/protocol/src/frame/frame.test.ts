@@ -60,6 +60,7 @@ describe("FRAME_TYPES", () => {
       "session.view": true,
       "session.select": true,
       "session.result": true,
+      "content.update": true,
     };
 
     // Runtime: the two sets must agree, which catches a table edited through a
