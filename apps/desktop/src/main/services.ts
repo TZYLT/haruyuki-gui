@@ -26,6 +26,11 @@ import { createLayoutWiring, type LayoutWiring } from "./layout/wiring.js";
 import { DEFAULT_LAYOUT, PAGE_IDS } from "./layout/catalog.js";
 import { createCommandLifecycle, type CommandLifecycle } from "./command/lifecycle.js";
 import { createSessionWiring, type SessionWiring } from "./session/wiring.js";
+import { createContentStream, type ContentStream } from "./runtime/content-stream.js";
+import {
+  createCurrentConversation,
+  type CurrentConversation,
+} from "./runtime/current-conversation.js";
 import type { BridgeWiring } from "./bridge/wire.js";
 
 /** What the composition root keeps for the app's lifetime. */
@@ -35,6 +40,15 @@ export interface ShellServices {
   readonly command: CommandLifecycle;
   /** The selector frames' shell half: control-frame consumer and change sink. */
   readonly session: SessionWiring;
+  /**
+   * The live content path: merged changes in, drawable blocks out.
+   *
+   * Exposed rather than kept private because the send path writes the
+   * conversation into it, and the renderer reads the frames that come out.
+   */
+  readonly content: ContentStream;
+  /** The one cell naming the conversation the page is showing. */
+  readonly conversation: CurrentConversation;
 }
 
 /** Build the layout subsystem and the command channel around one bridge host. */
@@ -80,16 +94,27 @@ export async function createShellServices(options: {
   // still takes its frames, and no handler is ever re-registered.
   options.host.setControlFrameHook(session.onControlFrame);
 
+  // The conversation the live page shows, and the content stream that feeds it.
+  // Both are built before the command lifecycle because that lifecycle forwards
+  // the stream's consumer into whatever service it builds next.
+  const conversation = createCurrentConversation();
+  const content = createContentStream({
+    conversationId: conversation.get,
+    send: options.host.send,
+    log: options.log,
+  });
+
   const command = createCommandLifecycle({
     ipc: options.ipc,
     send: options.host.send,
     log: options.log,
     onMergerChange: session.onMergerChange,
+    onContentChange: content.ingest,
     // The command lifecycle is the shell's only guaranteed teardown call, so the
     // session's subscriptions are released from there. The alternative is another
     // call in the composition root, which is the file this assembly keeps small.
     onDispose: session.dispose,
   });
 
-  return { layout, command, session };
+  return { layout, command, session, content, conversation };
 }

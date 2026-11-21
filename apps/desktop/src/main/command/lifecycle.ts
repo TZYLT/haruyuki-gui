@@ -35,6 +35,15 @@ export interface CommandLifecycleOptions {
    */
   readonly onMergerChange?: (change: MergerChange) => void;
   /**
+   * The consumer that turns merged changes into drawable blocks.
+   *
+   * Forwarded exactly like the store's consumer above, and for the same reason:
+   * the service is rebuilt whenever the shell gets a new engine, so a consumer
+   * installed once here survives that rebuild and one installed per call would
+   * not.
+   */
+  readonly onContentChange?: (change: MergerChange) => void;
+  /**
    * Release the rest of the shell when this lifecycle is disposed.
    *
    * This is not a command concern, and its presence here is not a design claim.
@@ -108,6 +117,9 @@ export function createCommandLifecycle(options: CommandLifecycleOptions): Comman
         send: options.send,
         ...(options.log === undefined ? {} : { log: options.log }),
         ...(options.onMergerChange === undefined ? {} : { onMergerChange: options.onMergerChange }),
+        ...(options.onContentChange === undefined
+          ? {}
+          : { onContentChange: options.onContentChange }),
       });
     },
     invoke(call) {
