@@ -184,9 +184,10 @@ describe("allowlist", () => {
     //
     // The dropped-file report, the three diagnostics commands, the bridge's own
     // channels, the five runtime channels, the layout read and the command entry,
-    // and the two display-preference channels that are the newest pair: a read and
-    // a write for the one preference the renderer may change. The bridge's
-    // *members* are frozen, not its channel list.
+    // the two display-preference channels that are the newest pair: a read and
+    // a write for the one preference the renderer may change, and the one
+    // conversation-history read that carries parsed blocks instead of messages.
+    // The bridge's *members* are frozen, not its channel list.
     expect(CHANNEL_ALLOWLIST).toEqual([
       PING,
       "bridge:control.diagnostics.export",
@@ -201,6 +202,7 @@ describe("allowlist", () => {
       "bridge:control.layout.state",
       "bridge:control.prefs.save",
       "bridge:control.prefs.state",
+      "bridge:control.conversation.history",
       "bridge:control.command.invoke",
       "bridge:stream.terminal.ack",
       "bridge:stream.terminal.notice",

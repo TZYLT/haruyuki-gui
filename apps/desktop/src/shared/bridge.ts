@@ -17,6 +17,8 @@
  * does not add members.
  */
 
+import type { Block } from "@haruyuki/protocol";
+
 import { RUNTIME_CHANNELS } from "./runtime-channels.js";
 
 /**
@@ -237,6 +239,49 @@ export interface PrefsSaveRequest {
 export type PrefsSaveReply = { readonly ok: true } | { readonly ok: false; readonly code: string };
 
 /**
+ * What the renderer asks for: one page of one conversation's history.
+ *
+ * The pair is required because the engine owns both ids and neither has a
+ * defensible default here. `before` is the cursor the previous page returned and
+ * is absent for the newest page; `limit` is absent when the caller accepts the
+ * main process's page size.
+ */
+export interface ConversationHistoryRequest {
+  /** The engine's id for the agent whose conversation is read. */
+  readonly agentId: string;
+  /** The engine's conversation id. */
+  readonly conversationId: string;
+  /** The oldest message id the renderer already holds; absent asks for the newest page. */
+  readonly before?: string;
+  /** How many messages one page carries; absent uses the main process's page size. */
+  readonly limit?: number;
+}
+
+/**
+ * What the main process answers: the page, or the reason there is none.
+ *
+ * Parsed blocks rather than wire messages, because `@haruyuki/core` is a Node
+ * package and the renderer may import it for types only -- a value import
+ * breaks the whole bundle before React renders. The parse therefore happens on
+ * the main side and this shape is what crosses the bridge.
+ *
+ * `error` is a sentence, not a code: the engine's own text is the only thing
+ * that can say why a conversation was refused, and the renderer has no engine
+ * vocabulary to translate a code with. A non-null `error` always comes with an
+ * empty page, so a consumer never has to decide which half to trust.
+ */
+export interface ConversationHistoryReply {
+  /** The page's blocks, oldest first. */
+  readonly blocks: readonly Block[];
+  /** Whether the engine says an older page exists. */
+  readonly hasMore: boolean;
+  /** The oldest message id of this page, to pass as the next `before`; `null` at the end. */
+  readonly cursor: string | null;
+  /** Why no page could be read, or `null` when one was. */
+  readonly error: string | null;
+}
+
+/**
  * The bridge protocol version this shell speaks.
  *
  * C5's handshake compares `bridgeVersion` with exact equality and never parses
@@ -270,11 +315,21 @@ export const BRIDGE_CHANNEL_NAMES = Object.freeze({
   layoutState: "bridge:control.layout.state",
   prefsSave: "bridge:control.prefs.save",
   prefsState: "bridge:control.prefs.state",
+  conversationHistory: "bridge:control.conversation.history",
   commandInvoke: "bridge:control.command.invoke",
   terminalAck: "bridge:stream.terminal.ack",
   terminalNotice: "bridge:stream.terminal.notice",
   appPing: "bridge:control.app.ping",
 } as const);
+
+/**
+ * The conversation-history channel, read from the table above.
+ *
+ * The registrar and the host must use the same string, and a second literal is
+ * a second chance to drift. The name is derived rather than restated for the
+ * reason `LAYOUT_STATE` is.
+ */
+export const CONVERSATION_HISTORY_CHANNEL = BRIDGE_CHANNEL_NAMES.conversationHistory;
 
 /**
  * The channels the main process answers.
@@ -288,7 +343,9 @@ export const BRIDGE_CHANNEL_NAMES = Object.freeze({
  * `main/bridge/register.ts`. The two display-preference channels have their
  * handler bodies in that same file and are registered by `main/prefs/wiring.ts`,
  * because their provider -- the prefs store -- exists only once the composition
- * root has read it. Channels grow; the three members do not.
+ * root has read it. The conversation-history channel is registered by
+ * `main/runtime/shell.ts` for the same kind of reason: its provider is the
+ * command client the runtime already holds. Channels grow; the three members do not.
  *
  * Frozen at runtime as well as in the type, because the same array is handed to
  * the renderer through the bridge and read as a diagnostic: a renderer that
@@ -314,6 +371,10 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // three values the renderer is allowed to change (density, theme mode, contrast).
   BRIDGE_CHANNEL_NAMES.prefsSave,
   BRIDGE_CHANNEL_NAMES.prefsState,
+  // One page of a conversation's history, parsed in the main process. It carries
+  // blocks, not messages, because the content model belongs to a Node package the
+  // renderer may only type-import.
+  CONVERSATION_HISTORY_CHANNEL,
   BRIDGE_CHANNEL_NAMES.commandInvoke,
   BRIDGE_CHANNEL_NAMES.terminalAck,
   BRIDGE_CHANNEL_NAMES.terminalNotice,

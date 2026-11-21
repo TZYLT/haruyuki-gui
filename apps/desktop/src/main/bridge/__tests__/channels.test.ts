@@ -53,9 +53,9 @@ describe("bridge channel names", () => {
     // The channels the list holds besides the ones this module owns: the
     // dropped-file report, the three diagnostics commands, the five runtime
     // channels, the layout read path and the display-preference pair, the command
-    // layer's invoke channel, and the about window's three. The comparison stays
-    // exact rather than "contains": an unnoticed extra entry is the failure this
-    // assertion exists to catch.
+    // layer's invoke channel, the conversation-history read, and the about
+    // window's three. The comparison stays exact rather than "contains": an
+    // unnoticed extra entry is the failure this assertion exists to catch.
     expect([...CHANNEL_ALLOWLIST].sort()).toEqual(
       [
         ...D3_CHANNELS,
@@ -67,6 +67,8 @@ describe("bridge channel names", () => {
         // The read and the write the renderer has for a display preference.
         BRIDGE_CHANNEL_NAMES.prefsState,
         BRIDGE_CHANNEL_NAMES.prefsSave,
+        // One page of parsed conversation history; the parse is in the main process.
+        BRIDGE_CHANNEL_NAMES.conversationHistory,
         BRIDGE_CHANNEL_NAMES.commandInvoke,
         "bridge:control.runtime.failed",
         "bridge:control.runtime.log",

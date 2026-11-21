@@ -2,26 +2,32 @@
 /**
  * The desktop shell's half of the conversation-history seam.
  *
- * Three claims are checked here, and each belongs to a different layer:
- * the recorded wire page becomes blocks in reading order, a page that says
- * `has_more: false` offers no history control, and an engine refusal becomes the
- * page's error state with the engine's own words. The bridge is a fake -- what
- * is under test is the mapping and the state transitions, not Electron.
+ * What is checked here is the renderer's side of the bridge: which channel the
+ * host asks, what the request carries, how a reply becomes a page, and what the
+ * page shows while a request is in flight or after a refusal. The parse itself
+ * lives in the main process now, so the recorded wire page is exercised by
+ * `main/runtime/__tests__/conversation-history.test.ts`, not here -- driving it
+ * from this side would need the value import of `@haruyuki/core` that this host
+ * was changed to remove.
+ *
+ * The bridge is a fake: what is under test is the channel call and the state
+ * transitions, not Electron.
  */
-
-import { readFileSync } from "node:fs";
-import path from "node:path";
 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { conversationPage, LocaleProvider } from "@haruyuki/ui";
+import type { Block } from "@haruyuki/protocol";
 
-import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
+import {
+  CONVERSATION_HISTORY_CHANNEL,
+  type ConversationHistoryReply,
+} from "../../shared/bridge.js";
 import {
   ConversationFeedHost,
-  mapMessageListPage,
   readConversationIdentity,
+  readHistoryReply,
   type ConversationFeedBridge,
   type ConversationIdentity,
 } from "../conversation-feed-host.js";
@@ -41,24 +47,27 @@ const PAGE_PROPS = {
   close: () => undefined,
 };
 
-/** The recorded `message.list` answer, read as data so the parser sees the wire. */
-const FIXTURE = JSON.parse(
-  // The jsdom environment rewrites `import.meta.url` to an http URL, so the
-  // fixture is resolved from the workspace root the test command runs in.
-  readFileSync(
-    path.resolve(process.cwd(), "fixtures/content/message-list/message-list-fixture-home.json"),
-    "utf8",
-  ),
-) as { readonly response: unknown };
-
-/** One history entry with a single text part. */
-function message(id: string, text: string): Record<string, unknown> {
+/** One complete user text block, as the main process's parse emits it. */
+function textBlock(id: string, text: string): Block {
   return {
     id,
-    message_type: "user_message",
+    messageId: id,
+    runId: null,
     role: "user",
-    content: [{ type: "text", text }],
+    type: "text",
+    text,
+    flavor: "markdown",
+    status: "complete",
   };
+}
+
+/** One parsed page in the shape the main process replies with. */
+function page(
+  blocks: readonly Block[],
+  cursor: string | null,
+  hasMore: boolean,
+): ConversationHistoryReply {
+  return { blocks, hasMore, cursor, error: null };
 }
 
 /** A fake preload that answers every invoke from a list, in order. */
@@ -92,25 +101,17 @@ function renderFeed(
   );
 }
 
-describe("mapMessageListPage", () => {
-  it("parses the recorded fixture into blocks in reading order", () => {
-    const page = mapMessageListPage(FIXTURE.response);
+describe("readHistoryReply", () => {
+  it("accepts a page and refuses a reply that carries none", () => {
+    const reply = readHistoryReply(page([textBlock("b1", "Hello")], "b1", true));
 
-    expect(page.hasMore).toBe(false);
-    expect(page.nextBefore).toBe("ui-msg-1");
-    expect(page.blocks.length).toBeGreaterThan(0);
-    // The fixture is newest first; the first block must be the oldest turn.
-    expect(page.blocks[0]).toMatchObject({
-      type: "text",
-      role: "user",
-      text: "Explain how this fixture home stores one conversation, then show the transcript header.",
-    });
-    // The newest turn is the task notification, so it has to be last.
-    expect(page.blocks[page.blocks.length - 1]?.type).toBe("notice");
-  });
+    expect(reply).toMatchObject({ hasMore: true, cursor: "b1", error: null });
+    expect(reply.blocks).toHaveLength(1);
 
-  it("rejects an answer that carries no page fields", () => {
-    expect(() => mapMessageListPage({ messages: [] })).toThrow(TypeError);
+    // The old wire page is exactly what must not arrive any more: it would mean the
+    // parse is back in this process, which is the bundle failure this change fixes.
+    expect(readHistoryReply({ messages: [] }).error).not.toBeNull();
+    expect(readHistoryReply({ blocks: "none" }).error).not.toBeNull();
   });
 });
 
@@ -126,37 +127,24 @@ describe("readConversationIdentity", () => {
 });
 
 describe("the desktop conversation feed host", () => {
-  it("asks for the fixed pair through the command channel", async () => {
-    const bridge = bridgeAnswering({
-      ok: true,
-      completion: "answered",
-      data: FIXTURE.response,
-    });
+  it("asks the history channel for the fixed pair", async () => {
+    const bridge = bridgeAnswering(page([textBlock("b1", "Hello")], null, false));
 
     renderFeed(bridge);
 
     await screen.findByTestId("message-block-list");
 
-    const payload = bridge.invoke.mock.calls[0]?.[1] as Record<string, unknown> | undefined;
-
-    expect(bridge.invoke.mock.calls[0]?.[0]).toBe(BRIDGE_CHANNEL_NAMES.commandInvoke);
-    expect(payload).toMatchObject({
-      capability: "message.list",
-      body: {
-        conversation_id: "conversation-1",
-        query: { agent_id: "agent-1", limit: 50, order: "desc" },
-      },
+    // The page size is not sent: it belongs to the module that reads the engine's
+    // answer, so a second copy of it here would be a second page size to keep.
+    expect(bridge.invoke.mock.calls[0]?.[0]).toBe(CONVERSATION_HISTORY_CHANNEL);
+    expect(bridge.invoke.mock.calls[0]?.[1]).toEqual({
+      agentId: "agent-1",
+      conversationId: "conversation-1",
     });
-    // `message.list` is unscoped on the wire; the agent is named in the query.
-    expect(Object.hasOwn(payload ?? {}, "runtime")).toBe(false);
   });
 
-  it("offers no history control when the page says has_more is false", async () => {
-    const bridge = bridgeAnswering({
-      ok: true,
-      completion: "answered",
-      data: FIXTURE.response,
-    });
+  it("offers no history control when the page says hasMore is false", async () => {
+    const bridge = bridgeAnswering(page([textBlock("b1", "Hello")], null, false));
 
     renderFeed(bridge);
 
@@ -167,16 +155,8 @@ describe("the desktop conversation feed host", () => {
 
   it("loads the older page with the returned cursor and puts it first", async () => {
     const bridge = bridgeAnswering(
-      {
-        ok: true,
-        completion: "answered",
-        data: { messages: [message("m2", "Newer")], next_before: "m2", has_more: true },
-      },
-      {
-        ok: true,
-        completion: "answered",
-        data: { messages: [message("m1", "Older")], next_before: null, has_more: false },
-      },
+      page([textBlock("m2", "Newer")], "m2", true),
+      page([textBlock("m1", "Older")], null, false),
     );
 
     renderFeed(bridge);
@@ -196,10 +176,10 @@ describe("the desktop conversation feed host", () => {
       ]),
     );
 
-    const second = bridge.invoke.mock.calls[1]?.[1] as Record<string, unknown> | undefined;
-
-    expect(second).toMatchObject({
-      body: { query: { before: "m2" } },
+    expect(bridge.invoke.mock.calls[1]?.[1]).toEqual({
+      agentId: "agent-1",
+      conversationId: "conversation-1",
+      before: "m2",
     });
     expect(screen.queryByRole("button", { name: "Load older messages" })).toBeNull();
   });
@@ -208,11 +188,7 @@ describe("the desktop conversation feed host", () => {
     let release: ((reply: unknown) => void) | undefined;
     const invoke = vi
       .fn()
-      .mockResolvedValueOnce({
-        ok: true,
-        completion: "answered",
-        data: { messages: [message("m2", "Newer")], next_before: "m2", has_more: true },
-      })
+      .mockResolvedValueOnce(page([textBlock("m2", "Newer")], "m2", true))
       .mockImplementationOnce(
         () =>
           new Promise((resolve) => {
@@ -236,38 +212,28 @@ describe("the desktop conversation feed host", () => {
     expect(screen.getByTestId("message-block-list")).toBeDefined();
 
     await act(async () => {
-      release?.({
-        ok: true,
-        completion: "answered",
-        data: { messages: [message("m1", "Older")], next_before: null, has_more: false },
-      });
+      release?.(page([textBlock("m1", "Older")], null, false));
     });
 
     expect(await screen.findByText("Older")).toBeDefined();
   });
 
-  it("shows the engine's own text when the engine refuses", async () => {
+  it("shows the refusal the main process returns", async () => {
     const bridge = bridgeAnswering({
-      ok: false,
-      code: "REJECTED",
-      detail: "the command was rejected",
-      engineText: "Agent agent-1 not found",
+      blocks: [],
+      hasMore: false,
+      cursor: null,
+      error: "Agent agent-1 not found",
     });
 
     renderFeed(bridge);
 
     expect(await screen.findByText("Agent agent-1 not found")).toBeDefined();
     expect(screen.getByRole("alert")).toBeDefined();
-    // The shell's own log detail must not replace what the engine said.
-    expect(screen.queryByText("the command was rejected")).toBeNull();
   });
 
   it("reports unavailable without asking when the shell has no identity", async () => {
-    const bridge = bridgeAnswering({
-      ok: true,
-      completion: "answered",
-      data: FIXTURE.response,
-    });
+    const bridge = bridgeAnswering(page([textBlock("b1", "Hello")], null, false));
 
     renderFeed(bridge, null);
 

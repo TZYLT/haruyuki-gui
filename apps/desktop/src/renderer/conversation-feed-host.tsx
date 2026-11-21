@@ -2,8 +2,8 @@
  * The desktop shell's provider for the conversation-history seam.
  *
  * The page layer owns the context and the states; this module is the shell half:
- * which conversation to ask about, how one page becomes blocks, and what the
- * context says while the engine is being asked.
+ * which conversation to ask about, what the context says while the main process
+ * is being asked, and how one reply becomes the page's blocks.
  *
  * Why the identity is a prop rather than something this module discovers
  *   The engine owns both halves: an agent id is its own, and the conversation an
@@ -14,24 +14,27 @@
  *   source of truth for a fact the engine owns, so it accepts the pair and reports
  *   `unavailable` when it has none.
  *
- * Why the parser is reached through `createContentModel`
- *   `parseHistoryPage` is module-local to `@haruyuki/core` by that package's
- *   contract; the exported history path is the content model's `parseMessages`,
- *   which calls it and keeps no state between pages. Reimplementing the parse in
- *   the shell, or deep-importing another package's internals, would be two ways
- *   to read the same wire page.
+ * Why the page is read over the bridge, not with a command call and a parser
+ *   `@haruyuki/core` is a Node package: its engine transport reaches `node:module`,
+ *   so a renderer bundle that value-imports it throws while the module graph loads.
+ *   That failure happens before React renders, which is why it took the whole window
+ *   down rather than one page. The content model is the only value the renderer
+ *   wanted from that package, so the parse moved to the main process
+ *   (`main/runtime/conversation-history.ts`) and this module receives blocks. Every
+ *   remaining import of `@haruyuki/core` under `src/renderer` is a type import, and a
+ *   source scan keeps it that way.
  *
- * Why a page is reversed before parsing
- *   The wire pages newest first (`order: "desc"`, which the request states
- *   explicitly), and a conversation is read oldest first. Reversing one page is
- *   enough because the cursor is the page's oldest message id, not an index:
- *   the next request asks for what precedes that message, not for the next slot.
+ * Why the reply is narrowed again here
+ *   The value crossed `ipcRenderer.invoke`, so it is data, not a typed page. A main
+ *   process built a version earlier can answer with a shape this renderer has not
+ *   seen, and a page that destructured it blind would crash instead of showing a
+ *   refusal. Narrowing once here keeps that decision out of the state machine.
  *
- * Why the request does not ask for one extra row
- *   The response carries `has_more`, so the page size is exactly the page size.
- *   Asking for one more row and inferring "there is probably another page" from
- *   its presence would be a second rule for a fact the wire already states, and
- *   the two rules could disagree on an exactly-full page.
+ * Why the cursor is the page's oldest message id, not an index
+ *   The next request asks for what precedes that message, not for the next slot, so
+ *   one reversed page is enough to append the older page in front of it. A `has_more`
+ *   without a cursor cannot be followed; the host treats that as the end, because the
+ *   alternative is a control that does nothing.
  */
 
 import {
@@ -44,17 +47,14 @@ import {
   type ReactNode,
 } from "react";
 
-import { createContentModel, type CommandReply, type SourceMessage } from "@haruyuki/core";
 import type { Block } from "@haruyuki/protocol";
 import { ConversationFeedProvider, type ConversationFeedValue } from "@haruyuki/ui";
 
-import { createCommandClient } from "./command.js";
-
-/** How many messages one request asks for. */
-const PAGE_LIMIT = 50;
-
-/** The capability this host reads. */
-const MESSAGE_LIST = "message.list";
+import {
+  CONVERSATION_HISTORY_CHANNEL,
+  type ConversationHistoryReply,
+  type ConversationHistoryRequest,
+} from "../shared/bridge.js";
 
 /**
  * The slice of `window.haruyuki` this module uses.
@@ -84,74 +84,46 @@ export interface ConversationFeedHostProps {
   readonly children: ReactNode;
 }
 
-/** One parsed page: blocks in reading order and the facts needed to page back. */
-export interface MessageListPage {
-  /** The page's blocks, oldest first. */
-  readonly blocks: readonly Block[];
-  /** Whether the engine says an older page exists. */
-  readonly hasMore: boolean;
-  /** The oldest message id of this page, to pass as the next `before`. */
-  readonly nextBefore: string | null;
-}
-
-/** Read the engine's page off a response, or throw when it is not one. */
+/** @param value any value @returns whether it is a non-array object */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/**
- * Turn one `message.list` answer into blocks.
- *
- * Accepts the whole response frame as the recorder wrote it as well as the payload
- * the command layer hands back: both carry the three fields read here, and the
- * frame's `type`, `request_id` and `success` are transport facts this mapping does
- * not need.
- *
- * @param response the engine's answer, untrusted
- * @returns the page's blocks and paging facts
- * @throws TypeError when the answer does not carry the three required fields
- */
-export function mapMessageListPage(response: unknown): MessageListPage {
-  if (!isRecord(response)) {
-    throw new TypeError("message.list answered without a page object");
-  }
-
-  const messages = response["messages"];
-  if (!Array.isArray(messages)) {
-    throw new TypeError("message.list answered without a message array");
-  }
-
-  const hasMore = response["has_more"];
-  if (typeof hasMore !== "boolean") {
-    throw new TypeError("message.list answered without a has_more flag");
-  }
-
-  const nextBefore = response["next_before"];
-  if (nextBefore !== null && typeof nextBefore !== "string") {
-    throw new TypeError("message.list answered without a next_before cursor");
-  }
-
-  // The model's history path keeps nothing between calls, so a fresh model per
-  // page is equivalent to calling the parser directly.
-  const blocks = createContentModel().parseMessages(
-    [...messages].reverse() as readonly SourceMessage[],
-  );
-
-  return { blocks, hasMore, nextBefore };
+/** A reply that carries no page and one reason. */
+function refused(error: string): ConversationHistoryReply {
+  return { blocks: [], hasMore: false, cursor: null, error };
 }
 
 /**
- * The text an engine refusal should show.
+ * Read the main process's answer, without trusting its shape.
  *
- * The engine's own sentence first: it is the only text that can tell a user why
- * this conversation was refused. The shell's `detail` is a log line, and the code
- * is the last resort when the refusal carried neither.
+ * Unknown extra fields are dropped rather than forwarded: the reply type is the
+ * whole contract a page may rely on.
  *
- * @param reply the failed command reply
- * @returns the text for the error state
+ * @param raw the untrusted answer from the preload
+ * @returns the page, or a refusal naming what could not be read
  */
-function refusalText(reply: Extract<CommandReply, { readonly ok: false }>): string {
-  return reply.engineText ?? reply.detail ?? reply.code;
+export function readHistoryReply(raw: unknown): ConversationHistoryReply {
+  if (!isRecord(raw)) return refused("the history reply is not a page object");
+
+  const blocks = raw["blocks"];
+  const hasMore = raw["hasMore"];
+  const cursor = raw["cursor"];
+  const error = raw["error"];
+
+  if (!Array.isArray(blocks) || typeof hasMore !== "boolean") {
+    return refused("the history reply carries no page");
+  }
+
+  if (cursor !== null && typeof cursor !== "string") {
+    return refused("the history reply carries no cursor");
+  }
+
+  if (error !== null && typeof error !== "string") {
+    return refused("the history reply carries no status");
+  }
+
+  return { blocks: blocks as readonly Block[], hasMore, cursor, error };
 }
 
 /**
@@ -178,24 +150,22 @@ export function readConversationIdentity(search: string): ConversationIdentity |
   return { agentId, conversationId };
 }
 
-/** The request body for one page; the pair is named in the query, not in a scope. */
+/**
+ * The request body for one page.
+ *
+ * `limit` is left out on purpose: the page size belongs to the module that reads
+ * the engine's answer, and a copy here would drift from it. `before` is absent
+ * for the newest page and names the oldest message already held otherwise.
+ */
 function requestBody(
   identity: ConversationIdentity,
   cursor: string | null,
-): Record<string, unknown> {
-  const query: Record<string, unknown> = {
-    agent_id: identity.agentId,
-    limit: PAGE_LIMIT,
-    // Stated rather than left to the engine's default: the mapping reverses the
-    // page, and a future default change must not silently flip the conversation.
-    order: "desc",
+): ConversationHistoryRequest {
+  return {
+    agentId: identity.agentId,
+    conversationId: identity.conversationId,
+    ...(cursor === null ? {} : { before: cursor }),
   };
-
-  if (cursor !== null) {
-    query["before"] = cursor;
-  }
-
-  return { conversation_id: identity.conversationId, query };
 }
 
 /** The feed state the host renders from; `loadOlder` is added by the provider. */
@@ -233,8 +203,6 @@ export function ConversationFeedHost({
   identity,
   children,
 }: ConversationFeedHostProps): ReactElement {
-  const client = useMemo(() => (bridge === null ? null : createCommandClient(bridge)), [bridge]);
-
   // The request is keyed on the two ids, not on the object that carries them. The pair
   // can arrive after mount, and a parent that publishes a fresh object for the same
   // conversation would otherwise restart the load and throw away the pages already
@@ -247,7 +215,7 @@ export function ConversationFeedHost({
   );
 
   const [state, setState] = useState<FeedState>(() =>
-    client === null || known === null ? UNAVAILABLE : LOADING,
+    bridge === null || known === null ? UNAVAILABLE : LOADING,
   );
 
   /** The cursor for the next older page; `null` asks for the newest page. */
@@ -259,7 +227,7 @@ export function ConversationFeedHost({
 
   const load = useCallback(
     async (cursor: string | null): Promise<void> => {
-      if (client === null || known === null || pending.current) return;
+      if (bridge === null || known === null || pending.current) return;
 
       pending.current = true;
       const run = generation.current;
@@ -276,40 +244,18 @@ export function ConversationFeedHost({
       }));
 
       try {
-        const reply = await client.invoke(MESSAGE_LIST, requestBody(known, cursor));
+        const raw = await bridge.invoke(CONVERSATION_HISTORY_CHANNEL, requestBody(known, cursor));
 
         if (run !== generation.current) return;
 
-        if (!reply.ok) {
+        const page = readHistoryReply(raw);
+
+        if (page.error !== null) {
           setState((current) => ({
             status: "error",
             blocks: current.blocks,
             hasMore: current.hasMore,
-            error: refusalText(reply),
-          }));
-          return;
-        }
-
-        if (reply.completion !== "answered") {
-          setState((current) => ({
-            status: "error",
-            blocks: current.blocks,
-            hasMore: current.hasMore,
-            error: "the engine sent no message page",
-          }));
-          return;
-        }
-
-        let page: MessageListPage;
-
-        try {
-          page = mapMessageListPage(reply.data);
-        } catch (error) {
-          setState((current) => ({
-            status: "error",
-            blocks: current.blocks,
-            hasMore: current.hasMore,
-            error: error instanceof Error ? error.message : "the message page could not be read",
+            error: page.error,
           }));
           return;
         }
@@ -317,8 +263,8 @@ export function ConversationFeedHost({
         // A `has_more` without a cursor cannot be followed; treating the end as
         // reached is the one answer that does not leave a control that does
         // nothing.
-        const hasMore = page.hasMore && page.nextBefore !== null;
-        nextBefore.current = page.nextBefore;
+        const hasMore = page.hasMore && page.cursor !== null;
+        nextBefore.current = page.cursor;
 
         setState((current) => {
           const blocks = cursor === null ? page.blocks : [...page.blocks, ...current.blocks];
@@ -345,7 +291,7 @@ export function ConversationFeedHost({
         }
       }
     },
-    [client, known],
+    [bridge, known],
   );
 
   useEffect(() => {
@@ -353,7 +299,7 @@ export function ConversationFeedHost({
     pending.current = false;
     nextBefore.current = null;
 
-    if (client === null || known === null) {
+    if (bridge === null || known === null) {
       setState(UNAVAILABLE);
       return;
     }
@@ -366,7 +312,7 @@ export function ConversationFeedHost({
       generation.current += 1;
       pending.current = false;
     };
-  }, [client, known, load]);
+  }, [bridge, known, load]);
 
   const loadOlder = useCallback(async (): Promise<void> => {
     // The error state's retry is the same request: with no cursor it asks for the
