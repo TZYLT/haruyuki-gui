@@ -14,8 +14,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  FONT_SCALES,
+  FONT_SCALE_TOKENS,
   MIN_RATIO_BODY_TEXT,
   MIN_RATIO_LARGE_TEXT_OR_ICON,
+  SCALE_TOKENS,
   THEMES,
   THEME_COMBINATIONS,
   contrastRatio,
@@ -24,7 +27,7 @@ import {
   relativeLuminance,
   themeKey,
 } from "./index.js";
-import type { Palette } from "./palettes.js";
+import type { FontScale, Palette } from "./index.js";
 
 /** The three surface steps a foreground can land on. */
 const SURFACES = ["--ui-color-surface-1", "--ui-color-surface-2", "--ui-color-surface-3"] as const;
@@ -81,6 +84,198 @@ const ANSI_BRIGHT = [
 const TERMINAL_BACKGROUND = "--ui-code-bg";
 
 /**
+ * The WCAG large-text boundaries, in CSS pixels.
+ *
+ * WCAG 2.1 section 1.4.3 allows 3:1 for "large text": at least 18pt, or at
+ * least 14pt bold. At the 96dpi CSS reference resolution 18pt is exactly 24px
+ * and 14pt is (14 / 72) * 96 = 18.666...px. The bold clause is deliberately the
+ * 700 weight: this package's display step uses weight 600, which is heavier
+ * than body text but is not the "bold" the exception is written for, and
+ * reading 600 as bold would let a 20px title drop to 3:1 on the strength of a
+ * weight nobody called bold.
+ *
+ * Both comparisons are inclusive because "at least 18 point" includes 18
+ * point: 24px is exactly on the boundary and counts as large, so 23.99px takes
+ * 4.5:1 where 24px takes 3:1. No component sets a 24px text size today; the
+ * terminal is the one place the package can reach it, at its maximum zoom.
+ */
+const LARGE_TEXT_PX = 24;
+const LARGE_BOLD_TEXT_PX = (14 / 72) * 96;
+const BOLD_WEIGHT = 700;
+
+/** The six size steps a component can set text at. */
+type SizeStep =
+  | "--ui-font-size-1"
+  | "--ui-font-size-2"
+  | "--ui-font-size-3"
+  | "--ui-font-size-4"
+  | "--ui-font-size-5"
+  | "--ui-font-size-6";
+
+/**
+ * One size and weight a component sets text at.
+ *
+ * A step name rather than a px value, because the density axis resolves the
+ * same step to a different size. Reading the token table is what makes the
+ * matrix follow `data-font-scale` instead of a copy of today's px values.
+ */
+interface RenderedText {
+  readonly step: SizeStep;
+  readonly weight: number;
+}
+
+/** Caption and chip text: 12px at every density. */
+const CAPTION: RenderedText = { step: "--ui-font-size-1", weight: 400 };
+
+/** The compact control step: sm buttons, 12-14px depending on density. */
+const COMPACT_CONTROL: RenderedText = { step: "--ui-font-size-2", weight: 500 };
+
+/** Body copy: 14px at every density. */
+const BODY: RenderedText = { step: "--ui-font-size-3", weight: 400 };
+
+/** Default control labels: the body step at the control weight. */
+const CONTROL_LABEL: RenderedText = { step: "--ui-font-size-3", weight: 500 };
+
+/** Empty-state title: the reading step, 15-17px, at weight 600. */
+const READING_TITLE: RenderedText = { step: "--ui-font-size-4", weight: 600 };
+
+/** Page and dialog titles: 20px at weight 600. */
+const DISPLAY_TITLE: RenderedText = { step: "--ui-font-size-5", weight: 600 };
+
+/** A text pair, with every size and weight a component sets it at. */
+interface TextPair {
+  readonly foreground: string;
+  readonly background: string;
+  readonly renderedAt: readonly RenderedText[];
+}
+
+/** A pair that 1.4.11 measures: borders, dividers, icon strokes, switch parts. */
+interface NonTextPair {
+  readonly foreground: string;
+  readonly background: string;
+}
+
+/**
+ * Every text pair a component renders, with its sizes.
+ *
+ * Where a pair appears at several sizes, all of them are listed and the
+ * strictest threshold wins: a colour that is body copy somewhere cannot take
+ * the large-text allowance because it is a title somewhere else.
+ */
+const TEXT_PAIRS: readonly TextPair[] = [
+  ...SURFACES.flatMap((surface) => [
+    {
+      foreground: "--ui-color-neutral-1",
+      background: surface,
+      renderedAt: [CAPTION, BODY, READING_TITLE, DISPLAY_TITLE],
+    },
+    {
+      foreground: "--ui-color-neutral-2",
+      background: surface,
+      renderedAt: [CAPTION, BODY],
+    },
+  ]),
+  {
+    // The accent as text/icon colour on the page surface. The focus ring is the
+    // visible instance today; a link will be the next one, so the assertion is
+    // the text threshold rather than the 3:1 a ring alone would need.
+    foreground: "--ui-color-accent-1",
+    background: "--ui-color-surface-1",
+    renderedAt: [BODY],
+  },
+  {
+    // The selected option in a popup, on the popup's own surface.
+    foreground: "--ui-color-accent-1",
+    background: "--ui-color-surface-2",
+    renderedAt: [CONTROL_LABEL],
+  },
+  {
+    // The accent tag: accent text on its subtle accent fill.
+    foreground: "--ui-color-accent-1",
+    background: "--ui-color-accent-3",
+    renderedAt: [CAPTION],
+  },
+  ...["--ui-color-accent-1", "--ui-color-accent-2", "--ui-color-danger-1"].flatMap((fill) => [
+    {
+      // The label on a filled control: primary, its hover state and danger.
+      foreground: "--ui-color-static-1",
+      background: fill,
+      renderedAt: [COMPACT_CONTROL, CONTROL_LABEL],
+    },
+  ]),
+  ...STATUS_FAMILIES.flatMap((family) => [
+    {
+      // The alert banner, the status tag and the danger button's hover, where
+      // the fill inverts, all put family-1 on family-2.
+      foreground: `--ui-color-${family}-1`,
+      background: `--ui-color-${family}-2`,
+      renderedAt: [CAPTION, BODY, CONTROL_LABEL],
+    },
+    {
+      // The same status colour as inline text on the page surface.
+      foreground: `--ui-color-${family}-1`,
+      background: "--ui-color-surface-1",
+      renderedAt: [BODY],
+    },
+  ]),
+];
+
+/** Every pair 1.4.11 measures, against the three surfaces it appears on. */
+const NON_TEXT_PAIRS: readonly NonTextPair[] = [
+  ...SURFACES.map((surface) => ({ foreground: "--ui-color-neutral-3", background: surface })),
+  // The switch thumb against its off track and its on track.
+  { foreground: "--ui-color-static-1", background: "--ui-color-neutral-3" },
+  { foreground: "--ui-color-static-1", background: "--ui-color-accent-1" },
+];
+
+/**
+ * @param sizePx rendered font size
+ * @param weight rendered font weight
+ * @returns the WCAG AA ratio that size and weight must reach
+ */
+function minimumRatio(sizePx: number, weight: number): number {
+  if (sizePx >= LARGE_TEXT_PX) return MIN_RATIO_LARGE_TEXT_OR_ICON;
+
+  if (weight >= BOLD_WEIGHT && sizePx >= LARGE_BOLD_TEXT_PX) {
+    return MIN_RATIO_LARGE_TEXT_OR_ICON;
+  }
+
+  return MIN_RATIO_BODY_TEXT;
+}
+
+/**
+ * Resolve a size step for a density, following the same base-then-override
+ * order the emitted stylesheet uses.
+ *
+ * @param scale density step
+ * @param step size token
+ * @returns size in px
+ */
+function sizeAt(scale: FontScale, step: SizeStep): number {
+  const value = FONT_SCALE_TOKENS[scale][step] ?? SCALE_TOKENS[step];
+
+  // A missing step is a broken size table, not a pair to measure: failing here
+  // names the step instead of comparing against NaN (every comparison against
+  // NaN is false, so the matrix would pass while checking nothing).
+  if (value === undefined) throw new Error(`${step} has no size in the ${scale} density`);
+
+  return Number.parseFloat(value);
+}
+
+/**
+ * The strictest threshold across the sizes a pair renders at.
+ *
+ * @param pair text pair
+ * @param scale density step
+ * @returns minimum ratio the pair must reach
+ */
+function thresholdFor(pair: TextPair, scale: FontScale): number {
+  return Math.max(
+    ...pair.renderedAt.map(({ step, weight }) => minimumRatio(sizeAt(scale, step), weight)),
+  );
+}
+
+/**
  * @param key theme key
  * @returns the theme's tokens narrowed to palette entries
  */
@@ -123,143 +318,83 @@ describe("contrast primitives", () => {
 });
 
 describe("palette contrast", () => {
-  it("keeps primary text readable on every surface, in every theme", () => {
-    for (const key of Object.keys(THEMES)) {
-      const tokens = paletteOf(key);
+  it("keeps every rendered text pair above the threshold for its size", () => {
+    // The threshold is resolved from the size and weight the pair is actually
+    // set at, through the density table, rather than from one global number.
+    // Step 2 and step 4 are the only sizes the density axis moves, so those are
+    // the two rows where a reader's choice can reach the assertion at all.
+    for (const attrs of THEME_COMBINATIONS) {
+      const tokens = paletteOf(themeKey(attrs));
 
-      for (const surface of SURFACES) {
-        const ratio = contrastRatio(
-          tokens["--ui-color-neutral-1"] as string,
-          tokens[surface] as string,
-        );
+      for (const scale of FONT_SCALES) {
+        for (const pair of TEXT_PAIRS) {
+          const minimum = thresholdFor(pair, scale);
+          const ratio = contrastRatio(
+            tokens[pair.foreground] as string,
+            tokens[pair.background] as string,
+          );
 
-        expect(ratio, `neutral-1 on ${surface} in ${key}`).toBeGreaterThanOrEqual(
-          MIN_RATIO_BODY_TEXT,
-        );
+          expect(
+            ratio,
+            `${pair.foreground} on ${pair.background} at ${scale} in ${themeKey(attrs)} ` +
+              `(needs ${minimum}:1 at this size)`,
+          ).toBeGreaterThanOrEqual(minimum);
+        }
       }
     }
   });
 
-  it("keeps secondary text readable on every surface, in every theme", () => {
-    for (const key of Object.keys(THEMES)) {
-      const tokens = paletteOf(key);
+  it("keeps every component boundary and icon stroke at the non-text threshold", () => {
+    // 1.4.11 has no size axis: a border, a divider or an icon stroke is 3:1 at
+    // any text size, so the density loop changes nothing here. It is still
+    // enumerated, so a pair that only rendered at one density could not hide.
+    for (const attrs of THEME_COMBINATIONS) {
+      const tokens = paletteOf(themeKey(attrs));
 
-      for (const surface of SURFACES) {
-        const ratio = contrastRatio(
-          tokens["--ui-color-neutral-2"] as string,
-          tokens[surface] as string,
-        );
+      for (const scale of FONT_SCALES) {
+        for (const pair of NON_TEXT_PAIRS) {
+          const ratio = contrastRatio(
+            tokens[pair.foreground] as string,
+            tokens[pair.background] as string,
+          );
 
-        expect(ratio, `neutral-2 on ${surface} in ${key}`).toBeGreaterThanOrEqual(
-          MIN_RATIO_BODY_TEXT,
-        );
+          expect(
+            ratio,
+            `${pair.foreground} on ${pair.background} at ${scale} in ${themeKey(attrs)}`,
+          ).toBeGreaterThanOrEqual(MIN_RATIO_LARGE_TEXT_OR_ICON);
+        }
       }
     }
   });
 
-  it("keeps borders and icon strokes at the non-text threshold", () => {
-    for (const key of Object.keys(THEMES)) {
-      const tokens = paletteOf(key);
+  it("moves the threshold exactly at the WCAG boundaries", () => {
+    // Pinned on both sides of each boundary. The next person to change a size
+    // token needs to see that one pixel across 24px, or a weight crossing 700,
+    // changes which threshold the matrix above applies to.
+    expect(minimumRatio(LARGE_TEXT_PX - 0.01, 400)).toBe(MIN_RATIO_BODY_TEXT);
+    expect(minimumRatio(LARGE_TEXT_PX, 400)).toBe(MIN_RATIO_LARGE_TEXT_OR_ICON);
 
-      for (const surface of SURFACES) {
-        const ratio = contrastRatio(
-          tokens["--ui-color-neutral-3"] as string,
-          tokens[surface] as string,
-        );
+    expect(minimumRatio(LARGE_BOLD_TEXT_PX - 0.01, BOLD_WEIGHT)).toBe(MIN_RATIO_BODY_TEXT);
+    expect(minimumRatio(LARGE_BOLD_TEXT_PX, BOLD_WEIGHT)).toBe(MIN_RATIO_LARGE_TEXT_OR_ICON);
 
-        expect(ratio, `neutral-3 on ${surface} in ${key}`).toBeGreaterThanOrEqual(
-          MIN_RATIO_LARGE_TEXT_OR_ICON,
-        );
-      }
-    }
+    // Above the pixel boundary but at weight 600, which is not the bold clause.
+    expect(minimumRatio(LARGE_BOLD_TEXT_PX + 1, 600)).toBe(MIN_RATIO_BODY_TEXT);
   });
 
-  it("keeps the accent readable on the base surface", () => {
-    for (const key of Object.keys(THEMES)) {
-      const tokens = paletteOf(key);
-      const ratio = contrastRatio(
-        tokens["--ui-color-accent-1"] as string,
-        tokens["--ui-color-surface-1"] as string,
-      );
-
-      expect(ratio, `accent-1 in ${key}`).toBeGreaterThanOrEqual(MIN_RATIO_BODY_TEXT);
-    }
-  });
-
-  it("keeps a label readable on a filled control in every theme", () => {
-    // `static-1` is what a filled control puts its label in: the primary button
-    // (on `accent-1`), its hover state (on `accent-2`) and the danger button (on
-    // `danger-1`). It is asserted **as used**, not as "whichever of static-1 and
-    // static-2 happens to pass": the previous version took
-    // `Math.max(ratio(static-1), ratio(static-2))`, which cannot fail for any
-    // palette, and it therefore reported green while the dark themes rendered
-    // white label on light blue at 2.33:1.
-    for (const key of Object.keys(THEMES)) {
-      const tokens = paletteOf(key);
-      const label = tokens["--ui-color-static-1"] as string;
-
-      for (const fill of ["--ui-color-accent-1", "--ui-color-accent-2", "--ui-color-danger-1"]) {
-        const ratio = contrastRatio(label, tokens[fill] as string);
-
-        expect(ratio, `static-1 on ${fill} in ${key}`).toBeGreaterThanOrEqual(MIN_RATIO_BODY_TEXT);
-      }
-    }
-  });
-
-  it("keeps the switch thumb visible against both of its tracks", () => {
-    // The thumb is `static-1`; the track is `neutral-3` when off and `accent-1`
-    // when on. A thumb that matches its track is a switch that does not show its
-    // state, so this is the non-text threshold rather than a text one for the
-    // off state -- but the on state has to beat the text threshold too, because
-    // the same colour is the label of a filled button.
-    for (const key of Object.keys(THEMES)) {
-      const tokens = paletteOf(key);
-      const thumb = tokens["--ui-color-static-1"] as string;
-
-      expect(
-        contrastRatio(thumb, tokens["--ui-color-neutral-3"] as string),
-        `thumb on the off track in ${key}`,
-      ).toBeGreaterThanOrEqual(MIN_RATIO_LARGE_TEXT_OR_ICON);
-
-      expect(
-        contrastRatio(thumb, tokens["--ui-color-accent-1"] as string),
-        `thumb on the on track in ${key}`,
-      ).toBeGreaterThanOrEqual(MIN_RATIO_LARGE_TEXT_OR_ICON);
-    }
-  });
-
-  it("keeps every status foreground readable on its own subtle background", () => {
-    for (const key of Object.keys(THEMES)) {
-      const tokens = paletteOf(key);
-
-      for (const family of STATUS_FAMILIES) {
-        const ratio = contrastRatio(
-          tokens[`--ui-color-${family}-1`] as string,
-          tokens[`--ui-color-${family}-2`] as string,
-        );
-
-        expect(ratio, `${family}-1 on ${family}-2 in ${key}`).toBeGreaterThanOrEqual(
-          MIN_RATIO_BODY_TEXT,
-        );
-      }
-    }
-  });
-
-  it("keeps every status foreground readable on the base surface too", () => {
-    // A status colour appears as inline text at least as often as on its own
-    // background, so it needs both.
-    for (const key of Object.keys(THEMES)) {
-      const tokens = paletteOf(key);
-
-      for (const family of STATUS_FAMILIES) {
-        const ratio = contrastRatio(
-          tokens[`--ui-color-${family}-1`] as string,
-          tokens["--ui-color-surface-1"] as string,
-        );
-
-        expect(ratio, `${family}-1 on surface-1 in ${key}`).toBeGreaterThanOrEqual(
-          MIN_RATIO_BODY_TEXT,
-        );
+  it("pins that no rendered pair is large at any density", () => {
+    // This is the matrix's result, not an assumption: no component sets a pair
+    // at 18pt normal or 14pt bold, so the density axis cannot relax a threshold
+    // today. The closest cases are the reading step at `l` (17px, still below
+    // the 14pt-bold boundary) and the display step (20px at weight 600, below
+    // the bold clause). If a later size or weight change crosses a boundary,
+    // this test fails and the change has to be reviewed as a threshold
+    // decision instead of arriving as a silent relaxation.
+    for (const scale of FONT_SCALES) {
+      for (const pair of TEXT_PAIRS) {
+        expect(
+          thresholdFor(pair, scale),
+          `${pair.foreground} on ${pair.background} at ${scale}`,
+        ).toBe(MIN_RATIO_BODY_TEXT);
       }
     }
   });
@@ -297,6 +432,14 @@ describe("palette contrast", () => {
     // Any of the eight may therefore end up as the foreground of ordinary text on
     // the terminal background, so each one has to clear the body-text threshold
     // there rather than only in a designer's preview.
+    //
+    // This pair is outside the density loop on purpose: the terminal sets its
+    // own text size in px (9 to 24, default 13), so `data-font-scale` does not
+    // reach it. The threshold is the body one because the same colour renders at
+    // 9-13px, where 1.4.3 asks for 4.5:1. At the top of that range, 24px is
+    // exactly 18pt -- dead on the large-text boundary, where a normal-weight
+    // size would be allowed 3:1 -- but one token cannot carry two ratios, and
+    // the strictest size it renders at wins.
     for (const key of Object.keys(THEMES)) {
       const tokens = paletteOf(key);
 
@@ -314,7 +457,9 @@ describe("palette contrast", () => {
     // Bright is the high-intensity variant a program uses for emphasis. It is the
     // same text, so leaving it unmeasured would leave the emphasis case to
     // chance; the threshold is the non-text one because bright is a distinction
-    // on top of readable, not a second body colour.
+    // on top of readable, not a second body colour. That allowance is the
+    // palette's documented emphasis contract, not a size claim, so the terminal's
+    // own zoom range does not change it.
     for (const key of Object.keys(THEMES)) {
       const tokens = paletteOf(key);
 

@@ -1,0 +1,451 @@
+
+body {
+  margin: 0;
+  background-color: var(--ui-color-surface-1);
+  color: var(--ui-color-neutral-1);
+  font-family: var(--ui-font-family-body);
+  /* Unitless so line height follows each element's own font size, which is what
+     makes the same control the same height in Chinese and in English. */
+  line-height: var(--ui-font-lineHeight-2);
+}
+
+
+:root[data-theme="dark"][data-contrast="high"] {
+  --ui-code-bg: #14171b;
+  --ui-code-border: #8b95a2;
+  --ui-code-fg: #ffffff;
+  --ui-code-lineNumber: #c9d1da;
+  --ui-code-selection: #25395c;
+  --ui-color-accent-1: #a8c8ff;
+  --ui-color-accent-2: #c7dbff;
+  --ui-color-accent-3: #17233a;
+  --ui-color-danger-1: #ffc0ba;
+  --ui-color-danger-2: #2e1413;
+  --ui-color-info-1: #b3dbf5;
+  --ui-color-info-2: #101f29;
+  --ui-color-neutral-1: #ffffff;
+  --ui-color-neutral-2: #c9d1da;
+  --ui-color-neutral-3: #8b95a2;
+  --ui-color-scrim: rgb(0 0 0 / 72%);
+  --ui-color-shadow: rgb(0 0 0 / 60%);
+  --ui-color-static-1: #0b0d10;
+  --ui-color-static-2: #000000;
+  --ui-color-success-1: #aae8c4;
+  --ui-color-success-2: #12251a;
+  --ui-color-surface-1: #0b0d10;
+  --ui-color-surface-2: #14171b;
+  --ui-color-surface-3: #1c2026;
+  --ui-color-warning-1: #ffd79a;
+  --ui-color-warning-2: #2b2010;
+  --ui-diff-add: #12251a;
+  --ui-diff-bg: #0b0d10;
+  --ui-diff-inlineAdd: #1e4030;
+  --ui-diff-inlineRemove: #4a1f1d;
+  --ui-diff-remove: #2e1413;
+  --ui-diff-unchanged: #14171b;
+  --ui-font-family-body: system-ui, -apple-system, "Segoe UI", "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --ui-font-family-code: "Cascadia Code", "Fira Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+  --ui-font-family-terminal: "Cascadia Mono", "DejaVu Sans Mono", Consolas, "Liberation Mono", monospace;
+  --ui-font-letterSpacing-1: 0;
+  --ui-font-letterSpacing-2: 0.02em;
+  --ui-font-lineHeight-1: 1.25;
+  --ui-font-lineHeight-2: 1.5;
+  --ui-font-lineHeight-3: 1.75;
+  --ui-font-size-1: 12px;
+  --ui-font-size-2: 13px;
+  --ui-font-size-3: 14px;
+  --ui-font-size-4: 16px;
+  --ui-font-size-5: 20px;
+  --ui-font-size-6: 24px;
+  --ui-font-weight-1: 400;
+  --ui-font-weight-2: 500;
+  --ui-font-weight-3: 600;
+  --ui-font-weight-4: 700;
+  --ui-math-bg: #0b0d10;
+  --ui-math-error: #ffc0ba;
+  --ui-math-fg: #ffffff;
+  --ui-motion-duration-1: 100ms;
+  --ui-motion-duration-2: 160ms;
+  --ui-motion-duration-3: 240ms;
+  --ui-motion-easing-1: cubic-bezier(0.2, 0, 0.2, 1);
+  --ui-motion-easing-2: cubic-bezier(0.4, 0, 1, 1);
+  --ui-radius-1: 4px;
+  --ui-radius-2: 6px;
+  --ui-radius-3: 10px;
+  --ui-space-0: 0px;
+  --ui-space-1: 2px;
+  --ui-space-10: 40px;
+  --ui-space-11: 48px;
+  --ui-space-12: 64px;
+  --ui-space-2: 4px;
+  --ui-space-3: 6px;
+  --ui-space-4: 8px;
+  --ui-space-5: 12px;
+  --ui-space-6: 16px;
+  --ui-space-7: 20px;
+  --ui-space-8: 24px;
+  --ui-space-9: 32px;
+  --ui-terminal-ansi-black: #8a929e;
+  --ui-terminal-ansi-blue: #93aee4;
+  --ui-terminal-ansi-brightBlack: #9ca3ad;
+  --ui-terminal-ansi-brightBlue: #c0d0ef;
+  --ui-terminal-ansi-brightCyan: #a0d8e4;
+  --ui-terminal-ansi-brightGreen: #9addb6;
+  --ui-terminal-ansi-brightMagenta: #edc2dd;
+  --ui-terminal-ansi-brightRed: #f1c5c3;
+  --ui-terminal-ansi-brightWhite: #f2f3f5;
+  --ui-terminal-ansi-brightYellow: #f1c983;
+  --ui-terminal-ansi-cyan: #58bad0;
+  --ui-terminal-ansi-green: #4bc37d;
+  --ui-terminal-ansi-magenta: #e097c5;
+  --ui-terminal-ansi-red: #e69a96;
+  --ui-terminal-ansi-white: #e3e5e8;
+  --ui-terminal-ansi-yellow: #e79f23;
+  --ui-z-base: 0;
+  --ui-z-dropdown: 1150;
+  --ui-z-overlay: 1100;
+  --ui-z-toast: 1200;
+  --ui-z-tooltip: 1300;
+}
+
+:root[data-theme="dark"][data-contrast="normal"] {
+  --ui-code-bg: #1e2127;
+  --ui-code-border: #3a4048;
+  --ui-code-fg: #eef1f5;
+  --ui-code-lineNumber: #a7b0bc;
+  --ui-code-selection: #2b3d5c;
+  --ui-color-accent-1: #79aaff;
+  --ui-color-accent-2: #9dbeff;
+  --ui-color-accent-3: #1c2c47;
+  --ui-color-danger-1: #ff9a92;
+  --ui-color-danger-2: #3a2020;
+  --ui-color-info-1: #86c8ee;
+  --ui-color-info-2: #172a35;
+  --ui-color-neutral-1: #eef1f5;
+  --ui-color-neutral-2: #a7b0bc;
+  --ui-color-neutral-3: #6c7684;
+  --ui-color-scrim: rgb(0 0 0 / 55%);
+  --ui-color-shadow: rgb(0 0 0 / 45%);
+  --ui-color-static-1: #121417;
+  --ui-color-static-2: #16181c;
+  --ui-color-success-1: #7fd7a3;
+  --ui-color-success-2: #1a2f24;
+  --ui-color-surface-1: #16181c;
+  --ui-color-surface-2: #1e2127;
+  --ui-color-surface-3: #262a31;
+  --ui-color-warning-1: #f0bb63;
+  --ui-color-warning-2: #352a17;
+  --ui-diff-add: #1a2f24;
+  --ui-diff-bg: #16181c;
+  --ui-diff-inlineAdd: #28472f;
+  --ui-diff-inlineRemove: #4d2a28;
+  --ui-diff-remove: #3a2020;
+  --ui-diff-unchanged: #1e2127;
+  --ui-font-family-body: system-ui, -apple-system, "Segoe UI", "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --ui-font-family-code: "Cascadia Code", "Fira Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+  --ui-font-family-terminal: "Cascadia Mono", "DejaVu Sans Mono", Consolas, "Liberation Mono", monospace;
+  --ui-font-letterSpacing-1: 0;
+  --ui-font-letterSpacing-2: 0.02em;
+  --ui-font-lineHeight-1: 1.25;
+  --ui-font-lineHeight-2: 1.5;
+  --ui-font-lineHeight-3: 1.75;
+  --ui-font-size-1: 12px;
+  --ui-font-size-2: 13px;
+  --ui-font-size-3: 14px;
+  --ui-font-size-4: 16px;
+  --ui-font-size-5: 20px;
+  --ui-font-size-6: 24px;
+  --ui-font-weight-1: 400;
+  --ui-font-weight-2: 500;
+  --ui-font-weight-3: 600;
+  --ui-font-weight-4: 700;
+  --ui-math-bg: #1a1d22;
+  --ui-math-error: #ff9a92;
+  --ui-math-fg: #eef1f5;
+  --ui-motion-duration-1: 100ms;
+  --ui-motion-duration-2: 160ms;
+  --ui-motion-duration-3: 240ms;
+  --ui-motion-easing-1: cubic-bezier(0.2, 0, 0.2, 1);
+  --ui-motion-easing-2: cubic-bezier(0.4, 0, 1, 1);
+  --ui-radius-1: 4px;
+  --ui-radius-2: 6px;
+  --ui-radius-3: 10px;
+  --ui-space-0: 0px;
+  --ui-space-1: 2px;
+  --ui-space-10: 40px;
+  --ui-space-11: 48px;
+  --ui-space-12: 64px;
+  --ui-space-2: 4px;
+  --ui-space-3: 6px;
+  --ui-space-4: 8px;
+  --ui-space-5: 12px;
+  --ui-space-6: 16px;
+  --ui-space-7: 20px;
+  --ui-space-8: 24px;
+  --ui-space-9: 32px;
+  --ui-terminal-ansi-black: #818995;
+  --ui-terminal-ansi-blue: #83a2e0;
+  --ui-terminal-ansi-brightBlack: #9097a2;
+  --ui-terminal-ansi-brightBlue: #b4c6ec;
+  --ui-terminal-ansi-brightCyan: #8ed0df;
+  --ui-terminal-ansi-brightGreen: #85d6a7;
+  --ui-terminal-ansi-brightMagenta: #e9b6d7;
+  --ui-terminal-ansi-brightRed: #eeb9b7;
+  --ui-terminal-ansi-brightWhite: #ecedef;
+  --ui-terminal-ansi-brightYellow: #eebe6a;
+  --ui-terminal-ansi-cyan: #3eafc9;
+  --ui-terminal-ansi-green: #3db66f;
+  --ui-terminal-ansi-magenta: #db87bc;
+  --ui-terminal-ansi-red: #e28a85;
+  --ui-terminal-ansi-white: #dbdde1;
+  --ui-terminal-ansi-yellow: #da9318;
+  --ui-z-base: 0;
+  --ui-z-dropdown: 1150;
+  --ui-z-overlay: 1100;
+  --ui-z-toast: 1200;
+  --ui-z-tooltip: 1300;
+}
+
+:root[data-theme="light"][data-contrast="high"] {
+  --ui-code-bg: #f2f4f6;
+  --ui-code-border: #5c646e;
+  --ui-code-fg: #000000;
+  --ui-code-lineNumber: #333a42;
+  --ui-code-selection: #cfe0fa;
+  --ui-color-accent-1: #0b3ea8;
+  --ui-color-accent-2: #082f80;
+  --ui-color-accent-3: #dbe8fb;
+  --ui-color-danger-1: #8c0f0a;
+  --ui-color-danger-2: #fbe4e2;
+  --ui-color-info-1: #083f63;
+  --ui-color-info-2: #d5eaf5;
+  --ui-color-neutral-1: #000000;
+  --ui-color-neutral-2: #333a42;
+  --ui-color-neutral-3: #5c646e;
+  --ui-color-scrim: rgb(0 0 0 / 60%);
+  --ui-color-shadow: rgb(0 0 0 / 28%);
+  --ui-color-static-1: #ffffff;
+  --ui-color-static-2: #000000;
+  --ui-color-success-1: #0a4429;
+  --ui-color-success-2: #d9f0e2;
+  --ui-color-surface-1: #ffffff;
+  --ui-color-surface-2: #f2f4f6;
+  --ui-color-surface-3: #ffffff;
+  --ui-color-warning-1: #5c3400;
+  --ui-color-warning-2: #fbeacd;
+  --ui-diff-add: #d9f0e2;
+  --ui-diff-bg: #ffffff;
+  --ui-diff-inlineAdd: #a9dcbc;
+  --ui-diff-inlineRemove: #f6bdb7;
+  --ui-diff-remove: #fbe4e2;
+  --ui-diff-unchanged: #f2f4f6;
+  --ui-font-family-body: system-ui, -apple-system, "Segoe UI", "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --ui-font-family-code: "Cascadia Code", "Fira Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+  --ui-font-family-terminal: "Cascadia Mono", "DejaVu Sans Mono", Consolas, "Liberation Mono", monospace;
+  --ui-font-letterSpacing-1: 0;
+  --ui-font-letterSpacing-2: 0.02em;
+  --ui-font-lineHeight-1: 1.25;
+  --ui-font-lineHeight-2: 1.5;
+  --ui-font-lineHeight-3: 1.75;
+  --ui-font-size-1: 12px;
+  --ui-font-size-2: 13px;
+  --ui-font-size-3: 14px;
+  --ui-font-size-4: 16px;
+  --ui-font-size-5: 20px;
+  --ui-font-size-6: 24px;
+  --ui-font-weight-1: 400;
+  --ui-font-weight-2: 500;
+  --ui-font-weight-3: 600;
+  --ui-font-weight-4: 700;
+  --ui-math-bg: #ffffff;
+  --ui-math-error: #8c0f0a;
+  --ui-math-fg: #000000;
+  --ui-motion-duration-1: 100ms;
+  --ui-motion-duration-2: 160ms;
+  --ui-motion-duration-3: 240ms;
+  --ui-motion-easing-1: cubic-bezier(0.2, 0, 0.2, 1);
+  --ui-motion-easing-2: cubic-bezier(0.4, 0, 1, 1);
+  --ui-radius-1: 4px;
+  --ui-radius-2: 6px;
+  --ui-radius-3: 10px;
+  --ui-space-0: 0px;
+  --ui-space-1: 2px;
+  --ui-space-10: 40px;
+  --ui-space-11: 48px;
+  --ui-space-12: 64px;
+  --ui-space-2: 4px;
+  --ui-space-3: 6px;
+  --ui-space-4: 8px;
+  --ui-space-5: 12px;
+  --ui-space-6: 16px;
+  --ui-space-7: 20px;
+  --ui-space-8: 24px;
+  --ui-space-9: 32px;
+  --ui-terminal-ansi-black: #060607;
+  --ui-terminal-ansi-blue: #1e3c78;
+  --ui-terminal-ansi-brightBlack: #515861;
+  --ui-terminal-ansi-brightBlue: #3f6fcf;
+  --ui-terminal-ansi-brightCyan: #287c8f;
+  --ui-terminal-ansi-brightGreen: #2b824f;
+  --ui-terminal-ansi-brightMagenta: #c43b92;
+  --ui-terminal-ansi-brightRed: #d03c35;
+  --ui-terminal-ansi-brightWhite: #757f8c;
+  --ui-terminal-ansi-brightYellow: #9a6811;
+  --ui-terminal-ansi-cyan: #16434e;
+  --ui-terminal-ansi-green: #18472b;
+  --ui-terminal-ansi-magenta: #6c2050;
+  --ui-terminal-ansi-red: #74201b;
+  --ui-terminal-ansi-white: #59616b;
+  --ui-terminal-ansi-yellow: #553909;
+  --ui-z-base: 0;
+  --ui-z-dropdown: 1150;
+  --ui-z-overlay: 1100;
+  --ui-z-toast: 1200;
+  --ui-z-tooltip: 1300;
+}
+
+:root[data-theme="light"][data-contrast="normal"] {
+  --ui-code-bg: #f7f8fa;
+  --ui-code-border: #dfe3e9;
+  --ui-code-fg: #1c1f23;
+  --ui-code-lineNumber: #5a6572;
+  --ui-code-selection: #dbe7fb;
+  --ui-color-accent-1: #1a5fd0;
+  --ui-color-accent-2: #1550b0;
+  --ui-color-accent-3: #e8f0fd;
+  --ui-color-danger-1: #b3261e;
+  --ui-color-danger-2: #fdeceb;
+  --ui-color-info-1: #0f5b8a;
+  --ui-color-info-2: #e6f2f9;
+  --ui-color-neutral-1: #1c1f23;
+  --ui-color-neutral-2: #5a6572;
+  --ui-color-neutral-3: #868e99;
+  --ui-color-scrim: rgb(0 0 0 / 40%);
+  --ui-color-shadow: rgb(0 0 0 / 12%);
+  --ui-color-static-1: #ffffff;
+  --ui-color-static-2: #1c1f23;
+  --ui-color-success-1: #17623c;
+  --ui-color-success-2: #e7f5ec;
+  --ui-color-surface-1: #ffffff;
+  --ui-color-surface-2: #f7f8fa;
+  --ui-color-surface-3: #ffffff;
+  --ui-color-warning-1: #8a5300;
+  --ui-color-warning-2: #fdf3e2;
+  --ui-diff-add: #e6f4ea;
+  --ui-diff-bg: #ffffff;
+  --ui-diff-inlineAdd: #c6e7d0;
+  --ui-diff-inlineRemove: #f8c9c4;
+  --ui-diff-remove: #fdecea;
+  --ui-diff-unchanged: #f7f8fa;
+  --ui-font-family-body: system-ui, -apple-system, "Segoe UI", "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --ui-font-family-code: "Cascadia Code", "Fira Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+  --ui-font-family-terminal: "Cascadia Mono", "DejaVu Sans Mono", Consolas, "Liberation Mono", monospace;
+  --ui-font-letterSpacing-1: 0;
+  --ui-font-letterSpacing-2: 0.02em;
+  --ui-font-lineHeight-1: 1.25;
+  --ui-font-lineHeight-2: 1.5;
+  --ui-font-lineHeight-3: 1.75;
+  --ui-font-size-1: 12px;
+  --ui-font-size-2: 13px;
+  --ui-font-size-3: 14px;
+  --ui-font-size-4: 16px;
+  --ui-font-size-5: 20px;
+  --ui-font-size-6: 24px;
+  --ui-font-weight-1: 400;
+  --ui-font-weight-2: 500;
+  --ui-font-weight-3: 600;
+  --ui-font-weight-4: 700;
+  --ui-math-bg: #fbfbfc;
+  --ui-math-error: #b3261e;
+  --ui-math-fg: #1c1f23;
+  --ui-motion-duration-1: 100ms;
+  --ui-motion-duration-2: 160ms;
+  --ui-motion-duration-3: 240ms;
+  --ui-motion-easing-1: cubic-bezier(0.2, 0, 0.2, 1);
+  --ui-motion-easing-2: cubic-bezier(0.4, 0, 1, 1);
+  --ui-radius-1: 4px;
+  --ui-radius-2: 6px;
+  --ui-radius-3: 10px;
+  --ui-space-0: 0px;
+  --ui-space-1: 2px;
+  --ui-space-10: 40px;
+  --ui-space-11: 48px;
+  --ui-space-12: 64px;
+  --ui-space-2: 4px;
+  --ui-space-3: 6px;
+  --ui-space-4: 8px;
+  --ui-space-5: 12px;
+  --ui-space-6: 16px;
+  --ui-space-7: 20px;
+  --ui-space-8: 24px;
+  --ui-space-9: 32px;
+  --ui-terminal-ansi-black: #101213;
+  --ui-terminal-ansi-blue: #274f9d;
+  --ui-terminal-ansi-brightBlack: #606873;
+  --ui-terminal-ansi-brightBlue: #547ed4;
+  --ui-terminal-ansi-brightCyan: #2d8a9f;
+  --ui-terminal-ansi-brightGreen: #309159;
+  --ui-terminal-ansi-brightMagenta: #cc54a0;
+  --ui-terminal-ansi-brightRed: #d6564f;
+  --ui-terminal-ansi-brightWhite: #858d99;
+  --ui-terminal-ansi-brightYellow: #ac7413;
+  --ui-terminal-ansi-cyan: #1d5a67;
+  --ui-terminal-ansi-green: #1f5e39;
+  --ui-terminal-ansi-magenta: #8f2b6a;
+  --ui-terminal-ansi-red: #992a24;
+  --ui-terminal-ansi-white: #656d79;
+  --ui-terminal-ansi-yellow: #704c0c;
+  --ui-z-base: 0;
+  --ui-z-dropdown: 1150;
+  --ui-z-overlay: 1100;
+  --ui-z-toast: 1200;
+  --ui-z-tooltip: 1300;
+}
+
+:root[data-theme="dark"][data-contrast="high"][data-font-scale="s"] {
+  --ui-font-size-2: 12px;
+  --ui-font-size-4: 15px;
+}
+
+:root[data-theme="dark"][data-contrast="high"][data-font-scale="l"] {
+  --ui-font-size-2: 14px;
+  --ui-font-size-4: 17px;
+}
+
+:root[data-theme="dark"][data-contrast="normal"][data-font-scale="s"] {
+  --ui-font-size-2: 12px;
+  --ui-font-size-4: 15px;
+}
+
+:root[data-theme="dark"][data-contrast="normal"][data-font-scale="l"] {
+  --ui-font-size-2: 14px;
+  --ui-font-size-4: 17px;
+}
+
+:root[data-theme="light"][data-contrast="high"][data-font-scale="s"] {
+  --ui-font-size-2: 12px;
+  --ui-font-size-4: 15px;
+}
+
+:root[data-theme="light"][data-contrast="high"][data-font-scale="l"] {
+  --ui-font-size-2: 14px;
+  --ui-font-size-4: 17px;
+}
+
+:root[data-theme="light"][data-contrast="normal"][data-font-scale="s"] {
+  --ui-font-size-2: 12px;
+  --ui-font-size-4: 15px;
+}
+
+:root[data-theme="light"][data-contrast="normal"][data-font-scale="l"] {
+  --ui-font-size-2: 14px;
+  --ui-font-size-4: 17px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ui-motion-duration-1: 0ms;
+    --ui-motion-duration-2: 0ms;
+    --ui-motion-duration-3: 0ms;
+  }
+}

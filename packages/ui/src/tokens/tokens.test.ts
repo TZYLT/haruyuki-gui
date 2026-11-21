@@ -129,6 +129,36 @@ describe("stylesheet generation", () => {
   });
 });
 
+/**
+ * The committed copy of the emitted stylesheet.
+ *
+ * A palette edit is invisible in review today: the tests above assert
+ * properties, and a property is still true when the accent moves one shade
+ * darker. `themeCss()` is the artefact a host serialises at build time, so the
+ * sheet itself is committed and diffed, the same way the protocol contract
+ * keeps its generated snapshot checked in instead of trusting the extractors
+ * alone.
+ *
+ * Regenerate it after an intended token change:
+ *
+ *   pnpm exec vitest run packages/ui/src/tokens -u
+ *
+ * `-u` goes after the path filter; before it, Vitest reads the filter as a
+ * test-name pattern and updates every snapshot in the repository. The
+ * comparison is line based and the sheet is one declaration per line, so a
+ * changed colour arrives as a one-line diff. The whole sheet stays literal
+ * rather than split per theme or hashed: it is a few hundred lines, every
+ * declaration is a decision a reviewer may need to see in context, and a hash
+ * would say only that something changed. Under CI a missing file fails the
+ * comparison; a local run creates it, which is how the baseline is first
+ * established.
+ */
+describe("emitted stylesheet baseline", () => {
+  it("matches the committed copy of the sheet", async () => {
+    await expect(themeCss()).toMatchFileSnapshot("./tokens.baseline.css");
+  });
+});
+
 describe("runtime injection", () => {
   it("inserts one style element and does not duplicate it", () => {
     const first = installTokens(document);
