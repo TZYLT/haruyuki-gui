@@ -15,7 +15,7 @@
  * What it does not prove: rendering, which needs a browser.
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { createEventMerger } from "@haruyuki/core";
@@ -68,7 +68,23 @@ function recordedFrames(): unknown[] {
   );
 }
 
-describe("a real recording through the live path", () => {
+/** Where the recorded turn lives; a scratch directory, so it can be absent. */
+const RECORDING = new URL(
+  "../../../../../../_research/engine-raw/a1a-verify.jsonl",
+  import.meta.url,
+);
+
+/**
+ * Whether the recording is on this machine.
+ *
+ * The recording is scratch output, not a fixture: it is a real engine run against
+ * a real key, and it is not committed. A clone without it — CI, or a machine that
+ * never ran the probe — must skip rather than fail, because the absence of one
+ * local capture says nothing about the code.
+ */
+const RECORDED = existsSync(RECORDING);
+
+describe.skipIf(!RECORDED)("a real recording through the live path", () => {
   it("becomes complete, addressed blocks", () => {
     const bodies: ContentUpdateBody[] = [];
 
