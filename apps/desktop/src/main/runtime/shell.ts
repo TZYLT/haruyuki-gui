@@ -43,6 +43,13 @@ import {
   type ConversationCommandInvoker,
 } from "./conversation.js";
 import { registerConversationHistoryIpc } from "./conversation-history.js";
+import { registerConversationSendIpc, registerDraftIpc } from "./page-channels.js";
+import { sendMessage, type SendResult } from "./conversation-send.js";
+import {
+  createConversationStarter,
+  type ConversationPair,
+  type ConversationStarter,
+} from "./conversation-start.js";
 import { openLogsDirectory } from "./log.js";
 import { computeRuntimeLayout, type RuntimeLayout } from "./layout.js";
 import { selectBundle } from "./selection.js";
@@ -100,6 +107,28 @@ export interface RuntimeShellDeps {
    * conversation" rather than waiting for a client it will never get.
    */
   readonly commands?: ConversationCommandInvoker;
+  /**
+   * Told the moment a send has bound a runtime.
+   *
+   * The live content path needs the conversation id before the first frame of the
+   * answer arrives, and it reads it from a cell the composition root owns. Waiting
+   * for the first frame would be waiting for the thing this callback exists to
+   * make possible, so the pair is published on the bind rather than on the send.
+   *
+   * Absent means no live path was assembled, and the pair stays inside the
+   * runtime.
+   */
+  readonly onConversation?: (pair: ConversationPair) => void;
+  /**
+   * The draft verbs, from the layout channel that already owns the store.
+   *
+   * Absent means the composition root assembled no layout, and a page that asks
+   * for its draft gets the refusal shape rather than a missing handler.
+   */
+  readonly drafts?: {
+    handleDraftGet(conversationId: string): Promise<{ text: string | null }>;
+    handleDraftSet(conversationId: string, text: string): Promise<unknown>;
+  };
 }
 
 /**
@@ -133,6 +162,24 @@ export class RuntimeController implements RuntimeChannelHost {
   private settling: Promise<void> | null = null;
   /** Which ready transition the in-flight resolution belongs to. */
   private settleGeneration = 0;
+  /**
+   * Whether a send has named the pair, which outranks the ready-time resolution.
+   *
+   * The two answers can land in either order: a send binds a runtime while the
+   * ready transition is still asking the engine for its agent list, and on a fresh
+   * home that question is answered "no agent" -- an answer that was true when it
+   * was asked and is false by the time it lands, because the send created one. The
+   * send's pair is the engine's own statement about the runtime it bound, so it
+   * wins.
+   */
+  private pairFromSend = false;
+  /**
+   * The runtime bind for this engine, or `null` before one became ready.
+   *
+   * Per engine, because a pair it remembers names a runtime the engine holds: a
+   * starter carried across a restart would skip the switch the new process needs.
+   */
+  private starter: ConversationStarter | null = null;
   private readonly layout: RuntimeLayout;
   private readonly deps: RuntimeShellDeps;
 
@@ -176,6 +223,86 @@ export class RuntimeController implements RuntimeChannelHost {
   /** @returns whether the log directory opened */
   log(): Promise<RuntimeLogResult> {
     return openLogsDirectory(this.layout.logsDir, (directory) => shell.openPath(directory));
+  }
+
+  /**
+   * Send one reader turn into the conversation this runtime shows.
+   *
+   * The bind is lazy and happens here, not on the ready transition: a runtime start
+   * that creates an agent writes to the engine's home, and opening the window must
+   * not create one. The two calls still land in order, because this awaits the
+   * first before issuing the second.
+   *
+   * Every outcome is a value: a caller wiring a button needs the engine's own
+   * sentence to show when a message did not go out, and a rejection would make that
+   * sentence the first thing a `catch` throws away.
+   *
+   * @param text the reader's text, verbatim
+   * @returns the acknowledgement, or the refusal
+   */
+  async send(text: string): Promise<SendResult> {
+    const invoke = this.deps.commands;
+
+    if (invoke === undefined) {
+      return {
+        ok: false,
+        code: "COMMAND_CHANNEL_UNAVAILABLE",
+        engineText: null,
+        detail: "the runtime was assembled without a command path",
+      };
+    }
+
+    if (this.starter === null) this.starter = createConversationStarter({ invoke });
+
+    const starter = this.starter;
+
+    let started = await starter.ensure(currentShellConversation());
+
+    // The command channel dials a freshly published host asynchronously, so the
+    // first send of a session can arrive before it opens. One more attempt is what
+    // separates "the engine is starting" from "there is no engine"; a second
+    // refusal is reported, since a retry loop here would turn a broken engine into
+    // a busy button.
+    if (!started.ok && started.code === "NOT_CONNECTED") {
+      started = await starter.ensure(currentShellConversation());
+    }
+
+    if (!started.ok) return started;
+
+    this.publishConversation(started.pair);
+
+    return sendMessage(invoke, {
+      agentId: started.pair.agentId,
+      conversationId: started.pair.conversationId,
+      text,
+    });
+  }
+
+  /**
+   * Tell the composition root, and the status channel, which pair is live.
+   *
+   * The remembered pair moves too: a window created after the first send paints the
+   * boot URL from that cell, and the agent this send bootstrapped is the one the
+   * engine now shows.
+   *
+   * @param pair the pair the send bound
+   */
+  private publishConversation(pair: ConversationPair): void {
+    this.pairFromSend = true;
+    rememberShellConversation(pair);
+
+    const current = this.statusValue;
+
+    if (current.phase === "ready") {
+      this.statusValue = { ...current, conversation: pair };
+    }
+
+    try {
+      this.deps.onConversation?.(pair);
+    } catch {
+      // A consumer that throws would otherwise turn a successful bind into a
+      // failed send, and the message itself is what the reader asked for.
+    }
   }
 
   /**
@@ -401,6 +528,10 @@ export class RuntimeController implements RuntimeChannelHost {
     // an answer still in flight instead of letting it republish a ready status.
     this.settleGeneration += 1;
     this.settling = null;
+    // The bind belonged to the engine that is gone; the next send has to start a
+    // runtime in the new one.
+    this.starter = null;
+    this.pairFromSend = false;
     rememberShellConversation(null);
 
     this.statusValue = {
@@ -414,6 +545,10 @@ export class RuntimeController implements RuntimeChannelHost {
   /** Publish a host as ready and start resolving which conversation it shows. */
   ready(host: EngineHost, externalNotice?: string): void {
     this.host = host;
+    // A new engine means a new runtime: the starter's remembered bind belongs to
+    // the previous process, and reusing it would skip the switch this one needs.
+    this.starter = null;
+    this.pairFromSend = false;
 
     // The new engine's answer is not the previous one's, so the remembered pair is
     // cleared before the status is published: a window created while the question is in
@@ -530,6 +665,10 @@ export class RuntimeController implements RuntimeChannelHost {
     // A failure that landed while the engine was being asked wins: the pair of a runtime
     // that is no longer ready names a conversation nothing can read.
     if (current.phase !== "ready") return;
+
+    // A pair a send already bound is the engine's answer about the runtime that is
+    // live; this one was asked before that runtime existed.
+    if (this.pairFromSend) return;
 
     rememberShellConversation(pair);
     this.statusValue = { ...current, conversation: pair };
@@ -706,6 +845,14 @@ export async function startRuntimeShell(deps: RuntimeShellDeps): Promise<void> {
   // still starting: a request then comes back as a refusal the page can show,
   // not as a missing handler.
   registerConversationHistoryIpc({ ipc: deps.ipcMain, invoke: deps.commands });
+
+  // The two channels a page uses itself. Answerable before the engine is ready,
+  // because the page mounts before the child is up: a draft it reads then is the
+  // one from last time, and a send it makes comes back as a refusal it can show.
+  registerConversationSendIpc({ ipc: deps.ipcMain, send: (text) => controller.send(text) });
+  if (deps.drafts !== undefined) {
+    registerDraftIpc({ ipc: deps.ipcMain, channel: deps.drafts });
+  }
 
   const plan = await prepareRuntime({ layout, appVersion: deps.appVersion });
 

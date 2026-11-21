@@ -99,7 +99,7 @@ import { wireBridge, type BridgeWiring } from "./bridge/wire.js";
 import type { LayoutWiring } from "./layout/wiring.js";
 import { createPrefsWiring, type PrefsWiring } from "./prefs/wiring.js";
 import { COMMAND_UNAVAILABLE, type CommandLifecycle } from "./command/lifecycle.js";
-import { createShellServices } from "./services.js";
+import { createShellServices, serviceDeps } from "./services.js";
 import type { LayoutSaveRequest } from "@haruyuki/protocol";
 import {
   DEFAULT_SETTINGS,
@@ -146,7 +146,7 @@ let layoutWiring: LayoutWiring | null = null;
 
 let prefsWiring: PrefsWiring | null = null; // read before the window paints
 
-/** The command path: IPC plus the service, rebuilt when an engine arrives. */
+/** The command path and the services; both are rebuilt when an engine arrives. */
 let commandLifecycle: CommandLifecycle | null = null;
 
 /** The about surface's two channels and its window; released on quit. */
@@ -815,8 +815,7 @@ async function main(): Promise<void> {
     host: bridgeWiring,
     log: (code, detail) => logger?.info(code, detail),
   });
-  layoutWiring = services.layout;
-  commandLifecycle = services.command;
+  [layoutWiring, commandLifecycle] = [services.layout, services.command];
 
   const locale = chooseLocale(settings.locale, app.getLocale());
 
@@ -892,6 +891,7 @@ async function main(): Promise<void> {
       engineHost = host;
       commandLifecycle?.onHost(host);
     },
+    ...serviceDeps(),
     commands: (call) => commandLifecycle?.invoke(call) ?? Promise.resolve(COMMAND_UNAVAILABLE),
   }).catch((error: unknown) => logger?.warn("runtime.startup", { detail: String(error) }));
 

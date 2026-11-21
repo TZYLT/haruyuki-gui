@@ -1,0 +1,316 @@
+/**
+ * The panel's send path: one runtime bind, then one message per click.
+ *
+ * The claims pinned here are the ones that fail silently otherwise: the bind
+ * precedes the send, a fresh home bootstraps exactly one agent, a second click does
+ * not start a second runtime, and every refusal carries the engine's own sentence
+ * back to the caller.
+ *
+ * The fixture is the recorded engine's own frames. The body assertions are the
+ * load-bearing ones: the measured frame carries the ids at the top level, while the
+ * command layer builds them from the call's scope and refuses a body that names
+ * them -- a request written to match the recording field for field would look right
+ * next to the fixture and be refused by a real engine.
+ */
+
+import { fileURLToPath } from "node:url";
+
+import { readFileSync } from "node:fs";
+
+import { describe, expect, it, vi } from "vitest";
+
+import type { CommandCall, CommandReply } from "@haruyuki/core";
+
+import { createPanelSender, dispositionOf, mapAccepted, mapStart } from "../conversation-send.js";
+
+/** The recorded frames of one scenario, without the file's header line. */
+function recording(name: string): { readonly dir: string; readonly msg: unknown }[] {
+  const text = readFileSync(
+    fileURLToPath(
+      new URL(`../../../../../fixtures/engine/recordings/${name}.jsonl`, import.meta.url),
+    ),
+    "utf8",
+  );
+
+  return text
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line): unknown => JSON.parse(line))
+    .filter((row): row is { readonly dir: string; readonly msg: unknown } => !isHeader(row));
+}
+
+/** @param row one recorded line @returns whether it is the file's header, not a frame */
+function isHeader(row: unknown): boolean {
+  return typeof row === "object" && row !== null && "schemaVersion" in row;
+}
+
+/** The recorded `runtime_start` answer. */
+const START_REPLY = recording("user-message").find(
+  (row) => (row.msg as { type?: string }).type === "runtime_start_response",
+)?.msg;
+
+/** The recorded `input` answer. */
+const ACCEPTED = recording("user-message").find(
+  (row) => (row.msg as { type?: string }).type === "input_accepted",
+)?.msg;
+
+/** An `answered` reply carrying one payload. */
+function answered(data: unknown): CommandReply {
+  return { ok: true, completion: "answered", data };
+}
+
+/** The recorder's frame minus the envelope fields the frame reader strips. */
+function payloadOf(frame: unknown): unknown {
+  const { type, request_id, success, ...rest } = frame as Record<string, unknown>;
+
+  void type;
+  void request_id;
+  void success;
+
+  return rest;
+}
+
+/** The agent the recorded reply names, read out of the frame rather than typed twice. */
+const RECORDED_AGENT = (payloadOf(START_REPLY) as { runtime: { agent_id: string } }).runtime
+  .agent_id;
+
+/** One field read off the first call a fake command path received. */
+function bodyOf(invoke: ReturnType<typeof vi.fn>): Record<string, unknown> {
+  const call = invoke.mock.calls[0]?.[0] as CommandCall | undefined;
+
+  return call?.body ?? {};
+}
+
+/** The scope the first call carried. */
+function scopeOf(invoke: ReturnType<typeof vi.fn>): Record<string, unknown> | undefined {
+  const call = invoke.mock.calls[0]?.[0] as CommandCall | undefined;
+
+  return call?.runtime as Record<string, unknown> | undefined;
+}
+
+/** The capabilities a fake command path was asked for, in order. */
+function asked(invoke: ReturnType<typeof vi.fn>): string[] {
+  return invoke.mock.calls.map(([call]) => (call as CommandCall).capability);
+}
+
+describe("mapStart", () => {
+  it("reads the agent id from the runtime scope the engine answered", () => {
+    expect(
+      mapStart(answered(payloadOf(START_REPLY)), { known: null, conversationId: "default" }),
+    ).toEqual({
+      ok: true,
+      pair: { agentId: RECORDED_AGENT, conversationId: "default" },
+      createdAgent: true,
+    });
+  });
+
+  it("falls back to the caller's agent when the reply names none", () => {
+    expect(
+      mapStart(answered({ runtime: { agent_id: null } }), {
+        known: { agentId: "agent-known", conversationId: "default" },
+        conversationId: "default",
+      }),
+    ).toMatchObject({ ok: true, pair: { agentId: "agent-known" } });
+  });
+
+  it("refuses a reply that names no agent at all", () => {
+    expect(
+      mapStart(answered({ runtime: { conversation_id: "default" } }), {
+        known: null,
+        conversationId: "default",
+      }),
+    ).toMatchObject({ ok: false, code: "MALFORMED_RESPONSE" });
+  });
+
+  it("carries the engine's own sentence out of a refusal", () => {
+    expect(
+      mapStart(
+        { ok: false, code: "REJECTED", detail: "engine refused", engineText: "no such agent" },
+        { known: null, conversationId: "default" },
+      ),
+    ).toEqual({
+      ok: false,
+      code: "REJECTED",
+      engineText: "no such agent",
+      detail: "engine refused",
+    });
+  });
+
+  it("does not claim a creation the engine did not report", () => {
+    expect(
+      mapStart(answered({ runtime: { agent_id: "agent-a" } }), {
+        known: { agentId: "agent-a", conversationId: "default" },
+        conversationId: "default",
+      }),
+    ).toMatchObject({ ok: true, createdAgent: false });
+  });
+});
+
+describe("mapAccepted", () => {
+  it("reads the disposition the recorded acknowledgement states", () => {
+    expect(mapAccepted(answered(payloadOf(ACCEPTED)))).toEqual({
+      ok: true,
+      disposition: "started",
+    });
+  });
+
+  it("keeps the engine's sentence when the send is refused", () => {
+    expect(mapAccepted({ ok: false, code: "TIMEOUT", engineText: "turn took too long" })).toEqual({
+      ok: false,
+      code: "TIMEOUT",
+      engineText: "turn took too long",
+      detail: null,
+    });
+  });
+});
+
+describe("dispositionOf", () => {
+  it.each([undefined, null, 7, "queued", [], {}] as const)(
+    "answers unknown for %s rather than guessing",
+    (value) => {
+      expect(dispositionOf(value)).toBe("unknown");
+    },
+  );
+
+  it("reads the two dispositions the engine states", () => {
+    expect(dispositionOf({ disposition: "started" })).toBe("started");
+    expect(dispositionOf({ disposition: "queued" })).toBe("queued");
+  });
+});
+
+describe("createPanelSender", () => {
+  it("binds a runtime before the message, with the ids as the call's scope", async () => {
+    const invoke = vi.fn(async (call: CommandCall) => {
+      if (call.capability === "conversation.switch") {
+        return answered({ runtime: { agent_id: "agent-new", conversation_id: "default" } });
+      }
+
+      return answered(payloadOf(ACCEPTED));
+    });
+
+    const sender = createPanelSender({ invoke: invoke as never });
+
+    await expect(sender.send("hello")).resolves.toEqual({ ok: true, disposition: "started" });
+    expect(asked(invoke)).toEqual(["conversation.switch", "message.send"]);
+
+    const [startCall, sendCall] = invoke.mock.calls.map(([call]) => call as CommandCall);
+
+    expect(startCall?.body).not.toHaveProperty("conversation_id");
+    expect(startCall?.body).not.toHaveProperty("agent_id");
+    expect(startCall?.runtime).toEqual({ agent_id: null, conversation_id: "default" });
+
+    expect(sendCall?.body).toEqual({
+      payload: { kind: "create_message", messages: [{ role: "user", content: "hello" }] },
+    });
+    expect(sendCall?.body).not.toHaveProperty("agent_id");
+    expect(sendCall?.runtime).toEqual({ agent_id: "agent-new", conversation_id: "default" });
+  });
+
+  it("bootstraps one agent for a fresh home", async () => {
+    const invoke = vi.fn(async () => answered({ runtime: { agent_id: "agent-new" } }));
+    const sender = createPanelSender({ invoke: invoke as never });
+
+    const started = await sender.start(null);
+
+    expect(started).toMatchObject({ ok: true });
+    expect(bodyOf(invoke)["create_agent"]).toMatchObject({
+      memfs: false,
+      body: { name: "Haruyuki", model: "deepseek/deepseek-flash" },
+    });
+  });
+
+  it("binds without creating when the feed resolved an agent", async () => {
+    const invoke = vi.fn(async () => answered({ runtime: { agent_id: "agent-known" } }));
+    const sender = createPanelSender({ invoke: invoke as never });
+
+    await sender.start({ agentId: "agent-known", conversationId: "default" });
+
+    expect(bodyOf(invoke)).not.toHaveProperty("create_agent");
+    expect(scopeOf(invoke)).toEqual({ agent_id: "agent-known", conversation_id: "default" });
+  });
+
+  it("binds once for repeated sends", async () => {
+    const invoke = vi.fn(async (call: CommandCall) =>
+      call.capability === "conversation.switch"
+        ? answered({ runtime: { agent_id: "agent-new" } })
+        : answered({ disposition: "started" }),
+    );
+    const sender = createPanelSender({ invoke: invoke as never });
+
+    await sender.send("one");
+    await sender.send("two");
+
+    expect(asked(invoke).filter((capability) => capability === "conversation.switch")).toHaveLength(
+      1,
+    );
+  });
+
+  it("shares one in-flight bind between two racing sends", async () => {
+    const invoke = vi.fn(async (call: CommandCall) =>
+      call.capability === "conversation.switch"
+        ? answered({ runtime: { agent_id: "agent-new" } })
+        : answered({ disposition: "started" }),
+    );
+    const sender = createPanelSender({ invoke: invoke as never });
+
+    await Promise.all([sender.send("one"), sender.send("two")]);
+
+    // One agent, not two: a racing pair of clicks must not bootstrap twice.
+    expect(asked(invoke).filter((capability) => capability === "conversation.switch")).toHaveLength(
+      1,
+    );
+  });
+
+  it("refuses blank text without touching the wire", async () => {
+    const invoke = vi.fn(async () => answered({}));
+    const sender = createPanelSender({ invoke: invoke as never });
+
+    await expect(sender.send(" \t\n ")).resolves.toMatchObject({
+      ok: false,
+      code: "COMMAND_BAD_PAYLOAD",
+    });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("returns a failed bind instead of sending anyway", async () => {
+    const invoke = vi.fn(async (call: CommandCall): Promise<CommandReply> => {
+      if (call.capability === "conversation.switch") {
+        return { ok: false, code: "REJECTED", engineText: "home is not writable" };
+      }
+
+      return answered({});
+    });
+    const sender = createPanelSender({ invoke: invoke as never });
+
+    await expect(sender.send("hello")).resolves.toMatchObject({
+      ok: false,
+      code: "REJECTED",
+      engineText: "home is not writable",
+    });
+    expect(asked(invoke)).not.toContain("message.send");
+  });
+
+  it("reports a throwing command path as an unanswered call", async () => {
+    const invoke = vi.fn(async () => {
+      throw new Error("pipe closed");
+    });
+    const sender = createPanelSender({ invoke: invoke as never });
+
+    await expect(sender.send("hello")).resolves.toMatchObject({
+      ok: false,
+      code: "COMMAND_CHANNEL_UNAVAILABLE",
+    });
+  });
+
+  it("tells the diagnostic sink which code a bind failed with", async () => {
+    const events: string[] = [];
+    const sender = createPanelSender({
+      invoke: async () => ({ ok: false, code: "NOT_CONNECTED" }),
+      log: (code) => events.push(code),
+    });
+
+    await sender.send("hello");
+
+    expect(events).toEqual(["CONVERSATION_START_FAILED"]);
+  });
+});

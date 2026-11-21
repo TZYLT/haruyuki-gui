@@ -51,6 +51,50 @@ export interface ShellServices {
   readonly conversation: CurrentConversation;
 }
 
+/**
+ * The services this app built, reachable from callbacks that outlive them.
+ *
+ * The runtime shell reports the conversation it bound from a callback that runs
+ * after the composition root's own scope is gone, and the live content path
+ * needs that conversation before it can address a frame to a page. A cell rather
+ * than a returned handle because the callback cannot be handed one.
+ */
+const built: { current: ShellServices | null } = { current: null };
+
+/** The services this app built, or `null` before they exist. */
+export function currentServices(): ShellServices | null {
+  return built.current;
+}
+
+/** Record the conversation the send path bound, for the live frame path. */
+export function noteConversation(conversationId: string): void {
+  built.current?.conversation.set(conversationId);
+}
+
+/**
+ * The shell dependencies that only exist once the services do.
+ *
+ * A function rather than fields at the call site because `exactOptionalPropertyTypes`
+ * forbids passing `undefined` for an absent member: the spread is the only shape
+ * that omits a key rather than clearing it.
+ *
+ * @returns the two dep fragments the runtime shell takes optionally
+ */
+export function serviceDeps(): {
+  readonly onConversation: (pair: { readonly conversationId: string }) => void;
+  readonly drafts?: {
+    handleDraftGet(conversationId: string): Promise<{ text: string | null }>;
+    handleDraftSet(conversationId: string, text: string): Promise<unknown>;
+  };
+} {
+  const layout = built.current?.layout ?? null;
+
+  return {
+    onConversation: (pair) => noteConversation(pair.conversationId),
+    ...(layout === null ? {} : { drafts: layout.channel }),
+  };
+}
+
 /** Build the layout subsystem and the command channel around one bridge host. */
 export async function createShellServices(options: {
   readonly userData: string;
@@ -116,5 +160,9 @@ export async function createShellServices(options: {
     onDispose: session.dispose,
   });
 
-  return { layout, command, session, content, conversation };
+  const services: ShellServices = { layout, command, session, content, conversation };
+
+  built.current = services;
+
+  return services;
 }

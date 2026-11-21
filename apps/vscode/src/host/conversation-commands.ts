@@ -10,6 +10,14 @@
  * because a name that equals a real capability is only allowed in a file the
  * repository's capability gate lists by path; keeping them together means that
  * list stays short and every addition is a one-line review.
+ *
+ * What does not belong here
+ *   The two names the send path writes with -- starting a runtime and putting a
+ *   message into it -- are deliberately absent, because a capability name may only
+ *   appear in the module that issues the call. Those two calls are issued by
+ *   `conversation-send.ts`, so their names live there; a name added here without a
+ *   call site in this file would be exactly the sprawl this module exists to
+ *   prevent.
  */
 
 /** Lists the agents an engine knows; the first row is the one the panel shows. */

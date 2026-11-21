@@ -69,6 +69,12 @@ describe("bridge channel names", () => {
         BRIDGE_CHANNEL_NAMES.prefsSave,
         // One page of parsed conversation history; the parse is in the main process.
         BRIDGE_CHANNEL_NAMES.conversationHistory,
+        // The three a page uses itself: send one message, and read or write the
+        // draft it is typing into. All three answer before the engine is ready,
+        // because the page mounts before the child is up.
+        BRIDGE_CHANNEL_NAMES.conversationSend,
+        BRIDGE_CHANNEL_NAMES.draftRead,
+        BRIDGE_CHANNEL_NAMES.draftWrite,
         BRIDGE_CHANNEL_NAMES.commandInvoke,
         "bridge:control.runtime.failed",
         "bridge:control.runtime.log",
