@@ -1,27 +1,19 @@
 /**
- * The page catalogue, exported as a runtime value.
+ * The frame's half of the page catalogue.
  *
- * The registry is the authority at runtime; this list exists for consumers that
- * need the closed set without importing a page (a migration, a contract test, a
- * future shell that only knows page ids). It is frozen, so an accidental push is
- * a loud failure rather than a silent drift.
+ * The catalogue itself lives with the page contract, and this module forwards it
+ * rather than repeating it: a copy here would let an id exist in the frame and
+ * not in the page contract, and the two shells would disagree about what a page
+ * is. What this module still owns is the question "what in a registry is outside
+ * the catalogue?" -- that is a question about a *registry*, and the frame is the
+ * layer that has one today.
  */
+
+import { PAGE_IDS } from "../page/contract.js";
 
 import type { PageRegistry } from "./types.js";
 
-/** Every page id the frozen catalogue defines. */
-export const PAGE_IDS = Object.freeze([
-  "nav",
-  "conversation",
-  "memory",
-  "tree",
-  "viewer",
-  "context",
-  "concurrency",
-  "terminal",
-  "settings",
-  "topics",
-] as const);
+export { PAGE_IDS };
 
 /** One page id. */
 export type PageId = (typeof PAGE_IDS)[number];

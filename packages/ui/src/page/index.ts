@@ -1,0 +1,29 @@
+/**
+ * Public surface of the page contract.
+ *
+ * A page, a host and a test all read the contract from this one entry, so the
+ * layer's API is a thing somebody chose rather than whatever happens to be
+ * reachable by a deep import. The renderer keeps the same rule one level up in
+ * `packages/ui/src/index.ts`; this entry exists because the page half of that
+ * surface has its own consumers (the shells' page catalogues) and its own
+ * lifetime.
+ *
+ * `PAGE_LAYER` is a local declaration on purpose: a module that only forwards
+ * other modules hides where its behaviour lives, and the ownership gate rejects
+ * that shape.
+ */
+
+/** Identifies the page layer in diagnostics. */
+export const PAGE_LAYER = "page" as const;
+
+export { PAGE_IDS, unknownPageDefinitions } from "./contract.js";
+export type { PageId } from "./contract.js";
+export { createPageRegistry } from "./registry.js";
+export type {
+  PageDefinition,
+  PageExtension,
+  PageProps,
+  PageRegistry,
+  PageRegistryHooks,
+  PageRequirement,
+} from "./types.js";
