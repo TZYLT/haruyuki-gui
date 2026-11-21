@@ -49,6 +49,7 @@ const state = vi.hoisted(() => ({
   getPanel: vi.fn(),
   groups: [] as unknown[],
   panels: [] as unknown[],
+  updatedThemes: [] as unknown[],
 }));
 
 vi.mock("dockview-react", () => ({
@@ -85,6 +86,9 @@ vi.mock("dockview-react", () => ({
           getGroup: state.getGroup,
           getPanel: state.getPanel,
           addPanel: state.addPanel,
+          updateOptions: (options: { theme?: unknown }) => {
+            state.updatedThemes.push(options.theme);
+          },
         },
       });
     }, [props]);
@@ -325,11 +329,16 @@ describe("AppFrame", () => {
 
       expect(state.props?.["theme"]).toMatchObject({ className: "dockview-theme-light" });
 
+      state.updatedThemes.length = 0;
       document.documentElement.setAttribute("data-theme", "dark");
 
       await waitFor(() =>
         expect(state.props?.["theme"]).toMatchObject({ className: "dockview-theme-dark" }),
       );
+      // The theme prop is read when the dock is created, so a change has to be
+      // pushed through the api as well; asserting only the prop would pass while
+      // the tab strip and rails kept the mode the dock was born with.
+      expect(state.updatedThemes.at(-1)).toMatchObject({ className: "dockview-theme-dark" });
     } finally {
       document.documentElement.removeAttribute("data-theme");
     }

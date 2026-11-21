@@ -146,6 +146,16 @@ export function AppFrame(props: AppFrameProps): ReactElement {
   const dockTheme = mode === "dark" ? DOCK_THEME_DARK : DOCK_THEME_LIGHT;
   const badges = useMemo(() => createBadgeStore(), []);
   const apiRef = useRef<DockviewApi | null>(null);
+
+  // The theme prop is read when the dock is created, not on every render, so a
+  // mode change has to be pushed through the api as well. Without this the dock
+  // keeps its tab strip, rails and panel fills in the old mode while the page
+  // inside them repaints in the new one -- light chrome around dark surfaces, or
+  // the reverse.
+  useEffect(() => {
+    apiRef.current?.updateOptions({ theme: dockTheme });
+  }, [dockTheme]);
+
   const latest = useRef<LayoutDoc>(props.doc);
   const applying = useRef(false);
   const frame = useRef<HTMLDivElement | null>(null);
