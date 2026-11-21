@@ -193,6 +193,9 @@ export const zhCN = {
   // ------------------------------------------------------------------ page
   "page.conversation.empty.title": "还没有对话",
   "page.conversation.empty.description": "开始输入以创建对话",
+  "page.conversation.unavailable.title": "对话记录暂不可用",
+  "page.conversation.unavailable.description": "这个窗口还没有可读取历史的引擎连接。",
+  "page.conversation.loadOlder": "加载更早的消息",
   "page.conversation.retryLater": "请稍后重试",
   "page.nav.title": "导航",
   "page.conversation.title": "对话",

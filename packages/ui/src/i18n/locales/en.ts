@@ -254,6 +254,9 @@ export const en = {
   // ------------------------------------------------------------------ page
   "page.conversation.empty.title": "No conversation yet",
   "page.conversation.empty.description": "Start typing to begin",
+  "page.conversation.unavailable.title": "Conversation history is not available",
+  "page.conversation.unavailable.description": "This window has no engine feed for history yet.",
+  "page.conversation.loadOlder": "Load older messages",
   "page.conversation.retryLater": "Try again in a moment",
   "page.nav.title": "Navigation",
   "page.conversation.title": "Conversation",

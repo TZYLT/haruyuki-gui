@@ -148,10 +148,11 @@ describe("sample pages on the surface", () => {
     expect(container.querySelectorAll("section ul ul")).toHaveLength(2);
   });
 
-  it("keeps the conversation's counter and turns", () => {
+  it("keeps the conversation readable without a feed", () => {
     renderPage(conversationPage);
 
-    expect(screen.getByText("Show me the open tasks.")).toBeDefined();
-    expect(screen.getByRole("button", { name: "Clicked 0 times" })).toBeDefined();
+    // The panel host mounts this page with no engine feed; that is a state the
+    // page draws, so a render must not throw or leave an empty section.
+    expect(screen.getByText("Conversation history is not available")).toBeDefined();
   });
 });

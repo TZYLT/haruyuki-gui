@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>haruyuki ui - pattern gallery shots</title>
+    <style>
+      /* The host box the gallery is drawn in.
+         Deliberately no height: the page's own surface is `height: 100%` and its
+         body scrolls as soon as that height is bounded, so a fixed-height host
+         would put one screenful in a screenshot and hide the rest behind a
+         scroll a capture never performs. Left to its content, the box is as tall
+         as the gallery and a single image holds all of it. The minimum keeps the
+         page surface covering the viewport when the content is shorter. */
+      .hz-page-host {
+        min-height: 100vh;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- A screenshot target, not a demo page: one box, one page, nothing else. -->
+    <div id="root" class="hz-page-host"></div>
+    <script type="module" src="./patterns-shots.tsx"></script>
+  </body>
+</html>

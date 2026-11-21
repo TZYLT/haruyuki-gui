@@ -28,6 +28,14 @@ export {
   type DisplayPrefsContextValue,
   type DisplayPrefsProviderProps,
 } from "./display-prefs.js";
+export {
+  ConversationFeedProvider,
+  UNAVAILABLE_CONVERSATION_FEED,
+  useConversationFeed,
+  type ConversationFeedProviderProps,
+  type ConversationFeedStatus,
+  type ConversationFeedValue,
+} from "./conversation-feed.js";
 export { MessageBlock, MessageBlockList } from "./message/index.js";
 export { createPageRegistry } from "./registry.js";
 export {
