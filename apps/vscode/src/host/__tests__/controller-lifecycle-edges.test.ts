@@ -51,7 +51,8 @@ const panel = {
   double(link?: PanelLinkFactory): PanelHost {
     return {
       open(): void {
-        if (panel.link === null && link !== undefined) panel.link = link({ webview } as never);
+        if (panel.link === null && link !== undefined)
+          panel.link = link({ webview } as never, "conversation");
 
         panel.openCalls += 1;
       },
@@ -299,7 +300,7 @@ describe("a picker the user dismissed", () => {
         panel.openCalls += 1;
 
         if (link === null) {
-          link = factoryRef.current?.({ webview } as never) ?? null;
+          link = factoryRef.current?.({ webview } as never, "conversation") ?? null;
           panel.link = link;
         }
       },
@@ -335,7 +336,7 @@ describe("a picker the user dismissed", () => {
     link = null;
     panel.link = null;
 
-    const reopened = factoryRef.current?.({ webview } as never) ?? null;
+    const reopened = factoryRef.current?.({ webview } as never, "conversation") ?? null;
 
     panel.link = reopened;
 

@@ -54,7 +54,8 @@ const panel = {
   double(link?: PanelLinkFactory): PanelHost {
     return {
       open(): void {
-        if (panel.link === null && link !== undefined) panel.link = link({ webview } as never);
+        if (panel.link === null && link !== undefined)
+          panel.link = link({ webview } as never, "conversation");
       },
       async close(): Promise<void> {
         // The real host disposes the panel, which disposes the link; the next

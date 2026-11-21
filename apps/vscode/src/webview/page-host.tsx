@@ -200,10 +200,7 @@ export interface PageHostProps {
   /** Called when the page overrides its title; the entry maps it to the tab. */
   readonly onTitle?: (title: string) => void;
   /** Called when the page asks for another page; see the default below. */
-  readonly onOpenPage?: (
-    pageId: string,
-    params: Record<string, unknown> | undefined,
-  ) => string;
+  readonly onOpenPage?: (pageId: string, params: Record<string, unknown> | undefined) => string;
   /** Called when the page asks to be closed. */
   readonly onClose?: () => void;
 }

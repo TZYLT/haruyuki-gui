@@ -50,6 +50,7 @@ const ALLOWLIST = new Map([
   ["apps/desktop/src/main/runtime/conversation-start.ts", ["conversation.switch"]],
   ["apps/desktop/src/main/runtime/conversation-send.ts", ["message.send"]],
   ["apps/vscode/src/host/conversation-send.ts", ["conversation.switch", "message.send"]],
+  ["apps/vscode/src/host/panel-abort.ts", ["message.abort"]],
   // The panel reaches the same three calls through one module, so the names stay
   // in one place there too.
   [

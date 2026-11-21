@@ -410,6 +410,13 @@ export interface ConversationFeedStore {
   subscribe(listener: (state: ConversationFeedState) => void): () => void;
   /** Adopt the identity the host published, loading the newest page for it. */
   adoptIdentity(published: ConversationIdentityMessage): void;
+  /**
+   * The pair this store adopted, or `null` before the host published one.
+   *
+   * Read rather than subscribed because the page asks for it at the moment it
+   * sends, and a subscription would only tell it about changes it did not need.
+   */
+  identity(): { readonly agentId: string; readonly conversationId: string } | null;
   /** Adopt one page of history the host answered. */
   adoptHistory(published: ConversationHistoryMessage): void;
   /**
@@ -491,6 +498,14 @@ function createConversationFeedStore(
   }
 
   return {
+    identity() {
+      // The pair this store adopted, for the page that has to address a message.
+      // Read at send time rather than subscribed: a page asks once, when it sends.
+      return identity === null
+        ? null
+        : { agentId: identity.agentId, conversationId: identity.conversationId };
+    },
+
     getSnapshot(): ConversationFeedState {
       return state;
     },

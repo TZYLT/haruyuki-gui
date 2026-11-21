@@ -60,6 +60,10 @@ import { createPageLink } from "./page-link.js";
 import { createPagePosters } from "./page-posters.js";
 import { createConversationChannel } from "./conversation-channel.js";
 import { createConversationFeed } from "./conversation-feed.js";
+import { abortPanelTurn } from "./panel-abort.js";
+import { createPanelChat } from "./panel-chat.js";
+import { createPanelDrafts } from "./panel-drafts.js";
+import { createPanelSender, type PanelCommandInvoker } from "./conversation-send.js";
 import {
   CoreProcessHost,
   type CoreHost,
@@ -296,6 +300,36 @@ export function createController(options: ControllerOptions): Controller {
   // Which conversation the panel shows: one resolution per ready child.
   const conversation = createConversationFeed({
     invoke: (call) => core.invoke(call),
+    log: (code, detail) => log.event(code, detail),
+  });
+
+  // The drafts live under the extension's global storage, beside the display
+  // preferences and for the same reason: they have to outlive the panel.
+  const drafts = createPanelDrafts({
+    globalStorage: options.storageRoot,
+    log: (code, detail) => log.event(code, detail),
+  });
+
+  // The chat half, built once per activation: it remembers the runtime it bound,
+  // and a second instance would bind a second one.
+  const chat = createPanelChat({
+    sender: createPanelSender({ invoke: (call) => core.invoke(call) }),
+    knownPair: () => {
+      const identity = conversation.identity;
+
+      // The feed resolves a pair or nothing; a conversation id without its agent
+      // is not a runtime the engine can bind.
+      return identity === null
+        ? null
+        : { agentId: identity.agentId, conversationId: identity.conversationId };
+    },
+    abort: (conversationId) =>
+      abortPanelTurn(
+        (call: Parameters<PanelCommandInvoker>[0]) => core.invoke(call),
+        conversationId,
+        (code, detail) => log.event(code, detail),
+      ),
+    drafts: drafts,
     log: (code, detail) => log.event(code, detail),
   });
 
@@ -663,6 +697,7 @@ export function createController(options: ControllerOptions): Controller {
           lastStatus = message;
         },
         handleAction,
+        chat,
       },
       { announcementOf: bridgeAnnouncementOf, applyDisplayPrefsChange, actionOf },
       concrete as never,

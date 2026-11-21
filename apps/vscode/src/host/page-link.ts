@@ -19,7 +19,7 @@
  *   rule applies to the page map and to both poster families.
  */
 
-import type { PageId } from "@haruyuki/ui";
+import type { PageId, SendOutcome } from "@haruyuki/ui";
 
 import { createCommandPath, createFrameForwarder, createOutbox } from "./command-path.js";
 import { createConversationChannel } from "./conversation-channel.js";
@@ -28,6 +28,7 @@ import type { PanelLink } from "./panel.js";
 import type { PagePosters } from "./page-posters.js";
 import type { ShellLog } from "./log.js";
 import type { DisplayPrefsPublished, StatusMessage } from "./panel-messages.js";
+import { isKind, readDraftWrite, readSendRequest } from "./chat-messages.js";
 
 /** What the assembly hands over; none of it belongs to one page. */
 export interface PageLinkDeps {
@@ -53,6 +54,18 @@ export interface PageLinkDeps {
   readonly rememberStatus: (message: StatusMessage) => void;
   /** The actions a page's button can ask for. */
   readonly handleAction: (action: string) => void;
+  /**
+   * The chat half: send one message, stop a turn, and the draft it is typing.
+   *
+   * Absent means this build has no engine to talk to, and the page's own verbs
+   * refuse; every branch above still posts an answer, so the reader sees why.
+   */
+  readonly chat?: {
+    send(text: string): Promise<SendOutcome>;
+    stop(): void;
+    readDraft(): Promise<string | null>;
+    writeDraft(text: string): Promise<void>;
+  };
 }
 
 /** The two message readers this module needs, injected for the same reason. */
@@ -130,6 +143,54 @@ export function createPageLink(
   deps.statusPosters.set(pageId, mine);
   deps.prefsPosters.set(pageId, post);
 
+  /**
+   * Answer the chat half of the page's vocabulary.
+   *
+   * Every branch posts something: a page whose send silently produced nothing
+   * would leave the reader looking at a disabled button with no reason. That is
+   * the one failure this section exists to prevent.
+   */
+  function chat(raw: unknown): void {
+    const send = deps.chat === undefined ? null : readSendRequest(raw);
+
+    if (send !== null && deps.chat !== undefined) {
+      void deps.chat?.send(send.text).then((outcome: SendOutcome) => {
+        post({ kind: "conversation.send.result", outcome });
+      });
+
+      return;
+    }
+
+    if (isKind(raw, "conversation.stop")) {
+      deps.chat?.stop();
+
+      return;
+    }
+
+    if (isKind(raw, "draft.read")) {
+      void deps.chat
+        ?.readDraft()
+        .then((text) => {
+          post({ kind: "draft.read.result", text });
+        })
+        .catch(() => {
+          post({ kind: "draft.read.result", text: null });
+        });
+
+      return;
+    }
+
+    const draft = readDraftWrite(raw);
+
+    if (draft !== null) {
+      void deps.chat?.writeDraft(draft.text).catch(() => {
+        // A draft that cannot be written is a lost draft, not a lost message: the
+        // reader still has it on screen, and a second failure notice would bury
+        // the one that matters.
+      });
+    }
+  }
+
   const handle: PanelLink = {
     receive(raw: unknown): void {
       // The command path answers `ignored` for the message families it does not
@@ -158,6 +219,9 @@ export function createPageLink(
 
       // A page asks for its conversation's history; the channel answers its kind.
       conversationChannel.receive(raw);
+
+      // Then the chat half: send, stop and the draft it is typing into.
+      chat(raw);
 
       const action = readers.actionOf(raw);
 

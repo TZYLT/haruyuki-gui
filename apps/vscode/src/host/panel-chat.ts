@@ -1,0 +1,138 @@
+/**
+ * The panel's chat verbs, built from the calls that already exist.
+ *
+ * Why this is a separate module from the sender it wraps
+ *   The sender answers "send this text into a conversation I name". A panel does
+ *   not know a conversation: it shows whichever one the shell resolved, and the
+ *   reader never sees an id. So the panel's verbs have to bind first and remember,
+ *   which is a different lifetime, and the two used to be one file's problem.
+ *
+ * Why the draft is read from the same store the desktop uses
+ *   The two shells write the same kind of file for the same kind of data, and the
+ *   store already owns the rules a draft needs (a version, a corrupted copy, one
+ *   writer). A second implementation here would be a second answer to "what is a
+ *   readable draft", and the two would disagree on the first recovery.
+ */
+
+import type { SendOutcome } from "@haruyuki/ui";
+
+import type { PageLinkDeps } from "./page-link.js";
+import type { PanelConversation, PanelSender } from "./conversation-send.js";
+
+/** What one panel page needs in order to talk. */
+export interface PanelChat {
+  send(text: string): Promise<SendOutcome>;
+  stop(): void;
+  readDraft(): Promise<string | null>;
+  writeDraft(text: string): Promise<void>;
+}
+
+/** Everything the chat verbs need; all of it already exists by the time a page opens. */
+export interface PanelChatDeps {
+  /** The panel's sender: bind the runtime, then send one message. */
+  readonly sender: PanelSender;
+  /** The pair the feed resolved, or `null` before one exists. */
+  readonly knownPair: () => PanelConversation | null;
+  /** Stop the running turn. Never throws. */
+  readonly abort: (conversationId: string) => Promise<void>;
+  /** The draft store, shared with the desktop shell's file format. */
+  readonly drafts: {
+    load(conversationId: string): Promise<string | null>;
+    save(conversationId: string, text: string): Promise<void>;
+  };
+  /** Diagnostic sink: codes only, never draft or message text. */
+  readonly log: (code: string, detail?: Record<string, unknown>) => void;
+}
+
+/**
+ * Build the chat verbs for one panel.
+ *
+ * @param deps the sender, the conversation and the draft store
+ * @returns the four verbs a page calls
+ */
+export function createPanelChat(deps: PanelChatDeps): PanelChat {
+  /** The conversation this panel last bound, so a second send does not rebind. */
+  let bound: PanelConversation | null = null;
+
+  return {
+    async send(text: string): Promise<SendOutcome> {
+      if (text.trim() === "") return { kind: "failed", reason: "the message is empty" };
+
+      // Bind once per panel rather than once per message: binding is a round trip
+      // and an agent creation on a fresh home, which is not something a reader
+      // should pay for on every keystroke.
+      if (bound === null) {
+        try {
+          // The feed's identity is the whole pair or nothing: a conversation id
+          // without its agent is not a runtime the engine can bind.
+          const started = await deps.sender.start(deps.knownPair());
+
+          if (!started.ok) {
+            deps.log("PANEL_CHAT_BIND_FAILED", { code: started.code });
+
+            return {
+              kind: "failed",
+              reason: started.engineText ?? started.code,
+            };
+          }
+
+          bound = started.pair;
+        } catch (thrown: unknown) {
+          deps.log("PANEL_CHAT_BIND_THREW", {});
+
+          return {
+            kind: "failed",
+            reason: thrown instanceof Error ? thrown.message : String(thrown),
+          };
+        }
+      }
+
+      const result = await deps.sender.send(text);
+
+      if (!result.ok) {
+        return { kind: "failed", reason: result.engineText ?? result.detail ?? result.code };
+      }
+
+      // The engine's own word for what happened to the message: it decides
+      // between "started answering" and "queued behind a running turn".
+      return result.disposition === "queued" ? { kind: "queued" } : { kind: "accepted" };
+    },
+
+    stop(): void {
+      const conversationId = bound?.conversationId ?? deps.knownPair()?.conversationId ?? null;
+
+      // Nothing to stop before a runtime is bound: the button is drawn from the
+      // turn's state, and there is no turn without a conversation.
+      if (conversationId === null) return;
+
+      void deps.abort(conversationId).catch(() => {
+        // A refused abort means the turn already ended, which is what the reader
+        // asked for. There is nothing to say about it.
+      });
+    },
+
+    async readDraft(): Promise<string | null> {
+      const conversationId = bound?.conversationId ?? deps.knownPair()?.conversationId ?? null;
+
+      if (conversationId === null) return null;
+
+      try {
+        return await deps.drafts.load(conversationId);
+      } catch {
+        // No draft is the ordinary case for a new conversation.
+        return null;
+      }
+    },
+
+    async writeDraft(text: string): Promise<void> {
+      const conversationId = bound?.conversationId ?? deps.knownPair()?.conversationId ?? null;
+
+      if (conversationId === null) return;
+
+      await deps.drafts.save(conversationId, text);
+    },
+  };
+}
+
+/** The shape `page-link.ts` expects; declared here so the two cannot drift. */
+export type PageLinkChat = NonNullable<PageLinkDeps["chat"]>;

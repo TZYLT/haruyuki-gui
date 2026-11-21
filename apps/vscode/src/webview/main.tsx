@@ -50,6 +50,7 @@ import "./shell.css";
 import { applyElementLocale } from "../shared/i18n.js";
 import { createRegistry } from "./registry.js";
 import { PageHost, resolvePageId } from "./page-host.js";
+import { PanelTransportHost } from "./panel-transport-host.js";
 import { applyShellTheme } from "./theme.js";
 import { ShellFault } from "./errors/ShellFault.js";
 import {
@@ -247,9 +248,14 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
   const registry = createRegistry();
   const page = pageId ?? resolvePageId();
 
+  // One session for the whole panel, not one per provider: two calls would build
+  // two listeners over the same channel, and the second would overwrite the
+  // first's identity with whatever it saw next.
+  const transport = webviewTransport();
+
   return (
     <LocaleProvider locale={locale}>
-      <DisplayPrefsShell session={webviewTransport()}>
+      <DisplayPrefsShell session={transport}>
         {/*
           The fault page and the panel are composed, not substituted. The page is
           rendered either way and its params are never touched here: a fault owns
@@ -272,7 +278,7 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
             <Banner {...banner} />
           </div>
         )}
-        <ConversationFeedShell session={webviewTransport()}>
+        <ConversationFeedShell session={transport}>
           {/*
             No `setTitle` is wired past the document, no `openPage` opens a
             second panel and no `close` disposes one: all three are verbs the
@@ -280,7 +286,16 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
             `page-host.tsx`). They are passed as nothing rather than as empty
             callbacks so the seam is visible where a later change fills it in.
           */}
-          <PageHost pageId={page} instanceId={page} registry={registry} onTitle={applyDocumentTitle} />
+          <PanelTransportHost
+            conversationId={transport.conversation.identity()?.conversationId ?? null}
+          >
+            <PageHost
+              pageId={page}
+              instanceId={page}
+              registry={registry}
+              onTitle={applyDocumentTitle}
+            />
+          </PanelTransportHost>
         </ConversationFeedShell>
       </DisplayPrefsShell>
     </LocaleProvider>
@@ -299,7 +314,10 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
  * @param options the page to draw, when the caller names one
  * @returns a function that unmounts the tree
  */
-export function mountWebview(container: HTMLElement, options: { readonly pageId?: string } = {}): () => void {
+export function mountWebview(
+  container: HTMLElement,
+  options: { readonly pageId?: string } = {},
+): () => void {
   const documentElement = container.ownerDocument.documentElement;
   const locale = applyElementLocale(documentElement);
   const pageId = options.pageId ?? resolvePageId(container.ownerDocument);

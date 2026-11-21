@@ -97,7 +97,14 @@ afterEach(() => {
 
 describe("PageHost", () => {
   it("assembles the page contract: identity, params, and both flags true", () => {
-    mount(<PageHost pageId="probe" instanceId="panel-1" params={{ greeting: "hello" }} registry={createTestRegistry()} />);
+    mount(
+      <PageHost
+        pageId="probe"
+        instanceId="panel-1"
+        params={{ greeting: "hello" }}
+        registry={createTestRegistry()}
+      />,
+    );
 
     expect(screen.getByTestId("instance").textContent).toBe("panel-1");
     expect(screen.getByTestId("param").textContent).toBe("hello");
@@ -111,7 +118,14 @@ describe("PageHost", () => {
   it("passes a title override to the injected callback", () => {
     const onTitle = vi.fn();
 
-    mount(<PageHost pageId="probe" instanceId="panel-1" registry={createTestRegistry()} onTitle={onTitle} />);
+    mount(
+      <PageHost
+        pageId="probe"
+        instanceId="panel-1"
+        registry={createTestRegistry()}
+        onTitle={onTitle}
+      />,
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "rename" }));
 
@@ -150,7 +164,12 @@ describe("PageHost", () => {
     const onOpenPage = vi.fn(() => "panel-2");
 
     mount(
-      <PageHost pageId="probe" instanceId="panel-1" registry={createTestRegistry()} onOpenPage={onOpenPage} />,
+      <PageHost
+        pageId="probe"
+        instanceId="panel-1"
+        registry={createTestRegistry()}
+        onOpenPage={onOpenPage}
+      />,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "open" }));
@@ -161,7 +180,14 @@ describe("PageHost", () => {
   it("reaches the close callback it was given", () => {
     const onClose = vi.fn();
 
-    mount(<PageHost pageId="probe" instanceId="panel-1" registry={createTestRegistry()} onClose={onClose} />);
+    mount(
+      <PageHost
+        pageId="probe"
+        instanceId="panel-1"
+        registry={createTestRegistry()}
+        onClose={onClose}
+      />,
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "close" }));
 
