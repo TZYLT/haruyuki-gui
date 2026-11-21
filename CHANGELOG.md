@@ -51,6 +51,10 @@ rather than a release note; every later section is appended at release time.
   committed baseline, refusing to call a browser upgrade a regression.
 - **One display-density axis.** Small, medium and large text sizes, with spacing
   that scales with them, stored per shell and applied before the first paint.
+- **The panel shell reads history too.** The editor shell's panel resolves the
+  same conversation, reads a page of messages in its host process and shows them
+  in the same page, with the same gallery and the same three axes. It takes its
+  engine directory from the `haruyuki.enginePath` setting.
 - **Desktop shell (Electron).** Opens a window that verifies its bundled engine
   at start-up; a dockable page frame whose layout survives a restart, with panes
   registered for navigation, conversation, files and terminal (the first three
@@ -120,6 +124,9 @@ rather than a release note; every later section is appended at release time.
   light text on light panels.
 - A failed "load older" keeps the conversation on screen and reports the failure
   next to the control that caused it.
+- Switching theme, contrast or text size inside a page now repaints the dock too,
+  and the panel paints the pair it remembers even when the host answers before
+  the panel's first frame.
 
 ### Not yet
 
@@ -129,8 +136,9 @@ rather than a release note; every later section is appended at release time.
   wired; the check is reachable from the Help menu.
 - The navigation and file-tree pages are sample pages with example content, not
   real data; the conversation page reads history but cannot send.
-- The gallery opens in the editor shell, but that shell has no engine feed yet,
-  so its conversation page reports history as unavailable.
+- The panel's arrangement lives in memory only: closing the panel or reloading
+  the window returns to the default one. Its theme, contrast and text size are
+  remembered.
 - The editor shell's webview keeps its layout in memory only; a reload returns
   to the default document.
 - Automatic updates, automatic downloads and automatic restarts are not

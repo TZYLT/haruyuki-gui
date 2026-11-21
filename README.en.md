@@ -43,13 +43,14 @@ This version is **a foundation that installs and starts**, not a finished applic
 - **The conversation page reads real history**: one page of messages for the conversation the running engine reports, with a "load older" action, and explicit loading, empty and error states. **It has no input box and does not stream** — reading history is what this build does.
 - **Message rendering**: a turn, a fenced code block that wraps instead of hiding the end of a line, a collapsed tool call with its arguments one expansion away, collapsed reasoning, an error's original text, and a visible placeholder for a block type this version does not know.
 - **A directory in use is explained**: starting a second Haruyuki on the home another instance holds shows that instance, the directory, and two ways out — choose another directory or quit. The first instance is unaffected. The panel shell reports the same cause in its existing fault surface.
+- **The panel reads the same history**: the editor shell's panel shows the same conversation page with the same real history, the same gallery, and the same three axes. Reach it from the command palette ("Open Haruyuki Panel") or the activity-bar view; the panel takes its engine directory from the `haruyuki.enginePath` setting.
 - **Screenshot comparison**: `pnpm ui:shots` captures the gallery in a real browser and `pnpm ui:shots:compare` compares the result byte-for-byte with the committed baseline, refusing to call the result a regression when the browser version moved.
 
 **Shell only, not wired**
 
 - **The main window's top bar**: the component is mounted in the main window, but the check-for-updates entry on it is not wired (the renderer entry always passes "no updates"), so the check is reachable only from the "Help" menu for now.
 - **The navigation and file-tree sample pages**: what the frame registers there are sample pages whose content is **example data** and says so; they are not connected to real files or to any route.
-- **The gallery in the panel shell**: the page opens there, but the panel shell has no engine feed yet, so its conversation page reports that history is unavailable rather than showing it.
+- **The panel's arrangement**: the panel draws a working dock, but it keeps that arrangement in memory only — closing the panel or reloading the window returns to the default one. A theme, contrast or text-size choice **is** remembered.
 
 **Not started**
 
