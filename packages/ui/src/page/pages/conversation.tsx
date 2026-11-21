@@ -106,6 +106,22 @@ function ConversationPage(_props: PageProps) {
         description={t("page.conversation.empty.description")}
       />
     );
+  } else if (feed.status === "error" && feed.blocks.length > 0) {
+    // A failure while loading older messages must not take away what the reader
+    // was already reading: keep the list, and put the failure beside the control
+    // that caused it, where the retry is.
+    body = (
+      <div style={READY_STACK}>
+        <MessageBlockList blocks={feed.blocks} />
+        <div style={OLDER_ROW}>
+          <ErrorState
+            title={t("common.state.error")}
+            {...(feed.error === null ? {} : { detail: feed.error })}
+            onRetry={requestOlder}
+          />
+        </div>
+      </div>
+    );
   } else if (feed.status === "error") {
     body = (
       <ErrorState

@@ -15,10 +15,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Block, TextBlock } from "@haruyuki/protocol";
 
 import { LocaleProvider } from "../../i18n/index.js";
-import {
-  ConversationFeedProvider,
-  type ConversationFeedValue,
-} from "../conversation-feed.js";
+import { ConversationFeedProvider, type ConversationFeedValue } from "../conversation-feed.js";
 import type { PageProps } from "../types.js";
 
 import { conversationPage } from "./conversation.js";
@@ -150,6 +147,21 @@ describe("the conversation page", () => {
     });
 
     await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+  });
+
+  it("keeps the conversation on screen when loading older messages fails", () => {
+    // A failure while paging must not take away what the reader was reading; the
+    // failure belongs beside the control that asked for more.
+    renderConversation({
+      status: "error",
+      error: "the engine went away",
+      blocks: [textBlock("block-1", "Show me the open tasks.", "user")],
+      hasMore: true,
+    });
+
+    expect(screen.getByText("Show me the open tasks.")).toBeDefined();
+    expect(screen.getByText("the engine went away")).toBeDefined();
+    expect(screen.getAllByRole("button").length).toBeGreaterThan(0);
   });
 
   it("shows an unavailable state without a feed rather than crashing", () => {
