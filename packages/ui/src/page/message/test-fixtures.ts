@@ -1,0 +1,192 @@
+/**
+ * Block builders shared by the message-renderer tests.
+ *
+ * The parsers live in another package and already have their own tests; these
+ * builders exist so a renderer test can state the block it draws without
+ * repeating eight identity fields per case. They are test-only: nothing in the
+ * renderers imports this module.
+ */
+
+import type {
+  Block,
+  BlockBase,
+  CodeBlock,
+  ErrorBlock,
+  ImageBlock,
+  NoticeBlock,
+  ReasoningBlock,
+  TextBlock,
+  ToolCallBlock,
+  UnknownBlock,
+} from "@haruyuki/protocol";
+
+/** Fields every block shares; builders change the id and role they need. */
+export const BASE: BlockBase = {
+  id: "block-1",
+  messageId: "message-1",
+  runId: null,
+  role: "assistant",
+};
+
+/**
+ * Build one prose block.
+ *
+ * @param overrides fields to replace
+ * @returns the text block
+ */
+export function textBlock(overrides: Partial<TextBlock> = {}): TextBlock {
+  return {
+    ...BASE,
+    id: "block-text",
+    type: "text",
+    text: "Show me the open tasks.",
+    flavor: "markdown",
+    status: "complete",
+    ...overrides,
+  };
+}
+
+/**
+ * Build one fenced code block.
+ *
+ * @param overrides fields to replace
+ * @returns the code block
+ */
+export function codeBlock(overrides: Partial<CodeBlock> = {}): CodeBlock {
+  return {
+    ...BASE,
+    id: "block-code",
+    type: "code",
+    text: "const answer = 42;\nconsole.log(answer);",
+    info: "ts",
+    closed: true,
+    status: "complete",
+    ...overrides,
+  };
+}
+
+/**
+ * Build one system notice.
+ *
+ * @param overrides fields to replace
+ * @returns the notice block
+ */
+export function noticeBlock(overrides: Partial<NoticeBlock> = {}): NoticeBlock {
+  return {
+    ...BASE,
+    id: "block-notice",
+    role: "system",
+    type: "notice",
+    category: "system",
+    title: null,
+    text: "Context compacted",
+    ...overrides,
+  };
+}
+
+/**
+ * Build one collapsed tool call.
+ *
+ * @param overrides fields to replace
+ * @returns the tool-call block
+ */
+export function toolCallBlock(overrides: Partial<ToolCallBlock> = {}): ToolCallBlock {
+  return {
+    ...BASE,
+    id: "block-tool",
+    role: "tool",
+    type: "tool_call",
+    toolCallId: "call-1",
+    name: "ReadFile",
+    argumentsText: '{"path":"src/a.ts"}',
+    result: null,
+    status: "success",
+    orphan: false,
+    ...overrides,
+  };
+}
+
+/**
+ * Build one reasoning segment.
+ *
+ * @param overrides fields to replace
+ * @returns the reasoning block
+ */
+export function reasoningBlock(overrides: Partial<ReasoningBlock> = {}): ReasoningBlock {
+  return {
+    ...BASE,
+    id: "block-reasoning",
+    type: "reasoning",
+    text: "The task list is the shortest source of the answer.",
+    ...overrides,
+  };
+}
+
+/**
+ * Build one error block.
+ *
+ * @param overrides fields to replace
+ * @returns the error block
+ */
+export function errorBlock(overrides: Partial<ErrorBlock> = {}): ErrorBlock {
+  return {
+    ...BASE,
+    id: "block-error",
+    type: "error",
+    message: "Engine refused the request",
+    errorType: "rate_limit",
+    detail: "HTTP 429",
+    ...overrides,
+  };
+}
+
+/**
+ * Build one unknown block.
+ *
+ * @param overrides fields to replace
+ * @returns the unknown block
+ */
+export function unknownBlock(overrides: Partial<UnknownBlock> = {}): UnknownBlock {
+  return {
+    ...BASE,
+    id: "block-unknown",
+    role: "system",
+    type: "unknown",
+    rawType: "hologram",
+    raw: { shape: "cube", size: 3 },
+    ...overrides,
+  };
+}
+
+/**
+ * Build one image block.
+ *
+ * No renderer draws images in this increment; the fixture exists to prove the
+ * dispatcher does not drop one.
+ *
+ * @param overrides fields to replace
+ * @returns the image block
+ */
+export function imageBlock(overrides: Partial<ImageBlock> = {}): ImageBlock {
+  return {
+    ...BASE,
+    id: "block-image",
+    type: "image",
+    source: { kind: "url", url: "https://example.test/a.png" },
+    alt: "A diagram",
+    ...overrides,
+  };
+}
+
+/** One block of every kind this increment can draw, in a stable order. */
+export function mixedBlocks(): readonly Block[] {
+  return [
+    textBlock(),
+    codeBlock(),
+    noticeBlock(),
+    toolCallBlock(),
+    reasoningBlock(),
+    errorBlock(),
+    unknownBlock(),
+  ];
+}

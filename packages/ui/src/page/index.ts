@@ -20,6 +20,15 @@ export { PAGE_IDS, unknownPageDefinitions } from "./contract.js";
 export type { PageId } from "./contract.js";
 export { PageSurface } from "./PageSurface.js";
 export type { PageSurfaceProps } from "./PageSurface.js";
+export {
+  DEFAULT_DISPLAY_PREFS,
+  DisplayPrefsProvider,
+  useDisplayPrefs,
+  type DisplayPrefs,
+  type DisplayPrefsContextValue,
+  type DisplayPrefsProviderProps,
+} from "./display-prefs.js";
+export { MessageBlock, MessageBlockList } from "./message/index.js";
 export { createPageRegistry } from "./registry.js";
 export {
   conversationPage,
