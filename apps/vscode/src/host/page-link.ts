@@ -1,0 +1,192 @@
+/**
+ * Assembling one page's directions.
+ *
+ * Why this is its own module
+ *   A page's link is not one object but five, built in a fixed order that exists
+ *   for one reason: the frame subscription has to exist before the child is ever
+ *   started, because a frame that arrives with nothing subscribed is lost. That
+ *   order is the most delicate thing in the assembly, and keeping it beside the
+ *   forty other things the assembly does is how it gets reordered by accident.
+ *
+ * Why the dependencies are passed in rather than reached for
+ *   This file owns no state: which core to subscribe to, which feed to answer
+ *   from, which store holds the preferences, and which map to register in all
+ *   belong to the assembly's lifetime, not to one page's.
+ *
+ * Why disposal drops by identity
+ *   A rebuild disposes the previous page's link *after* the new one exists, so an
+ *   unconditional clear would wipe the document that just replaced it. The same
+ *   rule applies to the page map and to both poster families.
+ */
+
+import type { PageId } from "@haruyuki/ui";
+
+import { createCommandPath, createFrameForwarder, createOutbox } from "./command-path.js";
+import { createConversationChannel } from "./conversation-channel.js";
+import type { CoreHost } from "./core-host.js";
+import type { PanelLink } from "./panel.js";
+import type { PagePosters } from "./page-posters.js";
+import type { ShellLog } from "./log.js";
+import type { DisplayPrefsPublished, StatusMessage } from "./panel-messages.js";
+
+/** What the assembly hands over; none of it belongs to one page. */
+export interface PageLinkDeps {
+  /** The child every frame and reply travels through. */
+  readonly core: CoreHost;
+  /** Answers a history request with the conversation the shell settled on. */
+  readonly conversation: Parameters<typeof createConversationChannel>[0]["feed"];
+  /** The preferences a display change writes into. */
+  readonly prefs: { readonly set: (key: string, value: string) => void };
+  /** The shell's diagnostic sink. */
+  readonly log: ShellLog;
+  /** The status posters, so this page's poster can be installed and dropped. */
+  readonly statusPosters: PagePosters<StatusMessage>;
+  /** The preference posters, same rule. */
+  readonly prefsPosters: PagePosters<DisplayPrefsPublished>;
+  /** The links by page, so this page's entry can be registered and dropped. */
+  readonly links: Map<PageId, PanelLink>;
+  /** Re-post the settled display preferences to every open document. */
+  readonly publishDisplayPrefs: () => void;
+  /** The last status any page heard, for the document that just appeared. */
+  readonly lastStatus: () => StatusMessage | null;
+  /** Record that a page heard a status, so a later page is told on arrival. */
+  readonly rememberStatus: (message: StatusMessage) => void;
+  /** The actions a page's button can ask for. */
+  readonly handleAction: (action: string) => void;
+}
+
+/** The two message readers this module needs, injected for the same reason. */
+export interface PageLinkReaders {
+  /** Read the announcement a document posts after every `boot`. */
+  readonly announcementOf: (raw: unknown) => { appVersion: string; bridgeVersion: string } | null;
+  /** Apply a display preference change the reader validated. */
+  readonly applyDisplayPrefsChange: (
+    raw: unknown,
+    prefs: PageLinkDeps["prefs"],
+    log: (code: string, detail?: Record<string, unknown>) => void,
+  ) => void;
+  /** Read the action a message names, when it names one. */
+  readonly actionOf: (raw: unknown) => string | null;
+}
+
+/**
+ * Build one page's link.
+ *
+ * The return value is registered in `deps.links` before it is returned, so the
+ * page that is about to render is already findable by the teardown that may
+ * arrive first.
+ *
+ * @param deps the assembly's lifetime objects
+ * @param readers the two message readers
+ * @param concrete the panel the document lives in
+ * @param pageId which page this link serves
+ * @returns the link, already registered
+ */
+export function createPageLink(
+  deps: PageLinkDeps,
+  readers: PageLinkReaders,
+  concrete: Parameters<PanelLink["receive"]>[0] & {
+    webview: { postMessage(message: unknown): void };
+  },
+  pageId: PageId,
+): PanelLink {
+  const post = (message: unknown): void => {
+    concrete.webview.postMessage(message);
+  };
+
+  const pathLog = (code: string, detail?: Record<string, unknown>): void => {
+    deps.log.event(code, detail);
+  };
+
+  // 1. Where frames and replies leave this host.
+  const outbox = createOutbox(post, pathLog);
+
+  // 2. The frames, subscribed before the child is ever started -- the
+  //    constraint this whole path exists for.
+  const forwarder = createFrameForwarder({ host: deps.core, outbox, log: pathLog });
+
+  // 3. The page's own messages, answered over the same core and outbox.
+  const commandPath = createCommandPath({ host: deps.core, outbox, log: pathLog });
+
+  // 4. The conversation feed: the identity it resolved and one page per request.
+  const conversationChannel = createConversationChannel({
+    feed: deps.conversation,
+    post,
+    log: pathLog,
+  });
+
+  // Released BEFORE the new poster is installed, because the previous handle's
+  // `dispose` clears its own poster as part of letting go. The other order looks
+  // identical and silently leaves every later status with nowhere to go.
+  deps.links.get(pageId)?.dispose();
+
+  // The one message the outbox's shape has no room for. Bound per page: a poster
+  // kept from a closed document writes nowhere.
+  const mine = (message: StatusMessage): void => {
+    deps.rememberStatus(message);
+    post(message);
+  };
+
+  deps.statusPosters.set(pageId, mine);
+  deps.prefsPosters.set(pageId, post);
+
+  const handle: PanelLink = {
+    receive(raw: unknown): void {
+      // The command path answers `ignored` for the message families it does not
+      // own instead of refusing them, which is what leaves the rest to the
+      // dispatch below.
+      commandPath.receive(raw);
+
+      // A document announces itself after every `boot`, and the answer has to
+      // come from the process that owns the bridge version. Without this the
+      // announcement reached nothing: the command path ignores it and it names no
+      // action, so the one message that says "a page is here" was dropped.
+      const announced = readers.announcementOf(raw);
+
+      if (announced !== null) {
+        deps.core.announce(announced.appVersion, announced.bridgeVersion);
+
+        // A document that just spoke is the one thing a publish is sure to
+        // reach: first load, reload and reveal all arrive here.
+        deps.publishDisplayPrefs();
+        conversationChannel.publish();
+      }
+
+      // The one message here that changes a file this host owns: the reader
+      // validates it and refuses a value this build cannot paint.
+      readers.applyDisplayPrefsChange(raw, deps.prefs, pathLog);
+
+      // A page asks for its conversation's history; the channel answers its kind.
+      conversationChannel.receive(raw);
+
+      const action = readers.actionOf(raw);
+
+      if (action !== null) deps.handleAction(action);
+    },
+    dispose(): void {
+      if (deps.links.get(pageId) === handle) deps.links.delete(pageId);
+
+      // Only the posters this handle installed, and only for its own page: a
+      // rebuild disposes the previous link after the new one exists.
+      deps.statusPosters.drop(pageId, mine);
+      deps.prefsPosters.drop(pageId, post);
+
+      forwarder.dispose();
+      commandPath.dispose();
+      conversationChannel.dispose();
+    },
+  };
+
+  deps.links.set(pageId, handle);
+
+  deps.log.event("HOST_LINK_READY", {});
+
+  // Everything this host already knows, said to the document that just appeared.
+  // A page reopened after a close is a fresh webview with an empty store, and
+  // nothing else will repeat a phase that was settled a while ago.
+  const settled = deps.lastStatus();
+
+  if (settled !== null) deps.statusPosters.post(settled);
+
+  return handle;
+}

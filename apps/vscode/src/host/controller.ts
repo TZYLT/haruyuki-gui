@@ -56,7 +56,8 @@ import { join } from "node:path";
 
 import type { CoreHostInit } from "./core-host.js";
 import type { EngineSource, RuntimeFailureKind } from "../core/ipc.js";
-import { createCommandPath, createFrameForwarder, createOutbox } from "./command-path.js";
+import { createPageLink } from "./page-link.js";
+import { createPagePosters } from "./page-posters.js";
 import { createConversationChannel } from "./conversation-channel.js";
 import { createConversationFeed } from "./conversation-feed.js";
 import {
@@ -83,6 +84,8 @@ import {
   type ReportedFailure,
   type StatusMessage,
 } from "./panel-messages.js";
+import type { PageId } from "@haruyuki/ui";
+
 import type { ShellLog } from "./log.js";
 import type { PanelHost, PanelLink, PanelLinkFactory } from "./panel.js";
 import { createPanelPrefsStore, type PanelPrefsStore } from "./prefs.js";
@@ -222,8 +225,16 @@ export interface Controller {
    * `prefs.ready` when the value was persisted by an earlier activation.
    */
   readonly prefs: PanelPrefsStore;
-  /** Open the panel, starting the child the first time. Idempotent per step. */
-  open(): void;
+  /**
+   * Open one page's panel, starting the child the first time.
+   *
+   * Idempotent per step: a second call for the same page only reveals the tab
+   * that page already has, and a call for another page opens a second tab
+   * without disturbing the first.
+   *
+   * @param pageId which page to show; the conversation page unless told otherwise
+   */
+  open(pageId?: PageId): void;
   /** Release the panel and both directions through it. Idempotent. */
   close(): Promise<void>;
 }
@@ -308,9 +319,21 @@ export function createController(options: ControllerOptions): Controller {
   /** The panel host, built on the first open and kept for the session. */
   let panel: PanelHost | null = null;
 
-  /** The open panel's posters: the status it shows, and the pair it displays. */
-  let postStatus: ((message: StatusMessage) => void) | null = null;
-  let postDisplayPrefs: ((message: DisplayPrefsPublished) => void) | null = null;
+  /**
+   * Every open page's poster, one family per message kind.
+   *
+   * Families rather than slots: the host can show several pages at once, and a
+   * slot would mean only the page opened last ever heard a status. The first tab
+   * would then be a connected document showing whatever it saw at mount, with no
+   * way to learn that the engine had since become ready or failed.
+   */
+  const statusPosters = createPagePosters<StatusMessage>();
+  const prefsPosters = createPagePosters<DisplayPrefsPublished>();
+
+  /** Tell every open page's document; nothing happens while none is open. */
+  const postStatus = (message: StatusMessage): void => {
+    statusPosters.post(message);
+  };
 
   /**
    * Tell the panel that is open what display preference is stored.
@@ -322,7 +345,7 @@ export function createController(options: ControllerOptions): Controller {
    * assembly and a panel opened first can speak before the file is read.
    */
   function publishDisplayPrefs(): void {
-    postDisplayPrefs?.(storedDisplayPrefs((key) => prefs.get(key)));
+    prefsPosters.post(storedDisplayPrefs((key) => prefs.get(key)));
   }
 
   void prefs.ready.then(publishDisplayPrefs);
@@ -330,8 +353,15 @@ export function createController(options: ControllerOptions): Controller {
   /** Subscriptions this file installed, unwound by `close`. */
   const installed: { dispose(): void }[] = [];
 
-  /** The two directions of the panel that is open, while one is. */
-  let live: PanelLink | null = null;
+  /**
+   * The open panel's directions, one per page.
+   *
+   * Keyed rather than singular because the panel host can now show several pages
+   * at once: one editor tab each. A single slot would let the second page's link
+   * replace the first's, and the first tab would then be a connected document
+   * nobody was posting to -- it would sit on a stale status forever.
+   */
+  const links = new Map<PageId, PanelLink>();
 
   /** The engine whose version check the user overrode, kept for the answer. */
   let untested: FoundEngine | null = null;
@@ -384,7 +414,7 @@ export function createController(options: ControllerOptions): Controller {
     // The failure travels with the phase, which is the whole point of the added
     // members: the panel renders the facts, and a panel that shows nothing is
     // now a rendering bug rather than a missing field.
-    postStatus?.({
+    postStatus({
       kind: "status",
       phase: options.status.state,
       ...(failure === undefined ? {} : { failure }),
@@ -613,109 +643,31 @@ export function createController(options: ControllerOptions): Controller {
     await startCore(engine.source, cwd, engine.origin);
   }
 
-  /** The two directions for one panel, installed the moment the panel exists. */
-  const link: PanelLinkFactory = (concrete): PanelLink => {
-    const post = (message: unknown): void => {
-      concrete.webview.postMessage(message);
-    };
-
-    const pathLog = (code: string, detail?: Record<string, unknown>): void => {
-      log.event(code, detail);
-    };
-
-    // 1. Where frames and replies leave this host.
-    const outbox = createOutbox(post, pathLog);
-
-    // 2. The frames, subscribed before the child is ever started -- the
-    //    constraint the whole file exists for.
-    const forwarder = createFrameForwarder({ host: core, outbox, log: pathLog });
-
-    // 3. The panel's own messages, answered over the same core and outbox.
-    const commandPath = createCommandPath({ host: core, outbox, log: pathLog });
-
-    // 4. The conversation feed: the identity it resolved and one page per request.
-    const conversationChannel = createConversationChannel({
-      feed: conversation,
-      post,
-      log: pathLog,
-    });
-
-    // A second panel would have a second sink and could not be told apart from
-    // the first, so the previous directions are released rather than leaked.
-    //
-    // Released BEFORE the new poster is installed, because the previous handle's
-    // `dispose` clears `postStatus` as part of letting go. The other order looks
-    // identical and silently leaves every later status with nowhere to go.
-    live?.dispose();
-
-    // The one message the outbox's shape has no room for. Bound per panel: a
-    // poster kept from a closed panel writes nowhere.
-    const mine = (message: StatusMessage): void => {
-      lastStatus = message;
-      post(message);
-    };
-
-    postStatus = mine;
-    postDisplayPrefs = post;
-
-    const handle: PanelLink = {
-      receive(raw: unknown): void {
-        // The command path answers `ignored` for the message families it does not
-        // own instead of refusing them, which is what leaves the rest to the
-        // dispatch below.
-        commandPath.receive(raw);
-
-        // The panel announces itself after every `boot`, and the answer has to
-        // come from the process that owns the bridge version. Without this the
-        // announcement reached nothing: the command path ignores it and it names
-        // no action, so the one message that says "a panel is here" was dropped.
-        const announced = bridgeAnnouncementOf(raw);
-
-        if (announced !== null) {
-          core.announce(announced.appVersion, announced.bridgeVersion);
-
-          // A document that just spoke is the one thing a publish is sure to
-          // reach: first load, reload and reveal all arrive here.
-          publishDisplayPrefs();
-          conversationChannel.publish();
-        }
-
-        // The one message here that changes a file this host owns: the reader
-        // validates it and refuses a value this build cannot paint.
-        applyDisplayPrefsChange(raw, prefs, pathLog);
-
-        // A page asks for its conversation's history; the channel answers its kind.
-        conversationChannel.receive(raw);
-
-        const action = actionOf(raw);
-
-        if (action !== null) handleAction(action);
+  /** The two directions for one page's panel, installed the moment it exists. */
+  const link: PanelLinkFactory = (concrete, pageId): PanelLink => {
+    return createPageLink(
+      {
+        core,
+        conversation,
+        prefs,
+        log,
+        statusPosters,
+        prefsPosters,
+        links,
+        publishDisplayPrefs,
+        lastStatus: () => lastStatus,
+        rememberStatus: (message) => {
+          // The shared replay cell is what a page opened later is told on
+          // arrival. The last page to speak wins, which is what "the status
+          // bar's word" means.
+          lastStatus = message;
+        },
+        handleAction,
       },
-      dispose(): void {
-        if (live === handle) live = null;
-
-        // Only the poster this handle installed. An unconditional clear here
-        // would wipe the next document's poster, because a rebuild disposes the
-        // previous link after the new one exists.
-        if (postStatus === mine) postStatus = null;
-        if (postDisplayPrefs === post) postDisplayPrefs = null;
-
-        forwarder.dispose();
-        commandPath.dispose();
-        conversationChannel.dispose();
-      },
-    };
-
-    live = handle;
-
-    log.event("HOST_LINK_READY", {});
-
-    // Everything this host already knows, said to the document that just
-    // appeared. A panel reopened after a close is a fresh webview with an empty
-    // store, and nothing else will repeat a phase that was settled a while ago.
-    if (lastStatus !== null) postStatus(lastStatus);
-
-    return handle;
+      { announcementOf: bridgeAnnouncementOf, applyDisplayPrefsChange, actionOf },
+      concrete as never,
+      pageId,
+    );
   };
 
   /** One status snapshot from the child, to both sinks. */
@@ -743,7 +695,7 @@ export function createController(options: ControllerOptions): Controller {
             ),
           };
 
-    postStatus?.({
+    postStatus({
       kind: "status",
       phase: options.status.state,
       ...(failure === undefined ? {} : { failure }),
@@ -866,7 +818,7 @@ export function createController(options: ControllerOptions): Controller {
       // last one whole rather than its phase alone -- a phase without its
       // failure is a message the panel refuses, which empties the page the
       // dismissal was explicitly not supposed to change.
-      if (lastStatus !== null) postStatus?.(lastStatus);
+      if (lastStatus !== null) postStatus(lastStatus);
 
       return;
     }
@@ -950,7 +902,7 @@ export function createController(options: ControllerOptions): Controller {
   return {
     prefs,
 
-    open(): void {
+    open(pageId: PageId = "conversation"): void {
       if (phase === "closed") return;
 
       // The panel first, always: the outbox is bound to its `postMessage`, and
@@ -958,7 +910,7 @@ export function createController(options: ControllerOptions): Controller {
       // `open` is the idempotent step, so a second call only reveals it.
       panel ??= options.createPanel(link);
 
-      panel.open();
+      panel.open(pageId);
 
       if (phase !== "idle") return;
 
@@ -973,9 +925,13 @@ export function createController(options: ControllerOptions): Controller {
 
       phase = "closed";
 
-      live?.dispose();
-      live = null;
-      postStatus = null;
+      // Snapshot before disposing: a link's own `dispose` removes its entry, so
+      // iterating the map directly would skip every other one.
+      for (const handle of [...links.values()]) handle.dispose();
+
+      links.clear();
+      statusPosters.clear();
+      prefsPosters.clear();
 
       for (const subscription of installed.splice(0)) {
         try {

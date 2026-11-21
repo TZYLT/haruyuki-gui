@@ -39,7 +39,7 @@ describe("abortOutcome", () => {
     expect(
       abortOutcome({
         ok: false,
-        code: "COMMAND_ENGINE_REFUSED",
+        code: "REJECTED",
         detail: "the engine refused the abort",
         engineText: "no turn is running",
       }),
@@ -47,9 +47,9 @@ describe("abortOutcome", () => {
   });
 
   it("falls back to the code when nobody wrote a sentence", () => {
-    expect(abortOutcome({ ok: false, code: "COMMAND_ENGINE_REFUSED" })).toEqual({
+    expect(abortOutcome({ ok: false, code: "REJECTED" })).toEqual({
       kind: "refused",
-      reason: "COMMAND_ENGINE_REFUSED",
+      reason: "REJECTED",
     });
   });
 });
@@ -77,16 +77,16 @@ describe("abortTurn", () => {
   });
 
   it("reports a refusal as a refusal, not as a failure of the page", async () => {
-    const fake = client({ ok: false, code: "COMMAND_ENGINE_REFUSED" });
+    const fake = client({ ok: false, code: "REJECTED" });
 
     await expect(abortTurn(fake, "conv-1")).resolves.toEqual({
       kind: "refused",
-      reason: "COMMAND_ENGINE_REFUSED",
+      reason: "REJECTED",
     });
   });
 
   it("does not retry a refused abort", async () => {
-    const fake = client({ ok: false, code: "COMMAND_ENGINE_REFUSED" });
+    const fake = client({ ok: false, code: "REJECTED" });
     const spy = vi.spyOn(fake, "invoke");
 
     await abortTurn(fake, "conv-1");

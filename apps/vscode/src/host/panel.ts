@@ -187,7 +187,14 @@ export interface PanelLink {
 }
 
 /** @param panel the panel just created @returns its link, or `null` for a panel-only build */
-export type PanelLinkFactory = (panel: vscode.WebviewPanel) => PanelLink;
+/**
+ * Build the two directions for one page's panel.
+ *
+ * The page id is passed rather than captured because one factory serves every
+ * page: a caller that kept its own id would have to be rebuilt per page, and
+ * there would then be as many factories as pages.
+ */
+export type PanelLinkFactory = (panel: vscode.WebviewPanel, pageId: PageId) => PanelLink;
 
 /**
  * One open panel and everything it owns.
@@ -346,7 +353,7 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
       let link: PanelLink | null = null;
 
       try {
-        link = options.createLink?.(panel) ?? null;
+        link = options.createLink?.(panel, pageId) ?? null;
       } catch (error) {
         // A link that cannot be built is the same state as a build that ships no
         // core: the panel still opens, and the log says what is missing. Throwing

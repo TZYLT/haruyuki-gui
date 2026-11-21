@@ -138,16 +138,27 @@ const core = {
 const panel = {
   openCalls: 0,
   closeCalls: 0,
-  /** Every message the assembly posted into this panel's document. */
+  /** Every message the assembly posted, by the page it was posted to. */
   posted: [] as unknown[],
-  /** The two directions for the panel that is open, while one is. */
-  link: null as PanelLink | null,
+  /** The same messages, per page, so a case can tell two tabs apart. */
+  postedByPage: new Map<string, unknown[]>(),
+  /** The two directions per page, because the host can show several at once. */
+  linksByPage: new Map<string, PanelLink>(),
+  /** The last page asked for, for the cases that only ever open one. */
+  page: "conversation" as string,
+
+  /** The two directions of the page this case is about, if it opened one. */
+  get link(): PanelLink | null {
+    return panel.linksByPage.get(panel.page) ?? null;
+  },
 
   reset(): void {
     panel.openCalls = 0;
     panel.closeCalls = 0;
     panel.posted.length = 0;
-    panel.link = null;
+    panel.postedByPage.clear();
+    panel.linksByPage.clear();
+    panel.page = "conversation";
   },
 
   double(link?: PanelLinkFactory): PanelHost {
@@ -158,13 +169,18 @@ const panel = {
     if (link !== undefined) links.push(link);
 
     return {
-      open(): void {
-        if (panel.link === null && link !== undefined) {
-          panel.link = link({ webview } as never);
+      open(pageId = "conversation"): void {
+        panel.page = pageId;
+
+        if (!panel.linksByPage.has(pageId) && link !== undefined) {
+          panel.linksByPage.set(
+            pageId,
+            link({ webview: webviewFor(pageId) } as never, pageId as never),
+          );
         }
 
         panel.openCalls += 1;
-        calls.push({ member: "panel.open", args: [] });
+        calls.push({ member: "panel.open", args: [pageId] });
       },
       async close(): Promise<void> {
         panel.closeCalls += 1;
@@ -174,15 +190,33 @@ const panel = {
   },
 };
 
+/**
+ * A `WebviewPanel` whose posts are filed under one page.
+ *
+ * Per page rather than one shared sink, because "both tabs were told" and "the
+ * last tab was told twice" look identical through a single array.
+ *
+ * @param pageId the page this document belongs to
+ * @returns the panel the link posts into
+ */
+function webviewFor(pageId: string): { postMessage(message: unknown): void } {
+  return {
+    postMessage(message: unknown): void {
+      panel.posted.push(message);
+
+      const bucket = panel.postedByPage.get(pageId) ?? [];
+
+      bucket.push(message);
+      panel.postedByPage.set(pageId, bucket);
+    },
+  };
+}
+
 /** The link factories the assembly handed to the panel host, in order. */
 const links: PanelLinkFactory[] = [];
 
 /** A `WebviewPanel` as far as the link's own `postMessage` needs. */
-const webview = {
-  postMessage(message: unknown): void {
-    panel.posted.push(message);
-  },
-};
+const webview = webviewFor("conversation");
 
 /** The log lines the assembly wrote, so a case can assert a refusal was logged. */
 const lines: string[] = [];
@@ -566,6 +600,55 @@ describe("controller: the child's phases", () => {
 
     expect(status?.kind).toBe("status");
     expect(status?.phase).toBe("ready");
+  });
+
+  it("keeps both open pages reachable when a second one opens", async () => {
+    const controller = createController(options());
+
+    controller.open("conversation");
+    await until(() =>
+      (panel.postedByPage.get("conversation") ?? []).some(
+        (message) => (message as { kind: string }).kind === "status",
+      ),
+    );
+
+    controller.open("tree");
+
+    // Two live links, built separately: the whole point of the per-page key.
+    expect(panel.linksByPage.size).toBe(2);
+
+    // Snapshot each page's history, then make one change. Reading only what
+    // arrived after it is what separates "both tabs were told" from "the last
+    // tab was told twice" -- a bucket alone cannot.
+    const seen = new Map<string, number>();
+
+    for (const [pageId, bucket] of panel.postedByPage) seen.set(pageId, bucket.length);
+
+    for (const listener of [...core.statusListeners]) {
+      listener({ phase: "ready", engineVersion: "0.6.0", source: "external" });
+    }
+
+    for (const pageId of ["conversation", "tree"]) {
+      const fresh = (panel.postedByPage.get(pageId) ?? []).slice(seen.get(pageId) ?? 0);
+      const status = fresh.find((message) => (message as { kind: string }).kind === "status") as
+        { kind: string; phase: string } | undefined;
+
+      // Without a poster per page, the page whose link was replaced hears the
+      // phase it saw at mount and never this one.
+      expect(status?.phase, `page ${pageId} missed the change`).toBe("ready");
+    }
+  });
+
+  it("can be opened twice for one page without a second tab", () => {
+    const controller = createController(options());
+
+    controller.open("conversation");
+    controller.open("conversation");
+
+    // Idempotent per page: the tab that page already has is revealed, and no
+    // second document is built behind it.
+    expect(panel.linksByPage.size).toBe(1);
+    expect(panel.openCalls).toBe(2);
   });
 
   it("writes the child's log lines to the shell log", () => {
