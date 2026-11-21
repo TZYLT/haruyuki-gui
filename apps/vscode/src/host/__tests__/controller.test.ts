@@ -24,7 +24,7 @@
  *   a machine with no engine takes -- the refusal case is a real one, not a stub.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -593,6 +593,33 @@ describe("controller: the child's phases", () => {
 
     expect(core.statusListeners.size).toBe(0);
     expect(panel.closeCalls).toBe(1);
+  });
+
+  it("keeps the panel's preferences under the storage root and flushes them on close", async () => {
+    const root = makeRoot();
+    const controller = createController(options({ storageRoot: root }));
+
+    // Built on the root the entry passed -- `globalStorageUri.fsPath` -- and in
+    // its own file, because this shell keeps no layout document for a display
+    // choice to be saved into.
+    await controller.prefs.ready;
+
+    expect(controller.prefs.path).toBe(join(root, "layout", "prefs-vscode.json"));
+
+    controller.prefs.set("ui.density", "compact");
+
+    // The write is debounced, so `close` is the boundary that makes the choice
+    // durable: the file has to be there when close resolves, not after a window
+    // nobody is waiting for.
+    await controller.close();
+
+    const raw = JSON.parse(readFileSync(controller.prefs.path, "utf8")) as {
+      version: number;
+      values: Record<string, unknown>;
+    };
+
+    expect(raw.version).toBe(1);
+    expect(raw.values["ui.density"]).toBe("compact");
   });
 
   it("names a home another process holds on the status it posts", async () => {

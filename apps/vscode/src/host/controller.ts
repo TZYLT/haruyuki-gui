@@ -75,6 +75,7 @@ import { createVSCodeHostPort } from "./host-port.js";
 import { actionOf, bridgeAnnouncementOf } from "./panel-messages.js";
 import type { ShellLog } from "./log.js";
 import type { PanelHost, PanelLink, PanelLinkFactory } from "./panel.js";
+import { createPanelPrefsStore, type PanelPrefsStore } from "./prefs.js";
 import { createSecureInboundAnswerer } from "./secrets.js";
 import type { StatusBar, StatusDetails } from "./status.js";
 import { resolveWorkspaceCwd, type WorkspaceResolution } from "./workspace.js";
@@ -223,10 +224,20 @@ export interface ControllerOptions {
 /**
  * The handle the entry keeps.
  *
- * One member opens because that is the whole of what a user can do here; the
+ * Three members on purpose: one opens, because that is the whole of what a user
+ * can do here; one holds the preferences a display choice lives in; and the
  * teardown is `close`, which the lifecycle calls.
  */
 export interface Controller {
+  /**
+   * The panel's preferences, by key.
+   *
+   * Exposed because the panel's display choices are read here and written from
+   * here, and because it is created and closed with the rest of the assembly:
+   * a consumer must not build a second store over the same file. Read it after
+   * `prefs.ready` when the value was persisted by an earlier activation.
+   */
+  readonly prefs: PanelPrefsStore;
   /** Open the panel, starting the child the first time. Idempotent per step. */
   open(): void;
   /** Release the panel and both directions through it. Idempotent. */
@@ -257,6 +268,17 @@ export function createController(options: ControllerOptions): Controller {
     toFileUri: options.toFileUri,
     log: (line) => {
       log.write(line);
+    },
+  });
+
+  // The panel's display choices live in their own file under the same storage
+  // root, never in a layout document: this shell keeps no layout, so a choice
+  // made in the panel has nowhere else to go. Built once per activation and
+  // loaded once; a second store over the same path would be a second writer.
+  const prefs = createPanelPrefsStore({
+    globalStorage: options.storageRoot,
+    log: (code, detail) => {
+      log.event(code, detail);
     },
   });
 
@@ -893,6 +915,8 @@ export function createController(options: ControllerOptions): Controller {
   }
 
   return {
+    prefs,
+
     open(): void {
       if (phase === "closed") return;
 
@@ -927,6 +951,14 @@ export function createController(options: ControllerOptions): Controller {
           log.event("HOST_UNSUBSCRIBE_FAILED", {});
         }
       }
+
+      // Flushed before the panel lets go. The lifecycle abandons a webview whose
+      // `close` outlives its slice of the teardown budget, and one of the two
+      // must not be able to strand the other: a preference that was still inside
+      // the write window has to reach the disk. The store refuses mutations from
+      // here on, which is its documented closed state rather than a timer left
+      // behind a host that is going away.
+      await prefs.close();
 
       await panel?.close();
     },
