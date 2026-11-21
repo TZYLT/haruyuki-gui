@@ -59,6 +59,11 @@ function rig(sends: readonly unknown[]): {
       },
     },
     knownPair: () => null,
+    abort: () => Promise.resolve(),
+    drafts: {
+      load: () => Promise.resolve(null),
+      save: () => Promise.resolve(),
+    },
     adopt: () => {
       calls.adopt += 1;
     },
