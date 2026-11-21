@@ -58,6 +58,9 @@ export interface PanelChatDeps {
  * @param deps the sender, the conversation and the draft store
  * @returns the four verbs a page calls
  */
+/** How long a send after a bind waits before trying once more. */
+const RETRY_AFTER_BIND_MS = 250;
+
 export function createPanelChat(deps: PanelChatDeps): PanelChat {
   /** The conversation this panel last bound, so a second send does not rebind. */
   let bound: PanelConversation | null = null;
@@ -69,6 +72,9 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
       // Bind once per panel rather than once per message: binding is a round trip
       // and an agent creation on a fresh home, which is not something a reader
       // should pay for on every keystroke.
+      /** Whether this call is the one that bound, which is the racing case. */
+      const justBound = bound === null;
+
       if (bound === null) {
         try {
           // The feed's identity is the whole pair or nothing: a conversation id
@@ -108,7 +114,26 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
         }
       }
 
-      const result = await deps.sender.send(text);
+      // A bind creates the agent's channel, and a channel is handed out before its
+      // connection is up: the pool registers intent and never waits for a socket.
+      // The first send after a bind therefore races that dial and can be refused
+      // as "not connected" while the channel is in fact connecting. One short
+      // retry is what tells the two cases apart -- a channel that never comes up
+      // still fails, and the word the reader sees is the engine's own.
+      let result = await deps.sender.send(text);
+
+      if (!result.ok && result.code === "NOT_CONNECTED" && justBound) {
+        deps.log("PANEL_CHAT_SEND_RETRY", {});
+
+        // The dial this send raced is a local socket: it lands in tens of
+        // milliseconds. A short pause is enough to let it, and is bounded so a
+        // channel that is never coming up still fails inside one send.
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, RETRY_AFTER_BIND_MS);
+        });
+
+        result = await deps.sender.send(text);
+      }
 
       if (!result.ok) {
         return { kind: "failed", reason: result.engineText ?? result.detail ?? result.code };
