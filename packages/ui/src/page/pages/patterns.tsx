@@ -26,6 +26,18 @@
  * "this component has no such state" from "this cell failed to render". The ids
  * are a contract: adding a component adds ids, it never renames an existing one.
  *
+ * The surface section is the second thing this page demonstrates. Its four slots
+ * (title, toolbar, body, footer) are the pattern a page is built from, so the page
+ * shows them filled and repeats the surface under the other scroll policy. The two
+ * instances are bounded by their demo frames: a nested surface that grew with its
+ * content would add a second scroll axis to this page and the gallery's own scroll
+ * would stop being the one that moves.
+ *
+ * The toolbar carries the three display axes -- theme mode, contrast, density --
+ * read from `useDisplayPrefs()`. The page does not apply or remember them: the host
+ * that provides the context owns both, so the same controls work in a shell that
+ * stores a preference file and in one that does not.
+ *
  * A state that a component does not have is not filled in. An empty cell would
  * read as a rendering bug and an invented one would be a lie the next reader has
  * to check; the cell says "not applicable" instead.
@@ -48,8 +60,9 @@ import {
   Switch,
   Tag,
 } from "../../components/index.js";
-import { useT } from "../../i18n/index.js";
-import { PageSurface } from "../PageSurface.js";
+import { useT, type MessageKey } from "../../i18n/index.js";
+import { type FontScale, type ThemeContrast, type ThemeMode } from "../../tokens/index.js";import { PageSurface } from "../PageSurface.js";
+import { useDisplayPrefs } from "../display-prefs.js";
 import type { PageDefinition, PageProps } from "../types.js";
 
 /** The translator the row tables receive; the catalogue values are already resolved. */
@@ -306,6 +319,252 @@ const CELL_STYLE: CSSProperties = {
   textAlign: "left",
 };
 
+/**
+ * One value of a display axis and the catalogue key that names it.
+ *
+ * The value union is the token layer's, so an option naming a mode the token layer
+ * has no rule for does not compile. The lists themselves are written out rather than
+ * derived at runtime because the catalogue gate reads data tables through the `key`
+ * property; a list computed from the token layer would hide every axis label from it.
+ */
+interface AxisOption<T extends string> {
+  readonly value: T;
+  /** Catalogue key of the value's label. */
+  readonly key: MessageKey;
+}
+
+/** The theme modes the toolbar offers, in the reading order of the axis. */
+const MODE_OPTIONS: readonly AxisOption<ThemeMode>[] = [
+  { value: "light", key: "page.patterns.option.light" },
+  { value: "dark", key: "page.patterns.option.dark" },
+];
+
+/** The two contrast levels. */
+const CONTRAST_OPTIONS: readonly AxisOption<ThemeContrast>[] = [
+  { value: "normal", key: "page.patterns.option.normal" },
+  { value: "high", key: "page.patterns.option.high" },
+];
+
+/** The three densities, smallest first, matching the token layer's order. */
+const SCALE_OPTIONS: readonly AxisOption<FontScale>[] = [
+  { value: "s", key: "page.patterns.option.small" },
+  { value: "m", key: "page.patterns.option.medium" },
+  { value: "l", key: "page.patterns.option.large" },
+];
+
+/** One button of an axis: already resolved, so the row stays presentational. */
+interface AxisButton {
+  /** Stable key for the list; the axis value. */
+  readonly key: string;
+  /** Resolved label. */
+  readonly label: string;
+  /** Whether this button is the current value. */
+  readonly pressed: boolean;
+  /** Switch the axis to this value. */
+  readonly select: () => void;
+}
+
+/** The row is a group, not a toolbar of unrelated buttons, so it needs a label. */
+const AXIS_ROW_STYLE: CSSProperties = {
+  display: "flex",
+  alignItems: "center",
+  gap: "var(--ui-space-2)",
+};
+
+/** The axis name and its buttons sit side by side in the toolbar. */
+const AXIS_LABEL_STYLE: CSSProperties = {
+  color: "var(--ui-color-neutral-2)",
+};
+
+/**
+ * Draw one display axis: its name and one button per value.
+ *
+ * A pressed button rather than a select: three short option sets that a user can
+ * compare at a glance, and the pressed state is what makes the current value
+ * readable without opening anything. `aria-pressed` carries that state for a screen
+ * reader, which is also what a test reads instead of a class name.
+ *
+ * @param props the axis id, its resolved name and its buttons
+ * @returns the axis group
+ */
+function AxisRow({
+  testId,
+  label,
+  buttons,
+}: {
+  readonly testId: string;
+  readonly label: string;
+  readonly buttons: readonly AxisButton[];
+}): ReactElement {
+  return (
+    <div data-testid={testId} role="group" aria-label={label} style={AXIS_ROW_STYLE}>
+      <span style={AXIS_LABEL_STYLE}>{label}</span>
+      {buttons.map((button) => (
+        <Button
+          key={button.key}
+          size="sm"
+          variant={button.pressed ? "primary" : "ghost"}
+          aria-pressed={button.pressed}
+          onClick={button.select}
+        >
+          {button.label}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
+/** The legend reads as four rows of a definition list. */
+const SLOT_LEGEND_STYLE: CSSProperties = {
+  display: "grid",
+  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+  gap: "var(--ui-space-3)",
+  margin: "0 0 var(--ui-space-4)",
+};
+
+/** Name and hint inside one slot row. */
+const SLOT_ROW_STYLE: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  gap: "var(--ui-space-1)",
+};
+
+/** The hint under a slot name; a `dd` has a default indent the grid would double. */
+const SLOT_HINT_STYLE: CSSProperties = {
+  margin: 0,
+};
+
+/** The two demos sit side by side so the policy difference is one glance. */
+const DEMO_ROW_STYLE: CSSProperties = {
+  display: "grid",
+  gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+  gap: "var(--ui-space-4)",
+};
+
+/**
+ * The height a nested surface is given.
+ *
+ * A surface is `height: 100%` by contract, so the demo container is what bounds it.
+ * Without a height here the nested surface would take its content's height and the
+ * gallery's own scroll would no longer be the only thing that scrolls.
+ *
+ * Tall enough for four lines of body text at a narrow page width, because the
+ * `page` demo's body does not scroll: content taller than its frame would spill over
+ * the section below, which is the one way this demonstration could look broken.
+ */
+const DEMO_FRAME_STYLE: CSSProperties = {
+  height: "calc(var(--ui-space-12) * 4)",
+  border: "1px solid var(--ui-color-neutral-3)",
+};
+
+/** The body text of a demo, kept short so neither demo overflows its frame. */
+const DEMO_BODY_STYLE: CSSProperties = {
+  margin: 0,
+  padding: "var(--ui-space-2) var(--ui-space-3)",
+};
+
+/**
+ * The slot legend.
+ *
+ * The ids live on these rows rather than inside the slot elements for one reason:
+ * the title slot takes a string, so `PageSurface` renders it from text the page
+ * cannot wrap, and `PageSurface` is not this page's file to change. The demo below
+ * fills all four slots, and the test pins that by structure; these ids name the
+ * slot a capture or a walkthrough wants to point at.
+ *
+ * @returns the four slot rows
+ */
+function SlotLegend(): ReactElement {
+  const t = useT();
+
+  return (
+    <dl style={SLOT_LEGEND_STYLE}>
+      <SlotRow
+        testId="patterns-slot-title"
+        name={t("page.patterns.slot.title")}
+        hint={t("page.patterns.slotHint.title")}
+      />
+      <SlotRow
+        testId="patterns-slot-toolbar"
+        name={t("page.patterns.slot.toolbar")}
+        hint={t("page.patterns.slotHint.toolbar")}
+      />
+      <SlotRow
+        testId="patterns-slot-body"
+        name={t("page.patterns.slot.body")}
+        hint={t("page.patterns.slotHint.body")}
+      />
+      <SlotRow
+        testId="patterns-slot-footer"
+        name={t("page.patterns.slot.footer")}
+        hint={t("page.patterns.slotHint.footer")}
+      />
+    </dl>
+  );
+}
+
+/**
+ * One row of the slot legend: the slot's name and what it holds.
+ *
+ * @param props the row's test id and its two resolved strings
+ * @returns the row
+ */
+function SlotRow({
+  testId,
+  name,
+  hint,
+}: {
+  readonly testId: string;
+  readonly name: string;
+  readonly hint: string;
+}): ReactElement {
+  return (
+    <div data-testid={testId} style={SLOT_ROW_STYLE}>
+      <dt>{name}</dt>
+      <dd style={SLOT_HINT_STYLE}>{hint}</dd>
+    </div>
+  );
+}
+
+/**
+ * One surface with all four slots filled, bounded by its frame.
+ *
+ * @param props the policy, the demo's testid and the body sentence
+ * @returns the demo frame holding the surface
+ */
+function SlotDemo({
+  testId,
+  policy,
+  bodyKey,
+}: {
+  readonly testId: string;
+  readonly policy: "surface" | "page";
+  readonly bodyKey: MessageKey;
+}): ReactElement {
+  const t = useT();
+  const policyTitle =
+    policy === "surface" ? t("page.patterns.policy.surface") : t("page.patterns.policy.page");
+
+  return (
+    <div data-testid={testId} style={DEMO_FRAME_STYLE}>
+      <PageSurface
+        scroll={policy}
+        // The policy, not the page title: the demo's own title row has to say which
+        // of the two policies is drawn, otherwise the two frames look identical.
+        title={policyTitle}
+        toolbar={
+          <Button size="sm" variant="secondary">
+            {t("page.patterns.sample")}
+          </Button>
+        }
+        footer={<Tag text={policyTitle} />}
+      >
+        <p style={DEMO_BODY_STYLE}>{t(bodyKey)}</p>
+      </PageSurface>
+    </div>
+  );
+}
+
 /** One cell of the matrix. */
 function GalleryCell({
   rowId,
@@ -337,14 +596,52 @@ function GalleryCell({
  */
 export function PatternsPage(_props: PageProps): ReactElement {
   const t = useT();
+  const { theme, fontScale, setTheme, setFontScale } = useDisplayPrefs();
+
+  // The toolbar is where the three axes live: they describe the whole page, so they
+  // stay visible while the body scrolls rather than travelling with a section.
+  const toolbar = (
+    <>
+      <AxisRow
+        testId="patterns-axis-theme"
+        label={t("page.patterns.axis.theme")}
+        buttons={MODE_OPTIONS.map((option) => ({
+          key: option.value,
+          label: t(option.key),
+          pressed: theme.mode === option.value,
+          select: () => setTheme({ ...theme, mode: option.value }),
+        }))}
+      />
+      <AxisRow
+        testId="patterns-axis-contrast"
+        label={t("page.patterns.axis.contrast")}
+        buttons={CONTRAST_OPTIONS.map((option) => ({
+          key: option.value,
+          label: t(option.key),
+          pressed: theme.contrast === option.value,
+          select: () => setTheme({ ...theme, contrast: option.value }),
+        }))}
+      />
+      <AxisRow
+        testId="patterns-axis-font-scale"
+        label={t("page.patterns.axis.fontScale")}
+        buttons={SCALE_OPTIONS.map((option) => ({
+          key: option.value,
+          label: t(option.key),
+          pressed: fontScale === option.value,
+          select: () => setFontScale(option.value),
+        }))}
+      />
+    </>
+  );
 
   return (
     // `surface` scroll is the page's decision: the gallery is one long sheet, and
     // a scroll container per row would cut the rows off at different heights and
     // make the four cells of a row hard to compare.
-    <PageSurface scroll="surface">
+    <PageSurface scroll="surface" toolbar={toolbar}>
       <section aria-label={t("page.patterns.title")}>
-        <section>
+        <section data-testid="patterns-section-components">
           <h2>{t("page.patterns.components")}</h2>
           <table style={TABLE_STYLE}>
             <thead>
@@ -378,7 +675,7 @@ export function PatternsPage(_props: PageProps): ReactElement {
             </tbody>
           </table>
         </section>
-        <section>
+        <section data-testid="patterns-section-states">
           <h2>{t("page.patterns.states")}</h2>
           {/* The three states a page chooses between, shown as the blocks they
               are meant to be. No permission-denied block: the component layer
@@ -395,6 +692,22 @@ export function PatternsPage(_props: PageProps): ReactElement {
           </div>
           <div data-testid="patterns-shared-error">
             <ErrorState title={t("page.patterns.state.error")} detail={t("common.state.error")} />
+          </div>
+        </section>
+        <section data-testid="patterns-section-slots">
+          <h2>{t("page.patterns.slots")}</h2>
+          <p>{t("page.patterns.slotsIntro")}</p>
+          <SlotLegend />
+          {/* Two instances of the same surface, one per scroll policy. Both are
+              bounded by their frame: a nested surface is `height: 100%`, so the
+              frame is what keeps this page from gaining a second scroll axis. */}
+          <div style={DEMO_ROW_STYLE}>
+            <SlotDemo
+              testId="patterns-demo-surface"
+              policy="surface"
+              bodyKey="page.patterns.slotHint.body"
+            />
+            <SlotDemo testId="patterns-demo-page" policy="page" bodyKey="page.patterns.slotHint.body" />
           </div>
         </section>
       </section>

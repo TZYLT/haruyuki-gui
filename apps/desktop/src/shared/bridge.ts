@@ -117,17 +117,19 @@ export interface DroppedFileReport {
 }
 
 /**
- * The per-machine display preference the renderer may change: the UI font density.
+ * The per-machine display preferences the renderer may change: density, theme mode
+ * and contrast.
  *
- * One value, and the channel pair below is shaped to it on purpose. A general
- * settings channel would let the renderer rewrite any preference key, which is a
- * much larger capability than the one thing it needs -- which density to paint --
- * and the allowlist is the place that difference is decided.
+ * A fixed set of values, and the channel pair below is shaped to them on purpose. A
+ * general settings channel would let the renderer rewrite any preference key, which
+ * is a much larger capability than the three things it needs -- which density and
+ * which theme combination to paint -- and the allowlist is the place that difference
+ * is decided.
  *
- * The three strings are restated here even though the renderer's token layer owns
- * them: the main process needs the same values and must not carry the renderer
- * package. This list only says which values may travel; `applyFontScale` remains
- * the one function that applies a density.
+ * The strings are restated here even though the renderer's token layer owns them:
+ * the main process needs the same values and must not carry the renderer package.
+ * This list only says which values may travel; `applyFontScale` and `applyTheme`
+ * remain the only functions that apply them.
  */
 export const PREF_FONT_SCALE_KEY = "ui.fontScale" as const;
 export const PREF_FONT_SCALES = ["s", "m", "l"] as const;
@@ -144,19 +146,91 @@ export function asPrefFontScale(value: unknown): PrefFontScale | null {
 }
 
 /**
+ * The two theme keys `ui.theme.*`, and the values that may travel through them.
+ *
+ * Stored as two independent keys rather than as one of the four combination names:
+ * the token layer's axes are mode and contrast, a file written by a build that only
+ * knows one of them stays readable, and a value this build cannot honour is refused
+ * per field instead of throwing the usable half away.
+ */
+export const PREF_THEME_MODE_KEY = "ui.theme.mode" as const;
+export const PREF_THEME_CONTRAST_KEY = "ui.theme.contrast" as const;
+export const PREF_THEME_MODES = ["light", "dark"] as const;
+export const PREF_THEME_CONTRASTS = ["normal", "high"] as const;
+
+/** One stored theme mode. */
+export type PrefThemeMode = (typeof PREF_THEME_MODES)[number];
+
+/** One stored contrast level. */
+export type PrefThemeContrast = (typeof PREF_THEME_CONTRASTS)[number];
+
+/** A theme combination as the two keys remember it. */
+export interface PrefTheme {
+  readonly mode: PrefThemeMode;
+  readonly contrast: PrefThemeContrast;
+}
+
+/** Whether `value` is one of the two theme modes the transport accepts. */
+export function isPrefThemeMode(value: unknown): value is PrefThemeMode {
+  return typeof value === "string" && PREF_THEME_MODES.some((mode) => mode === value);
+}
+
+/** Whether `value` is one of the two contrast levels the transport accepts. */
+export function isPrefThemeContrast(value: unknown): value is PrefThemeContrast {
+  return typeof value === "string" && PREF_THEME_CONTRASTS.some((level) => level === value);
+}
+
+/** The theme mode a boot parameter names, or `null` when it names none. */
+export function asPrefThemeMode(value: unknown): PrefThemeMode | null {
+  return isPrefThemeMode(value) ? value : null;
+}
+
+/** The contrast a boot parameter names, or `null` when it names none. */
+export function asPrefThemeContrast(value: unknown): PrefThemeContrast | null {
+  return isPrefThemeContrast(value) ? value : null;
+}
+
+/**
+ * Read a theme out of an untrusted value.
+ *
+ * Both fields must be present and valid. A half-stored theme is reported as "none
+ * stored" rather than completed with a guess: the platform's own combination is a
+ * defined answer, and a mode from this file paired with a contrast from a default
+ * would be a combination nobody chose.
+ */
+export function asPrefTheme(value: unknown): PrefTheme | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const record = value as Record<string, unknown>;
+  const mode = asPrefThemeMode(record["mode"]);
+  const contrast = asPrefThemeContrast(record["contrast"]);
+
+  return mode === null || contrast === null ? null : { mode, contrast };
+}
+
+/**
  * The reply to a preferences read.
  *
- * `fontScale` is absent rather than defaulted when nothing is stored: the default
- * belongs to the token layer that decides what a medium density is, and a second
- * copy of `"m"` in the main process would be a default that drifts from it.
+ * A field is absent rather than defaulted when nothing is stored: the defaults
+ * belong to the token layer that decides what a medium density and a light theme
+ * are, and a second copy in the main process would be a default that drifts from it.
  */
 export type PrefsStateReply =
-  | { readonly ok: true; readonly fontScale?: PrefFontScale }
+  | { readonly ok: true; readonly fontScale?: PrefFontScale; readonly theme?: PrefTheme }
   | { readonly ok: false; readonly code: string };
 
-/** What a preferences write carries: one field, because one value may change. */
+/**
+ * What a preferences write carries: the whole display state, not one field.
+ *
+ * All three travel together because the renderer knows its current mode, contrast
+ * and density and therefore never has a reason to send a partial state -- and a
+ * partial write would make "absent" ambiguous between "leave it" and "clear it",
+ * which is the ambiguity that lets a file end up with one axis from one moment and
+ * another from a later one.
+ */
 export interface PrefsSaveRequest {
   readonly fontScale: PrefFontScale;
+  readonly theme: PrefTheme;
 }
 
 /** The reply to a preferences write; `ok:false` is a refusal, never a silent success. */
@@ -237,7 +311,7 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   BRIDGE_CHANNEL_NAMES.layoutSave,
   BRIDGE_CHANNEL_NAMES.layoutState,
   // The display-preference pair: one read, one write, and the write names the only
-  // value the renderer is allowed to change (the font density).
+  // three values the renderer is allowed to change (density, theme mode, contrast).
   BRIDGE_CHANNEL_NAMES.prefsSave,
   BRIDGE_CHANNEL_NAMES.prefsState,
   BRIDGE_CHANNEL_NAMES.commandInvoke,

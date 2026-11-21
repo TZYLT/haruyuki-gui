@@ -11,6 +11,7 @@ import {
   registerBridgeIpc,
   registerPrefsIpc,
   type IpcMainLike,
+  type PrefsChannelLike,
 } from "../register.js";
 import type { BridgeSessionHost } from "../types.js";
 import type { PrefsSaveRequest } from "../../../shared/bridge.js";
@@ -222,13 +223,15 @@ describe("registerBridgeIpc control-frame hook", () => {
 });
 
 describe("registerPrefsIpc", () => {
+  /** A store surface with nothing stored; the tests override the half they need. */
+  function emptyStore(): PrefsChannelLike {
+    return { fontScale: () => null, setFontScale: vi.fn(), theme: () => null, setTheme: vi.fn() };
+  }
+
   it("registers exactly the two preference channels", () => {
     const { ipc, handlers } = createFakeIpc();
 
-    registerPrefsIpc({
-      ipc,
-      prefs: { fontScale: () => null, setFontScale: vi.fn() },
-    });
+    registerPrefsIpc({ ipc, prefs: emptyStore() });
 
     expect([...handlers.keys()].sort()).toEqual([PREFS_SAVE, PREFS_STATE].sort());
   });
@@ -236,37 +239,79 @@ describe("registerPrefsIpc", () => {
   it("reports what is stored without inventing a default", () => {
     const { ipc, handlers } = createFakeIpc();
 
-    registerPrefsIpc({ ipc, prefs: { fontScale: () => null, setFontScale: vi.fn() } });
+    registerPrefsIpc({ ipc, prefs: emptyStore() });
 
-    // No field rather than `"m"`: the token layer owns the default, and a second
-    // copy of it in the main process is the drift this shape avoids.
+    // No field rather than `"m"` or `"light"`: the token layer owns the defaults,
+    // and a second copy of them in the main process is the drift this shape avoids.
     expect(handlers.get(PREFS_STATE)?.(null)).toEqual({ ok: true });
   });
 
   it("reports the stored density", () => {
     const { ipc, handlers } = createFakeIpc();
 
-    registerPrefsIpc({ ipc, prefs: { fontScale: () => "l", setFontScale: vi.fn() } });
+    registerPrefsIpc({ ipc, prefs: { ...emptyStore(), fontScale: () => "l" } });
 
     expect(handlers.get(PREFS_STATE)?.(null)).toEqual({ ok: true, fontScale: "l" });
   });
 
-  it("stores the density a write carried", () => {
+  it("reports the stored theme pair", () => {
+    const { ipc, handlers } = createFakeIpc();
+
+    registerPrefsIpc({
+      ipc,
+      prefs: { ...emptyStore(), theme: () => ({ mode: "dark", contrast: "high" }) },
+    });
+
+    expect(handlers.get(PREFS_STATE)?.(null)).toEqual({
+      ok: true,
+      theme: { mode: "dark", contrast: "high" },
+    });
+  });
+
+  it("reports the two axes together, because a reader applies them together", () => {
+    const { ipc, handlers } = createFakeIpc();
+
+    registerPrefsIpc({
+      ipc,
+      prefs: {
+        ...emptyStore(),
+        fontScale: () => "s",
+        theme: () => ({ mode: "light", contrast: "high" }),
+      },
+    });
+
+    expect(handlers.get(PREFS_STATE)?.(null)).toEqual({
+      ok: true,
+      fontScale: "s",
+      theme: { mode: "light", contrast: "high" },
+    });
+  });
+
+  it("stores the whole display state a write carried", () => {
     const { ipc, handlers } = createFakeIpc();
     const setFontScale = vi.fn();
-    const request: PrefsSaveRequest = { fontScale: "s" };
+    const setTheme = vi.fn();
+    // The payload grew from one field to three: the density a write names is now
+    // always accompanied by the theme combination the renderer is painting, so the
+    // store cannot end up with a density from one moment and a mode from another.
+    const request: PrefsSaveRequest = {
+      fontScale: "s",
+      theme: { mode: "dark", contrast: "normal" },
+    };
 
-    registerPrefsIpc({ ipc, prefs: { fontScale: () => null, setFontScale } });
+    registerPrefsIpc({ ipc, prefs: { ...emptyStore(), setFontScale, setTheme } });
 
     expect(handlers.get(PREFS_SAVE)?.(null, request)).toEqual({ ok: true });
     expect(setFontScale).toHaveBeenCalledWith("s");
+    expect(setTheme).toHaveBeenCalledWith({ mode: "dark", contrast: "normal" });
   });
 
   it("refuses a write that names no density, and stores nothing", () => {
     const { ipc, handlers } = createFakeIpc();
     const setFontScale = vi.fn();
+    const setTheme = vi.fn();
 
-    registerPrefsIpc({ ipc, prefs: { fontScale: () => null, setFontScale } });
+    registerPrefsIpc({ ipc, prefs: { ...emptyStore(), setFontScale, setTheme } });
 
     for (const payload of [null, "", {}, { fontScale: "xl" }, { fontScale: true }]) {
       expect(handlers.get(PREFS_SAVE)?.(null, payload)).toEqual({
@@ -276,6 +321,36 @@ describe("registerPrefsIpc", () => {
     }
 
     expect(setFontScale).not.toHaveBeenCalled();
+    expect(setTheme).not.toHaveBeenCalled();
+  });
+
+  it("refuses a half-written display state instead of completing it with a guess", () => {
+    const { ipc, handlers } = createFakeIpc();
+    const setFontScale = vi.fn();
+    const setTheme = vi.fn();
+
+    registerPrefsIpc({ ipc, prefs: { ...emptyStore(), setFontScale, setTheme } });
+
+    for (const payload of [
+      // A density alone: the theme half is missing, so the file would keep an
+      // older mode under a newer density.
+      { fontScale: "l" },
+      // A theme half with one axis missing, or with an axis this build has no rule
+      // for. Both are the same refusal, because both would store a combination
+      // nobody chose.
+      { fontScale: "l", theme: { mode: "dark" } },
+      { fontScale: "l", theme: { contrast: "high" } },
+      { fontScale: "l", theme: { mode: "sepia", contrast: "high" } },
+      { fontScale: "l", theme: "dark" },
+    ]) {
+      expect(handlers.get(PREFS_SAVE)?.(null, payload)).toEqual({
+        ok: false,
+        code: BAD_PAYLOAD,
+      });
+    }
+
+    expect(setFontScale).not.toHaveBeenCalled();
+    expect(setTheme).not.toHaveBeenCalled();
   });
 
   it("refuses both channels explicitly when the store is absent", () => {
@@ -286,7 +361,12 @@ describe("registerPrefsIpc", () => {
     // An absent provider is a refusal, never a silent success: a renderer that
     // stored a value nothing persisted would believe the choice took effect.
     expect(handlers.get(PREFS_STATE)?.(null)).toEqual({ ok: false, code: PREFS_UNAVAILABLE });
-    expect(handlers.get(PREFS_SAVE)?.(null, { fontScale: "l" })).toEqual({
+    expect(
+      handlers.get(PREFS_SAVE)?.(null, {
+        fontScale: "l",
+        theme: { mode: "light", contrast: "normal" },
+      }),
+    ).toEqual({
       ok: false,
       code: PREFS_UNAVAILABLE,
     });

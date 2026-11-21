@@ -29,8 +29,10 @@ import type { LayoutState } from "@haruyuki/protocol";
 
 import {
   BRIDGE_CHANNEL_NAMES,
+  asPrefTheme,
   isPrefFontScale,
   type PrefFontScale,
+  type PrefTheme,
   type PrefsSaveReply,
   type PrefsStateReply,
 } from "../../shared/bridge.js";
@@ -80,6 +82,15 @@ export interface PrefsChannelLike {
   fontScale(): PrefFontScale | null;
   /** Store one density; the store decides when the file lands. */
   setFontScale(value: PrefFontScale): void;
+  /**
+   * The stored theme combination, or `null` when nothing usable is stored.
+   *
+   * Both axes or neither: a mode read from the file next to a contrast invented
+   * here would be a combination the user never chose.
+   */
+  theme(): PrefTheme | null;
+  /** Store a mode and a contrast; the store decides when the file lands. */
+  setTheme(value: PrefTheme): void;
 }
 
 /** What the preferences registrar takes. */
@@ -209,20 +220,31 @@ export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
     if (prefs === null) return { ok: false, code: PREFS_UNAVAILABLE };
 
     const fontScale = prefs.fontScale();
+    const theme = prefs.theme();
 
-    // An absent field rather than `"m"`: the default is the token layer's, and a
-    // second copy here would be a default that drifts from the stylesheet.
-    return fontScale === null ? { ok: true } : { ok: true, fontScale };
+    // An absent field rather than `"m"` or `"light"`: the defaults are the token
+    // layer's, and a second copy here would be a default that drifts from the
+    // stylesheet. Spreading keeps the reply's shape exactly "what is stored".
+    return {
+      ok: true,
+      ...(fontScale === null ? {} : { fontScale }),
+      ...(theme === null ? {} : { theme }),
+    };
   });
 
   ipc.handle(PREFS_SAVE, (_event, request): PrefsSaveReply => {
     if (prefs === null) return { ok: false, code: PREFS_UNAVAILABLE };
 
     const fontScale = readFontScale(request);
+    const theme = readTheme(request);
 
-    if (fontScale === null) return { ok: false, code: BAD_PAYLOAD };
+    // Both halves are required. A write that names one axis would leave the other
+    // holding a value from an earlier moment, and the file would then describe a
+    // display state nobody ever saw.
+    if (fontScale === null || theme === null) return { ok: false, code: BAD_PAYLOAD };
 
     prefs.setFontScale(fontScale);
+    prefs.setTheme(theme);
 
     return { ok: true };
   });
@@ -253,6 +275,19 @@ function readFontScale(request: unknown): PrefFontScale | null {
   const value = (request as Record<string, unknown>)["fontScale"];
 
   return isPrefFontScale(value) ? value : null;
+}
+
+/**
+ * Read the theme half of a write, without trusting its shape.
+ *
+ * `asPrefTheme` is the same reader the store uses on the way out, so a value that
+ * arrives and a value already in the file are held to one rule: a mode and a
+ * contrast, both present, both from the two accepted lists.
+ */
+function readTheme(request: unknown): PrefTheme | null {
+  if (typeof request !== "object" || request === null) return null;
+
+  return asPrefTheme((request as Record<string, unknown>)["theme"]);
 }
 
 /**

@@ -167,6 +167,25 @@ export const en = {
   "component.alert.dismiss": "Dismiss alert",
   "component.form.required": "This field is required",
 
+  // ------------------------------------------------------------- message blocks
+  // The message renderers own only the words around the data. The payload
+  // itself (`info`, a tool name, a notice title or text, an error message) is
+  // displayed exactly as the engine wrote it, so none of those strings are
+  // catalogue entries. `unknownLabel` and `errorType` carry the raw value as an
+  // argument because the sentence's punctuation belongs to the language.
+  "component.message.codeLabel": "Code",
+  "component.message.toolUnnamed": "Tool call",
+  "component.message.toolNoArguments": "No arguments",
+  "component.message.toolArguments": "Arguments",
+  "component.message.reasoningLabel": "Reasoning",
+  "component.message.errorLabel": "Error",
+  "component.message.errorType": "Type: {type}",
+  "component.message.errorDetail": "Original detail",
+  "component.message.unknownLabel": "Unrecognised block type: {type}",
+  "component.message.unknownType": "unknown type",
+  "component.message.noticeSystem": "System notice",
+  "component.message.noticeTask": "Background task",
+
   // ------------------------------------------------------- terminal panel
   // The panel's own copy. Two of these are not decoration: the phase sentences
   // are the only place the user learns whether a process died or never started,
@@ -267,6 +286,35 @@ export const en = {
   "page.patterns.notApplicable": "Not applicable",
   // The sample content of controls that need text to be a control at all.
   "page.patterns.sample": "Sample",
+  // The surface pattern: its four slots and the two scroll policies, named so a
+  // reader can tell which layer moves without reading the stylesheet.
+  "page.patterns.slots": "Surface slots",
+  "page.patterns.slotsIntro":
+    "One page surface drawn twice, once per scroll policy. The four slots and their order never change; which layer scrolls is the only difference.",
+  "page.patterns.slot.title": "Title",
+  "page.patterns.slot.toolbar": "Toolbar",
+  "page.patterns.slot.body": "Body",
+  "page.patterns.slot.footer": "Footer",
+  "page.patterns.slotHint.title": "The page name. Omitted when the host's tab already shows it.",
+  "page.patterns.slotHint.toolbar":
+    "A row under the title that stays visible while the body moves.",
+  "page.patterns.slotHint.body":
+    "The page itself: the part that scrolls, or the part the page scrolls for itself.",
+  "page.patterns.slotHint.footer": "Pinned to the bottom: an input, an approval strip, a summary.",
+  "page.patterns.policy.surface": "Surface scrolls",
+  "page.patterns.policy.page": "Page scrolls",
+  // The three display axes. Their values are the token layer's; the words are the
+  // ones a settings surface uses in both shells, so a user meets one vocabulary.
+  "page.patterns.axis.theme": "Theme",
+  "page.patterns.axis.contrast": "Contrast",
+  "page.patterns.axis.fontScale": "Text size",
+  "page.patterns.option.light": "Light",
+  "page.patterns.option.dark": "Dark",
+  "page.patterns.option.normal": "Normal",
+  "page.patterns.option.high": "High",
+  "page.patterns.option.small": "Small",
+  "page.patterns.option.medium": "Medium",
+  "page.patterns.option.large": "Large",
   "page.frame.empty.title": "No pages open",
   "page.frame.empty.open": "Open page",
   "page.frame.unknown.title": "Unknown page ({id})",

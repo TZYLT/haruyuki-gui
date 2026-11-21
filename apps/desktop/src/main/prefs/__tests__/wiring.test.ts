@@ -27,6 +27,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BAD_PAYLOAD, PREFS_SAVE, PREFS_STATE, type IpcMainLike } from "../../bridge/register.js";
 import { createPrefsWiring } from "../wiring.js";
 
+/** Two theme combinations the store may be given. */
+const LIGHT = { mode: "light", contrast: "normal" } as const;
+const DARK_HIGH = { mode: "dark", contrast: "high" } as const;
+
 const dirs: string[] = [];
 
 /** A `userData` directory that is removed after the test. */
@@ -100,7 +104,11 @@ describe("the preferences wiring", () => {
     const wiring = await createPrefsWiring({ userData, ipc, debounceMs: 5 });
     const file = prefsPath(userData, "desktop");
 
-    expect(handlers.get(PREFS_SAVE)?.(null, { fontScale: "l" })).toEqual({ ok: true });
+    // The payload is the whole display state: the channel refuses a density on its
+    // own, so every write here names a theme as well.
+    expect(handlers.get(PREFS_SAVE)?.(null, { fontScale: "l", theme: LIGHT })).toEqual({
+      ok: true,
+    });
 
     // The file is written by the store's window, not by the handler: that is the
     // contract the channel's `{ ok: true }` reply is honest about.
@@ -127,6 +135,64 @@ describe("the preferences wiring", () => {
     await second.close();
   });
 
+  it("serves the stored theme to the next launch's boot URL under the platform's own keys", async () => {
+    const userData = temporaryUserData();
+    const first = await createPrefsWiring({ userData, ipc: createFakeIpc().ipc, debounceMs: 5 });
+
+    first.setTheme(DARK_HIGH);
+    await first.close();
+
+    const second = await createPrefsWiring({ userData, ipc: createFakeIpc().ipc });
+
+    expect(second.theme()).toEqual(DARK_HIGH);
+    // `theme` and `contrast` are the two parameter names the boot URL already
+    // carries for the platform's combination, so a stored choice overrides it in
+    // one query string instead of introducing a second pair of names.
+    expect(second.bootParams()).toEqual({ theme: "dark", contrast: "high" });
+
+    await second.close();
+  });
+
+  it("stores the two theme keys under the shared namespace", async () => {
+    const userData = temporaryUserData();
+    const { ipc, handlers } = createFakeIpc();
+    const wiring = await createPrefsWiring({ userData, ipc, debounceMs: 5 });
+    const file = prefsPath(userData, "desktop");
+
+    expect(handlers.get(PREFS_SAVE)?.(null, { fontScale: "m", theme: DARK_HIGH })).toEqual({
+      ok: true,
+    });
+
+    await waitForStored(file, "m");
+
+    expect(readValues(file)["ui.theme.mode"]).toBe("dark");
+    expect(readValues(file)["ui.theme.contrast"]).toBe("high");
+
+    await wiring.close();
+  });
+
+  it("reports a half-stored theme as nothing stored, and keeps both keys", async () => {
+    const userData = temporaryUserData();
+    const file = prefsPath(userData, "desktop");
+
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(
+      file,
+      JSON.stringify({ version: 1, values: { "ui.theme.mode": "dark" } }),
+      "utf8",
+    );
+
+    const wiring = await createPrefsWiring({ userData, ipc: createFakeIpc().ipc });
+
+    // A mode without a contrast is not a combination anybody chose; the platform's
+    // own theme is the defined answer, and the file is left alone.
+    expect(wiring.theme()).toBeNull();
+    expect(wiring.bootParams()).toEqual({});
+
+    await wiring.close();
+    expect(readValues(file)["ui.theme.mode"]).toBe("dark");
+  });
+
   it("reports the stored density on the read channel, and no field when none is stored", async () => {
     const userData = temporaryUserData();
     const { ipc, handlers } = createFakeIpc();
@@ -146,7 +212,7 @@ describe("the preferences wiring", () => {
     const { ipc, handlers } = createFakeIpc();
     const wiring = await createPrefsWiring({ userData, ipc });
 
-    for (const payload of [null, {}, { fontScale: "xl" }, { fontScale: 3 }]) {
+    for (const payload of [null, {}, { fontScale: "xl" }, { fontScale: 3 }, { fontScale: "l" }]) {
       expect(handlers.get(PREFS_SAVE)?.(null, payload)).toEqual({ ok: false, code: BAD_PAYLOAD });
     }
 
@@ -162,7 +228,9 @@ describe("the preferences wiring", () => {
     // A window long enough that only the quit path can land the write.
     const wiring = await createPrefsWiring({ userData, ipc, debounceMs: 60_000 });
 
-    expect(handlers.get(PREFS_SAVE)?.(null, { fontScale: "l" })).toEqual({ ok: true });
+    expect(handlers.get(PREFS_SAVE)?.(null, { fontScale: "l", theme: LIGHT })).toEqual({
+      ok: true,
+    });
     await wiring.close();
 
     expect(readValues(prefsPath(userData, "desktop"))["ui.fontScale"]).toBe("l");

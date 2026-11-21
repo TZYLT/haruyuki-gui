@@ -4,8 +4,9 @@
  * Why the store is assembled here rather than in the composition root:
  *
  *   - the file has to be read before the window loads, because the stored density
- *     travels in the boot URL and the renderer paints its first frame from that
- *     value -- a read after load would paint the default and then correct it;
+ *     and theme travel in the boot URL and the renderer paints its first frame
+ *     from those values -- a read after load would paint the defaults and then
+ *     correct them;
  *   - the handlers are registered from here rather than with the bridge's own,
  *     because this module is the only thing that knows when the store exists and
  *     when it has been flushed. `registerPrefsIpc` keeps the handler bodies with
@@ -24,7 +25,14 @@
 
 import { createNodeLayoutFs, createPrefsStore, prefsPath } from "@haruyuki/core";
 
-import { PREF_FONT_SCALE_KEY, isPrefFontScale, type PrefFontScale } from "../../shared/bridge.js";
+import {
+  PREF_FONT_SCALE_KEY,
+  PREF_THEME_CONTRAST_KEY,
+  PREF_THEME_MODE_KEY,
+  asPrefThemeContrast,
+  asPrefThemeMode,
+  isPrefFontScale,
+} from "../../shared/bridge.js";
 import { registerPrefsIpc, type IpcMainLike, type PrefsChannelLike } from "../bridge/register.js";
 
 /** This shell's fixed key; the two shells never share a preferences file. */
@@ -84,6 +92,21 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
       // this needs no closed flag of its own.
       store.set(PREF_FONT_SCALE_KEY, value);
     },
+    theme() {
+      const mode = asPrefThemeMode(store.get(PREF_THEME_MODE_KEY));
+      const contrast = asPrefThemeContrast(store.get(PREF_THEME_CONTRAST_KEY));
+
+      // Both axes or neither: a file holding one of the two is reported as
+      // "nothing stored", so the renderer keeps the platform's combination
+      // instead of painting a mode nobody paired with a contrast.
+      return mode === null || contrast === null ? null : { mode, contrast };
+    },
+    setTheme(value) {
+      // Two keys, written together. The store debounces, so the pair lands in one
+      // file write and a reader never sees a mode without its contrast.
+      store.set(PREF_THEME_MODE_KEY, value.mode);
+      store.set(PREF_THEME_CONTRAST_KEY, value.contrast);
+    },
   };
 
   const disposeIpc = registerPrefsIpc({ ipc: options.ipc, prefs });
@@ -93,12 +116,20 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
   return {
     fontScale: prefs.fontScale,
     setFontScale: prefs.setFontScale,
+    theme: prefs.theme,
+    setTheme: prefs.setTheme,
     bootParams() {
       const stored = prefs.fontScale();
+      const theme = prefs.theme();
 
-      // Absent rather than defaulted: the renderer's fallback is the token layer's
-      // `DEFAULT_FONT_SCALE`, so this module keeps no second copy of it.
-      return stored === null ? {} : { fontScale: stored };
+      // Absent rather than defaulted: the renderer's fallbacks are the token
+      // layer's, so this module keeps no second copy of them. The theme keys are
+      // the two the boot URL already carries for the platform's own combination,
+      // so a stored choice overrides it in the same query string.
+      return {
+        ...(stored === null ? {} : { fontScale: stored }),
+        ...(theme === null ? {} : { theme: theme.mode, contrast: theme.contrast }),
+      };
     },
     async close() {
       if (closed) return;

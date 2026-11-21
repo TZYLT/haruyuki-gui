@@ -1,14 +1,14 @@
 /**
  * The display-preference contract.
  *
- * Two things here cannot be checked by reading one file: that the three density
- * strings the transport accepts are the three the renderer's token layer defines,
- * and that both channels are in the one allowlist the preload compares against. A
- * typo in either is invisible until a user's density silently stops surviving a
- * restart, so both are asserted against the real tables rather than copies.
+ * Two things here cannot be checked by reading one file: that the value strings the
+ * transport accepts are the ones the renderer's token layer defines, and that both
+ * channels are in the one allowlist the preload compares against. A typo in either
+ * is invisible until a user's density or theme silently stops surviving a restart,
+ * so both are asserted against the real tables rather than copies.
  */
 
-import { DEFAULT_FONT_SCALE, FONT_SCALES } from "@haruyuki/ui";
+import { DEFAULT_FONT_SCALE, DEFAULT_THEME, FONT_SCALES, THEME_COMBINATIONS } from "@haruyuki/ui";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -16,9 +16,18 @@ import {
   CHANNEL_ALLOWLIST,
   PREF_FONT_SCALES,
   PREF_FONT_SCALE_KEY,
+  PREF_THEME_CONTRASTS,
+  PREF_THEME_CONTRAST_KEY,
+  PREF_THEME_MODES,
+  PREF_THEME_MODE_KEY,
   asPrefFontScale,
+  asPrefTheme,
+  asPrefThemeContrast,
+  asPrefThemeMode,
   guardChannel,
   isPrefFontScale,
+  isPrefThemeContrast,
+  isPrefThemeMode,
 } from "../bridge.js";
 
 describe("the display-preference channels", () => {
@@ -33,8 +42,16 @@ describe("the display-preference channels", () => {
     }
   });
 
-  it("carry the preference key the store writes", () => {
+  it("carry the preference keys the store writes", () => {
     expect(PREF_FONT_SCALE_KEY).toBe("ui.fontScale");
+    expect(PREF_THEME_MODE_KEY).toBe("ui.theme.mode");
+    expect(PREF_THEME_CONTRAST_KEY).toBe("ui.theme.contrast");
+  });
+
+  it("use one open key namespace, so a value written by one build is readable by the next", () => {
+    for (const key of [PREF_FONT_SCALE_KEY, PREF_THEME_MODE_KEY, PREF_THEME_CONTRAST_KEY]) {
+      expect(key.startsWith("ui.")).toBe(true);
+    }
   });
 });
 
@@ -57,5 +74,74 @@ describe("the density values the transport accepts", () => {
       expect(isPrefFontScale(value)).toBe(false);
       expect(asPrefFontScale(value)).toBeNull();
     }
+  });
+});
+
+describe("the theme values the transport accepts", () => {
+  it("are exactly the axes the token layer combines", () => {
+    // The renderer applies a theme through `applyTheme` and nothing else. This is
+    // the drift check that keeps the transport from accepting an axis value the
+    // token layer has no rule for.
+    expect([...PREF_THEME_MODES]).toEqual([
+      ...new Set(THEME_COMBINATIONS.map((combination) => combination.mode)),
+    ]);
+    expect([...PREF_THEME_CONTRASTS]).toEqual([
+      ...new Set(THEME_COMBINATIONS.map((combination) => combination.contrast)),
+    ]);
+    expect(PREF_THEME_MODES).toContain(DEFAULT_THEME.mode);
+    expect(PREF_THEME_CONTRASTS).toContain(DEFAULT_THEME.contrast);
+  });
+
+  it("are accepted per field, and nothing else is", () => {
+    for (const value of ["light", "dark"]) {
+      expect(isPrefThemeMode(value)).toBe(true);
+      expect(asPrefThemeMode(value)).toBe(value);
+    }
+
+    for (const value of ["normal", "high"]) {
+      expect(isPrefThemeContrast(value)).toBe(true);
+      expect(asPrefThemeContrast(value)).toBe(value);
+    }
+
+    // The two axes are not interchangeable: a contrast string is not a mode.
+    expect(isPrefThemeMode("high")).toBe(false);
+    expect(isPrefThemeContrast("dark")).toBe(false);
+
+    for (const value of ["", "Dark", "auto", 1, null, undefined, ["dark"]]) {
+      expect(isPrefThemeMode(value)).toBe(false);
+      expect(asPrefThemeMode(value)).toBeNull();
+      expect(isPrefThemeContrast(value)).toBe(false);
+      expect(asPrefThemeContrast(value)).toBeNull();
+    }
+  });
+
+  it("only reads a theme that names both fields, never a half one", () => {
+    expect(asPrefTheme({ mode: "dark", contrast: "high" })).toEqual({
+      mode: "dark",
+      contrast: "high",
+    });
+
+    // A file with one key is "nothing stored", not "the stored half plus a guess":
+    // the platform's own combination is the defined answer then.
+    for (const value of [
+      null,
+      undefined,
+      "dark",
+      {},
+      { mode: "dark" },
+      { contrast: "high" },
+      { mode: "sepia", contrast: "high" },
+      { mode: "dark", contrast: 2 },
+    ]) {
+      expect(asPrefTheme(value)).toBeNull();
+    }
+
+    // An extra field is not a rejection: the store keeps keys this build does not
+    // know, and refusing the pair because the object carries one would lose the
+    // theme on a file a newer build wrote.
+    expect(asPrefTheme({ mode: "dark", contrast: "high", extra: true })).toEqual({
+      mode: "dark",
+      contrast: "high",
+    });
   });
 });

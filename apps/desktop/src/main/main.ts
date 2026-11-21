@@ -66,6 +66,7 @@ import { createDesktopSecrets, type SecretsPort } from "./secrets.js";
 import { DROPPED_FILES_CHANNEL } from "../shared/bridge.js";
 import { createDropHandler } from "./drop-handler.js";
 import { APP_HOST, APP_SCHEME, APP_PRIVILEGES, createProtocolHandler } from "./protocol.js";
+import { bootUrl } from "./boot-url.js";
 import { shellError } from "../shared/shell-error.js";
 import { CSP, headersFor, shouldApplyFallbackCsp } from "./csp.js";
 import { APP_NAME, chooseLocale } from "./i18n.js";
@@ -457,16 +458,13 @@ async function createWindow(allowedDevtools: boolean, locale: string): Promise<B
     }
   });
 
-  // The theme, locale and stored density ride in the URL: the first frame paints them.
-  const params = new URLSearchParams({
-    theme: settings.theme,
-    contrast: settings.contrast,
-    locale,
-    ...(bridge?.bootParams() ?? {}),
-    ...(prefsWiring?.bootParams() ?? {}),
-  });
-
-  const url = `${APP_SCHEME}://${APP_HOST}/index.html?${params.toString()}`;
+  // The theme, locale and stored display preferences ride in the URL: the first
+  // frame paints them, and the stored sources come last so a saved choice wins.
+  const url = bootUrl([
+    { theme: settings.theme, contrast: settings.contrast, locale },
+    bridge?.bootParams() ?? {},
+    prefsWiring?.bootParams() ?? {},
+  ]);
 
   // `loadURL` rejects on a net error but *resolves* on an HTTP error status, so
   // a 404 from the protocol handler -- missing bundle, wrong allow root -- is a

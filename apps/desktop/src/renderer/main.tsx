@@ -15,6 +15,11 @@
  * and no access to the settings file or the preferences file, so a renderer that decided
  * its own theme would be a second source of truth for a value the main process also
  * needs for the window's background.
+ *
+ * The URL is where the first frame comes from; it is not the last word. A stored
+ * display preference now rides in the same URL (the main process reads the preferences
+ * file before the window loads), and `DisplayPrefsHost` below keeps a change made in a
+ * page applied and written back through the preferences channel.
  */
 
 import { StrictMode, useEffect, useState, useSyncExternalStore, type ReactElement } from "react";
@@ -49,6 +54,7 @@ import { CommandSample } from "./CommandSample.js";
 import { createCommandClient } from "./command.js";
 import { CrashPage, parseCrashParams } from "./crash-page.js";
 import { DiagnosticsPanel } from "./diagnostics-panel.js";
+import { DisplayPrefsHost } from "./display-prefs-host.js";
 import { BRIDGE_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS, asPrefFontScale } from "../shared/bridge.js";
 import { createRendererBridge, type BridgeBoot } from "./bridge.js";
 import { createTerminalCommandSender } from "./terminal-command.js";
@@ -780,6 +786,18 @@ function Shell(): ReactElement {
 
 createRoot(container).render(
   <StrictMode>
-    <Shell />
+    {/*
+     * The display preferences wrap every route: the theme and density the boot URL
+     * resolved are the first paint, and this provider is what keeps a change from
+     * one of the pages -- the gallery's switches -- applied to the document and
+     * written to the preferences file. A route that mounted outside it would offer
+     * controls that throw rather than switch.
+     */}
+    <DisplayPrefsHost
+      bridge={shellBridge ?? null}
+      initial={{ theme: boot.theme, fontScale: boot.fontScale }}
+    >
+      <Shell />
+    </DisplayPrefsHost>
   </StrictMode>,
 );
