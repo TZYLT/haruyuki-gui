@@ -50,11 +50,12 @@ describe("bridge channel names", () => {
   });
 
   it("keeps the allowlist at exactly the channels the shipped shells register", () => {
-    // The channels in the list this item does not own: D2's dropped-file report, D4's
-    // three diagnostics commands, G1's five runtime channels, C4's layout read path,
-    // the command layer's invoke channel, and the about window's three. The
-    // comparison stays exact rather than "contains": an unnoticed extra entry is the
-    // failure this assertion exists to catch.
+    // The channels the list holds besides the ones this module owns: the
+    // dropped-file report, the three diagnostics commands, the five runtime
+    // channels, the layout read path and the display-preference pair, the command
+    // layer's invoke channel, and the about window's three. The comparison stays
+    // exact rather than "contains": an unnoticed extra entry is the failure this
+    // assertion exists to catch.
     expect([...CHANNEL_ALLOWLIST].sort()).toEqual(
       [
         ...D3_CHANNELS,
@@ -63,6 +64,9 @@ describe("bridge channel names", () => {
         DIAGNOSTICS_CHANNELS.relaunch,
         DIAGNOSTICS_CHANNELS.quit,
         BRIDGE_CHANNEL_NAMES.layoutState,
+        // The read and the write the renderer has for a display preference.
+        BRIDGE_CHANNEL_NAMES.prefsState,
+        BRIDGE_CHANNEL_NAMES.prefsSave,
         BRIDGE_CHANNEL_NAMES.commandInvoke,
         "bridge:control.runtime.failed",
         "bridge:control.runtime.log",

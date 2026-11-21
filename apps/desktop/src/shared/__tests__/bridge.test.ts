@@ -182,9 +182,11 @@ describe("allowlist", () => {
     // The count is part of the contract: the red condition is a second prefix
     // appearing, and a list that quietly grew is how that happens unnoticed.
     //
-    // D2 appends the dropped-file report, D4 the three diagnostics commands, D3
-    // its seven, G1 the five runtime channels, and E1 the layout read and the
-    // command entry. The bridge's *members* are frozen, not its channel list.
+    // The dropped-file report, the three diagnostics commands, the bridge's own
+    // channels, the five runtime channels, the layout read and the command entry,
+    // and the two display-preference channels that are the newest pair: a read and
+    // a write for the one preference the renderer may change. The bridge's
+    // *members* are frozen, not its channel list.
     expect(CHANNEL_ALLOWLIST).toEqual([
       PING,
       "bridge:control.diagnostics.export",
@@ -197,6 +199,8 @@ describe("allowlist", () => {
       "bridge:bulk.frame.deliver",
       "bridge:control.layout.save",
       "bridge:control.layout.state",
+      "bridge:control.prefs.save",
+      "bridge:control.prefs.state",
       "bridge:control.command.invoke",
       "bridge:stream.terminal.ack",
       "bridge:stream.terminal.notice",

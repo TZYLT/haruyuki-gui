@@ -96,6 +96,7 @@ import {
 } from "./settings-io.js";
 import { wireBridge, type BridgeWiring } from "./bridge/wire.js";
 import type { LayoutWiring } from "./layout/wiring.js";
+import { createPrefsWiring, type PrefsWiring } from "./prefs/wiring.js";
 import type { CommandLifecycle } from "./command/lifecycle.js";
 import { createShellServices } from "./services.js";
 import type { LayoutSaveRequest } from "@haruyuki/protocol";
@@ -141,6 +142,8 @@ let bridge: BridgeWiring | null = null;
  * save window before the bridge that carries snapshots goes away.
  */
 let layoutWiring: LayoutWiring | null = null;
+
+let prefsWiring: PrefsWiring | null = null; // read before the window paints
 
 /** The command path: IPC plus the service, rebuilt when an engine arrives. */
 let commandLifecycle: CommandLifecycle | null = null;
@@ -454,14 +457,13 @@ async function createWindow(allowedDevtools: boolean, locale: string): Promise<B
     }
   });
 
-  // The theme and locale travel in the URL so the renderer can paint correctly on its
-  // first frame. The alternative -- an IPC round trip after load -- paints the default
-  // theme first and then corrects it, which is the flash this arrangement avoids.
+  // The theme, locale and stored density ride in the URL: the first frame paints them.
   const params = new URLSearchParams({
     theme: settings.theme,
     contrast: settings.contrast,
     locale,
     ...(bridge?.bootParams() ?? {}),
+    ...(prefsWiring?.bootParams() ?? {}),
   });
 
   const url = `${APP_SCHEME}://${APP_HOST}/index.html?${params.toString()}`;
@@ -781,6 +783,7 @@ async function main(): Promise<void> {
   settings = booted.settings;
   settingsWritable = booted.settingsWritable;
   staleCandidates = booted.staleCandidates;
+  prefsWiring = await createPrefsWiring({ userData, ipc: ipcMain, log: logSupervision });
 
   // Installed once with a null host so a quit before the engine start finishes
   // still clears the boot marker. The host is attached on start success.
@@ -926,6 +929,7 @@ app.on("will-quit", (event) => {
   commandLifecycle = null;
   void layoutWiring?.close();
   layoutWiring = null;
+  const prefsClosing = prefsWiring?.close() ?? Promise.resolve();
   bridge?.dispose();
   bridge = null;
   // The port's cleanup runs first, and only once. It is not awaited here: the drain
@@ -953,6 +957,7 @@ app.on("will-quit", (event) => {
       // Nothing useful to do while exiting, and a throw here would replace the
       // shutdown with a crash report about logging.
     })
+    .then(() => prefsClosing)
     .then(removeBootstrapPage)
     .then(() => {
       app.quit();

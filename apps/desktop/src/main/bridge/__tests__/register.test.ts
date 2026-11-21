@@ -5,10 +5,15 @@ import {
   BAD_PAYLOAD,
   LAYOUT_STATE,
   LAYOUT_UNAVAILABLE,
+  PREFS_SAVE,
+  PREFS_STATE,
+  PREFS_UNAVAILABLE,
   registerBridgeIpc,
+  registerPrefsIpc,
   type IpcMainLike,
 } from "../register.js";
 import type { BridgeSessionHost } from "../types.js";
+import type { PrefsSaveRequest } from "../../../shared/bridge.js";
 
 /** A recording `ipcMain`. */
 function createFakeIpc(): {
@@ -213,5 +218,87 @@ describe("registerBridgeIpc control-frame hook", () => {
 
     expect(handlers.get(FRAME_SUBMIT)?.(null, "{}")).toEqual({ ok: true });
     expect(host.submit).toHaveBeenCalledWith("{}");
+  });
+});
+
+describe("registerPrefsIpc", () => {
+  it("registers exactly the two preference channels", () => {
+    const { ipc, handlers } = createFakeIpc();
+
+    registerPrefsIpc({
+      ipc,
+      prefs: { fontScale: () => null, setFontScale: vi.fn() },
+    });
+
+    expect([...handlers.keys()].sort()).toEqual([PREFS_SAVE, PREFS_STATE].sort());
+  });
+
+  it("reports what is stored without inventing a default", () => {
+    const { ipc, handlers } = createFakeIpc();
+
+    registerPrefsIpc({ ipc, prefs: { fontScale: () => null, setFontScale: vi.fn() } });
+
+    // No field rather than `"m"`: the token layer owns the default, and a second
+    // copy of it in the main process is the drift this shape avoids.
+    expect(handlers.get(PREFS_STATE)?.(null)).toEqual({ ok: true });
+  });
+
+  it("reports the stored density", () => {
+    const { ipc, handlers } = createFakeIpc();
+
+    registerPrefsIpc({ ipc, prefs: { fontScale: () => "l", setFontScale: vi.fn() } });
+
+    expect(handlers.get(PREFS_STATE)?.(null)).toEqual({ ok: true, fontScale: "l" });
+  });
+
+  it("stores the density a write carried", () => {
+    const { ipc, handlers } = createFakeIpc();
+    const setFontScale = vi.fn();
+    const request: PrefsSaveRequest = { fontScale: "s" };
+
+    registerPrefsIpc({ ipc, prefs: { fontScale: () => null, setFontScale } });
+
+    expect(handlers.get(PREFS_SAVE)?.(null, request)).toEqual({ ok: true });
+    expect(setFontScale).toHaveBeenCalledWith("s");
+  });
+
+  it("refuses a write that names no density, and stores nothing", () => {
+    const { ipc, handlers } = createFakeIpc();
+    const setFontScale = vi.fn();
+
+    registerPrefsIpc({ ipc, prefs: { fontScale: () => null, setFontScale } });
+
+    for (const payload of [null, "", {}, { fontScale: "xl" }, { fontScale: true }]) {
+      expect(handlers.get(PREFS_SAVE)?.(null, payload)).toEqual({
+        ok: false,
+        code: BAD_PAYLOAD,
+      });
+    }
+
+    expect(setFontScale).not.toHaveBeenCalled();
+  });
+
+  it("refuses both channels explicitly when the store is absent", () => {
+    const { ipc, handlers } = createFakeIpc();
+
+    registerPrefsIpc({ ipc, prefs: null });
+
+    // An absent provider is a refusal, never a silent success: a renderer that
+    // stored a value nothing persisted would believe the choice took effect.
+    expect(handlers.get(PREFS_STATE)?.(null)).toEqual({ ok: false, code: PREFS_UNAVAILABLE });
+    expect(handlers.get(PREFS_SAVE)?.(null, { fontScale: "l" })).toEqual({
+      ok: false,
+      code: PREFS_UNAVAILABLE,
+    });
+  });
+
+  it("removes every handler and is idempotent", () => {
+    const { ipc, removed } = createFakeIpc();
+    const dispose = registerPrefsIpc({ ipc, prefs: null });
+
+    dispose();
+    dispose();
+
+    expect(removed.sort()).toEqual([PREFS_SAVE, PREFS_STATE].sort());
   });
 });

@@ -16,11 +16,24 @@
  *   state    C4's read-back; the same refusal when the wiring is not ready, so
  *            the renderer can tell "not mounted yet" from an empty document
  *   ping     D1's existing probe; D3 supplies the handler D1 never wrote
+ *
+ * The display-preference pair is registered by {@link registerPrefsIpc} instead of
+ * by {@link registerBridgeIpc}: its provider is the preferences store, which the
+ * composition root has to read before the window loads, while the handlers above
+ * are registered once with the bridge host. The handler bodies stay in this file
+ * so the two reads and two writes of the shell's persisted state are reviewed
+ * together.
  */
 
 import type { LayoutState } from "@haruyuki/protocol";
 
-import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
+import {
+  BRIDGE_CHANNEL_NAMES,
+  isPrefFontScale,
+  type PrefFontScale,
+  type PrefsSaveReply,
+  type PrefsStateReply,
+} from "../../shared/bridge.js";
 import { APP_PING, FRAME_SUBMIT, LAYOUT_SAVE, TERMINAL_ACK } from "./channels.js";
 import type { BridgeSessionHost } from "./types.js";
 
@@ -37,6 +50,16 @@ export const LAYOUT_STATE = BRIDGE_CHANNEL_NAMES.layoutState;
 /** The explicit refusal when C4's `LayoutChannel` has not been injected. */
 export const LAYOUT_UNAVAILABLE = "LAYOUT_UNAVAILABLE" as const;
 
+/**
+ * The preferences channels, read from the shared table for the same reason
+ * {@link LAYOUT_STATE} is: a second literal is a second chance to drift.
+ */
+export const PREFS_STATE = BRIDGE_CHANNEL_NAMES.prefsState;
+export const PREFS_SAVE = BRIDGE_CHANNEL_NAMES.prefsSave;
+
+/** The refusal when the preferences store has not been assembled. */
+export const PREFS_UNAVAILABLE = "PREFS_UNAVAILABLE" as const;
+
 /** The refusal for a malformed IPC payload. */
 export const BAD_PAYLOAD = "BAD_PAYLOAD" as const;
 
@@ -44,6 +67,26 @@ export const BAD_PAYLOAD = "BAD_PAYLOAD" as const;
 export interface IpcMainLike {
   handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): void;
   removeHandler(channel: string): void;
+}
+
+/**
+ * The store surface the preference handlers need.
+ *
+ * Structural rather than the desktop module's own type, so this file stays free
+ * of the store's assembly and a test can pass two functions.
+ */
+export interface PrefsChannelLike {
+  /** The stored density, or `null` when nothing usable is stored. */
+  fontScale(): PrefFontScale | null;
+  /** Store one density; the store decides when the file lands. */
+  setFontScale(value: PrefFontScale): void;
+}
+
+/** What the preferences registrar takes. */
+export interface PrefsIpcDeps {
+  readonly ipc: IpcMainLike;
+  /** `null` while the store is absent: an explicit refusal, not a silent no-op. */
+  readonly prefs: PrefsChannelLike | null;
 }
 
 /** What the composition root injects. */
@@ -145,6 +188,71 @@ export function registerBridgeIpc(deps: BridgeIpcDeps): () => void {
       ipc.removeHandler(channel);
     }
   };
+}
+
+/**
+ * Register the display-preference pair.
+ *
+ * Separate from {@link registerBridgeIpc} because the provider is assembled by the
+ * composition root after the store has been read, but the same envelope: an absent
+ * provider is an explicit refusal, and a malformed write is `BAD_PAYLOAD` rather
+ * than a stored value. The read reports what is stored and never invents a
+ * default, so the value the renderer paints with stays the one it was given.
+ *
+ * @param deps the two handlers' IPC object and the store surface, or `null`
+ * @returns an idempotent disposer; a second call removes nothing
+ */
+export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
+  const { ipc, prefs } = deps;
+
+  ipc.handle(PREFS_STATE, (): PrefsStateReply => {
+    if (prefs === null) return { ok: false, code: PREFS_UNAVAILABLE };
+
+    const fontScale = prefs.fontScale();
+
+    // An absent field rather than `"m"`: the default is the token layer's, and a
+    // second copy here would be a default that drifts from the stylesheet.
+    return fontScale === null ? { ok: true } : { ok: true, fontScale };
+  });
+
+  ipc.handle(PREFS_SAVE, (_event, request): PrefsSaveReply => {
+    if (prefs === null) return { ok: false, code: PREFS_UNAVAILABLE };
+
+    const fontScale = readFontScale(request);
+
+    if (fontScale === null) return { ok: false, code: BAD_PAYLOAD };
+
+    prefs.setFontScale(fontScale);
+
+    return { ok: true };
+  });
+
+  let disposed = false;
+
+  return () => {
+    if (disposed) return;
+
+    disposed = true;
+
+    for (const channel of [PREFS_STATE, PREFS_SAVE]) {
+      ipc.removeHandler(channel);
+    }
+  };
+}
+
+/**
+ * Read the one field a write may carry, without trusting its shape.
+ *
+ * Only one of the three densities is accepted: the channel exists for that value,
+ * and accepting an arbitrary JSON value would turn a fixed preference key into a
+ * place a renderer can put anything.
+ */
+function readFontScale(request: unknown): PrefFontScale | null {
+  if (typeof request !== "object" || request === null) return null;
+
+  const value = (request as Record<string, unknown>)["fontScale"];
+
+  return isPrefFontScale(value) ? value : null;
 }
 
 /**

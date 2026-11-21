@@ -117,6 +117,52 @@ export interface DroppedFileReport {
 }
 
 /**
+ * The per-machine display preference the renderer may change: the UI font density.
+ *
+ * One value, and the channel pair below is shaped to it on purpose. A general
+ * settings channel would let the renderer rewrite any preference key, which is a
+ * much larger capability than the one thing it needs -- which density to paint --
+ * and the allowlist is the place that difference is decided.
+ *
+ * The three strings are restated here even though the renderer's token layer owns
+ * them: the main process needs the same values and must not carry the renderer
+ * package. This list only says which values may travel; `applyFontScale` remains
+ * the one function that applies a density.
+ */
+export const PREF_FONT_SCALE_KEY = "ui.fontScale" as const;
+export const PREF_FONT_SCALES = ["s", "m", "l"] as const;
+export type PrefFontScale = (typeof PREF_FONT_SCALES)[number];
+
+/** Whether `value` is one of the three densities the transport accepts. */
+export function isPrefFontScale(value: unknown): value is PrefFontScale {
+  return typeof value === "string" && PREF_FONT_SCALES.some((scale) => scale === value);
+}
+
+/** The density a boot parameter names, or `null` when it names none. */
+export function asPrefFontScale(value: unknown): PrefFontScale | null {
+  return isPrefFontScale(value) ? value : null;
+}
+
+/**
+ * The reply to a preferences read.
+ *
+ * `fontScale` is absent rather than defaulted when nothing is stored: the default
+ * belongs to the token layer that decides what a medium density is, and a second
+ * copy of `"m"` in the main process would be a default that drifts from it.
+ */
+export type PrefsStateReply =
+  | { readonly ok: true; readonly fontScale?: PrefFontScale }
+  | { readonly ok: false; readonly code: string };
+
+/** What a preferences write carries: one field, because one value may change. */
+export interface PrefsSaveRequest {
+  readonly fontScale: PrefFontScale;
+}
+
+/** The reply to a preferences write; `ok:false` is a refusal, never a silent success. */
+export type PrefsSaveReply = { readonly ok: true } | { readonly ok: false; readonly code: string };
+
+/**
  * The bridge protocol version this shell speaks.
  *
  * C5's handshake compares `bridgeVersion` with exact equality and never parses
@@ -148,6 +194,8 @@ export const BRIDGE_CHANNEL_NAMES = Object.freeze({
   }),
   layoutSave: "bridge:control.layout.save",
   layoutState: "bridge:control.layout.state",
+  prefsSave: "bridge:control.prefs.save",
+  prefsState: "bridge:control.prefs.state",
   commandInvoke: "bridge:control.command.invoke",
   terminalAck: "bridge:stream.terminal.ack",
   terminalNotice: "bridge:stream.terminal.notice",
@@ -163,7 +211,10 @@ export const BRIDGE_CHANNEL_NAMES = Object.freeze({
  * commands, registered by `main/diagnostics/ipc.ts`; the dropped-file report
  * (the preload's `File` conversion); and the seven bridge channels (frame
  * submit/deliver, layout save, terminal ack/notice), registered by
- * `main/bridge/register.ts`. Channels grow; the three members do not.
+ * `main/bridge/register.ts`. The two display-preference channels have their
+ * handler bodies in that same file and are registered by `main/prefs/wiring.ts`,
+ * because their provider -- the prefs store -- exists only once the composition
+ * root has read it. Channels grow; the three members do not.
  *
  * Frozen at runtime as well as in the type, because the same array is handed to
  * the renderer through the bridge and read as a diagnostic: a renderer that
@@ -185,6 +236,10 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   BRIDGE_CHANNEL_NAMES.frameDeliver.bulk,
   BRIDGE_CHANNEL_NAMES.layoutSave,
   BRIDGE_CHANNEL_NAMES.layoutState,
+  // The display-preference pair: one read, one write, and the write names the only
+  // value the renderer is allowed to change (the font density).
+  BRIDGE_CHANNEL_NAMES.prefsSave,
+  BRIDGE_CHANNEL_NAMES.prefsState,
   BRIDGE_CHANNEL_NAMES.commandInvoke,
   BRIDGE_CHANNEL_NAMES.terminalAck,
   BRIDGE_CHANNEL_NAMES.terminalNotice,
