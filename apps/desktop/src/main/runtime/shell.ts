@@ -12,6 +12,8 @@ import { app, dialog, shell, type BrowserWindow, type IpcMain } from "electron";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
+import type { CommandErrorCode } from "@haruyuki/core";
+
 import type { CrashRecord } from "../crash/records.js";
 import { classifyStartFailure, type EngineStartFailureFacts } from "../home-conflict.js";
 import { desktopPaths, buildSpawnSpec, ensurePaths } from "../host-port.js";
@@ -40,11 +42,39 @@ import {
   resolveShellConversation,
   type ConversationCommandInvoker,
 } from "./conversation.js";
+import { registerConversationHistoryIpc } from "./conversation-history.js";
 import { openLogsDirectory } from "./log.js";
 import { computeRuntimeLayout, type RuntimeLayout } from "./layout.js";
 import { selectBundle } from "./selection.js";
 import { readRuntimeState, writeRuntimeState } from "./state.js";
 import { prepareRuntime, type RuntimePlan } from "./startup.js";
+
+/**
+ * How long the pair resolution keeps asking while the command channel dials.
+ *
+ * The command service connects to a newly published host asynchronously and refuses
+ * calls made before the connection opens. Six attempts 120 ms apart cover a local
+ * dial with room to spare, and an engine with no agent still settles as soon as its
+ * first answered reply arrives, so the ready status is never held back for the full
+ * budget on that path.
+ */
+const CHANNEL_ATTEMPTS = 6;
+const CHANNEL_RETRY_MS = 120;
+
+/**
+ * The codes a call gets while the command path has no open connection.
+ *
+ * `COMMAND_CHANNEL_UNAVAILABLE` is the command layer's answer for a pool that does
+ * not exist (or was closed); `NOT_CONNECTED` is the channel's for a socket that has
+ * not finished dialling, or that dropped. Neither is the engine answering the
+ * question, so the pair resolution treats both as "ask again".
+ *
+ * @param code the reply's failure code
+ * @returns whether the call failed for want of a connection
+ */
+function isDiallingCode(code: CommandErrorCode): boolean {
+  return code === "COMMAND_CHANNEL_UNAVAILABLE" || code === "NOT_CONNECTED";
+}
 
 /** Everything `main.ts` has to provide; no Electron reads inside the caller. */
 export interface RuntimeShellDeps {
@@ -72,8 +102,21 @@ export interface RuntimeShellDeps {
   readonly commands?: ConversationCommandInvoker;
 }
 
-/** The controller behind the runtime channels. */
-class RuntimeController implements RuntimeChannelHost {
+/**
+ * The controller behind the runtime channels.
+ *
+ * Exported so the recovery contract can be driven with fake deps instead of a
+ * launched shell; the composition root still reaches it only through
+ * `startRuntimeShell`.
+ *
+ * The ready status is stored, not pushed. A failed start already pushes its failure,
+ * and the failure page's own answer is a restart, so the renderer keeps asking
+ * `status` while the runtime is not ready: the next answer is how it learns the
+ * restart worked. Pushing readiness as well would be a second stream for a fact the
+ * status channel already carries, and the poll cannot be dropped anyway -- a window
+ * created after the engine came up has no other way to hear the current answer.
+ */
+export class RuntimeController implements RuntimeChannelHost {
   private statusValue: RuntimeStatus;
   private host: EngineHost | null = null;
   private source: "bundled" | "external" | "path";
@@ -403,7 +446,16 @@ class RuntimeController implements RuntimeChannelHost {
   }
 
   /**
-   * Ask the engine which agent and conversation to show, exactly once.
+   * Ask the engine which agent and conversation to show.
+   *
+   * The question travels through the command path, whose connection to the engine
+   * opens asynchronously: the command service is built for this host and dials it,
+   * and a call can arrive before that dial finishes. The resolver reads "no
+   * connection" as `null`, which is also how it reads an engine that lists no
+   * agent, so the retry that separates the two lives in `resolvePair`. It matters
+   * because a ready transition resolves the pair once: a refusal during the dial
+   * would otherwise be reported as an engine with no conversation for the rest of
+   * the session.
    *
    * @param generation the ready transition this answer belongs to
    * @returns a promise that settles the pair; it never rejects
@@ -411,18 +463,60 @@ class RuntimeController implements RuntimeChannelHost {
   private settleConversation(generation: number): Promise<void> {
     const invoke = this.deps.commands;
 
-    const answer =
-      invoke === undefined
-        ? Promise.resolve<RuntimeConversation | null>(null)
-        : resolveShellConversation(invoke);
+    if (invoke === undefined) {
+      this.recordConversation(generation, null);
 
-    return answer.then(
+      return Promise.resolve();
+    }
+
+    return this.resolvePair(generation, invoke).then(
       (pair) => this.recordConversation(generation, pair),
       // Failure is a value in the resolver, so a rejection here is a bug; recording "no
       // conversation" is still the answer a page can show, and the alternative is a
       // status promise that never settles.
       () => this.recordConversation(generation, null),
     );
+  }
+
+  /**
+   * Resolve the pair, asking again while the command channel is still dialling.
+   *
+   * The command service is built for the new host and connects to it
+   * asynchronously, so a call made in the same turn is refused with a "no
+   * connection" code -- and this ready transition resolves the pair only once, so
+   * that refusal would otherwise be reported as "the engine lists no conversation"
+   * for the rest of the session. Only those codes are retried: an answered reply,
+   * including an empty agent list, is the engine's final answer and settles at
+   * once.
+   *
+   * @param generation the ready transition this answer belongs to
+   * @param invoke the command path
+   * @returns the pair, or `null` once the attempts are spent or a later readiness
+   *   owns the status
+   */
+  private async resolvePair(
+    generation: number,
+    invoke: ConversationCommandInvoker,
+  ): Promise<RuntimeConversation | null> {
+    /** The command path, retrying while the command channel reports no connection. */
+    const retrying: ConversationCommandInvoker = async (call) => {
+      for (let attempt = 1; ; attempt += 1) {
+        const reply = await invoke(call);
+
+        if (
+          reply.ok ||
+          !isDiallingCode(reply.code) ||
+          attempt >= CHANNEL_ATTEMPTS ||
+          generation !== this.settleGeneration
+        ) {
+          return reply;
+        }
+
+        await new Promise<void>((resolve) => setTimeout(resolve, CHANNEL_RETRY_MS));
+      }
+    };
+
+    return resolveShellConversation(retrying);
   }
 
   /** Publish and remember a settled pair, unless a later readiness owns the status. */
@@ -470,8 +564,12 @@ class RuntimeController implements RuntimeChannelHost {
         return { ok: false, failure };
       }
 
-      this.ready(result.host);
+      // The composition root owns the command path, and the pair is resolved
+      // through it, so the new host has to be published to it first: asked before
+      // that, the command channel has no connection to the engine yet and the
+      // restart would depend on the pair resolution's retries to say anything.
       this.deps.onHost(result.host);
+      this.ready(result.host);
       return { ok: true };
     }
 
@@ -505,8 +603,8 @@ class RuntimeController implements RuntimeChannelHost {
       return { ok: false, failure };
     }
 
-    this.ready(result.host);
     this.deps.onHost(result.host);
+    this.ready(result.host);
     return { ok: true };
   }
 
@@ -603,6 +701,11 @@ export async function startRuntimeShell(deps: RuntimeShellDeps): Promise<void> {
   });
   const controller = new RuntimeController(layout, deps);
   registerRuntimeChannels(deps.ipcMain, controller);
+  // The history page's provider is the command client in `deps`, which exists
+  // before the engine does, so the channel is answerable while the runtime is
+  // still starting: a request then comes back as a refusal the page can show,
+  // not as a missing handler.
+  registerConversationHistoryIpc({ ipc: deps.ipcMain, invoke: deps.commands });
 
   const plan = await prepareRuntime({ layout, appVersion: deps.appVersion });
 
@@ -623,13 +726,22 @@ export async function startRuntimeShell(deps: RuntimeShellDeps): Promise<void> {
     onCrash: deps.onCrash,
     quitSupervisor: deps.quitSupervisor,
     ...(plan.state.engineHomeDir === undefined ? {} : { engineHomeDir: plan.state.engineHomeDir }),
-    onHost: (host) =>
+    onHost: (host) => {
+      // Publication order is load-bearing. The composition root owns the command
+      // path -- it disposes the previous command service and builds the pool for
+      // this engine -- and the pair the shell shows is resolved through that path,
+      // so it has to learn about the host first. Resolving before that asks a
+      // command service that does not exist yet; the pair resolution retries while
+      // the channel reports no connection, so it would usually recover, but a first
+      // launch should not depend on that retry.
+      deps.onHost(host);
       controller.attach(
         host,
         plan.externalInvalid === undefined
           ? undefined
           : `External engine unavailable; using the bundled engine (${plan.externalInvalid.reason}).`,
-      ),
+      );
+    },
   });
 
   if (!started.ok) {
@@ -644,12 +756,6 @@ export async function startRuntimeShell(deps: RuntimeShellDeps): Promise<void> {
     deps.onHost(null);
     return;
   }
-
-  // The first start is the one moment the composition root has to learn about
-  // the host: the command path builds its channel pool from it, and waiting for
-  // a status poll would leave a ready engine with no command surface. Restarts
-  // already publish through `RuntimeController`'s own `onHost`.
-  deps.onHost(started.host);
 }
 
 /** Send the failure after the page can receive it. */

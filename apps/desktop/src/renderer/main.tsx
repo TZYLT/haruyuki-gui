@@ -4,11 +4,11 @@
  * Mounts the sample page, applying the theme, density and locale the main process
  * resolved.
  *
- * Why this is the sample page and not a real shell surface: D1's job is the shell, and
- * the requirement says so explicitly (`D1-Q01`). What has to be proven is that a page
- * built from `packages/ui` renders inside the sandboxed renderer under the real CSP.
- * The sample page is the fixture for that proof; it is replaced when E1 builds the
- * page framework, not by D1 growing a second one.
+ * Why this was a sample page and not a real shell surface: the first job was the
+ * shell itself, and the requirement said so explicitly. What had to be proven was
+ * that a page built from the shared component package renders inside the sandboxed
+ * renderer under the real CSP. The sample page was the fixture for that proof; the
+ * frame has since replaced it, and the sample page remains reachable on its own.
  *
  * The theme, density and locale arrive in the URL the main process loaded, rather than
  * being read here. The renderer has no `process` (sandboxed, `contextIsolation: true`)
@@ -75,6 +75,7 @@ import { terminalPage, wireTerminalPage } from "./terminal-page.js";
 import { createBridgeFrameSource } from "./terminal-frame-source.js";
 import { ErrorBoundary, RendererErrorPage } from "./error-page.js";
 import { HomeConflictPage } from "./home-conflict-page.js";
+import { createEngineReadyStore, createRuntimeGate } from "./runtime-gate.js";
 import { RuntimeErrorPage } from "./runtime-error.js";
 import {
   RUNTIME_FAILED_CHANNEL,
@@ -257,61 +258,47 @@ const shellBridge = window.haruyuki;
 const notices = terminalNotices;
 
 /**
- * Whether the engine handshake has been accepted by this generation of the shell.
+ * Whether an engine is reachable, as the terminal page reads it.
  *
- * A tiny external store rather than React state because the value arrives from a
- * frame, before or after any particular panel mounts; a panel that subscribed
- * through props would make the whole frame re-render for one boolean. It starts
- * false: the safe default is "no engine", because the opposite guess enables a
- * Reopen button whose command would fail.
+ * A module-scope store rather than React state because the value arrives from a
+ * frame and from the runtime, before or after any particular panel mounts; a panel
+ * that subscribed through props would make the whole frame re-render for one
+ * boolean. It starts false: the safe default is "no engine", because the opposite
+ * guess enables a Reopen button whose command would fail.
  */
-let bridgeAccepted = false;
-let runtimeReady = false;
-let engineReady = false;
-const engineReadyListeners = new Set<() => void>();
-
-/** Recompute the one flag the panel reads from the two independent facts. */
-function refreshEngineReady(): void {
-  const next = bridgeAccepted && runtimeReady;
-
-  if (engineReady === next) return;
-
-  engineReady = next;
-  for (const listener of engineReadyListeners) listener();
-}
-
-/** The renderer-to-shell handshake was accepted. */
-function setBridgeAccepted(): void {
-  bridgeAccepted = true;
-  refreshEngineReady();
-}
+const engineReady = createEngineReadyStore();
 
 /**
- * The runtime reported the engine process ready (or no longer ready).
+ * The runtime gate: the failure page's state, and the rule that decides whether the
+ * status watch asks again.
  *
- * `bridge.accept` alone is not enough to start a session: the bridge handshake
- * succeeds as soon as the shell is up, which is before the engine process has
- * finished starting. A spawn sent in that window is answered "channel
- * unavailable", and the panel would correctly show a failure the user did not
- * cause. Both facts have to hold before the Reopen button means anything.
+ * Module scope for the same reason as the flag it moves, and because the watch and
+ * the failure page must agree on one state: the page's action is what restarts the
+ * runtime, and the watch is what notices that it came up.
  */
-function setRuntimeReady(next: boolean): void {
-  runtimeReady = next;
-  refreshEngineReady();
-}
+const runtimeGate = createRuntimeGate({
+  engineReady,
+  conversation: publishRuntimeConversation,
+});
 
-/** @returns the current verdict, for the store snapshot */
-function readEngineReady(): boolean {
-  return engineReady;
-}
+/**
+ * Hand the gate a failure that did not come from the status watch.
+ *
+ * The main process pushes a failure for every start it attempts, and the watch is
+ * re-armed by that push; a pick that failed before it started anything leaves the
+ * watch running, because the failure that put the page up is the one that is still
+ * being watched. So this only decides what the page shows.
+ *
+ * @param failure the failure to show, or `null` when the action that replaced it
+ *   restarted the runtime
+ */
+function showFailure(failure: RuntimeFailure | null): void {
+  if (failure === null) {
+    runtimeGate.clearFailure();
+    return;
+  }
 
-/** @param listener called after each change @returns unsubscribe */
-function subscribeEngineReady(listener: () => void): () => void {
-  engineReadyListeners.add(listener);
-
-  return () => {
-    engineReadyListeners.delete(listener);
-  };
+  runtimeGate.setFailure(failure);
 }
 
 /**
@@ -410,7 +397,7 @@ if (shellBridge !== undefined && terminalRouter !== null) {
     terminal: terminalRouter,
     onNotice: (notice) => notices.publish(notice),
     onReadyError: (error) => console.error("bridge ready failed", error),
-    onAccepted: setBridgeAccepted,
+    onAccepted: () => engineReady.setBridgeAccepted(),
     onLayoutSnapshot: (body: LayoutSnapshotBody) => {
       const doc = body.items[0];
 
@@ -425,94 +412,104 @@ wireTerminalPage({
   send,
   router: terminalRouter,
   subscribe: subscribeToFrames,
-  isReady: readEngineReady,
-  subscribeReady: subscribeEngineReady,
+  isReady: engineReady.get,
+  subscribeReady: engineReady.subscribe,
 });
 
 frameRegistry.register(terminalPage);
 
 /**
- * Show the runtime error page when the engine could not start, without
- * unmounting the providers above it.
+ * Show the runtime error page when the engine could not start, and keep watching
+ * readiness for as long as the engine is not up.
  *
  * The failed push can arrive before this component mounts; the status request on
  * mount covers that race. The reverse (a failure arriving twice) is harmless:
  * setting the same failure again renders the same page.
  *
+ * The watch is deliberately not one-shot. A failure leaves the runtime restartable
+ * from the failure page itself -- another directory, another engine, the bundled
+ * one -- so the watch stays alive while the runtime is not ready and asks again;
+ * only a ready answer ends it. Ending it on a failure is what made a successful
+ * restart invisible: the frame returned, but nothing re-read the status, so the
+ * terminal never auto-started, the conversation pair was never published, and a
+ * reload was the only way to notice the engine.
+ *
  * @param props the routed children
  * @returns the error page, or the children
  */
 function RuntimeGate({ children }: { children: ReactElement }): ReactElement {
-  const [failure, setFailure] = useState<RuntimeFailure | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const { failure, notice } = useSyncExternalStore(runtimeGate.subscribe, runtimeGate.get);
 
   useEffect(() => {
     const bridge = window.haruyuki;
 
     if (bridge === undefined) return;
 
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let stopped = false;
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    let asking = false;
 
-    const off = bridge.on(RUNTIME_FAILED_CHANNEL, (payload) => {
-      const next = asRuntimeFailure(payload);
+    /** Ask the status channel once, then let the gate decide about another ask. */
+    const ask = (): void => {
+      if (stopped || asking) return;
 
-      if (next !== null) {
-        setRuntimeReady(false);
-        setNotice(null);
-        setFailure(next);
-      }
-    });
+      asking = true;
 
-    const poll = (): void => {
       void bridge
         .invoke(RUNTIME_STATUS_CHANNEL)
         .then((value) => {
-          if (cancelled) return;
+          asking = false;
 
-          const status = value as RuntimeStatus | undefined;
-
-          if (status?.phase === "failed") {
-            setRuntimeReady(false);
-            setNotice(null);
-            setFailure(status.failure);
-            return;
-          }
-
-          if (status?.phase === "ready") {
-            setRuntimeReady(true);
-            setNotice(status.externalNotice ?? null);
-
-            // The status settles the pair before it reports ready, so this is the
-            // first and only moment it arrives for a window that was already open.
-            // An absent field means the producer did not settle it, and the boot
-            // URL's pair (if any) keeps standing.
-            if (status.conversation !== undefined) {
-              publishRuntimeConversation(status.conversation);
-            }
-
-            return;
-          }
-
-          timer = setTimeout(poll, 1_000);
+          if (stopped) return;
+          if (runtimeGate.applyStatus(value as RuntimeStatus | undefined)) schedule();
         })
         .catch(() => {
           // The status handler is registered after the full tree check; the
           // first invocation can therefore race it. Retry until it exists.
-          if (!cancelled) timer = setTimeout(poll, 1_000);
+          asking = false;
+
+          if (!stopped) schedule();
         });
     };
 
-    poll();
+    /**
+     * Ask again in a moment.
+     *
+     * A pending ask wins: one watch is enough, and a second timer per failure push
+     * would double the poll rate for as long as the runtime stayed down.
+     */
+    const schedule = (): void => {
+      if (stopped || pending !== undefined) return;
+
+      pending = setTimeout(() => {
+        pending = undefined;
+        ask();
+      }, 1_000);
+    };
+
+    const off = bridge.on(RUNTIME_FAILED_CHANNEL, (payload) => {
+      const next = asRuntimeFailure(payload);
+
+      if (next === null) return;
+
+      runtimeGate.setFailure(next);
+      // A failure can arrive after the watch had settled on ready, because a
+      // restart from a running window is a fresh start: the failure page's answer
+      // is another restart, and the watch has to be running to notice it succeed.
+      schedule();
+    });
+
+    ask();
 
     return () => {
-      cancelled = true;
-      if (timer !== undefined) clearTimeout(timer);
+      stopped = true;
       off();
+
+      if (pending !== undefined) clearTimeout(pending);
     };
   }, []);
 
-  if (failure !== null) return <RuntimeFailureView failure={failure} setFailure={setFailure} />;
+  if (failure !== null) return <RuntimeFailureView failure={failure} setFailure={showFailure} />;
 
   return (
     <>
