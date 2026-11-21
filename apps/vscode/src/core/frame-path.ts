@@ -110,6 +110,16 @@ export interface ServiceFrameOutlet {
    * assigned to `engine.onFrame` directly, and it unsubscribes the source.
    */
   readonly onFrame: EngineFrameSubscription;
+  /**
+   * Send one frame out through the same path the source's frames take.
+   *
+   * This is the injected direction: the live content path assembles frames this
+   * process originates, and they leave the way every other frame does.
+   *
+   * @param channel the channel the frame belongs on
+   * @param frame the frame to send
+   */
+  emit(channel: FrameChannel, frame: Frame): void;
   /** Drop the subscription. Idempotent; a frame that arrives afterwards is ignored. */
   dispose(): void;
 }
@@ -201,7 +211,16 @@ export function createFrameOutlet(
     }
   }
 
-  return { onFrame, dispose };
+  return {
+    onFrame,
+    dispose,
+    // The injected direction. One path in, one path out: a second route for a
+    // frame the outlet already knows how to encode would need its own version
+    // negotiation and would drift from this one.
+    emit(channel: FrameChannel, frame: Frame): void {
+      deliver(channel, frame);
+    },
+  };
 }
 
 /**

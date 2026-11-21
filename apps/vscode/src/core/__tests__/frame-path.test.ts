@@ -131,6 +131,37 @@ describe("createFrameOutlet", () => {
     expect(rig.counts.subscriptions).toBe(1);
   });
 
+  it("sends an injected frame to the same listeners the source reaches", () => {
+    const rig = createRig();
+    const outlet = createFrameOutlet(rig.source);
+    const seen: { channel: FrameChannel; payload: string }[] = [];
+
+    outlet.onFrame((channel, payload) => {
+      seen.push({ channel, payload });
+    });
+
+    // The live content path originates its own frames. They have to leave the way
+    // every other frame does, or the host would need a second route for them.
+    outlet.emit("stream", STREAM_FRAME);
+
+    expect(seen).toEqual([{ channel: "stream", payload: JSON.stringify(STREAM_FRAME) }]);
+  });
+
+  it("stops injecting once disposed", () => {
+    const rig = createRig();
+    const outlet = createFrameOutlet(rig.source);
+    let seen = 0;
+
+    outlet.onFrame(() => {
+      seen += 1;
+    });
+
+    outlet.dispose();
+    outlet.emit("stream", STREAM_FRAME);
+
+    expect(seen).toBe(0);
+  });
+
   it("hands every listener the serialized payload, not the frame", () => {
     const rig = createRig();
     const outlet = createFrameOutlet(rig.source);
