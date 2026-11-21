@@ -386,7 +386,17 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
   async function invoke(call: CommandCall): Promise<CommandReply> {
     if (pool === null) return unavailable();
 
-    return dispatcher.invoke(call);
+    const reply: CommandReply = await dispatcher.invoke(call);
+
+    // One line per refusal, because the code alone does not say which capability
+    // the pool had no channel for. A first send and a first listing take
+    // different routes through the same pool, and "not connected" reads
+    // identically for both until this line names the call.
+    if (!reply.ok) {
+      log("COMMAND_REFUSED", { capability: call.capability, code: reply.code });
+    }
+
+    return reply;
   }
 
   function onFrame(callback: CommandFrameSubscriber): () => void {
