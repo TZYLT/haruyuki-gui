@@ -21,6 +21,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ALL_TOKEN_SLOTS,
+  DEFAULT_FONT_SCALE,
+  FONT_SCALE_ATTRIBUTE,
   THEME_CONTRAST_ATTRIBUTE,
   THEME_MODE_ATTRIBUTE,
   VSCODE_TOKEN_MAP,
@@ -74,6 +76,7 @@ afterEach(() => {
 
   document.body.className = "";
   document.body.removeAttribute("style");
+  document.documentElement.removeAttribute(FONT_SCALE_ATTRIBUTE);
 });
 
 describe("the editor's class becomes a theme combination", () => {
@@ -230,6 +233,29 @@ describe("dispose stops the binding", () => {
 
     expect(shell.refresh()).toEqual({ mode: "light", contrast: "normal" });
     expect(document.documentElement.getAttribute(THEME_MODE_ATTRIBUTE)).toBe("light");
+  });
+});
+
+describe("the panel boots at a defined font density", () => {
+  it("writes the default step when the panel mounts", () => {
+    // The editor publishes no density signal, so the panel writes the default
+    // rather than depending on an absent attribute resolving to it.
+    document.body.className = "vscode-dark";
+
+    bind();
+
+    expect(document.documentElement.getAttribute(FONT_SCALE_ATTRIBUTE)).toBe(DEFAULT_FONT_SCALE);
+  });
+
+  it("leaves a step the host chose alone", () => {
+    document.body.className = "vscode-dark";
+    document.documentElement.setAttribute(FONT_SCALE_ATTRIBUTE, "l");
+
+    const shell = bind();
+
+    shell.refresh();
+
+    expect(document.documentElement.getAttribute(FONT_SCALE_ATTRIBUTE)).toBe("l");
   });
 });
 

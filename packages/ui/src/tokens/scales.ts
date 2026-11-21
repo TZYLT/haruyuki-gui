@@ -11,7 +11,7 @@
  * have to know whether the token was unitless.
  */
 
-import type { TokenName } from "./slots.js";
+import type { FontScale, TokenName } from "./slots.js";
 
 /** Values for the slots whose meaning does not depend on the theme. */
 export type ScaleTokens = Record<
@@ -104,6 +104,33 @@ const FONT_SIZE: ScaleTokens = {
   "--ui-font-size-4": "16px",
   "--ui-font-size-5": "20px",
   "--ui-font-size-6": "24px",
+};
+
+/**
+ * Font-density overrides: the two steps a reader's eye actually rests on.
+ *
+ * Only the dense-body step (2) and the reading-body step (4) move. Those are the
+ * two sizes running text is set at, and one pixel there changes how much of a
+ * paragraph fits on a line. The other four are captions, controls and display
+ * sizes where a pixel is noise, and moving all six would also break the "six
+ * steps, whole pixels" contract into a fractional table.
+ *
+ * `m` is empty on purpose: it is the base {@link SCALE_TOKENS} already declares,
+ * and repeating those values here would create a second copy that can drift. A
+ * test resolves the medium step and compares it with the base scale.
+ */
+export const FONT_SCALE_TOKENS: Readonly<
+  Record<FontScale, Readonly<Partial<Record<TokenName, string>>>>
+> = {
+  s: {
+    "--ui-font-size-2": "12px",
+    "--ui-font-size-4": "15px",
+  },
+  m: {},
+  l: {
+    "--ui-font-size-2": "14px",
+    "--ui-font-size-4": "17px",
+  },
 };
 
 /** Four weights. Names are not used because numeric weights compose in `calc`. */

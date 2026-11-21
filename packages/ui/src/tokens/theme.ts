@@ -15,11 +15,15 @@
  * prefers, and the slot semantics do not change.
  */
 
-import { SCALE_TOKENS, REDUCED_MOTION_CSS } from "./scales.js";
+import { FONT_SCALE_TOKENS, SCALE_TOKENS, REDUCED_MOTION_CSS } from "./scales.js";
 import { DARK_HIGH, DARK_NORMAL, LIGHT_HIGH, LIGHT_NORMAL, type Palette } from "./palettes.js";
 import {
+  DEFAULT_FONT_SCALE,
+  FONT_SCALES,
+  FONT_SCALE_ATTRIBUTE,
   THEME_CONTRAST_ATTRIBUTE,
   THEME_MODE_ATTRIBUTE,
+  type FontScale,
   type ThemeAttrs,
   type TokenName,
   themeKey,
@@ -109,6 +113,45 @@ export function themeRule(theme: Theme): string {
 }
 
 /**
+ * Render the density overrides for one theme combination.
+ *
+ * The selector repeats **all three** attributes, not just the density one. This
+ * is the whole trap of the axis: a theme rule has `:root` plus two attribute
+ * selectors, so `:root[data-font-scale="s"]` is less specific and loses to the
+ * rule it is meant to correct regardless of source order -- the attribute would
+ * appear to do nothing. Repeating the theme attributes gives the override a
+ * higher specificity than the rule it layers on (three attributes against two),
+ * and emitting it afterwards keeps the layering readable in the emitted text
+ * rather than leaving the win to arithmetic a reader has to redo.
+ *
+ * @param theme theme combination the overrides are layered on
+ * @returns one rule per non-medium step, in scale order
+ */
+function fontScaleRules(theme: Theme): string[] {
+  const rules: string[] = [];
+
+  for (const scale of FONT_SCALES) {
+    const declarations = Object.entries(FONT_SCALE_TOKENS[scale])
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([name, value]) => `  ${name}: ${value};`);
+
+    // Medium is the base, so it contributes no rule at all. An empty rule would
+    // be dead CSS, and a rule that repeated the base values would be a copy that
+    // can drift from the scale it is supposed to match.
+    if (declarations.length === 0) continue;
+
+    const selector =
+      `:root[${THEME_MODE_ATTRIBUTE}="${theme.attrs.mode}"]` +
+      `[${THEME_CONTRAST_ATTRIBUTE}="${theme.attrs.contrast}"]` +
+      `[${FONT_SCALE_ATTRIBUTE}="${scale}"]`;
+
+    rules.push(`${selector} {\n${declarations.join("\n")}\n}`);
+  }
+
+  return rules;
+}
+
+/**
  * Base rules that make a theme actually visible.
  *
  * Tokens on their own only define variables. Nothing paints them, so a document
@@ -134,15 +177,18 @@ body {
 `;
 
 /**
- * Render all four themes plus the reduced-motion override as one stylesheet.
+ * Render all four themes, the density overrides and the reduced-motion override
+ * as one stylesheet.
  *
  * Sorted by theme key so the output is byte-stable: a snapshot test can then
- * detect an accidental palette edit, which a hash-ordered object would hide.
+ * detect an accidental palette edit, which a hash-ordered object would hide. The
+ * density rules follow the same order, one scale at a time, so the whole text is
+ * deterministic.
  *
  * @returns CSS text
  */
 export function themeCss(): string {
-  const rules = Object.keys(THEMES)
+  const themes = Object.keys(THEMES)
     .sort()
     .map((key) => {
       const theme = THEMES[key];
@@ -151,14 +197,28 @@ export function themeCss(): string {
         throw new Error(`theme missing for key ${key}`);
       }
 
-      return themeRule(theme);
+      return theme;
     });
+
+  const rules = themes.map((theme) => themeRule(theme));
+
+  // Density overrides come after every theme rule: at equal specificity the last
+  // matching declaration wins, which is the other half of the selector trick in
+  // `fontScaleRules`. Before the reduced-motion block, because that one only
+  // zeroes motion durations and should stay the final word on them.
+  // Density overrides come after every theme rule. The extra attribute already
+  // makes them win on specificity; the order keeps the layering visible in the
+  // emitted text, so a reader sees "themes, then density" rather than having to
+  // trust that the selector arithmetic is right. Before the reduced-motion block,
+  // because that one only zeroes motion durations and should stay the last word
+  // on them.
+  const scaleRules = themes.flatMap((theme) => fontScaleRules(theme));
 
   // Base rules first: they read the variables, so they must come after the
   // declarations in cascade order at equal specificity -- and a `body` rule is
   // less specific than anything scoped to `:root`, so order does not matter for
   // correctness, only for readability.
-  return [BASE_CSS, ...rules, REDUCED_MOTION_CSS].join("\n\n");
+  return [BASE_CSS, ...rules, ...scaleRules, REDUCED_MOTION_CSS].join("\n\n");
 }
 
 /** Marks the style element this module owns, so injection stays idempotent. */
@@ -212,6 +272,16 @@ export function installTokens(doc?: Document): HTMLStyleElement {
     applyTheme(DEFAULT_THEME, target);
   }
 
+  // The density axis needs the same treatment, for a quieter reason. No rule is
+  // scoped to the attribute alone, so a document without it simply matches the
+  // base declarations -- which happen to be the medium step today. Writing the
+  // attribute makes that behaviour depend on the explicit default rather than on
+  // the base values staying put, and it gives a later preference store something
+  // to change instead of something to create.
+  if (!target.documentElement.hasAttribute(FONT_SCALE_ATTRIBUTE)) {
+    applyFontScale(DEFAULT_FONT_SCALE, target);
+  }
+
   return style;
 }
 
@@ -262,4 +332,54 @@ export function readTheme(doc?: Document): ThemeAttrs {
     mode: mode === "dark" ? "dark" : "light",
     contrast: contrast === "high" ? "high" : "normal",
   };
+}
+
+/**
+ * Select a font density by setting the attribute on the document root.
+ *
+ * Like theme switching, this writes one attribute and does not touch the
+ * stylesheet: the override rules for every non-medium step are already present
+ * and the selector picks one, so a density change cannot leave a half-written
+ * sheet behind.
+ *
+ * @param scale step to activate
+ * @param doc target document, defaults to the ambient one
+ */
+export function applyFontScale(scale: FontScale, doc?: Document): void {
+  const target = doc ?? globalThis.document;
+
+  if (target === undefined) {
+    throw new Error("applyFontScale needs a Document; none was passed and none is ambient");
+  }
+
+  target.documentElement.setAttribute(FONT_SCALE_ATTRIBUTE, scale);
+}
+
+/**
+ * Read the font density currently applied to a document.
+ *
+ * A missing attribute and an unrecognised value both read as
+ * {@link DEFAULT_FONT_SCALE}: the base scale is medium, so this is the value the
+ * stylesheet already resolves to, and a host that never calls `applyFontScale`
+ * must not fall through to an unstyled tree.
+ *
+ * @param doc target document, defaults to the ambient one
+ * @returns the active density step
+ */
+export function readFontScale(doc?: Document): FontScale {
+  const target = doc ?? globalThis.document;
+
+  if (target === undefined) {
+    return DEFAULT_FONT_SCALE;
+  }
+
+  const value = target.documentElement.getAttribute(FONT_SCALE_ATTRIBUTE);
+
+  // A loop rather than a cast: the attribute is untyped input, and comparing it
+  // against the declared list is what turns an unknown string into the default.
+  for (const scale of FONT_SCALES) {
+    if (scale === value) return scale;
+  }
+
+  return DEFAULT_FONT_SCALE;
 }

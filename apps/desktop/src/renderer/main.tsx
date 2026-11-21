@@ -23,11 +23,13 @@ import {
   AppFrame,
   LocaleProvider,
   TopBar,
+  applyFontScale,
   applyTheme,
   connectTerminalFeed,
   createPageRegistry,
   createTerminalRouter,
   createTranslator,
+  DEFAULT_FONT_SCALE,
   layoutBanner,
   preserveResetTabs,
   registerSamplePages,
@@ -142,6 +144,13 @@ const boot = bootPayload();
 
 // Before the first paint, so the page never flashes the wrong theme.
 applyTheme(boot.theme);
+
+// The density axis has no stored preference yet -- the preferences store arrives
+// later -- so the value this frame currently knows is the default. The attribute
+// is still written explicitly: a document without it matches no override rule,
+// and the fallback for "not chosen" must be a declared step rather than the
+// coincidence that the base values equal the medium step today.
+applyFontScale(DEFAULT_FONT_SCALE);
 
 /**
  * The latest layout the frame should show.

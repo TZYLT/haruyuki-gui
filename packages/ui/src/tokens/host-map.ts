@@ -17,7 +17,7 @@
  * panel, so absence is treated as "the host has no opinion".
  */
 
-import { THEME_MODE_ATTRIBUTE, THEME_CONTRAST_ATTRIBUTE } from "./slots.js";
+import { FONT_SCALE_ATTRIBUTE, THEME_MODE_ATTRIBUTE, THEME_CONTRAST_ATTRIBUTE } from "./slots.js";
 import type { TokenName } from "./slots.js";
 
 /**
@@ -118,3 +118,14 @@ export const HOST_THEME_ATTRIBUTES = {
   mode: THEME_MODE_ATTRIBUTE,
   contrast: THEME_CONTRAST_ATTRIBUTE,
 } as const;
+
+/**
+ * The attribute a host sets to pick a font density step.
+ *
+ * Exported next to the theme attributes for the same reason: a host should not
+ * have to reach into the token layer's constants to know which attribute to
+ * write. There is no counterpart in {@link VSCODE_TOKEN_MAP}, because the editor
+ * publishes a single font size rather than a scale of steps -- mapping one value
+ * onto two different steps would invent a correspondence that does not exist.
+ */
+export const HOST_FONT_SCALE_ATTRIBUTE = FONT_SCALE_ATTRIBUTE;

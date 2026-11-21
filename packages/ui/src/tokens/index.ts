@@ -15,10 +15,13 @@ export {
   ALL_TOKEN_SLOTS,
   COLOR_SLOTS,
   CODE_SLOTS,
+  DEFAULT_FONT_SCALE,
   DIFF_SLOTS,
   FONT_FAMILY_SLOTS,
   FONT_LETTER_SPACING_SLOTS,
   FONT_LINE_HEIGHT_SLOTS,
+  FONT_SCALES,
+  FONT_SCALE_ATTRIBUTE,
   FONT_SIZE_SLOTS,
   FONT_WEIGHT_SLOTS,
   MATH_SLOTS,
@@ -38,6 +41,7 @@ export {
 } from "./slots.js";
 export type {
   ColorFamily,
+  FontScale,
   ThemeAttrs,
   ThemeContrast,
   ThemeMode,
@@ -57,14 +61,16 @@ export {
 export { DARK_HIGH, DARK_NORMAL, LIGHT_HIGH, LIGHT_NORMAL, COLOR_FAMILIES } from "./palettes.js";
 export type { Palette } from "./palettes.js";
 
-export { REDUCED_MOTION_CSS, SCALE_TOKENS } from "./scales.js";
+export { FONT_SCALE_TOKENS, REDUCED_MOTION_CSS, SCALE_TOKENS } from "./scales.js";
 export type { ScaleTokens } from "./scales.js";
 
 export {
   DEFAULT_THEME,
   THEMES,
+  applyFontScale,
   applyTheme,
   installTokens,
+  readFontScale,
   readTheme,
   themeCss,
   themeRule,
@@ -72,6 +78,7 @@ export {
 export type { Theme } from "./theme.js";
 
 export {
+  HOST_FONT_SCALE_ATTRIBUTE,
   HOST_THEME_ATTRIBUTES,
   VSCODE_TOKEN_MAP,
   applyHostTokens,

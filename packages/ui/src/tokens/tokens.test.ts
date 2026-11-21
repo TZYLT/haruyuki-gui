@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   ALL_TOKEN_SLOTS,
+  FONT_SCALE_ATTRIBUTE,
   THEMES,
   THEME_COMBINATIONS,
   THEME_CONTRAST_ATTRIBUTE,
@@ -34,6 +35,7 @@ import { SCALE_TOKENS } from "./scales.js";
 afterEach(() => {
   document.documentElement.removeAttribute(THEME_MODE_ATTRIBUTE);
   document.documentElement.removeAttribute(THEME_CONTRAST_ATTRIBUTE);
+  document.documentElement.removeAttribute(FONT_SCALE_ATTRIBUTE);
   document.getElementById("haruyuki-ui-tokens")?.remove();
 });
 

@@ -354,3 +354,42 @@ export const THEME_COMBINATIONS: readonly ThemeAttrs[] = [
 export function themeKey(attrs: ThemeAttrs): string {
   return `${attrs.mode}/${attrs.contrast}`;
 }
+
+/**
+ * UI font density: three steps from compact to comfortable.
+ *
+ * A second display axis, independent of the mode/contrast grid. It moves the two
+ * font-size steps a body of text is actually read at and leaves captions,
+ * controls and display sizes alone, so a host can make dense text denser
+ * without changing the shape of the interface.
+ */
+export type FontScale = "s" | "m" | "l";
+
+/**
+ * The density steps in scale order, small to large.
+ *
+ * Not alphabetical: a picker and a test both iterate this list, and `s, m, l`
+ * is the only order in which a scale slider means anything.
+ */
+export const FONT_SCALES = ["s", "m", "l"] as const satisfies readonly FontScale[];
+
+/**
+ * The attribute that selects a density step.
+ *
+ * An attribute rather than a class for the same reason as the theme attributes:
+ * a class name is a shared namespace a host page can collide with, while a
+ * `data-` attribute is scoped to the one element that carries it. It is a third
+ * independent attribute rather than a fifth theme because density and contrast
+ * are separate choices -- a dense, high-contrast tree is a valid combination.
+ */
+export const FONT_SCALE_ATTRIBUTE = "data-font-scale";
+
+/**
+ * The step a document reads as when it carries no attribute.
+ *
+ * Medium is the base the scale tokens already declare, so a host that never sets
+ * the attribute gets a defined step rather than the browser's default font for
+ * an element with no `font-size` at all. The fallback is a named constant rather
+ * than a coincidence about today's base values.
+ */
+export const DEFAULT_FONT_SCALE: FontScale = "m";

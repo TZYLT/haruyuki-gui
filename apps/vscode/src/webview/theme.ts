@@ -25,7 +25,10 @@
  */
 
 import {
+  DEFAULT_FONT_SCALE,
+  FONT_SCALE_ATTRIBUTE,
   VSCODE_TOKEN_MAP,
+  applyFontScale,
   applyHostTokens,
   applyTheme,
   hostThemeCombination,
@@ -115,6 +118,15 @@ export function applyShellTheme(doc?: Document): ShellTheme {
     const attrs = hostThemeCombination(body);
 
     applyTheme(attrs, target);
+
+    // The editor publishes no per-size theme contribution and nothing persists a
+    // density choice yet, so the panel boots at the default. Written here rather
+    // than left to `installTokens`, because that call is a no-op once a token
+    // sheet already exists, and the attribute must be present even though an
+    // absent one reads as the same default.
+    if (!root.hasAttribute(FONT_SCALE_ATTRIBUTE)) {
+      applyFontScale(DEFAULT_FONT_SCALE, target);
+    }
 
     for (const slot of Object.keys(VSCODE_TOKEN_MAP)) {
       root.style.removeProperty(slot);
