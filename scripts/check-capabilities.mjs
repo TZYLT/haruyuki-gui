@@ -37,7 +37,7 @@ const ALLOWLIST = new Map([
   // shell has to say what it asks for. The exception is per file, and the names
   // are still checked against `capabilities.json`, so a misspelling stays red.
   ["apps/desktop/src/main/runtime/conversation.ts", ["agent.list", "conversation.list"]],
-  ["apps/desktop/src/renderer/conversation-feed-host.tsx", ["message.list"]],
+  ["apps/desktop/src/main/runtime/conversation-history.ts", ["message.list"]],
 ]);
 const SOURCE = /\.(ts|tsx)$/;
 
