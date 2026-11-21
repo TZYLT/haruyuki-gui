@@ -6,9 +6,11 @@
  * host that only knows page ids). It is frozen, so an accidental push is a loud
  * failure rather than a silent drift between two builds.
  *
- * The list is the one place the set of page ids is spelled. The frame's own
- * chapter of this contract forwards it rather than repeating it, so a page id
- * added here cannot appear in one shell and not the other.
+ * The frame's own chapter of this contract forwards it rather than repeating it,
+ * so a page id added here cannot appear in one shell and not the other. The
+ * main process keeps its own copy, because it validates a layout document before
+ * a renderer exists; a test in the desktop app compares the two lists, since a
+ * copy nobody compares is a list that drifts.
  */
 
 import type { PageRegistry } from "./types.js";
