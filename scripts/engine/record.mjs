@@ -10,6 +10,12 @@
  * stdout line; temp trees are removed pointwise. Raw output stays under
  * `_research/` (gitignored) as redaction "r0"; redaction rewrites it to "r2".
  *
+ * A recording normally runs against an empty throwaway home. `--home` points it
+ * at an existing one instead, which is what a command that reads persisted
+ * records needs: with an empty home the response is well-formed but empty, and
+ * an empty response cannot show a consumer what a real message looks like. The
+ * given home is never deleted.
+ *
  * The output file is written as `<out>.partial` and only renamed into place when
  * the run settles cleanly, so a timeout, a crash or Ctrl-C can never leave a
  * truncated fixture that looks like a complete one, and can never overwrite the
@@ -49,6 +55,7 @@ import {
   readFileSync,
   renameSync,
   rmdirSync,
+  statSync,
   unlinkSync,
   writeSync,
 } from "node:fs";
@@ -84,7 +91,7 @@ const HELP_TEXT = `Real-engine wire recorder.
 Usage:
   node scripts/engine/record.mjs --scenario <name> --send <commands.json>
     [--out <file.jsonl>] [--idle <ms>] [--timeout <ms>] [--gap <ms>]
-    [--provider-auth <auth.json>] [--auto-approve allow|deny]
+    [--home <dir>] [--provider-auth <auth.json>] [--auto-approve allow|deny]
 
   --scenario  scenario name; also the default output file name
   --send      JSON array of raw c2s commands, sent in order, one frame each;
@@ -96,6 +103,12 @@ Usage:
   --timeout   hard stop for the listening window (default 20000 ms)
   --gap       pause between sent commands (default 80 ms; raise it when a
               command bootstraps a runtime that needs real work first)
+  --home      an existing home (for example the tree
+              scripts/engine/fixtures-home.mjs writes) used instead of the empty
+              throwaway one, so a read command can see records. The home is never
+              deleted and the engine may write its own derived files into it;
+              only the run root is cleaned up. Refused with --provider-auth,
+              whose credential copy would outlive the run.
   --auto-approve <allow|deny>  answer an interactive tool request without a human:
               the recorder replies to a control_request (subtype can_use_tool) with an
               approval_response carrying the same permission id, so the turn can run
@@ -148,6 +161,7 @@ function parseArgs(argv) {
     idleMs: DEFAULT_IDLE_MS,
     timeoutMs: DEFAULT_TIMEOUT_MS,
     gapMs: SEND_GAP_MS,
+    home: null,
     providerAuth: null,
     autoApprove: null,
   };
@@ -158,6 +172,7 @@ function parseArgs(argv) {
     "--idle",
     "--timeout",
     "--gap",
+    "--home",
     "--provider-auth",
     "--auto-approve",
   ];
@@ -170,6 +185,7 @@ function parseArgs(argv) {
       if (flag === "--scenario") options.scenario = raw;
       else if (flag === "--send") options.send = raw;
       else if (flag === "--out") options.out = raw;
+      else if (flag === "--home") options.home = raw;
       else if (flag === "--provider-auth") options.providerAuth = raw;
       else if (flag === "--auto-approve") {
         if (raw !== "allow" && raw !== "deny") fail("--auto-approve expects allow or deny");
@@ -196,6 +212,20 @@ function parseArgs(argv) {
         `--out must not point into fixtures/: ${target}\n` +
           "record under _research/ and redact with scripts/redact-fixtures.mjs",
       );
+  }
+  if (options.home !== null) {
+    // The home outlives the run, so every hazard has to be refused here rather
+    // than discovered after the engine has already written into it.
+    const home = path.resolve(process.cwd(), options.home);
+    if (!existsSync(home) || !statSync(home).isDirectory())
+      fail(`--home is not a directory: ${home}`);
+    if (isInsideCorpus(home))
+      fail(`--home must not point into fixtures/: ${home} (the engine writes derived files)`);
+    if (options.providerAuth !== null)
+      fail(
+        "--home cannot be combined with --provider-auth: the credential copy would outlive the run",
+      );
+    options.home = home;
   }
   return options;
 }
@@ -311,9 +341,16 @@ function seedProviderAuth(rootDir, authPath) {
   copyFileSync(authPath, path.join(target, "auth.json"));
 }
 
-const isolatedEnv = (rootDir) => ({
+/**
+ * The child environment: `HARUYUKI_HOME` is the home the engine reads, which is
+ * the caller's `--home` when one was given and the run root otherwise. The
+ * profile variables keep pointing at the run root either way, so anything the
+ * engine (or a library) resolves from a profile stays inside the tree that is
+ * cleaned up.
+ */
+const isolatedEnv = (rootDir, homeDir = rootDir) => ({
   ...process.env,
-  HARUYUKI_HOME: rootDir,
+  HARUYUKI_HOME: homeDir,
   USERPROFILE: rootDir,
   HOME: rootDir,
 });
@@ -378,10 +415,10 @@ const engineArgs = (tokenPath) => [
   tokenPath,
 ];
 /** Spawn the engine as a direct child and capture stdout/stderr/port/exit. */
-function spawnEngine({ rootDir, workDir, tokenPath }) {
+function spawnEngine({ rootDir, homeDir, workDir, tokenPath }) {
   const child = spawn(process.execPath, [BUNDLE_PATH, ...engineArgs(tokenPath)], {
     cwd: workDir,
-    env: isolatedEnv(rootDir),
+    env: isolatedEnv(rootDir, homeDir),
     stdio: ["pipe", "pipe", "pipe"],
     windowsHide: true,
   });
@@ -570,7 +607,8 @@ async function runRecording(options) {
     error: null,
   };
   const run = await createRunRoot();
-  seedProviderAuth(run.rootDir, options.providerAuth);
+  const homeDir = options.home ?? run.rootDir;
+  seedProviderAuth(homeDir, options.providerAuth);
   // Written aside and renamed only on a clean settle: a killed run must not be
   // able to leave a half file, nor destroy the recording it was replacing.
   const partialPath = `${outPath}.partial`;
@@ -606,6 +644,7 @@ async function runRecording(options) {
     state.tokenPath = token.tokenPath;
     state.engine = spawnEngine({
       rootDir: run.rootDir,
+      homeDir,
       workDir: run.workDir,
       tokenPath: token.tokenPath,
     });

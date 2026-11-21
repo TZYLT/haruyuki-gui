@@ -19,6 +19,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import approval from "./approval.mjs";
 import compaction from "./compaction.mjs";
 import memory from "./memory.mjs";
+import messageList from "./message-list.mjs";
 import subagent from "./subagent.mjs";
 import terminal from "./terminal.mjs";
 import toolCall from "./tool-call.mjs";
@@ -28,7 +29,16 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const SEND_ROOT = path.join(REPO_ROOT, "_research", "engine-raw");
 
 /** Catalogue in delivery order; every scenario lives beside the recorder. */
-export const scenarios = [terminal, memory, userMessage, toolCall, approval, subagent, compaction];
+export const scenarios = [
+  messageList,
+  terminal,
+  memory,
+  userMessage,
+  toolCall,
+  approval,
+  subagent,
+  compaction,
+];
 
 /** Look one scenario up by its `name`, or null. */
 export function scenarioByName(name) {

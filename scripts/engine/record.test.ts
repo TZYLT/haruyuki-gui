@@ -99,4 +99,34 @@ describe("record.mjs usage", () => {
     expect(runRecorder().status).toBe(2);
     expect(runRecorder("--scenario", "terminal").stderr).toContain("missing required flag: --send");
   });
+
+  it("refuses a --home that is not a directory", () => {
+    const root = makeRoot();
+    const missing = path.join(root, "absent");
+    const run = runRecorder("--scenario", "terminal", "--send", "send.json", "--home", missing);
+
+    expect(run.status).toBe(2);
+    expect(run.stderr).toContain("--home is not a directory");
+  });
+
+  it("refuses --home inside fixtures/ and --home with --provider-auth", () => {
+    const root = makeRoot();
+    const inCorpus = path.join(REPO_ROOT, "fixtures", "content");
+
+    expect(
+      runRecorder("--scenario", "terminal", "--send", "send.json", "--home", inCorpus).stderr,
+    ).toContain("--home must not point into fixtures/");
+    expect(
+      runRecorder(
+        "--scenario",
+        "terminal",
+        "--send",
+        "send.json",
+        "--home",
+        root,
+        "--provider-auth",
+        path.join(root, "auth.json"),
+      ).stderr,
+    ).toContain("--home cannot be combined with --provider-auth");
+  });
 });

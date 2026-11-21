@@ -1,10 +1,18 @@
 # Content fixtures
 
 Hand-written, synthetic inputs for the content model, one JSON file per message
-or behavior class. Nothing here is a recording: every value is invented, so no
-session, token, host name or real path leaks into the corpus. The engine
-recordings next door are **not** reused because their redaction pass can damage
-closing tags.
+or behavior class. Apart from `message-list/` (see below), nothing here is a
+recording: every value is invented, so no session, token, host name or real path
+leaks into the corpus. The engine recordings next door are **not** reused
+because their redaction pass can damage closing tags.
+
+`message-list/` holds the opposite kind of evidence: one response of the real
+`conversation_messages_list` call, captured from the staged engine against the
+generated fixture home and then scrubbed, so the conversation page is developed
+and tested against the shape the engine actually sends instead of a guess. It
+lives in a subdirectory because the loader below reads top-level `*.json` files
+only, and it is checked by `scripts/engine/message-list-fixture.mjs --check`,
+which re-records from a freshly generated home and fails on any changed byte.
 
 The loader and the exact-output assertions live in
 `packages/core/src/content/fixtures.test.ts`. A fixture file is:
