@@ -29,6 +29,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useSyncExternalStore,
   type ReactElement,
   type ReactNode,
@@ -39,9 +40,11 @@ import {
   Banner,
   ConversationFeedProvider,
   DisplayPrefsProvider,
+  LiveFeedProvider,
   LocaleProvider,
   type ConversationFeedValue,
   type DisplayPrefs,
+  type LiveFeedValue,
 } from "@haruyuki/ui";
 
 // Before the page's own stylesheet, so the shell's fill rules are in place for
@@ -51,6 +54,7 @@ import { applyElementLocale } from "../shared/i18n.js";
 import { createRegistry } from "./registry.js";
 import { PageHost, resolvePageId } from "./page-host.js";
 import { PanelTransportHost } from "./panel-transport-host.js";
+import { createPanelLiveFeed, type PanelLiveFeedStore } from "./panel-live-feed.js";
 import { applyShellTheme } from "./theme.js";
 import { ShellFault } from "./errors/ShellFault.js";
 import {
@@ -230,6 +234,41 @@ export interface WebviewAppProps {
  *
  * @param title the title the page asked for
  */
+/**
+ * Provide the live conversation to the panel's pages.
+ *
+ * A boundary rather than a value threaded through props: a page reads it with a
+ * hook, and the frames arrive on a store this composition root owns, so the two
+ * have no component in common to pass it through.
+ *
+ * @param props the store and the subtree
+ * @returns the provider element
+ */
+function PanelLiveBoundary({
+  live,
+  children,
+}: {
+  readonly live: PanelLiveFeedStore;
+  readonly children: ReactNode;
+}): ReactElement {
+  const snapshot = useSyncExternalStore(live.subscribe, live.getSnapshot);
+
+  const value = useMemo<LiveFeedValue>(
+    () => ({
+      blocks: snapshot.blocks,
+      streaming: snapshot.streaming,
+      late: snapshot.late,
+      // Nothing writes back through this store: a panel page never applies a
+      // frame it produced, and a no-op keeps the hook's shape honest.
+      apply: () => undefined,
+      reset: () => live.reset(),
+    }),
+    [live, snapshot],
+  );
+
+  return <LiveFeedProvider value={value}>{children}</LiveFeedProvider>;
+}
+
 function applyDocumentTitle(title: string): void {
   if (globalThis.document !== undefined) {
     globalThis.document.title = title;
@@ -251,7 +290,32 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
   // One session for the whole panel, not one per provider: two calls would build
   // two listeners over the same channel, and the second would overwrite the
   // first's identity with whatever it saw next.
+  // The live conversation, fed by the frames the host forwards.
+  //
+  // The reader is a function rather than a value because the identity arrives
+  // after the first frame can; a store that captured it once would answer for
+  // the wrong conversation for the rest of the session. `session` is read at
+  // frame time through a ref for the same reason, and because the transport is
+  // built after the store that its own `onFrame` writes into.
+  const session = useRef<WebviewTransport | null>(null);
+
+  const liveFeed = createPanelLiveFeed(
+    () => session.current?.conversation.identity()?.conversationId ?? null,
+  );
+
   const transport = webviewTransport();
+
+  session.current = transport;
+
+  // Subscribed after the transport exists and before the first paint, so a frame
+  // the host already posted is not lost.
+  useEffect(
+    () =>
+      transport.onFrame((frame) => {
+        if (frame.type === "content.update") liveFeed.receive(frame.payload);
+      }),
+    [liveFeed, transport],
+  );
 
   return (
     <LocaleProvider locale={locale}>
@@ -289,12 +353,16 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
           <PanelTransportHost
             conversationId={transport.conversation.identity()?.conversationId ?? null}
           >
-            <PageHost
-              pageId={page}
-              instanceId={page}
-              registry={registry}
-              onTitle={applyDocumentTitle}
-            />
+            {/* The live half, inside both, so a frame and a send agree about
+                which conversation the page is showing. */}
+            <PanelLiveBoundary live={liveFeed}>
+              <PageHost
+                pageId={page}
+                instanceId={page}
+                registry={registry}
+                onTitle={applyDocumentTitle}
+              />
+            </PanelLiveBoundary>
           </PanelTransportHost>
         </ConversationFeedShell>
       </DisplayPrefsShell>

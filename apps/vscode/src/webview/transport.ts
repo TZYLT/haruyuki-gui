@@ -51,6 +51,7 @@ import {
   createWebviewBridge,
   webviewApi,
   type BridgeSnapshot,
+  type RoutedFrame,
   type WebviewBridge,
   type VsCodeApi,
 } from "./bridge.js";
@@ -628,6 +629,18 @@ export interface WebviewTransport {
    * @returns a function that detaches the view and drops its queued bytes
    */
   registerTerminal(terminalId: string, write: TerminalWrite): () => void;
+  /**
+   * Observe every frame that is not a terminal slice.
+   *
+   * The page's live conversation is the consumer: a `content.update` frame
+   * arrives here as text and the store decodes what it owns. Subscription rather
+   * than a constructor option because this transport is a single memoized
+   * session shared by every page in the document.
+   *
+   * @param listener called with each routed frame
+   * @returns a function that stops observing
+   */
+  onFrame(listener: (frame: RoutedFrame) => void): () => void;
   /** Counters for the terminal path, read-only. */
   readonly terminalStats: { readonly delivered: number; readonly noSink: number };
   /** Stop listening to the host and release every timer. Idempotent. */
@@ -645,6 +658,14 @@ export interface WebviewTransportOptions {
   readonly events?: Pick<Window, "addEventListener" | "removeEventListener">;
   /** Where a dropped-bytes notice goes; omitted means "not shown". */
   readonly onNotice?: (notice: TerminalNotice) => void;
+  /**
+   * Every frame that is not a terminal slice.
+   *
+   * The page's live conversation is the one consumer: a `content.update` frame
+   * arrives here as text and the store decodes what it owns. Absent means this
+   * build shows no live answer, and the frames are simply not looked at.
+   */
+  readonly onFrame?: (frame: RoutedFrame) => void;
 }
 
 /**
@@ -706,10 +727,16 @@ export function createTransport(options: WebviewTransportOptions = {}): WebviewT
     },
   });
 
+  /** Everyone observing routed frames; the live conversation is the consumer. */
+  const frameListeners = new Set<(frame: RoutedFrame) => void>();
+
   const bridge = createWebviewBridge({
     ...(options.api === undefined ? {} : { api: options.api }),
     onTerminal: (slice) => {
       router.deliver(slice as TermOutputBody);
+    },
+    onFrame: (frame) => {
+      for (const listener of [...frameListeners]) listener(frame);
     },
   });
 
@@ -755,6 +782,19 @@ export function createTransport(options: WebviewTransportOptions = {}): WebviewT
     bridge,
     displayPrefs,
     conversation,
+
+    onFrame(listener: (frame: RoutedFrame) => void): () => void {
+      frameListeners.add(listener);
+
+      let subscribed = true;
+
+      return () => {
+        if (!subscribed) return;
+
+        subscribed = false;
+        frameListeners.delete(listener);
+      };
+    },
 
     registerTerminal(terminalId: string, write: TerminalWrite): () => void {
       return router.register(terminalId, { write });
