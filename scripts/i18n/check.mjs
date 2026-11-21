@@ -47,6 +47,11 @@ const LOCALES_DIR = "packages/ui/src/i18n/locales";
 const COMPONENT_DIRS = [
   "packages/ui/src/components",
   "packages/ui/src/frame",
+  // The pages. They were inside `frame` until the page contract moved into its
+  // own module; a page names its title key in its definition, so leaving this
+  // directory out would report every shipped page title as "declared but never
+  // referenced" -- which is how this entry got here.
+  "packages/ui/src/page",
   "packages/ui/src/examples",
   "packages/ui/src/icons",
   // The terminal panel. Added here in the same change as its first `t()` call,

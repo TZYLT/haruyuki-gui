@@ -1,5 +1,5 @@
 /**
- * The frame host: one dockview instance, one page registry, one activity store.
+ * The frame host: one dockview instance, one page registry, one badge store.
  *
  * The component is intentionally thin. It converts the document to dockview's
  * grid on ready, converts changes back through `toLayoutDoc`, and hands the
@@ -55,10 +55,13 @@ import { Button } from "../components/Button.js";
 import { EmptyState } from "../components/EmptyState.js";
 import { useT } from "../i18n/index.js";
 
-import { createActivityStore } from "./activity.js";
+import type { PageRegistry } from "../page/index.js";
+
+import { createBadgeStore } from "./badge.js";
 import { Banner, type BannerProps } from "./Banner.js";
 import { FallbackFrame } from "./FallbackFrame.js";
 import { FrameHostProvider, type FrameHost } from "./host-context.js";
+import { firstInstanceOf, instanceOf, pageIdOfPanel } from "./instance.js";
 import { hiddenTabCount, hideTab as hideTabInDoc } from "./layout/hidden.js";
 import { swapSidePanels } from "./layout/sides.js";
 import { docEquals, toDockview, toLayoutDoc } from "./layout/map.js";
@@ -66,14 +69,14 @@ import { PageHost } from "./PageHost.js";
 import { PageTab } from "./PageTab.js";
 import { PagePicker } from "./PagePicker.js";
 import { CompactSideRail, SideRail, type SideRailSide } from "./SideRail.js";
-import type { OpenTarget, PageDefinition, PageRegistry } from "./types.js";
+import type { DockPageDefinition, DockPlacement, OpenTarget } from "./types.js";
 
 /** Content width below which only one main tab is shown, in px. */
 export const COMPACT_WIDTH = 1200;
 
 /** What the shell supplies; the frame never invents these. */
 export interface AppFrameProps {
-  readonly registry: PageRegistry;
+  readonly registry: PageRegistry<DockPlacement>;
   /** The authoritative document, from the layout store or the first-run default. */
   readonly doc: LayoutDoc;
   readonly revision: number;
@@ -121,20 +124,13 @@ const DOCK_THEME_DARK: DockviewTheme = {
   colorScheme: "dark",
 };
 
-/** @param panel a dockview panel @returns its page id, or the empty string */
-function pageIdOfPanel(panel: IDockviewPanel | undefined): string {
-  const params = panel?.params as { pageId?: unknown } | undefined;
-
-  return typeof params?.pageId === "string" ? params.pageId : "";
-}
-
 /** Render the dock and its pages. */
 export function AppFrame(props: AppFrameProps): ReactElement {
   const t = useT();
   // Read once per render: the renderer applies the boot theme before mount and
   // has no in-window theme switch, so the dock cannot lag a mode change here.
   const dockTheme = readTheme().mode === "dark" ? DOCK_THEME_DARK : DOCK_THEME_LIGHT;
-  const activity = useMemo(() => createActivityStore(), []);
+  const badges = useMemo(() => createBadgeStore(), []);
   const apiRef = useRef<DockviewApi | null>(null);
   const latest = useRef<LayoutDoc>(props.doc);
   const applying = useRef(false);
@@ -263,15 +259,22 @@ export function AppFrame(props: AppFrameProps): ReactElement {
 
   const openPage = (
     pageId: string,
-    target: OpenTarget = "focused",
     params?: Record<string, unknown>,
+    target: OpenTarget = "focused",
   ): string => {
-    const definition = props.registry.get(pageId);
-    const id = `${pageId}-${String(++nextTab)}`;
     const api = apiRef.current;
 
-    if (api === null) return id;
+    if (api === null) return `${pageId}-${String(++nextTab)}`;
 
+    const definition = props.registry.get(pageId);
+    const existing = instanceOf(api.panels, definition, params ?? {});
+
+    if (existing !== undefined) {
+      existing.api.setActive();
+      return existing.id;
+    }
+
+    const id = `${pageId}-${String(++nextTab)}`;
     const side: SideRailSide | null =
       target === "side-left" ? "left" : target === "side-right" ? "right" : null;
     const base: Omit<AddPanelOptions, "position" | "floating"> = {
@@ -310,24 +313,22 @@ export function AppFrame(props: AppFrameProps): ReactElement {
   };
 
   /**
-   * Focus the open instance of a page, or open it on its own rail.
-   *
-   * A rail click is "take me to the file tree", not "open a second file tree",
-   * so an existing instance wins.
+   * Focus the open instance of a page, or open it on its own rail: a rail click
+   * is "take me to the file tree", not "open a second file tree".
    *
    * @param pageId the page to show
    * @param side the rail it was clicked on
    */
   const focusOrOpen = (pageId: string, side: SideRailSide): void => {
     const api = apiRef.current;
-    const existing = api?.panels.find((panel) => pageIdOfPanel(panel) === pageId);
+    const existing = api === null ? undefined : firstInstanceOf(api.panels, pageId);
 
     if (existing !== undefined) {
       existing.api.setActive();
       return;
     }
 
-    openPage(pageId, side === "left" ? "side-left" : "side-right");
+    openPage(pageId, undefined, side === "left" ? "side-left" : "side-right");
   };
 
   /**
@@ -376,8 +377,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
 
   const host: FrameHost = {
     registry: props.registry,
-    activity,
-    layoutRevision: props.revision,
+    badges,
     openPage,
     closeTab,
     hideTab,
@@ -593,7 +593,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
     ];
   };
 
-  const sidePages = (side: SideRailSide): readonly PageDefinition[] =>
+  const sidePages = (side: SideRailSide): readonly DockPageDefinition[] =>
     props.registry
       .list()
       .filter((page) => page.zone === "side" && (page.defaultSide ?? "left") === side);
@@ -604,7 +604,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
 
   /** Open a side page from the compact entry; it lands in the main area. */
   const openFromCompact = (pageId: string): void => {
-    const id = openPage(pageId, "main");
+    const id = openPage(pageId, undefined, "main");
 
     temporary.current.add(id);
     setMenuOpen(false);
@@ -744,7 +744,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
                         onClick={() => {
                           const first = props.registry.list().find((page) => page.zone === "main");
 
-                          if (first !== undefined) openPage(first.id, "main");
+                          if (first !== undefined) openPage(first.id, undefined, "main");
                         }}
                       >
                         {t("page.frame.empty.open")}

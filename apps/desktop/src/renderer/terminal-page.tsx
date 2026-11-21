@@ -28,8 +28,8 @@ import {
   TerminalPanel,
   useT,
   type CommandSender,
-  type PageDefinition,
-  type PageInstanceProps,
+  type DockPageDefinition,
+  type PageProps,
   type TerminalRouter,
   type TerminalSignal,
 } from "@haruyuki/ui";
@@ -79,7 +79,7 @@ const NO_SUBSCRIPTION = (): (() => void) => () => undefined;
  * @param props the page instance contract
  * @returns the panel, or a readable placeholder when no bridge is available
  */
-function TerminalPage({ instanceId }: PageInstanceProps): ReactElement {
+function TerminalPage({ instanceId }: PageProps): ReactElement {
   const t = useT();
   const current = wiring;
   const ready = useSyncExternalStore(
@@ -115,7 +115,7 @@ function TerminalPage({ instanceId }: PageInstanceProps): ReactElement {
 }
 
 /** Registration for the terminal page. */
-export const terminalPage: PageDefinition = {
+export const terminalPage: DockPageDefinition = {
   id: "terminal",
   titleKey: "page.terminal.title",
   icon: "refresh",

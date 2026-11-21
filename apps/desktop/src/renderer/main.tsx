@@ -1,7 +1,8 @@
 /**
  * The renderer entry.
  *
- * Mounts the sample page, applying the theme and locale the main process resolved.
+ * Mounts the sample page, applying the theme, density and locale the main process
+ * resolved.
  *
  * Why this is the sample page and not a real shell surface: D1's job is the shell, and
  * the requirement says so explicitly (`D1-Q01`). What has to be proven is that a page
@@ -9,10 +10,11 @@
  * The sample page is the fixture for that proof; it is replaced when E1 builds the
  * page framework, not by D1 growing a second one.
  *
- * Both values arrive in the URL the main process loaded, rather than being read here.
- * The renderer has no `process` (sandboxed, `contextIsolation: true`) and no access to
- * the settings file, so a renderer that decided its own theme would be a second source
- * of truth for a value the main process also needs for the window's background.
+ * The theme, density and locale arrive in the URL the main process loaded, rather than
+ * being read here. The renderer has no `process` (sandboxed, `contextIsolation: true`)
+ * and no access to the settings file or the preferences file, so a renderer that decided
+ * its own theme would be a second source of truth for a value the main process also
+ * needs for the window's background.
  */
 
 import { StrictMode, useEffect, useState, useSyncExternalStore, type ReactElement } from "react";
@@ -26,7 +28,7 @@ import {
   applyFontScale,
   applyTheme,
   connectTerminalFeed,
-  createPageRegistry,
+  createDockPageRegistry,
   createTerminalRouter,
   createTranslator,
   DEFAULT_FONT_SCALE,
@@ -35,6 +37,7 @@ import {
   registerSamplePages,
   type BannerProps,
   type CommandSender,
+  type FontScale,
   type TerminalRouter,
   type TerminalSignal,
   type ThemeAttrs,
@@ -46,7 +49,7 @@ import { CommandSample } from "./CommandSample.js";
 import { createCommandClient } from "./command.js";
 import { CrashPage, parseCrashParams } from "./crash-page.js";
 import { DiagnosticsPanel } from "./diagnostics-panel.js";
-import { BRIDGE_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS } from "../shared/bridge.js";
+import { BRIDGE_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS, asPrefFontScale } from "../shared/bridge.js";
 import { createRendererBridge, type BridgeBoot } from "./bridge.js";
 import { createTerminalCommandSender } from "./terminal-command.js";
 import { terminalNotices } from "./terminal-notices.js";
@@ -107,6 +110,7 @@ declare global {
  */
 function bootPayload(): {
   theme: ThemeAttrs;
+  fontScale: FontScale;
   locale: string;
   panel: "diagnostics" | null;
   crash: "engine" | "renderer" | null;
@@ -123,6 +127,9 @@ function bootPayload(): {
 
   return {
     theme: { mode, contrast },
+    // Absent means no stored density, and the token layer's default is the right
+    // answer then: the fallback is not spelled a second time here.
+    fontScale: asPrefFontScale(params.get("fontScale")) ?? DEFAULT_FONT_SCALE,
     locale: requested !== null && requested !== "" ? requested : "en",
     panel: params.get("panel") === "diagnostics" ? "diagnostics" : null,
     crash: crash === null ? null : crash.kind,
@@ -145,12 +152,9 @@ const boot = bootPayload();
 // Before the first paint, so the page never flashes the wrong theme.
 applyTheme(boot.theme);
 
-// The density axis has no stored preference yet -- the preferences store arrives
-// later -- so the value this frame currently knows is the default. The attribute
-// is still written explicitly: a document without it matches no override rule,
-// and the fallback for "not chosen" must be a declared step rather than the
-// coincidence that the base values equal the medium step today.
-applyFontScale(DEFAULT_FONT_SCALE);
+// The density follows the theme: both arrive in the URL, and both are applied
+// before the first paint so the frame never renders at one setting and then moves.
+applyFontScale(boot.fontScale);
 
 /**
  * The latest layout the frame should show.
@@ -181,8 +185,8 @@ function subscribeLayout(listener: () => void): () => void {
   };
 }
 
-/** The page registry is fixed for the app's lifetime; samples stand in for real pages. */
-const frameRegistry = createPageRegistry();
+/** The dock registry is fixed for the app's lifetime; samples stand in for real pages. */
+const frameRegistry = createDockPageRegistry();
 registerSamplePages(frameRegistry);
 
 // The bridge is optional: if the preload failed, the page still renders and the

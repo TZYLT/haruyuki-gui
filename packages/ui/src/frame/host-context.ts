@@ -10,15 +10,22 @@
 import { createContext, createElement, useContext } from "react";
 import type { ReactNode, ReactElement } from "react";
 
-import type { ActivityStore } from "./activity.js";
-import type { OpenTarget, PageRegistry } from "./types.js";
+import type { PageRegistry } from "../page/index.js";
+
+import type { BadgeStore } from "./badge.js";
+import type { DockPlacement, OpenTarget } from "./types.js";
 
 /** What `PageHost` and `PageTab` need from the frame. */
 export interface FrameHost {
-  readonly registry: PageRegistry;
-  readonly activity: ActivityStore;
-  readonly layoutRevision: number;
-  openPage(pageId: string, target?: OpenTarget): string;
+  readonly registry: PageRegistry<DockPlacement>;
+  readonly badges: BadgeStore;
+  /**
+   * Open a page and focus it when an instance already exists.
+   *
+   * `target` is the host's own choice; a page's `openPage` leaves it out and the
+   * host decides where the new instance lands.
+   */
+  openPage(pageId: string, params?: Record<string, unknown>, target?: OpenTarget): string;
   closeTab(tabId: string): void;
   /**
    * Close the tab *without deleting it from the layout document*.

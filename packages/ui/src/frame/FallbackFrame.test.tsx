@@ -5,9 +5,10 @@ import { describe, expect, it } from "vitest";
 import type { LayoutDoc } from "@haruyuki/protocol";
 
 import { LocaleProvider } from "../i18n/index.js";
-import { conversationPage, navPage, treePage } from "./pages/index.js";
-import { createPageRegistry } from "./registry.js";
+import { registerSamplePages } from "../page/index.js";
+
 import { FallbackFrame } from "./FallbackFrame.js";
+import { createDockPageRegistry } from "./registry.js";
 
 const doc: LayoutDoc = {
   version: 1,
@@ -26,12 +27,11 @@ const doc: LayoutDoc = {
   },
 };
 
-/** @returns a registry with the three sample pages */
+/** @returns a dock registry with the three sample pages placed */
 function registry() {
-  const result = createPageRegistry();
-  result.register(navPage);
-  result.register(conversationPage);
-  result.register(treePage);
+  const result = createDockPageRegistry();
+
+  registerSamplePages(result);
 
   return result;
 }

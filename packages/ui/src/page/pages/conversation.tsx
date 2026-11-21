@@ -14,7 +14,7 @@ import { useState } from "react";
 
 import { Button } from "../../components/index.js";
 import { useT } from "../../i18n/index.js";
-import type { PageDefinition, PageInstanceProps } from "../types.js";
+import type { PageDefinition, PageProps } from "../types.js";
 
 /** Two invented turns; enough to show a list, few enough to read at a glance. */
 const SAMPLE_TURNS = [
@@ -27,7 +27,7 @@ const SAMPLE_TURNS = [
  *
  * @returns the conversation element with a click counter
  */
-function ConversationPage(_props: PageInstanceProps) {
+function ConversationPage(_props: PageProps) {
   const [clicks, setClicks] = useState(0);
   const t = useT();
 
@@ -48,12 +48,10 @@ function ConversationPage(_props: PageInstanceProps) {
   );
 }
 
-/** Registration for the main conversation area. */
+/** Registration for the main conversation sample. */
 export const conversationPage: PageDefinition = {
   id: "conversation",
   titleKey: "page.conversation.title",
   icon: "info",
-  zone: "main",
-  minWidth: 480,
   component: ConversationPage,
 };

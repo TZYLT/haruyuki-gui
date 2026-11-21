@@ -93,10 +93,10 @@ vi.mock("dockview-react", () => ({
   },
 }));
 
+import { registerSamplePages } from "../page/index.js";
+
 import { AppFrame } from "./AppFrame.js";
-import { badgeText, createActivityStore } from "./activity.js";
-import { createPageRegistry } from "./registry.js";
-import { conversationPage, navPage, treePage } from "./pages/index.js";
+import { createDockPageRegistry } from "./registry.js";
 
 /** The document the frame starts from: one panel per zone. */
 const doc: LayoutDoc = {
@@ -221,12 +221,11 @@ function resize(width: number): void {
   for (const instance of [...ResizeObserverStub.instances]) instance.emit(width);
 }
 
-/** @returns a registry with the three sample pages */
+/** @returns a dock registry with the three sample pages placed */
 function registry() {
-  const result = createPageRegistry();
-  result.register(navPage);
-  result.register(conversationPage);
-  result.register(treePage);
+  const result = createDockPageRegistry();
+
+  registerSamplePages(result);
 
   return result;
 }
@@ -464,6 +463,22 @@ describe("AppFrame", () => {
     expect(params).toEqual(["tree", "tree"]);
   });
 
+  it("focuses an existing single-instance page instead of opening a copy", () => {
+    render(
+      <LocaleProvider locale="en">
+        <AppFrame registry={registry()} doc={doc} revision={1} onLayoutChange={vi.fn()} />
+      </LocaleProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Open page" }));
+
+    const picker = screen.getByRole("dialog", { name: "Open a page" });
+    fireEvent.click(within(picker).getByRole("button", { name: "Navigation" }));
+
+    expect(state.addPanel).not.toHaveBeenCalled();
+    expect((state.panels as FakePanel[])[0]?.api.setActive).toHaveBeenCalled();
+  });
+
   it("opens the page picker from a non-empty layout and closes it after a pick", async () => {
     // The empty state's picker only exists while the dock has no panels; a
     // saved three-panel layout would otherwise have no way to open a fourth page.
@@ -563,23 +578,5 @@ describe("AppFrame", () => {
 
     expect(screen.getByText("The layout is read-only")).toBeTruthy();
     expect(screen.queryByText(/tabs are hidden/)).toBeNull();
-  });
-});
-
-describe("activity badge", () => {
-  it("prefers approvals over streaming over unread", () => {
-    expect(badgeText({ streaming: true, approvals: 2, unread: 5 })).toBe("2");
-    expect(badgeText({ streaming: true, approvals: 0, unread: 5 })).toBe("…");
-    expect(badgeText({ streaming: false, approvals: 0, unread: 5 })).toBe("5");
-    expect(badgeText({ streaming: false, approvals: 0, unread: 0 })).toBeNull();
-  });
-
-  it("clears unread without disturbing the other fields", () => {
-    const store = createActivityStore();
-    store.set("tab", { streaming: true, unread: 3 });
-
-    expect(store.get("tab")).toEqual({ streaming: true, approvals: 0, unread: 3 });
-    store.clearUnread("tab");
-    expect(store.get("tab")).toEqual({ streaming: true, approvals: 0, unread: 0 });
   });
 });

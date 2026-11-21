@@ -6,6 +6,12 @@
  * than whatever happened to be reachable by a deep import. Moving or renaming an
  * internal file is then safe.
  *
+ * The page contract is a layer of its own: a page author reads `./page/index.js`
+ * (or this barrel) and never has to import the frame, while a host imports the
+ * frame and gets the page names from the layer that owns them. Only one of the
+ * star exports below may name a symbol; a duplicate is dropped silently, so the
+ * two layers deliberately do not share a name.
+ *
  * It also uses its own local export so the module is a real one rather than a
  * barrel with no behaviour, which the ownership gate rejects -- correctly, since a
  * forwarding-only module has nothing to own.
@@ -32,6 +38,7 @@ export * from "./components/index.js";
 export * from "./frame/index.js";
 export * from "./i18n/index.js";
 export * from "./icons/index.js";
+export * from "./page/index.js";
 export * from "./tokens/index.js";
 
 // The terminal layer is a namespace of its own rather than a star re-export: its

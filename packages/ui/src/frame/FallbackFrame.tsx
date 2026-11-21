@@ -17,10 +17,11 @@ import type { LayoutDoc, LayoutPanel } from "@haruyuki/protocol";
 
 import { ErrorState } from "../components/ErrorState.js";
 import { useT } from "../i18n/index.js";
+import type { PageRegistry } from "../page/index.js";
 
-import { createActivityStore, type ActivityStore } from "./activity.js";
+import { createBadgeStore, type BadgeStore } from "./badge.js";
 import { FrameHostProvider, type FrameHost } from "./host-context.js";
-import type { PageRegistry } from "./types.js";
+import type { DockPlacement } from "./types.js";
 
 /** @param node a document node @returns its panels in reading order */
 function panelsOf(node: LayoutDoc["root"]): LayoutPanel[] {
@@ -30,7 +31,7 @@ function panelsOf(node: LayoutDoc["root"]): LayoutPanel[] {
 }
 
 /** @param panel a panel @param registry the page registry @returns whether the panel is a side panel */
-function isSide(panel: LayoutPanel, registry: PageRegistry): boolean {
+function isSide(panel: LayoutPanel, registry: PageRegistry<DockPlacement>): boolean {
   return panel.tabs.some((tab) => registry.get(tab.pageId)?.zone === "side");
 }
 
@@ -39,14 +40,14 @@ function FallbackPage({
   panel,
   tabId,
   registry,
-  activity,
+  badges,
   openPage,
 }: {
   readonly panel: LayoutPanel;
   readonly tabId: string;
-  readonly registry: PageRegistry;
-  readonly activity: ActivityStore;
-  readonly openPage: (pageId: string) => string;
+  readonly registry: PageRegistry<DockPlacement>;
+  readonly badges: BadgeStore;
+  readonly openPage: (pageId: string, params?: Record<string, unknown>) => string;
 }): ReactElement {
   const tab = panel.tabs.find((item) => item.tabId === tabId);
   const t = useT();
@@ -62,16 +63,13 @@ function FallbackPage({
   return (
     <Component
       instanceId={tabId}
-      pageId={tab.pageId}
       params={params}
       visible
       active
-      canClose={definition.pinned !== true}
-      layoutRevision={0}
       setTitle={() => undefined}
-      setActivity={(update) => activity.set(tabId, update)}
+      setBadge={(count) => badges.set(tabId, count)}
       close={() => undefined}
-      openPage={(next) => openPage(next)}
+      openPage={(next, nextParams) => openPage(next, nextParams)}
     />
   );
 }
@@ -81,18 +79,22 @@ export function FallbackFrame({
   registry,
   doc,
 }: {
-  readonly registry: PageRegistry;
+  readonly registry: PageRegistry<DockPlacement>;
   readonly doc: LayoutDoc;
 }): ReactElement {
   const t = useT();
-  const [activity] = useState(() => createActivityStore());
+  const [badges] = useState(() => createBadgeStore());
   const [active, setActive] = useState<string | null>(null);
-  const [opened, setOpened] = useState<{ tabId: string; pageId: string } | null>(null);
+  const [opened, setOpened] = useState<{
+    tabId: string;
+    pageId: string;
+    props?: Record<string, unknown>;
+  } | null>(null);
   const panels = panelsOf(doc.root);
   const side = panels.filter((panel) => isSide(panel, registry));
   const main = panels.filter((panel) => !isSide(panel, registry));
   const mainTabs = main.flatMap((panel) => panel.tabs);
-  const open = (pageId: string): string => {
+  const open = (pageId: string, params?: Record<string, unknown>): string => {
     const existing = mainTabs.find((tab) => tab.pageId === pageId);
 
     if (existing !== undefined) {
@@ -101,7 +103,11 @@ export function FallbackFrame({
     }
 
     const tabId = `${pageId}-fallback`;
-    setOpened({ tabId, pageId });
+    setOpened({
+      tabId,
+      pageId,
+      ...(params === undefined ? {} : { props: params }),
+    });
     setActive(tabId);
 
     return tabId;
@@ -109,9 +115,8 @@ export function FallbackFrame({
 
   const host: FrameHost = {
     registry,
-    activity,
-    layoutRevision: 0,
-    openPage: (pageId) => open(pageId),
+    badges,
+    openPage: (pageId, params) => open(pageId, params),
     closeTab: () => undefined,
     hideTab: () => undefined,
   };
@@ -158,7 +163,13 @@ export function FallbackFrame({
                 : {
                     type: "panel" as const,
                     id: "fallback-extra",
-                    tabs: [{ tabId: opened.tabId, pageId: opened.pageId }],
+                    tabs: [
+                      {
+                        tabId: opened.tabId,
+                        pageId: opened.pageId,
+                        ...(opened.props === undefined ? {} : { props: opened.props }),
+                      },
+                    ],
                   };
             const tabId = active ?? panel?.tabs[0]?.tabId;
 
@@ -171,7 +182,7 @@ export function FallbackFrame({
                 panel={panel}
                 tabId={tabId}
                 registry={registry}
-                activity={activity}
+                badges={badges}
                 openPage={open}
               />
             );

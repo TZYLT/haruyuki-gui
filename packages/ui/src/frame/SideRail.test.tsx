@@ -13,10 +13,10 @@ import { describe, expect, it, vi } from "vitest";
 import { LocaleProvider } from "../i18n/index.js";
 
 import { CompactSideRail, SideRail } from "./SideRail.js";
-import type { PageDefinition } from "./types.js";
+import type { DockPageDefinition } from "./types.js";
 
 /** @returns a minimal side-zone definition */
-function page(id: string): PageDefinition {
+function page(id: string): DockPageDefinition {
   return {
     id,
     titleKey: "page.frame.picker.side",

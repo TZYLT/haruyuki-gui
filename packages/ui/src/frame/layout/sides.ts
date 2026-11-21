@@ -9,7 +9,8 @@
 
 import type { LayoutDoc, LayoutNode, LayoutPanel } from "@haruyuki/protocol";
 
-import type { PageRegistry } from "../types.js";
+import type { PageRegistry } from "../../page/index.js";
+import type { DockPlacement } from "../types.js";
 
 /** @param node a document node @param visit called for every panel */
 function walk(node: LayoutNode, visit: (panel: LayoutPanel) => void): void {
@@ -22,7 +23,10 @@ function walk(node: LayoutNode, visit: (panel: LayoutPanel) => void): void {
 }
 
 /** @param panel a panel @param registry the page registry @returns its side, if any tab names one */
-function sideOf(panel: LayoutPanel, registry: PageRegistry): "left" | "right" | null {
+function sideOf(
+  panel: LayoutPanel,
+  registry: PageRegistry<DockPlacement>,
+): "left" | "right" | null {
   for (const tab of panel.tabs) {
     const side = registry.get(tab.pageId)?.defaultSide;
 
@@ -39,7 +43,10 @@ function sideOf(panel: LayoutPanel, registry: PageRegistry): "left" | "right" | 
  * @param registry page definitions, used to find the side of a panel
  * @returns a new document, or null when there is nothing to swap
  */
-export function swapSidePanels(doc: LayoutDoc, registry: PageRegistry): LayoutDoc | null {
+export function swapSidePanels(
+  doc: LayoutDoc,
+  registry: PageRegistry<DockPlacement>,
+): LayoutDoc | null {
   let left: LayoutPanel | null = null;
   let right: LayoutPanel | null = null;
 

@@ -5,20 +5,20 @@
  * numbers: the nesting is what a tree looks like to a screen reader, and a depth
  * attribute on a plain list would announce structure the markup does not carry.
  *
- * The entries are invented. They exist to give the right-hand rail something with
- * more than one level in it, so the layout proof includes a real indentation and
- * not just a column of equal rows.
+ * The entries are invented and need no file-tree service: this page renders
+ * static text, so it declares no requirement and can register where no file
+ * system is reachable.
  */
 
 import { useT } from "../../i18n/index.js";
-import type { PageDefinition, PageInstanceProps } from "../types.js";
+import type { PageDefinition, PageProps } from "../types.js";
 
 /**
  * Render the sample tree.
  *
  * @returns the file tree element
  */
-function TreePage(_props: PageInstanceProps) {
+function TreePage(_props: PageProps) {
   const t = useT();
 
   return (
@@ -43,13 +43,10 @@ function TreePage(_props: PageInstanceProps) {
   );
 }
 
-/** Registration for the right-hand file rail. */
+/** Registration for the right-hand file sample. */
 export const treePage: PageDefinition = {
   id: "tree",
   titleKey: "page.tree.title",
   icon: "file",
-  zone: "side",
-  defaultSide: "right",
-  minWidth: 240,
   component: TreePage,
 };

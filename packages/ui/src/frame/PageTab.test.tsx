@@ -4,25 +4,28 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider } from "../i18n/index.js";
-import { createActivityStore } from "./activity.js";
+import { registerSamplePages } from "../page/index.js";
+
+import { createBadgeStore } from "./badge.js";
 import { FrameHostProvider, type FrameHost } from "./host-context.js";
 import { PageTab } from "./PageTab.js";
-import { conversationPage, navPage } from "./pages/index.js";
-import { createPageRegistry } from "./registry.js";
+import { createDockPageRegistry } from "./registry.js";
 
-/** @returns a registry with a main page and a pinned side page */
+/** @returns a dock registry with the two sample pages this file needs */
 function registry() {
-  const result = createPageRegistry();
-  result.register(conversationPage);
-  result.register(navPage);
+  const result = createDockPageRegistry();
+
+  registerSamplePages(result);
 
   return result;
 }
 
 /** @param overrides tab api overrides @returns the rendered tab */
 function view(overrides: Record<string, unknown> = {}) {
-  const activity = createActivityStore();
-  activity.set("tab-a", { unread: 3 });
+  const badges = createBadgeStore();
+
+  badges.set("tab-a", 3);
+
   const close = vi.fn();
   const setActive = vi.fn();
   const other = { id: "tab-b", api: { setActive: vi.fn() } };
@@ -37,8 +40,7 @@ function view(overrides: Record<string, unknown> = {}) {
   };
   const host: FrameHost = {
     registry: registry(),
-    activity,
-    layoutRevision: 1,
+    badges,
     openPage: () => "tab-a",
     closeTab: close,
     hideTab: vi.fn(),
@@ -60,10 +62,45 @@ function view(overrides: Record<string, unknown> = {}) {
 }
 
 describe("PageTab", () => {
-  it("labels the unread badge for a screen reader", () => {
+  it("labels the one badge for a screen reader", () => {
     view();
 
-    expect(screen.getByLabelText("3 unread")).toBeTruthy();
+    expect(screen.getByLabelText("3 items need attention")).toBeTruthy();
+  });
+
+  it("draws no badge when the page published none", () => {
+    const badges = createBadgeStore();
+    const close = vi.fn();
+
+    render(
+      <LocaleProvider locale="en">
+        <FrameHostProvider
+          value={{
+            registry: registry(),
+            badges,
+            openPage: () => "tab-a",
+            closeTab: close,
+            hideTab: vi.fn(),
+          }}
+        >
+          <PageTab
+            {...({
+              api: {
+                id: "tab-a",
+                title: "Conversation",
+                isActive: true,
+                close,
+                setActive: vi.fn(),
+                group: { panels: [{ id: "tab-a", api: { setActive: vi.fn() } }] },
+              },
+              params: { pageId: "conversation" },
+            } as unknown as Parameters<typeof PageTab>[0])}
+          />
+        </FrameHostProvider>
+      </LocaleProvider>,
+    );
+
+    expect(document.querySelector(".hz-tab__badge")).toBeNull();
   });
 
   it("activates on Enter and closes on Delete", async () => {

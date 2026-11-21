@@ -1,16 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { LayoutDoc } from "@haruyuki/protocol";
 
-import { createPageRegistry } from "../registry.js";
-import { conversationPage, navPage, treePage } from "../pages/index.js";
+import { registerSamplePages } from "../../page/index.js";
+import { createDockPageRegistry } from "../registry.js";
 import { swapSidePanels } from "./sides.js";
 
-/** @returns the sample registry */
+/** @returns a dock registry with the three sample pages placed */
 function registry() {
-  const result = createPageRegistry();
-  result.register(navPage);
-  result.register(conversationPage);
-  result.register(treePage);
+  const result = createDockPageRegistry();
+
+  registerSamplePages(result);
 
   return result;
 }

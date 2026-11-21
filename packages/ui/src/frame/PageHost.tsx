@@ -6,11 +6,14 @@
  * from the registry here; an unknown id becomes the placeholder instead of a
  * thrown render, because a layout written by a newer build must still open.
  *
+ * This is also the one place the full `PageProps` contract is assembled: the
+ * page receives its instance id, its persisted params, the two visibility flags
+ * and the four host verbs, and nothing about the dock it happens to live in.
+ *
  * The error boundary retries by remounting the page: a page that threw during
  * render usually threw from state that a plain re-render would reproduce, and
- * the retry has to keep the same props. Remounting is
- * therefore expressed as a changing React key over the same element, not as a
- * different element.
+ * the retry has to keep the same props. Remounting is therefore expressed as a
+ * changing React key over the same element, not as a different element.
  */
 
 import { Component, Fragment, type ErrorInfo, type ReactElement, type ReactNode } from "react";
@@ -20,10 +23,8 @@ import { ErrorState } from "../components/ErrorState.js";
 import { useT } from "../i18n/index.js";
 
 import { useFrameHost } from "./host-context.js";
+import { pageIdOfPanel, pageParamsOf, type PagePanelParams } from "./instance.js";
 import { UnknownPage } from "./UnknownPage.js";
-
-/** The panel params every page tab carries. */
-export type PagePanelParams = { pageId: string };
 
 /** Catches a page render failure so the rest of the frame keeps working. */
 class PageBoundary extends Component<
@@ -62,8 +63,7 @@ class PageBoundary extends Component<
 export function PageHost(props: IDockviewPanelProps<PagePanelParams>): ReactElement {
   const host = useFrameHost();
   const t = useT();
-  const params = (props.params ?? {}) as Record<string, unknown>;
-  const pageId = typeof params["pageId"] === "string" ? params["pageId"] : "";
+  const pageId = pageIdOfPanel(props);
   const definition = host.registry.get(pageId);
   const tabId = props.api.id;
 
@@ -71,25 +71,19 @@ export function PageHost(props: IDockviewPanelProps<PagePanelParams>): ReactElem
     return <UnknownPage pageId={pageId} onHide={() => host.hideTab(tabId)} />;
   }
 
-  const pageParams: Record<string, unknown> = { ...params };
-  delete pageParams["pageId"];
-
   const Component = definition.component;
 
   return (
     <PageBoundary title={t("page.frame.error.title")}>
       <Component
         instanceId={tabId}
-        pageId={pageId}
-        params={pageParams}
-        visible={props.api.isVisible}
+        params={pageParamsOf(props.params)}
         active={props.api.isActive}
-        canClose={definition.pinned !== true}
-        layoutRevision={host.layoutRevision}
+        visible={props.api.isVisible}
         setTitle={(title) => props.api.setTitle(title)}
-        setActivity={(update) => host.activity.set(tabId, update)}
+        setBadge={(count) => host.badges.set(tabId, count)}
+        openPage={(next, nextParams) => host.openPage(next, nextParams)}
         close={() => host.closeTab(tabId)}
-        openPage={(next, _params, target) => host.openPage(next, target)}
       />
     </PageBoundary>
   );

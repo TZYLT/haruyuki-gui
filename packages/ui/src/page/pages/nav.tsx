@@ -6,13 +6,14 @@
  * Making them links would invent routes this build does not have, and every
  * consumer of the sample would then have to be told why they go nowhere.
  *
- * `pinned` is set because a navigation rail that a user can close leaves an empty
- * side zone with no way back to it. That is a property of the role, not of this
- * particular content.
+ * The definition carries only the shared page contract. A navigation rail is a
+ * side-area page in a dock host, but that is the host's placement decision: the
+ * same page in a panel host has no rail and no side, and naming one here would
+ * describe a container the page cannot see.
  */
 
 import { useT } from "../../i18n/index.js";
-import type { PageDefinition, PageInstanceProps } from "../types.js";
+import type { PageDefinition, PageProps } from "../types.js";
 
 /** Rows shown in the sample rail; fixed content, so a tuple is enough. */
 const SAMPLE_ITEMS = ["Inbox", "Drafts", "Archive", "Settings"] as const;
@@ -26,7 +27,7 @@ const SAMPLE_ITEMS = ["Inbox", "Drafts", "Archive", "Settings"] as const;
  *
  * @returns the navigation element
  */
-function NavPage(_props: PageInstanceProps) {
+function NavPage(_props: PageProps) {
   const t = useT();
 
   return (
@@ -40,15 +41,11 @@ function NavPage(_props: PageInstanceProps) {
   );
 }
 
-/** Registration for the navigation rail. */
+/** Registration for the navigation sample. */
 export const navPage: PageDefinition = {
   id: "nav",
   titleKey: "page.nav.title",
   icon: "link",
-  zone: "side",
-  defaultSide: "left",
-  minWidth: 240,
-  pinned: true,
   allowMultiple: false,
   component: NavPage,
 };

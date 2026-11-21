@@ -1,22 +1,18 @@
 /**
- * The page contract the frame host and the pages share.
+ * The dock's own vocabulary, and what it adds to the shared page contract.
  *
- * This module is the seam between "a page" and "the thing that mounts it": the
- * frame knows only these fields, and a page knows only the props in
- * `PageInstanceProps`. Keeping it a type-only module means the renderer can
- * depend on it without pulling any host, dock, or page implementation into the
- * graph, and a page author can read this file alone to learn the whole contract.
+ * The page contract lives in `../page/` and knows nothing about containers. This
+ * module is the other half of the seam: a dock places pages in a main area and
+ * two side rails, has a minimum usable width per area, and pins some pages so
+ * they cannot be closed away. Those fields are the host's; a page that named a
+ * zone would be describing a container it cannot see, which is why
+ * `PageDefinition` has none of them.
  *
- * Two vocabulary types are imported rather than declared: the message key union
- * and the icon name union are owned by the i18n and icon layers. Re-declaring
- * either here would make a second source of truth, and the two copies would
- * drift the moment one side adds a name.
+ * A host extends the shared definition with this placement type, so the registry
+ * returns what the dock needs while a page still only ever sees the shared half.
  */
 
-import type { ComponentType } from "react";
-
-import type { MessageKey } from "../i18n/index.js";
-import type { IconName } from "../icons/index.js";
+import type { PageDefinition } from "../page/index.js";
 
 /** Which half of the window a page belongs to. */
 export type PageZone = "main" | "side";
@@ -25,71 +21,13 @@ export type PageZone = "main" | "side";
 export type SidePosition = "left" | "right";
 
 /**
- * Where an `openPage` request lands.
+ * Where the dock puts one page.
  *
- * `focused` is the default so a page can open a detail view without having to
- * know the layout: the host decides whether that means the same group, the main
- * zone, or a side rail.
+ * `pinned` is optional because the registry fills it, and a page author never
+ * writes this type: sample pages get their placement from the frame's table, and
+ * a page the shell itself defines (`DockPageDefinition`) supplies it inline.
  */
-export type OpenTarget = "focused" | "main" | "side-left" | "side-right";
-
-/**
- * The transient state a page can publish to its tab.
- *
- * Three separate numbers/booleans rather than one enum because a tab can be
- * streaming and have unread output at the same time; the host picks which one
- * wins when it draws a single indicator.
- */
-export type PageActivity = {
-  readonly streaming: boolean;
-  readonly approvals: number;
-  readonly unread: number;
-};
-
-/**
- * The props every page component receives.
- *
- * `P` is the page's own props shape, persisted in the layout document and passed
- * back to it on restore. `params` is `Partial` on purpose: a layout written by an
- * older or newer version may omit a key or carry one this page no longer knows,
- * and a page must render anyway rather than crash on a missing field.
- */
-export type PageInstanceProps<P extends object = Record<string, unknown>> = {
-  /** Tab id of this instance; distinct from `pageId` because a page may be multi-open. */
-  readonly instanceId: string;
-  readonly pageId: string;
-  /** Props read back from the layout document; tolerate missing and unknown keys. */
-  readonly params: Readonly<Partial<P>>;
-  /** The instance is on screen and its zone is not collapsed. */
-  readonly visible: boolean;
-  /** This is the active tab of its group. */
-  readonly active: boolean;
-  /** False for pinned pages, which have no close affordance. */
-  readonly canClose: boolean;
-  /** The layout revision the host has applied; pages compare before saving. */
-  readonly layoutRevision: number;
-  setTitle(title: string): void;
-  /** Merge a partial update into the tab's activity indicator. */
-  setActivity(update: Partial<PageActivity>): void;
-  close(): void;
-  /** Returns the new instance's tab id; target defaults to `focused`. */
-  openPage(pageId: string, params?: Record<string, unknown>, target?: OpenTarget): string;
-};
-
-/**
- * What a page declares at registration time.
- *
- * The fields are readonly because a registry entry is a contract, not mutable
- * configuration: changing one after registration would make the layout the host
- * already built disagree with the definition it was built from.
- */
-export type PageDefinition<P extends object = Record<string, unknown>> = {
-  /** Stable identity; the layout document persists this, not the title. */
-  readonly id: string;
-  /** Default tab title; a page may override it at runtime via `setTitle`. */
-  readonly titleKey: MessageKey;
-  /** A name from the icon layer's closed union, never a library export. */
-  readonly icon: IconName;
+export type DockPlacement = {
   readonly zone: PageZone;
   /** Required for side pages, forbidden for main pages. */
   readonly defaultSide?: SidePosition;
@@ -97,29 +35,36 @@ export type PageDefinition<P extends object = Record<string, unknown>> = {
   readonly minWidth: number;
   /** No close button, and "close others / close all" skip it. Defaults to false. */
   readonly pinned?: boolean;
-  /** Whether the same page id may be open more than once. Defaults to true. */
-  readonly allowMultiple?: boolean;
-  readonly component: ComponentType<PageInstanceProps<P>>;
 };
 
 /**
- * The registry consumers register pages into and the host reads pages from.
+ * What the dock registers and reads back.
  *
- * `get`/`list` hand back the erased definition rather than the `P` that
- * `register` received: a lookup by id cannot know which props shape was
- * registered. The props are still enforced where they matter -- at the page's
- * own definition site and inside the component -- and the host passes the
- * persisted `params` through untouched.
+ * A page in `../page/` is only a `PageDefinition`; this type exists for the
+ * definitions the host writes itself (a shell-registered page such as the
+ * terminal), where the placement is the host's own knowledge and belongs with
+ * the definition rather than in the shared sample table.
  */
-export type PageRegistry = {
-  register<P extends object>(definition: PageDefinition<P>): void;
-  get(id: string): PageDefinition | undefined;
-  list(): readonly PageDefinition[];
-  has(id: string): boolean;
-};
+export type DockPageDefinition<P extends object = Record<string, unknown>> = PageDefinition<P> &
+  DockPlacement;
+
+/**
+ * Where a host-initiated open request lands.
+ *
+ * Pages never use this: their `openPage` names a page and params, and the host
+ * decides the rest. A rail click and a compact-mode entry are the two host
+ * operations that do need to name an area.
+ *
+ * `focused` is the default, so an ordinary open lands where the user already is.
+ */
+export type OpenTarget = "focused" | "main" | "side-left" | "side-right";
 
 /**
  * What the frame can actually do in this build.
+ *
+ * Availability, not a runtime switch: a page whose `requires` names a capability
+ * this record denies is not registered at all, so no page has to render a
+ * disabled state for something its host never had.
  *
  * `popout` and `floating` are the literal `false`, not `boolean`: they are
  * unavailable in this version, and a literal type turns "we might enable it
@@ -131,7 +76,8 @@ export type FrameCapabilities = {
   readonly dock: boolean;
   readonly popout: false;
   readonly floating: false;
-  /** Whether the window is currently in compact mode. */
-  readonly compact: boolean;
-  readonly layoutWritable: boolean;
+  /** A terminal service the frame itself can hand a page. There is none here. */
+  readonly terminal: boolean;
+  /** A file-tree service the frame itself can hand a page. There is none here. */
+  readonly fileTree: boolean;
 };

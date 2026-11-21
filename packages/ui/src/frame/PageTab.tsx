@@ -2,44 +2,40 @@
  * The tab header.
  *
  * A custom header rather than dockview's default because pinned tabs have no
- * close affordance and the badge is driven by the external activity store. The
- * tab subscribes to one id, so a streaming terminal does not re-render its
- * neighbours.
+ * close affordance and the badge is driven by the external badge store. The tab
+ * subscribes to one id, so a streaming page does not re-render its neighbours.
+ *
+ * The badge is one indicator because the page publishes one number; the tab does
+ * not decide which concern wins.
  */
 
-import { useEffect, useSyncExternalStore, type KeyboardEvent, type ReactElement } from "react";
+import { useSyncExternalStore, type KeyboardEvent, type ReactElement } from "react";
 import type { IDockviewPanelHeaderProps } from "dockview-react";
 
 import { useT } from "../i18n/index.js";
 
-import { badgeText } from "./activity.js";
+import { badgeText } from "./badge.js";
 import { useFrameHost } from "./host-context.js";
-import type { PagePanelParams } from "./PageHost.js";
+import { pageIdOfPanel, type PagePanelParams } from "./instance.js";
 
 /** Render one tab: icon, title, badge, optional close. */
 export function PageTab(props: IDockviewPanelHeaderProps<PagePanelParams>): ReactElement {
   const host = useFrameHost();
   const t = useT();
   const tabId = props.api.id;
-  const params = (props.params ?? {}) as Record<string, unknown>;
-  const pageId = typeof params["pageId"] === "string" ? params["pageId"] : "";
+  const pageId = pageIdOfPanel(props);
   const definition = host.registry.get(pageId);
-  const activity = useSyncExternalStore(
-    (listener) => host.activity.subscribe(tabId, listener),
-    () => host.activity.get(tabId),
+  const count = useSyncExternalStore(
+    (listener) => host.badges.subscribe(tabId, listener),
+    () => host.badges.get(tabId),
   );
-  const badge = badgeText(activity);
+  // No clear-on-activation here: the host cannot know what the one number means,
+  // so the page decides when its own count is stale and publishes null.
+  const text = badgeText(count);
+  // One generic label: the host only knows "this many things want attention",
+  // and the page has already folded its own concerns into that number.
+  const badgeLabel = count === null ? null : t("page.frame.badge.count", { count: String(count) });
   const pinned = definition?.pinned === true;
-  const badgeLabel =
-    activity.approvals > 0
-      ? t("page.frame.badge.approvals", { count: String(Math.min(activity.approvals, 99)) })
-      : activity.streaming
-        ? t("page.frame.badge.streaming")
-        : t("page.frame.badge.unread", { count: String(Math.min(activity.unread, 99)) });
-
-  useEffect(() => {
-    if (props.api.isActive) host.activity.clearUnread(tabId);
-  }, [host.activity, props.api, tabId]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     const panels = props.api.group?.panels ?? [];
@@ -82,9 +78,9 @@ export function PageTab(props: IDockviewPanelHeaderProps<PagePanelParams>): Reac
     >
       {definition !== undefined && <span className="hz-tab__icon" aria-hidden="true" />}
       <span className="hz-tab__title">{props.api.title ?? pageId}</span>
-      {badge !== null && (
+      {text !== null && badgeLabel !== null && (
         <span className="hz-tab__badge" aria-label={badgeLabel}>
-          {badge}
+          {text}
         </span>
       )}
       {!pinned && (

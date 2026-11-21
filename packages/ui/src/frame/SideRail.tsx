@@ -21,7 +21,7 @@ import type { ReactElement } from "react";
 import { useT } from "../i18n/index.js";
 import { Icon } from "../icons/index.js";
 
-import type { PageDefinition } from "./types.js";
+import type { DockPageDefinition } from "./types.js";
 
 /** Which edge a rail sits on. */
 export type SideRailSide = "left" | "right";
@@ -30,7 +30,7 @@ export type SideRailSide = "left" | "right";
 export interface SideRailProps {
   readonly side: SideRailSide;
   /** Registered side pages whose `defaultSide` is this edge. */
-  readonly pages: readonly PageDefinition[];
+  readonly pages: readonly DockPageDefinition[];
   /** Icon strip only; the page labels are hidden. */
   readonly collapsed: boolean;
   /** Page id of the active tab, when it belongs to this side. */
@@ -113,8 +113,8 @@ export function SideRail({
 
 /** Props of {@link CompactSideRail}. */
 export interface CompactSideRailProps {
-  readonly left: readonly PageDefinition[];
-  readonly right: readonly PageDefinition[];
+  readonly left: readonly DockPageDefinition[];
+  readonly right: readonly DockPageDefinition[];
   /** Open a page into the main area; compact mode never creates a side panel. */
   onOpen(pageId: string): void;
 }

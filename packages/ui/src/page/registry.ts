@@ -126,7 +126,10 @@ export function createPageRegistry<E extends object = object>(
 
       hooks.check?.(entry, definitions);
 
-      definitions.set(entry.id, Object.freeze(entry));
+      // The cast only removes `Readonly` from `Object.freeze`: the entry is a
+      // `PageDefinition & E` before it is frozen, and the map cannot store the
+      // readonly view of the same object.
+      definitions.set(entry.id, Object.freeze(entry) as PageDefinition & E);
     },
 
     get(id: string): (PageDefinition & E) | undefined {
