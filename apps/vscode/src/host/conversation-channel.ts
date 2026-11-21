@@ -87,6 +87,12 @@ export function createConversationChannel(options: {
     // it cannot come back from on its own.
     if (!options.feed.settled) return;
 
+    // Which identity went out, so "the page never learned the conversation" can
+    // be told apart from "the page was told and did not draw it".
+    options.log?.("CONVERSATION_PUBLISHED", {
+      agentId: options.feed.identity?.agentId ?? null,
+    });
+
     deliver(conversationIdentityMessage(options.feed.identity));
   }
 

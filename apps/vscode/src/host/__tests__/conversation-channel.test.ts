@@ -190,6 +190,9 @@ describe("the identity over the panel channel", () => {
 
     await rig.resolveEngine();
     rig.posted.length = 0;
+    // The publish that resolved the engine is part of the setup, not of what the
+    // request below logs.
+    rig.codes.length = 0;
 
     // A panel opened over a running core is a fresh document with an empty store:
     // the announcement is the one moment a publish is sure to reach it.
@@ -238,6 +241,9 @@ describe("a history request over the panel channel", () => {
 
     await rig.resolveEngine();
     rig.posted.length = 0;
+    // The publish that resolved the engine is part of the setup, not of what the
+    // request below logs.
+    rig.codes.length = 0;
 
     rig.channel.receive({ kind: "conversation.history.request", requestId: "" });
     rig.channel.receive({ kind: "conversation.history.request" });
@@ -258,6 +264,9 @@ describe("a history request over the panel channel", () => {
     const rig = createRig("a-first");
 
     await rig.resolveEngine();
+    // The publish that resolved the engine is part of the setup, not of what the
+    // request below logs.
+    rig.codes.length = 0;
     rig.channel.receive({
       kind: "conversation.history.request",
       requestId: "panel-1",
@@ -276,6 +285,9 @@ describe("a history request over the panel channel", () => {
 
     await rig.resolveEngine();
     rig.posted.length = 0;
+    // The publish that resolved the engine is part of the setup, not of what the
+    // request below logs.
+    rig.codes.length = 0;
 
     rig.channel.receive({ kind: "ready", appVersion: "0.1.0", bridgeVersion: "1" });
     rig.channel.receive({ kind: "display.prefs.set" });
@@ -290,6 +302,9 @@ describe("a history request over the panel channel", () => {
 
     await rig.resolveEngine();
     rig.posted.length = 0;
+    // The publish that resolved the engine is part of the setup, not of what the
+    // request below logs.
+    rig.codes.length = 0;
     rig.channel.dispose();
 
     rig.channel.receive({ kind: "conversation.history.request", requestId: "panel-1" });

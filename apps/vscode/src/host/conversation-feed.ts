@@ -245,6 +245,14 @@ export function createConversationFeed(options: {
 
     const reply = await ask(options.invoke, MESSAGE_LIST, requestBody(pair, before));
 
+    // A page that comes back empty is indistinguishable from one the engine
+    // refused unless the answer is written down: an empty conversation is a real
+    // state and the reader has to be able to tell the two apart.
+    log("CONVERSATION_HISTORY", {
+      ok: reply === null ? null : reply.ok,
+      ...(reply === null || reply.ok ? {} : { code: reply.code }),
+    });
+
     if (reply === null) return refused("the history request failed");
 
     // The engine's own sentence first: it is the only text that can say why a
