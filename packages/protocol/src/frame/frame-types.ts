@@ -152,7 +152,7 @@ export const FRAME_TYPES = {
   "content.update": {
     ch: "stream",
     coalescible: "never",
-    since: "A1a",
+    since: "A1",
     summary: "one content model update, as blocks to upsert and ids to remove",
   },
 } as const satisfies Record<string, FrameTypeSpec>;

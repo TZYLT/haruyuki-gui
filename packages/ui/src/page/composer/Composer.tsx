@@ -2,10 +2,10 @@
  * The composer: the one control a user types into.
  *
  * Why the value is controlled
- *   The draft belongs to the conversation, not to this box: `01-4` §2.8 makes it
- *   a shared store keyed by conversation id, because the same conversation can be
- *   open twice and both copies must show the same unsent text. A composer that
- *   kept the text in its own `useState` would have to be taught to mirror it, and
+ *   The draft belongs to the conversation, not to this box: the visual and
+ *   interaction spec makes it a shared store keyed by conversation id, because
+ *   the same conversation can be open twice and both copies must show the same
+ *   unsent text. A composer that kept the text in its own `useState` would have to be taught to mirror it, and
  *   the mirror is where the two copies drift.
  *
  * Why `Enter` sends and `Shift+Enter` breaks

@@ -12,8 +12,8 @@
  *
  * Why `stream`
  *   It is the channel the frame table assigns to streaming text, and it is the
- *   one place `INV-11` already says the first delta of a turn is sent without
- *   waiting for the batch window. A frame at the same cadence belongs there.
+ *   one place the first delta of a turn is already sent without waiting for the
+ *   batch window. A frame at the same cadence belongs there.
  *
  * Why the shape is flattened rather than carrying `ContentUpdate` itself
  *   The model's update is `messageId` plus `upserts` plus `removes`, and a page
