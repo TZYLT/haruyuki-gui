@@ -12,6 +12,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
+import type { CodeBlock, TextBlock } from "@haruyuki/protocol";
+
 import { CodeBlockView } from "./code.js";
 import { ErrorBlockView } from "./error.js";
 import { NoticeBlockView } from "./notice.js";
@@ -48,13 +50,15 @@ describe("message block renderers", () => {
     expect(turns[1]?.textContent).toBe("Three tasks are still open.");
   });
 
-  it("shows inline markup literally instead of interpreting it", () => {
-    // No Markdown dependency in this increment: the text is drawn as it was
-    // written, so a `**bold**` run stays four characters and cannot smuggle
-    // HTML into the page through a block that was never sanitised.
-    const { container } = render(
-      <TextBlockView block={textBlock({ text: "**not bold** and `not code`" })} />,
-    );
+  it("draws a block whose flavour is not markdown as literal text", () => {
+    // `flavor` is fixed to "markdown" by the protocol, so no block the engine
+    // produces reaches this path today. The case is about the layer below that:
+    // a thin block may omit the field, and an engine newer than this build may
+    // name a flavour this build has no renderer for. Drawing the characters as
+    // written is the degradation that stays truthful -- nothing is invented from
+    // text nobody claimed was Markdown.
+    const block = { ...textBlock({ text: "**not bold** and `not code`" }), flavor: undefined };
+    const { container } = render(<TextBlockView block={block as unknown as TextBlock} />);
 
     expect(screen.getByTestId("message-block-text").textContent).toBe(
       "**not bold** and `not code`",
@@ -77,6 +81,40 @@ describe("message block renderers", () => {
     render(<CodeBlockView block={codeBlock({ info: "" })} />);
 
     expect(screen.getByText("Code")).toBeDefined();
+  });
+
+  it("records whether the source fence was closed, without guessing when it is absent", () => {
+    // `closed` describes the source, not the drawing: an unterminated fence is
+    // still a complete block once the message is complete. It is surfaced as an
+    // attribute rather than as a visual warning, because the parser already
+    // decided what the block means and this layer is not the place to overrule it.
+    const { container } = render(<CodeBlockView block={codeBlock()} />);
+    expect(container.querySelector("figure")?.getAttribute("data-closed")).toBe("true");
+
+    const open = render(<CodeBlockView block={codeBlock({ closed: false })} />).container;
+    expect(open.querySelector("figure")?.getAttribute("data-closed")).toBe("false");
+
+    // A thin block omits the field. Reporting it as either value would claim the
+    // source was bounded or unbounded when this layer simply does not know.
+    const thin = render(
+      <CodeBlockView block={{ ...codeBlock(), closed: undefined } as unknown as CodeBlock} />,
+    ).container;
+    expect(thin.querySelector("figure")?.hasAttribute("data-closed")).toBe(false);
+  });
+
+  it("applies the grammar the fence named and leaves an unknown one plain", () => {
+    const known = render(<CodeBlockView block={codeBlock({ info: "ts" })} />).container;
+    expect(known.querySelector("figure")?.getAttribute("data-language")).toBe("ts");
+    expect(known.querySelector("pre code span[class^='hljs-']")).not.toBeNull();
+
+    const unknown = render(
+      <CodeBlockView block={codeBlock({ info: "definitely-not-a-language" })} />,
+    ).container;
+    expect(unknown.querySelector("figure")?.hasAttribute("data-language")).toBe(false);
+    expect(unknown.querySelector("pre code span[class^='hljs-']")).toBeNull();
+    expect(unknown.querySelector("pre code")?.textContent).toBe(
+      "const answer = 42;\nconsole.log(answer);",
+    );
   });
 
   it("draws a system notice as dense metadata, not as a turn", () => {

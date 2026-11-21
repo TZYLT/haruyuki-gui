@@ -1,12 +1,13 @@
 /**
  * Prose blocks: a user turn and an agent turn.
  *
- * Inline markup is shown literally. There is deliberately no Markdown renderer
- * and no dependency that would add one in this increment: the block contract
- * promises the text is Markdown as written, not that it was sanitised into HTML,
- * so drawing the string as text is the one rendering that cannot invent a trust
- * boundary or lose a character. A later increment can change that decision
- * without changing the block shape.
+ * Which rendering a block gets is decided by its `flavor` field, and only by it.
+ * The block contract says the text is Markdown as written and never promises it
+ * was sanitised, so a surface that draws it as text stays correct -- and a
+ * surface that interprets it has to build the trust boundary itself. The
+ * interpreter lives next door, in the Markdown renderer, and is reached only when
+ * the block says its text is Markdown; everything else keeps the literal path
+ * below, which cannot invent structure or lose a character.
  *
  * The two roles share one typographic scale. What separates them is placement
  * and weight, which is enough to answer "who said this" without introducing a
@@ -15,6 +16,8 @@
 
 import type { TextBlock } from "@haruyuki/protocol";
 import type { ReactElement } from "react";
+
+import { MarkdownBlockView } from "./markdown/index.js";
 
 import { ensureMessageStyles } from "./styles.js";
 
@@ -35,6 +38,15 @@ export interface TextBlockViewProps {
  * @returns the prose element
  */
 export function TextBlockView({ block }: TextBlockViewProps): ReactElement {
+  // `flavor` is typed as the literal "markdown", but a thin object may omit it,
+  // and an object from a newer engine may carry a flavour this build does not
+  // interpret. Both fall through to the literal path: drawing markup as text is
+  // the degradation that stays truthful, while interpreting a flavour nobody
+  // defined would be guessing at structure.
+  if (block.flavor === "markdown") {
+    return <MarkdownBlockView block={block} />;
+  }
+
   ensureMessageStyles();
 
   const text = typeof block.text === "string" ? block.text : "";

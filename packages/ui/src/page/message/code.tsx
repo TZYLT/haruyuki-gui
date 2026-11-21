@@ -1,12 +1,17 @@
 /**
  * A fenced code block.
  *
- * There is deliberately no syntax highlighter. The block carries the raw fence
- * info and the raw text, and this increment draws both as plain monospace: a
- * highlighter is a parser with its own failure modes, and a wrong or missing
- * grammar would change the text a reader sees. The code slots from the token
- * layer still give the block its own surface, so it reads as code rather than as
- * a paragraph in a monospace face.
+ * The block carries the raw fence info and the raw text. The info's first word
+ * names a grammar; the highlighter decides whether that word names one it knows,
+ * and a word it does not know leaves the code as plain monospace rather than
+ * colouring it by a guess. The caption shows the author's own info string, so a
+ * reader can still see what they asked for even when the grammar was not found.
+ *
+ * `closed` is a property of the source, not of this drawing: an unterminated
+ * fence is a complete block once the message is complete, and the block shape
+ * records that fact separately. It is surfaced as `data-closed` so the stylesheet
+ * or a support bundle can tell the two apart without this renderer deciding that
+ * an unterminated fence deserves a warning the parser did not ask for.
  *
  * Long lines wrap instead of scrolling horizontally. A nested horizontal
  * scroller inside the page's vertical scroller hides the end of every long line
@@ -20,6 +25,7 @@ import type { ReactElement } from "react";
 
 import { useT } from "../../i18n/index.js";
 
+import { codeFigure, ensureHighlightStyles } from "./markdown/highlight.js";
 import { ensureMessageStyles } from "./styles.js";
 
 /** Props of {@link CodeBlockView}. */
@@ -36,22 +42,22 @@ export interface CodeBlockViewProps {
  */
 export function CodeBlockView({ block }: CodeBlockViewProps): ReactElement {
   ensureMessageStyles();
+  ensureHighlightStyles();
 
   const t = useT();
   const info = typeof block.info === "string" ? block.info.trim() : "";
   const text = typeof block.text === "string" ? block.text : "";
 
-  return (
-    <figure className="hz-message-code" data-testid="message-block-code">
-      {/* The fence info is the author's own string (`ts`, `ts title=a.ts`), so it
-          is displayed verbatim when present; the label only fills the empty
-          case. */}
-      <figcaption className="hz-message-code__info">
-        {info.length > 0 ? info : t("component.message.codeLabel")}
-      </figcaption>
-      <pre className="hz-message-code__pre">
-        <code>{text}</code>
-      </pre>
-    </figure>
+  return codeFigure(
+    text,
+    info,
+    "message-block-code",
+    // The fence info is the author's own string (`ts`, `ts title=a.ts`), so it is
+    // displayed verbatim when present; the label only fills the empty case.
+    info.length > 0 ? info : t("component.message.codeLabel"),
+    // A thin block may omit `closed`. Reporting it as open would claim the source
+    // was unbounded when the renderer simply does not know, so an unknown state
+    // is left off the element rather than guessed at.
+    typeof block.closed === "boolean" ? block.closed : undefined,
   );
 }
