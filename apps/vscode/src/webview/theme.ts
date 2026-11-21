@@ -17,6 +17,16 @@
  * attribute is therefore the whole refresh mechanism; a listener on `window`
  * would never fire.
  *
+ * Why a chosen pair wins over the editor
+ *   The editor's theme is a default, not a policy. A page with display controls
+ *   offers the same three axes, and a control that changed the attribute and was
+ *   then overwritten by the next editor repaint would be a switch the user flips
+ *   and watches come undone. So the axes a caller shows through
+ *   {@link ShellTheme.show} are remembered for the life of the binding and win
+ *   from then on. They are remembered **per axis**: a store may hold a density
+ *   and no theme, and the axis nobody stored has to keep following the editor
+ *   rather than freeze at whatever it happened to be.
+ *
  * Lifecycle: a panel document survives reloads and may be torn down, so the
  * observer is exposed through a handle rather than parked in a module global
  * nobody can reach. A caller that finishes with a panel stops the observation;
@@ -25,6 +35,7 @@
  */
 
 import {
+  COLOR_SLOTS,
   DEFAULT_FONT_SCALE,
   FONT_SCALE_ATTRIBUTE,
   VSCODE_TOKEN_MAP,
@@ -33,6 +44,8 @@ import {
   applyTheme,
   hostThemeCombination,
   installTokens,
+  readTheme,
+  type DisplayPrefs,
   type ThemeAttrs,
 } from "@haruyuki/ui";
 
@@ -42,12 +55,20 @@ export interface ShellTheme {
    * Re-read the host and re-apply the theme.
    *
    * Safe at any time and idempotent: token installation is keyed by its own
-   * style element, so a repeat cannot stack a second sheet, and the two theme
+   * style element, so a repeat cannot stack a second sheet, and the theme
    * attributes are overwritten rather than accumulated.
    *
-   * @returns the combination that was activated
+   * @returns the combination that is active afterwards, which is the editor's
+   *   unless a display preference has taken that axis over
    */
   refresh(): ThemeAttrs;
+
+  /**
+   * Show the axes a display control decided, and keep them over the editor's.
+   *
+   * @param prefs the axes to show; an absent axis keeps following the editor
+   */
+  show(prefs: Partial<DisplayPrefs>): void;
 
   /** Stop observing the host. Later `refresh` calls still work; safe to repeat. */
   dispose(): void;
@@ -97,7 +118,15 @@ export function applyShellTheme(doc?: Document): ShellTheme {
   const root = target.documentElement;
 
   /**
-   * Read the host, then write our two attributes and the mapped slots.
+   * The axes a display control decided, for this binding only.
+   *
+   * Held here rather than in a module global so a second binding for a second
+   * document cannot inherit the first one's choice.
+   */
+  let chosen: Partial<DisplayPrefs> = {};
+
+  /**
+   * Paint what the document should show.
    *
    * A slot is cleared before it is re-mapped. Without that, a slot whose host
    * variable disappeared between two themes would keep the previous theme's
@@ -107,24 +136,26 @@ export function applyShellTheme(doc?: Document): ShellTheme {
    * so this cannot touch a slot the adapter does not own.
    *
    * The mapped slots are inline custom properties on the root, which beat any
-   * rule in the sheet regardless of insertion order, so a host value wins over
-   * the palette for the whole subtree.
+   * rule in the sheet regardless of insertion order. That is why a chosen theme
+   * removes the colour slots after mapping instead of only setting an attribute:
+   * the editor's colours would otherwise stay inline and the panel would switch
+   * its `data-theme` attribute while looking almost unchanged. The colour slots
+   * are the token layer's own list, so this can only take back a slot the theme
+   * rules actually paint.
    *
    * @returns the combination that was activated
    */
-  function refresh(): ThemeAttrs {
+  function paint(): ThemeAttrs {
     installTokens(target);
 
-    const attrs = hostThemeCombination(body);
+    applyTheme(chosen.theme ?? hostThemeCombination(body), target);
 
-    applyTheme(attrs, target);
-
-    // The editor publishes no per-size theme contribution and nothing persists a
-    // density choice yet, so the panel boots at the default. Written here rather
-    // than left to `installTokens`, because that call is a no-op once a token
-    // sheet already exists, and the attribute must be present even though an
-    // absent one reads as the same default.
-    if (!root.hasAttribute(FONT_SCALE_ATTRIBUTE)) {
+    // The editor publishes no density signal, so an axis nobody chose boots at
+    // the default. Written when the attribute is missing rather than
+    // unconditionally, because a step a host already chose is not ours to reset.
+    if (chosen.fontScale !== undefined) {
+      applyFontScale(chosen.fontScale, target);
+    } else if (!root.hasAttribute(FONT_SCALE_ATTRIBUTE)) {
       applyFontScale(DEFAULT_FONT_SCALE, target);
     }
 
@@ -134,13 +165,29 @@ export function applyShellTheme(doc?: Document): ShellTheme {
 
     applyHostTokens(body, root);
 
-    return attrs;
+    if (chosen.theme !== undefined) {
+      for (const slot of Object.keys(VSCODE_TOKEN_MAP)) {
+        if (COLOR_SLOTS.includes(slot)) root.style.removeProperty(slot);
+      }
+    }
+
+    return readTheme(target);
   }
 
-  refresh();
+  /**
+   * Show the axes a caller decided and paint the result.
+   *
+   * @param prefs the axes to keep, alone or together
+   */
+  function show(prefs: Partial<DisplayPrefs>): void {
+    chosen = { ...chosen, ...prefs };
+    paint();
+  }
+
+  paint();
 
   const observer = new MutationObserver(() => {
-    refresh();
+    paint();
   });
 
   observer.observe(body, { attributes: true, attributeFilter: ["class"] });
@@ -148,7 +195,10 @@ export function applyShellTheme(doc?: Document): ShellTheme {
   let disposed = false;
 
   const shell: ShellTheme = {
-    refresh,
+    refresh(): ThemeAttrs {
+      return paint();
+    },
+    show,
     dispose() {
       if (disposed) return;
 

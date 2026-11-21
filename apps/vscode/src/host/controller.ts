@@ -72,7 +72,13 @@ import {
 import { isHomeClaimed } from "./home-claim.js";
 import { resolveEngine, type EngineResolution } from "./engine-source.js";
 import { createVSCodeHostPort } from "./host-port.js";
-import { actionOf, bridgeAnnouncementOf } from "./panel-messages.js";
+import {
+  actionOf,
+  applyDisplayPrefsChange,
+  bridgeAnnouncementOf,
+  storedDisplayPrefs,
+  type DisplayPrefsPublished,
+} from "./panel-messages.js";
 import type { ShellLog } from "./log.js";
 import type { PanelHost, PanelLink, PanelLinkFactory } from "./panel.js";
 import { createPanelPrefsStore, type PanelPrefsStore } from "./prefs.js";
@@ -318,8 +324,24 @@ export function createController(options: ControllerOptions): Controller {
   /** The panel host, built on the first open and kept for the session. */
   let panel: PanelHost | null = null;
 
-  /** The panel's poster for the one fact the outbox does not carry. */
+  /** The open panel's posters: the status it shows, and the pair it displays. */
   let postStatus: ((message: StatusMessage) => void) | null = null;
+  let postDisplayPrefs: ((message: DisplayPrefsPublished) => void) | null = null;
+
+  /**
+   * Tell the panel that is open what display preference is stored.
+   *
+   * A panel is a fresh document on every open and every reload, so this is the
+   * only message that carries a choice from an earlier session. Posted when a
+   * document announces itself -- the one moment it is certainly listening -- and
+   * again when the store's load settles, because that load starts with the
+   * assembly and a panel opened first can speak before the file is read.
+   */
+  function publishDisplayPrefs(): void {
+    postDisplayPrefs?.(storedDisplayPrefs((key) => prefs.get(key)));
+  }
+
+  void prefs.ready.then(publishDisplayPrefs);
 
   /** Subscriptions this file installed, unwound by `close`. */
   const installed: { dispose(): void }[] = [];
@@ -640,6 +662,7 @@ export function createController(options: ControllerOptions): Controller {
     };
 
     postStatus = mine;
+    postDisplayPrefs = post;
 
     const handle: PanelLink = {
       receive(raw: unknown): void {
@@ -654,7 +677,17 @@ export function createController(options: ControllerOptions): Controller {
         // no action, so the one message that says "a panel is here" was dropped.
         const announced = bridgeAnnouncementOf(raw);
 
-        if (announced !== null) core.announce(announced.appVersion, announced.bridgeVersion);
+        if (announced !== null) {
+          core.announce(announced.appVersion, announced.bridgeVersion);
+
+          // A document that just spoke is the one thing a publish is sure to
+          // reach: first load, reload and reveal all arrive here.
+          publishDisplayPrefs();
+        }
+
+        // The one message here that changes a file this host owns: the reader
+        // validates it and refuses a value this build cannot paint.
+        applyDisplayPrefsChange(raw, prefs, pathLog);
 
         const action = actionOf(raw);
 
@@ -667,6 +700,7 @@ export function createController(options: ControllerOptions): Controller {
         // would wipe the next document's poster, because a rebuild disposes the
         // previous link after the new one exists.
         if (postStatus === mine) postStatus = null;
+        if (postDisplayPrefs === post) postDisplayPrefs = null;
 
         forwarder.dispose();
         commandPath.dispose();

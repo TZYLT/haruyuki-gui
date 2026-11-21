@@ -18,10 +18,15 @@
  * once the UI package owns one.
  */
 
-import { StrictMode, type ReactElement } from "react";
+import { StrictMode, useCallback, useEffect, type ReactElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 
-import { AppFrame, LocaleProvider } from "@haruyuki/ui";
+import {
+  AppFrame,
+  DisplayPrefsProvider,
+  LocaleProvider,
+  type DisplayPrefs,
+} from "@haruyuki/ui";
 
 // Before the frame's own stylesheet, so the shell's fill rules are in place for
 // the first layout the dock measures. See the file for why a webview needs them.
@@ -33,9 +38,11 @@ import { ShellFault } from "./errors/ShellFault.js";
 import {
   sendShellFaultAction,
   useBridgeNotice,
+  useDisplayPrefsState,
   useLayout,
   useShellFault,
   webviewTransport,
+  type WebviewTransport,
 } from "./transport.js";
 
 /**
@@ -51,6 +58,73 @@ import {
 
 /** The id the HTML template has to provide, and the only thing it provides. */
 export const WEBVIEW_ROOT_ID = "root";
+
+/**
+ * Paint a pair on the document and keep it there.
+ *
+ * The theme binding is the module that owns the document's theme, and asking it
+ * again hands back the binding already installed for this document: no second
+ * observer and no second stylesheet. What this adds is the decision the binding
+ * cannot make on its own -- that a pair a page's control produced is the user's
+ * and outranks whatever combination the editor's `body` class implies.
+ *
+ * @param prefs the pair to show
+ */
+function paintDisplayPrefs(prefs: DisplayPrefs): void {
+  applyShellTheme().show(prefs);
+}
+
+/** Props of {@link DisplayPrefsShell}. */
+export interface DisplayPrefsShellProps {
+  /**
+   * The session this shell talks through.
+   *
+   * A prop rather than the shared singleton so a test can mount this one seam
+   * over a transport of its own; the entry passes the shared session.
+   */
+  readonly session: WebviewTransport;
+  /** The subtree whose display controls read and change the pair. */
+  readonly children: ReactNode;
+}
+
+/**
+ * Provide the display preference to the pages in the frame.
+ *
+ * The pair is controlled because the shell is where "apply it" and "remember it"
+ * live: a change is painted before it is posted, so the user's next frame is
+ * theirs even when the host is slow, and a pair that arrives from the host is
+ * painted the same way, because it is a choice made in an earlier session.
+ *
+ * @param props the session and the subtree
+ * @returns the provider the frame is drawn inside
+ */
+export function DisplayPrefsShell({ session, children }: DisplayPrefsShellProps): ReactElement {
+  const prefs = useDisplayPrefsState(session);
+
+  const onChange = useCallback(
+    (next: DisplayPrefs) => {
+      // The document first: a failed or slow write must not be able to take the
+      // visible pair back with it.
+      paintDisplayPrefs(next);
+      session.displayPrefs.choose(next);
+    },
+    [session],
+  );
+
+  useEffect(() => {
+    // A published pair is painted here rather than by the provider: the provider
+    // hands its value to React, and this has to reach the document. Painting
+    // twice for one click is deliberate and harmless -- the notification runs
+    // after the explicit paint above and the same attributes are written again.
+    return session.displayPrefs.subscribe(paintDisplayPrefs);
+  }, [session]);
+
+  return (
+    <DisplayPrefsProvider theme={prefs.theme} fontScale={prefs.fontScale} onChange={onChange}>
+      {children}
+    </DisplayPrefsProvider>
+  );
+}
 
 /** What the tree needs from the document it is drawn into. */
 export interface WebviewAppProps {
@@ -90,25 +164,27 @@ export function WebviewApp({ locale }: WebviewAppProps): ReactElement {
 
   return (
     <LocaleProvider locale={locale}>
-      {/*
-        The fault page and the frame are composed, not substituted. The frame is
-        rendered either way and its document is never touched here: a fault owns
-        the state area and leaves the user's arrangement exactly as it was, so a
-        reconnect finds it intact. That is the whole difference between this and
-        an error screen that replaces the workspace.
-      */}
-      {fault === undefined ? null : (
-        <ShellFault failure={fault} onAction={(action) => sendShellFaultAction(action)} />
-      )}
-      <AppFrame
-        registry={registry}
-        doc={layout.doc}
-        revision={layout.revision}
-        {...(banner === undefined ? {} : { banner })}
-        onLayoutChange={(doc) => {
-          webviewTransport().layout.setDoc(doc);
-        }}
-      />
+      <DisplayPrefsShell session={webviewTransport()}>
+        {/*
+          The fault page and the frame are composed, not substituted. The frame is
+          rendered either way and its document is never touched here: a fault owns
+          the state area and leaves the user's arrangement exactly as it was, so a
+          reconnect finds it intact. That is the whole difference between this and
+          an error screen that replaces the workspace.
+        */}
+        {fault === undefined ? null : (
+          <ShellFault failure={fault} onAction={(action) => sendShellFaultAction(action)} />
+        )}
+        <AppFrame
+          registry={registry}
+          doc={layout.doc}
+          revision={layout.revision}
+          {...(banner === undefined ? {} : { banner })}
+          onLayoutChange={(doc) => {
+            webviewTransport().layout.setDoc(doc);
+          }}
+        />
+      </DisplayPrefsShell>
     </LocaleProvider>
   );
 }

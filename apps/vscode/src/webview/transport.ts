@@ -20,6 +20,13 @@
  *   the one it applied) and it must never miss a change that lands between a
  *   render and its effect, which is exactly the contract
  *   `useSyncExternalStore` provides and `useState` plus an effect does not.
+ * - The display preference travels on this same channel: the host publishes the
+ *   axes it has stored, the panel answers with the pair a page's control chose.
+ *   It is read here rather than added to the bridge because it is a shell
+ *   preference, not part of the frame protocol: it has to be understood before
+ *   the first `boot` and it stays module state of its own either way. The
+ *   message still leaves through the same `acquireVsCodeApi()` handle, so this
+ *   is a new message on the existing channel, not a second one.
  *
  * Why the document stays in memory in this build
  *   Writing it back needs a save request on the host, and this wave does not
@@ -42,16 +49,24 @@ import { useSyncExternalStore } from "react";
 import type { LayoutDoc } from "@haruyuki/protocol";
 
 import {
+  FONT_SCALES,
+  THEME_COMBINATIONS,
   createTerminalRouter,
+  readFontScale,
+  readTheme,
   useT,
   type BannerProps,
+  type DisplayPrefs,
+  type FontScale,
   type TermOutputBody,
   type TerminalNotice,
+  type ThemeAttrs,
 } from "@haruyuki/ui";
 
 import {
   BRIDGE_VERSION_MISMATCH,
   createWebviewBridge,
+  webviewApi,
   type BridgeSnapshot,
   type WebviewBridge,
   type VsCodeApi,
@@ -143,10 +158,214 @@ export function createLayoutStore(): LayoutStore {
   };
 }
 
+/**
+ * Host to webview: the display preference this panel already had stored.
+ *
+ * Both axes are optional because the host publishes what the file holds. An axis
+ * it does not name was never chosen, and the document has to keep following the
+ * editor for it -- a publisher that filled the gap with a default would make the
+ * panel boot in light/normal over a dark editor.
+ */
+export interface DisplayPrefsMessage {
+  readonly kind: "display.prefs";
+  /** The stored theme combination, when one was stored and is usable. */
+  readonly theme?: ThemeAttrs;
+  /** The stored density, when one was stored and is usable. */
+  readonly fontScale?: FontScale;
+}
+
+/** Webview to host: the display preference a page's control chose. */
+export interface DisplayPrefsChangeMessage {
+  readonly kind: "display.prefs.set";
+  /** The theme the user is looking at. */
+  readonly theme: ThemeAttrs;
+  /** The density the user is looking at. */
+  readonly fontScale: FontScale;
+}
+
+/**
+ * @param value one untrusted theme combination
+ * @returns the combination, or `null` when the token layer has no such pair
+ */
+function narrowTheme(value: unknown): ThemeAttrs | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const record = value as Record<string, unknown>;
+
+  for (const combination of THEME_COMBINATIONS) {
+    if (combination.mode === record["mode"] && combination.contrast === record["contrast"]) {
+      return combination;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * @param value one untrusted density
+ * @returns the density, or `null` when it is not one of the three steps
+ */
+function narrowFontScale(value: unknown): FontScale | null {
+  for (const scale of FONT_SCALES) {
+    if (scale === value) return scale;
+  }
+
+  return null;
+}
+
+/**
+ * Read one host message as a display preference.
+ *
+ * A named axis that is not one the token layer defines refuses the whole message
+ * rather than being dropped on its own: a publisher that named a value this
+ * build cannot paint has a bug, and keeping the other half would show a pair
+ * that was never sent.
+ *
+ * @param raw whatever reached the window listener, unvalidated
+ * @returns the narrowed message, or `null` when it is not one
+ */
+export function readDisplayPrefs(raw: unknown): DisplayPrefsMessage | null {
+  if (typeof raw !== "object" || raw === null) return null;
+
+  const record = raw as Record<string, unknown>;
+
+  if (record["kind"] !== "display.prefs") return null;
+
+  const theme = record["theme"] === undefined ? undefined : narrowTheme(record["theme"]);
+  const fontScale =
+    record["fontScale"] === undefined ? undefined : narrowFontScale(record["fontScale"]);
+
+  if (theme === null || fontScale === null) return null;
+
+  return {
+    kind: "display.prefs",
+    ...(theme === undefined ? {} : { theme }),
+    ...(fontScale === undefined ? {} : { fontScale }),
+  };
+}
+
+/**
+ * The display preference a page reads, and the two ways it changes.
+ *
+ * The pair is an external store for the reason the layout document is one: the
+ * value can arrive from the host between a render and its effect, and a consumer
+ * built from state would miss exactly that change.
+ */
+export interface DisplayPrefsStore {
+  /** The pair the panel is showing; stable between changes. */
+  getSnapshot(): DisplayPrefs;
+
+  /**
+   * Observe changes.
+   *
+   * The listener is handed the new pair so a shell can paint it: the provider's
+   * `onChange` covers what the user does, and this covers what the host sends.
+   *
+   * @param listener called synchronously after a change
+   * @returns a function that removes this listener; calling it twice is safe
+   */
+  subscribe(listener: (prefs: DisplayPrefs) => void): () => void;
+
+  /**
+   * Adopt a pair the host published, without posting it back.
+   *
+   * @param published what the host says is stored
+   */
+  adopt(published: DisplayPrefsMessage): void;
+
+  /**
+   * Adopt a pair the user chose and ask the host to remember it.
+   *
+   * @param next the pair the page's control produced
+   */
+  choose(next: DisplayPrefs): void;
+}
+
+/**
+ * Build the display store over the pair the document already shows.
+ *
+ * Reading the document rather than starting from the token defaults is what
+ * makes the first render agree with the first paint: the shell has already
+ * applied the editor's theme before React mounts, so the pair a page reads is
+ * the pair on screen. The host's first publish then corrects it with anything
+ * that was stored.
+ *
+ * @param post one change, on the channel this session already uses
+ * @returns the store the panel reads
+ */
+function createDisplayPrefsStore(
+  post: (message: DisplayPrefsChangeMessage) => void,
+): DisplayPrefsStore {
+  let state: DisplayPrefs = { theme: readTheme(), fontScale: readFontScale() };
+
+  const listeners = new Set<(prefs: DisplayPrefs) => void>();
+
+  /**
+   * Replace the pair and wake every reader, or leave them asleep when the pair
+   * did not move -- `useSyncExternalStore` needs the same object between reads.
+   *
+   * @param next the pair to show
+   */
+  function show(next: DisplayPrefs): void {
+    if (
+      next.theme.mode === state.theme.mode &&
+      next.theme.contrast === state.theme.contrast &&
+      next.fontScale === state.fontScale
+    ) {
+      return;
+    }
+
+    state = next;
+
+    for (const listener of [...listeners]) {
+      try {
+        listener(state);
+      } catch {
+        // One reader's bug must not skip the others; there is no log here.
+      }
+    }
+  }
+
+  return {
+    getSnapshot(): DisplayPrefs {
+      return state;
+    },
+
+    subscribe(listener: (prefs: DisplayPrefs) => void): () => void {
+      listeners.add(listener);
+
+      let subscribed = true;
+
+      return () => {
+        if (!subscribed) return;
+
+        subscribed = false;
+        listeners.delete(listener);
+      };
+    },
+
+    adopt(published: DisplayPrefsMessage): void {
+      // An axis the host did not name stays where it is: it was never stored,
+      // and the document is still following the editor for it.
+      show({
+        theme: published.theme ?? state.theme,
+        fontScale: published.fontScale ?? state.fontScale,
+      });
+    },
+
+    choose(next: DisplayPrefs): void {
+      show(next);
+      post({ kind: "display.prefs.set", theme: next.theme, fontScale: next.fontScale });
+    },
+  };
+}
+
 /** What a caller may observe about the session the transport owns. */
 export interface WebviewTransport {
   readonly bridge: WebviewBridge;
   readonly layout: LayoutStore;
+  /** The display preference the pages read, and the two ways it changes. */
+  readonly displayPrefs: DisplayPrefsStore;
   /**
    * Attach the view that renders one terminal.
    *
@@ -191,6 +410,31 @@ export function createTransport(options: WebviewTransportOptions = {}): WebviewT
   const layout = createLayoutStore();
   const events = options.events ?? window;
 
+  /**
+   * The handle this session posts through.
+   *
+   * The same resolution the bridge uses, so a display change and a frame cannot
+   * leave through two different handles: the host page forbids acquiring one
+   * twice, and the second acquisition would be the one that throws.
+   *
+   * @returns the handle, or `null` when this page is not a webview
+   */
+  const page = (): VsCodeApi | null => (options.api === undefined ? webviewApi() : options.api);
+
+  const displayPrefs = createDisplayPrefsStore((message) => {
+    const handle = page();
+
+    if (handle === null) return;
+
+    try {
+      handle.postMessage(message);
+    } catch {
+      // A disposed panel is the normal reason this throws; the pair is already
+      // applied locally, so losing the write changes what survives a reload and
+      // nothing else.
+    }
+  });
+
   const router = createTerminalRouter({
     ack: (ack) => {
       bridge.ackTerminal(ack);
@@ -208,6 +452,18 @@ export function createTransport(options: WebviewTransportOptions = {}): WebviewT
   });
 
   const onMessage = (event: MessageEvent): void => {
+    const published = readDisplayPrefs(event.data);
+
+    if (published !== null) {
+      // Read here rather than in the bridge: the bridge decides what a *frame*
+      // message is, and this one is not part of that protocol. It is dropped
+      // into the store instead of reaching the bridge, which would count a kind
+      // it does not know as a malformed frame.
+      displayPrefs.adopt(published);
+
+      return;
+    }
+
     bridge.receive(event.data);
   };
 
@@ -218,6 +474,7 @@ export function createTransport(options: WebviewTransportOptions = {}): WebviewT
   return {
     bridge,
     layout,
+    displayPrefs,
 
     registerTerminal(terminalId: string, write: TerminalWrite): () => void {
       return router.register(terminalId, { write });
@@ -271,6 +528,22 @@ export function useLayout(): LayoutState {
   const store = webviewTransport().layout;
 
   return useSyncExternalStore<LayoutState>(store.subscribe, store.getSnapshot, store.getSnapshot);
+}
+
+/**
+ * Read the display preference in a component.
+ *
+ * The session is an argument rather than always the shared one so a shell can be
+ * mounted over a transport of its own -- which is the only way to watch a change
+ * reach a fake page handle.
+ *
+ * @param session the transport this component reads through
+ * @returns the pair the panel is showing
+ */
+export function useDisplayPrefsState(session: WebviewTransport): DisplayPrefs {
+  const store = session.displayPrefs;
+
+  return useSyncExternalStore<DisplayPrefs>(store.subscribe, store.getSnapshot, store.getSnapshot);
 }
 
 /**
