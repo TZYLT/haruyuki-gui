@@ -107,6 +107,41 @@ describe("the send that follows a bind", () => {
     });
   });
 
+  it("tries the bind again when the channel it needs is still connecting", async () => {
+    const calls = { start: 0, send: 0 };
+    const chat = createPanelChat({
+      sender: {
+        start: () => {
+          calls.start += 1;
+
+          // The first bind lands while the agent's channel is still dialing; the
+          // second finds it up. A panel that reconnected while open hits this.
+          return Promise.resolve(
+            (calls.start === 1
+              ? { ok: false, code: "NOT_CONNECTED", engineText: "engine has not become ready" }
+              : START_OK) as never,
+          );
+        },
+        send: () => {
+          calls.send += 1;
+
+          return Promise.resolve(SENT_OK as never);
+        },
+      },
+      knownPair: () => PAIR,
+      abort: () => Promise.resolve(),
+      drafts: { load: () => Promise.resolve(null), save: () => Promise.resolve() },
+      log: () => undefined,
+    });
+
+    const outcome = chat.send("hello");
+
+    await vi.advanceTimersByTimeAsync(300);
+
+    await expect(outcome).resolves.toEqual({ kind: "accepted" });
+    expect(calls.start).toBe(2);
+  });
+
   it("does not retry a send that was not racing a bind", async () => {
     const { chat, calls } = rig([SENT_OK, NOT_CONNECTED]);
     const first = chat.send("hello");

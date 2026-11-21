@@ -52,15 +52,15 @@ export interface PanelChatDeps {
   readonly log: (code: string, detail?: Record<string, unknown>) => void;
 }
 
+/** How long a send after a bind waits before trying once more. */
+const RETRY_AFTER_BIND_MS = 250;
+
 /**
  * Build the chat verbs for one panel.
  *
  * @param deps the sender, the conversation and the draft store
  * @returns the four verbs a page calls
  */
-/** How long a send after a bind waits before trying once more. */
-const RETRY_AFTER_BIND_MS = 250;
-
 export function createPanelChat(deps: PanelChatDeps): PanelChat {
   /** The conversation this panel last bound, so a second send does not rebind. */
   let bound: PanelConversation | null = null;
@@ -82,7 +82,21 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
           // Read once: the feed can settle between two reads, and a pair used
           // for the decision has to be the pair that was sent.
           const known = deps.knownPair();
-          const started = await deps.sender.start(known);
+          let started = await deps.sender.start(known);
+
+          // The bind needs the agent's channel too, and that channel is handed out
+          // before its connection is up -- the same race the first send has, one
+          // step earlier. A panel that reconnected while it was open hits this on
+          // the next send, so the retry belongs here as well as below.
+          if (!started.ok && started.code === "NOT_CONNECTED") {
+            deps.log("PANEL_CHAT_BIND_RETRY", {});
+
+            await new Promise<void>((resolve) => {
+              setTimeout(resolve, RETRY_AFTER_BIND_MS);
+            });
+
+            started = await deps.sender.start(known);
+          }
 
           if (!started.ok) {
             deps.log("PANEL_CHAT_BIND_FAILED", { code: started.code });
