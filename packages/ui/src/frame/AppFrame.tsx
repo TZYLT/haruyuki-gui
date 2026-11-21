@@ -127,9 +127,23 @@ const DOCK_THEME_DARK: DockviewTheme = {
 /** Render the dock and its pages. */
 export function AppFrame(props: AppFrameProps): ReactElement {
   const t = useT();
-  // Read once per render: the renderer applies the boot theme before mount and
-  // has no in-window theme switch, so the dock cannot lag a mode change here.
-  const dockTheme = readTheme().mode === "dark" ? DOCK_THEME_DARK : DOCK_THEME_LIGHT;
+  // The shell can change the mode while the window is open -- a page may offer a
+  // theme control -- so the dock follows the document attribute rather than the
+  // value it happened to have at mount. Without this the grid keeps its old
+  // careful-theme colours while the page inside it repaints, which reads as light
+  // text on a light panel.
+  const [mode, setMode] = useState(() => readTheme().mode);
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const observer = new MutationObserver(() => setMode(readTheme().mode));
+
+    observer.observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+
+    return () => observer.disconnect();
+  }, []);
+
+  const dockTheme = mode === "dark" ? DOCK_THEME_DARK : DOCK_THEME_LIGHT;
   const badges = useMemo(() => createBadgeStore(), []);
   const apiRef = useRef<DockviewApi | null>(null);
   const latest = useRef<LayoutDoc>(props.doc);

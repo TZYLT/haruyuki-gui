@@ -311,6 +311,30 @@ describe("AppFrame", () => {
     }
   });
 
+  it("follows a mode change made while the window is open", async () => {
+    // A page can offer a theme control, so the grid has to react to the document
+    // attribute rather than to the value it saw at mount.
+    document.documentElement.setAttribute("data-theme", "light");
+
+    try {
+      render(
+        <LocaleProvider locale="en">
+          <AppFrame registry={registry()} doc={doc} revision={1} onLayoutChange={vi.fn()} />
+        </LocaleProvider>,
+      );
+
+      expect(state.props?.["theme"]).toMatchObject({ className: "dockview-theme-light" });
+
+      document.documentElement.setAttribute("data-theme", "dark");
+
+      await waitFor(() =>
+        expect(state.props?.["theme"]).toMatchObject({ className: "dockview-theme-dark" }),
+      );
+    } finally {
+      document.documentElement.removeAttribute("data-theme");
+    }
+  });
+
   it("does not re-apply an identical document on a later render", async () => {
     const { rerender } = render(
       <LocaleProvider locale="en">
