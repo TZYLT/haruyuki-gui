@@ -19,7 +19,7 @@
  *   against a turn that already ended.
  */
 
-import type { CommandReply, RuntimeScope } from "@haruyuki/core";
+import type { CommandErrorCode, CommandReply } from "@haruyuki/core";
 
 /** What the page needs to know after asking. */
 export type AbortOutcome =
@@ -32,11 +32,52 @@ export type AbortOutcome =
 
 /** The narrow slice of the command client this module uses. */
 export interface AbortInvoker {
-  invoke(
-    capability: string,
-    body: Record<string, unknown>,
-    runtime?: RuntimeScope,
-  ): Promise<CommandReply>;
+  invoke(capability: string, body: Record<string, unknown>): Promise<unknown>;
+}
+
+/**
+ * Read one reply's three arms off an untrusted answer.
+ *
+ * The value crossed the IPC boundary, so this side cannot tell a version skew
+ * from a bug: narrowing once here keeps every caller on the typed union.
+ *
+ * @param value whatever the bridge answered
+ * @returns the reply, or a refusal that says it could not be read
+ */
+function readReply(value: unknown): CommandReply {
+  if (typeof value !== "object" || value === null) {
+    return { ok: false, code: "COMMAND_BAD_PAYLOAD", detail: "the shell answered nothing" };
+  }
+
+  const record = value as {
+    readonly ok?: unknown;
+    readonly completion?: unknown;
+    readonly data?: unknown;
+    readonly code?: unknown;
+    readonly detail?: unknown;
+    readonly engineText?: unknown;
+  };
+
+  if (record.ok === true) {
+    if (record.completion === "answered") {
+      return { ok: true, completion: "answered", data: record.data };
+    }
+
+    return { ok: true, completion: "accepted" };
+  }
+
+  // The code set is closed for one version of the surface, and a newer shell may
+  // legitimately answer with a code this build does not know: that is a version
+  // skew, not a malformed reply, and the page already falls back to showing it.
+  const code =
+    typeof record.code === "string" && record.code !== "" ? record.code : "COMMAND_BAD_PAYLOAD";
+
+  return {
+    ok: false,
+    code: code as CommandErrorCode,
+    ...(typeof record.detail === "string" ? { detail: record.detail } : {}),
+    ...(typeof record.engineText === "string" ? { engineText: record.engineText } : {}),
+  };
 }
 
 /**
@@ -77,7 +118,7 @@ export async function abortTurn(
       conversation_id: conversationId,
     });
 
-    return abortOutcome(reply);
+    return abortOutcome(readReply(reply));
   } catch (thrown: unknown) {
     return {
       kind: "unavailable",

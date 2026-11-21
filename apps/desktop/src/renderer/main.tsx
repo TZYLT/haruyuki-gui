@@ -64,6 +64,7 @@ import {
   readConversationIdentity,
   type ConversationIdentity,
 } from "./conversation-feed-host.js";
+import { ConversationTransportHost } from "./conversation-transport-host.js";
 import { CrashPage, parseCrashParams } from "./crash-page.js";
 import { DiagnosticsPanel } from "./diagnostics-panel.js";
 import { DisplayPrefsHost } from "./display-prefs-host.js";
@@ -734,12 +735,19 @@ function ConversationFeedBoundary({ children }: { children: ReactNode }): ReactE
     () => runtimeConversationIdentity,
   );
 
+  const resolved = live === undefined ? boot.identity : live;
+
   return (
-    <ConversationFeedHost
-      bridge={shellBridge ?? null}
-      identity={live === undefined ? boot.identity : live}
-    >
-      {children}
+    <ConversationFeedHost bridge={shellBridge ?? null} identity={resolved}>
+      {/* Inside the feed, so both read the same resolved identity: a page whose
+          history shows one conversation and whose sends go to another would be
+          reading its own answer. */}
+      <ConversationTransportHost
+        bridge={shellBridge ?? null}
+        conversationId={resolved?.conversationId ?? null}
+      >
+        {children}
+      </ConversationTransportHost>
     </ConversationFeedHost>
   );
 }
