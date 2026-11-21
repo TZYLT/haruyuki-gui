@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "values": {
+    "ui.railWidth": 320,
+    "rail.leftHidden": false,
+    "ui.notify.engine": true
+  }
+}

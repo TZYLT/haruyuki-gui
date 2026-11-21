@@ -11,6 +11,21 @@ Two corpora live here:
 | `fixtures/engine/recordings/*.jsonl` | wire recordings (engine to client) | `scripts/engine/record.mjs` plus the redaction pass |
 | `fixtures/bridge/*.jsonl` | bridge frame sequences | hand-written or template-generated |
 
+Two more kinds of data joined them, and neither is a message stream:
+
+| Directory | Kind | Producer |
+|---|---|---|
+| `fixtures/content/` | hand-written message-class cases, plus one recorded `message.list` response in `message-list/` | written by hand; the recorded one by `scripts/engine/message-list-fixture.mjs` |
+| `fixtures/page/shots/` | PNG baseline of the pattern gallery, one image per axis combination | `node scripts/ui-e2e/shots.mjs` |
+| `fixtures/prefs/` | preference files the store must survive: valid, unknown key, corrupt | written by hand |
+
+The screenshot baseline is compared only on the machine and browser that
+produced it: a different Edge version makes the comparison refuse to run rather
+than report thirty false differences, because a browser upgrade changes a
+picture without anything in this repository having changed. `fixtures/prefs/`
+is read by the fixtures gate through the real preference store, so the files
+stay evidence of behaviour rather than a second copy of it.
+
 `fixtures/engine/fake-server.mjs` and `fixtures/engine/replay.mjs` are code, not
 corpus; the gate does not read them.
 

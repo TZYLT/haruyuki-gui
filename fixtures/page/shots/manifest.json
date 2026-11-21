@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "generator": "scripts/ui-e2e/shots.mjs",
+  "browser": {
+    "name": "Microsoft Edge",
+    "engine": "chromium",
+    "version": "157.0.4341.60"
+  },
+  "viewport": {
+    "width": 1280,
+    "height": 900
+  },
+  "deviceScaleFactor": 1,
+  "shots": 30
+}

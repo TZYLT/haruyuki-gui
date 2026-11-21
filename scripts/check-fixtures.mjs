@@ -7,7 +7,8 @@
  *   node scripts/check-fixtures.mjs --help          # print this text and exit 0
  *
  * Scope
- *   Three jobs over the same files:
+ *   Three jobs over the records and frames, and two more over the committed
+ *   fixture artefacts that are not recordings:
  *
  *   1. Shape - one message per line, a header that carries `schemaVersion`, and
  *      a message shape that matches the kind the header claims. The corpus is
@@ -25,6 +26,17 @@
  *      `packages/protocol/src/contract/snapshot.json` prints a `WARN` line and
  *      does NOT change the exit code: failing would force a full re-record on
  *      every engine bump, which the route doc rejects.
+ *
+ *   4. The clean engine home (`scripts/engine/fixtures-home.mjs`) is generated
+ *      twice into temp directories and the generator's own `checkHome` must
+ *      accept both trees and report one tampered byte. That is the generator's
+ *      `--check` mode, run by something for the first time. The reason is in
+ *      `scripts/lib/fixture-assets.mjs`.
+ *
+ *   5. `fixtures/prefs/` is driven through the package's real preferences
+ *      store: a readable file, a file with a value key this build does not own,
+ *      and an unparsable file. The store's documented behaviour is asserted
+ *      against each; nothing is reimplemented.
  *
  * Why line-oriented
  *   A fixture that fails has to be locatable: `<file>:<line>` is the whole
@@ -52,7 +64,14 @@
  *     redaction-request-id a `request_id` outside SYNTHETIC_REQUEST_ID
  *     redaction-host       a `connection_name` that is not SYNTHETIC_HOSTNAME
  *   The `version-align` WARN line is not a rule: it is advisory output and
- *   never contributes to the exit code.
+ *   never contributes to the exit code. The same is true of the header-field
+ *   `note`/`WARN` lines.
+ *   non-recording corpora:
+ *     engine-home          a freshly generated clean engine home does not match
+ *                          the generator, or a tampered byte is not reported
+ *     prefs-corpus         the committed preferences corpus is missing
+ *     prefs-behaviour      the store did not do what its documentation says for
+ *                          one of the committed preference files
  *
  * Redaction vocabulary
  *   `redaction: "r0"` means "not redacted yet" and is what the recorder writes
@@ -88,6 +107,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { checkHeaderFields } from "./lib/fixture-header.mjs";
+import { checkEngineHome, checkPrefsCorpus } from "./lib/fixture-assets.mjs";
 import { runGate, toPosix } from "./lib/gate-cli.mjs";
 
 /** Directories whose `*.jsonl` files are part of the corpus, relative to the root. */
@@ -232,6 +252,12 @@ async function collectViolations(args) {
   for (const relative of listFixtures(args.root)) {
     checkFile(context, relative, violations, warnings);
   }
+
+  // Both are text-only and independent of the recording walk; they are part of
+  // this segment because a green `fixtures` run has to mean every committed
+  // fixture artefact was checked, not only the recordings.
+  checkEngineHome(violations);
+  await checkPrefsCorpus(args.root, violations);
 
   for (const warning of warnings) {
     console.log(warning);

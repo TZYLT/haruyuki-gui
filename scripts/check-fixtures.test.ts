@@ -22,6 +22,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   rmdirSync,
   unlinkSync,
@@ -35,6 +36,9 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const GATE = path.join(REPO_ROOT, "scripts", "check-fixtures.mjs");
+
+/** The committed preferences corpus this gate now drives through the store. */
+const PREFS_FIXTURES = path.join(REPO_ROOT, "fixtures", "prefs");
 
 /** The engine pair the contract snapshot pins at the time of writing. */
 const PINNED = { version: "0.6.0", commit: "1641a4f" };
@@ -239,6 +243,28 @@ function separators(value: string): string[] {
 }
 
 /**
+ * The committed preferences corpus as a path-to-text map for a temp tree.
+ *
+ * Read, never written: the gate itself copies each file into its own sandbox,
+ * and these tests do the same so a failing assertion cannot edit the corpus.
+ *
+ * @returns repo-relative path to file contents
+ */
+function prefsCorpusFiles(): Record<string, string> {
+  const files: Record<string, string> = {};
+
+  for (const name of readdirSync(PREFS_FIXTURES).sort()) {
+    if (!name.endsWith(".json")) {
+      continue;
+    }
+
+    files[`fixtures/prefs/${name}`] = readFileSync(path.join(PREFS_FIXTURES, name), "utf8");
+  }
+
+  return files;
+}
+
+/**
  * A corpus that should pass every job: synthetic roots, synthetic request ids,
  * a frozen frames header and a matching engine pair.
  *
@@ -292,6 +318,9 @@ describe("fixture corpus shape", () => {
     expect(run.output).toContain("PASS");
     expect(run.output).not.toContain("WARN");
     expect(run.output).not.toMatch(/ (?:schema-version|header-kind|wire-|frame-|redaction-)/);
+    // The two non-recording corpora run on every gate invocation, so a clean
+    // tree proves the generator's own check passes as well.
+    expect(run.output).not.toContain("engine-home");
     expect(/[^\x00-\x7F]/.test(run.output)).toBe(false);
   });
 
@@ -449,6 +478,64 @@ describe("version alignment", () => {
     expect(run.status, run.output).toBe(2);
     expect(run.output).toContain("ERROR");
     expect(run.output).toContain(PIN_FILE);
+  });
+});
+
+describe("preferences corpus", () => {
+  it("drives the committed corpus through the real store", () => {
+    const run = runGate(makeTree(prefsCorpusFiles()));
+
+    expect(run.status, run.output).toBe(0);
+    expect(run.output).toContain("PASS");
+    expect(run.output).not.toContain("prefs-");
+    expect(run.output).not.toContain("engine-home");
+  });
+
+  it("reports a value that contradicts the store's documented read", () => {
+    const files = prefsCorpusFiles();
+
+    files["fixtures/prefs/valid.json"] = JSON.stringify({
+      version: 1,
+      values: { "ui.railWidth": 999 },
+    });
+
+    const run = runGate(makeTree(files));
+
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toContain("fixtures/prefs/valid.json:1 prefs-behaviour");
+    expect(run.output).toContain("ui.railWidth");
+  });
+
+  it("reports a corrupt file that is secretly parseable", () => {
+    const files = prefsCorpusFiles();
+
+    files["fixtures/prefs/corrupt.json"] = JSON.stringify({ version: 1, values: {} });
+
+    const run = runGate(makeTree(files));
+
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toContain("fixtures/prefs/corrupt.json:1 prefs-behaviour");
+    expect(run.output).toContain("copied aside");
+  });
+
+  it("reports a missing corpus file", () => {
+    const files = prefsCorpusFiles();
+
+    delete files["fixtures/prefs/unknown-key.json"];
+
+    const run = runGate(makeTree(files));
+
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toContain("fixtures/prefs/unknown-key.json:1 prefs-corpus");
+  });
+
+  it("is not required on a --root tree, which is a scan of what is there", () => {
+    // cleanCorpus() has no fixtures/prefs and must stay green: the corpus is
+    // required in this checkout, not in every temporary tree.
+    const run = runGate(cleanCorpus());
+
+    expect(run.status, run.output).toBe(0);
+    expect(run.output).toContain("PASS");
   });
 });
 

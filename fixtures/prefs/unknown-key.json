@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "values": {
+    "ui.railWidth": 320,
+    "future.experimental": "kept"
+  }
+}

@@ -102,6 +102,26 @@
           "en": "`0` clean; `1` a violation; `2` no usable browser, or the script is broken"
         }
       },
+      "ui:shots": {
+        "purpose": {
+          "zh": "用 Edge 给样板间截图（四态 × 主题 × 密度），可选与入库基线逐字节比对",
+          "en": "capture the pattern gallery with Edge (states × themes × densities), optionally comparing byte-for-byte against the committed baseline"
+        },
+        "exit": {
+          "zh": "`0` 截图完成或与基线一致；`1` 与基线有差异；`2` 没有可用浏览器、基线缺失或浏览器版本与基线记录的版本不同",
+          "en": "`0` captured, or identical to the baseline; `1` a difference from the baseline; `2` no usable browser, a missing baseline, or a browser version that differs from the one the baseline recorded"
+        }
+      },
+      "ui:shots:compare": {
+        "purpose": {
+          "zh": "截图并直接与 `fixtures/page/shots/` 里的基线比对，输出写进 `.tmp/`",
+          "en": "capture and compare directly against the baseline in `fixtures/page/shots/`, writing the capture under `.tmp/`"
+        },
+        "exit": {
+          "zh": "同 `ui:shots`",
+          "en": "the same codes as `ui:shots`"
+        }
+      },
       "perf:check": {
         "purpose": {
           "zh": "五项性能基线；超过目标 1.5 倍是警告，超过 2 倍才失败",

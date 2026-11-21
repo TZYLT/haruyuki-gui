@@ -26,6 +26,8 @@
     "i18n:check": "node scripts/i18n/check.mjs",
     "fixtures:check": "node scripts/check-fixtures.mjs",
     "ui:e2e": "node scripts/ui-e2e/check-layout.mjs",
+    "ui:shots": "node scripts/ui-e2e/shots.mjs",
+    "ui:shots:compare": "node scripts/ui-e2e/shots.mjs --out .tmp/ui-shots --baseline fixtures/page/shots",
     "perf:check": "node scripts/perf/baseline.mjs",
     "contract:diff": "node scripts/contract/cli.mjs diff",
     "contract:generate": "node scripts/contract/cli.mjs generate",
