@@ -1,10 +1,11 @@
 /**
- * Block builders shared by the message-renderer tests.
+ * Block fixtures for the renderer tests.
  *
- * The parsers live in another package and already have their own tests; these
- * builders exist so a renderer test can state the block it draws without
- * repeating eight identity fields per case. They are test-only: nothing in the
- * renderers imports this module.
+ * Every field is written out rather than spread from a shared base: the frame
+ * gate reads `type` literals in object literals that forward part of themselves
+ * from somewhere else as unresolvable, and a block's kind is the one thing a
+ * fixture must state plainly. Overrides are applied afterwards, and they cannot
+ * change the kind -- a test that needs another kind asks another builder.
  */
 
 import type {
@@ -20,7 +21,7 @@ import type {
   UnknownBlock,
 } from "@haruyuki/protocol";
 
-/** Fields every block shares; builders change the id and role they need. */
+/** Fields every block shares; builders repeat them so each one reads on its own. */
 export const BASE: BlockBase = {
   id: "block-1",
   messageId: "message-1",
@@ -35,15 +36,18 @@ export const BASE: BlockBase = {
  * @returns the text block
  */
 export function textBlock(overrides: Partial<TextBlock> = {}): TextBlock {
-  return {
-    ...BASE,
+  const block: TextBlock = {
     id: "block-text",
+    messageId: BASE.messageId,
+    runId: BASE.runId,
+    role: "assistant",
     type: "text",
     text: "Show me the open tasks.",
     flavor: "markdown",
     status: "complete",
-    ...overrides,
   };
+
+  return Object.assign(block, overrides);
 }
 
 /**
@@ -53,16 +57,19 @@ export function textBlock(overrides: Partial<TextBlock> = {}): TextBlock {
  * @returns the code block
  */
 export function codeBlock(overrides: Partial<CodeBlock> = {}): CodeBlock {
-  return {
-    ...BASE,
+  const block: CodeBlock = {
     id: "block-code",
+    messageId: BASE.messageId,
+    runId: BASE.runId,
+    role: "assistant",
     type: "code",
     text: "const answer = 42;\nconsole.log(answer);",
     info: "ts",
     closed: true,
     status: "complete",
-    ...overrides,
   };
+
+  return Object.assign(block, overrides);
 }
 
 /**
@@ -72,16 +79,18 @@ export function codeBlock(overrides: Partial<CodeBlock> = {}): CodeBlock {
  * @returns the notice block
  */
 export function noticeBlock(overrides: Partial<NoticeBlock> = {}): NoticeBlock {
-  return {
-    ...BASE,
+  const block: NoticeBlock = {
     id: "block-notice",
+    messageId: BASE.messageId,
+    runId: BASE.runId,
     role: "system",
     type: "notice",
     category: "system",
     title: null,
     text: "Context compacted",
-    ...overrides,
   };
+
+  return Object.assign(block, overrides);
 }
 
 /**
@@ -91,9 +100,10 @@ export function noticeBlock(overrides: Partial<NoticeBlock> = {}): NoticeBlock {
  * @returns the tool-call block
  */
 export function toolCallBlock(overrides: Partial<ToolCallBlock> = {}): ToolCallBlock {
-  return {
-    ...BASE,
+  const block: ToolCallBlock = {
     id: "block-tool",
+    messageId: BASE.messageId,
+    runId: BASE.runId,
     role: "tool",
     type: "tool_call",
     toolCallId: "call-1",
@@ -102,8 +112,9 @@ export function toolCallBlock(overrides: Partial<ToolCallBlock> = {}): ToolCallB
     result: null,
     status: "success",
     orphan: false,
-    ...overrides,
   };
+
+  return Object.assign(block, overrides);
 }
 
 /**
@@ -113,13 +124,16 @@ export function toolCallBlock(overrides: Partial<ToolCallBlock> = {}): ToolCallB
  * @returns the reasoning block
  */
 export function reasoningBlock(overrides: Partial<ReasoningBlock> = {}): ReasoningBlock {
-  return {
-    ...BASE,
+  const block: ReasoningBlock = {
     id: "block-reasoning",
+    messageId: BASE.messageId,
+    runId: BASE.runId,
+    role: "assistant",
     type: "reasoning",
     text: "The task list is the shortest source of the answer.",
-    ...overrides,
   };
+
+  return Object.assign(block, overrides);
 }
 
 /**
@@ -129,15 +143,18 @@ export function reasoningBlock(overrides: Partial<ReasoningBlock> = {}): Reasoni
  * @returns the error block
  */
 export function errorBlock(overrides: Partial<ErrorBlock> = {}): ErrorBlock {
-  return {
-    ...BASE,
+  const block: ErrorBlock = {
     id: "block-error",
+    messageId: BASE.messageId,
+    runId: BASE.runId,
+    role: "assistant",
     type: "error",
     message: "Engine refused the request",
     errorType: "rate_limit",
     detail: "HTTP 429",
-    ...overrides,
   };
+
+  return Object.assign(block, overrides);
 }
 
 /**
@@ -147,15 +164,17 @@ export function errorBlock(overrides: Partial<ErrorBlock> = {}): ErrorBlock {
  * @returns the unknown block
  */
 export function unknownBlock(overrides: Partial<UnknownBlock> = {}): UnknownBlock {
-  return {
-    ...BASE,
+  const block: UnknownBlock = {
     id: "block-unknown",
+    messageId: BASE.messageId,
+    runId: BASE.runId,
     role: "system",
     type: "unknown",
     rawType: "hologram",
     raw: { shape: "cube", size: 3 },
-    ...overrides,
   };
+
+  return Object.assign(block, overrides);
 }
 
 /**
@@ -168,14 +187,17 @@ export function unknownBlock(overrides: Partial<UnknownBlock> = {}): UnknownBloc
  * @returns the image block
  */
 export function imageBlock(overrides: Partial<ImageBlock> = {}): ImageBlock {
-  return {
-    ...BASE,
+  const block: ImageBlock = {
     id: "block-image",
+    messageId: BASE.messageId,
+    runId: BASE.runId,
+    role: "user",
     type: "image",
     source: { kind: "url", url: "https://example.test/a.png" },
     alt: "A diagram",
-    ...overrides,
   };
+
+  return Object.assign(block, overrides);
 }
 
 /** One block of every kind this increment can draw, in a stable order. */
