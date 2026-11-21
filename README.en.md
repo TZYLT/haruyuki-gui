@@ -39,15 +39,21 @@ This version is **a foundation that installs and starts**, not a finished applic
 - **Check for updates**: a button in that same window, which **only goes online when you click it**, with five distinguishable outcomes; when the quota is exhausted or the network is down it will **not** say "up to date".
 - **The terminal page**: the "Open page" picker in the window lists "Terminal"; each terminal tab is its own session, commands and output travel over the render bridge's command channel and its `stream` frame channel, and a session starts by itself once the engine is ready. **With no engine** the page carries a readable status line rather than a blank surface.
 - **The legal documents ship with the package**: the package root carries `LICENSE`, `NOTICE`, `THIRD-PARTY`, `LICENSE.electron.txt` and `LICENSES.chromium.html`, and `resources/engine/` carries the engine's own `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.md`. Missing any one of them is a defect, not a slimmer package.
+- **The pattern gallery**: "Open page → Gallery" shows every basic component in the four states a page chooses between, plus the four surface slots and the shared empty/loading/error blocks. The toolbar switches theme, contrast and text size; the choice applies to both pages at once and survives a restart. Both shells can open it.
+- **The conversation page reads real history**: one page of messages for the conversation the running engine reports, with a "load older" action, and explicit loading, empty and error states. **It has no input box and does not stream** — reading history is what this build does.
+- **Message rendering**: a turn, a fenced code block that wraps instead of hiding the end of a line, a collapsed tool call with its arguments one expansion away, collapsed reasoning, an error's original text, and a visible placeholder for a block type this version does not know.
+- **A directory in use is explained**: starting a second Haruyuki on the home another instance holds shows that instance, the directory, and two ways out — choose another directory or quit. The first instance is unaffected. The panel shell reports the same cause in its existing fault surface.
+- **Screenshot comparison**: `pnpm ui:shots` captures the gallery in a real browser and `pnpm ui:shots:compare` compares the result byte-for-byte with the committed baseline, refusing to call the result a regression when the browser version moved.
 
 **Shell only, not wired**
 
 - **The main window's top bar**: the component is mounted in the main window, but the check-for-updates entry on it is not wired (the renderer entry always passes "no updates"), so the check is reachable only from the "Help" menu for now.
-- **The navigation, conversation and file-tree sample pages**: what the frame registers are sample pages whose content is **example data** and says so; they are not connected to a real session, to real files or to any route.
+- **The navigation and file-tree sample pages**: what the frame registers there are sample pages whose content is **example data** and says so; they are not connected to real files or to any route.
+- **The gallery in the panel shell**: the page opens there, but the panel shell has no engine feed yet, so its conversation page reports that history is unavailable rather than showing it.
 
 **Not started**
 
-- Real conversation and streaming output, approval surfaces, the file tree and the editor, the settings page — none of them. **Being able to package is not the same as being able to chat.**
+- Streaming output, a composer, approval surfaces, the file tree and the editor, the settings page — none of them. **Being able to package is not the same as being able to chat.**
 - No automatic updates, no automatic downloads, no automatic restarts, and none will be added: the update check runs once, when you click it.
 
 **Unverified items** (not "not built", but "not verified") are collected in section 7, including the Linux hands-on experience and the first launch on a clean Windows machine.

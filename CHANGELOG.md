@@ -30,6 +30,27 @@ rather than a release note; every later section is appended at release time.
 
 ### Added
 
+- **Pattern gallery.** One page shows every basic component in the four states a
+  page chooses between, plus the four surface slots and the shared empty,
+  loading and error blocks. Its toolbar switches theme, contrast and text size;
+  the choice applies to both pages at once and survives a restart.
+- **Conversation history.** The conversation page reads one page of messages for
+  the conversation the running engine reports and offers "load older", with
+  explicit loading, empty and error states. Reading only: there is no composer
+  and nothing streams.
+- **Message rendering.** A turn, a fenced code block that wraps, a collapsed tool
+  call with its arguments one expansion away, collapsed reasoning, an error's
+  original text, and a visible placeholder for a block type this version does not
+  recognise.
+- **A directory in use is explained.** Starting a second instance on a home
+  another instance holds names that instance and the directory, and offers
+  "choose another directory" or "quit"; the first instance is unaffected. The
+  editor shell reports the same cause in its fault surface.
+- **Screenshot comparison.** `pnpm ui:shots` captures the gallery in a real
+  browser, and `pnpm ui:shots:compare` compares the capture byte-for-byte with a
+  committed baseline, refusing to call a browser upgrade a regression.
+- **One display-density axis.** Small, medium and large text sizes, with spacing
+  that scales with them, stored per shell and applied before the first paint.
 - **Desktop shell (Electron).** Opens a window that verifies its bundled engine
   at start-up; a dockable page frame whose layout survives a restart, with panes
   registered for navigation, conversation, files and terminal (the first three
@@ -90,15 +111,26 @@ rather than a release note; every later section is appended at release time.
   the about window instead of two.
 - The release command refuses contradictory platform flags instead of producing
   a manifest that answers the same question twice.
+- The window no longer stays blank when the renderer bundle pulls a
+  Node-only module in through a value import.
+- Choosing another directory after a refusal now restarts the runtime and the
+  window learns about it, instead of leaving the application believing the
+  engine is down until a reload.
+- Switching the theme from a page recolours the dock as well, instead of leaving
+  light text on light panels.
+- A failed "load older" keeps the conversation on screen and reports the failure
+  next to the control that caused it.
 
 ### Not yet
 
-- Real conversation and streaming output, approval surfaces, the file tree and
-  editor, and the settings page.
+- Streaming output, a composer, approval surfaces, the file tree and editor, and
+  the settings page.
 - The main window's top bar is mounted, but its check-for-updates entry is not
   wired; the check is reachable from the Help menu.
-- The navigation, conversation and file-tree pages are sample pages with
-  example content, not real data.
+- The navigation and file-tree pages are sample pages with example content, not
+  real data; the conversation page reads history but cannot send.
+- The gallery opens in the editor shell, but that shell has no engine feed yet,
+  so its conversation page reports history as unavailable.
 - The editor shell's webview keeps its layout in memory only; a reload returns
   to the default document.
 - Automatic updates, automatic downloads and automatic restarts are not
