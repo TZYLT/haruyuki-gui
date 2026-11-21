@@ -1,10 +1,10 @@
 /**
  * The conversation page.
  *
- * The page draws one of the feed's five states and nothing else. A composer and a
- * live stream are deliberately absent: this increment is the history surface, and
- * adding either here would decide how a turn is sent before the increment that
- * owns sending.
+ * The page draws one of the feed's five states, the blocks that are arriving, and
+ * the box they are typed into. Those three are one screen to the reader, so they
+ * are composed here; what each of them *is* lives in its own module (the feed, the
+ * live store, the composer) and this file only decides their order.
  *
  * Why the page keeps the scroll (`scroll="page"`)
  *   A conversation is the page that owns its own scrolling and its bottom
@@ -24,9 +24,12 @@ import { useCallback, useRef, useState, type CSSProperties, type ReactElement } 
 import { Button, EmptyState, ErrorState, Skeleton } from "../../components/index.js";
 import { useT } from "../../i18n/index.js";
 import { PageSurface } from "../PageSurface.js";
+import { Composer } from "../composer/index.js";
+import { useConversationTransport } from "../conversation-transport.js";
 import { useConversationFeed } from "../conversation-feed.js";
 import { MessageBlockList } from "../message/index.js";
 import type { PageDefinition, PageProps } from "../types.js";
+import { useConversationLive } from "./conversation-live.js";
 
 /**
  * The page body fills the bounded box the surface hands down.
@@ -66,7 +69,23 @@ const OLDER_ROW: CSSProperties = {
 function ConversationPage(_props: PageProps) {
   const t = useT();
   const feed = useConversationFeed();
+  const transport = useConversationTransport();
   const [loadingOlder, setLoadingOlder] = useState(false);
+
+  /** The element the conversation scrolls in, so the follow logic can watch it. */
+  const scroller = useRef<HTMLElement | null>(null);
+
+  const live = useConversationLive(
+    {
+      conversationId: transport.conversationId,
+      send: transport.send,
+      stop: transport.stop,
+      readDraft: transport.readDraft,
+      writeDraft: transport.writeDraft,
+      scrollRef: scroller,
+    },
+    feed.blocks,
+  );
 
   // A ref as well as the state: two clicks can arrive before React commits the
   // disabled attribute, and the ref is the check that closes that window. The
@@ -112,7 +131,7 @@ function ConversationPage(_props: PageProps) {
     // that caused it, where the retry is.
     body = (
       <div style={READY_STACK}>
-        <MessageBlockList blocks={feed.blocks} />
+        <MessageBlockList blocks={live.blocks} />
         <div style={OLDER_ROW}>
           <ErrorState
             title={t("common.state.error")}
@@ -133,7 +152,7 @@ function ConversationPage(_props: PageProps) {
   } else if (feed.status === "ready") {
     body = (
       <div style={READY_STACK}>
-        <MessageBlockList blocks={feed.blocks} />
+        <MessageBlockList blocks={live.blocks} />
         {feed.hasMore ? (
           <div style={OLDER_ROW}>
             <Button variant="secondary" loading={loadingOlder} onClick={requestOlder}>
@@ -157,11 +176,62 @@ function ConversationPage(_props: PageProps) {
 
   return (
     <PageSurface title={t("page.conversation.title")} scroll="page">
-      <section aria-label={t("page.conversation.title")} style={PAGE_BODY}>
+      <section
+        ref={scroller}
+        aria-label={t("page.conversation.title")}
+        style={PAGE_BODY}
+        data-testid="conversation-scroller"
+      >
         {body}
+        {live.hasUnseen ? (
+          <div style={OLDER_ROW}>
+            {/* Only while something is below the fold: a control that is always
+                there tells the reader nothing about where they are. */}
+            <Button variant="secondary" onClick={live.jumpToLatest} data-testid="jump-latest">
+              {t("page.conversation.loadOlder")}
+            </Button>
+          </div>
+        ) : null}
       </section>
+      <Composer
+        value={live.draft}
+        onChange={live.setDraft}
+        onSend={live.submit}
+        onStop={live.composer.stop}
+        state={live.composer.state}
+        error={live.composer.error}
+        notice={noticeText(live.composer.notice, t)}
+      />
     </PageSurface>
   );
+}
+
+/**
+ * The sentence for a notice code.
+ *
+ * The codes are the state machine's, the words are the page's: keeping them apart
+ * is what lets one state machine serve two shells whose phrasing may differ.
+ *
+ * @param notice the code, or `null`
+ * @param t the translator
+ * @returns the sentence, or `null` when there is no notice
+ */
+function noticeText(
+  notice: ReturnType<typeof useConversationLive>["composer"]["notice"],
+  t: ReturnType<typeof useT>,
+): string | null {
+  switch (notice) {
+    case "queued":
+      return t("page.conversation.retryLater");
+    case "stopped":
+      return t("page.composer.stopped");
+    case "stopping":
+      return t("page.composer.streaming");
+    case "awaiting-approval":
+      return t("page.conversation.retryLater");
+    default:
+      return null;
+  }
 }
 
 /** Registration for the main conversation page. */

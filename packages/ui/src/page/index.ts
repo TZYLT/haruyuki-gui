@@ -48,6 +48,20 @@ export {
   type LiveFeedValue,
   type LiveState,
 } from "./live-feed.js";
+export {
+  ConversationTransportProvider,
+  UNAVAILABLE_TRANSPORT,
+  useConversationTransport,
+  type ConversationTransport,
+  type ConversationTransportProviderProps,
+} from "./conversation-transport.js";
+export {
+  DRAFT_WRITE_DELAY_MS,
+  mergeBlocks,
+  useConversationLive,
+  type ConversationLive,
+  type ConversationLiveOptions,
+} from "./pages/conversation-live.js";
 export { MessageBlock, MessageBlockList } from "./message/index.js";
 export {
   Composer,

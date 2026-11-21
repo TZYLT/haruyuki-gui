@@ -32,12 +32,18 @@
 /** How close to the bottom still counts as "at the bottom", in pixels. */
 export const FOLLOW_THRESHOLD_PX = 24;
 
-/** The scroll container, narrowed to what this module actually uses. */
+/**
+ * The scroll container, narrowed to what this module actually uses.
+ *
+ * `scrollTo` is optional on purpose: a plain element in a test environment, and
+ * an older browser, may not have it. The follower then sets `scrollTop`, which
+ * every scrollable element has, rather than assuming the newer method exists.
+ */
 export interface ScrollTarget {
   readonly scrollTop: number;
   readonly scrollHeight: number;
   readonly clientHeight: number;
-  scrollTo(options: { readonly top: number }): void;
+  scrollTo?(options: { readonly top: number }): void;
 }
 
 /** What the page reads to decide whether to draw the affordance. */
@@ -68,6 +74,26 @@ export interface ScrollFollower {
   preservingAnchor(mutate: () => void): void;
   /** Scroll to the bottom and start following again. */
   jumpToLatest(): void;
+}
+
+/**
+ * Move one container to an absolute offset.
+ *
+ * `scrollTo` when the element has it, `scrollTop` otherwise: the property is
+ * universal, and a follower that assumed the method exists would throw inside the
+ * one place a reader is watching the page move.
+ *
+ * @param node the container
+ * @param top the offset to move to
+ */
+function scrollNodeTo(node: ScrollTarget, top: number): void {
+  if (typeof node.scrollTo === "function") {
+    node.scrollTo({ top });
+
+    return;
+  }
+
+  (node as { scrollTop: number }).scrollTop = top;
 }
 
 /**
@@ -106,7 +132,7 @@ export function createScrollFollower(target: () => ScrollTarget | null): ScrollF
     selfScroll = true;
 
     try {
-      node.scrollTo({ top: node.scrollHeight });
+      scrollNodeTo(node, node.scrollHeight);
     } finally {
       // Cleared synchronously: `scrollTo` fires its event in the same task in
       // every browser this runs in, and a flag that outlived the call would
@@ -166,7 +192,7 @@ export function createScrollFollower(target: () => ScrollTarget | null): ScrollF
 
       if (after === before) return;
 
-      node.scrollTo({ top: node.scrollTop + (after - before) });
+      scrollNodeTo(node, node.scrollTop + (after - before));
 
       setState({ following: false, hasUnseen: fromBottom > FOLLOW_THRESHOLD_PX });
     },
