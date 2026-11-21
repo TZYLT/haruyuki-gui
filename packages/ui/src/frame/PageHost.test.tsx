@@ -6,6 +6,11 @@
  * page hides instead of closing (the document has to keep it), a page that
  * throws is retried by remounting it with the same props, and the page's four
  * host verbs are wired to the frame's stores rather than to the dock's state.
+ *
+ * The fourth is the box: the dock sizes its own panel wrapper, so the filled
+ * element this component renders is what a page's surface resolves its height
+ * against. It is asserted here in the markup; the rule that gives it a definite
+ * height lives in the frame stylesheet, which a package test may not read.
  */
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -14,6 +19,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IDockviewPanelProps } from "dockview-react";
 
 import { LocaleProvider } from "../i18n/index.js";
+import { PageSurface } from "../page/PageSurface.js";
 import type { PageProps, PageRegistry } from "../page/index.js";
 
 import { createBadgeStore } from "./badge.js";
@@ -57,9 +63,9 @@ function panelProps(
   };
 }
 
-/** @param ui the host tree @param host the frame host to provide */
-function mount(ui: ReactElement, host: FrameHost): void {
-  render(
+/** @param ui the host tree @param host the frame host to provide @returns the render result */
+function mount(ui: ReactElement, host: FrameHost): ReturnType<typeof render> {
+  return render(
     <LocaleProvider locale="en">
       <FrameHostProvider value={host}>{ui}</FrameHostProvider>
     </LocaleProvider>,
@@ -105,7 +111,14 @@ describe("PageHost", () => {
     const host = hostOf(registry);
     const { props, close } = panelProps("mystery", "mystery-1");
 
-    mount(<PageHost {...props} />, host);
+    const { container } = mount(<PageHost {...props} />, host);
+
+    // The placeholder still fills the panel: a page this build does not know is
+    // drawn in the same box as one it does.
+    const box = container.querySelector<HTMLElement>(".hz-page-host");
+
+    expect(box).not.toBeNull();
+    expect(box?.contains(screen.getByRole("button", { name: "Close (hide only)" }))).toBe(true);
 
     screen.getByRole("button", { name: "Close (hide only)" }).click();
 
@@ -128,8 +141,12 @@ describe("PageHost", () => {
     const host = hostOf(registryWith(Boom));
     const { props } = panelProps("demo", "demo-1");
 
-    mount(<PageHost {...props} />, host);
+    const { container } = mount(<PageHost {...props} />, host);
+
     expect(screen.getByRole("alert").textContent).toContain("This page stopped working");
+    // A page that threw still sits in the box the panel gave it; the boundary
+    // replaces the page, not the host's layout.
+    expect(container.querySelector(".hz-page-host [role='alert']")).not.toBeNull();
 
     broken = false;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -175,5 +192,47 @@ describe("PageHost", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open conversation" }));
 
     expect(host.openPage).toHaveBeenCalledWith("conversation", { topic: "a" });
+  });
+
+  it("mounts a page in a filled box without adding a surface or a tab stop", () => {
+    const Demo = (): ReactElement => (
+      <PageSurface toolbar={<button type="button">Refresh</button>} scroll="surface">
+        <input aria-label="Query" />
+      </PageSurface>
+    );
+    const host = hostOf(registryWith(Demo));
+    const { props } = panelProps("demo", "demo-1");
+    const { container } = mount(<PageHost {...props} />, host);
+
+    const box = container.querySelector<HTMLElement>(".hz-page-host");
+    const surface = box?.querySelector<HTMLElement>(".hz-surface");
+
+    expect(box).not.toBeNull();
+    expect(box?.tagName).toBe("DIV");
+    // The host is a container, not a control: a tab stop here would sit between
+    // the dock's tab and the page's first control.
+    expect(box?.hasAttribute("tabindex")).toBe(false);
+
+    // The page's own surface is the direct child of the box, and the page owns
+    // which layer scrolls; the host does not wrap it in a second surface.
+    expect(surface?.parentElement).toBe(box);
+    expect(surface?.getAttribute("data-scroll")).toBe("surface");
+    expect(box?.querySelector(".hz-surface__body--scroll")).not.toBeNull();
+    expect(container.querySelectorAll(".hz-surface")).toHaveLength(1);
+
+    // Document order through the host: the page's toolbar comes before its own
+    // body control, and each one takes focus when reached.
+    const controls = Array.from(
+      box?.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href]") ?? [],
+    );
+
+    expect(
+      controls.map((control) => control.getAttribute("aria-label") ?? control.textContent),
+    ).toEqual(["Refresh", "Query"]);
+
+    for (const control of controls) {
+      control.focus();
+      expect(document.activeElement).toBe(control);
+    }
   });
 });

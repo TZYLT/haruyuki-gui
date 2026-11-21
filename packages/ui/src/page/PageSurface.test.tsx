@@ -10,7 +10,7 @@
  */
 
 // @vitest-environment jsdom
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { ALL_TOKEN_SLOTS } from "../tokens/index.js";
@@ -55,6 +55,45 @@ function styleElement(): HTMLStyleElement {
   if (!(style instanceof HTMLStyleElement)) throw new Error("the surface style element is missing");
 
   return style;
+}
+
+/**
+ * Read one rule's declarations out of a stylesheet.
+ *
+ * jsdom applies no CSS, so the sheet is asserted as the text it emits. The
+ * whitespace is collapsed so a reformat does not rewrite the expectation.
+ *
+ * @param css the stylesheet text
+ * @param selector the rule's selector, matched exactly
+ * @returns the declarations between the rule's braces
+ */
+function ruleOf(css: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(css);
+
+  if (match === null) throw new Error(`the stylesheet has no ${selector} rule`);
+
+  return (match[1] ?? "").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * The controls a keyboard can reach through, in document order.
+ *
+ * @param root the subtree to read
+ * @returns its focusable controls
+ */
+function focusablesIn(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href]"));
+}
+
+/**
+ * The name an assertion can use for a control.
+ *
+ * @param element a focusable control
+ * @returns its accessible label when it has one, otherwise its text
+ */
+function labelOf(element: HTMLElement): string {
+  return element.getAttribute("aria-label") ?? element.textContent ?? "";
 }
 
 describe("PageSurface", () => {
@@ -121,16 +160,25 @@ describe("PageSurface", () => {
 
     rerender(
       <PageSurface scroll="page">
-        <p>Body</p>
+        <div data-testid="scroller" style={{ height: "100%", overflowY: "auto" }}>
+          <p>Body</p>
+        </div>
       </PageSurface>,
     );
 
     const pageBody = surfaceOf(container).querySelector<HTMLElement>(".hz-surface__body");
+    const scroller = screen.getByTestId("scroller");
 
     expect(surfaceOf(container).getAttribute("data-scroll")).toBe("page");
     // Page mode hands scrolling to the page, so it must not carry the surface's
     // scroll class -- two scroll containers on one screen is the failure.
     expect(pageBody?.classList.contains("hz-surface__body--scroll")).toBe(false);
+
+    // jsdom computes inline styles even though it applies no stylesheet, so the
+    // page's own scroller is observable here. The body the surface renders has
+    // no overflow from any class or inline style of its own.
+    expect(getComputedStyle(scroller).overflowY).toBe("auto");
+    expect(getComputedStyle(pageBody as HTMLElement).overflowY).not.toMatch(/auto|scroll/);
   });
 
   it("keeps the footer after the body in the DOM", () => {
@@ -172,6 +220,17 @@ describe("PageSurface", () => {
       expect(RENDERED_CLASSES.has(match[1] ?? "")).toBe(true);
     }
 
+    // The surface is a flex column, so it needs a bounded parent: a
+    // content-sized root would let the body push the footer out of the panel.
+    // The body's `min-height: 0` is what lets the flex item shrink below its
+    // content, which is the difference between scrolling and stretching.
+    expect(ruleOf(css, ".hz-surface")).toContain("height: 100%");
+    expect(ruleOf(css, ".hz-surface")).toContain("min-height: 0");
+    expect(ruleOf(css, ".hz-surface")).not.toMatch(/\boverflow/);
+    expect(ruleOf(css, ".hz-surface__body")).toContain("min-height: 0");
+    expect(ruleOf(css, ".hz-surface__body")).not.toMatch(/\boverflow/);
+    expect(ruleOf(css, ".hz-surface__body--scroll")).toMatch(/overflow-y:\s*auto/);
+
     // One scroll axis for the whole surface: the only overflow declaration is
     // the surface-mode body modifier. Page mode must not gain one here.
     expect(css.match(/\boverflow(?:-[xy])?:/g) ?? []).toHaveLength(1);
@@ -182,7 +241,7 @@ describe("PageSurface", () => {
     expect(css).not.toMatch(/outline\s*:\s*(?:none|0)\b/);
   });
 
-  it("keeps toolbar controls in the tab order and does not make the surface a tab stop", () => {
+  it("keeps page controls in the tab order and does not make the surface a tab stop", () => {
     const { container } = render(
       <PageSurface
         toolbar={
@@ -193,22 +252,83 @@ describe("PageSurface", () => {
         }
         scroll="surface"
       >
-        <p>Body</p>
+        <input aria-label="Query" />
       </PageSurface>,
     );
-    const toolbar = surfaceOf(container).querySelector<HTMLElement>(".hz-surface__toolbar");
+    const surface = surfaceOf(container);
+    const toolbar = surface.querySelector<HTMLElement>(".hz-surface__toolbar");
+    const body = surface.querySelector<HTMLElement>(".hz-surface__body");
     const buttons = Array.from(toolbar?.querySelectorAll("button") ?? []);
     const refresh = screen.getByRole("button", { name: "Refresh" });
 
     expect(buttons.map((button) => button.textContent)).toEqual(["Refresh", "Filter"]);
+
+    // Document order, not a guessed order: the toolbar is drawn before the
+    // body, so its controls come first and the page's own follow.
+    expect(focusablesIn(surface).map(labelOf)).toEqual(["Refresh", "Filter", "Query"]);
+
+    for (const control of focusablesIn(surface)) {
+      control.focus();
+      expect(document.activeElement).toBe(control);
+    }
+
     expect(refresh.tagName).toBe("BUTTON");
     expect(refresh.tabIndex).toBe(0);
 
-    refresh.focus();
-    expect(document.activeElement).toBe(refresh);
-
     // A container that takes focus itself would insert a stop with no action and
     // would sit between the page and its toolbar.
-    expect(surfaceOf(container).hasAttribute("tabindex")).toBe(false);
+    expect(surface.hasAttribute("tabindex")).toBe(false);
+    expect(toolbar?.hasAttribute("tabindex")).toBe(false);
+    expect(body?.hasAttribute("tabindex")).toBe(false);
+  });
+
+  it("keeps focus in a page-mode body across a re-render", () => {
+    let focused = 0;
+    let blurred = 0;
+    const field = () => (
+      <input
+        aria-label="Query"
+        defaultValue="needle"
+        onFocus={() => {
+          focused += 1;
+        }}
+        onBlur={() => {
+          blurred += 1;
+        }}
+      />
+    );
+
+    const { container, rerender } = render(
+      <PageSurface scroll="page" toolbar={<button type="button">Refresh</button>}>
+        {field()}
+      </PageSurface>,
+    );
+    const control = screen.getByRole("textbox", { name: "Query" });
+
+    control.focus();
+
+    expect(document.activeElement).toBe(control);
+    expect(focused).toBe(1);
+
+    // Page mode keeps the DOM the page built: the surface contributes no scroll
+    // class and no focus handling, so focus survives only because the node is
+    // the same one. A remount would drop the caret of a page that scrolls its
+    // own content and would make the keyboard path look like it works while
+    // losing the position the user had.
+    rerender(
+      <PageSurface scroll="page" toolbar={<button type="button">Refresh again</button>}>
+        {field()}
+      </PageSurface>,
+    );
+
+    expect(screen.getByRole("button", { name: "Refresh again" })).toBeDefined();
+    expect(surfaceOf(container).getAttribute("data-scroll")).toBe("page");
+    expect(surfaceOf(container).querySelector(".hz-surface__body--scroll")).toBeNull();
+    expect(document.activeElement).toBe(control);
+    expect(focused).toBe(1);
+    expect(blurred).toBe(0);
+
+    fireEvent.keyDown(control, { key: "a" });
+    expect(document.activeElement).toBe(control);
   });
 });

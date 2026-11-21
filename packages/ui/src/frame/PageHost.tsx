@@ -14,6 +14,12 @@
  * render usually threw from state that a plain re-render would reproduce, and
  * the retry has to keep the same props. Remounting is therefore expressed as a
  * changing React key over the same element, not as a different element.
+ *
+ * The component also owns the page's box. The dock sizes its own panel wrapper,
+ * not this mount point, so this element is the one guarantee a page gets: a
+ * filled area of a definite height that cannot grow with the page. It draws
+ * nothing and scrolls nothing; the page still composes its own surface inside
+ * it, which is what keeps one page from looking like a second shell.
  */
 
 import { Component, Fragment, type ErrorInfo, type ReactElement, type ReactNode } from "react";
@@ -66,25 +72,33 @@ export function PageHost(props: IDockviewPanelProps<PagePanelParams>): ReactElem
   const pageId = pageIdOfPanel(props);
   const definition = host.registry.get(pageId);
   const tabId = props.api.id;
-
-  if (definition === undefined) {
-    return <UnknownPage pageId={pageId} onHide={() => host.hideTab(tabId)} />;
-  }
-
-  const Component = definition.component;
+  const Component = definition?.component;
 
   return (
-    <PageBoundary title={t("page.frame.error.title")}>
-      <Component
-        instanceId={tabId}
-        params={pageParamsOf(props.params)}
-        active={props.api.isActive}
-        visible={props.api.isVisible}
-        setTitle={(title) => props.api.setTitle(title)}
-        setBadge={(count) => host.badges.set(tabId, count)}
-        openPage={(next, nextParams) => host.openPage(next, nextParams)}
-        close={() => host.closeTab(tabId)}
-      />
-    </PageBoundary>
+    // Dockview fills its own part wrapper, but the page root would still be
+    // measured against a parent whose height it does not control. This box does
+    // control it: `height: 100%` gives the page a definite area and
+    // `min-height: 0` stops a long page from growing it, so the page's own
+    // surface scrolls instead of stretching the panel. Deliberately no
+    // `overflow` and no `tabIndex`: the page owns the single scroll axis and
+    // the surface adds no tab stop of its own.
+    <div className="hz-page-host">
+      {Component === undefined ? (
+        <UnknownPage pageId={pageId} onHide={() => host.hideTab(tabId)} />
+      ) : (
+        <PageBoundary title={t("page.frame.error.title")}>
+          <Component
+            instanceId={tabId}
+            params={pageParamsOf(props.params)}
+            active={props.api.isActive}
+            visible={props.api.isVisible}
+            setTitle={(title) => props.api.setTitle(title)}
+            setBadge={(count) => host.badges.set(tabId, count)}
+            openPage={(next, nextParams) => host.openPage(next, nextParams)}
+            close={() => host.closeTab(tabId)}
+          />
+        </PageBoundary>
+      )}
+    </div>
   );
 }

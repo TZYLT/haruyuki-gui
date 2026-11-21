@@ -41,6 +41,18 @@
   min-width: 0;
 }
 
+/* The page's mount point inside a dock panel.
+   Dockview fills its own part wrapper, but the page root would have no height
+   of its own to resolve against, so a page surface would collapse or grow with
+   its content. A definite height plus `min-height: 0` makes this a box a long
+   page cannot stretch; the surface inside scrolls its own body instead. No
+   `overflow` here on purpose: this element is containment, not a second scroll
+   area, and the page owns the one axis. */
+.hz-page-host {
+  height: 100%;
+  min-height: 0;
+}
+
 .hz-frame__empty {
   display: flex;
   flex-direction: column;

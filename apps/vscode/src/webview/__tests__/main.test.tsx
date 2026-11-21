@@ -58,6 +58,10 @@ describe("webview entry", () => {
       expect(container.textContent).toContain("Conversation");
       expect(container.textContent).toContain("Navigation");
       expect(container.textContent).toContain("Files");
+      // The same page box the desktop dock uses: the panel shell mounts pages
+      // through the shared host, so the page's own surface is a direct child of
+      // the filled `hz-page-host` element rather than of the dock's wrapper.
+      expect(container.querySelector(".hz-page-host > .hz-surface")).not.toBeNull();
     });
   });
 
