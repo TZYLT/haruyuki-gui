@@ -39,6 +39,14 @@ const ALLOWLIST = new Map([
   // are still checked against `capabilities.json`, so a misspelling stays red.
   ["apps/desktop/src/main/runtime/conversation.ts", ["agent.list", "conversation.list"]],
   ["apps/desktop/src/main/runtime/conversation-history.ts", ["message.list"]],
+  // Stopping a turn is a click handler's job, and its reply is one sentence to
+  // show: a generic dispatch here would mean every shell writing its own
+  // reading of the reply. The name is checked against the table like the rest.
+  ["apps/desktop/src/renderer/turn-abort.ts", ["message.abort"]],
+  // Sending is the one call a page makes on its own behalf, and both shells make
+  // it from one module each so the wire body is written once per shell.
+  ["apps/desktop/src/main/runtime/conversation-send.ts", ["message.send", "conversation.switch"]],
+  ["apps/vscode/src/host/conversation-send.ts", ["message.send", "conversation.switch"]],
   // The panel reaches the same three calls through one module, so the names stay
   // in one place there too.
   [
