@@ -316,6 +316,9 @@ export const BRIDGE_CHANNEL_NAMES = Object.freeze({
   prefsSave: "bridge:control.prefs.save",
   prefsState: "bridge:control.prefs.state",
   conversationHistory: "bridge:control.conversation.history",
+  conversationSend: "bridge:control.conversation.send",
+  draftRead: "bridge:control.draft.read",
+  draftWrite: "bridge:control.draft.write",
   commandInvoke: "bridge:control.command.invoke",
   terminalAck: "bridge:stream.terminal.ack",
   terminalNotice: "bridge:stream.terminal.notice",
@@ -375,6 +378,15 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // blocks, not messages, because the content model belongs to a Node package the
   // renderer may only type-import.
   CONVERSATION_HISTORY_CHANNEL,
+  // Sending one message into the conversation the page is showing. The reply is
+  // the dispatcher's three arms, not a boolean: a page has to be able to say why
+  // a message did not leave.
+  BRIDGE_CHANNEL_NAMES.conversationSend,
+  // The draft pair, one conversation at a time. Kept out of the layout document
+  // on purpose: a draft is unsent text, not a window arrangement, and it has to
+  // survive the window closing.
+  BRIDGE_CHANNEL_NAMES.draftRead,
+  BRIDGE_CHANNEL_NAMES.draftWrite,
   BRIDGE_CHANNEL_NAMES.commandInvoke,
   BRIDGE_CHANNEL_NAMES.terminalAck,
   BRIDGE_CHANNEL_NAMES.terminalNotice,

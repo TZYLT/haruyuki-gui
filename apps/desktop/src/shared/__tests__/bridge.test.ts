@@ -203,6 +203,12 @@ describe("allowlist", () => {
       "bridge:control.prefs.save",
       "bridge:control.prefs.state",
       "bridge:control.conversation.history",
+      // The chat triplet: one message out, and the draft read/write pair the
+      // page types into. Added with the conversation page's composer, and listed
+      // here because this assertion is where a channel addition is declared.
+      "bridge:control.conversation.send",
+      "bridge:control.draft.read",
+      "bridge:control.draft.write",
       "bridge:control.command.invoke",
       "bridge:stream.terminal.ack",
       "bridge:stream.terminal.notice",
