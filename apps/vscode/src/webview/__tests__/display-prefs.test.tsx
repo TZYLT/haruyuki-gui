@@ -215,6 +215,34 @@ describe("the display preference in the panel", () => {
     session.transport.dispose();
   });
 
+  it("paints a pair that arrived before the shell mounted", async () => {
+    // The panel announces itself while the module loads, and the host can answer
+    // before this component's first effect runs. A subscription registered later
+    // never hears about that answer, so the document would keep the editor's own
+    // theme while the controls already showed the remembered pair.
+    const session = createSession();
+
+    session.deliver({
+      kind: "display.prefs",
+      theme: { mode: "dark", contrast: "high" },
+      fontScale: "l",
+    });
+
+    document.documentElement.removeAttribute(THEME_MODE_ATTRIBUTE);
+    document.documentElement.removeAttribute(THEME_CONTRAST_ATTRIBUTE);
+    document.documentElement.removeAttribute(FONT_SCALE_ATTRIBUTE);
+
+    render(await shellElement(session.transport));
+
+    await waitFor(() => {
+      expect(rootAttribute(THEME_MODE_ATTRIBUTE)).toBe("dark");
+      expect(rootAttribute(THEME_CONTRAST_ATTRIBUTE)).toBe("high");
+      expect(rootAttribute(FONT_SCALE_ATTRIBUTE)).toBe("l");
+    });
+
+    session.transport.dispose();
+  });
+
   it("keeps the pair a click chose when the editor switches its theme", async () => {
     const session = createSession();
 

@@ -130,6 +130,16 @@ export function DisplayPrefsShell({ session, children }: DisplayPrefsShellProps)
     return session.displayPrefs.subscribe(paintDisplayPrefs);
   }, [session]);
 
+  useEffect(() => {
+    // The host publishes the remembered pair as soon as the panel announces
+    // itself, which can be before this component's effects run. Relying on the
+    // subscription alone then leaves the document in the editor's own theme
+    // while the controls already say otherwise -- a light gallery drawn on a
+    // dark surface, or the reverse. Painting the value React holds closes that
+    // gap whichever order the two arrive in.
+    paintDisplayPrefs(prefs);
+  }, [prefs]);
+
   return (
     <DisplayPrefsProvider theme={prefs.theme} fontScale={prefs.fontScale} onChange={onChange}>
       {children}
