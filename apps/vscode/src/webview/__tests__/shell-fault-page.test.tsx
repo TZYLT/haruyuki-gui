@@ -1,17 +1,17 @@
 /** @vitest-environment jsdom */
 /**
- * The frame survives a fault.
+ * A fault does not take the page away.
  *
  * The rule this asserts is that a fault covers the status area and does not
- * replace the workspace: the frame is rendered either way, and the layout
- * document it was handed is neither reset nor dropped. That distinction is the
- * whole reason the fault page is composed beside the frame instead of being
- * returned in its place -- a reconnect that found an empty workspace would be a
- * shell that threw the user's arrangement away to show an error.
+ * replace the panel's page: the page is rendered either way, and it keeps
+ * whatever it was showing. That distinction is the whole reason the fault page is
+ * composed beside the page instead of being returned in its place -- a reconnect
+ * that found an empty panel would be a shell that threw the user's content away
+ * to show an error.
  *
- * Mounted through the real entry, so the registry and the frame are the ones the
- * panel actually builds. A stand-in registry here would prove the composition in
- * a tree that never runs.
+ * Mounted through the real entry, so the page and its providers are the ones the
+ * panel actually builds. A stand-in tree here would prove the composition in
+ * something that never runs.
  */
 
 import { waitFor } from "@testing-library/react";
@@ -53,8 +53,8 @@ function createRootContainer(): HTMLElement {
  * Announce the shell, so the panel has a bridge to read a phase from.
  *
  * The entry mounts on import and the transport attaches its listener then, so the
- * handshake has to be dispatched after that; every case awaits the frame first
- * and posts this second.
+ * handshake has to be dispatched after that; every case awaits the page first and
+ * posts this second.
  */
 async function announce(): Promise<void> {
   const { WEBVIEW_BRIDGE_VERSION } = await import("../bridge.js");
@@ -85,8 +85,8 @@ function report(phase: string, failure?: unknown): void {
   );
 }
 
-describe("the fault page and the frame", () => {
-  it("keeps the frame mounted while the fault is shown", async () => {
+describe("the fault page and the panel", () => {
+  it("keeps the page mounted while the fault is shown", async () => {
     const container = createRootContainer();
 
     // The entry mounts itself into this container on import and keeps no unmount
@@ -95,10 +95,10 @@ describe("the fault page and the frame", () => {
 
     await import("../main.js");
 
-    // The frame first: the mount is asynchronous, and the assertion below is
+    // The page first: the mount is asynchronous, and the assertion below is
     // about both being present at once.
     await waitFor(() => {
-      expect(container.querySelector(".hz-frame")).not.toBeNull();
+      expect(container.querySelector(".hz-panel-page")).not.toBeNull();
     });
 
     await announce();
@@ -108,16 +108,16 @@ describe("the fault page and the frame", () => {
       searchedPaths: ["/opt/haruyuki"],
     });
 
-    // Both at once: the page says what is wrong and the workspace is still
+    // Both at once: the fault says what is wrong and the page is still
     // underneath it, not replaced by the message.
     await waitFor(() => {
-      expect(container.querySelector(".hz-frame")).not.toBeNull();
+      expect(container.querySelector(".hz-panel-page")).not.toBeNull();
       expect(container.querySelector("[data-testid='shell-fault']")).not.toBeNull();
     });
 
-    // And the pages the frame was holding are still in the document, which is
-    // what "the layout was not reset" means to a user.
-    expect(container.textContent).toContain("Conversation");
+    // And the page still carries its own surface, which is what "the page was
+    // not taken away" means to a user.
+    expect(container.querySelector(".hz-surface")).not.toBeNull();
   });
 
   it("shows no page while the shell is running", async () => {
@@ -140,7 +140,7 @@ describe("the fault page and the frame", () => {
     });
 
     await waitFor(() => {
-      expect(container.querySelector(".hz-frame")).not.toBeNull();
+      expect(container.querySelector(".hz-panel-page")).not.toBeNull();
     });
 
     await announce();
@@ -163,7 +163,7 @@ describe("the fault page and the frame", () => {
 
     report("ready");
 
-    // A page that stayed after the shell recovered would be a page nobody can
+    // A fault that stayed after the shell recovered would be a page nobody can
     // dismiss.
     await waitFor(() => {
       expect(container.querySelector("[data-testid='shell-fault']")).toBeNull();

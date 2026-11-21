@@ -1,16 +1,17 @@
 /**
- * The panel host: the one place this shell creates a `WebviewPanel`.
+ * The panel host: the one place this shell creates `WebviewPanel`s.
  *
- * Opening the panel is four decisions that only make sense together, and this
+ * Opening a panel is four decisions that only make sense together, and this
  * module is the only place that can make them:
  *
- * 1. **One panel.** The command, the tree item and the status bar are all entry
- *    points to the same panel, so a second creation would either show two docks
- *    side by side or silently replace the first one's document while its frame
- *    path kept posting into it. `open` therefore reveals an existing panel and
- *    only creates one when there is none. A closed panel clears the handle, so
- *    the next `open` builds a genuinely fresh document rather than revealing a
- *    disposed one.
+ * 1. **One panel per page.** A page is what a tab is, so the page id is the key
+ *    every decision is made by: the command, the tree item and the status bar
+ *    all name a page, and the panel for that page is revealed when it already
+ *    exists. Two panels for one page would be two documents of one page -- two
+ *    drafts of the same reply, two scroll positions, two answers to the same
+ *    question -- and no way for the user to say which one the core is talking
+ *    to. A closed panel drops its entry, so the next open for that page builds a
+ *    genuinely fresh document rather than revealing a disposed one.
  * 2. **A retained context.** The panel holds a live document with its own state;
  *    the editor's default is to tear that context down when the panel goes to a
  *    background tab. Restoring it on every return would be a reload the user
@@ -28,15 +29,25 @@
  *    what makes the document send `ready` and a `ready` nobody listens to is a
  *    panel that never connects.
  *
+ * The handle is a map keyed by page id rather than a single slot, because every
+ * later question is asked in the page's vocabulary -- "is this page open",
+ * "reveal that page", "the user closed this page" -- and a positional handle
+ * would have to be translated back into a page at each of those points.
+ *
+ * The titles are a map instead of a constant for the same reason: two panels side
+ * by side under one title are two identically named tabs, and picking the right
+ * one is guesswork. Every page is called the same string today; keeping the
+ * source a map means naming them later is data rather than a second code path.
+ *
  * The resource roots are deliberately two directories and not the workspace:
  * this panel ships its own bundle (`dist/webview`) and its own icon (`media`),
  * and nothing it renders is read from the user's files. A root it does not need
  * is a file it could be tricked into loading.
  *
- * Everything except the panel itself is injected -- the extension root, the
- * editor's language, the diagnostic sink and the template reader -- so the
- * lifetime rules above are exercised against a recording double instead of a
- * running editor.
+ * Everything except the panels themselves is injected -- the extension root, the
+ * editor's language, the diagnostic sink, the title map and the template reader
+ * -- so the lifetime rules above are exercised against a recording double rather
+ * than a running editor.
  */
 
 import { readFileSync } from "node:fs";
@@ -44,16 +55,41 @@ import { readFileSync } from "node:fs";
 import * as vscode from "vscode";
 
 import { FRAME_PROTOCOL_VERSION } from "@haruyuki/protocol";
+import type { PageId } from "@haruyuki/ui";
 
 import { createFramePath, type FramePath } from "./frame-path.js";
 import { createWebviewHtml } from "./html.js";
 import { APP_VERSION, BRIDGE_VERSION } from "../shared/version.js";
 
-/** The panel type the editor registers this document under. */
+/**
+ * The panel type the editor registers this document under.
+ *
+ * One type for every page, because the type is only an identity string here: a
+ * per-page type would be the key the editor restores a panel by, and this shell
+ * restores no panel at all (there is no serializer, and every document is built
+ * from a template read at creation). A type that promised a restore path nothing
+ * implements would be worse than the shared one.
+ */
 export const PANEL_VIEW_TYPE = "haruyuki.panel";
 
-/** The tab title, and the only string a user reads about this panel. */
+/**
+ * The title of a page that has none of its own.
+ *
+ * A page id is a machine name (`conversation`, `tree`), so the tab cannot show it
+ * until somebody writes the human one. Until then every tab reads as the product
+ * name rather than as its page id.
+ */
 export const PANEL_TITLE = "Haruyuki";
+
+/**
+ * The page a caller means when it names none.
+ *
+ * The entry points this shell has -- the command, the tree item, the status bar --
+ * all open the panel to talk to the engine, and the conversation is the page that
+ * does that. Keeping the default here rather than in each caller means the four
+ * entry points cannot disagree about which page a bare `open` means.
+ */
+const DEFAULT_PAGE_ID: PageId = "conversation";
 
 /** Subdirectory of the extension root that holds the bundled document. */
 const WEBVIEW_DIRECTORY = "dist/webview";
@@ -67,6 +103,16 @@ const TEMPLATE_FILE = "index.html";
 /** Diagnostic sink: codes and counters, never a document or a payload. */
 export type PanelLog = (code: string, detail?: Record<string, unknown>) => void;
 
+/**
+ * The tab title of each page, by page id.
+ *
+ * A map rather than a table with a fallback function, because a title is a
+ * property of the page and not of the moment it was opened: two panels of one
+ * page should never be able to differ, and a function would allow exactly that.
+ * Every entry is optional so a page that has no name yet still opens.
+ */
+export type PanelTitles = { readonly [Page in PageId]?: string };
+
 /** Everything the host needs from the shell that creates it. */
 export interface PanelHostOptions {
   /** `context.extensionUri`: the package root the two resource roots hang off. */
@@ -79,6 +125,14 @@ export interface PanelHostOptions {
    * here would be a second table that can disagree with the first.
    */
   readonly language: string;
+  /**
+   * The tab title to use for each page, when this build has a name for it.
+   *
+   * Omitted entries open under {@link PANEL_TITLE}. Injected rather than owned
+   * because the page names belong to the page catalogue and its translation, not
+   * to the module that creates a tab.
+   */
+  readonly titles?: PanelTitles;
   /** Diagnostic sink for the lifecycle this module owns. */
   readonly log?: PanelLog;
   /**
@@ -95,7 +149,7 @@ export interface PanelHostOptions {
    * Called once per created panel, immediately after its document is filled and
    * before the first announcement: the document is a live listener at that
    * point, so a frame posted before the link exists would reach it with no way
-   * back. Omitted means this build has no core behind the panel, and the panel
+   * back. Omitted means this build has no core behind the panels, and each panel
    * then renders its own document with nothing on the other end.
    */
   readonly createLink?: PanelLinkFactory;
@@ -103,14 +157,22 @@ export interface PanelHostOptions {
 
 /** The handle the extension entry keeps, and the one `deactivate` calls. */
 export interface PanelHost {
-  /** Create the panel, or reveal it when one is already open. Idempotent. */
-  open(): void;
-  /** Dispose the panel and everything it owns. Idempotent. */
+  /**
+   * Create the page's panel, or reveal it when that page already has one.
+   *
+   * No argument means {@link DEFAULT_PAGE_ID}, which is what every caller in this
+   * shell means: they are entry points to the conversation, not to a particular
+   * editor tab.
+   *
+   * @param pageId the page the panel should show
+   */
+  open(pageId?: PageId): void;
+  /** Dispose every page's panel and everything they own. Idempotent. */
   close(): Promise<void>;
 }
 
 /**
- * The two directions between this panel and the core.
+ * The two directions between one panel and the core.
  *
  * This host creates the panel and its document; it does not create the core or
  * the paths to it. The composition root builds those and hands one link back for
@@ -127,8 +189,15 @@ export interface PanelLink {
 /** @param panel the panel just created @returns its link, or `null` for a panel-only build */
 export type PanelLinkFactory = (panel: vscode.WebviewPanel) => PanelLink;
 
-/** The one panel this host may have open. */
+/**
+ * One open panel and everything it owns.
+ *
+ * The page id travels with the panel because every teardown needs the key back:
+ * the disposal listener and `close` both have to remove exactly the entry they
+ * released, and a panel cannot tell you which page it is.
+ */
 type Live = {
+  readonly pageId: PageId;
   readonly panel: vscode.WebviewPanel;
   readonly framePath: FramePath;
   readonly link: PanelLink | null;
@@ -136,22 +205,40 @@ type Live = {
 };
 
 /**
+ * Release the subscriptions one panel installed, in the order they depend on.
+ *
+ * The replay point goes first so no `boot` can be posted into a panel that is
+ * about to be disposed; the document's subscription goes next, so a message that
+ * arrives during the teardown cannot reach a link that has already let go; the
+ * link goes last, because disposing it is what clears the posters the next
+ * document will install. Both teardown paths share this function so the order
+ * cannot drift between the two places that release a panel.
+ *
+ * @param live the panel being released
+ */
+function releasePanel(live: Live): void {
+  live.framePath.dispose();
+  live.inbound?.dispose();
+  live.link?.dispose();
+}
+
+/**
  * Build the panel host.
  *
- * The handle owns at most one panel and no module-level state, so two hosts in
- * one process cannot reach each other's document. Nothing is created here and
+ * The handle owns a map of panels and no module-level state, so two hosts in one
+ * process cannot reach each other's documents. Nothing is created here and
  * nothing is read: a host that is never opened costs one closure and nothing
  * else.
  *
- * @param options the extension root, the language and the diagnostic sink
+ * @param options the extension root, the language, the titles and the sink
  * @returns the opener the extension entry installs
  */
 export function createPanelHost(options: PanelHostOptions): PanelHost {
   const log = options.log ?? ((): void => undefined);
   const readTemplate = options.readTemplate ?? defaultReadTemplate;
 
-  /** At most one panel, and exactly the one whose `onDidDispose` has not fired. */
-  let live: Live | null = null;
+  /** The open panels, one per page: exactly those whose `onDidDispose` has not fired. */
+  const panels = new Map<PageId, Live>();
 
   /** The two roots, resolved on first use so activation joins nothing. */
   let roots: { readonly webview: vscode.Uri; readonly media: vscode.Uri } | null = null;
@@ -159,7 +246,7 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
   /** The template, read once per host: it cannot change while this one lives. */
   let template: string | null = null;
 
-  /** Resolve the two directories this panel is allowed to read. */
+  /** Resolve the two directories a panel is allowed to read. */
   function resolveRoots(): { readonly webview: vscode.Uri; readonly media: vscode.Uri } {
     roots ??= {
       webview: vscode.Uri.joinPath(options.extensionUri, WEBVIEW_DIRECTORY),
@@ -180,6 +267,16 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
     }
 
     return template;
+  }
+
+  /**
+   * The tab title for a page.
+   *
+   * @param pageId the page about to be shown
+   * @returns its configured title, or the product name
+   */
+  function titleFor(pageId: PageId): string {
+    return options.titles?.[pageId] ?? PANEL_TITLE;
   }
 
   /**
@@ -206,28 +303,32 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
   }
 
   return {
-    open(): void {
-      if (live !== null) {
-        // Revealing is the whole of a second open: the document, its frame path
-        // and its pending commands are the ones already running.
-        live.panel.reveal();
+    open(pageId: PageId = DEFAULT_PAGE_ID): void {
+      const existing = panels.get(pageId);
 
-        log("PANEL_REVEALED", {});
+      if (existing !== undefined) {
+        // Revealing is the whole of a second open of one page: the document, its
+        // frame path and its pending commands are the ones already running. A
+        // second document would be a second answer to the same question, with
+        // nothing on screen to say which one the core is talking to.
+        existing.panel.reveal();
+
+        log("PANEL_REVEALED", { page: pageId });
 
         return;
       }
 
       const panel = vscode.window.createWebviewPanel(
         PANEL_VIEW_TYPE,
-        PANEL_TITLE,
+        titleFor(pageId),
         vscode.ViewColumn.Active,
         {
           // The document must be allowed to run its own bundle; without this the
           // panel renders an empty frame and no error.
           enableScripts: true,
-          // The document carries live state (a dock layout, a scroll position,
-          // a terminal buffer). Rebuilding it on every return to the tab would
-          // be a reload the user sees, so the context is retained.
+          // The document carries live state (a scroll position, a selection, a
+          // composer draft). Rebuilding it on every return to the tab would be a
+          // reload the user sees, so the context is retained.
           retainContextWhenHidden: true,
           // Two directories, not the workspace: this panel reads only what it
           // ships, and a root it does not need is a file it could load.
@@ -250,12 +351,15 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
         // A link that cannot be built is the same state as a build that ships no
         // core: the panel still opens, and the log says what is missing. Throwing
         // here would leave a created panel with no document and no handle.
-        log("PANEL_LINK_FAILED", { reason: error instanceof Error ? error.name : "unknown" });
+        log("PANEL_LINK_FAILED", {
+          page: pageId,
+          reason: error instanceof Error ? error.name : "unknown",
+        });
       }
 
       // Then the replay point, immediately: it must exist before the first frame
       // can arrive, and its initial announcement is what tells the document which
-      // protocol versions it is speaking. Constructed before `live` is assigned
+      // protocol versions it is speaking. Constructed before the entry is written
       // so a failure here leaves no half-built handle behind.
       const framePath = createFramePath(panel, {
         appVersion: APP_VERSION,
@@ -277,48 +381,56 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
           });
         } catch (error) {
           log("PANEL_INBOUND_SUBSCRIBE_FAILED", {
+            page: pageId,
             reason: error instanceof Error ? error.name : "unknown",
           });
         }
       }
 
-      live = { panel, framePath, link, inbound };
+      panels.set(pageId, { pageId, panel, framePath, link, inbound });
 
       framePath.announce();
 
-      // One subscription, and it clears the handle rather than only the frame
-      // path: the next `open` must build a new document, not reveal this one.
+      // One subscription, and it removes this page's entry rather than only the
+      // frame path: the next open of this page must build a new document, not
+      // reveal this one. The entry is looked up by page id and then compared to
+      // this panel, so a listener left over from a replaced panel frees nothing
+      // on behalf of the one now holding that page.
       panel.onDidDispose(() => {
-        if (live?.panel !== panel) return;
+        const current = panels.get(pageId);
 
-        live = null;
-        framePath.dispose();
-        inbound?.dispose();
-        link?.dispose();
+        if (current?.panel !== panel) return;
 
-        log("PANEL_DISPOSED", {});
+        panels.delete(pageId);
+        releasePanel(current);
+
+        log("PANEL_DISPOSED", { page: pageId });
       });
 
-      log("PANEL_OPENED", {});
+      log("PANEL_OPENED", { page: pageId });
     },
 
     async close(): Promise<void> {
-      const current = live;
+      if (panels.size === 0) return;
 
-      if (current === null) return;
+      // A snapshot: disposing a panel runs the listeners installed above, and a
+      // loop over a map those listeners mutate skips entries.
+      const open = [...panels.values()];
 
-      live = null;
+      for (const live of open) {
+        // Cleared first, so the panel's own listener finds no entry and cannot
+        // free the frame path a second time.
+        panels.delete(live.pageId);
 
-      // The frame path goes first so no replay can be posted into a panel that
-      // is about to be disposed; the disposal itself is what tears the document
-      // down, and its own listener then sees a handle that is already gone.
-      current.framePath.dispose();
-      current.inbound?.dispose();
-      current.link?.dispose();
+        // Released before the disposal for the same reason as above: the frame
+        // path goes first so no replay can be posted into a panel that is about
+        // to be disposed, and the disposal itself is what tears the document
+        // down.
+        releasePanel(live);
+        live.panel.dispose();
 
-      current.panel.dispose();
-
-      log("PANEL_CLOSED", {});
+        log("PANEL_CLOSED", { page: live.pageId });
+      }
     },
   };
 }

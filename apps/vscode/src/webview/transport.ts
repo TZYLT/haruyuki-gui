@@ -1,8 +1,8 @@
 /**
- * The webview's transport seam: the bridge, the window listener, and the layout
- * store React reads.
+ * The webview's transport seam: the bridge, the window listener, and the stores
+ * React reads.
  *
- * The panel has four moving parts and this module is where they meet:
+ * The panel has these moving parts and this module is where they meet:
  *
  * - {@link createWebviewBridge} owns the message vocabulary and the version
  *   guard. It does not know how messages arrive, which keeps it testable
@@ -15,11 +15,6 @@
  *   here rather than in the bridge because batching is a rendering policy (one
  *   ack per 32 KiB plus a 16 ms deadline), while the bridge only knows how to
  *   write one message on the wire.
- * - The layout document is an external store rather than React state. The frame
- *   needs a synchronous read (it compares the document it was handed against
- *   the one it applied) and it must never miss a change that lands between a
- *   render and its effect, which is exactly the contract
- *   `useSyncExternalStore` provides and `useState` plus an effect does not.
  * - The display preference travels on this same channel: the host publishes the
  *   axes it has stored, the panel answers with the pair a page's control chose.
  *   It is read here rather than added to the bridge because it is a shell
@@ -30,26 +25,10 @@
  * - The conversation feed travels on it too: the host publishes which
  *   conversation the page shows, the page asks for a page and receives blocks
  *   parsed in the host, where `@haruyuki/core` can be imported.
- *
- * Why the document stays in memory in this build
- *   Writing it back needs a save request on the host, and this wave does not
- *   carry one: the message family between the panel and the extension host is
- *   `boot`/`frame`/`command.reply`/`status` in, and
- *   `ready`/`command.invoke`/`terminal.ack`/`action` out. So a drag inside the
- *   dock updates this store and nothing else, and a reload of the panel returns
- *   to the default document. That is the honest state of the wiring rather than
- *   an omission: a save no host answers would look like persistence and lose the
- *   user's arrangement at the next restart instead of at the next reload.
- *
- * Why the revision is local
- *   The frame treats a `doc` prop as foreign until it is told something changed,
- *   so it needs a counter, and the document's own version field cannot serve as
- *   one (two documents can share it). The revision therefore only ever moves
- *   inside this module, incremented by the one call that replaces the document.
  */
 
 import { useSyncExternalStore } from "react";
-import type { Block, LayoutDoc } from "@haruyuki/protocol";
+import type { Block } from "@haruyuki/protocol";
 
 import {
   FONT_SCALES,
@@ -76,91 +55,6 @@ import {
   type VsCodeApi,
 } from "./bridge.js";
 import { faultOf, type ShellFaultAction, type FaultInput } from "./errors/fault.js";
-import { applyLayoutChange, readLayout } from "./layout.js";
-
-/** The layout document plus the revision the frame compares against. */
-export interface LayoutState {
-  readonly doc: LayoutDoc;
-  readonly revision: number;
-}
-
-/** The store the frame reads; every member is stable for the store's lifetime. */
-export interface LayoutStore {
-  /**
-   * Read the current state.
-   *
-   * The returned object is stable: two calls with no intervening change return
-   * the same reference, which is what `useSyncExternalStore` requires.
-   *
-   * @returns the current document and revision
-   */
-  getSnapshot(): LayoutState;
-
-  /**
-   * Observe changes.
-   *
-   * @param listener called synchronously after a change
-   * @returns a function that removes this listener; calling it twice is safe
-   */
-  subscribe(listener: () => void): () => void;
-
-  /**
-   * Replace the document the frame produced.
-   *
-   * The document identity is kept, because the frame compares it by reference:
-   * `applyLayoutChange` hands the same object back for exactly that reason.
-   *
-   * @param doc the document from the frame's `onLayoutChange`
-   */
-  setDoc(doc: LayoutDoc): void;
-}
-
-/**
- * Build the layout store over the document already in memory.
- *
- * @returns a store whose first read is the document this panel is showing
- */
-export function createLayoutStore(): LayoutStore {
-  let state: LayoutState = { doc: readLayout(), revision: 0 };
-
-  const listeners = new Set<() => void>();
-
-  return {
-    getSnapshot(): LayoutState {
-      return state;
-    },
-
-    subscribe(listener: () => void): () => void {
-      listeners.add(listener);
-
-      let subscribed = true;
-
-      return () => {
-        if (!subscribed) return;
-
-        subscribed = false;
-        listeners.delete(listener);
-      };
-    },
-
-    setDoc(doc: LayoutDoc): void {
-      // Memory first, then a fresh state object: the store's identity rule is
-      // about the state object, not about the document, so a change always
-      // publishes a new reference while the document keeps its own identity for
-      // the frame to compare against.
-      applyLayoutChange(doc);
-      state = { doc, revision: state.revision + 1 };
-
-      for (const listener of [...listeners]) {
-        try {
-          listener();
-        } catch {
-          // One consumer's bug must not skip the rest; there is no log here.
-        }
-      }
-    },
-  };
-}
 
 /**
  * Host to webview: the display preference this panel already had stored.
@@ -251,9 +145,9 @@ export function readDisplayPrefs(raw: unknown): DisplayPrefsMessage | null {
 /**
  * The display preference a page reads, and the two ways it changes.
  *
- * The pair is an external store for the reason the layout document is one: the
- * value can arrive from the host between a render and its effect, and a consumer
- * built from state would miss exactly that change.
+ * The pair is an external store because the value can arrive from the host
+ * between a render and its effect, and a consumer built from state would miss
+ * exactly that change.
  */
 export interface DisplayPrefsStore {
   /** The pair the panel is showing; stable between changes. */
@@ -704,7 +598,6 @@ function createConversationFeedStore(
 /** What a caller may observe about the session the transport owns. */
 export interface WebviewTransport {
   readonly bridge: WebviewBridge;
-  readonly layout: LayoutStore;
   /** The display preference the pages read, and the two ways it changes. */
   readonly displayPrefs: DisplayPrefsStore;
   /** The conversation history a page reads, and the way it asks for more. */
@@ -750,7 +643,6 @@ export interface WebviewTransportOptions {
  * @returns the transport, listening
  */
 export function createTransport(options: WebviewTransportOptions = {}): WebviewTransport {
-  const layout = createLayoutStore();
   const events = options.events ?? window;
 
   /**
@@ -846,7 +738,6 @@ export function createTransport(options: WebviewTransportOptions = {}): WebviewT
 
   return {
     bridge,
-    layout,
     displayPrefs,
     conversation,
 
@@ -887,21 +778,6 @@ export function webviewTransport(): WebviewTransport {
   transport ??= createTransport();
 
   return transport;
-}
-
-/**
- * Read the layout document in a component.
- *
- * The third argument keeps a server-rendered or hydrating tree from throwing:
- * the document is plain data with no browser-only source, so the server read is
- * the same read.
- *
- * @returns the document and the revision the frame compares against
- */
-export function useLayout(): LayoutState {
-  const store = webviewTransport().layout;
-
-  return useSyncExternalStore<LayoutState>(store.subscribe, store.getSnapshot, store.getSnapshot);
 }
 
 /**

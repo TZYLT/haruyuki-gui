@@ -44,7 +44,7 @@ describe("the shell stylesheet", () => {
     const css = rules();
 
     // A colour here would be a second palette that the theme switch cannot
-    // reach: the frame maps every surface through dockview's variables.
+    // reach: every surface the panel draws comes from the token layer.
     expect(css).not.toMatch(/(?:^|[ ;])color:/);
     expect(css).not.toMatch(/background(?:-color)?:/);
   });

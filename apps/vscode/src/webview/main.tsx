@@ -8,14 +8,20 @@
  * here -- a bridge module owns that seam -- and this file only decides which
  * tree is drawn over a document it keeps in memory.
  *
- * The provider order follows the desktop shell (`LocaleProvider` outermost, the
- * frame inside it) so the two shells render the same shared components under
- * the same contexts. What is deliberately absent is the desktop's error
- * boundary and its runtime gate: neither is exported by the shared UI package,
- * and a private copy here would be a second implementation of behaviour the
- * frame already answers for (`AppFrame` falls back to a two-column frame when
- * its dock does not mount). A shell-level boundary is the right thing to add
- * once the UI package owns one.
+ * The panel draws one page and no frame
+ *
+ *   The editor is the dock: a panel is a tab in VS Code's own tab strip, with the
+ *   editor's split, drag and layout memory. Rendering a dock inside that would
+ *   ask the user to learn two drag semantics for one workspace and would make the
+ *   panel re-implement what the editor already does, so the frame -- and the
+ *   layout document the frame reads -- is gone. What remains is the shared page
+ *   body, drawn straight into the panel through `page-host.tsx`.
+ *
+ * The provider order follows the desktop shell (`LocaleProvider` outermost) so
+ * the two shells render the same shared pages under the same contexts. The
+ * display and conversation providers are the seams the earlier wiring proved;
+ * they are kept exactly as they were, because replacing a frame must not also
+ * change where a page's theme or history comes from.
  */
 
 import {
@@ -30,7 +36,7 @@ import {
 import { createRoot } from "react-dom/client";
 
 import {
-  AppFrame,
+  Banner,
   ConversationFeedProvider,
   DisplayPrefsProvider,
   LocaleProvider,
@@ -38,18 +44,18 @@ import {
   type DisplayPrefs,
 } from "@haruyuki/ui";
 
-// Before the frame's own stylesheet, so the shell's fill rules are in place for
-// the first layout the dock measures. See the file for why a webview needs them.
+// Before the page's own stylesheet, so the shell's fill rules are in place for
+// the first layout the page measures. See the file for why a webview needs them.
 import "./shell.css";
 import { applyElementLocale } from "../shared/i18n.js";
 import { createRegistry } from "./registry.js";
+import { PageHost, resolvePageId } from "./page-host.js";
 import { applyShellTheme } from "./theme.js";
 import { ShellFault } from "./errors/ShellFault.js";
 import {
   sendShellFaultAction,
   useBridgeNotice,
   useDisplayPrefsState,
-  useLayout,
   useShellFault,
   webviewTransport,
   type ConversationFeedState,
@@ -99,7 +105,7 @@ export interface DisplayPrefsShellProps {
 }
 
 /**
- * Provide the display preference to the pages in the frame.
+ * Provide the display preference to the pages in the panel.
  *
  * The pair is controlled because the shell is where "apply it" and "remember it"
  * live: a change is painted before it is posted, so the user's next frame is
@@ -107,7 +113,7 @@ export interface DisplayPrefsShellProps {
  * painted the same way, because it is a choice made in an earlier session.
  *
  * @param props the session and the subtree
- * @returns the provider the frame is drawn inside
+ * @returns the provider the page is drawn inside
  */
 export function DisplayPrefsShell({ session, children }: DisplayPrefsShellProps): ReactElement {
   const prefs = useDisplayPrefsState(session);
@@ -161,7 +167,7 @@ export interface ConversationFeedShellProps {
 }
 
 /**
- * Provide the conversation history to the pages in the frame.
+ * Provide the conversation history to the page in the panel.
  *
  * The host owns the state: this shell only hands on what the store says and binds
  * the one verb a page has -- asking for the older page, which the store tracks as
@@ -170,7 +176,7 @@ export interface ConversationFeedShellProps {
  * "this build cannot load a conversation" is a state the page draws.
  *
  * @param props the session and the subtree
- * @returns the provider the frame is drawn inside
+ * @returns the provider the page is drawn inside
  */
 export function ConversationFeedShell({
   session,
@@ -203,55 +209,78 @@ export interface WebviewAppProps {
    * be handed either and both sides still read one table.
    */
   readonly locale: string;
+  /**
+   * The page to draw.
+   *
+   * Optional because a caller that only wants "the panel's page" should not have
+   * to know the default; {@link resolvePageId} answers it when absent.
+   */
+  readonly pageId?: string;
 }
 
 /**
- * The frame, wired to the layout store.
+ * Point the editor tab's title at the page's override.
  *
- * The document lives in an external store rather than in React state, because
- * two readers need the same answer at different times: the frame compares the
- * document it was handed by reference against the one it applied, and a change
- * that lands between a render and its effect must still repaint. Both are what
- * `useSyncExternalStore` guarantees and what a state pair updated from a
- * callback does not.
+ * `document.title` is the only title a webview can set on its own, and in a panel
+ * it is not what the user reads: VS Code shows `panel.title`, which belongs to
+ * the extension side. Until that side carries the verb, writing it here keeps the
+ * value observable (a test, a detached document) and leaves the tab label to the
+ * host instead of pretending a webview can rename it.
  *
- * The revision only ever moves locally: it exists because the frame treats a
- * `doc` prop as foreign until it is told something changed. No save path is
- * wired in this build, so a change is not persisted -- see `transport.ts` for
- * why that is stated rather than approximated.
- *
- * @param props the document's locale tag
- * @returns the frame inside its locale provider
+ * @param title the title the page asked for
  */
-export function WebviewApp({ locale }: WebviewAppProps): ReactElement {
-  const layout = useLayout();
+function applyDocumentTitle(title: string): void {
+  if (globalThis.document !== undefined) {
+    globalThis.document.title = title;
+  }
+}
+
+/**
+ * The panel: one page, wired to the session.
+ *
+ * @param props the document's locale tag and, optionally, which page to draw
+ * @returns the page inside its providers
+ */
+export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
   const banner = useBridgeNotice();
   const fault = useShellFault();
   const registry = createRegistry();
+  const page = pageId ?? resolvePageId();
 
   return (
     <LocaleProvider locale={locale}>
       <DisplayPrefsShell session={webviewTransport()}>
         {/*
-          The fault page and the frame are composed, not substituted. The frame is
-          rendered either way and its document is never touched here: a fault owns
-          the state area and leaves the user's arrangement exactly as it was, so a
-          reconnect finds it intact. That is the whole difference between this and
-          an error screen that replaces the workspace.
+          The fault page and the panel are composed, not substituted. The page is
+          rendered either way and its params are never touched here: a fault owns
+          the state area and leaves the page in place, so a reconnect finds it
+          exactly as it was. That is the difference between this and an error
+          screen that replaces the workspace.
         */}
         {fault === undefined ? null : (
           <ShellFault failure={fault} onAction={(action) => sendShellFaultAction(action)} />
         )}
+        {/*
+          The bridge notice keeps its old meaning: the frame is usable, something
+          it was handed was not. Without the frame there is no banner slot, so it
+          is drawn above the page rather than inside it -- a notice that replaced
+          the page would be a shell that hid the user's content to describe a
+          problem.
+        */}
+        {banner === undefined ? null : (
+          <div className="hz-panel-notice">
+            <Banner {...banner} />
+          </div>
+        )}
         <ConversationFeedShell session={webviewTransport()}>
-          <AppFrame
-            registry={registry}
-            doc={layout.doc}
-            revision={layout.revision}
-            {...(banner === undefined ? {} : { banner })}
-            onLayoutChange={(doc) => {
-              webviewTransport().layout.setDoc(doc);
-            }}
-          />
+          {/*
+            No `setTitle` is wired past the document, no `openPage` opens a
+            second panel and no `close` disposes one: all three are verbs the
+            extension host owns, and this build answers them locally (see
+            `page-host.tsx`). They are passed as nothing rather than as empty
+            callbacks so the seam is visible where a later change fills it in.
+          */}
+          <PageHost pageId={page} instanceId={page} registry={registry} onTitle={applyDocumentTitle} />
         </ConversationFeedShell>
       </DisplayPrefsShell>
     </LocaleProvider>
@@ -267,16 +296,18 @@ export function WebviewApp({ locale }: WebviewAppProps): ReactElement {
  * host writes the editor's raw tag rather than a resolved one.
  *
  * @param container the element the tree is drawn into
+ * @param options the page to draw, when the caller names one
  * @returns a function that unmounts the tree
  */
-export function mountWebview(container: HTMLElement): () => void {
+export function mountWebview(container: HTMLElement, options: { readonly pageId?: string } = {}): () => void {
   const documentElement = container.ownerDocument.documentElement;
   const locale = applyElementLocale(documentElement);
+  const pageId = options.pageId ?? resolvePageId(container.ownerDocument);
   const root = createRoot(container);
 
   root.render(
     <StrictMode>
-      <WebviewApp locale={locale} />
+      <WebviewApp locale={locale} pageId={pageId} />
     </StrictMode>,
   );
 

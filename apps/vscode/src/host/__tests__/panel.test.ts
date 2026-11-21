@@ -1,16 +1,19 @@
 /**
- * The panel host: one panel, one document, one frame path.
+ * The panel host: one panel per page, one document each, one frame path each.
  *
  * The editor is doubled, not launched. Four API members are all this module can
  * observe -- `Uri.joinPath`, `ViewColumn`, `window.createWebviewPanel` and the
  * panel it returns -- so a recording double is the whole fixture, and each case
  * can assert what the editor would have seen.
  *
- * Two claims this file exists for. One panel: `open` twice must create once and
- * reveal once, or the second call either shows two docks or replaces a live
- * document nobody released. And the retained context: the option has to be `true`
- * at the creation site, because the editor reads it once and cannot be told
- * later -- a panel that is rebuilt on every tab switch is a reload the user sees.
+ * Three claims this file exists for. One panel per page: opening the same page
+ * twice must create once and reveal once, because a second document of one page
+ * is two drafts with nothing on screen to say which one the core answers. Pages
+ * are independent: closing one page's tab must not free another page's replay
+ * point, and that is the failure a single shared handle produces. And the
+ * retained context: the option has to be `true` at the creation site, because the
+ * editor reads it once and cannot be told later -- a panel that is rebuilt on
+ * every tab switch is a reload the user sees.
  */
 
 import { readFileSync } from "node:fs";
@@ -235,6 +238,7 @@ import { createPanelHost, PANEL_TITLE, PANEL_VIEW_TYPE, type PanelLink } from ".
 function createHost(
   language = "zh-cn",
   link?: (panel: { readonly webview: unknown }) => PanelLink,
+  titles?: Record<string, string>,
 ): { readonly host: ReturnType<typeof createPanelHost>; readonly lines: string[] } {
   const lines: string[] = [];
 
@@ -248,9 +252,17 @@ function createHost(
       '<html><head></head><body><div id="root"></div>' +
       '<script type="module" src="./assets/index-x.js"></script></body></html>',
     ...(link === undefined ? {} : { createLink: link }),
+    ...(titles === undefined ? {} : { titles }),
   });
 
   return { host, lines };
+}
+
+/** The view type, the title and the options of each panel the editor created. */
+function created(): { readonly viewType: unknown; readonly title: unknown }[] {
+  return editor.calls
+    .filter((call) => call.member === "createWebviewPanel")
+    .map((call) => ({ viewType: call.args[0], title: call.args[1] }));
 }
 
 /** The options each `createWebviewPanel` call received. */
@@ -281,10 +293,77 @@ describe("panel host", () => {
   it("registers the panel under the id the package declares", () => {
     createHost().host.open();
 
-    const created = editor.calls.find((call) => call.member === "createWebviewPanel");
+    const first = created()[0];
 
-    expect(created?.args[0]).toBe(PANEL_VIEW_TYPE);
-    expect(created?.args[1]).toBe(PANEL_TITLE);
+    expect(first?.viewType).toBe(PANEL_VIEW_TYPE);
+    expect(first?.title).toBe(PANEL_TITLE);
+  });
+
+  it("opens the conversation page when the caller names none", () => {
+    const { host } = createHost();
+
+    // Every entry point in this shell -- the command, the tree item, the status
+    // bar -- calls `open` with no argument and means the page that talks to the
+    // engine. Which page that is has to be observable through the public surface,
+    // so the proof is a reveal: naming the same page afterwards must find the
+    // panel this call created rather than building a second one.
+    host.open();
+    host.open("conversation");
+
+    expect(editor.panels).toHaveLength(1);
+    expect(editor.panels[0]?.revealed).toBe(1);
+  });
+
+  it("gives each page its own panel", () => {
+    const { host } = createHost();
+
+    host.open("conversation");
+    host.open("tree");
+
+    // Two pages are two documents: each shows its own page, so neither can be
+    // the other's tab.
+    expect(editor.panels).toHaveLength(2);
+    expect(editor.panels[0]?.revealed).toBe(0);
+    expect(editor.panels[1]?.revealed).toBe(0);
+  });
+
+  it("reveals the page's own panel rather than opening a second one", () => {
+    const { host } = createHost();
+
+    host.open("conversation");
+    host.open("tree");
+    host.open("conversation");
+    host.open("tree");
+    host.open("conversation");
+
+    // The failure this prevents is two tabs of one page, which is two drafts of
+    // one reply and no way to tell which one the core is answering.
+    expect(editor.panels).toHaveLength(2);
+    expect(editor.panels[0]?.revealed).toBe(2);
+    expect(editor.panels[1]?.revealed).toBe(1);
+  });
+
+  it("takes each page's title from the title map", () => {
+    const { host } = createHost("zh-cn", undefined, {
+      conversation: "Conversation",
+      tree: "Tree",
+    });
+
+    host.open("conversation");
+    host.open("tree");
+
+    expect(created().map((panel) => panel.title)).toEqual(["Conversation", "Tree"]);
+  });
+
+  it("falls back to the product name for a page with no title", () => {
+    const { host } = createHost("zh-cn", undefined, { conversation: "Conversation" });
+
+    // A page added ahead of its name still opens: a tab called "Haruyuki" is
+    // wrong in a way the user can read and report, a tab that does not open is
+    // not.
+    host.open("tree");
+
+    expect(created()[0]?.title).toBe(PANEL_TITLE);
   });
 
   it("retains the webview context at the creation site", () => {
@@ -355,6 +434,66 @@ describe("panel host", () => {
     expect(editor.panels[1]?.revealed).toBe(0);
   });
 
+  it("releases only the closed page's subscriptions", () => {
+    const { host } = createHost("zh-cn", () => ({
+      receive(): void {},
+      dispose(): void {},
+    }));
+
+    host.open("conversation");
+    host.open("tree");
+
+    editor.panels[0]?.fireDispose();
+
+    // The surviving page keeps its document, its replay point and its document
+    // subscription, and its entry is still in the map: the one that closed is
+    // dropped by key, not by "some panel closed". Clearing the map here is the
+    // shape a single handle produces, and it makes the next open of the page the
+    // user is still looking at build a second document behind its back.
+    expect(editor.panels[0]?.messageListeners).toBe(0);
+    expect(editor.panels[0]?.viewStateListeners).toBe(0);
+    expect(editor.panels[1]?.messageListeners).toBe(1);
+    expect(editor.panels[1]?.viewStateListeners).toBe(1);
+
+    host.open("tree");
+
+    expect(editor.panels).toHaveLength(2);
+    expect(editor.panels[1]?.revealed).toBe(1);
+  });
+
+  it("closes every page's panel", async () => {
+    const { host } = createHost();
+
+    host.open("conversation");
+    host.open("tree");
+
+    await host.close();
+
+    // Deactivation has to leave no document behind: a panel whose host is gone
+    // keeps the engine's frames arriving to a link nobody will release.
+    expect(editor.panels.map((panel) => panel.disposeCalls)).toEqual([1, 1]);
+    expect(editor.panels.map((panel) => panel.viewStateListeners)).toEqual([0, 0]);
+  });
+
+  it("can be reopened for every page after a close", async () => {
+    const { host } = createHost();
+
+    host.open("conversation");
+    host.open("tree");
+
+    await host.close();
+
+    editor.calls.length = 0;
+
+    host.open("conversation");
+    host.open("tree");
+
+    // The map has to be empty after `close`, not merely holding disposed panels:
+    // a stale entry would answer the next open with a reveal into a dead tab.
+    expect(created()).toHaveLength(2);
+    expect(editor.calls.filter((call) => call.member === "reveal")).toHaveLength(0);
+  });
+
   it("disposes the panel once, however often it is closed", async () => {
     const { host } = createHost();
 
@@ -379,15 +518,16 @@ describe("panel host", () => {
     expect(lines).toEqual([]);
   });
 
-  it("reports the lifecycle so a support request can name the step", () => {
+  it("says which page a second open revealed", () => {
     const { host, lines } = createHost();
 
     host.open();
     host.open();
+    host.open("tree");
 
-    // Only this module's own codes; a frame-path code would mean the replay
-    // point was constructed against something it could not subscribe to.
-    expect(lines).toEqual(["PANEL_OPENED", "PANEL_REVEALED"]);
+    // The page is in the log because a support request that reads "revealed"
+    // without a page cannot tell a lost tab from a lost document.
+    expect(lines).toEqual(["PANEL_OPENED", "PANEL_REVEALED", "PANEL_OPENED"]);
   });
 
   it("announces the protocol versions once, when the panel appears", () => {

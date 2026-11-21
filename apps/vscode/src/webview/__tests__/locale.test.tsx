@@ -9,7 +9,8 @@
  * to every other test in this package.
  *
  * The theme attributes and `ResizeObserver` are stubbed or ignored for the same
- * reason as in the entry's own test: jsdom has no dock and no theme classes.
+ * reason as in the entry's own test: jsdom performs no layout and publishes no
+ * editor theme class.
  */
 
 import { waitFor } from "@testing-library/react";
@@ -70,11 +71,9 @@ describe("webview locale", () => {
     await import("../main.js");
 
     await waitFor(() => {
-      // The tab titles are the catalogue's, so translated copy here and a
+      // The page's own title is the catalogue's, so translated copy here and a
       // Chinese `lang` there are the same fact seen twice.
       expect(container.textContent).toContain("对话");
-      expect(container.textContent).toContain("导航");
-      expect(container.textContent).toContain("文件");
     });
 
     expect(document.documentElement.getAttribute(LANG_ATTRIBUTE)).toBe("zh-CN");

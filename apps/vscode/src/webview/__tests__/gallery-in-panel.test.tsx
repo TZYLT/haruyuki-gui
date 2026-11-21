@@ -6,14 +6,13 @@
  * that context throws outside a provider on purpose: three switches drawn without
  * one would change nothing and look broken rather than misplaced. The shell has
  * to supply the provider, and this case is the evidence that it does -- the
- * gallery's own toolbar appears and the frame's page boundary stays quiet.
+ * gallery's own toolbar appears and the page boundary stays quiet.
  *
  * The entry is imported rather than assembled by hand, for the reason its own
  * suite does the same: the claim is about the tree the panel really draws,
- * including the order its providers are nested in. The first-run document opens
- * the navigation, conversation and tree pages but not the gallery, so this case
- * hands the shell a document that does -- through the same layout seam the frame
- * produces documents on. A user reaches the same tab from the frame's page menu.
+ * including the order its providers are nested in. The panel opens on the
+ * conversation by default, so this case names the gallery on the document before
+ * the bundle runs -- the same channel a host uses to open a panel for one page.
  *
  * The gallery draws `Alert` and `ErrorState` specimens of its own, so the
  * boundary is identified by its title rather than by `role="alert"`: every
@@ -24,9 +23,8 @@ import { waitFor } from "@testing-library/react";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { createTranslator } from "@haruyuki/ui";
-import type { LayoutDoc } from "@haruyuki/protocol";
 
-import { applyLayoutChange } from "../layout.js";
+import { PAGE_ID_ATTRIBUTE } from "../page-host.js";
 
 /** A no-op observer: jsdom never resizes anything, so nothing has to fire. */
 class StubResizeObserver implements ResizeObserver {
@@ -39,32 +37,6 @@ beforeAll(() => {
   Reflect.set(globalThis, "ResizeObserver", StubResizeObserver);
 });
 
-/**
- * A document whose main area is the gallery.
- *
- * @returns the layout the shell should show
- */
-function galleryDocument(): LayoutDoc {
-  return {
-    version: 1,
-    activePanelId: "main",
-    root: {
-      type: "split",
-      orientation: "horizontal",
-      sizes: [0.25, 0.75],
-      children: [
-        { type: "panel", id: "nav", tabs: [{ tabId: "nav", pageId: "nav" }], activeTabId: "nav" },
-        {
-          type: "panel",
-          id: "main",
-          tabs: [{ tabId: "patterns", pageId: "patterns" }],
-          activeTabId: "patterns",
-        },
-      ],
-    },
-  };
-}
-
 describe("the pattern gallery in the panel", () => {
   it("renders its own controls instead of the page error boundary", async () => {
     const container = document.createElement("div");
@@ -72,7 +44,9 @@ describe("the pattern gallery in the panel", () => {
     container.id = "root";
     document.body.append(container);
 
-    applyLayoutChange(galleryDocument());
+    // The page the panel shows is the host's answer, written on the document
+    // before the bundle runs.
+    document.documentElement.setAttribute(PAGE_ID_ATTRIBUTE, "patterns");
 
     // The module mounts on import, which is the behaviour under test.
     await import("../main.js");

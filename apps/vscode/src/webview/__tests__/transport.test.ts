@@ -1,13 +1,14 @@
 /** @vitest-environment jsdom */
 /**
- * The transport seam: the listener, the layout store, and the terminal router.
+ * The transport seam: the listener, the display preference, and the terminal
+ * router.
  *
  * These cases are about the wiring rather than about React: a `boot` that arrives
- * through `window` has to be answered, a layout change has to reach the store
- * without touching the page, and a terminal slice has to reach a view without
- * becoming a value anything compares. The store is also read the way a component
- * reads it, so the identity rule `useSyncExternalStore` depends on is proven
- * here rather than assumed.
+ * through `window` has to be answered, a published preference has to reach the
+ * store without touching the page, and a terminal slice has to reach a view
+ * without becoming a value anything compares. The store is also read the way a
+ * component reads it, so the identity rule `useSyncExternalStore` depends on is
+ * proven here rather than assumed.
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -80,36 +81,6 @@ describe("webview transport", () => {
     // would otherwise be routed by a session nobody owns.
     deliver(BOOT);
     expect(posted).toHaveLength(1);
-  });
-
-  it("publishes a layout change to the store and to nobody else", () => {
-    const { api, posted } = createApi();
-    const transport = createTransport({ api });
-    const listener = vi.fn();
-
-    transport.layout.subscribe(listener);
-
-    const before = transport.layout.getSnapshot();
-
-    deliver(BOOT);
-
-    // Reading twice with no change in between is the same object, which is what
-    // `useSyncExternalStore` compares.
-    expect(transport.layout.getSnapshot()).toBe(before);
-
-    transport.layout.setDoc({ ...before.doc });
-
-    const after = transport.layout.getSnapshot();
-
-    expect(after).not.toBe(before);
-    expect(after.revision).toBe(before.revision + 1);
-    expect(after.doc).not.toBe(before.doc);
-    expect(listener).toHaveBeenCalledTimes(1);
-
-    // No save request in this build: the host is not asked to persist anything.
-    expect(posted.map((message) => message["kind"])).toEqual(["ready"]);
-
-    transport.dispose();
   });
 
   it("writes a terminal slice into the registered view and acknowledges it once", () => {

@@ -10,19 +10,20 @@
  * older page -- so what it proves is the chain from a window message to the
  * page's own rendering, not a store tested in isolation.
  *
- * The first-run document opens the conversation page, so the layout the entry
- * reads is the default one; it is written out here rather than imported so the
- * case cannot be broken by a later default that stops opening this tab.
+ * Which page the panel draws is the host's answer, so this case names the
+ * conversation on the document before the entry mounts -- the same channel a
+ * panel opened for one page uses, and the reason the case cannot be broken by a
+ * later default page.
  */
 
 import { fireEvent, waitFor } from "@testing-library/react";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { createTranslator } from "@haruyuki/ui";
-import type { Block, LayoutDoc } from "@haruyuki/protocol";
+import type { Block } from "@haruyuki/protocol";
 
 import { resetWebviewApi } from "../bridge.js";
-import { applyLayoutChange } from "../layout.js";
+import { PAGE_ID_ATTRIBUTE } from "../page-host.js";
 
 /** A no-op observer: jsdom never resizes anything, so nothing has to fire. */
 class StubResizeObserver implements ResizeObserver {
@@ -48,32 +49,6 @@ function installPageHandle(): Record<string, unknown>[] {
   resetWebviewApi();
 
   return posted;
-}
-
-/**
- * A document whose main area is the conversation page.
- *
- * @returns the layout the shell should show
- */
-function conversationDocument(): LayoutDoc {
-  return {
-    version: 1,
-    activePanelId: "main",
-    root: {
-      type: "split",
-      orientation: "horizontal",
-      sizes: [0.25, 0.75],
-      children: [
-        { type: "panel", id: "nav", tabs: [{ tabId: "nav", pageId: "nav" }], activeTabId: "nav" },
-        {
-          type: "panel",
-          id: "main",
-          tabs: [{ tabId: "conversation", pageId: "conversation" }],
-          activeTabId: "conversation",
-        },
-      ],
-    },
-  };
 }
 
 /** The one prose block the host parses out of a page. */
@@ -118,7 +93,9 @@ describe("the conversation page in the panel", () => {
     document.body.append(container);
 
     installPageHandle();
-    applyLayoutChange(conversationDocument());
+    // Which page this panel shows is the host's answer, and it arrives on the
+    // document; the field reader is the same one the entry uses.
+    document.documentElement.setAttribute(PAGE_ID_ATTRIBUTE, "conversation");
 
     // The module mounts on import, which is the behaviour under test.
     await import("../main.js");
@@ -126,8 +103,8 @@ describe("the conversation page in the panel", () => {
     const lang = document.documentElement.lang;
     const t = createTranslator(lang === "" ? "en" : lang);
 
-    // The dock mounts asynchronously, so the page is waited for rather than
-    // assumed: before anything is published it is waiting, not unavailable --
+    // The page mounts asynchronously, so it is waited for rather than assumed:
+    // before anything is published it is waiting, not unavailable --
     // skeletons are the honest drawing of a host that has not reported yet.
     await waitFor(() => {
       expect(

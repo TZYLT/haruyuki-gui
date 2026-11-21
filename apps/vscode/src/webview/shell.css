@@ -1,20 +1,17 @@
 /*
- * The webview shell's own layout, and nothing else.
+ * The panel shell's own layout, and nothing else.
  *
- * The frame is written for a container that fills the window: `.hz-frame` is a
- * flex item with `flex: 1 1 auto`, so it takes the height its parent gives it
- * and no more. A document that gives it none collapses it to the height of its
- * content -- which is where the side rails, having tabs to draw, stay visible
- * while the dock area, having none until it mounts, has zero height and the
- * pages never appear.
+ * The panel is one page in one editor tab. The editor sizes the webview, so the
+ * only job here is to carry that height from the document root down to the page:
+ * a page surface resolves its own height from its parent, so a chain with a gap
+ * in it collapses the page to the height of its content, and a chain with a
+ * scroll container in it gives the page a second scroll axis beside its own.
  *
- * The desktop shell answers the same question with a `100vh` wrapper in its
- * entry. A webview cannot: it is a document inside the editor's panel, not a
- * window, so the chain from the root element down has to be told to fill it.
- *
- * No colours and no component styling live here; those come from the design
- * tokens that dockview maps through its own variables. A rule in this file that
- * set a colour would be a second palette.
+ * Three rules, in that order: the document fills the webview, the mount point
+ * fills the document, and the page's box takes the space left after the notices
+ * above it. No colours and no component styling live here; the palette belongs to
+ * the token layer the theme binding installs, and a rule here that set one would
+ * be a second palette the theme switch cannot reach.
  */
 
 html,
@@ -31,9 +28,23 @@ body {
   min-height: 0;
 }
 
-/* The frame and the fault page share the column: the frame keeps its share
-   whether or not a fault is showing, because a fault covers the state area and
-   never takes the workspace away. */
+/* The fault page and the notice bar sit above the page and keep their natural
+   height; a growing fault would push the page out of the panel instead of
+   describing it. */
 #root > * {
   min-height: 0;
+}
+
+/* The page's box: the flex item that receives what the notices did not use.
+   `flex: 1 1 auto` makes it the growing one and `min-height: 0` stops a long
+   page from stretching it, which is what lets the surface inside scroll its own
+   body. No `overflow` here on purpose -- this element is containment, not a
+   second scroll area, and the page owns the one axis. */
+.hz-panel-page {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.hz-panel-notice {
+  flex: 0 0 auto;
 }
