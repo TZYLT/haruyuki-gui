@@ -44,9 +44,12 @@ const ALLOWLIST = new Map([
   // reading of the reply. The name is checked against the table like the rest.
   ["apps/desktop/src/renderer/turn-abort.ts", ["message.abort"]],
   // Sending is the one call a page makes on its own behalf, and both shells make
-  // it from one module each so the wire body is written once per shell.
-  ["apps/desktop/src/main/runtime/conversation-send.ts", ["message.send", "conversation.switch"]],
-  ["apps/vscode/src/host/conversation-send.ts", ["message.send", "conversation.switch"]],
+  // it from one module each so the wire body is written once per shell. Binding a
+  // runtime is a separate module because it happens once per conversation while
+  // sending happens once per message.
+  ["apps/desktop/src/main/runtime/conversation-start.ts", ["conversation.switch"]],
+  ["apps/desktop/src/main/runtime/conversation-send.ts", ["message.send"]],
+  ["apps/vscode/src/host/conversation-send.ts", ["conversation.switch", "message.send"]],
   // The panel reaches the same three calls through one module, so the names stay
   // in one place there too.
   [
