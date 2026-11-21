@@ -62,6 +62,13 @@ export {
   type ScrollFollower,
   type ScrollTarget,
 } from "./scroll-follow.js";
+export {
+  useComposerState,
+  type ComposerController,
+  type ComposerNotice,
+  type SendOutcome,
+  type UseComposerStateOptions,
+} from "./use-composer.js";
 export { createPageRegistry } from "./registry.js";
 export {
   conversationPage,
