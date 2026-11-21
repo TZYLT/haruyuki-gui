@@ -98,7 +98,7 @@ import {
 import { wireBridge, type BridgeWiring } from "./bridge/wire.js";
 import type { LayoutWiring } from "./layout/wiring.js";
 import { createPrefsWiring, type PrefsWiring } from "./prefs/wiring.js";
-import type { CommandLifecycle } from "./command/lifecycle.js";
+import { COMMAND_UNAVAILABLE, type CommandLifecycle } from "./command/lifecycle.js";
 import { createShellServices } from "./services.js";
 import type { LayoutSaveRequest } from "@haruyuki/protocol";
 import {
@@ -892,6 +892,7 @@ async function main(): Promise<void> {
       engineHost = host;
       commandLifecycle?.onHost(host);
     },
+    commands: (call) => commandLifecycle?.invoke(call) ?? Promise.resolve(COMMAND_UNAVAILABLE),
   }).catch((error: unknown) => logger?.warn("runtime.startup", { detail: String(error) }));
 
   app.on("activate", () => {

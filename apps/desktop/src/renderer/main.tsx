@@ -22,7 +22,14 @@
  * page applied and written back through the preferences channel.
  */
 
-import { StrictMode, useEffect, useState, useSyncExternalStore, type ReactElement } from "react";
+import {
+  StrictMode,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { createRoot } from "react-dom/client";
 import type { LayoutDoc, LayoutSnapshotBody, LayoutState } from "@haruyuki/protocol";
 
@@ -52,6 +59,11 @@ import { DEFAULT_LAYOUT } from "./default-layout.js";
 
 import { CommandSample } from "./CommandSample.js";
 import { createCommandClient } from "./command.js";
+import {
+  ConversationFeedHost,
+  readConversationIdentity,
+  type ConversationIdentity,
+} from "./conversation-feed-host.js";
 import { CrashPage, parseCrashParams } from "./crash-page.js";
 import { DiagnosticsPanel } from "./diagnostics-panel.js";
 import { DisplayPrefsHost } from "./display-prefs-host.js";
@@ -122,6 +134,7 @@ function bootPayload(): {
   panel: "diagnostics" | null;
   crash: "engine" | "renderer" | null;
   bridge: BridgeBoot;
+  identity: ConversationIdentity | null;
 } {
   const params = new URLSearchParams(window.location.search);
   const mode = params.get("theme") === "dark" ? "dark" : "light";
@@ -145,6 +158,13 @@ function bootPayload(): {
       bridgeVersion: bridgeVersion !== null && bridgeVersion !== "" ? bridgeVersion : "1",
       frameProtocolVersion: Number.isFinite(frameProtocolVersion) ? frameProtocolVersion : 1,
     },
+    // The engine's agent and conversation ids. The runtime resolves them once, when
+    // the engine becomes ready, and the status channel carries them to a window that
+    // was already open; this copy is what the first paint can use when the window was
+    // created after the pair was resolved. A window that carries no pair learns one
+    // from the status, and a window that gets none reports the feed as unavailable
+    // rather than asking about a conversation nobody named.
+    identity: readConversationIdentity(window.location.search),
   };
 }
 
@@ -189,6 +209,33 @@ function subscribeLayout(listener: () => void): () => void {
 
   return () => {
     layoutListeners.delete(listener);
+  };
+}
+
+/**
+ * The conversation pair the runtime resolved, once the status channel reports it.
+ *
+ * A tiny external store, like `layoutView`, because the status arrives after mount and
+ * the subtree that reads history is an already-built element: a prop threaded from above
+ * would make every route re-render to carry two strings. `undefined` means no ready
+ * status has arrived, so the boot URL's pair (if any) still stands; `null` is the
+ * runtime's settled answer that there is no conversation to read.
+ */
+let runtimeConversationIdentity: ConversationIdentity | null | undefined = undefined;
+const runtimeConversationListeners = new Set<() => void>();
+
+/** Replace the pair and wake the feed host. */
+function publishRuntimeConversation(identity: ConversationIdentity | null): void {
+  runtimeConversationIdentity = identity;
+  for (const listener of runtimeConversationListeners) listener();
+}
+
+/** @param listener called after each pair update @returns unsubscribe */
+function subscribeRuntimeConversation(listener: () => void): () => void {
+  runtimeConversationListeners.add(listener);
+
+  return () => {
+    runtimeConversationListeners.delete(listener);
   };
 }
 
@@ -435,6 +482,15 @@ function RuntimeGate({ children }: { children: ReactElement }): ReactElement {
           if (status?.phase === "ready") {
             setRuntimeReady(true);
             setNotice(status.externalNotice ?? null);
+
+            // The status settles the pair before it reports ready, so this is the
+            // first and only moment it arrives for a window that was already open.
+            // An absent field means the producer did not settle it, and the boot
+            // URL's pair (if any) keeps standing.
+            if (status.conversation !== undefined) {
+              publishRuntimeConversation(status.conversation);
+            }
+
             return;
           }
 
@@ -664,6 +720,34 @@ function isRuntimeLogResult(value: unknown): value is RuntimeLogResult {
 }
 
 /**
+ * Hand the conversation feed the pair that is known right now.
+ *
+ * It sits inside `RuntimeGate`, next to the frame it wraps, because the pair is
+ * published only after the status arrives: subscribing here re-renders the feed and
+ * not the frame. The boot URL's pair is the starting value, so a window created after
+ * the runtime already resolved the pair paints history on its first page instead of
+ * waiting for a status round-trip for a fact the URL carried.
+ *
+ * @param props the subtree that may read history
+ * @returns the feed provider
+ */
+function ConversationFeedBoundary({ children }: { children: ReactNode }): ReactElement {
+  const live = useSyncExternalStore(
+    subscribeRuntimeConversation,
+    () => runtimeConversationIdentity,
+  );
+
+  return (
+    <ConversationFeedHost
+      bridge={shellBridge ?? null}
+      identity={live === undefined ? boot.identity : live}
+    >
+      {children}
+    </ConversationFeedHost>
+  );
+}
+
+/**
  * The mounted shell.
  *
  * Three routes: the sample page proves the component library renders inside the
@@ -744,32 +828,43 @@ function Shell(): ReactElement {
             </>
           ) : (
             <>
-              <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
-                <TopBar
-                  hasSettings={frameRegistry.get("settings") !== undefined}
-                  hasUpdates={false}
-                  onExportDiagnostics={() => {
-                    if (shellBridge === undefined) return;
+              {/*
+               * The feed wraps the frame, not the whole window: history belongs to
+               * the pages inside the frame, and the diagnostics and crash routes do
+               * not read it. The pair comes from the runtime -- the boot URL when the
+               * window was created after it was known, the status channel when the
+               * engine became ready while this window was already open -- and when
+               * there is none the publisher says `unavailable` and the page says so
+               * instead of asking about a conversation nobody named.
+               */}
+              <ConversationFeedBoundary>
+                <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
+                  <TopBar
+                    hasSettings={frameRegistry.get("settings") !== undefined}
+                    hasUpdates={false}
+                    onExportDiagnostics={() => {
+                      if (shellBridge === undefined) return;
 
-                    void shellBridge
-                      .invoke(DIAGNOSTICS_CHANNELS.export, {
-                        kind: "open",
-                        sessionAvailable: false,
-                      })
-                      .catch((error: unknown) => console.error("diagnostics open failed", error));
-                  }}
-                  onResetLayout={() => {
-                    publishLayout(DEFAULT_LAYOUT, layoutView.revision);
-                    saveLayout(DEFAULT_LAYOUT);
-                  }}
-                />
-                <AppFrame
-                  registry={frameRegistry}
-                  doc={layout.doc}
-                  revision={layout.revision}
-                  onLayoutChange={saveLayout}
-                />
-              </div>
+                      void shellBridge
+                        .invoke(DIAGNOSTICS_CHANNELS.export, {
+                          kind: "open",
+                          sessionAvailable: false,
+                        })
+                        .catch((error: unknown) => console.error("diagnostics open failed", error));
+                    }}
+                    onResetLayout={() => {
+                      publishLayout(DEFAULT_LAYOUT, layoutView.revision);
+                      saveLayout(DEFAULT_LAYOUT);
+                    }}
+                  />
+                  <AppFrame
+                    registry={frameRegistry}
+                    doc={layout.doc}
+                    revision={layout.revision}
+                    onLayoutChange={saveLayout}
+                  />
+                </div>
+              </ConversationFeedBoundary>
               {/*
                * Mounted hidden on the default route so the menu's `open` message has a
                * listener without reloading the page. The panel renders nothing until

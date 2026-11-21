@@ -13,7 +13,7 @@
 import type { IpcMain } from "electron";
 
 import type { Frame } from "@haruyuki/protocol";
-import type { CommandCall, MergerChange } from "@haruyuki/core";
+import type { CommandCall, CommandReply, MergerChange } from "@haruyuki/core";
 
 import { createCommandService, type CommandService } from "./service.js";
 import { registerCommandIpc } from "./register.js";
@@ -55,9 +55,37 @@ export interface CommandLifecycleOptions {
 export interface CommandLifecycle {
   /** Build the service for one engine; a previous service is disposed first. */
   onHost(host: EngineHost): void;
+  /**
+   * Invoke one command on the current engine.
+   *
+   * The renderer reaches commands through IPC; the main process needs the same
+   * call for the things it does before a window exists (resolving which
+   * conversation to show, for example). Refusing with the channel's own code
+   * when there is no engine keeps one answer for "no command service" instead
+   * of a second one owned by each caller.
+   */
+  invoke(call: unknown): Promise<CommandReply>;
   /** Remove the IPC handler, then dispose the service; idempotent. */
   dispose(): void;
 }
+
+/** Invoke the current service, or refuse the way the channel would. */
+function invokeOrRefuse(service: CommandService | null, call: unknown): Promise<CommandReply> {
+  return service === null
+    ? Promise.resolve(COMMAND_UNAVAILABLE)
+    : service.invoke(call as CommandCall);
+}
+
+/**
+ * The refusal every caller gets when no engine has been started yet.
+ *
+ * Exported so the composition root can answer before there is a lifecycle at
+ * all, without spelling a second refusal of its own.
+ */
+export const COMMAND_UNAVAILABLE: CommandReply = {
+  ok: false,
+  code: "COMMAND_CHANNEL_UNAVAILABLE",
+};
 
 /** Wire the command channel and its per-engine service. */
 export function createCommandLifecycle(options: CommandLifecycleOptions): CommandLifecycle {
@@ -65,10 +93,7 @@ export function createCommandLifecycle(options: CommandLifecycleOptions): Comman
 
   const disposeIpc = registerCommandIpc({
     ipc: options.ipc,
-    invoke: (call: unknown) =>
-      service === null
-        ? Promise.resolve({ ok: false, code: "COMMAND_CHANNEL_UNAVAILABLE" })
-        : service.invoke(call as CommandCall),
+    invoke: (call: unknown) => invokeOrRefuse(service, call),
   });
 
   let disposed = false;
@@ -84,6 +109,9 @@ export function createCommandLifecycle(options: CommandLifecycleOptions): Comman
         ...(options.log === undefined ? {} : { log: options.log }),
         ...(options.onMergerChange === undefined ? {} : { onMergerChange: options.onMergerChange }),
       });
+    },
+    invoke(call) {
+      return invokeOrRefuse(service, call);
     },
     dispose() {
       if (disposed) return;

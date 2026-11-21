@@ -10,10 +10,14 @@
  * Nothing here touches Electron, a store or a window, so the ordering can be tested
  * without a browser process. The scheme and host come from the protocol module --
  * the one place that defines them -- so the only thing a caller supplies is the
- * parameter sources, and a fourth source is a line in the caller's list.
+ * parameter sources, and a fourth source is a line in the caller's list. The
+ * conversation pair is the one parameter that is not a source: it is the runtime's
+ * own answer, read from the module that resolved it.
  */
 
 import { APP_HOST, APP_SCHEME } from "./protocol.js";
+import { currentShellConversation } from "./runtime/conversation.js";
+import type { RuntimeConversation } from "../shared/runtime.js";
 
 /** The document a window load opens. */
 const BOOT_DOCUMENT = "index.html";
@@ -25,10 +29,20 @@ const BOOT_DOCUMENT = "index.html";
  * like: the parameter is simply absent, so the renderer's own default applies
  * instead of a value duplicated here.
  *
+ * The conversation pair is the runtime's fact rather than a preference, so it does
+ * not come in as a source: it is read from the one place that resolved it, and
+ * written last so no preference can name a conversation the engine did not. A window
+ * created before the engine was ready carries nothing here and learns the pair from
+ * the status channel instead.
+ *
  * @param sources the parameter sources in precedence order; a later one wins
+ * @param conversation the pair to carry; the runtime's resolved one by default
  * @returns the absolute URL to hand to the window
  */
-export function bootUrl(sources: readonly Readonly<Record<string, string>>[]): string {
+export function bootUrl(
+  sources: readonly Readonly<Record<string, string>>[],
+  conversation: RuntimeConversation | null = currentShellConversation(),
+): string {
   const params = new URLSearchParams();
 
   for (const source of sources) {
@@ -38,6 +52,11 @@ export function bootUrl(sources: readonly Readonly<Record<string, string>>[]): s
       // leave the receiver to guess which one counts.
       params.set(name, value);
     }
+  }
+
+  if (conversation !== null) {
+    params.set("agentId", conversation.agentId);
+    params.set("conversationId", conversation.conversationId);
   }
 
   return `${APP_SCHEME}://${APP_HOST}/${BOOT_DOCUMENT}?${params.toString()}`;

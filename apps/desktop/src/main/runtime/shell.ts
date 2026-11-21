@@ -28,11 +28,18 @@ import {
   type RuntimeResetResult,
 } from "../../shared/runtime-channels.js";
 import type {
+  RuntimeConversation,
   RuntimeFailure,
   RuntimeLogResult,
   RuntimeSource,
   RuntimeStatus,
 } from "../../shared/runtime.js";
+import {
+  currentShellConversation,
+  rememberShellConversation,
+  resolveShellConversation,
+  type ConversationCommandInvoker,
+} from "./conversation.js";
 import { openLogsDirectory } from "./log.js";
 import { computeRuntimeLayout, type RuntimeLayout } from "./layout.js";
 import { selectBundle } from "./selection.js";
@@ -53,6 +60,16 @@ export interface RuntimeShellDeps {
   readonly onCrash: (record: CrashRecord) => void;
   readonly quitSupervisor: QuitSupervisor | null;
   readonly onHost: (host: EngineHost | null) => void;
+  /**
+   * The command path, for the pair the shell shows.
+   *
+   * The runtime has to ask the engine which agent and conversation to read, and the
+   * command service is the one client that may: it owns the one channel pool per
+   * engine, so a second client here would be a second socket for the same agent.
+   * Absent means the composition root supplied none, and the runtime records "no
+   * conversation" rather than waiting for a client it will never get.
+   */
+  readonly commands?: ConversationCommandInvoker;
 }
 
 /** The controller behind the runtime channels. */
@@ -69,6 +86,10 @@ class RuntimeController implements RuntimeChannelHost {
   private engineDir: string | undefined;
   /** The home a previous pick chose; `undefined` means the documented default. */
   private homeDir: string | undefined;
+  /** The pair resolution this readiness started, so `status` can answer after it. */
+  private settling: Promise<void> | null = null;
+  /** Which ready transition the in-flight resolution belongs to. */
+  private settleGeneration = 0;
   private readonly layout: RuntimeLayout;
   private readonly deps: RuntimeShellDeps;
 
@@ -96,9 +117,17 @@ class RuntimeController implements RuntimeChannelHost {
     if (plan.engineVersion !== undefined) this.engineVersion = plan.engineVersion;
   }
 
-  /** @returns the current status */
-  status(): Promise<RuntimeStatus> {
-    return Promise.resolve(this.statusValue);
+  /**
+   * @returns the current status, once the conversation pair this readiness started has
+   *   settled
+   */
+  async status(): Promise<RuntimeStatus> {
+    // A "ready" answer is not complete while the pair is still being resolved: a caller
+    // that took it would have nothing to ask history about and no second reason to ask
+    // again, so it waits here instead of polling for a second ready.
+    if (this.settling !== null) await this.settling;
+
+    return this.statusValue;
   }
 
   /** @returns whether the log directory opened */
@@ -324,6 +353,13 @@ class RuntimeController implements RuntimeChannelHost {
 
   /** Publish a failure and notify the renderer. */
   fail(failure: RuntimeFailure): void {
+    // A failed runtime has no conversation, and a pair resolved for an engine that is
+    // gone must not ride into the next window's boot URL. Bumping the generation drops
+    // an answer still in flight instead of letting it republish a ready status.
+    this.settleGeneration += 1;
+    this.settling = null;
+    rememberShellConversation(null);
+
     this.statusValue = {
       phase: "failed",
       failure,
@@ -332,16 +368,19 @@ class RuntimeController implements RuntimeChannelHost {
     sendFailed(this.deps.window, failure);
   }
 
-  /** Publish a host as ready. */
+  /** Publish a host as ready and start resolving which conversation it shows. */
   ready(host: EngineHost, externalNotice?: string): void {
     this.host = host;
-    this.statusValue = {
-      phase: "ready",
-      appVersion: this.deps.appVersion,
-      source: this.source,
-      ...(this.engineVersion === undefined ? {} : { engineVersion: this.engineVersion }),
-      ...(externalNotice === undefined ? {} : { externalNotice }),
-    };
+
+    // The new engine's answer is not the previous one's, so the remembered pair is
+    // cleared before the status is published: a window created while the question is in
+    // flight gets no pair rather than the last engine's.
+    rememberShellConversation(null);
+
+    const generation = (this.settleGeneration += 1);
+
+    this.publishReady(externalNotice);
+    this.settling = this.settleConversation(generation);
   }
 
   /** Attach the initial D4 host without a restart. */
@@ -349,6 +388,57 @@ class RuntimeController implements RuntimeChannelHost {
     this.host = host;
 
     if (host !== null) this.ready(host, externalNotice);
+  }
+
+  /** Publish the ready status, with whichever pair is known at this moment. */
+  private publishReady(externalNotice?: string): void {
+    this.statusValue = {
+      phase: "ready",
+      appVersion: this.deps.appVersion,
+      source: this.source,
+      ...(this.engineVersion === undefined ? {} : { engineVersion: this.engineVersion }),
+      ...(externalNotice === undefined ? {} : { externalNotice }),
+      conversation: currentShellConversation(),
+    };
+  }
+
+  /**
+   * Ask the engine which agent and conversation to show, exactly once.
+   *
+   * @param generation the ready transition this answer belongs to
+   * @returns a promise that settles the pair; it never rejects
+   */
+  private settleConversation(generation: number): Promise<void> {
+    const invoke = this.deps.commands;
+
+    const answer =
+      invoke === undefined
+        ? Promise.resolve<RuntimeConversation | null>(null)
+        : resolveShellConversation(invoke);
+
+    return answer.then(
+      (pair) => this.recordConversation(generation, pair),
+      // Failure is a value in the resolver, so a rejection here is a bug; recording "no
+      // conversation" is still the answer a page can show, and the alternative is a
+      // status promise that never settles.
+      () => this.recordConversation(generation, null),
+    );
+  }
+
+  /** Publish and remember a settled pair, unless a later readiness owns the status. */
+  private recordConversation(generation: number, pair: RuntimeConversation | null): void {
+    if (generation !== this.settleGeneration) return;
+
+    this.settling = null;
+
+    const current = this.statusValue;
+
+    // A failure that landed while the engine was being asked wins: the pair of a runtime
+    // that is no longer ready names a conversation nothing can read.
+    if (current.phase !== "ready") return;
+
+    rememberShellConversation(pair);
+    this.statusValue = { ...current, conversation: pair };
   }
 
   /** Start or restart through D4 and publish the outcome. */

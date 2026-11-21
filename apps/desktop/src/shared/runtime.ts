@@ -53,6 +53,22 @@ export interface RuntimeFailure {
   readonly homeDir?: string;
 }
 
+/**
+ * The agent and conversation the shell shows.
+ *
+ * The renderer cannot name either one by itself: an agent id belongs to the engine,
+ * and the conversation a session reads is the engine's own primary conversation for
+ * that agent. The main process resolves the pair once, when the engine becomes
+ * ready, and the pair travels here so the status channel and the boot URL read one
+ * value instead of each deriving its own.
+ */
+export interface RuntimeConversation {
+  /** The engine's id for the agent whose conversation is shown. */
+  readonly agentId: string;
+  /** The engine's id for that agent's primary conversation. */
+  readonly conversationId: string;
+}
+
 /** The state the status channel returns. */
 export type RuntimeStatus =
   | {
@@ -62,6 +78,15 @@ export type RuntimeStatus =
       readonly appVersion: string;
       /** Set when an external pick was invalid but the app recovered. */
       readonly externalNotice?: string;
+      /**
+       * The pair the shell should read history for.
+       *
+       * `null` is a settled answer: the engine listed no agent, or the question
+       * could not be answered, and the page reports history as unavailable rather
+       * than guessing. Absent means the runtime did not settle it, so a reader keeps
+       * whatever it already had instead of clearing a pair it was given earlier.
+       */
+      readonly conversation?: RuntimeConversation | null;
     }
   | {
       readonly phase: "failed";

@@ -6,11 +6,15 @@
  * first frame paints from those values. The order matters and is not visible in a
  * single object literal at the call site: a stored theme has to override the
  * platform's own combination, which is exactly the precedence this file pins.
+ *
+ * The conversation pair is not a source: it is the runtime's own answer, so it is
+ * read from the module that resolved it and carried last.
  */
 
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { bootUrl } from "../boot-url.js";
+import { rememberShellConversation } from "../runtime/conversation.js";
 
 /**
  * Parse the query string out of a built URL.
@@ -23,6 +27,12 @@ function paramsOf(url: string): [string, string][] {
 }
 
 describe("the boot URL", () => {
+  // The remembered pair is module state, so every case starts from "the runtime has
+  // resolved nothing yet" rather than from whatever the previous case left behind.
+  beforeEach(() => {
+    rememberShellConversation(null);
+  });
+
   it("opens the renderer document of the shell", () => {
     // The scheme and the host are the protocol module's, not this module's: the
     // assertion pins that the builder did not invent its own.
@@ -59,5 +69,34 @@ describe("the boot URL", () => {
     const url = bootUrl([{ theme: "light", contrast: "normal", locale: "en" }, {}]);
 
     expect(paramsOf(url).map(([name]) => name)).toEqual(["theme", "contrast", "locale"]);
+  });
+
+  it("carries the pair the runtime resolved, after every source", () => {
+    rememberShellConversation({ agentId: "agent-a", conversationId: "default" });
+
+    const url = bootUrl([{ theme: "light", locale: "en" }]);
+
+    // Last, so a source cannot name a conversation the engine did not: the pair is the
+    // runtime's fact, and the renderer reads it from these two names.
+    expect(paramsOf(url)).toEqual([
+      ["theme", "light"],
+      ["locale", "en"],
+      ["agentId", "agent-a"],
+      ["conversationId", "default"],
+    ]);
+  });
+
+  it("carries no pair when the runtime settled on none", () => {
+    const url = bootUrl([{ theme: "light" }]);
+
+    expect(paramsOf(url).map(([name]) => name)).toEqual(["theme"]);
+  });
+
+  it("lets a caller state that there is no pair for this window", () => {
+    rememberShellConversation({ agentId: "agent-a", conversationId: "default" });
+
+    // An explicit `null` overrides the remembered pair: a caller that knows this window
+    // must not carry one does not have to clear the runtime's memory to say so.
+    expect(paramsOf(bootUrl([{ theme: "light" }], null)).map(([name]) => name)).toEqual(["theme"]);
   });
 });

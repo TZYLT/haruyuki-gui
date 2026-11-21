@@ -99,6 +99,26 @@ describe("runtime channels", () => {
     expect(host.log).toHaveBeenCalledOnce();
   });
 
+  it("carries the conversation pair the runtime resolved", async () => {
+    const { ipc, handlers } = fakeIpc();
+    const ready: RuntimeStatus = {
+      ...READY,
+      conversation: { agentId: "agent-a", conversationId: "default" },
+    };
+    const host: RuntimeChannelHost = {
+      status: vi.fn(async () => ready),
+      pick: vi.fn(async (): Promise<RuntimePickResult> => ({ ok: true, engineDir: "D:/engine" })),
+      reset: vi.fn(async (): Promise<RuntimeResetResult> => ({ ok: true })),
+      log: vi.fn(async () => ({ ok: true })),
+    };
+
+    registerRuntimeChannels(ipc, host);
+
+    // The pair is what the page asks history about, so it has to survive the boundary
+    // unchanged: the channel forwards the status rather than rebuilding it.
+    await expect(handlers.get(RUNTIME_STATUS_CHANNEL)!()).resolves.toEqual(ready);
+  });
+
   it("tells the picker which directory the page is asking for", async () => {
     const { ipc, handlers } = fakeIpc();
     const pick = vi.fn(async (): Promise<RuntimePickResult> => ({
