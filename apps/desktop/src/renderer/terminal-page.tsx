@@ -1,12 +1,12 @@
 /**
- * The terminal page: the dock frame's entry for one shell session.
+ * The terminal page: the desktop frame's entry for one shell session.
  *
  * Why the page is a thin adapter
  *   The panel, the phase machine and the four commands belong to the terminal
  *   layer; this file only joins them to the shell's transport. It supplies the
  *   bridge-backed sender, the frame subscription and the readiness flag, and it
- *   gives each dock tab its own stable terminal id. None of those decisions
- *   belong in the panel, which has to stay mountable without a preload.
+ *   gives each tab its own stable terminal id. None of those decisions belong in
+ *   the panel, which has to stay mountable without a preload.
  *
  * Why the wiring is module scope
  *   A page definition is a component reference the registry holds for the app's
@@ -19,11 +19,19 @@
  *   The page can be registered before the shell has finished wiring (a test, or a
  *   direct load with no preload). A missing bridge is a state the user can read,
  *   not an import-time crash that takes the whole window down.
+ *
+ * Why the page keeps the scroll
+ *   A terminal is a fixed grid that fits itself and scrolls its own buffer, so
+ *   the surface must not wrap it in a second scroller. `scroll="page"` leaves
+ *   that decision here and still gives the page a bounded body; the section below
+ *   fills that box so the terminal has a measured height instead of collapsing
+ *   to its content, which is nothing.
  */
 
 import { useSyncExternalStore, type ReactElement } from "react";
 
 import {
+  PageSurface,
   TERMINAL_STYLESHEET,
   TerminalPanel,
   useT,
@@ -70,6 +78,16 @@ const NEVER_READY = (): boolean => false;
 const NO_SUBSCRIPTION = (): (() => void) => () => undefined;
 
 /**
+ * The style of the wired terminal section.
+ *
+ * The surface hands the page a bounded body; a terminal is not a scroll area and
+ * does not size itself from its content, so the section has to claim that height.
+ * It is a layout dimension rather than spacing or type, which is why it is not a
+ * token: the box is "the body", whatever the host made it.
+ */
+const TERMINAL_BOX = { height: "100%" } as const;
+
+/**
  * Render one terminal tab.
  *
  * `instanceId` is the tab id, which is stable for the life of the tab and unique
@@ -90,27 +108,35 @@ function TerminalPage({ instanceId }: PageProps): ReactElement {
 
   if (current === null) {
     return (
-      <section
-        className="hz-terminal-page hz-terminal-page--unwired"
-        aria-label={t("page.terminal.title")}
-      >
-        <p>{t("page.terminal.unavailable")}</p>
-      </section>
+      <PageSurface title={t("page.terminal.title")} scroll="page">
+        <section
+          className="hz-terminal-page hz-terminal-page--unwired"
+          aria-label={t("page.terminal.title")}
+        >
+          <p>{t("page.terminal.unavailable")}</p>
+        </section>
+      </PageSurface>
     );
   }
 
   return (
-    <section className="hz-terminal-page" aria-label={t("page.terminal.title")}>
-      <TerminalPanel
-        terminalId={instanceId}
-        css={TERMINAL_STYLESHEET}
-        send={current.send}
-        engineReady={ready}
-        autoStart
-        subscribe={current.subscribe}
-        {...(current.router === null ? {} : { router: current.router })}
-      />
-    </section>
+    <PageSurface title={t("page.terminal.title")} scroll="page">
+      <section
+        className="hz-terminal-page"
+        aria-label={t("page.terminal.title")}
+        style={TERMINAL_BOX}
+      >
+        <TerminalPanel
+          terminalId={instanceId}
+          css={TERMINAL_STYLESHEET}
+          send={current.send}
+          engineReady={ready}
+          autoStart
+          subscribe={current.subscribe}
+          {...(current.router === null ? {} : { router: current.router })}
+        />
+      </section>
+    </PageSurface>
   );
 }
 
