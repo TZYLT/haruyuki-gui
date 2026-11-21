@@ -36,6 +36,18 @@ export {
   type ConversationFeedStatus,
   type ConversationFeedValue,
 } from "./conversation-feed.js";
+export {
+  applyUpdate,
+  blocksOf,
+  EMPTY_LIVE_FEED,
+  INITIAL_LIVE_STATE,
+  isStreaming,
+  LiveFeedProvider,
+  useLiveFeed,
+  type LiveFeedProviderProps,
+  type LiveFeedValue,
+  type LiveState,
+} from "./live-feed.js";
 export { MessageBlock, MessageBlockList } from "./message/index.js";
 export { createPageRegistry } from "./registry.js";
 export {
