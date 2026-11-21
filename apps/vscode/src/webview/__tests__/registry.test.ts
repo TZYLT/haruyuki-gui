@@ -13,10 +13,15 @@ import { PAGE_IDS, unknownPageDefinitions } from "@haruyuki/ui";
 import { createRegistry } from "../registry.js";
 
 describe("createRegistry", () => {
-  it("registers the three sample pages", () => {
+  it("registers every sample page", () => {
     const registry = createRegistry();
 
-    expect(registry.list().map((page) => page.id)).toEqual(["nav", "conversation", "tree"]);
+    expect(registry.list().map((page) => page.id)).toEqual([
+      "nav",
+      "conversation",
+      "patterns",
+      "tree",
+    ]);
   });
 
   it("is idempotent: asking twice neither throws nor re-registers", () => {
@@ -24,7 +29,7 @@ describe("createRegistry", () => {
     const second = createRegistry();
 
     expect(second).toBe(first);
-    expect(second.list()).toHaveLength(3);
+    expect(second.list()).toHaveLength(4);
   });
 
   it("stays inside the frozen page catalogue", () => {

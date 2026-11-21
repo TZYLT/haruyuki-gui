@@ -48,7 +48,12 @@ describe("createDockPageRegistry placement", () => {
 
     registerSamplePages(registry);
 
-    expect(registry.list().map((page) => page.id)).toEqual(["nav", "conversation", "tree"]);
+    expect(registry.list().map((page) => page.id)).toEqual([
+      "nav",
+      "conversation",
+      "patterns",
+      "tree",
+    ]);
     expect(registry.get("nav")).toMatchObject({
       zone: "side",
       defaultSide: "left",
@@ -64,6 +69,14 @@ describe("createDockPageRegistry placement", () => {
       zone: "side",
       defaultSide: "right",
       minWidth: 240,
+      pinned: false,
+    });
+    // The gallery is a main-area sheet like the conversation. Asserted here so a
+    // table edit that drops its row fails in this test rather than at a shell's
+    // bootstrap, where the message is only "no dock placement".
+    expect(registry.get("patterns")).toMatchObject({
+      zone: "main",
+      minWidth: 480,
       pinned: false,
     });
   });

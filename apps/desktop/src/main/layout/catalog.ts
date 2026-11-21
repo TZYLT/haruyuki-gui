@@ -20,6 +20,7 @@ import type { LayoutDoc } from "@haruyuki/protocol";
 export const PAGE_IDS: ReadonlySet<string> = new Set([
   "nav",
   "conversation",
+  "patterns",
   "memory",
   "tree",
   "viewer",

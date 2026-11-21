@@ -195,6 +195,15 @@ export const zhCN = {
   "page.commandSample.notConnected": "引擎未连接",
   "page.commandSample.scopeRequired": "请先选择一个会话",
   "page.commandSample.badPayload": "请求内容无效",
+  "page.patterns.title": "模式画廊",
+  "page.patterns.components": "组件",
+  "page.patterns.states": "页面状态",
+  "page.patterns.state.empty": "空",
+  "page.patterns.state.loading": "加载中",
+  "page.patterns.state.success": "成功",
+  "page.patterns.state.error": "错误",
+  "page.patterns.notApplicable": "不适用",
+  "page.patterns.sample": "示例",
   "page.frame.empty.title": "还没有打开的页面",
   "page.frame.empty.open": "打开页面",
   "page.frame.unknown.title": "未知页面（{id}）",
@@ -269,6 +278,12 @@ export const zhCN = {
   "error.runtimeExpected": "期望 sha256",
   "error.runtimeActual": "实际 sha256",
   "error.runtimeLogPath": "日志目录",
+
+  // 目录已被另一个存活的进程占用时的拒绝。两壳共用同一句，并给出两个答案：
+  // 换一个属于用户自己的目录，或者退出。
+  "error.runtimeHomeInUse": "这个目录已被另一个 Haruyuki 使用。",
+  "error.runtimeHomeChoose": "换个目录",
+  "error.runtimeHomeQuit": "退出",
 
   // ------------------------------------------------------------- shell faults
   "error.runtimeMissingTitle": "未找到 Haruyuki 引擎",

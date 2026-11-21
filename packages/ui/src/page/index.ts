@@ -18,10 +18,13 @@ export const PAGE_LAYER = "page" as const;
 
 export { PAGE_IDS, unknownPageDefinitions } from "./contract.js";
 export type { PageId } from "./contract.js";
+export { PageSurface } from "./PageSurface.js";
+export type { PageSurfaceProps } from "./PageSurface.js";
 export { createPageRegistry } from "./registry.js";
 export {
   conversationPage,
   navPage,
+  patternsPage,
   registerSamplePages,
   SAMPLE_PAGES,
   treePage,

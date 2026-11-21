@@ -42,6 +42,10 @@ export const SAMPLE_PLACEMENTS: ReadonlyMap<string, DockPlacement> = new Map<str
     ["nav", { zone: "side", defaultSide: "left", minWidth: SIDE_MIN_WIDTH, pinned: true }],
     ["conversation", { zone: "main", minWidth: MAIN_MIN_WIDTH }],
     ["tree", { zone: "side", defaultSide: "right", minWidth: SIDE_MIN_WIDTH }],
+    // The gallery is a wide reference sheet: four states side by side stop being
+    // readable below the main area's minimum, so it shares that floor rather
+    // than defining a narrower one of its own.
+    ["patterns", { zone: "main", minWidth: MAIN_MIN_WIDTH }],
   ],
 );
 

@@ -17,6 +17,7 @@ import type { PageRegistry } from "./types.js";
 export const PAGE_IDS = Object.freeze([
   "nav",
   "conversation",
+  "patterns",
   "memory",
   "tree",
   "viewer",

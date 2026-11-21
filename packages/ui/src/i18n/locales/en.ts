@@ -252,6 +252,21 @@ export const en = {
   "page.commandSample.notConnected": "The engine is not connected",
   "page.commandSample.scopeRequired": "Select a conversation first",
   "page.commandSample.badPayload": "The request is invalid",
+  // The pattern gallery's own vocabulary. The four state labels are shared by the
+  // table's column headers and the page-level blocks, so one entry per state is
+  // what stops the two views of the same state disagreeing in one language only.
+  "page.patterns.title": "Pattern gallery",
+  "page.patterns.components": "Components",
+  "page.patterns.states": "Page states",
+  "page.patterns.state.empty": "Empty",
+  "page.patterns.state.loading": "Loading",
+  "page.patterns.state.success": "Success",
+  "page.patterns.state.error": "Error",
+  // A cell whose component has no such state says so rather than leaving a hole
+  // that reads as a rendering bug.
+  "page.patterns.notApplicable": "Not applicable",
+  // The sample content of controls that need text to be a control at all.
+  "page.patterns.sample": "Sample",
   "page.frame.empty.title": "No pages open",
   "page.frame.empty.open": "Open page",
   "page.frame.unknown.title": "Unknown page ({id})",
@@ -329,6 +344,13 @@ export const en = {
   "error.runtimeExpected": "Expected sha256",
   "error.runtimeActual": "Actual sha256",
   "error.runtimeLogPath": "Log directory",
+
+  // The refusal of a home another live process owns. One name for the one
+  // situation both shells report, and its two answers: a directory of the user's
+  // own, or leaving.
+  "error.runtimeHomeInUse": "This directory is already in use by another Haruyuki.",
+  "error.runtimeHomeChoose": "Choose another directory",
+  "error.runtimeHomeQuit": "Quit",
 
   // ------------------------------------------------------------- shell faults
   // What the editor shell says when it cannot bring the interface up. Each
