@@ -222,4 +222,71 @@ describe("createRendererBridge", () => {
       }),
     ).toThrow(RangeError);
   });
+
+  it("routes a live content update to its own sink, not to the terminal", () => {
+    const { surface, handlers } = fakeBridge();
+    const { terminal, delivered } = fakeTerminal();
+    const updates: unknown[] = [];
+
+    createRendererBridge({
+      bridge: surface,
+      boot: BOOT,
+      terminal,
+      onNotice: () => {},
+      onContentUpdate: (body) => updates.push(body),
+    });
+
+    const listener = handlers.get(BRIDGE_CHANNEL_NAMES.frameDeliver.stream)?.[0];
+
+    listener?.(
+      JSON.stringify({
+        v: 1,
+        ch: "stream",
+        seq: 7,
+        t: "content.update",
+        body: {
+          conversationId: "conv-1",
+          messageId: "m-1",
+          upserts: [{ id: "b-1", text: "hi" }],
+          removes: [],
+          complete: false,
+        },
+      }),
+    );
+
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toMatchObject({ conversationId: "conv-1", messageId: "m-1" });
+    // The terminal router must not see another type's frame: a page's text
+    // reaching xterm would print the conversation into the shell.
+    expect(delivered).toEqual([]);
+  });
+
+  it("drops a content update whose body is not one", () => {
+    const { surface, handlers } = fakeBridge();
+    const { terminal } = fakeTerminal();
+    const updates: unknown[] = [];
+
+    createRendererBridge({
+      bridge: surface,
+      boot: BOOT,
+      terminal,
+      onNotice: () => {},
+      onContentUpdate: (body) => updates.push(body),
+    });
+
+    const listener = handlers.get(BRIDGE_CHANNEL_NAMES.frameDeliver.stream)?.[0];
+
+    listener?.(JSON.stringify({ v: 1, ch: "stream", seq: 8, t: "content.update", body: {} }));
+    listener?.(
+      JSON.stringify({
+        v: 1,
+        ch: "stream",
+        seq: 9,
+        t: "content.update",
+        body: { conversationId: "", messageId: "m", upserts: [], removes: [], complete: false },
+      }),
+    );
+
+    expect(updates).toEqual([]);
+  });
 });

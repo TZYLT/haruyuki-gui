@@ -15,7 +15,7 @@
 
 import { createFrameEntry, type FrameEntry } from "@haruyuki/ui";
 import type { TerminalNotice, TerminalRouter } from "@haruyuki/ui";
-import type { LayoutSnapshotBody } from "@haruyuki/protocol";
+import type { ContentUpdateBody, LayoutSnapshotBody } from "@haruyuki/protocol";
 
 import { BRIDGE_CHANNEL_NAMES } from "../shared/bridge.js";
 
@@ -44,6 +44,14 @@ export interface RendererBridgeOptions {
   onAccepted?: () => void;
   /** Optional; the bulk `layout.snapshot` route, once the frame host is mounted. */
   onLayoutSnapshot?: (body: LayoutSnapshotBody) => void;
+  /**
+   * Optional; one live content update, read from the stream channel.
+   *
+   * The body is narrowed here rather than in the consumer because this module is
+   * the one place that already parses what the transport delivered: a second
+   * parser in the page would be a second answer to "what may a frame carry".
+   */
+  onContentUpdate?: (body: ContentUpdateBody) => void;
 }
 
 /** The renderer's bridge handle. */
@@ -96,6 +104,18 @@ export function createRendererBridge(options: RendererBridgeOptions): RendererBr
       }
 
       if (channel !== BRIDGE_CHANNEL_NAMES.frameDeliver.stream) return;
+
+      // Two frame types share the stream channel, and each has its own sink: the
+      // terminal's bytes go straight to the terminal router, and the live content
+      // update reaches React through the caller's callback. Reading both here is
+      // what keeps the page from having to know the frame vocabulary.
+      const content = readContentBody(payload);
+
+      if (content !== null) {
+        options.onContentUpdate?.(content);
+
+        return;
+      }
 
       const body = readTermBody(payload);
 
@@ -248,6 +268,55 @@ function readLayoutBody(payload: string): LayoutSnapshotBody | null {
     if (typeof doc !== "object" || doc === null) return null;
 
     return body as unknown as LayoutSnapshotBody;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Read a `content.update` body out of one serialized frame; null for every other type.
+ *
+ * Narrowed field by field rather than cast: the value crossed the IPC boundary,
+ * so this process cannot tell a renderer bug from a version skew, and a body
+ * destructured blind would crash the page instead of drawing what it could.
+ *
+ * @param payload the serialized frame
+ * @returns the body, or `null` when this is not a well-formed content update
+ */
+function readContentBody(payload: string): ContentUpdateBody | null {
+  try {
+    const parsed: unknown = JSON.parse(payload);
+
+    if (typeof parsed !== "object" || parsed === null) return null;
+
+    const frame = parsed as Record<string, unknown>;
+
+    if (frame["t"] !== "content.update") return null;
+
+    const body = frame["body"];
+
+    if (typeof body !== "object" || body === null) return null;
+
+    const record = body as Record<string, unknown>;
+    const conversationId = record["conversationId"];
+    const messageId = record["messageId"];
+    const upserts = record["upserts"];
+    const removes = record["removes"];
+    const complete = record["complete"];
+
+    if (typeof conversationId !== "string" || conversationId === "") return null;
+    if (typeof messageId !== "string" || messageId === "") return null;
+    if (!Array.isArray(upserts)) return null;
+    if (!Array.isArray(removes)) return null;
+    if (typeof complete !== "boolean") return null;
+
+    return {
+      conversationId,
+      messageId,
+      upserts: upserts as ContentUpdateBody["upserts"],
+      removes: removes.filter((id): id is string => typeof id === "string"),
+      complete,
+    };
   } catch {
     return null;
   }
