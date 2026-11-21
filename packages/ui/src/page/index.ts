@@ -49,6 +49,12 @@ export {
   type LiveState,
 } from "./live-feed.js";
 export { MessageBlock, MessageBlockList } from "./message/index.js";
+export {
+  Composer,
+  COMPOSER_MAX_ROWS,
+  type ComposerProps,
+  type ComposerState,
+} from "./composer/index.js";
 export { createPageRegistry } from "./registry.js";
 export {
   conversationPage,
