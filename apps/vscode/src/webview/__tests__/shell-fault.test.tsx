@@ -165,9 +165,7 @@ describe("the fault page", () => {
       homeInUse: { homeDir: "/home/somebody/.haruyuki" },
     });
 
-    expect(
-      screen.getByText("This directory is already in use by another Haruyuki."),
-    ).toBeTruthy();
+    expect(screen.getByText("This directory is already in use by another Haruyuki.")).toBeTruthy();
 
     expect(screen.getByTestId("shell-fault-facts").textContent).toContain(
       "/home/somebody/.haruyuki",

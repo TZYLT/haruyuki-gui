@@ -21,12 +21,7 @@
 import { StrictMode, useCallback, useEffect, type ReactElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 
-import {
-  AppFrame,
-  DisplayPrefsProvider,
-  LocaleProvider,
-  type DisplayPrefs,
-} from "@haruyuki/ui";
+import { AppFrame, DisplayPrefsProvider, LocaleProvider, type DisplayPrefs } from "@haruyuki/ui";
 
 // Before the frame's own stylesheet, so the shell's fill rules are in place for
 // the first layout the dock measures. See the file for why a webview needs them.

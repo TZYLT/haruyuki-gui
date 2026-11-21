@@ -20,13 +20,7 @@
  * instead of leaving a user clicking dead controls.
  */
 
-import {
-  createContext,
-  useContext,
-  useMemo,
-  type ReactElement,
-  type ReactNode,
-} from "react";
+import { createContext, useContext, useMemo, type ReactElement, type ReactNode } from "react";
 
 import {
   DEFAULT_FONT_SCALE,

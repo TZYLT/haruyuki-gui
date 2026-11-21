@@ -61,7 +61,8 @@ import {
   Tag,
 } from "../../components/index.js";
 import { useT, type MessageKey } from "../../i18n/index.js";
-import { type FontScale, type ThemeContrast, type ThemeMode } from "../../tokens/index.js";import { PageSurface } from "../PageSurface.js";
+import { type FontScale, type ThemeContrast, type ThemeMode } from "../../tokens/index.js";
+import { PageSurface } from "../PageSurface.js";
 import { useDisplayPrefs } from "../display-prefs.js";
 import type { PageDefinition, PageProps } from "../types.js";
 
@@ -707,7 +708,11 @@ export function PatternsPage(_props: PageProps): ReactElement {
               policy="surface"
               bodyKey="page.patterns.slotHint.body"
             />
-            <SlotDemo testId="patterns-demo-page" policy="page" bodyKey="page.patterns.slotHint.body" />
+            <SlotDemo
+              testId="patterns-demo-page"
+              policy="page"
+              bodyKey="page.patterns.slotHint.body"
+            />
           </div>
         </section>
       </section>

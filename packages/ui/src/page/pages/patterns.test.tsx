@@ -427,7 +427,9 @@ describe("the display switches", () => {
     fireEvent.click(axisButton(container, "patterns-axis-theme", 2));
 
     const pressed = [
-      ...container.querySelectorAll("[data-testid='patterns-axis-theme'] button[aria-pressed='true']"),
+      ...container.querySelectorAll(
+        "[data-testid='patterns-axis-theme'] button[aria-pressed='true']",
+      ),
     ].map((button) => button.textContent);
 
     expect(pressed).toEqual(["Light"]);
