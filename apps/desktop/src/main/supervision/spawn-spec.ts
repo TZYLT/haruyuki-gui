@@ -83,6 +83,14 @@ export function buildEngineSpawnSpec(options: {
   readonly userData: string;
   readonly bundlePath: string;
   readonly watchdogPath: string | null;
+  /**
+   * A home the user chose instead of the default under `userData`.
+   *
+   * It only replaces the value written into `HARUYUKI_HOME`; the engine still
+   * learns its home from this one field, so the override is not a second rule
+   * about where the home is. Absent means the documented default.
+   */
+  readonly engineHomeDir?: string;
 }): EngineSpawnSpec {
   const env = environmentWithoutUndefined();
 
@@ -90,7 +98,7 @@ export function buildEngineSpawnSpec(options: {
   // the child only is how the shell launches the engine without turning itself
   // into plain Node.
   env["ELECTRON_RUN_AS_NODE"] = "1";
-  env["HARUYUKI_HOME"] = join(options.userData, ENGINE_HOME_DIR);
+  env["HARUYUKI_HOME"] = options.engineHomeDir ?? join(options.userData, ENGINE_HOME_DIR);
 
   if (options.watchdogPath === null) {
     // Do not pass an inherited preload to the engine: the shell cannot justify

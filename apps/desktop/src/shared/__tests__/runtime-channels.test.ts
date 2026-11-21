@@ -21,11 +21,13 @@ import {
 import type { RuntimeStatus } from "../runtime.js";
 
 /** A fake `ipcMain` that records handlers by channel. */
+type Listener = (event?: unknown, request?: unknown) => Promise<unknown> | unknown;
+
 function fakeIpc(): {
   ipc: RuntimeIpcMain;
-  handlers: Map<string, () => Promise<unknown> | unknown>;
+  handlers: Map<string, Listener>;
 } {
-  const handlers = new Map<string, () => Promise<unknown> | unknown>();
+  const handlers = new Map<string, Listener>();
 
   return {
     handlers,
@@ -95,5 +97,31 @@ describe("runtime channels", () => {
     expect(host.pick).toHaveBeenCalledOnce();
     expect(host.reset).toHaveBeenCalledOnce();
     expect(host.log).toHaveBeenCalledOnce();
+  });
+
+  it("tells the picker which directory the page is asking for", async () => {
+    const { ipc, handlers } = fakeIpc();
+    const pick = vi.fn(async (): Promise<RuntimePickResult> => ({
+      ok: true,
+      engineDir: "D:/engine",
+    }));
+    const host: RuntimeChannelHost = {
+      status: vi.fn(async () => READY),
+      pick,
+      reset: vi.fn(async (): Promise<RuntimeResetResult> => ({ ok: true })),
+      log: vi.fn(async () => ({ ok: true })),
+    };
+
+    registerRuntimeChannels(ipc, host);
+
+    await handlers.get(RUNTIME_PICK_CHANNEL)!({}, { target: "home" });
+    await handlers.get(RUNTIME_PICK_CHANNEL)!({}, { target: "engine" });
+    // An unreadable payload means the documented default, not a throw: the
+    // request only chooses which question the one dialog asks.
+    await handlers.get(RUNTIME_PICK_CHANNEL)!({}, { target: "something-else" });
+
+    expect(pick).toHaveBeenNthCalledWith(1, { target: "home" });
+    expect(pick).toHaveBeenNthCalledWith(2, {});
+    expect(pick).toHaveBeenNthCalledWith(3, {});
   });
 });

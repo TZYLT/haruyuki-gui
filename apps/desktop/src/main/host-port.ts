@@ -179,12 +179,14 @@ export function engineEnvironment(
  * @param paths the four roots
  * @param exists injected so a test can answer without touching the disk
  * @param appPath injected so a test can answer without Electron
+ * @param engineHomeDir a home the user chose over `paths.userData`, when one was chosen
  */
 export async function buildSpawnSpec(
   options: DesktopHostPortOptions,
   paths: HostPort["paths"],
   exists: (candidate: string) => boolean,
   appPath: string,
+  engineHomeDir?: string,
 ): Promise<{ ok: true; spec: EngineSpawnSpec } | { ok: false; reason: string }> {
   const bundlePath = options.bundlePath;
 
@@ -221,7 +223,7 @@ export async function buildSpawnSpec(
       // when this code runs inside Electron, which is exactly what the engine
       // must be started with -- but only if the environment above says so.
       exePath: process.execPath,
-      env: engineEnvironment(process.env, watchdogForNodeOptions, paths.userData),
+      env: engineEnvironment(process.env, watchdogForNodeOptions, engineHomeDir ?? paths.userData),
       // `--ws-token-file` is the option NAME; `Engine.start` appends the path.
       argvPrefix: [
         "server",

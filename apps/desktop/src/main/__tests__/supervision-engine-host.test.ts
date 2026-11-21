@@ -532,4 +532,51 @@ describe("startEngineHost", () => {
 
     expect(readCrashRecords(crashDirFor(dir))).toHaveLength(1);
   });
+
+  it("puts a chosen home into HARUYUKI_HOME instead of the default", async () => {
+    const dir = await tempDir();
+    const bundle = await bundleIn(dir);
+    const chosen = path.join(dir, "chosen-home");
+    const engine = new FakeEngine();
+
+    const result = await startEngineHost({
+      userData: dir,
+      appVersion: "0.1.0",
+      bundlePath: bundle,
+      engineHomeDir: chosen,
+      engineFactory: () => asEngine(engine),
+      resolveWatchdog: () => null,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    hosts.push(result.host);
+
+    expect(engine.lastStart?.spawnSpec.env["HARUYUKI_HOME"]).toBe(chosen);
+    // The rest of the spec is unchanged: only the home moves.
+    expect(engine.lastStart?.spawnSpec.cwd).toBe(dir);
+  });
+
+  it("reports the home the failed spec carried", async () => {
+    // The caller classifies a refused home from this value; re-deriving it there
+    // could name a different directory than the one the engine refused.
+    const dir = await tempDir();
+    const bundle = await bundleIn(dir);
+    const chosen = path.join(dir, "chosen-home");
+    const engine = new FakeEngine();
+
+    engine.startError = new Error("spawn failed");
+
+    const result = await startEngineHost({
+      userData: dir,
+      appVersion: "0.1.0",
+      bundlePath: bundle,
+      engineHomeDir: chosen,
+      engineFactory: () => asEngine(engine),
+      resolveWatchdog: () => null,
+    });
+
+    expect(result).toMatchObject({ ok: false, reason: "start-failed", engineHome: chosen });
+  });
 });

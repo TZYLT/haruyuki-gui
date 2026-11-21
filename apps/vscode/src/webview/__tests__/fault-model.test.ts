@@ -14,6 +14,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { narrowStatusFailure } from "../errors/fault.js";
 import { toShellFault, type FaultInput, type ShellFaultAction } from "../errors/model.js";
 
 /** One failure per situation, with the facts each one carries. */
@@ -134,6 +135,43 @@ describe("the fault model", () => {
     expect(lost.actions[0]).toBe("retry");
     expect(toShellFault({ kind: "internal", detail: "a bug" }).actions).toContain("retry");
     expect(toShellFault({ kind: "start-failed", detail: "no spawn" }).actions).toContain("retry");
+  });
+
+  it("names a held home even though the child can only report a start failure", () => {
+    // The engine's taxonomy has no code for "another process owns this home", so
+    // the child reports the generic kind. Without the marker the page would offer
+    // a retry and say the engine did not start; with it the page names the cause.
+    const held = toShellFault({
+      kind: "start-failed",
+      detail: "the engine home is already in use",
+      homeInUse: { homeDir: "/home/somebody/.haruyuki" },
+    });
+
+    expect(held.situation).toBe("homeInUse");
+    expect(held.actions).toEqual(["retry", "openLogs"]);
+    expect(held.confirmsHomeDir).toBe(false);
+
+    // The same kind without the marker keeps the generic situation: the marker is
+    // what tells the two apart, so a missing one must not be guessed.
+    expect(toShellFault({ kind: "start-failed", detail: "no spawn" }).situation).toBe(
+      "engineStopped",
+    );
+  });
+
+  it("keeps the held-home marker when the message is narrowed", () => {
+    const narrowed = narrowStatusFailure({
+      kind: "start-failed",
+      detail: "the engine home is already in use",
+      homeInUse: { homeDir: "/home/somebody/.haruyuki" },
+    });
+
+    expect(narrowed?.homeInUse).toEqual({ homeDir: "/home/somebody/.haruyuki" });
+
+    // A marker without a directory is dropped rather than half-carried: the page
+    // would otherwise name no directory for a conflict it just claimed exists.
+    expect(
+      narrowStatusFailure({ kind: "start-failed", detail: "x", homeInUse: {} })?.homeInUse,
+    ).toBeUndefined();
   });
 
   it("falls back to the missing-engine page for a kind it cannot place", () => {

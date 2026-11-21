@@ -183,6 +183,22 @@ describe("watchdogFor", () => {
 });
 
 describe("buildSpawnSpec", () => {
+  it("writes a chosen home into the spec instead of the userData default", async () => {
+    // The home-only pick restarts through this builder. The home must travel in
+    // the spec, because that is the only place the engine reads it.
+    const result = await buildSpawnSpec(
+      { bundlePath: BUNDLE },
+      PATHS,
+      () => true,
+      APP_PATH,
+      "D:/chosen-home",
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.spec.env[ENGINE_HOME_ENV]).toBe("D:/chosen-home");
+  });
+
   it("refuses a relative bundle path, because the child resolves it elsewhere", async () => {
     const result = await buildSpawnSpec(
       { bundlePath: "engine/bundle.mjs" },

@@ -29,6 +29,7 @@ import { TOKEN_FILE_NAME } from "@haruyuki/core/engine/token";
 
 import { createEngineCrashWatcher } from "../crash/capture.js";
 import { crashDirFor, type CrashRecord, type CrashVersions } from "../crash/records.js";
+import { homeOfSpec } from "../home-conflict.js";
 import type { SupervisionLog } from "./errors.js";
 import { describeError } from "./errors.js";
 import { writeMarkerEngine, clearMarkerAfterStop } from "./marker-write.js";
@@ -75,7 +76,18 @@ export type EngineHostFailureReason = "missing-bundle" | "start-failed" | "alrea
 /** A host, or a reason that is safe to log and to show in a diagnostics field. */
 export type EngineHostResult =
   | { readonly ok: true; readonly host: EngineHost }
-  | { readonly ok: false; readonly reason: EngineHostFailureReason; readonly detail?: string };
+  | {
+      readonly ok: false;
+      readonly reason: EngineHostFailureReason;
+      readonly detail?: string;
+      /**
+       * The engine home the attempted spec carried, when a spec was built.
+       *
+       * Reported so the caller can tell a refused home from a spawn that simply
+       * failed without re-deriving the home: this is the value the engine read.
+       */
+      readonly engineHome?: string;
+    };
 
 /** Dependency seams; production passes only the documented options. */
 export interface EngineHostOptions {
@@ -94,6 +106,15 @@ export interface EngineHostOptions {
   readonly searchFrom?: readonly string[];
   /** Test seam: replaces the `@haruyuki/core` resolution of the watchdog file. */
   readonly resolveWatchdog?: () => string | null;
+  /**
+   * A home the user chose instead of the default under `userData`.
+   *
+   * Forwarded to `buildEngineSpawnSpec` so the child's `HARUYUKI_HOME` is the
+   * chosen directory. It is not consulted anywhere else, and a restart never
+   * rebuilds a spec, so the value that reaches the child is always the one in
+   * the spec the start used.
+   */
+  readonly engineHomeDir?: string;
 }
 
 /** The one live host, so a second start cannot create a second engine. */
@@ -171,7 +192,11 @@ async function startEngineHostOnce(
       userData: options.userData,
       bundlePath,
       watchdogPath,
+      ...(options.engineHomeDir === undefined ? {} : { engineHomeDir: options.engineHomeDir }),
     });
+  // The home this attempt will actually use, read back from the spec: the caller
+  // must not have to guess it, and a restart passes its own spec unchanged.
+  const engineHome = homeOfSpec(spawnSpec);
 
   try {
     // B1 treats `tokenDir` as an existing directory. Creating it here keeps the
@@ -187,7 +212,7 @@ async function startEngineHostOnce(
       bundlePath,
     });
 
-    return failure("start-failed", detail);
+    return failure("start-failed", detail, engineHome);
   }
 
   // Install the crash watcher before `start` resolves: the child can die in the
@@ -239,7 +264,7 @@ async function startEngineHostOnce(
     // makes sure a half-started child cannot survive a bug in that path.
     await engine.stopGraceful(STOP_TIMEOUT_MS).catch(() => undefined);
 
-    return failure("start-failed", detail);
+    return failure("start-failed", detail, engineHome);
   }
 
   const pid = engine.pid;
@@ -252,7 +277,7 @@ async function startEngineHostOnce(
     log("supervision.engine.bootstrap", { state: "failed", reason: "pid", detail, bundlePath });
     await engine.stopGraceful(STOP_TIMEOUT_MS).catch(() => undefined);
 
-    return failure("start-failed", detail);
+    return failure("start-failed", detail, engineHome);
   }
 
   const watchdog = watchdogStatus(watchdogPath, engine);
@@ -434,8 +459,17 @@ function crashVersions(appVersion: string): CrashVersions {
 }
 
 /** Build a failure result without adding an `undefined` optional field. */
-function failure(reason: EngineHostFailureReason, detail?: string): EngineHostResult {
-  return detail === undefined ? { ok: false, reason } : { ok: false, reason, detail };
+function failure(
+  reason: EngineHostFailureReason,
+  detail?: string,
+  engineHome?: string,
+): EngineHostResult {
+  return {
+    ok: false,
+    reason,
+    ...(detail === undefined ? {} : { detail }),
+    ...(engineHome === undefined ? {} : { engineHome }),
+  };
 }
 
 /** Best-effort logger; a broken sink must not break start-up. */

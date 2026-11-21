@@ -155,6 +155,28 @@ describe("the fault page", () => {
     expect(actionLabels()).toEqual(["Choose engine folder", "Settings", "Open logs"]);
   });
 
+  it("names a home another process owns, and the directory it holds", () => {
+    // The child cannot send a kind for this refusal, so the page must switch on
+    // the marker the host adds. The assertion is on the rendered sentence, which
+    // proves the marker reaches the title and not only the model.
+    renderFault({
+      kind: "start-failed",
+      detail: "the engine home is already in use by another process",
+      homeInUse: { homeDir: "/home/somebody/.haruyuki" },
+    });
+
+    expect(
+      screen.getByText("This directory is already in use by another Haruyuki."),
+    ).toBeTruthy();
+
+    expect(screen.getByTestId("shell-fault-facts").textContent).toContain(
+      "/home/somebody/.haruyuki",
+    );
+    // Not the generic start sentence, which is what the same kind renders
+    // without the marker.
+    expect(screen.queryByText("The engine did not start")).toBeNull();
+  });
+
   it("offers a retry when the engine was found and stopped", () => {
     // A crash is not a wrong directory: the engine was right a moment ago. The
     // page therefore leads with the one answer that assumes nothing has to be

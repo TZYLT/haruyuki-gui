@@ -63,7 +63,13 @@ import {
   type LogListener,
   type StatusListener,
 } from "./core-host.js";
-import { failureKindFor, missingEntriesOf, searchedPathsOf } from "./engine-failure.js";
+import {
+  failureKindFor,
+  homeRefusalOf,
+  missingEntriesOf,
+  searchedPathsOf,
+} from "./engine-failure.js";
+import { isHomeClaimed } from "./home-claim.js";
 import { resolveEngine, type EngineResolution } from "./engine-source.js";
 import { createVSCodeHostPort } from "./host-port.js";
 import { actionOf, bridgeAnnouncementOf } from "./panel-messages.js";
@@ -80,8 +86,16 @@ const CORE_ENTRY_RELATIVE = join("dist", "core.mjs");
 /** One resolved engine, as the success arm of the resolver reports it. */
 type FoundEngine = Extract<EngineResolution, { ok: true }>;
 
-/** One failure, in the runtime's own vocabulary. */
-type ReportedFailure = RuntimeFailure;
+/**
+ * One failure, in the runtime's own vocabulary.
+ *
+ * `homeInUse` is added here, by this process, when the engine refused a home
+ * another process owns: the child's message cannot carry it (it sends the kind
+ * and a sentence), and the panel needs the cause as a value rather than prose.
+ */
+type ReportedFailure = RuntimeFailure & {
+  readonly homeInUse?: { readonly homeDir: string };
+};
 
 /**
  * The `status` message the panel accepts.
@@ -95,7 +109,7 @@ type ReportedFailure = RuntimeFailure;
 type StatusMessage = {
   readonly kind: "status";
   readonly phase: string;
-  readonly failure?: RuntimeFailure;
+  readonly failure?: ReportedFailure;
 };
 
 /**
@@ -657,10 +671,27 @@ export function createController(options: ControllerOptions): Controller {
     // The child's own failure is forwarded whole. It is the crash and
     // start-failed case, and the panel has to be able to render it: the phase
     // alone would leave the error surface with a heading and no facts.
+    //
+    // The one thing added here is the held-home name. A refused home arrives as
+    // a plain start failure because the frozen engine taxonomy has no code for
+    // it; the panel can only name the cause if this process says which failure
+    // it was, and the evidence is on disk rather than in the sentence.
+    const failure: ReportedFailure | undefined =
+      snapshot.failure === undefined
+        ? undefined
+        : {
+            ...snapshot.failure,
+            ...homeRefusalOf(
+              snapshot.failure,
+              port.paths.userData,
+              isHomeClaimed(port.paths.userData),
+            ),
+          };
+
     postStatus?.({
       kind: "status",
       phase: options.status.state,
-      ...(snapshot.failure === undefined ? {} : { failure: snapshot.failure }),
+      ...(failure === undefined ? {} : { failure }),
     });
   };
 

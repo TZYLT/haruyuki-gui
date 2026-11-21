@@ -13,6 +13,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 import type { CrashRecord } from "../crash/records.js";
+import { classifyStartFailure, type EngineStartFailureFacts } from "../home-conflict.js";
 import { desktopPaths, buildSpawnSpec, ensurePaths } from "../host-port.js";
 import { startEngineHost, type EngineHost } from "../supervision/engine-host.js";
 import { startShellEngine, type ShellEngineDeps } from "../supervision/engine-lifecycle.js";
@@ -22,10 +23,16 @@ import {
   RUNTIME_FAILED_CHANNEL,
   registerRuntimeChannels,
   type RuntimeChannelHost,
+  type RuntimePickRequest,
   type RuntimePickResult,
   type RuntimeResetResult,
 } from "../../shared/runtime-channels.js";
-import type { RuntimeFailure, RuntimeLogResult, RuntimeStatus } from "../../shared/runtime.js";
+import type {
+  RuntimeFailure,
+  RuntimeLogResult,
+  RuntimeSource,
+  RuntimeStatus,
+} from "../../shared/runtime.js";
 import { openLogsDirectory } from "./log.js";
 import { computeRuntimeLayout, type RuntimeLayout } from "./layout.js";
 import { selectBundle } from "./selection.js";
@@ -54,6 +61,14 @@ class RuntimeController implements RuntimeChannelHost {
   private host: EngineHost | null = null;
   private source: "bundled" | "external" | "path";
   private engineVersion?: string;
+  /**
+   * The last bundle this controller started, so a home-only pick can restart
+   * with the same engine instead of asking the user to pick two directories.
+   */
+  private bundlePath: string | undefined;
+  private engineDir: string | undefined;
+  /** The home a previous pick chose; `undefined` means the documented default. */
+  private homeDir: string | undefined;
   private readonly layout: RuntimeLayout;
   private readonly deps: RuntimeShellDeps;
 
@@ -75,6 +90,9 @@ class RuntimeController implements RuntimeChannelHost {
   applyPlan(plan: RuntimePlan): void {
     if (!plan.ok) return;
     this.source = plan.source;
+    this.bundlePath = plan.bundlePath;
+    this.engineDir = path.dirname(plan.bundlePath);
+    this.homeDir = plan.state.engineHomeDir;
     if (plan.engineVersion !== undefined) this.engineVersion = plan.engineVersion;
   }
 
@@ -92,9 +110,18 @@ class RuntimeController implements RuntimeChannelHost {
    * Ask for a directory, validate it, confirm an untested version, persist the
    * pick and restart through D4's explicit seam.
    *
+   * A request with `target: "home"` asks the other question this dialog can
+   * answer -- which directory the engine keeps its state in -- and does not
+   * touch the bundle selection.
+   *
+   * @param request which question the dialog asks; the engine bundle by default
    * @returns the pick result, including the failure the page should show
    */
-  async pick(): Promise<RuntimePickResult> {
+  async pick(request?: RuntimePickRequest): Promise<RuntimePickResult> {
+    if (request?.target === "home") {
+      return this.pickHome();
+    }
+
     const picked = await dialog.showOpenDialog(this.deps.window, {
       title: "Choose an engine directory",
       properties: ["openDirectory"],
@@ -180,6 +207,88 @@ class RuntimeController implements RuntimeChannelHost {
   }
 
   /**
+   * Ask for another directory to hold the engine's state and restart there.
+   *
+   * This is the answer to a home another process owns: the bundle is still the
+   * one that was verified, only the directory the engine writes into changes.
+   * The choice is persisted before the restart so a later launch keeps it, and
+   * the restart goes through `startWith`, which is the one seam that publishes
+   * a start's outcome.
+   *
+   * @returns what the page should show; a dismissed dialog changes nothing
+   */
+  private async pickHome(): Promise<RuntimePickResult> {
+    const picked = await dialog.showOpenDialog(this.deps.window, {
+      title: "Choose a directory for the engine's data",
+      buttonLabel: "Use this directory",
+      properties: ["openDirectory", "createDirectory"],
+    });
+
+    if (picked.canceled || picked.filePaths.length === 0) {
+      return {
+        ok: false,
+        failureKind: "home-in-use",
+        detail: "No directory selected.",
+        canceled: true,
+        ...(this.homeDir === undefined ? {} : { homeDir: this.homeDir }),
+      };
+    }
+
+    const chosen = path.resolve(picked.filePaths[0]!);
+
+    // Choosing the directory that is already in use is not an answer to the
+    // conflict; reporting it as one would restart into the same refusal.
+    if (chosen === this.homeDir) {
+      return {
+        ok: false,
+        failureKind: "home-in-use",
+        detail: "The chosen directory is the one already in use.",
+        homeDir: chosen,
+      };
+    }
+
+    const read = await readRuntimeState(this.layout.statePath);
+    const state = { ...read.state, engineHomeDir: chosen };
+
+    await writeRuntimeState(this.layout.statePath, state).catch(() => undefined);
+
+    this.homeDir = chosen;
+
+    const bundlePath = this.bundlePath;
+
+    if (bundlePath === undefined) {
+      return {
+        ok: false,
+        failureKind: "start-failed",
+        detail: "No engine bundle has been chosen yet; pick an engine folder first.",
+        homeDir: chosen,
+      };
+    }
+
+    const result = await this.startWith(
+      bundlePath,
+      this.engineDir ?? path.dirname(bundlePath),
+      this.source,
+      this.engineVersion,
+    );
+
+    if (!result.ok) {
+      return {
+        ok: false,
+        failureKind: result.failure.kind,
+        ...(result.failure.detail === undefined ? {} : { detail: result.failure.detail }),
+        ...(result.failure.homeDir === undefined ? {} : { homeDir: result.failure.homeDir }),
+      };
+    }
+
+    return {
+      ok: true,
+      engineDir: this.engineDir ?? path.dirname(bundlePath),
+      homeDir: chosen,
+    };
+  }
+
+  /**
    * Clear the external pick and return to the bundled engine.
    *
    * @returns reset result
@@ -198,6 +307,19 @@ class RuntimeController implements RuntimeChannelHost {
     );
 
     return result.ok ? { ok: true } : { ok: false, detail: result.failure.detail };
+  }
+
+  /**
+   * Classify a failed start and publish it.
+   *
+   * Exposed for the initial start, which happens outside this class: the answer
+   * still has to be the same classification a restart gets.
+   *
+   * @param facts the failed start's report
+   * @param engineDir the bundle's directory
+   */
+  async reportStartFailure(facts: EngineStartFailureFacts, engineDir: string): Promise<void> {
+    this.fail(await this.failureOfStart(facts, engineDir));
   }
 
   /** Publish a failure and notify the renderer. */
@@ -233,10 +355,12 @@ class RuntimeController implements RuntimeChannelHost {
   private async startWith(
     bundlePath: string,
     engineDir: string,
-    source: "external" | "bundled",
+    source: RuntimeSource,
     version: string | undefined,
   ): Promise<{ ok: true } | { ok: false; failure: RuntimeFailure }> {
     this.source = source;
+    this.bundlePath = bundlePath;
+    this.engineDir = engineDir;
     if (version === undefined) {
       delete this.engineVersion;
     } else {
@@ -251,12 +375,7 @@ class RuntimeController implements RuntimeChannelHost {
       const result = await this.host.restartWithSpec(spec.spec);
 
       if (!result.ok) {
-        const failure: RuntimeFailure = {
-          kind: "start-failed",
-          detail: result.detail ?? result.reason,
-          engineDir: engineDir,
-          logPath: this.layout.logsDir,
-        };
+        const failure = await this.failureOfStart(result, engineDir);
         this.fail(failure);
         return { ok: false, failure };
       }
@@ -272,17 +391,13 @@ class RuntimeController implements RuntimeChannelHost {
       appPath: this.deps.appPath,
       bundlePath,
       resolveWatchdog: () => this.layout.watchdogPath,
+      ...(this.homeDir === undefined ? {} : { engineHomeDir: this.homeDir }),
       onLog: this.deps.onLog,
       onCrash: this.deps.onCrash,
     });
 
     if (!result.ok) {
-      const failure: RuntimeFailure = {
-        kind: "start-failed",
-        detail: result.detail ?? result.reason,
-        engineDir: engineDir,
-        logPath: this.layout.logsDir,
-      };
+      const failure = await this.failureOfStart(result, engineDir);
       this.fail(failure);
       return { ok: false, failure };
     }
@@ -305,6 +420,23 @@ class RuntimeController implements RuntimeChannelHost {
     return { ok: true };
   }
 
+  /**
+   * Turn a failed D4 start into the failure the renderer shows.
+   *
+   * The classification needs one fact D4 already has -- the home the attempted
+   * spec carried -- so it is read from the result rather than recomputed here.
+   *
+   * @param result the failed start
+   * @param engineDir the bundle's directory
+   * @returns the failure to publish
+   */
+  private async failureOfStart(
+    result: EngineStartFailureFacts,
+    engineDir: string,
+  ): Promise<RuntimeFailure> {
+    return classifyStartFailure(result, { engineDir, logsDir: this.layout.logsDir });
+  }
+
   /** Build a spec against the real layout; `buildSpawnSpec` owns the shape. */
   private async buildSpec(
     bundlePath: string,
@@ -321,6 +453,7 @@ class RuntimeController implements RuntimeChannelHost {
       paths,
       existsSync,
       this.deps.appPath,
+      this.homeDir,
     );
 
     if (!built.ok) {
@@ -390,7 +523,7 @@ export async function startRuntimeShell(deps: RuntimeShellDeps): Promise<void> {
 
   controller.applyPlan(plan);
 
-  const host = await startShellEngine({
+  const started = await startShellEngine({
     userData: deps.userData,
     appVersion: deps.appVersion,
     appPath: deps.appPath,
@@ -399,28 +532,34 @@ export async function startRuntimeShell(deps: RuntimeShellDeps): Promise<void> {
     onLog: deps.onLog,
     onCrash: deps.onCrash,
     quitSupervisor: deps.quitSupervisor,
-    onHost: (started) =>
+    ...(plan.state.engineHomeDir === undefined ? {} : { engineHomeDir: plan.state.engineHomeDir }),
+    onHost: (host) =>
       controller.attach(
-        started,
+        host,
         plan.externalInvalid === undefined
           ? undefined
           : `External engine unavailable; using the bundled engine (${plan.externalInvalid.reason}).`,
       ),
   });
 
-  if (host === null) {
-    controller.fail({
-      kind: "start-failed",
-      detail: "The engine did not start; see the log for the spawn failure.",
-      logPath: layout.logsDir,
-    });
+  if (!started.ok) {
+    // A window on its way out is not shown a failure page for a process it
+    // deliberately stopped. Every other outcome is published the same way a
+    // restart's failure is, so a refused home looks identical however it was
+    // reached.
+    if (started.reason !== "abandoned") {
+      await controller.reportStartFailure(started, path.dirname(plan.bundlePath));
+    }
+
+    deps.onHost(null);
+    return;
   }
 
   // The first start is the one moment the composition root has to learn about
   // the host: the command path builds its channel pool from it, and waiting for
   // a status poll would leave a ready engine with no command surface. Restarts
   // already publish through `RuntimeController`'s own `onHost`.
-  deps.onHost(host);
+  deps.onHost(started.host);
 }
 
 /** Send the failure after the page can receive it. */

@@ -68,6 +68,7 @@ export function narrowStatusFailure(raw: unknown): StatusFailure | undefined {
   const expectedVersion = optionalString(fields["expectedVersion"]);
   const actualVersion = optionalString(fields["actualVersion"]);
   const homeDir = optionalString(fields["homeDir"]);
+  const homeInUse = homeInUseOf(fields["homeInUse"]);
   const searchedPaths = optionalStrings(fields["searchedPaths"]);
   const missingEntries = optionalStrings(fields["missingEntries"]);
 
@@ -81,7 +82,27 @@ export function narrowStatusFailure(raw: unknown): StatusFailure | undefined {
     ...(expectedVersion === undefined ? {} : { expectedVersion }),
     ...(actualVersion === undefined ? {} : { actualVersion }),
     ...(homeDir === undefined ? {} : { homeDir }),
+    ...(homeInUse === undefined ? {} : { homeInUse }),
   };
+}
+
+/**
+ * Read the held-home marker the host adds to a refused start.
+ *
+ * The host, not the core child, produces this field: the child reports the
+ * refusal as a plain start failure. An object without a non-empty `homeDir` is
+ * dropped rather than half-carried, because a page that named no directory would
+ * be showing the cause without the one fact that explains it.
+ *
+ * @param value the untrusted `homeInUse` member
+ * @returns the narrowed marker, or `undefined` when it is not one
+ */
+function homeInUseOf(value: unknown): { readonly homeDir: string } | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+
+  const homeDir = (value as Record<string, unknown>)["homeDir"];
+
+  return typeof homeDir === "string" && homeDir.length > 0 ? { homeDir } : undefined;
 }
 
 /** @returns the string, or `undefined` when it is absent or not one */

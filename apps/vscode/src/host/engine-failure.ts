@@ -112,3 +112,41 @@ export function searchedPathsOf(
 
   return unique.length === 0 ? {} : { searchedPaths: unique };
 }
+
+/**
+ * The extra field the panel needs when the engine refused a home another
+ * process owns.
+ *
+ * The core child reports the refusal as `start-failed`, the same kind it uses
+ * for every start that did not come up, so the kind alone cannot name the cause.
+ * `homeInUse` is that name: the page switches on it and shows the directory the
+ * other process holds. It is not part of the child's message, because the child
+ * has no structural fact to send -- the detail it produces is a sentence.
+ */
+export interface HomeRefusal {
+  readonly homeInUse: { readonly homeDir: string };
+}
+
+/**
+ * Add the held-home name to a start failure when the home is still claimed.
+ *
+ * A claim that is present after a failed start is the engine's own evidence that
+ * it refused: it releases the claim it took on every other failure path, so a
+ * claim that remains belongs to the other process. A claim that has gone by the
+ * time the status arrives means the other process let go, and the failure then
+ * stays the generic one a retry can clear.
+ *
+ * @param failure the child's failure, when it sent one
+ * @param home the engine home from the child's own `paths.userData`
+ * @param claimed whether a claim directory exists at `home`
+ * @returns the extra field, or nothing when this is not a held home
+ */
+export function homeRefusalOf(
+  failure: { readonly kind: string } | undefined,
+  home: string,
+  claimed: boolean,
+): HomeRefusal | undefined {
+  if (failure === undefined || failure.kind !== "start-failed" || !claimed) return undefined;
+
+  return { homeInUse: { homeDir: home } };
+}

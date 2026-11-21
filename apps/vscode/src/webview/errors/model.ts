@@ -53,7 +53,8 @@ export type ShellFaultSituation =
   | "noWorkspace"
   | "engineStopped"
   | "engineLost"
-  | "coreStopped";
+  | "coreStopped"
+  | "homeInUse";
 
 /** The failure, as the wire carries it. Structural so this module imports no core type. */
 export interface FaultInput {
@@ -66,6 +67,15 @@ export interface FaultInput {
   readonly expectedVersion?: string;
   readonly actualVersion?: string;
   readonly homeDir?: string;
+  /**
+   * Present when the engine refused a home another process owns.
+   *
+   * A field rather than a failure kind because the child has no kind for it: the
+   * frozen engine taxonomy has no code for a held home, so it reports a start
+   * failure and this process adds the cause. A page that switched on `kind`
+   * alone could not tell this refusal from a spawn that simply failed.
+   */
+  readonly homeInUse?: { readonly homeDir: string };
 }
 
 /** What the page renders, decided once, here. */
@@ -141,6 +151,10 @@ const ACTIONS: Readonly<Record<ShellFaultSituation, readonly ShellFaultAction[]>
   // Retry is the whole answer here: the core is the shell's own child, and the
   // folder has not changed.
   coreStopped: ["retry", "openLogs"],
+  // The directory belongs to another live Haruyuki, so neither retry nor another
+  // engine folder is guaranteed to help: retry leads because the other window may
+  // have been closed since, and the log is what explains which process it was.
+  homeInUse: ["retry", "openLogs"],
 };
 
 /**
@@ -150,7 +164,12 @@ const ACTIONS: Readonly<Record<ShellFaultSituation, readonly ShellFaultAction[]>
  * @returns the situation, its answers, and the failure they answer
  */
 export function toShellFault(failure: FaultInput): ShellFaultView {
-  const situation = SITUATIONS[failure.kind] ?? "engineMissing";
+  // The held-home marker wins over the kind: the kind is the generic start
+  // failure the child could report, and the marker is the cause this process
+  // observed. Reading the kind first would show the generic page for a refusal
+  // the panel can name exactly.
+  const situation =
+    failure.homeInUse === undefined ? (SITUATIONS[failure.kind] ?? "engineMissing") : "homeInUse";
 
   return {
     situation,

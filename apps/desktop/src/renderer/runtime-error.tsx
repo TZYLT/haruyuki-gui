@@ -131,6 +131,11 @@ function titleOf(failure: RuntimeFailure, t: (key: MessageKey) => string): strin
       return t("error.runtimeMissing");
     case "external-invalid":
       return t("error.runtimeExternal");
+    case "home-in-use":
+      // The renderer routes this kind to its own screen before it reaches this
+      // page; the sentence is here so the mapping stays total, and so a caller
+      // that ever does render it names the right problem.
+      return t("error.runtimeHomeInUse");
   }
 }
 

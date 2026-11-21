@@ -15,9 +15,22 @@
 /** Where the running engine came from. */
 export type RuntimeSource = "bundled" | "external" | "path";
 
-/** What failed, in the route's vocabulary. */
+/**
+ * What failed, in the route's vocabulary.
+ *
+ * `home-in-use` is not the engine failing to start: it is the engine refusing to
+ * start because another live process owns the home directory its spawn spec
+ * named. It gets its own kind rather than a `start-failed` detail because the
+ * page offers a different answer for it (pick another directory, or quit) and a
+ * user must not read it as a crash or a broken install.
+ */
 export type RuntimeFailureKind =
-  "missing-bundle" | "entry-mismatch" | "tree-mismatch" | "external-invalid" | "start-failed";
+  | "missing-bundle"
+  | "entry-mismatch"
+  | "tree-mismatch"
+  | "external-invalid"
+  | "start-failed"
+  | "home-in-use";
 
 /** A failure the runtime error page can explain and offer actions for. */
 export interface RuntimeFailure {
@@ -30,6 +43,14 @@ export interface RuntimeFailure {
   readonly logPath?: string;
   /** Present when an external pick was invalid and the app fell back. */
   readonly externalInvalid?: { readonly dir: string; readonly reason: string };
+  /**
+   * The engine home the failed start's spawn spec carried.
+   *
+   * Set only when the failure is about that directory (`home-in-use`). The page
+   * shows it so the user knows which directory the other process owns; a shell
+   * that re-derived the home here could disagree with the spec the engine read.
+   */
+  readonly homeDir?: string;
 }
 
 /** The state the status channel returns. */

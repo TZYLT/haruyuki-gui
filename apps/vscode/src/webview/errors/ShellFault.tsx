@@ -215,6 +215,19 @@ function factsOf(
       // two answers, one of which does not carry the risk at all.
       break;
     }
+
+    case "homeInUse": {
+      // The directory the other process holds. It is the whole explanation of
+      // the heading, and it is also the thing a user can go and look at.
+      if (failure.homeInUse !== undefined) {
+        facts.push({
+          label: "error.runtimePath",
+          text: `${t("error.runtimePath")}: ${failure.homeInUse.homeDir}`,
+        });
+      }
+
+      break;
+    }
   }
 
   // The log location applies to all four: it is what every answer above is
@@ -291,5 +304,9 @@ function titleOf(
       return t("error.runtimeEngineLost");
     case "coreStopped":
       return t("error.runtimeCoreStopped");
+    case "homeInUse":
+      // The same sentence the desktop shell shows for the same refusal: one
+      // product, one name for the one situation a user has to resolve.
+      return t("error.runtimeHomeInUse");
   }
 }

@@ -30,6 +30,15 @@ export interface RuntimeStateV1 {
   readonly lastResult: RuntimeLastResult;
   readonly externalEngineDir?: string;
   readonly externalEngineVersion?: string;
+  /**
+   * The engine home the user chose after a directory conflict.
+   *
+   * Absent means the documented default under `userData`. It is persisted here
+   * rather than derived at start-up so the next launch uses the directory the
+   * user picked even though the reason for picking it (another process holding
+   * the old one) is gone by then.
+   */
+  readonly engineHomeDir?: string;
 }
 
 /** Result of reading state; `recovered` means the file was missing/corrupt. */
@@ -136,9 +145,13 @@ function isRuntimeState(value: unknown): value is RuntimeStateV1 {
 
   const externalDir = value["externalEngineDir"];
   const externalVersion = value["externalEngineVersion"];
+  const engineHomeDir = value["engineHomeDir"];
 
   if (externalDir !== undefined && typeof externalDir !== "string") return false;
   if (externalVersion !== undefined && typeof externalVersion !== "string") return false;
+  if (engineHomeDir !== undefined && (typeof engineHomeDir !== "string" || engineHomeDir === "")) {
+    return false;
+  }
 
   return true;
 }

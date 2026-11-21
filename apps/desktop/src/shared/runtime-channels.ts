@@ -33,17 +33,36 @@ export const RUNTIME_CHANNELS = Object.freeze([
   RUNTIME_LOG_CHANNEL,
 ]) as readonly string[];
 
+/**
+ * What the picker was opened for.
+ *
+ * The same channel and the same dialog serve two questions, because a second
+ * channel would be a second answer to "let the user choose a directory". The
+ * default is the engine bundle the page has always picked; `home` asks for the
+ * directory the engine keeps its own state in.
+ */
+export interface RuntimePickRequest {
+  readonly target?: "engine" | "home";
+}
+
 /** What the picker reports back. */
 export type RuntimePickResult =
   | {
       readonly ok: true;
+      /** The engine bundle's directory; unchanged by a home-only pick. */
       readonly engineDir: string;
       readonly engineVersion?: string;
+      /** The home the next start will use, when the pick changed it. */
+      readonly homeDir?: string;
     }
   | {
       readonly ok: false;
       readonly failureKind: RuntimeFailure["kind"];
       readonly detail?: string;
+      /** The home the failure is about, when it is about one. */
+      readonly homeDir?: string;
+      /** The dialog was dismissed: nothing failed, and the page must not change. */
+      readonly canceled?: true;
     };
 
 /** What resetting to the bundled engine reports back. */
@@ -58,14 +77,22 @@ export interface RuntimeStatusRequest {
 /** The four methods the shell's runtime controller must offer. */
 export interface RuntimeChannelHost {
   status(): Promise<RuntimeStatus>;
-  pick(): Promise<RuntimePickResult>;
+  pick(request?: RuntimePickRequest): Promise<RuntimePickResult>;
   reset(): Promise<RuntimeResetResult>;
   log(): Promise<RuntimeLogResult>;
 }
 
-/** The slice of `ipcMain` this registrar needs; fakeable in tests. */
+/**
+ * The slice of `ipcMain` this registrar needs; fakeable in tests.
+ *
+ * The listener takes the request argument Electron puts after the event. Only
+ * the picker reads it; the other three channels are request-free.
+ */
 export interface RuntimeIpcMain {
-  handle(channel: string, listener: () => Promise<unknown> | unknown): void;
+  handle(
+    channel: string,
+    listener: (event: unknown, request?: unknown) => Promise<unknown> | unknown,
+  ): void;
 }
 
 /**
@@ -79,7 +106,26 @@ export interface RuntimeIpcMain {
  */
 export function registerRuntimeChannels(ipcMain: RuntimeIpcMain, host: RuntimeChannelHost): void {
   ipcMain.handle(RUNTIME_STATUS_CHANNEL, () => host.status());
-  ipcMain.handle(RUNTIME_PICK_CHANNEL, () => host.pick());
+  ipcMain.handle(RUNTIME_PICK_CHANNEL, (_event, request) => host.pick(pickRequestOf(request)));
   ipcMain.handle(RUNTIME_RESET_CHANNEL, () => host.reset());
   ipcMain.handle(RUNTIME_LOG_CHANNEL, () => host.log());
+}
+
+/**
+ * Read a picker request off the wire.
+ *
+ * The payload crosses a process boundary, so an unknown or malformed one means
+ * the engine picker rather than a throw: the request only chooses which
+ * question the dialog asks, and the documented default is the one the page has
+ * always sent.
+ *
+ * @param raw the second IPC argument
+ * @returns the request, defaulted when it is not one
+ */
+function pickRequestOf(raw: unknown): RuntimePickRequest {
+  if (typeof raw !== "object" || raw === null) return {};
+
+  const target = (raw as { target?: unknown }).target;
+
+  return target === "home" ? { target: "home" } : {};
 }

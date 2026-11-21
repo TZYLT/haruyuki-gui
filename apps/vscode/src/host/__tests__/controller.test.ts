@@ -594,4 +594,60 @@ describe("controller: the child's phases", () => {
     expect(core.statusListeners.size).toBe(0);
     expect(panel.closeCalls).toBe(1);
   });
+
+  it("names a home another process holds on the status it posts", async () => {
+    // The child can only report `start-failed`; the cause is the claim it refused
+    // on. A panel that received the generic kind would say "the engine did not
+    // start" for a directory another live Haruyuki owns, which is an answer that
+    // sends the user to retry something that cannot work.
+    const root = makeRoot();
+
+    const controller = createController(
+      options({ ...withEngine(makeEngine(root)), storageRoot: root }),
+    );
+
+    controller.open();
+
+    await until(() => core.startCalls === 1);
+
+    const home = join(root, "userData");
+
+    mkdirSync(join(home, ".haruyuki-engine-home-lock"), { recursive: true });
+
+    core.emitStatus({
+      phase: "failed",
+      failure: { kind: "start-failed", detail: "the engine home is already in use" },
+    });
+
+    const posted = panel.posted.filter(
+      (message) => (message as { kind: string }).kind === "status",
+    ) as { failure?: { kind: string; homeInUse?: { homeDir: string } } }[];
+
+    expect(posted.at(-1)?.failure?.kind).toBe("start-failed");
+    expect(posted.at(-1)?.failure?.homeInUse).toEqual({ homeDir: home });
+  });
+
+  it("leaves a start failure alone when no claim holds the home", async () => {
+    const root = makeRoot();
+
+    const controller = createController(
+      options({ ...withEngine(makeEngine(root)), storageRoot: root }),
+    );
+
+    controller.open();
+
+    await until(() => core.startCalls === 1);
+
+    core.emitStatus({
+      phase: "failed",
+      failure: { kind: "start-failed", detail: "spawn failed" },
+    });
+
+    const posted = panel.posted.filter(
+      (message) => (message as { kind: string }).kind === "status",
+    ) as { failure?: { kind: string; homeInUse?: unknown } }[];
+
+    expect(posted.at(-1)?.failure?.kind).toBe("start-failed");
+    expect(posted.at(-1)?.failure?.homeInUse).toBeUndefined();
+  });
 });

@@ -56,6 +56,7 @@ import { terminalNotices } from "./terminal-notices.js";
 import { terminalPage, wireTerminalPage } from "./terminal-page.js";
 import { createBridgeFrameSource } from "./terminal-frame-source.js";
 import { ErrorBoundary, RendererErrorPage } from "./error-page.js";
+import { HomeConflictPage } from "./home-conflict-page.js";
 import { RuntimeErrorPage } from "./runtime-error.js";
 import {
   RUNTIME_FAILED_CHANNEL,
@@ -471,6 +472,22 @@ function RuntimeFailureView({
   failure: RuntimeFailure;
   setFailure: (failure: RuntimeFailure | null) => void;
 }): ReactElement {
+  // A home another process owns has a different answer set, so it gets its own
+  // screen: "pick an engine folder" would relaunch into the same refusal, and the
+  // user must not read this as a crash of the shell that is right in front of
+  // them.
+  if (failure.kind === "home-in-use") {
+    return (
+      <HomeConflictPage
+        {...(failure.homeDir === undefined ? {} : { homeDir: failure.homeDir })}
+        onChoose={() => {
+          void chooseRuntimeHome(setFailure);
+        }}
+        onQuit={quitApplication}
+      />
+    );
+  }
+
   return (
     <RuntimeErrorPage
       failure={failure}
@@ -493,6 +510,57 @@ function RuntimeFailureView({
       }}
     />
   );
+}
+
+/**
+ * Pick a directory for the engine's state and clear the page only when the
+ * engine actually restarted.
+ *
+ * A dismissed dialog leaves the screen exactly as it was: the directory at stake
+ * has not changed, so the sentence on screen is still true.
+ *
+ * @param setFailure clears or replaces the failure the gate renders
+ */
+async function chooseRuntimeHome(
+  setFailure: (failure: RuntimeFailure | null) => void,
+): Promise<void> {
+  const bridge = window.haruyuki;
+
+  if (bridge === undefined) return;
+
+  const result = (await bridge.invoke(RUNTIME_PICK_CHANNEL, {
+    target: "home",
+  })) as RuntimePickResult | undefined;
+
+  if (result === undefined) return;
+
+  if (result.ok) {
+    setFailure(null);
+    return;
+  }
+
+  if (result.canceled === true) return;
+
+  setFailure({
+    kind: result.failureKind,
+    detail: result.detail ?? "The engine could not be started in that directory.",
+    ...(result.homeDir === undefined ? {} : { homeDir: result.homeDir }),
+  });
+}
+
+/**
+ * Quit through the diagnostics exit handler.
+ *
+ * The handler is main's own `app.quit()`, which runs the ordinary quit path
+ * (settings flush, log drain, the quit supervisor). The page has nothing to
+ * unwind first: the refused start left no engine behind.
+ */
+function quitApplication(): void {
+  const bridge = window.haruyuki;
+
+  if (bridge === undefined) return;
+
+  void bridge.invoke(DIAGNOSTICS_CHANNELS.quit).catch(() => undefined);
 }
 
 /** Pick a directory and clear the page only when the engine actually restarted. */
@@ -552,7 +620,8 @@ function asRuntimeFailure(value: unknown): RuntimeFailure | null {
     kind !== "entry-mismatch" &&
     kind !== "tree-mismatch" &&
     kind !== "external-invalid" &&
-    kind !== "start-failed"
+    kind !== "start-failed" &&
+    kind !== "home-in-use"
   ) {
     return null;
   }
@@ -570,6 +639,7 @@ function asRuntimeFailure(value: unknown): RuntimeFailure | null {
       ? { actualSha256: candidate["actualSha256"] }
       : {}),
     ...(typeof candidate["logPath"] === "string" ? { logPath: candidate["logPath"] } : {}),
+    ...(typeof candidate["homeDir"] === "string" ? { homeDir: candidate["homeDir"] } : {}),
   };
 }
 

@@ -24,7 +24,26 @@ export interface ShellEngineDeps {
   readonly quitSupervisor: QuitSupervisor | null;
   /** Publish the host, or clear it when the start was abandoned. */
   readonly onHost: (host: EngineHost | null) => void;
+  /** A home the user chose over the default under `userData`, when one was chosen. */
+  readonly engineHomeDir?: string;
 }
+
+/**
+ * How a start attempt ended.
+ *
+ * `abandoned` is separate from a failure because nobody should see it: the quit
+ * had already run, and a window that is on its way out must not be shown a
+ * recovery page for a process it deliberately stopped.
+ */
+export type ShellEngineStart =
+  | { readonly ok: true; readonly host: EngineHost }
+  | {
+      readonly ok: false;
+      readonly reason: "missing-bundle" | "start-failed" | "abandoned";
+      readonly detail?: string;
+      /** The home the attempted spec carried, when one was built. */
+      readonly engineHome?: string;
+    };
 
 /**
  * Start the engine without blocking the window.
@@ -36,7 +55,7 @@ export interface ShellEngineDeps {
  *
  * @param deps the composition root's facts and callbacks
  */
-export async function startShellEngine(deps: ShellEngineDeps): Promise<EngineHost | null> {
+export async function startShellEngine(deps: ShellEngineDeps): Promise<ShellEngineStart> {
   const result = await startEngineHost({
     userData: deps.userData,
     appVersion: deps.appVersion,
@@ -45,6 +64,7 @@ export async function startShellEngine(deps: ShellEngineDeps): Promise<EngineHos
     ...(deps.watchdogPath === undefined
       ? {}
       : { resolveWatchdog: () => deps.watchdogPath ?? null }),
+    ...(deps.engineHomeDir === undefined ? {} : { engineHomeDir: deps.engineHomeDir }),
     onLog: deps.onLog,
     onCrash: deps.onCrash,
   });
@@ -56,7 +76,12 @@ export async function startShellEngine(deps: ShellEngineDeps): Promise<EngineHos
       ...(result.detail === undefined ? {} : { detail: result.detail }),
     });
 
-    return null;
+    return {
+      ok: false,
+      reason: result.reason === "missing-bundle" ? "missing-bundle" : "start-failed",
+      ...(result.detail === undefined ? {} : { detail: result.detail }),
+      ...(result.engineHome === undefined ? {} : { engineHome: result.engineHome }),
+    };
   }
 
   const accepted = deps.quitSupervisor?.setHost(result.host) ?? true;
@@ -70,10 +95,10 @@ export async function startShellEngine(deps: ShellEngineDeps): Promise<EngineHos
       ...(stopped.reason === undefined ? {} : { reason: stopped.reason }),
     });
 
-    return null;
+    return { ok: false, reason: "abandoned" };
   }
 
   deps.onHost(result.host);
 
-  return result.host;
+  return { ok: true, host: result.host };
 }
