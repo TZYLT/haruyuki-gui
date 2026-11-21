@@ -34,6 +34,7 @@ import type { CommandReply, EngineSpawnSpec } from "@haruyuki/core";
 
 import { createCommandService, type CommandService } from "./command-service.js";
 import { createFrameOutlet, type ServiceFrameOutlet } from "./frame-path.js";
+import { createPanelContent, type PanelContent } from "./panel-content.js";
 import {
   createVSCodeHostPortProxy,
   HostPortError,
@@ -232,6 +233,8 @@ type EngineWiring = {
   readonly engine: Engine;
   readonly service: CommandService;
   readonly outlet: ServiceFrameOutlet;
+  /** The live conversation's assembly, kept so its counters reach a diagnostic. */
+  readonly content: PanelContent;
   /** Release the outlet, close the pool and stop the engine. Idempotent. */
   readonly stop: () => Promise<void>;
 };
@@ -253,13 +256,25 @@ async function startEngineWiring(init: CoreInit, port: VSCodeHostPortProxy): Pro
     tokenDir: init.paths.temp,
   });
 
-  const service = createCommandService({ engine });
+  const service = createCommandService({
+    engine,
+    // The live path is built below, because it sends through the outlet and the
+    // outlet is built from the service. One hop through a cell breaks that cycle
+    // without a second frame route.
+    onContentChange: (change) => content?.ingest(change),
+  });
 
   // A ready engine has an endpoint, so this builds the pool now rather than on
   // the first command. Before it, `invoke` answers `COMMAND_CHANNEL_UNAVAILABLE`.
   service.attach();
 
   const outlet = createFrameOutlet(service);
+
+  /** The panel's live path, once the outlet exists to send through. */
+  const content = createPanelContent({
+    emit: (channel, frame) => outlet.emit(channel, frame),
+    log: () => undefined,
+  });
 
   let stopping: Promise<void> | null = null;
 
@@ -275,7 +290,7 @@ async function startEngineWiring(init: CoreInit, port: VSCodeHostPortProxy): Pro
     return stopping;
   };
 
-  return { engine, service, outlet, stop };
+  return { engine, service, outlet, content, stop };
 }
 
 /**
