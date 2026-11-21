@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   Engine,
@@ -19,6 +19,8 @@ import { startEngineHost, stopEngineHost, type EngineHost } from "../supervision
 
 const created: string[] = [];
 const hosts: EngineHost[] = [];
+/** The home variable the spec builder reads; restored so the suite leaves the process as it found it. */
+const inheritedEngineHome = process.env["HARUYUKI_HOME"];
 
 async function tempDir(): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), "d4-engine-host-"));
@@ -27,6 +29,12 @@ async function tempDir(): Promise<string> {
 
   return dir;
 }
+
+beforeEach(() => {
+  // The builder now reads the parent's HARUYUKI_HOME, so each test states its own
+  // value instead of inheriting one from the machine running the suite.
+  delete process.env["HARUYUKI_HOME"];
+});
 
 afterEach(async () => {
   while (hosts.length > 0) {
@@ -40,6 +48,11 @@ afterEach(async () => {
 
     if (dir !== undefined) await rm(dir, { recursive: true, force: true });
   }
+});
+
+afterAll(() => {
+  if (inheritedEngineHome === undefined) delete process.env["HARUYUKI_HOME"];
+  else process.env["HARUYUKI_HOME"] = inheritedEngineHome;
 });
 
 const NOW = new Date("2026-11-16T12:00:00.000Z");
@@ -346,6 +359,8 @@ describe("startEngineHost", () => {
     expect(start.spawnSpec.windowsHide).toBe(true);
     expect(start.spawnSpec.detached).toBe(false);
     expect(start.spawnSpec.env["ELECTRON_RUN_AS_NODE"]).toBe("1");
+    // No home is chosen and no HARUYUKI_HOME is set (cleared before each test),
+    // so the default under userData stands.
     expect(start.spawnSpec.env["HARUYUKI_HOME"]).toBe(path.join(dir, "engine-home"));
     expect(start.spawnSpec.env["NODE_OPTIONS"]).toBeUndefined();
 
@@ -556,6 +571,86 @@ describe("startEngineHost", () => {
     expect(engine.lastStart?.spawnSpec.env["HARUYUKI_HOME"]).toBe(chosen);
     // The rest of the spec is unchanged: only the home moves.
     expect(engine.lastStart?.spawnSpec.cwd).toBe(dir);
+  });
+
+  it("takes the home from the parent environment when no home was chosen", async () => {
+    // This is how a launched shell is put on an existing home, and how "two
+    // processes, one home" becomes reachable without a settings screen.
+    const dir = await tempDir();
+    const bundle = await bundleIn(dir);
+    const fromEnvironment = path.join(dir, "environment-home");
+    const engine = new FakeEngine();
+
+    process.env["HARUYUKI_HOME"] = fromEnvironment;
+
+    const result = await startEngineHost({
+      userData: dir,
+      appVersion: "0.1.0",
+      bundlePath: bundle,
+      engineFactory: () => asEngine(engine),
+      resolveWatchdog: () => null,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    hosts.push(result.host);
+
+    expect(engine.lastStart?.spawnSpec.env["HARUYUKI_HOME"]).toBe(fromEnvironment);
+    // Only the state tree moves: the child still launches from `userData`.
+    expect(engine.lastStart?.spawnSpec.cwd).toBe(dir);
+  });
+
+  it("prefers a chosen home over the parent environment", async () => {
+    // The user's application-level choice is the more specific instruction, and
+    // losing it to an inherited variable would silently move their state.
+    const dir = await tempDir();
+    const bundle = await bundleIn(dir);
+    const chosen = path.join(dir, "chosen-home");
+    const engine = new FakeEngine();
+
+    process.env["HARUYUKI_HOME"] = path.join(dir, "environment-home");
+
+    const result = await startEngineHost({
+      userData: dir,
+      appVersion: "0.1.0",
+      bundlePath: bundle,
+      engineHomeDir: chosen,
+      engineFactory: () => asEngine(engine),
+      resolveWatchdog: () => null,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    hosts.push(result.host);
+
+    expect(engine.lastStart?.spawnSpec.env["HARUYUKI_HOME"]).toBe(chosen);
+  });
+
+  it("ignores a relative environment home instead of passing it to the child", async () => {
+    // The child's cwd is the default home, not this process's cwd, so a relative
+    // path names a directory the caller did not. It falls back to the default.
+    const dir = await tempDir();
+    const bundle = await bundleIn(dir);
+    const engine = new FakeEngine();
+
+    process.env["HARUYUKI_HOME"] = "relative-home";
+
+    const result = await startEngineHost({
+      userData: dir,
+      appVersion: "0.1.0",
+      bundlePath: bundle,
+      engineFactory: () => asEngine(engine),
+      resolveWatchdog: () => null,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    hosts.push(result.host);
+
+    expect(engine.lastStart?.spawnSpec.env["HARUYUKI_HOME"]).toBe(path.join(dir, "engine-home"));
   });
 
   it("reports the home the failed spec carried", async () => {

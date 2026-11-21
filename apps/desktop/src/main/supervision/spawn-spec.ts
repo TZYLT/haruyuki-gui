@@ -16,6 +16,7 @@ import { dirname, join, resolve } from "node:path";
 
 import type { Engine, EngineSpawnSpec } from "@haruyuki/core";
 
+import { engineHomeFor } from "../host-port.js";
 import type { SupervisionLog } from "./errors.js";
 
 /** The dev engine bundle, relative to a repository root. */
@@ -88,7 +89,8 @@ export function buildEngineSpawnSpec(options: {
    *
    * It only replaces the value written into `HARUYUKI_HOME`; the engine still
    * learns its home from this one field, so the override is not a second rule
-   * about where the home is. Absent means the documented default.
+   * about where the home is. Absent means the parent's `HARUYUKI_HOME` is
+   * consulted, and absent again means the documented default.
    */
   readonly engineHomeDir?: string;
 }): EngineSpawnSpec {
@@ -98,7 +100,11 @@ export function buildEngineSpawnSpec(options: {
   // the child only is how the shell launches the engine without turning itself
   // into plain Node.
   env["ELECTRON_RUN_AS_NODE"] = "1";
-  env["HARUYUKI_HOME"] = options.engineHomeDir ?? join(options.userData, ENGINE_HOME_DIR);
+  env["HARUYUKI_HOME"] = engineHomeFor(
+    options.engineHomeDir,
+    process.env,
+    join(options.userData, ENGINE_HOME_DIR),
+  );
 
   if (options.watchdogPath === null) {
     // Do not pass an inherited preload to the engine: the shell cannot justify

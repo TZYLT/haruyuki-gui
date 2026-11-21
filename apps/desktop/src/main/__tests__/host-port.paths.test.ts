@@ -3,7 +3,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
   buildSpawnSpec,
@@ -37,6 +37,23 @@ const PATHS = desktopPaths(fakeGetPath);
 
 /** Where the app lives, as `app.getAppPath()` would report it. */
 const APP_PATH = process.platform === "win32" ? "C:/app" : "/app";
+
+/** A home the parent environment can name; absolute on the platform under test. */
+const ENV_HOME = process.platform === "win32" ? "D:/environment-home" : "/environment-home";
+
+/** The home variable the spawn spec reads; restored so the suite leaves the process as it found it. */
+const inheritedEngineHome = process.env[ENGINE_HOME_ENV];
+
+beforeEach(() => {
+  // Each spec-building test states its own home instead of inheriting one from
+  // the machine running the suite.
+  delete process.env[ENGINE_HOME_ENV];
+});
+
+afterAll(() => {
+  if (inheritedEngineHome === undefined) delete process.env[ENGINE_HOME_ENV];
+  else process.env[ENGINE_HOME_ENV] = inheritedEngineHome;
+});
 
 describe("capabilities", () => {
   it("claims exactly the three the desktop can honour", () => {
@@ -199,6 +216,57 @@ describe("buildSpawnSpec", () => {
     expect(result.spec.env[ENGINE_HOME_ENV]).toBe("D:/chosen-home");
   });
 
+  it("takes the home from the parent environment when no home was chosen", async () => {
+    process.env[ENGINE_HOME_ENV] = ENV_HOME;
+
+    const result = await buildSpawnSpec({ bundlePath: BUNDLE }, PATHS, () => true, APP_PATH);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.spec.env[ENGINE_HOME_ENV]).toBe(ENV_HOME);
+  });
+
+  it("keeps the default when the environment home is empty", async () => {
+    // Empty is how an absent variable usually arrives from a launcher script, and
+    // "" is not a directory.
+    process.env[ENGINE_HOME_ENV] = "   ";
+
+    const result = await buildSpawnSpec({ bundlePath: BUNDLE }, PATHS, () => true, APP_PATH);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.spec.env[ENGINE_HOME_ENV]).toBe(PATHS.userData);
+  });
+
+  it("refuses a relative environment home, which the child would resolve elsewhere", async () => {
+    // The child runs with the default home as its working directory, not this
+    // process's cwd, so a relative path would silently point at a different tree.
+    process.env[ENGINE_HOME_ENV] = "relative-home";
+
+    const result = await buildSpawnSpec({ bundlePath: BUNDLE }, PATHS, () => true, APP_PATH);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.spec.env[ENGINE_HOME_ENV]).toBe(PATHS.userData);
+  });
+
+  it("prefers a chosen home over the environment", async () => {
+    // The application-level choice is the more specific instruction.
+    process.env[ENGINE_HOME_ENV] = ENV_HOME;
+
+    const result = await buildSpawnSpec(
+      { bundlePath: BUNDLE },
+      PATHS,
+      () => true,
+      APP_PATH,
+      "D:/chosen-home",
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.spec.env[ENGINE_HOME_ENV]).toBe("D:/chosen-home");
+  });
+
   it("refuses a relative bundle path, because the child resolves it elsewhere", async () => {
     const result = await buildSpawnSpec(
       { bundlePath: "engine/bundle.mjs" },
@@ -275,6 +343,8 @@ describe("buildSpawnSpec", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.spec.cwd).toBe(PATHS.userData);
+    // No home is chosen and the environment is cleared before each test, so this
+    // is the documented default.
     expect(result.spec.env[ENGINE_HOME_ENV]).toBe(PATHS.userData);
   });
 

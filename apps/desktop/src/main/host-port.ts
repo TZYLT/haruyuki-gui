@@ -35,6 +35,35 @@ import type { HostPort } from "@haruyuki/core";
 export const ENGINE_HOME_ENV = "HARUYUKI_HOME";
 
 /**
+ * The home the engine child must use: an explicit choice, then the environment,
+ * then the default.
+ *
+ * The environment is the engine's own convention, so a launcher can put the
+ * shell on a different home without a settings screen; the value is read here
+ * only and is never persisted. A relative value is treated as absent: the child
+ * runs with the default home as its working directory, so a relative path would
+ * name a different directory than the caller did, and passing it would move the
+ * engine somewhere nobody asked for.
+ *
+ * @param chosen a home the user chose, when one was chosen
+ * @param environment the parent's environment
+ * @param fallback the documented default, used when nothing else names a home
+ */
+export function engineHomeFor(
+  chosen: string | undefined,
+  environment: Readonly<Record<string, string | undefined>>,
+  fallback: string,
+): string {
+  if (chosen !== undefined) return chosen;
+
+  const fromEnvironment = environment[ENGINE_HOME_ENV]?.trim() ?? "";
+
+  if (fromEnvironment !== "" && path.isAbsolute(fromEnvironment)) return fromEnvironment;
+
+  return fallback;
+}
+
+/**
  * Where the watchdog sits relative to the engine bundle.
  *
  * It is resolved against `app.getAppPath()` rather than against this module's
@@ -127,12 +156,12 @@ export function desktopPaths(getPath: (name: string) => string): HostPort["paths
  *
  * @param base the process environment to copy
  * @param watchdogPath absolute path of the watchdog script
- * @param userData the engine home
+ * @param homeDir the engine home, already resolved by the caller
  */
 export function engineEnvironment(
   base: Readonly<Record<string, string | undefined>>,
   watchdogPath: string,
-  userData: string,
+  homeDir: string,
 ): Record<string, string> {
   const env: Record<string, string> = {};
 
@@ -145,8 +174,10 @@ export function engineEnvironment(
   // with no window and no server.
   env["ELECTRON_RUN_AS_NODE"] = "1";
 
-  // The engine home, which is also `cwd`, so the engine writes one tree.
-  env[ENGINE_HOME_ENV] = userData;
+  // The engine home. `cwd` stays `userData`: the engine learns its home from
+  // this one field, so a chosen or environment-provided home moves the state
+  // tree without moving the launch directory.
+  env[ENGINE_HOME_ENV] = homeDir;
 
   // PTY children inherit the engine's environment and readline/terminfo key off
   // TERM; under `dumb` a clear-screen does not even clear the viewport.
@@ -179,7 +210,8 @@ export function engineEnvironment(
  * @param paths the four roots
  * @param exists injected so a test can answer without touching the disk
  * @param appPath injected so a test can answer without Electron
- * @param engineHomeDir a home the user chose over `paths.userData`, when one was chosen
+ * @param engineHomeDir a home the user chose over `paths.userData`, when one was chosen;
+ *   `HARUYUKI_HOME` is only consulted when this is absent
  */
 export async function buildSpawnSpec(
   options: DesktopHostPortOptions,
@@ -223,7 +255,11 @@ export async function buildSpawnSpec(
       // when this code runs inside Electron, which is exactly what the engine
       // must be started with -- but only if the environment above says so.
       exePath: process.execPath,
-      env: engineEnvironment(process.env, watchdogForNodeOptions, engineHomeDir ?? paths.userData),
+      env: engineEnvironment(
+        process.env,
+        watchdogForNodeOptions,
+        engineHomeFor(engineHomeDir, process.env, paths.userData),
+      ),
       // `--ws-token-file` is the option NAME; `Engine.start` appends the path.
       argvPrefix: [
         "server",
