@@ -138,6 +138,7 @@ export const zhCN = {
   "component.form.required": "此项为必填",
 
   // ------------------------------------------------------------- message blocks
+  "component.message.imagePlaceholder": "图片：{description}",
   "component.message.codeLabel": "代码",
   "component.message.toolUnnamed": "工具调用",
   "component.message.toolNoArguments": "无参数",

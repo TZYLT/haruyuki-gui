@@ -173,6 +173,7 @@ export const en = {
   // displayed exactly as the engine wrote it, so none of those strings are
   // catalogue entries. `unknownLabel` and `errorType` carry the raw value as an
   // argument because the sentence's punctuation belongs to the language.
+  "component.message.imagePlaceholder": "Image: {description}",
   "component.message.codeLabel": "Code",
   "component.message.toolUnnamed": "Tool call",
   "component.message.toolNoArguments": "No arguments",
