@@ -1,16 +1,19 @@
 /**
  * Reading and writing the message families a panel sends and answers.
  *
- * A panel sends three kinds of its own: an announcement after every `boot`, an
- * action from a button on a failure page, and the display preference a page's
- * control chose. None names another, and a reader for one has no business
- * guessing at another, so each gets its own reader here rather than a single
- * dispatch that has to agree with itself about what an unreadable message meant.
+ * A panel sends four kinds of its own: an announcement after every `boot`, an
+ * action from a button on a failure page, the display preference a page's
+ * control chose, and a request for one page of the conversation's history. None
+ * names another, and a reader for one has no business guessing at another, so
+ * each gets its own reader here rather than a single dispatch that has to agree
+ * with itself about what an unreadable message meant.
  *
  * The display preference also has a writer, because the three keys it lives in
  * belong to this vocabulary: a reader here and a key name somewhere else would
  * be two spellings of one file, and the desktop shell already owns the other
- * file with the same names.
+ * file with the same names. The conversation family has two writers for the same
+ * reason, and the status message the host posts lives here too: all of it is the
+ * vocabulary of one wire.
  *
  * Carved out of the controller when that file reached its line budget. The
  * readers are total: any value at all is either the shape they know or `null`.
@@ -23,13 +26,42 @@ import {
   type FontScale,
   type ThemeAttrs,
 } from "@haruyuki/ui";
+import type { Block } from "@haruyuki/protocol";
 
+import type { RuntimeFailure } from "../core/ipc.js";
+import type { ConversationIdentity } from "./conversation-feed.js";
 import type { PanelPrefsStore } from "./prefs.js";
 
 /** The announcement a panel makes, in the two versions the core compares. */
 export type BridgeAnnouncement = {
   readonly appVersion: string;
   readonly bridgeVersion: string;
+};
+
+/**
+ * One failure, in the runtime's own vocabulary.
+ *
+ * `homeInUse` is added by the host process when the engine refused a home
+ * another process owns: the child's message cannot carry it (it sends the kind
+ * and a sentence), and the panel needs the cause as a value rather than prose.
+ */
+export type ReportedFailure = RuntimeFailure & {
+  readonly homeInUse?: { readonly homeDir: string };
+};
+
+/**
+ * The `status` message the panel accepts.
+ *
+ * The failure travels with it. It used to be the phase alone, and the sentence a
+ * user needed went only to the log and the status bar's tooltip -- which meant a
+ * panel could say "not connected" and nothing more, on a page whose whole job is
+ * to say which directory to look in. The optional members are the facts the page
+ * renders; see `RuntimeFailure` for why they are data rather than prose.
+ */
+export type StatusMessage = {
+  readonly kind: "status";
+  readonly phase: string;
+  readonly failure?: ReportedFailure;
 };
 
 /**
@@ -249,4 +281,132 @@ export function applyDisplayPrefsChange(
   }
 
   storeDisplayPrefs(store, reading.prefs);
+}
+
+/**
+ * Host to webview: which conversation this panel shows.
+ *
+ * Both ids are absent together when the engine named none. A half pair is not an
+ * identity, and completing one from a default would be a second source of truth
+ * for an id the engine owns. The absence is also how a settled "no conversation"
+ * travels, which is why a panel distinguishes this message from the one it never
+ * received: silence means "nobody has asked yet", and this message with no ids
+ * means "asked, and there is none".
+ */
+export interface ConversationIdentityPublished {
+  readonly kind: "conversation.identity";
+  /** The engine's id for the agent, when one was resolved. */
+  readonly agentId?: string;
+  /** The engine's id for that agent's conversation, when one was resolved. */
+  readonly conversationId?: string;
+}
+
+/**
+ * Host to webview: one page of history, or the reason it could not be read.
+ *
+ * The request id is echoed rather than minted here: the panel owns the lifetime
+ * of its own request, and an answer it cannot relate to one of its pending asks
+ * is an answer it has to drop. Paging facts travel as data so the page can decide
+ * whether to draw the load-older control instead of re-deriving that from the
+ * block list.
+ */
+export interface ConversationHistoryPublished {
+  readonly kind: "conversation.history";
+  /** The id the request carried, echoed back for correlation. */
+  readonly requestId: string;
+  /** The page's blocks, oldest first; empty when `error` is set. */
+  readonly blocks: readonly Block[];
+  /** Whether the engine reported an older page. */
+  readonly hasMore: boolean;
+  /** The oldest message id of this page, for the next request, or `null`. */
+  readonly cursor: string | null;
+  /** The engine's own text when the page could not be read, else `null`. */
+  readonly error: string | null;
+}
+
+/** The longest request id this host carries back; long ids are a panel bug. */
+const CONVERSATION_REQUEST_ID_LIMIT = 128;
+
+/** The longest message id accepted as a paging cursor; ids are names, not text. */
+const CONVERSATION_CURSOR_LIMIT = 256;
+
+/**
+ * The message a host posts for one settled identity.
+ *
+ * @param identity the pair the feed settled on, or `null` when it settled on none
+ * @returns the message to post
+ */
+export function conversationIdentityMessage(
+  identity: ConversationIdentity | null,
+): ConversationIdentityPublished {
+  if (identity === null) return { kind: "conversation.identity" };
+
+  return {
+    kind: "conversation.identity",
+    agentId: identity.agentId,
+    conversationId: identity.conversationId,
+  };
+}
+
+/**
+ * The outcome of reading one message as a history request.
+ *
+ * `null` means "not this family", the answer for every other message a panel
+ * sends. A request that names this family but carries an unusable field is
+ * `refused`, and the difference matters: the first is a message another handler
+ * owns, while the second was addressed here and is wrong, so it earns an answer
+ * when there is an id to answer to and a log line when there is not.
+ */
+export type ConversationHistoryRequestReading =
+  | { readonly kind: "request"; readonly requestId: string; readonly before: string | null }
+  | { readonly kind: "refused"; readonly requestId: string | null; readonly reason: string }
+  | null;
+
+/**
+ * Read one message as a request for a page of history.
+ *
+ * Every field is checked, the way the display-preference reader checks its pair:
+ * a request with no usable id has nobody to answer, and a `before` that is not a
+ * message id would be forwarded into a command the engine cannot read. Absence of
+ * `before` has a defined meaning -- the newest page -- so only a present, wrong
+ * value is a refusal.
+ *
+ * @param raw one message from the panel
+ * @returns the validated request, a refusal, or `null` when it is another family
+ */
+export function conversationHistoryRequestOf(raw: unknown): ConversationHistoryRequestReading {
+  if (typeof raw !== "object" || raw === null) return null;
+
+  const record = raw as Record<string, unknown>;
+
+  if (record["kind"] !== "conversation.history.request") return null;
+
+  const requestId = record["requestId"];
+
+  if (
+    typeof requestId !== "string" ||
+    requestId === "" ||
+    requestId.length > CONVERSATION_REQUEST_ID_LIMIT
+  ) {
+    // A request with no usable id is refused rather than answered under a minted
+    // one: the panel correlates on the id it sent, and a second id would be a
+    // reply it could only drop.
+    return { kind: "refused", requestId: null, reason: "the request id is not usable" };
+  }
+
+  const before = record["before"];
+
+  if (before !== undefined && !isMessageCursor(before)) {
+    return { kind: "refused", requestId, reason: "the paging cursor is not a message id" };
+  }
+
+  return { kind: "request", requestId, before: before ?? null };
+}
+
+/**
+ * @param value one untrusted cursor
+ * @returns whether it can name a message
+ */
+function isMessageCursor(value: unknown): value is string {
+  return typeof value === "string" && value !== "" && value.length <= CONVERSATION_CURSOR_LIMIT;
 }

@@ -55,8 +55,10 @@
 import { join } from "node:path";
 
 import type { CoreHostInit } from "./core-host.js";
-import type { EngineSource, RuntimeFailure, RuntimeFailureKind } from "../core/ipc.js";
+import type { EngineSource, RuntimeFailureKind } from "../core/ipc.js";
 import { createCommandPath, createFrameForwarder, createOutbox } from "./command-path.js";
+import { createConversationChannel } from "./conversation-channel.js";
+import { createConversationFeed } from "./conversation-feed.js";
 import {
   CoreProcessHost,
   type CoreHost,
@@ -78,6 +80,8 @@ import {
   bridgeAnnouncementOf,
   storedDisplayPrefs,
   type DisplayPrefsPublished,
+  type ReportedFailure,
+  type StatusMessage,
 } from "./panel-messages.js";
 import type { ShellLog } from "./log.js";
 import type { PanelHost, PanelLink, PanelLinkFactory } from "./panel.js";
@@ -92,32 +96,6 @@ const CORE_ENTRY_RELATIVE = join("dist", "core.mjs");
 
 /** One resolved engine, as the success arm of the resolver reports it. */
 type FoundEngine = Extract<EngineResolution, { ok: true }>;
-
-/**
- * One failure, in the runtime's own vocabulary.
- *
- * `homeInUse` is added here, by this process, when the engine refused a home
- * another process owns: the child's message cannot carry it (it sends the kind
- * and a sentence), and the panel needs the cause as a value rather than prose.
- */
-type ReportedFailure = RuntimeFailure & {
-  readonly homeInUse?: { readonly homeDir: string };
-};
-
-/**
- * The `status` message the panel accepts.
- *
- * The failure travels with it. It used to be the phase alone, and the sentence a
- * user needed went only to the log and the status bar's tooltip -- which meant a
- * panel could say "not connected" and nothing more, on a page whose whole job is
- * to say which directory to look in. The optional members are the facts the page
- * renders; see `RuntimeFailure` for why they are data rather than prose.
- */
-type StatusMessage = {
-  readonly kind: "status";
-  readonly phase: string;
-  readonly failure?: ReportedFailure;
-};
 
 /**
  * The editor surfaces a panel action can ask for.
@@ -303,6 +281,12 @@ export function createController(options: ControllerOptions): Controller {
       entryPath: join(options.extensionPath, CORE_ENTRY_RELATIVE),
       secureInbound: answerSecret,
     });
+
+  // Which conversation the panel shows: one resolution per ready child.
+  const conversation = createConversationFeed({
+    invoke: (call) => core.invoke(call),
+    log: (code, detail) => log.event(code, detail),
+  });
 
   let phase: Phase = "idle";
 
@@ -582,6 +566,9 @@ export function createController(options: ControllerOptions): Controller {
     // The token lives in the child's own temporary root, and the teardown removes
     // it from the same directory, so both sides read it from one place.
     options.onStarted?.(core, port.paths.temp);
+
+    // The child can answer commands now; the conversation is resolved once.
+    void conversation.resolve();
   }
 
   /** Resolve, then start: the whole of a first start and of every plain retry. */
@@ -646,6 +633,13 @@ export function createController(options: ControllerOptions): Controller {
     // 3. The panel's own messages, answered over the same core and outbox.
     const commandPath = createCommandPath({ host: core, outbox, log: pathLog });
 
+    // 4. The conversation feed: the identity it resolved and one page per request.
+    const conversationChannel = createConversationChannel({
+      feed: conversation,
+      post,
+      log: pathLog,
+    });
+
     // A second panel would have a second sink and could not be told apart from
     // the first, so the previous directions are released rather than leaked.
     //
@@ -683,11 +677,15 @@ export function createController(options: ControllerOptions): Controller {
           // A document that just spoke is the one thing a publish is sure to
           // reach: first load, reload and reveal all arrive here.
           publishDisplayPrefs();
+          conversationChannel.publish();
         }
 
         // The one message here that changes a file this host owns: the reader
         // validates it and refuses a value this build cannot paint.
         applyDisplayPrefsChange(raw, prefs, pathLog);
+
+        // A page asks for its conversation's history; the channel answers its kind.
+        conversationChannel.receive(raw);
 
         const action = actionOf(raw);
 
@@ -704,6 +702,7 @@ export function createController(options: ControllerOptions): Controller {
 
         forwarder.dispose();
         commandPath.dispose();
+        conversationChannel.dispose();
       },
     };
 

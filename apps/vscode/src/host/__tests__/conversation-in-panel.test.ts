@@ -1,0 +1,309 @@
+/**
+ * The conversation feed as the panel really reaches it: through the assembly.
+ *
+ * The feed and the channel have suites of their own; what only this case can
+ * show is the wiring between them and the composition root:
+ *
+ * - the identity is published on the document's own announcement, not when the
+ *   child becomes ready -- a `postMessage` into a document that has not started
+ *   listening is a message nobody receives;
+ * - a history request from the panel is routed through the panel link and comes
+ *   back on the same channel, correlated by the id the panel minted;
+ * - a request whose id is unusable is refused without taking the link down.
+ *
+ * The panel and the editor are doubled, and the engine is a real directory under
+ * the OS temp directory, because the resolver is a filesystem check: a build that
+ * resolved nothing would never start a child, and this suite is about what
+ * happens after one did.
+ */
+
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { CommandCall, CommandReply } from "@haruyuki/core";
+
+import type { CoreHost } from "../core-host.js";
+import { createController, type ControllerOptions } from "../controller.js";
+import type { PanelHost, PanelLink, PanelLinkFactory } from "../panel.js";
+import { TESTED_ENGINE_VERSION } from "../../shared/version.js";
+
+/** Temp roots created by a case, removed afterwards. */
+const roots: string[] = [];
+
+afterEach(() => {
+  for (const root of roots.splice(0)) {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+/**
+ * @param prefix a name for the temp directory
+ * @returns a fresh temp root this suite owns
+ */
+function makeRoot(prefix: string): string {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+
+  roots.push(root);
+
+  return root;
+}
+
+/**
+ * Write an engine package with the entries the resolver requires.
+ *
+ * @param parent the directory to create it under
+ * @returns the package directory
+ */
+function makeEngine(parent: string): string {
+  const dir = join(parent, "engine");
+
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "haruyuki.js"), "// entry\n", "utf8");
+  mkdirSync(join(dir, "node_modules"), { recursive: true });
+  writeFileSync(
+    join(dir, "package.json"),
+    JSON.stringify({ name: "haruyuki", version: TESTED_ENGINE_VERSION }),
+    "utf8",
+  );
+
+  return dir;
+}
+
+/** One page of history, newest first, as the wire pages it. */
+const PAGE = {
+  messages: [{ id: "m-1", message_type: "assistant_message", content: "a turn from the engine" }],
+  has_more: false,
+  next_before: null,
+};
+
+/**
+ * One assembled controller over a doubled panel and a doubled child.
+ *
+ * @param capabilities the answers the fake child gives, by capability
+ * @returns the controller, the panel link and the messages the panel received
+ */
+interface Harness {
+  readonly controller: ReturnType<typeof createController>;
+  readonly posted: unknown[];
+  readonly calls: string[];
+  readonly link: () => PanelLink | null;
+}
+
+/**
+ * @param answers one reply per capability
+ * @returns the harness
+ */
+function createHarness(answers: Record<string, CommandReply>): Harness {
+  const root = makeRoot("haruyuki-panel-conversation-");
+  const engine = makeEngine(root);
+  const posted: unknown[] = [];
+  const calls: string[] = [];
+
+  const webview = {
+    postMessage(message: unknown): void {
+      posted.push(message);
+    },
+  };
+
+  let link: PanelLink | null = null;
+
+  const panel: PanelHost = {
+    open(): void {
+      link ??= createLink({ webview } as never);
+    },
+    async close(): Promise<void> {
+      link = null;
+    },
+  };
+
+  let createLink: PanelLinkFactory = () => {
+    throw new Error("the link factory was not installed");
+  };
+
+  const core: CoreHost = {
+    async start(): Promise<void> {
+      // The child is already running as far as this suite is concerned: the
+      // resolution below is what the assembly does once `start` returned.
+    },
+    async invoke(call: CommandCall): Promise<CommandReply> {
+      calls.push(call.capability);
+
+      const answer = answers[call.capability];
+
+      return answer ?? { ok: false, code: "COMMAND_UNKNOWN_CAPABILITY" };
+    },
+    async secure(): Promise<string | undefined> {
+      return undefined;
+    },
+    async stop(): Promise<void> {},
+    announce(): boolean {
+      return true;
+    },
+    onFrame(): () => void {
+      return () => undefined;
+    },
+    onStatus(): () => void {
+      return () => undefined;
+    },
+    onLog(): () => void {
+      return () => undefined;
+    },
+  };
+
+  const options: ControllerOptions = {
+    extensionPath: "/extension",
+    secrets: {
+      get: async () => undefined,
+      store: async () => undefined,
+      delete: async () => undefined,
+    },
+    storageRoot: makeRoot("haruyuki-panel-conversation-storage-"),
+    ensureDirectory: () => undefined,
+    toFileUri: (absPath) => ({ toString: () => `file://${absPath}` }),
+    locale: "en",
+    folders: [{ uri: { fsPath: root } }],
+    homeDir: root,
+    settings: {
+      read: async () => engine,
+      write: async () => undefined,
+    },
+    pathEnv: "",
+    log: {
+      write: () => undefined,
+      event: () => undefined,
+      failure: () => undefined,
+      show: () => undefined,
+      droppedLines: 0,
+    },
+    status: {
+      state: "inactive",
+      set(): void {},
+      apply(): void {},
+    } as never,
+    createPanel: (factory) => {
+      createLink = factory;
+
+      return panel;
+    },
+    core,
+  };
+
+  return {
+    controller: createController(options),
+    posted,
+    calls,
+    link: () => link,
+  };
+}
+
+/** The announcement a document posts after it sees `boot`. */
+const ANNOUNCEMENT = { kind: "ready", appVersion: "0.1.0", bridgeVersion: "1" } as const;
+
+/**
+ * The messages of one kind the panel was posted, in order.
+ *
+ * @param posted everything the panel received
+ * @param kind the message kind to read
+ * @returns those messages
+ */
+function postedOfKind(posted: readonly unknown[], kind: string): Record<string, unknown>[] {
+  return posted.filter((message) => (message as { kind?: unknown }).kind === kind) as Record<
+    string,
+    unknown
+  >[];
+}
+
+describe("the conversation feed in the assembled panel", () => {
+  it("re-publishes the identity to a document that announces itself late", async () => {
+    const harness = createHarness({
+      "agent.list": { ok: true, completion: "answered", data: { agents: [{ id: "a-first" }] } },
+      "conversation.list": { ok: true, completion: "answered", data: { conversations: [] } },
+    });
+
+    const { controller, posted } = harness;
+
+    controller.open();
+
+    // The resolution settles while this document exists but before its script
+    // has run. Whatever the settlement posted went to a document nobody was
+    // listening in, which is what dropping it here stands for.
+    await vi.waitFor(() => {
+      expect(harness.calls).toContain("conversation.list");
+    });
+
+    posted.length = 0;
+
+    harness.link()?.receive(ANNOUNCEMENT);
+
+    expect(postedOfKind(posted, "conversation.identity")).toEqual([
+      { kind: "conversation.identity", agentId: "a-first", conversationId: "default" },
+    ]);
+
+    await controller.close();
+  });
+
+  it("answers a history request over the panel link, under the panel's id", async () => {
+    const harness = createHarness({
+      "agent.list": { ok: true, completion: "answered", data: { agents: [{ id: "a-first" }] } },
+      "conversation.list": { ok: true, completion: "answered", data: { conversations: [] } },
+      "message.list": { ok: true, completion: "answered", data: PAGE },
+    });
+
+    const { controller, posted } = harness;
+
+    controller.open();
+
+    await vi.waitFor(() => {
+      expect(harness.calls).toContain("conversation.list");
+    });
+
+    harness.link()?.receive(ANNOUNCEMENT);
+    harness.link()?.receive({ kind: "conversation.history.request", requestId: "panel-1" });
+
+    await vi.waitFor(() => {
+      expect(postedOfKind(posted, "conversation.history")).toHaveLength(1);
+    });
+
+    const reply = postedOfKind(posted, "conversation.history")[0];
+
+    expect(reply?.["requestId"]).toBe("panel-1");
+    expect(reply?.["error"]).toBeNull();
+
+    const blocks = reply?.["blocks"] as { type: string; text?: string }[];
+
+    expect(blocks.map((block) => (block.type === "text" ? block.text : block.type))).toEqual([
+      "a turn from the engine",
+    ]);
+
+    await controller.close();
+  });
+
+  it("refuses a request with no usable id without taking the link down", async () => {
+    const harness = createHarness({
+      "agent.list": { ok: true, completion: "answered", data: { agents: [{ id: "a-first" }] } },
+      "conversation.list": { ok: true, completion: "answered", data: { conversations: [] } },
+    });
+
+    const { controller, posted } = harness;
+
+    controller.open();
+    harness.link()?.receive(ANNOUNCEMENT);
+
+    harness.link()?.receive({ kind: "conversation.history.request" });
+
+    // Nothing to answer to, so nothing is posted; the next valid request still
+    // reaches the feed, which is what proves the link survived.
+    expect(postedOfKind(posted, "conversation.history")).toEqual([]);
+
+    harness.link()?.receive({ kind: "conversation.history.request", requestId: "panel-2" });
+
+    await vi.waitFor(() => {
+      expect(postedOfKind(posted, "conversation.history")).toHaveLength(1);
+    });
+
+    await controller.close();
+  });
+});

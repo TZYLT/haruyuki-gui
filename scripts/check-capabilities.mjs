@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DESKTOP = path.join(ROOT, "apps", "desktop", "src");
+const PANEL = path.join(ROOT, "apps", "vscode", "src");
 const CAPABILITIES = path.join(
   ROOT,
   "packages",
@@ -38,6 +39,12 @@ const ALLOWLIST = new Map([
   // are still checked against `capabilities.json`, so a misspelling stays red.
   ["apps/desktop/src/main/runtime/conversation.ts", ["agent.list", "conversation.list"]],
   ["apps/desktop/src/main/runtime/conversation-history.ts", ["message.list"]],
+  // The panel reaches the same three calls through one module, so the names stay
+  // in one place there too.
+  [
+    "apps/vscode/src/host/conversation-commands.ts",
+    ["agent.list", "conversation.list", "message.list"],
+  ],
 ]);
 const SOURCE = /\.(ts|tsx)$/;
 
@@ -72,7 +79,7 @@ const known = new Set(table.capabilities.map((item) => item.name));
 const violations = [];
 let allowed = 0;
 
-for (const file of walk(DESKTOP)) {
+for (const file of [...walk(DESKTOP), ...walk(PANEL)]) {
   const relative = path.relative(ROOT, file).split(path.sep).join("/");
   const text = readFileSync(file, "utf8");
   const expected = ALLOWLIST.get(relative);

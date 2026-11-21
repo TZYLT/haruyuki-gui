@@ -18,10 +18,25 @@
  * once the UI package owns one.
  */
 
-import { StrictMode, useCallback, useEffect, type ReactElement, type ReactNode } from "react";
+import {
+  StrictMode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useSyncExternalStore,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { createRoot } from "react-dom/client";
 
-import { AppFrame, DisplayPrefsProvider, LocaleProvider, type DisplayPrefs } from "@haruyuki/ui";
+import {
+  AppFrame,
+  ConversationFeedProvider,
+  DisplayPrefsProvider,
+  LocaleProvider,
+  type ConversationFeedValue,
+  type DisplayPrefs,
+} from "@haruyuki/ui";
 
 // Before the frame's own stylesheet, so the shell's fill rules are in place for
 // the first layout the dock measures. See the file for why a webview needs them.
@@ -37,6 +52,7 @@ import {
   useLayout,
   useShellFault,
   webviewTransport,
+  type ConversationFeedState,
   type WebviewTransport,
 } from "./transport.js";
 
@@ -121,6 +137,52 @@ export function DisplayPrefsShell({ session, children }: DisplayPrefsShellProps)
   );
 }
 
+/** Props of {@link ConversationFeedShell}. */
+export interface ConversationFeedShellProps {
+  /**
+   * The session this shell talks through.
+   *
+   * A prop rather than the shared singleton so a test can mount this seam over a
+   * transport of its own; the entry passes the shared session.
+   */
+  readonly session: WebviewTransport;
+  /** The subtree whose pages may read the conversation feed. */
+  readonly children: ReactNode;
+}
+
+/**
+ * Provide the conversation history to the pages in the frame.
+ *
+ * The host owns the state: this shell only hands on what the store says and binds
+ * the one verb a page has -- asking for the older page, which the store tracks as
+ * a pending request. A page outside this provider still renders: the page layer's
+ * hook falls back to an explicit unavailable feed rather than throwing, because
+ * "this build cannot load a conversation" is a state the page draws.
+ *
+ * @param props the session and the subtree
+ * @returns the provider the frame is drawn inside
+ */
+export function ConversationFeedShell({
+  session,
+  children,
+}: ConversationFeedShellProps): ReactElement {
+  const store = session.conversation;
+  const state = useSyncExternalStore<ConversationFeedState>(
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot,
+  );
+
+  const loadOlder = useCallback((): Promise<void> => store.loadOlder(), [store]);
+
+  // A new value object only when the state or the verb moved: the provider hands
+  // its value straight to every page that reads it, so a fresh object per render
+  // would re-render the conversation page for unrelated frames.
+  const value = useMemo<ConversationFeedValue>(() => ({ ...state, loadOlder }), [state, loadOlder]);
+
+  return <ConversationFeedProvider value={value}>{children}</ConversationFeedProvider>;
+}
+
 /** What the tree needs from the document it is drawn into. */
 export interface WebviewAppProps {
   /**
@@ -170,15 +232,17 @@ export function WebviewApp({ locale }: WebviewAppProps): ReactElement {
         {fault === undefined ? null : (
           <ShellFault failure={fault} onAction={(action) => sendShellFaultAction(action)} />
         )}
-        <AppFrame
-          registry={registry}
-          doc={layout.doc}
-          revision={layout.revision}
-          {...(banner === undefined ? {} : { banner })}
-          onLayoutChange={(doc) => {
-            webviewTransport().layout.setDoc(doc);
-          }}
-        />
+        <ConversationFeedShell session={webviewTransport()}>
+          <AppFrame
+            registry={registry}
+            doc={layout.doc}
+            revision={layout.revision}
+            {...(banner === undefined ? {} : { banner })}
+            onLayoutChange={(doc) => {
+              webviewTransport().layout.setDoc(doc);
+            }}
+          />
+        </ConversationFeedShell>
       </DisplayPrefsShell>
     </LocaleProvider>
   );
