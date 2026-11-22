@@ -78,8 +78,18 @@ export interface ConversationIdentity {
 export interface ConversationFeedHostProps {
   /** The preload's bridge, or `null` when it did not load. */
   readonly bridge: ConversationFeedBridge | null;
-  /** The pair to read, or `null` when the shell does not know it. */
-  readonly identity: ConversationIdentity | null;
+  /**
+   * The pair to read.
+   *
+   * - a pair: read it.
+   * - `null`: the shell asked and there is none. There is nothing to show, and
+   *   saying so is the honest answer.
+   * - `undefined`: the shell has not been told yet, because the engine is still
+   *   starting. This is a wait, not an answer, and the page must draw it as one:
+   *   rendering "unavailable" here tells the reader their conversation is gone
+   *   during the few seconds before the engine can answer at all.
+   */
+  readonly identity: ConversationIdentity | null | undefined;
   /** The subtree that may read the feed. */
   readonly children: ReactNode;
 }
@@ -214,9 +224,14 @@ export function ConversationFeedHost({
     [agentId, conversationId],
   );
 
-  const [state, setState] = useState<FeedState>(() =>
-    bridge === null || known === null ? UNAVAILABLE : LOADING,
-  );
+  const [state, setState] = useState<FeedState>(() => {
+    // No bridge is a shell that cannot ask at all. An identity that is still
+    // undefined is a shell whose engine is starting: a wait, and the page draws
+    // a wait. Only a settled `null` means "there is no conversation to read".
+    if (bridge === null) return UNAVAILABLE;
+
+    return identity === undefined ? LOADING : known === null ? UNAVAILABLE : LOADING;
+  });
 
   /** The cursor for the next older page; `null` asks for the newest page. */
   const nextBefore = useRef<string | null>(null);
@@ -299,8 +314,25 @@ export function ConversationFeedHost({
     pending.current = false;
     nextBefore.current = null;
 
-    if (bridge === null || known === null) {
+    if (bridge === null) {
       setState(UNAVAILABLE);
+
+      return;
+    }
+
+    // An identity nobody has reported yet is the engine still starting, and the
+    // page has to say "wait" rather than "there is nothing here". The two were
+    // the same value before, which is why the first few seconds of every launch
+    // looked like a conversation that had been lost.
+    if (identity === undefined) {
+      setState(LOADING);
+
+      return;
+    }
+
+    if (known === null) {
+      setState(UNAVAILABLE);
+
       return;
     }
 
@@ -312,7 +344,7 @@ export function ConversationFeedHost({
       generation.current += 1;
       pending.current = false;
     };
-  }, [bridge, known, load]);
+  }, [bridge, identity, known, load]);
 
   const loadOlder = useCallback(async (): Promise<void> => {
     // The error state's retry is the same request: with no cursor it asks for the

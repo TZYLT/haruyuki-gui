@@ -88,7 +88,7 @@ function bridgeAnswering(...replies: readonly unknown[]): ConversationFeedBridge
 /** Mount the page under the host, which is the composition a user sees. */
 function renderFeed(
   bridge: ConversationFeedBridge | null,
-  identity: ConversationIdentity | null = IDENTITY,
+  identity: ConversationIdentity | null | undefined = IDENTITY,
 ) {
   const Component = conversationPage.component;
 
@@ -238,6 +238,27 @@ describe("the desktop conversation feed host", () => {
     renderFeed(bridge, null);
 
     expect(await screen.findByText("Conversation history is not available")).toBeDefined();
+    expect(bridge.invoke).not.toHaveBeenCalled();
+  });
+
+  it("waits instead of refusing while the engine is still starting", async () => {
+    const bridge = bridgeAnswering(page([textBlock("b1", "Hello")], null, false));
+    const Component = conversationPage.component;
+
+    // `undefined` is "the shell has not been told yet", which is what every
+    // launch looks like for the seconds before the engine answers. Drawing the
+    // refusal here told the reader their conversation was gone. Rendered
+    // directly rather than through `renderFeed`, whose fixture default would
+    // swallow the very value under test.
+    render(
+      <LocaleProvider locale="en">
+        <ConversationFeedHost bridge={bridge} identity={undefined}>
+          <Component {...PAGE_PROPS} />
+        </ConversationFeedHost>
+      </LocaleProvider>,
+    );
+
+    expect(screen.queryByText("Conversation history is not available")).toBeNull();
     expect(bridge.invoke).not.toHaveBeenCalled();
   });
 });
