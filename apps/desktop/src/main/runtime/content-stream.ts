@@ -197,6 +197,17 @@ export function createContentStream(options: ContentStreamOptions): ContentStrea
     for (const update of updates) {
       if (complete) closed.add(update.messageId);
 
+      // The order blocks reach a page is the order they are drawn in, and the
+      // page has no second rule for it. When a multi-step answer draws out of
+      // order, this is the line that says whether the model emitted them out of
+      // order or the page put them somewhere else.
+      log("CONTENT_UPSERTS", {
+        conversationId,
+        messageId: update.messageId,
+        ids: update.upserts.map((block) => block.id),
+        removes: update.removes,
+      });
+
       options.send({
         v: 1,
         ch: "stream",
