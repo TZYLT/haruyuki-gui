@@ -112,7 +112,6 @@ export function useConversationLive(
   options: ConversationLiveOptions,
   history: readonly Block[],
 ): ConversationLive {
-  const t = history.length;
   const live = useLiveFeed();
   const [draft, setDraftState] = useState("");
   const [hasUnseen, setHasUnseen] = useState(false);
@@ -261,29 +260,45 @@ export function useConversationLive(
     // they were while the answer grew below the fold -- the one thing "follow"
     // is supposed to do, not done.
     //
-    // What to watch is the content, not the scroller. The scroller is a fixed
-    // height box whose own size does not change when an answer grows; only its
-    // `scrollHeight` does. An observer on the scroller therefore never fires, and
-    // watching it was why following still did nothing after the report was wired.
-    // The first element child is the content column, and its height does grow.
+    // Two observers, because they answer two different questions and either one
+    // alone leaves a hole:
+    //
+    // `ResizeObserver` on the content column catches growth that is not a DOM
+    // change at all: an image finishing decode, a font arriving, a highlight pass
+    // that changes line heights. It must watch the content rather than the
+    // scroller, because the scroller is a fixed-height box whose own size never
+    // changes when an answer grows -- watching it was why following still did
+    // nothing after the report was wired at all.
+    //
+    // `MutationObserver` on the scroller's subtree catches the case the first one
+    // cannot: the content column is whichever child the page drew this render, so
+    // a fixed reference to "the first element child" goes stale the moment the
+    // body switches between a skeleton, a state panel and the message list. A
+    // subtree watch does not care which node is the column today.
+    const report = (): void => {
+      // `preservingAnchor` with no mutation is exactly the report: while
+      // following it scrolls to the bottom, and while not following it leaves the
+      // reader's place alone.
+      created.preservingAnchor(() => undefined);
+      setHasUnseen(created.state().hasUnseen);
+    };
+
     const Observer = node.ownerDocument.defaultView?.ResizeObserver;
+    const reveal = node.ownerDocument.defaultView?.MutationObserver;
     const content = node.firstElementChild ?? node;
-    const resize =
-      typeof Observer === "function"
-        ? new Observer(() => {
-            // `preservingAnchor` with no mutation is exactly the report: while
-            // following it scrolls to the bottom, and while not following it
-            // leaves the reader's place alone.
-            created.preservingAnchor(() => undefined);
-            setHasUnseen(created.state().hasUnseen);
-          })
-        : null;
+
+    const resize = typeof Observer === "function" ? new Observer(() => report()) : null;
 
     resize?.observe(content);
+
+    const mutation = typeof reveal === "function" ? new reveal(() => report()) : null;
+
+    mutation?.observe(node, { childList: true, characterData: true, subtree: true });
 
     return () => {
       node.removeEventListener("scroll", onScroll);
       resize?.disconnect();
+      mutation?.disconnect();
       follower.current = null;
     };
   }, [options.scrollRef]);
@@ -329,9 +344,21 @@ export function useConversationLive(
   // Following the tail has to survive the arrival itself: the block list grows
   // after the reader asked for the bottom, and a follower told about the growth
   // beforehand cannot know how tall the new content is.
+  //
+  // Keyed on the blocks themselves rather than their count. A streaming answer is
+  // one block whose *text* grows: the message id is stable, the id is stable, and
+  // the array length never changes until the next paragraph starts. A report that
+  // waited for the length to change therefore missed almost every delta of an
+  // answer -- the page sat still while the text printed below the fold, and moved
+  // only when a new block happened to appear, which reads exactly like "cannot
+  // keep up, then stops".
+  //
+  // A changed array identity is what the store produces when anything in it
+  // changed (it keeps the same object when nothing did), so this is one effect run
+  // per delta and no run for a re-render that changed nothing.
   useEffect(() => {
     follower.current?.preservingAnchor(() => undefined);
-  }, [t, live.blocks.length]);
+  }, [history, live.blocks]);
 
   return {
     draft,
