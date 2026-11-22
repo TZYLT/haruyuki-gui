@@ -114,7 +114,18 @@ function ConversationPage(_props: PageProps) {
 
   let body: ReactElement;
 
-  if (feed.status === "loading") {
+  // A turn that is arriving is content, whatever the history says. The history of
+  // a conversation created by the send itself is empty until the turn is written,
+  // so gating the live blocks on it would leave the one thing the reader just
+  // asked for invisible -- the page showed "no conversation yet" over an answer
+  // that had already been produced.
+  if (live.blocks.length > 0 && (feed.status === "loading" || feed.status === "empty")) {
+    body = (
+      <div style={READY_STACK}>
+        <MessageBlockList blocks={live.blocks} />
+      </div>
+    );
+  } else if (feed.status === "loading") {
     // The skeleton carries its own screen-reader announcement, so the wait is
     // not silent and the page does not add a second "loading" sentence.
     body = <Skeleton count={4} height={20} />;

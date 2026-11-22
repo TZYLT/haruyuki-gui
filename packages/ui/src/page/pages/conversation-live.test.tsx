@@ -139,6 +139,25 @@ function mount(
 }
 
 describe("the conversation page's live half", () => {
+  it("draws a turn that is arriving before its history exists", async () => {
+    // A conversation created by the send itself has no stored history yet, so the
+    // feed is `empty` while the answer streams in. Gating the live blocks on the
+    // history left the page saying "no conversation yet" over a finished answer.
+    mount({ feed: emptyFeed(), live: liveWith([text("b-1", "m-1", "an answer")]) });
+
+    await waitFor(() => {
+      expect(screen.getByText("an answer")).toBeTruthy();
+    });
+  });
+
+  it("still says the conversation is empty when nothing is arriving", async () => {
+    mount({ feed: emptyFeed(), live: liveWith([]) });
+
+    await waitFor(() => {
+      expect(screen.queryByText("an answer")).toBeNull();
+    });
+  });
+
   it("shows the draft the conversation already had", async () => {
     mount();
 
