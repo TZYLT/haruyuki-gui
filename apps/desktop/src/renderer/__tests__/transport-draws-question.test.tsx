@@ -84,3 +84,31 @@ describe("sending draws the question", () => {
     expect(live.getSnapshot().blocks).toHaveLength(0);
   });
 });
+
+describe("a window whose conversation arrives after the first render", () => {
+  it("still draws the question once the id is known", async () => {
+    const captured: Captured = {};
+    const live = createLiveFeedStore(() => "conv-1");
+    const Probe = probe(captured);
+    const bridge = bridgeAnswering({ ok: true, disposition: "started" });
+
+    // The id is null on the first render, which is every launch: the runtime has
+    // not answered yet. A send callback closed over that first null would never
+    // draw anything, which is exactly why messages after the first vanished.
+    const view = render(
+      <ConversationTransportHost bridge={bridge as never} conversationId={null} live={live}>
+        <Probe />
+      </ConversationTransportHost>,
+    );
+
+    view.rerender(
+      <ConversationTransportHost bridge={bridge as never} conversationId="conv-1" live={live}>
+        <Probe />
+      </ConversationTransportHost>,
+    );
+
+    await captured.send?.("写三句话");
+
+    expect(live.getSnapshot().blocks).toHaveLength(1);
+  });
+});

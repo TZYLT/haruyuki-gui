@@ -157,7 +157,10 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
         };
       }
     },
-    [bridge],
+    // `conversationId` and `live` are read on the success path, so they belong
+    // here: a callback closed over the first render's `null` id would never draw
+    // anything, and every message after the first would vanish.
+    [bridge, conversationId, live],
   );
 
   const stop = useCallback((): void => {

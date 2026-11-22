@@ -78,3 +78,40 @@ describe("a message the reader sent", () => {
     expect(live.getSnapshot().blocks).toHaveLength(0);
   });
 });
+
+describe("a second message after history has loaded", () => {
+  it("still draws the reader's message", () => {
+    const live = store();
+
+    // The first turn is already in history: the page has drawn it from the read.
+    live.apply({
+      conversationId: "conv-1",
+      messageId: "msg-1",
+      upserts: [
+        {
+          id: "msg-1:text:0",
+          messageId: "msg-1",
+          runId: null,
+          role: "user",
+          type: "text",
+          text: "第一句",
+          flavor: "markdown",
+          status: "complete",
+        },
+      ],
+      removes: [],
+      complete: true,
+    });
+
+    // Then the reader sends a second one. This is the state the page is in for
+    // every message after the first, and the one where the question vanished.
+    live.appendUserMessage("conv-1", "local-user-1", "第二句");
+
+    const texts = live
+      .getSnapshot()
+      .blocks.filter((block) => block.role === "user")
+      .map((block) => (block as { text: string }).text);
+
+    expect(texts).toContain("第二句");
+  });
+});
