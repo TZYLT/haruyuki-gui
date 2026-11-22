@@ -127,6 +127,9 @@ rather than a release note; every later section is appended at release time.
 - Switching theme, contrast or text size inside a page now repaints the dock too,
   and the panel paints the pair it remembers even when the host answers before
   the panel's first frame.
+- A step of an answer that the engine resends from the start keeps the place the
+  reader first saw it in, instead of moving to the end of the conversation and
+  putting an intermediate step after the step that followed it.
 
 ### Not yet
 
