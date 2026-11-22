@@ -16,6 +16,7 @@ import {
   blocksOf,
   INITIAL_LIVE_STATE,
   isStreaming,
+  ORDER_HOLE_LIMIT,
   type LiveState,
 } from "./live-feed.js";
 
@@ -97,6 +98,43 @@ describe("applyUpdate", () => {
     ]);
 
     expect(blocksOf(state).map((block) => block.id)).toEqual(["b-2"]);
+  });
+
+  it("puts a resent message back where it was rather than at the end", () => {
+    // A message can be resent from the start while a later one is already on
+    // screen: its blocks are named in a remove list and rebuilt under the same
+    // ids by the next frame. If the removal also dropped the ids from the order,
+    // the step the reader saw first would jump behind every later step, and the
+    // same conversation read back from history -- which keeps source order --
+    // would disagree with what the live page showed.
+    const state = applyAll([
+      frame("step-1", [text("step-1:text:0", "step-1", "first step")]),
+      frame("step-2", [text("step-2:text:0", "step-2", "second step")]),
+      frame("step-1", [], { removes: ["step-1:text:0"] }),
+      frame("step-1", [text("step-1:text:0", "step-1", "first step, resent")]),
+    ]);
+
+    expect(blocksOf(state).map((block) => block.id)).toEqual(["step-1:text:0", "step-2:text:0"]);
+    expect(blocksOf(state)[0]).toMatchObject({ text: "first step, resent" });
+  });
+
+  it("keeps the order bounded when a removed block never comes back", () => {
+    // Remembering where a removed block stood must not become a list that grows
+    // with every removal for the life of a conversation.
+    const state = applyAll([
+      frame("m-1", [text("stays", "m-1", "kept")]),
+      ...Array.from({ length: ORDER_HOLE_LIMIT * 2 }, (unused, index) => {
+        void unused;
+
+        return frame("m-1", [text(`gone-${index}`, "m-1", "temporary")]);
+      }).flatMap((added) => [
+        added,
+        frame("m-1", [], { removes: added.upserts.map((block) => block.id) }),
+      ]),
+    ]);
+
+    expect(blocksOf(state).map((block) => block.id)).toEqual(["stays"]);
+    expect(state.order.length).toBeLessThanOrEqual(ORDER_HOLE_LIMIT + 1);
   });
 
   it("drops a frame for a message that reported its close", () => {

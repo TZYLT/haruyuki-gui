@@ -55,6 +55,11 @@ export interface LiveFeedValue {
  * tool-only turn produces no blocks at all, and inferring "closed" from "no
  * blocks" would then drop that turn's close and tell the page it is still
  * streaming.
+ *
+ * `order` may name a block `byId` no longer holds. That is a hole, not a
+ * mistake: a removal keeps the id's place so that a block rebuilt under the
+ * same id returns to where the reader first saw it. `blocksOf` resolves every
+ * id through `byId`, so a hole draws nothing.
  */
 export interface LiveState {
   readonly order: readonly string[];
@@ -74,11 +79,63 @@ export const INITIAL_LIVE_STATE: LiveState = Object.freeze({
 });
 
 /**
+ * How many holes `order` may keep for blocks that were removed and never came
+ * back.
+ *
+ * A hole is what makes a resend land in its original place, so dropping it the
+ * moment a block disappears would reintroduce the reordering. Keeping every
+ * hole forever is worse: a conversation that resets a message on every turn
+ * would grow one useless id per turn for the life of the page. The bound is the
+ * same order of magnitude as the block table the core keeps, which is far more
+ * blocks than fit on a screen at once.
+ */
+export const ORDER_HOLE_LIMIT = 512;
+
+/**
+ * Drop the oldest holes beyond {@link ORDER_HOLE_LIMIT}, in place.
+ *
+ * Only ids that `byId` no longer holds are candidates: dropping a live id would
+ * lose a block that is still on screen.
+ *
+ * @param order the id list to prune, oldest first
+ * @param byId the blocks that still exist
+ */
+function pruneHoles(order: string[], byId: ReadonlyMap<string, Block>): void {
+  let holes = 0;
+  for (const id of order) {
+    if (!byId.has(id)) holes += 1;
+  }
+
+  if (holes <= ORDER_HOLE_LIMIT) return;
+
+  const excess = holes - ORDER_HOLE_LIMIT;
+  const dropped = new Set<string>();
+  let remaining = excess;
+
+  for (const id of order) {
+    if (remaining === 0) break;
+    if (byId.has(id)) continue;
+    dropped.add(id);
+    remaining -= 1;
+  }
+
+  const kept = order.filter((id) => !dropped.has(id));
+  order.length = 0;
+  order.push(...kept);
+}
+
+/**
  * Apply one update to a state.
  *
  * Pure on purpose: the React binding keeps the result, and a test can drive a
  * hundred frames without a component. Removals are applied before upserts, so a
  * frame that replaces one block with another under the same id keeps the new one.
+ *
+ * A removal clears the block but not its place. The one producer of a removal is
+ * a message resent from the start, and that message rebuilds its blocks under
+ * the ids it used before: forgetting where they stood would append the reader's
+ * first step after every later one, which is the live order disagreeing with the
+ * same conversation read back from history.
  *
  * @param state the previous state
  * @param body one frame body
@@ -100,17 +157,22 @@ export function applyUpdate(state: LiveState, body: ContentUpdateBody): LiveStat
 
   let changed = removedSet.size > 0;
 
-  if (changed) {
-    const kept = order.filter((id) => !removedSet.has(id));
-    order.length = 0;
-    order.push(...kept);
-  }
+  // An id can already have a place for two reasons: this very frame removed it
+  // just before naming it again, or an earlier frame left a hole. The first is a
+  // set lookup; the second only exists once the map is smaller than the list, so
+  // a streamed frame without a removal pays one comparison, not a set.
+  const holes = state.order.length !== state.byId.size;
+  const placed = holes || removedSet.size > 0 ? new Set(state.order) : null;
 
   for (const block of body.upserts) {
     const previous = next.get(block.id);
 
     if (previous === undefined) {
-      order.push(block.id);
+      // A hole means this block was here before and is being rebuilt: its place
+      // is still in `order`, and appending again would draw it twice.
+      const alreadyPlaced = removedSet.has(block.id) || placed?.has(block.id) === true;
+
+      if (!alreadyPlaced) order.push(block.id);
     } else if (previous === block) {
       // An identical replacement is not a change: the model can re-send a block
       // it already sent, and re-rendering for it would re-run a highlight pass
@@ -125,6 +187,9 @@ export function applyUpdate(state: LiveState, body: ContentUpdateBody): LiveStat
   const closed = body.complete ? new Set([...state.closed, body.messageId]) : state.closed;
 
   if (!changed && closed === state.closed) return state;
+
+  // Only a removal can push the hole count over the bound.
+  if (removedSet.size > 0) pruneHoles(order, next);
 
   return { order, byId: next, closed, late: state.late };
 }
