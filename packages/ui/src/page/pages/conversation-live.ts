@@ -256,8 +256,29 @@ export function useConversationLive(
 
     node.addEventListener("scroll", onScroll, { passive: true });
 
+    // The follower holds the decision but never watches anything itself: growth
+    // has to be reported to it. Without this, a following reader stayed where
+    // they were while the answer grew below the fold -- the one thing "follow"
+    // is supposed to do, not done.
+    //
+    // `preservingAnchor` with no mutation is exactly the report: while following
+    // it scrolls to the bottom, and while not following it leaves the reader's
+    // place alone. The scroller is watched rather than its child, because the
+    // height the follower reasons about is the scroller's own.
+    const Observer = node.ownerDocument.defaultView?.ResizeObserver;
+    const resize =
+      typeof Observer === "function"
+        ? new Observer(() => {
+            created.preservingAnchor(() => undefined);
+            setHasUnseen(created.state().hasUnseen);
+          })
+        : null;
+
+    resize?.observe(node);
+
     return () => {
       node.removeEventListener("scroll", onScroll);
+      resize?.disconnect();
       follower.current = null;
     };
   }, [options.scrollRef]);
