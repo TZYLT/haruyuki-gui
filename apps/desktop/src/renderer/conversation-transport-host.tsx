@@ -13,7 +13,7 @@
  *   would put channel names in the file this shell keeps small on purpose.
  */
 
-import { useCallback, useMemo, type ReactElement, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, type ReactElement, type ReactNode } from "react";
 
 import {
   ConversationTransportProvider,
@@ -24,6 +24,7 @@ import type { SendOutcome } from "@haruyuki/ui";
 
 import { BRIDGE_CHANNEL_NAMES } from "../shared/bridge.js";
 import { abortTurn } from "./turn-abort.js";
+import type { LiveFeedStore } from "./live-feed-store.js";
 
 /** The bridge surface this boundary needs. */
 export interface TransportBridge {
@@ -36,6 +37,13 @@ export interface ConversationTransportHostProps {
   readonly bridge: TransportBridge | null;
   /** The conversation the runtime settled on, or `null` before one exists. */
   readonly conversationId: string | null;
+  /**
+   * The live store, so a sent message can be drawn.
+   *
+   * The engine never echoes a question, so this is the only place that can put
+   * one on screen when it is sent rather than at the next history read.
+   */
+  readonly live: LiveFeedStore;
   /** The page subtree. */
   readonly children: ReactNode;
 }
@@ -109,7 +117,11 @@ export function readSendReply(reply: unknown): SendOutcome {
  * @returns the provider element
  */
 export function ConversationTransportHost(props: ConversationTransportHostProps): ReactElement {
-  const { bridge, conversationId } = props;
+  const { bridge, conversationId, live } = props;
+
+  // One id per send. The engine never names a question, so this is what keeps
+  // two sends of the same words from landing on one block.
+  const localSends = useRef(0);
 
   const send = useCallback(
     async (text: string): Promise<SendOutcome> => {
@@ -122,8 +134,22 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
         // bound, and a page that named one could address a conversation that is
         // not the one it is showing.
         const reply = await bridge.invoke(BRIDGE_CHANNEL_NAMES.conversationSend, { text });
+        const outcome = readSendReply(reply);
 
-        return readSendReply(reply);
+        // The engine streams the answer and never repeats the question, so the
+        // question is drawn here. A page that waited for a frame would show a
+        // column of answers to sentences nobody can see, and only a restart --
+        // which reads history -- would bring them back.
+        if (outcome.kind !== "failed" && conversationId !== null) {
+          live.appendUserMessage(
+            conversationId,
+            `local-user-${String(localSends.current + 1)}`,
+            text,
+          );
+          localSends.current += 1;
+        }
+
+        return outcome;
       } catch (thrown: unknown) {
         return {
           kind: "failed",

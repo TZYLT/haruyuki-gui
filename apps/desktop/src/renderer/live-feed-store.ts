@@ -45,6 +45,21 @@ export interface LiveFeedStore {
   subscribe(listener: () => void): () => void;
   /** Apply one frame body. A body for another conversation is dropped. */
   apply(body: ContentUpdateBody): void;
+  /**
+   * Put the reader's own message on screen.
+   *
+   * The engine streams the answer and nothing else: its deltas carry
+   * `assistant_message` only, and no frame ever repeats what the reader sent. A
+   * page that waited for one would show a conversation of answers to questions
+   * nobody can see, and only a restart -- which reads history instead -- would
+   * bring the questions back. So the send is drawn here, at the moment it was
+   * accepted, and the history read agrees with it later.
+   *
+   * @param conversationId the conversation the message belongs to
+   * @param messageId the id to file it under; the engine never names it twice
+   * @param text what the reader sent
+   */
+  appendUserMessage(conversationId: string, messageId: string, text: string): void;
   /** Forget everything: a different conversation, or a reconnect. */
   reset(): void;
   /** Frames dropped for another conversation, for a diagnostic. */
@@ -133,6 +148,43 @@ export function createLiveFeedStore(currentConversation: () => string | null): L
       }
 
       publish(applyUpdate(state, body));
+      notify();
+    },
+
+    appendUserMessage(conversationId: string, messageId: string, text: string): void {
+      const onScreen = currentConversation();
+
+      if (onScreen !== null && conversationId !== onScreen) return;
+
+      // Same rule as a frame: the first block of a different conversation
+      // replaces what was there rather than mixing two readings together.
+      if (owner !== conversationId) {
+        owner = conversationId;
+        state = INITIAL_LIVE_STATE;
+      }
+
+      const block: Block = {
+        id: `${messageId}:text:0`,
+        messageId,
+        runId: null,
+        role: "user",
+        type: "text",
+        text,
+        flavor: "markdown",
+        // Complete on arrival: the reader already sent it, and nothing will
+        // stream into it.
+        status: "complete",
+      };
+
+      publish(
+        applyUpdate(state, {
+          conversationId,
+          messageId,
+          upserts: [block],
+          removes: [],
+          complete: true,
+        }),
+      );
       notify();
     },
 
