@@ -218,10 +218,14 @@ describe("a scroll report that arrives after the programmatic one", () => {
       (node as { scrollHeight: number }).scrollHeight = 4400;
     });
 
-    // The landing fell short: while text streams, the container keeps growing
-    // between the scroll and the report, so the browser lands where the height
-    // was a frame ago. This distance is what the report then measures.
-    (node as { scrollTop: number }).scrollTop = 3950;
+    // The landing is the clamped one the browser actually produces -- the last
+    // reachable offset, 4400 - 400 -- and not a point below it. The previous
+    // version of this case set 3950, four hundred and fifty pixels under the aim;
+    // that is not a landing any browser can report after growth, and it only
+    // passed because the stand-in accepted whatever it was told. A landing the
+    // page's own scroll cannot produce is the reader's, which the case below
+    // covers.
+    (node as { scrollTop: number }).scrollTop = 4000;
 
     // Now the browser reports it, as a scroll of its own.
     follower.onScroll();

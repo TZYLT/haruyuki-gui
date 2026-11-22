@@ -22,27 +22,47 @@
  *   controller is a plain object a test can drive without a component. What the
  *   page needs is "is there anything below the fold", which is what this answers.
  *
- * Why the anchor compensation is here rather than in the page
- *   Appending above the viewport moves everything the reader is looking at. The
- *   only way to keep it still is to measure the height before and after and add
- *   the difference, and that measurement belongs next to the scroll it adjusts
- *   or the two disagree about which frame they measured in.
+ * Why the anchor is where the scroll *landed*, not where it was aimed
+ *   A browser clamps a scroll to the last reachable offset, so a scroll to
+ *   `scrollHeight` lands at `scrollHeight - clientHeight` and never at
+ *   `scrollHeight`. An anchor that remembered the target therefore compared the
+ *   landing against a point a whole viewport away from it: it matched on a short
+ *   container and missed on a tall one, and a missed report was read as the
+ *   reader leaving. That is why following died in a large window and worked in a
+ *   small one, and why the failure looked like a timing bug rather than an
+ *   arithmetic one. The landing is read back from the element, which is the only
+ *   number that describes what actually happened.
+ *
+ * Why a recognised report re-asserts the bottom instead of only being ignored
+ *   Ignoring it kept following alive but left the viewport where the last scroll
+ *   ended. Text that arrived before the report was dispatched had grown below the
+ *   fold, and nothing scrolled for it: the page stayed one burst behind while
+ *   printing, which is the "cannot keep up" half of the report. Recognising the
+ *   report as ours now means "the reader still wants the end", so the end is
+ *   re-taken.
  */
 
 /** How close to the bottom still counts as "at the bottom", in pixels. */
 export const FOLLOW_THRESHOLD_PX = 24;
 
 /**
- * How close a scroll report has to be to this follower's own landing to be read
- * as that landing.
+ * How far above the last reachable offset a scroll report may land and still be
+ * read as this follower's own.
  *
- * The browser may deliver the report of a programmatic scroll on a later task
- * than the call that caused it, and while text streams the container grows in
- * between, so the landing can be some pixels short of where it was aimed. Wide
- * enough to cover that shortfall, narrow enough that a reader who scrolled
- * themselves is never mistaken for it.
+ * A report is this page's own when it sits **at or below** the offset the page
+ * last put the reader at, because the page only ever scrolls downwards. A report
+ * *above* that offset is the reader's, and it has to be honoured.
+ *
+ * The tolerance is the same distance the follower already treats as "still at the
+ * bottom", so the two answers cannot disagree: a reader who moved less than
+ * {@link FOLLOW_THRESHOLD_PX} is at the bottom by definition, and a reader who
+ * moved further has left.
+ *
+ * A symmetric window is wrong here, and was the bug: with one wide enough to
+ * cover a viewport's worth of doubt, a reader who scrolled up three hundred pixels
+ * was read as the page's own scroll and dragged back to the end.
  */
-const ANCHOR_SLACK_PX = 600;
+const ANCHOR_TOLERANCE_PX = FOLLOW_THRESHOLD_PX;
 
 /**
  * The scroll container, narrowed to what this module actually uses.
@@ -146,18 +166,31 @@ export function createScrollFollower(target: () => ScrollTarget | null): ScrollF
     selfScroll = true;
 
     try {
-      const top = node.scrollHeight;
+      const before = node.scrollTop;
 
-      scrollNodeTo(node, top);
-      // Remember the target, not the landing: while text streams the container
-      // grows between this call and the report, so the landing is short of the
-      // target and the report measures that shortfall. The target is what the
-      // report is recognised against.
-      anchoredAt = top;
+      scrollNodeTo(node, node.scrollHeight);
+
+      // The anchor is where the scroll actually landed, read back from the
+      // element, not where it was aimed. A scroll to `scrollHeight` is clamped to
+      // `scrollHeight - clientHeight` by every browser, so an anchor holding the
+      // aim would sit a whole viewport away from the only value the element can
+      // ever report -- see the note on `ANCHOR_TOLERANCE_PX`.
+      //
+      // Read back rather than computed as `scrollHeight - clientHeight`: a test
+      // container, a nested scroller and an element with a max-height can each
+      // land somewhere else, and the number that matters is the one the next
+      // scroll report will repeat.
+      //
+      // A scroll that did not move anything is not an anchor. No report follows a
+      // scroll that changed nothing, so remembering one would leave a stale anchor
+      // behind -- and an anchor stays valid until a report claims it, which means
+      // the *reader's* next scroll, minutes later, would be swallowed as this
+      // page's own and they would be dragged back to the bottom.
+      anchoredAt = node.scrollTop === before ? null : node.scrollTop;
     } finally {
       // Cleared synchronously for the flags that only have to cover this task.
-      // The report itself may arrive later -- see `followingAnchor` below, which
-      // is what keeps a deferred report from being read as the reader's.
+      // The report itself may arrive later -- see the anchor test in `onScroll`,
+      // which is what keeps a deferred report from being read as the reader's.
       selfScroll = false;
     }
   }
@@ -182,18 +215,20 @@ export function createScrollFollower(target: () => ScrollTarget | null): ScrollF
 
       if (node === null) return;
 
-      // A report that lands where this follower last scrolled to is the report of
-      // that scroll, not the reader's own. The browser may deliver it on a later
-      // task than the `scrollTo` that caused it, and while text streams the
-      // container grows between the two, so the landing is short of the new
-      // bottom: measuring it against the threshold read the arrival as the reader
-      // leaving, which switched following off for the rest of the turn.
-      if (
-        following &&
-        anchoredAt !== null &&
-        Math.abs(node.scrollTop - anchoredAt) <= ANCHOR_SLACK_PX
-      ) {
+      // A report at or below where this follower last put the reader is the report
+      // of that scroll, not the reader's own: the page only scrolls downwards, so
+      // a report above it can only be the reader.
+      //
+      // Being ours is not the same as being up to date. Text that arrived before
+      // the report was dispatched has already grown below the fold, so the end is
+      // taken again rather than merely left alone: a follower that only swallowed
+      // the report stayed exactly one burst behind, which is what "prints but does
+      // not keep up" looks like.
+      if (following && anchoredAt !== null && node.scrollTop >= anchoredAt - ANCHOR_TOLERANCE_PX) {
         anchoredAt = null;
+        scrollToBottom(node);
+
+        setState({ following: true, hasUnseen: false });
 
         return;
       }
