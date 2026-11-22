@@ -299,8 +299,14 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
   // built after the store that its own `onFrame` writes into.
   const session = useRef<WebviewTransport | null>(null);
 
-  const liveFeed = createPanelLiveFeed(
-    () => session.current?.conversation.identity()?.conversationId ?? null,
+  // One store for the life of the panel. Built inline it was a different instance
+  // every render, so each render subscribed a fresh store to the same frames and
+  // the merge applied every update twice -- the answer arrived with its words
+  // doubled ("HelloHello there there").
+  const liveFeed = useMemo(
+    () =>
+      createPanelLiveFeed(() => session.current?.conversation.identity()?.conversationId ?? null),
+    [],
   );
 
   const transport = webviewTransport();
