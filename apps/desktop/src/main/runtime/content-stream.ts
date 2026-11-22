@@ -156,7 +156,16 @@ export function createContentStream(options: ContentStreamOptions): ContentStrea
     // frame, because the engine's final row and the assembly's own close are two
     // separate arrivals. Drawing that frame would put text under a finished
     // answer, so it is counted and skipped.
+    //
+    // A resend is not that frame. When the engine starts a message over, the
+    // assembly reports `message.reset` for it, and afterwards rebuilds the very
+    // same message id from the first piece: that content has never been shown, so
+    // refusing it would swallow the whole second run. The close is forgotten
+    // here, which is the only place that can tell the two apart -- both arrive
+    // under an id the set already holds.
     const messageId = messageIdOf(change);
+
+    if (change.kind === "message.reset" && messageId !== null) closed.delete(messageId);
 
     if (messageId !== null && closed.has(messageId)) {
       dropped += 1;
