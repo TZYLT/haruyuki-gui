@@ -33,6 +33,18 @@
 export const FOLLOW_THRESHOLD_PX = 24;
 
 /**
+ * How close a scroll report has to be to this follower's own landing to be read
+ * as that landing.
+ *
+ * The browser may deliver the report of a programmatic scroll on a later task
+ * than the call that caused it, and while text streams the container grows in
+ * between, so the landing can be some pixels short of where it was aimed. Wide
+ * enough to cover that shortfall, narrow enough that a reader who scrolled
+ * themselves is never mistaken for it.
+ */
+const ANCHOR_SLACK_PX = 600;
+
+/**
  * The scroll container, narrowed to what this module actually uses.
  *
  * `scrollTo` is optional on purpose: a plain element in a test environment, and
@@ -109,6 +121,8 @@ export function createScrollFollower(target: () => ScrollTarget | null): ScrollF
   let hasUnseen = false;
   /** Set for the duration of one programmatic scroll, so it is not read as the reader. */
   let selfScroll = false;
+  /** Where this follower last scrolled to, so a deferred report of it is recognised. */
+  let anchoredAt: number | null = null;
 
   function emit(): void {
     for (const listener of listeners) listener();
@@ -132,11 +146,18 @@ export function createScrollFollower(target: () => ScrollTarget | null): ScrollF
     selfScroll = true;
 
     try {
-      scrollNodeTo(node, node.scrollHeight);
+      const top = node.scrollHeight;
+
+      scrollNodeTo(node, top);
+      // Remember the target, not the landing: while text streams the container
+      // grows between this call and the report, so the landing is short of the
+      // target and the report measures that shortfall. The target is what the
+      // report is recognised against.
+      anchoredAt = top;
     } finally {
-      // Cleared synchronously: `scrollTo` fires its event in the same task in
-      // every browser this runs in, and a flag that outlived the call would
-      // swallow the reader's next real scroll.
+      // Cleared synchronously for the flags that only have to cover this task.
+      // The report itself may arrive later -- see `followingAnchor` below, which
+      // is what keeps a deferred report from being read as the reader's.
       selfScroll = false;
     }
   }
@@ -160,6 +181,24 @@ export function createScrollFollower(target: () => ScrollTarget | null): ScrollF
       const node = target();
 
       if (node === null) return;
+
+      // A report that lands where this follower last scrolled to is the report of
+      // that scroll, not the reader's own. The browser may deliver it on a later
+      // task than the `scrollTo` that caused it, and while text streams the
+      // container grows between the two, so the landing is short of the new
+      // bottom: measuring it against the threshold read the arrival as the reader
+      // leaving, which switched following off for the rest of the turn.
+      if (
+        following &&
+        anchoredAt !== null &&
+        Math.abs(node.scrollTop - anchoredAt) <= ANCHOR_SLACK_PX
+      ) {
+        anchoredAt = null;
+
+        return;
+      }
+
+      anchoredAt = null;
 
       const atBottom = distanceToBottom(node) <= FOLLOW_THRESHOLD_PX;
 

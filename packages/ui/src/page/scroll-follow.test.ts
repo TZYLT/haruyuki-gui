@@ -204,3 +204,47 @@ describe("createScrollFollower", () => {
     expect(follower.state().following).toBe(true);
   });
 });
+
+describe("a scroll report that arrives after the programmatic one", () => {
+  it("keeps following when the browser reports the scroll a frame later", () => {
+    // The shape the streaming path actually has: `scrollTo` schedules the scroll
+    // and the browser reports it on a later task, long after `selfScroll` was
+    // cleared. Reading that report as the reader's own stopped following midway
+    // through a fast answer, and the rest of it arrived below the fold.
+    const node = container({ scrollTop: 600, scrollHeight: 4000, clientHeight: 400 });
+    const follower = createScrollFollower(() => node);
+
+    follower.preservingAnchor(() => {
+      (node as { scrollHeight: number }).scrollHeight = 4400;
+    });
+
+    // The landing fell short: while text streams, the container keeps growing
+    // between the scroll and the report, so the browser lands where the height
+    // was a frame ago. This distance is what the report then measures.
+    (node as { scrollTop: number }).scrollTop = 3950;
+
+    // Now the browser reports it, as a scroll of its own.
+    follower.onScroll();
+
+    expect(follower.state().following).toBe(true);
+  });
+  it("still stops following when the reader scrolls up after an append", () => {
+    // The anchor recognises the report of this follower's own scroll. A reader
+    // who then scrolls up is somewhere else entirely, and their report must be
+    // read as a decision -- an anchor that swallowed it would pin them to the
+    // bottom against their wish.
+    const node = container({ scrollTop: 600, scrollHeight: 4000, clientHeight: 400 });
+    const follower = createScrollFollower(() => node);
+
+    follower.preservingAnchor(() => {
+      (node as { scrollHeight: number }).scrollHeight = 4400;
+    });
+
+    // Far from both the anchor and the bottom: the reader went up.
+    (node as { scrollTop: number }).scrollTop = 500;
+    follower.onScroll();
+
+    expect(follower.state().following).toBe(false);
+    expect(follower.state().hasUnseen).toBe(true);
+  });
+});
