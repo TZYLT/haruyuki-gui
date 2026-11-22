@@ -261,20 +261,25 @@ export function useConversationLive(
     // they were while the answer grew below the fold -- the one thing "follow"
     // is supposed to do, not done.
     //
-    // `preservingAnchor` with no mutation is exactly the report: while following
-    // it scrolls to the bottom, and while not following it leaves the reader's
-    // place alone. The scroller is watched rather than its child, because the
-    // height the follower reasons about is the scroller's own.
+    // What to watch is the content, not the scroller. The scroller is a fixed
+    // height box whose own size does not change when an answer grows; only its
+    // `scrollHeight` does. An observer on the scroller therefore never fires, and
+    // watching it was why following still did nothing after the report was wired.
+    // The first element child is the content column, and its height does grow.
     const Observer = node.ownerDocument.defaultView?.ResizeObserver;
+    const content = node.firstElementChild ?? node;
     const resize =
       typeof Observer === "function"
         ? new Observer(() => {
+            // `preservingAnchor` with no mutation is exactly the report: while
+            // following it scrolls to the bottom, and while not following it
+            // leaves the reader's place alone.
             created.preservingAnchor(() => undefined);
             setHasUnseen(created.state().hasUnseen);
           })
         : null;
 
-    resize?.observe(node);
+    resize?.observe(content);
 
     return () => {
       node.removeEventListener("scroll", onScroll);
