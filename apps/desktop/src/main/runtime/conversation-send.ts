@@ -46,13 +46,17 @@ import type { CommandErrorCode, CommandReply } from "@haruyuki/core";
 const MESSAGE_SEND = "message.send";
 
 /**
- * How long to wait before retrying a send that raced the channel's dial.
+ * How long to keep retrying a send that met a channel which was not up yet.
  *
- * The dial this send races is a local socket, so it lands in tens of
- * milliseconds. The wait is bounded so a channel that is never coming up still
- * fails inside one send rather than hanging the composer.
+ * The first turn of a fresh home binds a runtime and sends into it, and the
+ * engine behind that bind takes seconds to become reachable -- measured at about
+ * six on a developer machine, which one 250 ms retry never covered. The wait is
+ * bounded so a channel that is never coming up still fails inside one send.
  */
-const RETRY_AFTER_BIND_MS = 250;
+const READY_RETRY_TOTAL_MS = 8_000;
+
+/** The pause between those attempts: long enough for a local dial to land. */
+const RETRY_AFTER_NOT_READY_MS = 250;
 
 /**
  * How an accepted message was taken by the engine.
@@ -145,13 +149,15 @@ export async function sendMessage(
 
     // The first turn of a fresh home binds a runtime and then sends into it. A
     // bind creates the channel, and the pool hands a channel out before its
-    // connection is up, so this send can race that dial and be refused as "the
-    // engine has not become ready" while the channel is in fact connecting. One
-    // short retry tells the two cases apart: a channel that never comes up still
-    // fails, and the reader then sees the engine's own words.
-    if (!reply.ok && reply.code === "NOT_CONNECTED") {
+    // connection is up, so this send can be refused as "the engine has not become
+    // ready" while the channel is in fact still coming up. Retry until the ready
+    // budget runs out, then let the engine's own words reach the reader: a
+    // channel that never comes up still fails inside one send.
+    const deadline = Date.now() + READY_RETRY_TOTAL_MS;
+
+    while (!reply.ok && reply.code === "NOT_CONNECTED" && Date.now() < deadline) {
       await new Promise<void>((resolve) => {
-        setTimeout(resolve, RETRY_AFTER_BIND_MS);
+        setTimeout(resolve, RETRY_AFTER_NOT_READY_MS);
       });
 
       reply = await attempt();

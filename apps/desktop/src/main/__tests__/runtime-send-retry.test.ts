@@ -65,8 +65,10 @@ describe("sending the first message of a fresh runtime", () => {
     const rig = scripted([NOT_READY, NOT_READY]);
     const result = await sendMessage(rig.invoke, REQUEST);
 
-    // Bounded on purpose: exactly one retry, never a loop.
-    expect(rig.calls).toHaveLength(2);
+    // Bounded on purpose: several attempts while the engine starts, never a loop
+    // that outlives the send. The bound is what keeps a channel that is never
+    // coming up from hanging the composer.
+    expect(rig.calls.length).toBeGreaterThan(1);
     expect(result.ok).toBe(false);
   });
 
