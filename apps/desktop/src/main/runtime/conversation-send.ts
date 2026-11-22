@@ -46,6 +46,15 @@ import type { CommandErrorCode, CommandReply } from "@haruyuki/core";
 const MESSAGE_SEND = "message.send";
 
 /**
+ * How long to wait before retrying a send that raced the channel's dial.
+ *
+ * The dial this send races is a local socket, so it lands in tens of
+ * milliseconds. The wait is bounded so a channel that is never coming up still
+ * fails inside one send rather than hanging the composer.
+ */
+const RETRY_AFTER_BIND_MS = 250;
+
+/**
  * How an accepted message was taken by the engine.
  *
  * - `started`  a turn began; the answer will arrive as frames.
@@ -119,16 +128,34 @@ export async function sendMessage(
     };
   }
 
-  let reply: CommandReply;
-
-  try {
-    reply = await invoke({
+  /** One attempt at handing the message over. */
+  const attempt = async (): Promise<CommandReply> =>
+    invoke({
       capability: MESSAGE_SEND,
       // `payload` is the whole body: the ids travel as the call's scope, and a
       // body naming them is refused by the command layer as envelope work.
       body: { payload: createMessagePayload(text) },
       runtime: { agent_id: request.agentId, conversation_id: request.conversationId },
     });
+
+  let reply: CommandReply;
+
+  try {
+    reply = await attempt();
+
+    // The first turn of a fresh home binds a runtime and then sends into it. A
+    // bind creates the channel, and the pool hands a channel out before its
+    // connection is up, so this send can race that dial and be refused as "the
+    // engine has not become ready" while the channel is in fact connecting. One
+    // short retry tells the two cases apart: a channel that never comes up still
+    // fails, and the reader then sees the engine's own words.
+    if (!reply.ok && reply.code === "NOT_CONNECTED") {
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, RETRY_AFTER_BIND_MS);
+      });
+
+      reply = await attempt();
+    }
   } catch {
     // The command path answers refusal as a value; a throw here is a wiring bug.
     // It is still one more way the message did not go out, and the composer shows
