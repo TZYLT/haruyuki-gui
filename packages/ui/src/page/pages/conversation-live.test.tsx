@@ -168,6 +168,44 @@ describe("the conversation page's live half", () => {
     });
   });
 
+  it("writes the cleared draft at once, not on the typing debounce", async () => {
+    const shell: ReturnType<typeof transport> & { readonly written: [string, string][] } = (() => {
+      const built = transport();
+
+      return { ...built, written: built.draftsWritten };
+    })();
+
+    mount({ transport: shell.value });
+
+    await waitFor(() => {
+      expect((screen.getByTestId("composer-input") as HTMLTextAreaElement).value).toBe(
+        "half a sentence",
+      );
+    });
+
+    const input = screen.getByTestId("composer-input") as HTMLTextAreaElement;
+
+    act(() => {
+      input.dispatchEvent(new Event("focus", { bubbles: true }));
+    });
+
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+
+      setter?.call(input, "写三句话");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    // The clear reaches the store inside the send, without waiting out the typing
+    // debounce. A reader who sends and closes the window at once must not be
+    // handed the sent sentence back on the next launch.
+    expect(shell.written).toContainEqual(["conv-1", ""]);
+  });
+
   it("sends what the reader typed and clears the box", async () => {
     const shell = transport();
 

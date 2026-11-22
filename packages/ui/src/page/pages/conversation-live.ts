@@ -177,10 +177,30 @@ export function useConversationLive(
       // The draft is cleared here rather than by the caller: this is the one
       // place that knows the message actually left, and clearing earlier would
       // destroy the text of a send that failed.
+      //
+      // Written now, not through `scheduleWrite`: that debounce exists to spare a
+      // fast typist one disk write per key, and it is exactly wrong here. A reader
+      // who sends and closes the window within the delay would have the clear
+      // cancelled with the page, and the next launch would hand them back the
+      // sentence they just sent.
       if (outcome.kind !== "failed") {
+        if (pending.current !== null) {
+          clearTimeout(pending.current);
+          pending.current = null;
+        }
+
         setDraftState("");
         lastWritten.current = "";
-        scheduleWrite("");
+
+        // No conversation id is a page that has not been told what to store
+        // against yet; there is no entry to clear in that case either.
+        if (conversationId !== null) {
+          void options.writeDraft(conversationId, "").catch(() => {
+            // A clear that cannot be written leaves the sent text behind on disk.
+            // Nothing can be done about it from here, and it is not worth shouting
+            // over the send that already succeeded.
+          });
+        }
       }
 
       return outcome;
