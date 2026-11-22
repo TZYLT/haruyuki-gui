@@ -98,6 +98,17 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
   const stopping = useRef(false);
 
   /**
+   * Whether the reader asked to stop the turn that is now running.
+   *
+   * Cleared when a new turn starts, because the answer to "was this turn
+   * stopped by the reader" is about one turn. An ordinary turn that runs to its
+   * own end must not be reported as stopped: that word tells the reader their
+   * click was the reason the text stopped arriving, and a turn they let finish
+   * was not.
+   */
+  const askedToStop = useRef(false);
+
+  /**
    * The state as of the current render, read through a ref as well.
    *
    * The double-send guard compares against this rather than against the state
@@ -158,6 +169,12 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
 
     stopping.current = true;
 
+    // Latched for the turn, not for the call: the answer arriving afterwards is
+    // the thing that has to know a stop was asked for. `stopping.current` cannot
+    // carry that -- it is cleared when this call returns, which is long before
+    // the turn ends.
+    askedToStop.current = true;
+
     try {
       options.stop();
       setNotice("stopping");
@@ -182,13 +199,19 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
     },
     turnStarted() {
       setNotice(null);
+      // A new turn has not been asked to stop yet, whatever the last one did.
+      askedToStop.current = false;
       enter("streaming");
     },
     turnEnded() {
-      // A turn that ended while the reader had already asked to stop is reported
-      // as stopped, because that is what they asked for and what happened. Any
-      // other ending leaves the state alone: the closing frame is not an error.
-      if (phase.current === "streaming") enter("stopped");
+      // Only a turn the reader actually asked to stop ends as "stopped". A turn
+      // that ran to its own end is not a stop, and reporting one as a stop tells
+      // the reader their click caused something it did not.
+      if (phase.current === "streaming") {
+        enter(askedToStop.current ? "stopped" : "idle");
+      }
+
+      askedToStop.current = false;
     },
     awaitingApproval() {
       setNotice("awaiting-approval");

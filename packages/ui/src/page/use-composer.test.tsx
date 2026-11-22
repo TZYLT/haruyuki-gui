@@ -106,6 +106,26 @@ describe("useComposerState", () => {
     expect(probe.current().notice).toBe("queued");
   });
 
+  it("does not call an ordinary finished turn stopped", async () => {
+    const stop = vi.fn();
+    const probe = mount({ send: () => Promise.resolve({ kind: "accepted" }), stop });
+
+    act(() => {
+      probe.current().turnStarted();
+    });
+
+    // The reader let this one run to the end: nothing was interrupted, so the
+    // page must not say it was. The word sends the reader looking for a click
+    // they never made, and hides whether the answer finished normally.
+    act(() => {
+      probe.current().turnEnded();
+    });
+
+    expect(stop).not.toHaveBeenCalled();
+    expect(probe.current().state).toBe("idle");
+    expect(probe.current().notice).not.toBe("stopped");
+  });
+
   it("marks the state stopped only when the turn actually ended", async () => {
     const stop = vi.fn();
     const probe = mount({ send: () => Promise.resolve({ kind: "accepted" }), stop });
