@@ -265,6 +265,17 @@ export function createConversationFeed(options: {
     try {
       const page = mapMessageListPage(reply.data);
 
+      // What the page is about to draw, by length rather than by text: a reader
+      // seeing doubled words needs to know whether this process produced them or
+      // was handed them, and only these two numbers can say that.
+      log("CONVERSATION_HISTORY_BLOCKS", {
+        blocks: page.blocks.length,
+        textLength: page.blocks.reduce(
+          (total, block) => total + (block.type === "text" ? block.text.length : 0),
+          0,
+        ),
+      });
+
       return { blocks: page.blocks, hasMore: page.hasMore, cursor: page.cursor, error: null };
     } catch (error) {
       return refused(messageOf(error, "the message page could not be read"));
