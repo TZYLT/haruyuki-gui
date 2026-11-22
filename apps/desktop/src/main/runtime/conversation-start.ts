@@ -51,6 +51,18 @@ import type { ConversationCommandInvoker } from "./conversation.js";
  */
 const CONVERSATION_SWITCH = "conversation.switch";
 
+/**
+ * How long a bind keeps retrying a channel that is not up yet.
+ *
+ * The engine behind a cold launch takes seconds to become reachable, and binding
+ * is the first call that meets it. The budget is bounded so a channel that never
+ * comes up still fails inside one send rather than hanging the composer.
+ */
+const READY_RETRY_TOTAL_MS = 8_000;
+
+/** The pause between those attempts: long enough for a local dial to land. */
+const RETRY_AFTER_NOT_READY_MS = 250;
+
 /** The engine's id for an agent's primary conversation (agent-direct mode). */
 const DEFAULT_CONVERSATION_ID = "default";
 
@@ -181,6 +193,22 @@ export function createConversationStarter(
 
     try {
       reply = await options.invoke({ capability: CONVERSATION_SWITCH, body, runtime });
+
+      // Binding is the first call of a launch, so it is the one that meets an
+      // engine which is still starting. The channel is handed out before its
+      // connection is up, so this can be refused as "not ready" while the engine
+      // is in fact coming up -- and a refused bind fails the whole first send,
+      // which is the failure a reader sees on every cold launch. Retry inside a
+      // bounded budget; a channel that never comes up still fails.
+      const deadline = Date.now() + READY_RETRY_TOTAL_MS;
+
+      while (!reply.ok && reply.code === "NOT_CONNECTED" && Date.now() < deadline) {
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, RETRY_AFTER_NOT_READY_MS);
+        });
+
+        reply = await options.invoke({ capability: CONVERSATION_SWITCH, body, runtime });
+      }
     } catch {
       // The command path answers refusal as a value; a throw here is a wiring
       // bug. It is still one more way the question went unanswered, and a send

@@ -242,7 +242,7 @@ describe("createConversationStarter", () => {
   it("does not remember a failed bind", async () => {
     const invoke = vi
       .fn()
-      .mockResolvedValueOnce({ ok: false, code: "NOT_CONNECTED" })
+      .mockResolvedValueOnce({ ok: false, code: "COMMAND_BAD_PAYLOAD" })
       .mockResolvedValueOnce(answered({ runtime: { agent_id: "agent-a" } }));
     const starter = createConversationStarter({ invoke: invoke as never });
 
