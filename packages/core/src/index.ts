@@ -97,6 +97,16 @@ export * from "./frame/content-stream.js";
 export * from "./frame/limit.js";
 export * from "./session/wiring.js";
 
+/**
+ * Turning the bar's answer into a command, and sending it.
+ *
+ * The bar's shape and the wire's shape are kept apart on purpose: the page has no
+ * business naming `selected_permission_suggestion_ids`, and the wire has no
+ * business knowing about the discriminator the page uses to keep "accept this
+ * offer" and "refuse" from collapsing into each other.
+ */
+export * from "./session/approval-answer.js";
+
 export * from "./supervision/index.js";
 
 // The capability availability verdict (`availabilityOf` and its

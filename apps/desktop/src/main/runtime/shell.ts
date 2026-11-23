@@ -43,6 +43,7 @@ import {
   type ConversationCommandInvoker,
 } from "./conversation.js";
 import { registerConversationHistoryIpc } from "./conversation-history.js";
+import { registerApprovalAnswerIpc } from "./approval-answer.js";
 import { registerConversationSendIpc, registerDraftIpc } from "./page-channels.js";
 import { sendMessage, type SendResult } from "./conversation-send.js";
 import {
@@ -850,6 +851,11 @@ export async function startRuntimeShell(deps: RuntimeShellDeps): Promise<void> {
   // because the page mounts before the child is up: a draft it reads then is the
   // one from last time, and a send it makes comes back as a refusal it can show.
   registerConversationSendIpc({ ipc: deps.ipcMain, send: (text) => controller.send(text) });
+  // The answer to a waiting approval, on the same routing rule as a send: the
+  // page holds the decision, and the main process has the command path. The
+  // answer names its own agent and conversation because the request may belong
+  // to a subagent, and the reader's current conversation is not that agent.
+  registerApprovalAnswerIpc({ ipc: deps.ipcMain, invoke: deps.commands });
   if (deps.drafts !== undefined) {
     registerDraftIpc({ ipc: deps.ipcMain, channel: deps.drafts });
   }

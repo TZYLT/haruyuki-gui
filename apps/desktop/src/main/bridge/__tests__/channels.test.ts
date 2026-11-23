@@ -73,6 +73,10 @@ describe("bridge channel names", () => {
         // draft it is typing into. All three answer before the engine is ready,
         // because the page mounts before the child is up.
         BRIDGE_CHANNEL_NAMES.conversationSend,
+        // One answered approval. Same direction and same reason as the send: the
+        // page holds the decision the engine is waiting for, and the channel
+        // answers before the engine is ready so a press is a refusal it can show.
+        BRIDGE_CHANNEL_NAMES.approvalAnswer,
         BRIDGE_CHANNEL_NAMES.draftRead,
         BRIDGE_CHANNEL_NAMES.draftWrite,
         BRIDGE_CHANNEL_NAMES.commandInvoke,

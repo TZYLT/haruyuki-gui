@@ -317,6 +317,7 @@ export const BRIDGE_CHANNEL_NAMES = Object.freeze({
   prefsState: "bridge:control.prefs.state",
   conversationHistory: "bridge:control.conversation.history",
   conversationSend: "bridge:control.conversation.send",
+  approvalAnswer: "bridge:control.approval.answer",
   draftRead: "bridge:control.draft.read",
   draftWrite: "bridge:control.draft.write",
   commandInvoke: "bridge:control.command.invoke",
@@ -382,6 +383,10 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // the dispatcher's three arms, not a boolean: a page has to be able to say why
   // a message did not leave.
   BRIDGE_CHANNEL_NAMES.conversationSend,
+  // Answering one waiting approval, in the same direction and for the same
+  // reason: the page holds the answer the engine is waiting for, and the reply
+  // is the command layer's arms rather than a boolean.
+  BRIDGE_CHANNEL_NAMES.approvalAnswer,
   // The draft pair, one conversation at a time. Kept out of the layout document
   // on purpose: a draft is unsent text, not a window arrangement, and it has to
   // survive the window closing.
