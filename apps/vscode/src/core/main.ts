@@ -86,6 +86,20 @@ export type EngineStarter = (init: CoreInit) => Promise<CoreEngine>;
 /** Answer one command. */
 export type CommandInvoker = (call: CommandCall) => Promise<CommandReply>;
 
+/**
+ * Offer one session request from the panel to whoever answers session frames.
+ *
+ * The payload is the renderer's own JSON text, unparsed, for the same reason a
+ * frame leaves this process as text: the frame schema is the protocol's, and a
+ * copy of it here would be a second one to keep in step.
+ *
+ * The return value is the ownership answer, not a success flag: `true` means the
+ * consumer took the frame and it must not travel any further, `false` means it
+ * does not answer this one and the existing path keeps it. That is why absence
+ * is a legal value -- a build with no session channel simply owns nothing.
+ */
+export type SessionRequestConsumer = (payload: string) => boolean;
+
 /** The secret store the host reaches through the pipe. */
 export type SecureStore = {
   get(key: string): Promise<string | undefined>;
@@ -121,6 +135,12 @@ export type CoreMainOptions = {
   readonly invokeCommand?: CommandInvoker;
   /** The secret-store seam; absent means every request is answered with an error. */
   readonly secureStore?: SecureStore;
+  /**
+   * The session-request seam; absent means no frame is answered as a session
+   * request. Session frames leave through the engine frame path instead, because
+   * they are frames like any other.
+   */
+  readonly onSessionRequest?: SessionRequestConsumer;
   /** Override for the parent-pid cadence. */
   readonly watchdogIntervalMs?: number;
   /** Override for the process boundary; used by tests. */
@@ -496,6 +516,34 @@ export function runCoreMain(options: CoreMainOptions): CoreRunner {
     send(encoded.message);
   }
 
+  /**
+   * Offer one session request to the session channel.
+   *
+   * Deliberately silent about the outcome: a request the consumer does not own
+   * is not an error, and a request whose answer is withheld for size is reported
+   * by the wiring, not here. What this does guarantee is that the consumer is
+   * offered every payload exactly once and that a throw from it cannot take the
+   * message loop down with it -- a panel request is worth one frame, not the
+   * session.
+   *
+   * @param payload the renderer's JSON text, unparsed
+   */
+  function onSessionRequest(payload: string): void {
+    const consumer = options.onSessionRequest;
+
+    if (consumer === undefined) {
+      emitLog("a session request arrived but this build has no session channel");
+
+      return;
+    }
+
+    try {
+      consumer(payload);
+    } catch (error) {
+      emitLog(`the session channel failed to take a request: ${describe(error)}`);
+    }
+  }
+
   /** Route one narrowed host message. */
   function dispatch(message: HostToCore): void {
     switch (message.kind) {
@@ -513,6 +561,9 @@ export function runCoreMain(options: CoreMainOptions): CoreRunner {
         return;
       case "bridge.ready":
         onBridgeReady(message.appVersion, message.bridgeVersion);
+        return;
+      case "session.request":
+        onSessionRequest(message.payload);
     }
   }
 

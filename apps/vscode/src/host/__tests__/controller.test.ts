@@ -56,6 +56,7 @@ const core = {
   started: [] as unknown[],
   stopCalls: 0,
   announcements: [] as { appVersion: string; bridgeVersion: string }[],
+  sessionRequests: [] as string[],
   frameListeners: new Set<(frame: CoreFrame) => void>(),
   statusListeners: new Set<(status: CoreStatusSnapshot) => void>(),
   logListeners: new Set<(entry: { kind: "log"; line: string }) => void>(),
@@ -102,6 +103,11 @@ const core = {
       },
       announce(appVersion: string, bridgeVersion: string): boolean {
         core.announcements.push({ appVersion, bridgeVersion });
+
+        return true;
+      },
+      sessionRequest(payload: string): boolean {
+        core.sessionRequests.push(payload);
 
         return true;
       },

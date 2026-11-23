@@ -165,6 +165,17 @@ export interface CoreHost {
    * @returns whether the child was there to receive it
    */
   announce(appVersion: string, bridgeVersion: string): boolean;
+  /**
+   * Carry one session request from the panel to the child.
+   *
+   * The text is the panel's own frame JSON, forwarded unparsed: the frame schema
+   * belongs to the protocol, and the process that answers session frames is the
+   * child, not this one.
+   *
+   * @param payload the panel's request text
+   * @returns whether the child was there to receive it
+   */
+  sessionRequest(payload: string): boolean;
   /** @returns an unsubscribe function */
   onFrame(callback: FrameListener): () => void;
   /** @returns an unsubscribe function */
@@ -403,6 +414,20 @@ export class CoreProcessHost implements CoreHost {
    */
   announce(appVersion: string, bridgeVersion: string): boolean {
     return this.send({ kind: "bridge.ready", appVersion, bridgeVersion });
+  }
+
+  /**
+   * Carry one session request to the child.
+   *
+   * Nothing is awaited, for the same reason `announce` awaits nothing: the answer
+   * is a frame, and frames already have one road back into the panel. The return
+   * value says whether the request left, not whether it was answered.
+   *
+   * @param payload the panel's request text
+   * @returns whether the child was there to receive it
+   */
+  sessionRequest(payload: string): boolean {
+    return this.send({ kind: "session.request", payload });
   }
 
   /**

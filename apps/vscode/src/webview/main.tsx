@@ -50,11 +50,13 @@ import {
 // Before the page's own stylesheet, so the shell's fill rules are in place for
 // the first layout the page measures. See the file for why a webview needs them.
 import "./shell.css";
+
 import { applyElementLocale } from "../shared/i18n.js";
 import { createRegistry } from "./registry.js";
 import { PageHost, resolvePageId } from "./page-host.js";
 import { PanelTransportHost } from "./panel-transport-host.js";
 import { createPanelLiveFeed, type PanelLiveFeedStore } from "./panel-live-feed.js";
+import { createSessionViews } from "./session-views.js";
 import { applyShellTheme } from "./theme.js";
 import { ShellFault } from "./errors/ShellFault.js";
 import {
@@ -311,6 +313,11 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
 
   const transport = webviewTransport();
 
+  // One subscription per panel, for the same reason the live feed is one: the
+  // store it writes into is what every frame from the core is applied to, and a
+  // second instance would fold the same frames twice.
+  const sessionViews = useMemo(() => createSessionViews(), []);
+
   session.current = transport;
 
   // Subscribed after the transport exists and before the first paint, so a frame
@@ -319,9 +326,36 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
     () =>
       transport.onFrame((frame) => {
         if (frame.type === "content.update") liveFeed.receive(frame.payload);
+        if (frame.type === "session.view") sessionViews.receive(frame.payload);
       }),
-    [liveFeed, transport],
+    [liveFeed, transport, sessionViews],
   );
+
+  // The tab's own figures, subscribed once the host has named the conversation.
+  //
+  // Before that the request would name no conversation and the core would answer
+  // `SESSION_BAD_PARAMS` -- an error for a question the page had no business
+  // asking yet. After it, this is the subscription that makes the tab badge move
+  // when a turn finishes in another tab: no `content.update` frame says so,
+  // because that frame describes one conversation and the badge is the tab's.
+  //
+  // Read through the feed's own subscription rather than once per render: the
+  // identity arrives as a message, and a value captured before it landed would
+  // leave the panel subscribed to nothing for the life of the session.
+  const conversationId = useSyncExternalStore(
+    transport.conversation.subscribe,
+    () => transport.conversation.identity()?.conversationId ?? null,
+  );
+
+  useEffect(() => {
+    if (conversationId === null) return;
+
+    sessionViews.watch(page, conversationId, true);
+
+    return () => {
+      sessionViews.unwatch(page);
+    };
+  }, [conversationId, page, sessionViews]);
 
   return (
     <LocaleProvider locale={locale}>

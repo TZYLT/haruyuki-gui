@@ -242,6 +242,39 @@ describe("narrowHostToCore", () => {
     expect(() => narrowHostToCore("not a message")).not.toThrow();
     expect(narrowHostToCore(null).ok).toBe(false);
   });
+
+  it("accepts a session request and keeps its payload unparsed", () => {
+    const payload = '{"v":1,"ch":"control","seq":0,"t":"session.subscribe","body":{}}';
+    const narrowed = narrowHostToCore({ kind: "session.request", payload });
+
+    // The text crosses unchanged: the frame schema is the protocol's, and a
+    // second reader of it here would be a copy that can disagree with the one
+    // that answers the request.
+    expect(narrowed).toEqual({ ok: true, message: { kind: "session.request", payload } });
+    expect(isHostToCore({ kind: "session.request", payload })).toBe(true);
+  });
+
+  it("refuses a session request whose payload is missing, empty or not a string", () => {
+    for (const broken of [
+      { kind: "session.request" },
+      { kind: "session.request", payload: "" },
+      { kind: "session.request", payload: 42 },
+      { kind: "session.request", payload: null },
+      { kind: "session.request", payload: { t: "session.subscribe" } },
+    ]) {
+      expect(narrowHostToCore(broken).ok, JSON.stringify(broken)).toBe(false);
+    }
+  });
+
+  it("leaves the ownership decision to the consumer, not to the narrower", () => {
+    // A well-formed payload naming a frame this shell does not answer is still a
+    // usable message: the wiring returns `false` and the existing path keeps it.
+    // Refusing it here would turn "not mine" into "malformed".
+    const payload = '{"v":1,"ch":"control","seq":0,"t":"bridge.ready","body":{}}';
+
+    expect(narrowHostToCore({ kind: "session.request", payload }).ok).toBe(true);
+    expect(narrowHostToCore({ kind: "session.request", payload: "not json" }).ok).toBe(true);
+  });
 });
 
 describe("narrowCoreToHost", () => {

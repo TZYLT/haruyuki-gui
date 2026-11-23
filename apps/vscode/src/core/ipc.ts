@@ -230,7 +230,23 @@ export type HostToCore =
       readonly kind: "bridge.ready";
       readonly appVersion: string;
       readonly bridgeVersion: string;
-    };
+    }
+  /**
+   * One session request the panel sent, carried inwards as the JSON text the
+   * renderer wrote.
+   *
+   * The payload is opaque here for the same reason a frame's is in the other
+   * direction: the frame schema and its registered types live in the protocol,
+   * and a copy of that table in this file would be a second one to keep in step.
+   * What this file does check is that a payload was supplied at all: a request
+   * with no text is a wiring bug, and silently ignoring it would leave the page
+   * waiting on an answer that can never come.
+   *
+   * An unrecognised payload is not a refusal here: the session wiring decides
+   * ownership and reports it by returning `false`, which is what lets a frame
+   * this shell does not answer stay on its existing path.
+   */
+  | { readonly kind: "session.request"; readonly payload: string };
 
 /** The three operations the shell may perform on the core's secret store. */
 export const SECURE_OPS = ["get", "set", "delete"] as const;
@@ -296,6 +312,7 @@ const HOST_TO_CORE_KINDS = [
   "secure.request",
   "shutdown",
   "bridge.ready",
+  "session.request",
 ] as const;
 
 const CORE_TO_HOST_KINDS = [
@@ -517,6 +534,8 @@ export function narrowHostToCore(raw: unknown): NarrowResult<HostToCore> {
       return { ok: true, message: { kind: "shutdown" } };
     case "bridge.ready":
       return narrowBridgeReady(raw);
+    case "session.request":
+      return narrowSessionRequest(raw);
     default:
       return refuse(`unknown host-to-core kind ${describeKind(raw.kind)}`);
   }
@@ -685,6 +704,28 @@ function narrowBridgeReady(raw: Record<string, unknown>): NarrowResult<HostToCor
   }
 
   return { ok: true, message: { kind: "bridge.ready", appVersion, bridgeVersion } };
+}
+
+/**
+ * Narrow one session request on its way to the core.
+ *
+ * The payload is the renderer's own JSON text and is carried without being
+ * parsed: the frame schema belongs to the protocol, and a second reader of it
+ * here would be a copy that can disagree with the one the session wiring uses.
+ * The one thing this narrows away is a request with no text at all, because
+ * there is nobody to answer and no frame to withhold -- the wiring would have
+ * nothing to hand its consumer.
+ *
+ * @param raw the message as it arrived
+ * @returns the narrowed message, or why it was refused
+ */
+function narrowSessionRequest(raw: Record<string, unknown>): NarrowResult<HostToCore> {
+  const payload = raw.payload;
+
+  if (typeof payload !== "string") return refuse("session.request.payload is not a payload");
+  if (payload.length === 0) return refuse("session.request.payload is empty");
+
+  return { ok: true, message: { kind: "session.request", payload } };
 }
 
 /**

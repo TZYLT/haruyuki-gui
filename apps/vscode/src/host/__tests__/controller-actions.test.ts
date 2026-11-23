@@ -79,6 +79,7 @@ const core = {
   startCalls: 0,
   stopCalls: 0,
   announcements: [] as { appVersion: string; bridgeVersion: string }[],
+  sessionRequests: [] as string[],
   statusListeners: new Set<(status: CoreStatusSnapshot) => void>(),
 
   reset(): void {
@@ -108,6 +109,11 @@ const core = {
       },
       announce(appVersion: string, bridgeVersion: string): boolean {
         core.announcements.push({ appVersion, bridgeVersion });
+
+        return true;
+      },
+      sessionRequest(payload: string): boolean {
+        core.sessionRequests.push(payload);
 
         return true;
       },

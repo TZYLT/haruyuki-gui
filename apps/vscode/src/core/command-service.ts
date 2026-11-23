@@ -97,6 +97,17 @@ export interface CommandServiceOptions {
    * stay useful only to the terminal path that already reads them.
    */
   readonly onContentChange?: (change: MergerChange) => void;
+  /**
+   * Receive every merged change, for the session store.
+   *
+   * The same arrival the content path reads, offered a second time rather than
+   * subscribed to a second time: one engine produces one change per event, and a
+   * second subscription to the channel would apply every change twice.
+   *
+   * Absent means this build has no session store, and the changes reach only the
+   * paths that were already reading them.
+   */
+  readonly onMergerChange?: (change: MergerChange) => void;
   /** Test seam for the pool; defaults to the real wired pool. */
   readonly createPool?: CommandPoolFactory;
   /** Test seam for the merger; defaults to the real event merger. */
@@ -276,6 +287,13 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
         for (const change of changes) {
           const frame = terminalEventFrame(change);
           if (frame !== null) route(frame);
+
+          // The session store's half: every merged change, in arrival order, so
+          // the store's snapshot describes the engine rather than whatever a
+          // subscriber happened to observe. Offered before the content path for
+          // the reason the desktop offers it there -- a page's live blocks are
+          // derived from a store that has already accounted for the change.
+          options.onMergerChange?.(change);
 
           // The live half: the same changes the desktop forwards, offered to
           // whoever is assembling blocks for a panel page.

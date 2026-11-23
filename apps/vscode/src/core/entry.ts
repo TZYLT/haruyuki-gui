@@ -32,6 +32,8 @@
 import { Engine } from "@haruyuki/core";
 import type { CommandReply, EngineSpawnSpec } from "@haruyuki/core";
 
+import { createSessionChannel } from "./session-channel.js";
+import type { SessionChannel } from "./session-channel.js";
 import { createCommandService, type CommandService } from "./command-service.js";
 import { createFrameOutlet, type ServiceFrameOutlet } from "./frame-path.js";
 import { createPanelContent, type PanelContent } from "./panel-content.js";
@@ -48,6 +50,7 @@ import {
   type CoreEngine,
   type EngineStarter,
   type SecureStore,
+  type SessionRequestConsumer,
 } from "./main.js";
 
 /**
@@ -246,7 +249,11 @@ type EngineWiring = {
  * @param port the proxy over the host pipe
  * @returns the wiring for this lifetime
  */
-async function startEngineWiring(init: CoreInit, port: VSCodeHostPortProxy): Promise<EngineWiring> {
+async function startEngineWiring(
+  init: CoreInit,
+  port: VSCodeHostPortProxy,
+  session: SessionChannel,
+): Promise<EngineWiring> {
   const spawnSpec = await resolveSpawnSpec(init, port);
   const engine = new Engine();
 
@@ -262,6 +269,10 @@ async function startEngineWiring(init: CoreInit, port: VSCodeHostPortProxy): Pro
     // outlet is built from the service. One hop through a cell breaks that cycle
     // without a second frame route.
     onContentChange: (change) => content?.ingest(change),
+    // The session store is fed from the same arrival, not a second subscription:
+    // one engine event is one change, and a second listener on the channel would
+    // apply it twice.
+    onMergerChange: session.onMergerChange,
   });
 
   // A ready engine has an endpoint, so this builds the pool now rather than on
@@ -306,9 +317,26 @@ function createWiring(): {
   readonly startEngine: EngineStarter;
   readonly invokeCommand: CommandInvoker;
   readonly secureStore: SecureStore;
+  readonly onSessionRequest: SessionRequestConsumer;
 } {
   let port: VSCodeHostPortProxy | null = null;
   let current: EngineWiring | null = null;
+
+  /**
+   * One session store for this process, built before any engine exists.
+   *
+   * It outlives the engine on purpose: a rebuilt engine is a new source of the
+   * same state, and a store replaced with it would blank the panel's badges and
+   * its conversation for as long as the new engine takes to re-report them.
+   *
+   * The route is a cell rather than the outlet itself because the outlet belongs
+   * to one engine lifetime and this does not. A frame emitted while no engine is
+   * running is dropped, which is correct: there is no state to describe and
+   * nothing that could have subscribed.
+   */
+  const session: SessionChannel = createSessionChannel({
+    emit: (channel, frame) => current?.outlet.emit(channel, frame),
+  });
 
   /** @returns the proxy, once `init` has named the host's roots */
   function requirePort(): VSCodeHostPortProxy {
@@ -322,7 +350,7 @@ function createWiring(): {
   const startEngine: EngineStarter = async (init: CoreInit): Promise<CoreEngine> => {
     port ??= createPort(init);
 
-    const wiring = await startEngineWiring(init, requirePort());
+    const wiring = await startEngineWiring(init, requirePort(), session);
     current = wiring;
 
     return {
@@ -363,7 +391,15 @@ function createWiring(): {
     },
   };
 
-  return { startEngine, invokeCommand, secureStore };
+  return {
+    startEngine,
+    invokeCommand,
+    secureStore,
+    // The inbound half of the panel's session channel. The wiring decides
+    // ownership and the message loop only forwards, so a frame this build does
+    // not answer stays on whatever path already carried it.
+    onSessionRequest: session.onControlFrame,
+  };
 }
 
 /**

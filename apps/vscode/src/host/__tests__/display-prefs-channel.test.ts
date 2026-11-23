@@ -69,6 +69,7 @@ const panel = {
 /** The core pipe, answering the calls the assembly makes while it starts. */
 const core = {
   announcements: [] as { appVersion: string; bridgeVersion: string }[],
+  sessionRequests: [] as string[],
 
   reset(): void {
     core.announcements.length = 0;
@@ -89,6 +90,11 @@ const core = {
       async stop(): Promise<void> {},
       announce(appVersion: string, bridgeVersion: string): boolean {
         core.announcements.push({ appVersion, bridgeVersion });
+
+        return true;
+      },
+      sessionRequest(payload: string): boolean {
+        core.sessionRequests.push(payload);
 
         return true;
       },

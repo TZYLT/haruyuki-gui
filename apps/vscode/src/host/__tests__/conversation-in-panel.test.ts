@@ -142,6 +142,9 @@ function createHarness(answers: Record<string, CommandReply>): Harness {
     announce(): boolean {
       return true;
     },
+    sessionRequest(): boolean {
+      return true;
+    },
     onFrame(): () => void {
       return () => undefined;
     },
