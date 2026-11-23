@@ -113,6 +113,27 @@ export { createFrameReader } from "./frame-reader";
 export { buildFrame } from "./send";
 export type { OutgoingFrame } from "./send";
 
+/**
+ * The answer to a waiting approval.
+ *
+ * It lives in this scope rather than beside the engine's other domain modules
+ * because it names a payload kind, and wire vocabulary is only allowed here; see
+ * the module header for why that is a placement rule rather than an accident.
+ */
+export {
+  APPROVAL_ANSWER_PAYLOAD_KIND,
+  APPROVAL_DENY_MESSAGE,
+  buildApprovalAnswerPayload,
+  sendApprovalAnswer,
+} from "./approval-answer";
+export type {
+  ApprovalAnswer,
+  ApprovalAnswerCall,
+  ApprovalAnswerPayload,
+  ApprovalAnswerResult,
+  ApprovalAnswerSender,
+} from "./approval-answer";
+
 export { ENVELOPE_KEYS, envelopeOf } from "./envelope";
 
 /* ------------------------------------------------------------------------- */
