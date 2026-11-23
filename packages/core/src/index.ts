@@ -117,3 +117,14 @@ export * from "./supervision/index.js";
 // row is the contract, not a rendering.
 export { availabilityOf } from "./engine/capability/availability.js";
 export type { CapabilityAvailability } from "./engine/capability/availability.js";
+
+// What the engine may do without asking, and how a shell says so when it starts a
+// runtime. Exported because the field name is the part that goes silently wrong:
+// sent inside `body` instead of beside the scope ids, the engine ignores it and
+// the result is indistinguishable from never having sent a mode at all.
+export {
+  asPermissionMode,
+  DEFAULT_PERMISSION_MODE,
+  PERMISSION_MODE_FIELD,
+} from "./engine/permission-mode.js";
+export type { PermissionMode } from "./engine/permission-mode.js";

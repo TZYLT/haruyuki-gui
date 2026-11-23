@@ -71,4 +71,34 @@ describe("binding on a cold launch", () => {
     expect(result.ok).toBe(false);
     expect(rig.calls.length).toBeGreaterThan(1);
   }, 20_000);
+
+  it("asks the engine to ask before it acts", async () => {
+    // The engine's own default is `unrestricted`: it decides everything and never
+    // sends an approval. A launch that omitted the mode would therefore make the
+    // approval surface unreachable no matter how correct it is, and nothing in
+    // the app would say why - the only symptom is silence.
+    const rig = scripted([STARTED]);
+    const starter = createConversationStarter({ invoke: rig.invoke });
+
+    await starter.ensure(null);
+
+    const bind = rig.calls.at(-1);
+
+    expect(bind?.capability).toBe("conversation.switch");
+    expect(bind?.body["mode"]).toBe("standard");
+  });
+
+  it("puts the mode where the engine reads it instead of inside the scope", async () => {
+    // `mode` is a top-level field of the command, beside the scope ids. Inside the
+    // nested runtime object the engine does not read it, and the failure is
+    // indistinguishable from never having sent one.
+    const rig = scripted([STARTED]);
+    const starter = createConversationStarter({ invoke: rig.invoke });
+
+    await starter.ensure(null);
+
+    const bind = rig.calls.at(-1);
+
+    expect(bind?.runtime).not.toHaveProperty("mode");
+  });
 });

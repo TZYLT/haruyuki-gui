@@ -38,7 +38,8 @@
  */
 
 import { mapRuntimeStart, type CommandReply } from "@haruyuki/core";
-import type { RuntimeStartResult } from "@haruyuki/core";
+import type { PermissionMode, RuntimeStartResult } from "@haruyuki/core";
+import { DEFAULT_PERMISSION_MODE, PERMISSION_MODE_FIELD } from "@haruyuki/core";
 
 import type { RuntimeConversation } from "../../shared/runtime.js";
 import type { ConversationCommandInvoker } from "./conversation.js";
@@ -103,6 +104,14 @@ export interface ConversationStarterOptions {
   readonly agentName?: string;
   /** The model a bootstrapped agent uses; the default is the recorded one. */
   readonly model?: string;
+  /**
+   * What the engine may do without asking, for the runtime this starts.
+   *
+   * Defaults to the shared constant rather than to the engine's own default: an
+   * omitted field means `unrestricted`, and reaching that state should take an
+   * explicit request rather than an omission.
+   */
+  readonly permissionMode?: PermissionMode;
   /** The conversation to bind; the default is the engine's agent-direct one. */
   readonly conversationId?: string;
 }
@@ -174,6 +183,13 @@ export function createConversationStarter(
             },
           }
         : {};
+
+    // The engine's own default is `unrestricted`, in which it never asks before
+    // acting. Leaving the field out is therefore a decision to let the agent do
+    // anything without a prompt - and it is the decision that was being made by
+    // omission, which is why an approval surface had nothing to show for itself.
+    // The mode is a top-level field beside the scope ids, not part of the body.
+    body[PERMISSION_MODE_FIELD] = options.permissionMode ?? DEFAULT_PERMISSION_MODE;
 
     // The scope travels as its own field, never inside the body: the command
     // layer builds the wire's top-level ids from it, and a body carrying them

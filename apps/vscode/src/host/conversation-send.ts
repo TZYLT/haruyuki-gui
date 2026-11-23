@@ -40,8 +40,10 @@
  */
 
 import {
+  DEFAULT_PERMISSION_MODE,
   dispositionOf,
   mapInputAccepted,
+  PERMISSION_MODE_FIELD,
   mapRuntimeStart,
   type CommandReply,
   type RuntimeStartResult,
@@ -158,6 +160,12 @@ export function createPanelSender(options: PanelSendOptions): PanelSender {
             },
           }
         : {};
+
+    // The engine's default is `unrestricted`, in which it never asks before
+    // acting; an omitted field is therefore a decision to let the agent do
+    // anything unprompted. The mode is a top-level field beside the scope ids,
+    // not part of the body - sent in the body the engine ignores it silently.
+    body[PERMISSION_MODE_FIELD] = DEFAULT_PERMISSION_MODE;
 
     let reply: CommandReply;
 
