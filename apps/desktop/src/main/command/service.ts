@@ -70,6 +70,63 @@ export type CommandPoolFactory = (source: { readonly endpoint: Endpoint | null }
 /** Builds one agent's merger. Production passes `createEventMerger`. */
 export type CommandMergerFactory = (options: EventMergerOptions) => EventMerger;
 
+/**
+ * The few fields of an inbound frame that identify what it is.
+ *
+ * Read defensively: this runs before the merger, on whatever the socket handed
+ * over, and a diagnostic must never be the thing that breaks a turn.
+ *
+ * @param frame one inbound engine frame
+ * @returns the fields worth logging, omitting any that are absent
+ */
+function rawFrameSummary(frame: {
+  readonly raw?: unknown;
+  readonly envelope?: unknown;
+}): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const raw = frame.raw;
+
+  if (typeof raw !== "object" || raw === null) return out;
+
+  const record = raw as Record<string, unknown>;
+  const delta =
+    typeof record["delta"] === "object" && record["delta"] !== null
+      ? (record["delta"] as Record<string, unknown>)
+      : null;
+
+  out["messageType"] = record["message_type"] ?? null;
+
+  if (delta !== null) {
+    out["messageType"] = delta["message_type"] ?? out["messageType"];
+    out["id"] = delta["id"] ?? null;
+    out["seqId"] = delta["seq_id"] ?? null;
+    out["sourceMessageId"] = delta["source_message_id"] ?? null;
+
+    // The text's length, not the text: a raw stream is thousands of frames and
+    // the question here is only whether a chunk carried anything.
+    const content = delta["content"];
+
+    if (Array.isArray(content)) {
+      out["parts"] = content
+        .map((part) =>
+          typeof part === "object" && part !== null
+            ? String((part as Record<string, unknown>)["type"] ?? "?")
+            : "?",
+        )
+        .join(",");
+    }
+  }
+
+  const envelope =
+    typeof frame.envelope === "object" && frame.envelope !== null
+      ? (frame.envelope as Record<string, unknown>)
+      : null;
+
+  if (envelope !== null) out["eventSeq"] = envelope["event_seq"] ?? null;
+
+  return out;
+}
+
 /** What the composition root supplies. */
 export interface CommandServiceOptions {
   readonly engine: CommandServiceEngine;
@@ -109,6 +166,14 @@ export interface CommandServiceOptions {
    * the frame body's shape belongs to the protocol package, not here.
    */
   readonly onContentChange?: (change: MergerChange) => void;
+  /**
+   * Log every inbound frame before the merger interprets it.
+   *
+   * Off by default: a stream is thousands of frames, and the log is a file a
+   * reader has to page through. It exists for the one question the downstream
+   * readings cannot answer — whether a message's text was ever sent at all.
+   */
+  readonly logRawFrames?: boolean;
 }
 
 /** The handle the composition root keeps for one engine. */
@@ -218,6 +283,18 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
     try {
       const off = channel.onEvent((frame) => {
         let changes: readonly MergerChange[];
+
+        // The raw frame, before anything interprets it. Every reading downstream
+        // is a rewrite of this, so a question about what the engine actually sent
+        // can only be answered here: a message whose text never streams looks
+        // identical to one that never arrived once the model has run.
+        if (options.logRawFrames === true) {
+          log("COMMAND_RAW_FRAME", {
+            agentId,
+            type: frame.type,
+            ...rawFrameSummary(frame),
+          });
+        }
 
         try {
           changes = merger.ingest(frame);

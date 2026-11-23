@@ -43,6 +43,8 @@ export interface CommandLifecycleOptions {
    * not.
    */
   readonly onContentChange?: (change: MergerChange) => void;
+  /** Log every inbound frame before the merger reads it. */
+  readonly logRawFrames?: boolean;
   /**
    * Release the rest of the shell when this lifecycle is disposed.
    *
@@ -120,6 +122,7 @@ export function createCommandLifecycle(options: CommandLifecycleOptions): Comman
         ...(options.onContentChange === undefined
           ? {}
           : { onContentChange: options.onContentChange }),
+        ...(options.logRawFrames === undefined ? {} : { logRawFrames: options.logRawFrames }),
       });
     },
     invoke(call) {

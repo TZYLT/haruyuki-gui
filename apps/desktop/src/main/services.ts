@@ -154,6 +154,9 @@ export async function createShellServices(options: {
     log: options.log,
     onMergerChange: session.onMergerChange,
     onContentChange: content.ingest,
+    // Off unless asked for: the raw stream is thousands of lines, and the only
+    // question it answers is whether a message's text was ever sent at all.
+    logRawFrames: process.env["HARUYUKI_LOG_RAW_FRAMES"] === "1",
     // The command lifecycle is the shell's only guaranteed teardown call, so the
     // session's subscriptions are released from there. The alternative is another
     // call in the composition root, which is the file this assembly keeps small.
