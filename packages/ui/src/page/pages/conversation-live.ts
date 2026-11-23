@@ -62,8 +62,14 @@ export interface ConversationLive {
   readonly blocks: readonly Block[];
   /** Whether a turn is currently growing. */
   readonly streaming: boolean;
-  /** Whether anything is below the fold, for the "jump to latest" affordance. */
-  readonly hasUnseen: boolean;
+  /**
+   * Whether new content will scroll into view on its own.
+   *
+   * The page draws its "jump to latest" affordance whenever this is false, which
+   * is exactly "the reader is not at the bottom". Whether there is anything new
+   * below is a different question, and the tab title answers it.
+   */
+  readonly following: boolean;
   /** Scroll to the bottom and follow again. */
   readonly jumpToLatest: () => void;
   /** Send what is in the box, and clear it only once it left. */
@@ -114,7 +120,9 @@ export function useConversationLive(
 ): ConversationLive {
   const live = useLiveFeed();
   const [draft, setDraftState] = useState("");
-  const [hasUnseen, setHasUnseen] = useState(false);
+  // Following, until the reader scrolls away: a page that opens at the newest
+  // message should not offer to go there.
+  const [following, setFollowing] = useState(true);
 
   /** The last text written per conversation, so a no-op change costs no file write. */
   const lastWritten = useRef<string | null>(null);
@@ -250,7 +258,7 @@ export function useConversationLive(
 
     const onScroll = (): void => {
       created.onScroll();
-      setHasUnseen(created.state().hasUnseen);
+      setFollowing(created.state().following);
     };
 
     node.addEventListener("scroll", onScroll, { passive: true });
@@ -280,7 +288,7 @@ export function useConversationLive(
       // following it scrolls to the bottom, and while not following it leaves the
       // reader's place alone.
       created.preservingAnchor(() => undefined);
-      setHasUnseen(created.state().hasUnseen);
+      setFollowing(created.state().following);
     };
 
     const Observer = node.ownerDocument.defaultView?.ResizeObserver;
@@ -313,7 +321,9 @@ export function useConversationLive(
 
   const jumpToLatest = useCallback((): void => {
     follower.current?.jumpToLatest();
-    setHasUnseen(false);
+    // The page moved to the bottom, so it is following again; the affordance has
+    // nothing left to offer until the reader scrolls away.
+    setFollowing(true);
   }, []);
 
   // The turn's own transitions, read from the frames rather than guessed from the
@@ -366,7 +376,7 @@ export function useConversationLive(
     composer,
     blocks: mergeBlocks(history, live.blocks),
     streaming: live.streaming,
-    hasUnseen,
+    following,
     jumpToLatest,
     submit,
     ready: options.conversationId !== null,

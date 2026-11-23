@@ -57,6 +57,34 @@ const OLDER_ROW: CSSProperties = {
 };
 
 /**
+ * Floats the "back to newest" control over the reading column.
+ *
+ * It has to be an overlay, and it has to stay put while the content scrolls. Two
+ * placements were tried and both are wrong here: as a row in the scroller it sits
+ * in the reading order, so it ends up below the fold; with `sticky` it stops
+ * sticking once the content runs out, which is precisely the moment it is wanted.
+ * `fixed` is anchored to the viewport, which is the thing the reader perceives.
+ *
+ * The layer spans the viewport but only the button takes clicks, so it never
+ * covers a link in the answer behind it.
+ */
+const JUMP_LAYER: CSSProperties = {
+  position: "fixed",
+  bottom: "var(--ui-space-6)",
+  left: 0,
+  right: 0,
+  display: "flex",
+  justifyContent: "center",
+  pointerEvents: "none",
+  zIndex: 2,
+};
+
+/** Re-enables the pointer for the control inside the overlay. */
+const JUMP_BUTTON: CSSProperties = {
+  pointerEvents: "auto",
+};
+
+/**
  * Render the conversation page.
  *
  * The pending flag is local rather than part of the feed: "a page already asked
@@ -212,15 +240,19 @@ function ConversationPage(_props: PageProps) {
         data-testid="conversation-scroller"
       >
         {body}
-        {live.hasUnseen ? (
-          <div style={OLDER_ROW}>
-            {/* Only while something is below the fold: a control that is always
-                there tells the reader nothing about where they are. */}
-            <Button variant="secondary" onClick={live.jumpToLatest} data-testid="jump-latest">
-              {t("page.conversation.jumpLatest")}
-            </Button>
+        {live.following ? null : (
+          <div style={JUMP_LAYER}>
+            {/* Shown whenever the reader is not at the bottom, which is the only
+                thing the reader needs: it says "there is more below" without
+                claiming anything about whether it is new. Newness belongs to the
+                tab title. */}
+            <span style={JUMP_BUTTON}>
+              <Button variant="secondary" onClick={live.jumpToLatest} data-testid="jump-latest">
+                {t("page.conversation.jumpLatest")}
+              </Button>
+            </span>
           </div>
-        ) : null}
+        )}
       </section>
     </PageSurface>
   );
