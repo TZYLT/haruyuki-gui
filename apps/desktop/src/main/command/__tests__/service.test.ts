@@ -412,7 +412,7 @@ describe("createCommandService", () => {
     control?.emit(frame);
 
     const logged = rig.logs.find((entry) => entry.code === "COMMAND_MERGE_CHANGES");
-    expect(logged?.detail).toEqual({ agentId: "__control__", count: 1, total: 1 });
+    expect(logged?.detail).toMatchObject({ agentId: "__control__", count: 1, total: 1 });
     // A message delta is counted, not sent: C2 owns it, and only `onFrame` and
     // the terminal lifecycle changes reach the bridge today.
     expect(rig.frames).toEqual([]);
@@ -447,7 +447,7 @@ describe("createCommandService", () => {
 
     // Still ingested and counted, but C2 owns it; the renderer sees nothing.
     expect(rig.frames).toEqual([]);
-    expect(rig.logs.find((entry) => entry.code === "COMMAND_MERGE_CHANGES")?.detail).toEqual({
+    expect(rig.logs.find((entry) => entry.code === "COMMAND_MERGE_CHANGES")?.detail).toMatchObject({
       agentId: "__control__",
       count: 1,
       total: 1,
@@ -563,7 +563,7 @@ describe("createCommandService", () => {
     control?.emit({ type: "terminal_output", raw: {}, at: 1 });
 
     expect(rig.frames).toEqual([]);
-    expect(rig.logs.find((entry) => entry.code === "COMMAND_MERGE_CHANGES")?.detail).toEqual({
+    expect(rig.logs.find((entry) => entry.code === "COMMAND_MERGE_CHANGES")?.detail).toMatchObject({
       agentId: "__control__",
       count: 1,
       total: 1,

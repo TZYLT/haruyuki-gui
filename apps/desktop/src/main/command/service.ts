@@ -261,6 +261,10 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
           agentId,
           count: changes.length,
           total: changesSeen,
+          // The gate's own readings. A frame held for ordering looks exactly like
+          // a frame the engine never sent, so without these numbers a page that
+          // draws blocks out of order cannot be attributed to either side.
+          ...merger.stats(),
         });
       });
 
