@@ -50,6 +50,24 @@ function closesMessage(change: MergerChange): boolean {
 }
 
 /**
+ * The message a change starts over, or `null` when it does not start one.
+ *
+ * A reset says the engine re-sent the message from the beginning. The frames that
+ * follow it rebuild ids the close guard already holds, so the guard has to be told
+ * the difference between "this id finished" and "this id is being written again".
+ *
+ * @param change one merger change
+ * @returns the message id being restarted, or `null`
+ */
+function resendsMessage(change: MergerChange): string | null {
+  const candidate = change as { readonly kind?: unknown; readonly messageId?: unknown };
+
+  if (candidate.kind !== "message.reset") return null;
+
+  return typeof candidate.messageId === "string" ? candidate.messageId : null;
+}
+
+/**
  * Build the panel's live path.
  *
  * @param options the conversation, the outlet and the log
@@ -107,6 +125,21 @@ export function createPanelContent(options: PanelContentOptions): PanelContent {
       }
 
       if (updates.length === 0) return;
+
+      // A resend is not a late frame. When the engine starts a message over the
+      // assembly reports `message.reset` for it and then rebuilds the very same
+      // id from the first piece; that content has never been shown, so refusing
+      // it would swallow the whole second run.
+      //
+      // This is defensive here. A message id enters `closed` only through
+      // `closesMessage`, which recognises `turn.finished`, and a turn publishes
+      // blocks only while it has open tool calls — so in practice the guard is
+      // rarely armed, and the release below changes nothing. It stays because the
+      // guard's own rule is what the desktop shell also needs, and a turn that
+      // does end with an open call would otherwise warn wrongly.
+      const resendId = resendsMessage(change);
+
+      if (resendId !== null) closed.delete(resendId);
 
       const complete = closesMessage(change);
 
