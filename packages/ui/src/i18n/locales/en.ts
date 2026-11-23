@@ -183,6 +183,17 @@ export const en = {
   "component.message.toolExitCode": "Exit code {code}",
   "component.message.toolResult": "Result",
   "component.message.toolDuration": "{milliseconds} ms",
+  "component.message.approvalDeny": "Deny",
+  "component.message.approvalNoSuggestions":
+    "The engine offered no answer options; you can only decline.",
+  "component.message.approvalBlockedPath": "Blocked path: {path}",
+  "component.message.approvalInputTruncated":
+    "Showing the first {shown} of {total} characters of the arguments.",
+  "component.message.approvalContextVisible": "This request belongs to the tool call shown above.",
+  "component.message.approvalContextMissing":
+    "This request names tool call {toolCallId}, which is not on screen.",
+  "component.message.approvalContextUnnamed":
+    "The engine did not name the tool call this request belongs to.",
   "component.message.reasoningLabel": "Reasoning",
   "component.message.errorLabel": "Error",
   "component.message.errorType": "Type: {type}",
