@@ -198,6 +198,8 @@ export const zhCN = {
   "page.conversation.unavailable.description": "这个窗口还没有可读取历史的引擎连接。",
   "page.conversation.loadOlder": "加载更早的消息",
   "page.conversation.retryLater": "请稍后重试",
+  "page.conversation.queued": "已收到，正在开始这一轮…",
+  "page.conversation.jumpLatest": "回到最新",
   "page.composer.placeholder": "说点什么…（Enter 发送，Shift+Enter 换行）",
   "page.composer.send": "发送",
   "page.composer.stop": "中断",

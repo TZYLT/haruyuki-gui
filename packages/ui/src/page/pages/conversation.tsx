@@ -50,7 +50,7 @@ const READY_STACK: CSSProperties = {
   gap: "var(--ui-space-4)",
 };
 
-/** Keeps the history control centred under the reading column. */
+/** Keeps the history control centred over the reading column. */
 const OLDER_ROW: CSSProperties = {
   display: "flex",
   justifyContent: "center",
@@ -163,7 +163,6 @@ function ConversationPage(_props: PageProps) {
   } else if (feed.status === "ready") {
     body = (
       <div style={READY_STACK}>
-        <MessageBlockList blocks={live.blocks} />
         {feed.hasMore ? (
           <div style={OLDER_ROW}>
             <Button variant="secondary" loading={loadingOlder} onClick={requestOlder}>
@@ -171,6 +170,7 @@ function ConversationPage(_props: PageProps) {
             </Button>
           </div>
         ) : null}
+        <MessageBlockList blocks={live.blocks} />
       </div>
     );
   } else {
@@ -217,7 +217,7 @@ function ConversationPage(_props: PageProps) {
             {/* Only while something is below the fold: a control that is always
                 there tells the reader nothing about where they are. */}
             <Button variant="secondary" onClick={live.jumpToLatest} data-testid="jump-latest">
-              {t("page.conversation.loadOlder")}
+              {t("page.conversation.jumpLatest")}
             </Button>
           </div>
         ) : null}
@@ -242,7 +242,9 @@ function noticeText(
 ): string | null {
   switch (notice) {
     case "queued":
-      return t("page.conversation.retryLater");
+      // The message was accepted; it is waiting for its turn to start. Telling
+      // the reader to "try again" describes a failure that did not happen.
+      return t("page.conversation.queued");
     case "stopped":
       return t("page.composer.stopped");
     case "stopping":

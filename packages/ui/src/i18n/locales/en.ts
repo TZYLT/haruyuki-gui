@@ -259,6 +259,8 @@ export const en = {
   "page.conversation.unavailable.description": "This window has no engine feed for history yet.",
   "page.conversation.loadOlder": "Load older messages",
   "page.conversation.retryLater": "Try again in a moment",
+  "page.conversation.queued": "Received — starting this turn…",
+  "page.conversation.jumpLatest": "Jump to latest",
   "page.composer.placeholder": "Say something… (Enter sends, Shift+Enter breaks the line)",
   "page.composer.send": "Send",
   "page.composer.stop": "Stop",
