@@ -34,7 +34,7 @@ export const ENGINE_ENTRY = fileURLToPath(
 export const ENGINE_AVAILABLE = existsSync(ENGINE_ENTRY);
 
 /** Engine build string the pinned artifact reports. */
-export const ENGINE_VERSION = "0.6.0";
+export const ENGINE_VERSION = "0.7.0";
 
 /**
  * The injected watchdog, addressed the way `NODE_OPTIONS` needs it.
