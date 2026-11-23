@@ -21,15 +21,23 @@
 
 import { useCallback, useRef, useState, type CSSProperties, type ReactElement } from "react";
 
+import type { ApprovalEntity } from "@haruyuki/protocol";
+
 import { Button, EmptyState, ErrorState, Skeleton } from "../../components/index.js";
 import { useT } from "../../i18n/index.js";
 import { PageSurface } from "../PageSurface.js";
 import { Composer } from "../composer/index.js";
 import { useConversationTransport } from "../conversation-transport.js";
 import { useConversationFeed } from "../conversation-feed.js";
+// The bar is imported from its own module rather than the message barrel: the
+// barrel is that layer's public surface and it does not publish this component
+// yet, and widening it from here would make one page's need the whole layer's
+// contract.
+import { ApprovalBar, type ApprovalAnswer } from "../message/approval-bar.js";
 import { MessageBlockList } from "../message/index.js";
 import type { PageDefinition, PageProps } from "../types.js";
 import { useConversationLive } from "./conversation-live.js";
+import { createToolCallLookup, NO_TOOL_CALLS } from "./tool-call-lookup.js";
 
 /**
  * The page body fills the bounded box the surface hands down.
@@ -97,6 +105,44 @@ const JUMP_BUTTON: CSSProperties = {
   pointerEvents: "auto",
 };
 
+/** The bars stack above the composer, which stays the last thing in the footer. */
+const FOOTER_STACK: CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  gap: "var(--ui-space-2)",
+};
+
+/**
+ * What the page needs in order to answer a waiting request.
+ *
+ * Deliberately a prop pair rather than something the page digs up for itself.
+ * The page has no approval channel today -- not through `PageProps`, not through
+ * the feed context, not through the transport -- and inventing one here (a
+ * module-level cache, a guess from the blocks' `awaiting_approval` status, a
+ * count read off some other store) would make the bars report requests the page
+ * was never handed. So the host supplies the set and the verb, and the default
+ * below is "none", which draws nothing and claims nothing.
+ *
+ * `onAnswerApproval` is part of the pair on purpose. A bar whose answers go
+ * nowhere is worse than no bar: it offers a control, accepts the press, and the
+ * turn stays blocked with no sign that anything was ignored. When either half is
+ * missing the page draws no bar and lets the composer carry the honest "this turn
+ * is waiting for approval" sentence instead.
+ */
+export type ConversationPageProps = PageProps & {
+  /**
+   * The approval requests this conversation is waiting on, as the engine
+   * reported them.
+   *
+   * Passing the whole set is allowed and expected: each entry is checked for
+   * `state === "pending"` before it becomes a bar, so a request that has been
+   * decided or has expired draws nothing.
+   */
+  readonly pendingApprovals?: readonly ApprovalEntity[];
+  /** Send the reader's answer back to the engine. */
+  readonly onAnswerApproval?: (answer: ApprovalAnswer) => void;
+};
+
 /**
  * Render the conversation page.
  *
@@ -105,9 +151,10 @@ const JUMP_BUTTON: CSSProperties = {
  * and putting it in the context would make every page that reads history carry a
  * second consumer's loading state.
  *
+ * @param props the page contract, plus the approval pair documented above
  * @returns the conversation page
  */
-function ConversationPage(_props: PageProps) {
+function ConversationPage(props: ConversationPageProps) {
   const t = useT();
   const feed = useConversationFeed();
   const transport = useConversationTransport();
@@ -127,6 +174,56 @@ function ConversationPage(_props: PageProps) {
     },
     feed.blocks,
   );
+
+  const { pendingApprovals, onAnswerApproval } = props;
+
+  // Only a request the engine is still listening for is a bar. Filtering here
+  // rather than relying on the bar's own early return keeps this list -- and the
+  // notice below, whose honesty rests on it -- about requests that are still
+  // open, not about entries that were handed over and then drawn as nothing.
+  const waiting = (pendingApprovals ?? []).filter((approval) => approval.state === "pending");
+
+  // A bar with nowhere to send its answer is not a bar. Until the host supplies
+  // the verb, the page draws none and says so in the composer instead; a control
+  // that swallowed the reader's answer would leave the turn blocked with nothing
+  // on screen admitting the press went nowhere.
+  const answerable = onAnswerApproval !== undefined && waiting.length > 0;
+
+  // The lookup is built from `live.blocks`: the list this page is drawing, with
+  // the live turn merged into the history. That is the whole source -- nothing is
+  // read from a store, a status field or the DOM.
+  //
+  // No memo. The merged list is assembled fresh on every render of this page, so
+  // a memo keyed on it would never hit and would only make the dependency look
+  // expensive. Scanning a few hundred blocks is cheaper than the render it
+  // happens in.
+  const isToolCallVisible = createToolCallLookup(live.blocks);
+
+  const bars =
+    answerable && onAnswerApproval !== undefined
+      ? waiting.map((approval) => (
+          <ApprovalBar
+            key={approval.requestId}
+            approval={approval}
+            onAnswer={onAnswerApproval}
+            isToolCallVisible={isToolCallVisible}
+          />
+        ))
+      : null;
+
+  // A request the engine is holding the turn for is a notice in its own right,
+  // even though nothing posts the controller's `awaiting-approval` code today:
+  // the approvals arrive as a prop, so the page is the one that knows a turn is
+  // blocked on an answer.
+  //
+  // The sentence does not depend on whether a bar was drawn, and that is the
+  // point rather than an oversight. It states one fact -- the turn is waiting for
+  // approval -- and points at no control, so it is equally true with a bar above
+  // the box and with none: it cannot invite the reader to answer something that
+  // has nothing on screen to answer with. A sentence that named the control would
+  // have to be branchable, and the branch where nothing was drawn would be the
+  // lie worth avoiding.
+  const noticeCode = live.composer.notice ?? (waiting.length > 0 ? "awaiting-approval" : null);
 
   // A ref as well as the state: two clicks can arrive before React commits the
   // disabled attribute, and the ref is the check that closes that window. The
@@ -234,16 +331,25 @@ function ConversationPage(_props: PageProps) {
       // put while the conversation scrolls under it. Passing it as a child put it
       // inside the scrolling box, where a long conversation pushed it out of sight
       // -- which is the one control the page exists for.
+      //
+      // The bars go in the same footer, above the box and in the engine's order,
+      // because that is where the answer is typed: a request that blocks the turn
+      // and a box that cannot be used without answering it belong in one place.
+      // One bar per request -- two waiting requests are two questions, and a single
+      // merged strip would hide one of them behind the other.
       footer={
-        <Composer
-          value={live.draft}
-          onChange={live.setDraft}
-          onSend={live.submit}
-          onStop={live.composer.stop}
-          state={live.composer.state}
-          error={live.composer.error}
-          notice={noticeText(live.composer.notice, t)}
-        />
+        <div style={FOOTER_STACK}>
+          {bars}
+          <Composer
+            value={live.draft}
+            onChange={live.setDraft}
+            onSend={live.submit}
+            onStop={live.composer.stop}
+            state={live.composer.state}
+            error={live.composer.error}
+            notice={noticeText(noticeCode, t)}
+          />
+        </div>
       }
     >
       <div style={BODY_BOX}>
@@ -297,7 +403,21 @@ function noticeText(
     case "stopping":
       return t("page.composer.streaming");
     case "awaiting-approval":
-      return t("page.conversation.retryLater");
+      // The wait is not a failure, so it must not borrow a failure's sentence.
+      // "Try again in a moment" invited the reader to resend a message the engine
+      // is holding on purpose, and the resend would have been refused -- the one
+      // thing the sentence promised was the thing it could not deliver.
+      //
+      // What is left is the fact: the turn is waiting for approval. It is the same
+      // wording the pending tool card and each bar use, which is deliberate -- one
+      // state, one phrase, whichever layer draws it.
+      //
+      // It is also the reason no second sentence is needed for a host that supplied
+      // no answer verb: this one describes the wait and stops there. It points at
+      // no control, so it cannot promise one that is not on screen. A page that
+      // wanted to say "answer it below" would need a key of its own, and saying it
+      // in the branch where nothing was drawn is precisely the lie to avoid.
+      return t("component.message.toolAwaitingApproval");
     default:
       return null;
   }
