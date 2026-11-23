@@ -69,6 +69,8 @@ export type FenceState = {
   info: string;
   closed: boolean;
   pendingLine: string;
+  /** True when the current line's prose was already reported, so it is not repeated. */
+  settled: boolean;
 };
 
 /** All in-flight state for one source message. */

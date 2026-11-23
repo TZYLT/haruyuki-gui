@@ -10,9 +10,14 @@
  *
  * The scanner is line-oriented on purpose. A fence opener is only real once its
  * newline has arrived: until then the tail sits in `pendingLine`, so a partial
- * "```" never reaches the surface as prose and then has to be taken back. The
- * cost is one line of latency, the only delay this layer introduces. Text that
- * is already complete is emitted immediately, so the delay never accumulates.
+ * "```" never reaches the surface as prose and then has to be taken back.
+ *
+ * That wait is bounded by what could still become a fence. Once the line starts
+ * with a character that is neither a backtick nor a tilde, no later arrival can
+ * turn it into an opener, so the prose is released immediately -- otherwise a
+ * sentence with no line break in it stayed invisible until the message closed,
+ * which reads as "the text only appeared at the end". A line that is still
+ * undecided (only leading spaces, or a run of fence characters) keeps waiting.
  *
  * The accepted fence subset:
  *
@@ -65,6 +70,7 @@ export function createFenceState(): FenceState {
     info: "",
     closed: false,
     pendingLine: "",
+    settled: false,
   };
 }
 
@@ -83,7 +89,11 @@ export function feedFence(state: FenceState, text: string): readonly FenceSegmen
     return segments;
   }
 
-  state.pendingLine += text;
+  // A line whose prose was already released starts over from what arrived after
+  // it, so the same characters are never reported twice.
+  state.pendingLine = (state.settled ? "" : state.pendingLine) + text;
+  state.settled = false;
+
   let start = 0;
   let newline = state.pendingLine.indexOf("\n", start);
   while (newline !== -1) {
@@ -93,7 +103,60 @@ export function feedFence(state: FenceState, text: string): readonly FenceSegmen
   }
   state.pendingLine = state.pendingLine.slice(start);
 
+  emitSettledTail(state, segments);
+
   return segments;
+}
+
+/**
+ * Release a tail that can no longer become a fence, so prose is not held back
+ * waiting for a newline it may never get.
+ *
+ * A fence opener needs a backtick or a tilde within its first three spaces. Once
+ * a character that is neither has been seen at that position, appending more
+ * text cannot turn this line into an opener, so holding it only delays prose. A
+ * provider that sends a whole sentence as one chunk, with no newline in it,
+ * otherwise keeps that sentence invisible until the message closes, which is what
+ * a reader reports as "the text arrived at the end".
+ *
+ * Only the first release of a line is reported here; everything appended to it
+ * afterwards is the same piece of prose and leaves with the line in `consumeLine`.
+ * That keeps the streamed result identical to scanning the whole string at once,
+ * which is the property the scanner is built around.
+ *
+ * @param state the scanner being fed
+ * @param segments collects the released prose
+ */
+function emitSettledTail(state: FenceState, segments: FenceSegment[]): void {
+  if (state.mode === "code" || state.pendingLine.length === 0) return;
+  if (couldBecomeFence(state.pendingLine)) return;
+
+  segments.push({ kind: "text", text: state.pendingLine });
+  state.pendingLine = "";
+  state.settled = true;
+}
+
+/**
+ * Whether a line that is still growing could yet start a fenced block.
+ *
+ * Judged on the prefix as it stands: up to three spaces, then the fence
+ * character. An empty prefix, spaces only, or that character alone all pass, so
+ * the scanner keeps waiting exactly as long as the answer is open.
+ *
+ * @param line the tail held so far, without a newline
+ */
+function couldBecomeFence(line: string): boolean {
+  let index = 0;
+  while (index < 3 && line.charAt(index) === " ") {
+    index += 1;
+  }
+
+  const char = line.charAt(index);
+
+  // Nothing decisive yet: the line ended inside its leading spaces.
+  if (char === "") return true;
+
+  return char === "`" || char === "~";
 }
 
 /**

@@ -144,8 +144,11 @@ describe("streamed text", () => {
   it("grows one text block across deltas and completes it", () => {
     const model = createContentModel();
 
-    // A partial line is buffered by the fence scanner, so nothing is shown yet.
-    expect(model.ingest(delta("m1", "Hel"))).toEqual([]);
+    // "H" cannot open a fence, so the prose is drawn while it streams rather
+    // than being held back for a newline that may never arrive.
+    const opening = model.ingest(delta("m1", "Hel"));
+    expect(blocksOf(opening)).toHaveLength(1);
+    expect(typed(blocksOf(opening)[0], "text").text).toBe("Hel");
 
     const first = model.ingest(delta("m1", "lo\n"));
     expect(first).toHaveLength(1);
@@ -572,10 +575,14 @@ describe("reset and release", () => {
     expect(model.ingest(complete("missing"))).toEqual([]);
     expect(model.ingest(resetChange("missing"))).toEqual([]);
 
-    // A buffered message has no blocks yet, so reset removes nothing but still
-    // drops the partial line; the next delta starts a fresh block.
-    expect(model.ingest(delta("m-buffer", "partial"))).toEqual([]);
-    expect(model.ingest(resetChange("m-buffer"))).toEqual([]);
+    // Prose is drawn as it arrives, so a reset has a block to take back and the
+    // next delta starts over from an empty message.
+    expect(blocksOf(model.ingest(delta("m-buffer", "partial")))).toHaveLength(1);
+
+    const dropped = model.ingest(resetChange("m-buffer"));
+    expect(dropped).toHaveLength(1);
+    expect(dropped[0]?.removes).toEqual(["m-buffer:text:0"]);
+
     const rebuilt = typed(onlyBlock(model.ingest(delta("m-buffer", "whole\n"))), "text");
     expect(rebuilt.text).toBe("whole\n");
   });

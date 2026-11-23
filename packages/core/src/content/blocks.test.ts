@@ -139,9 +139,9 @@ describe("deltas", () => {
 
     expect(appendText(state, "alpha\n").map((block) => block.id)).toEqual(["msg-1:text:0"]);
     expect(appendText(state, "beta\n").map((block) => block.id)).toEqual(["msg-1:text:0"]);
-    expect(appendText(state, "gamma")).toEqual([]);
+    expect(appendText(state, "gamma").map((block) => block.id)).toEqual(["msg-1:text:0"]);
     expect(appendText(state, "")).toEqual([]);
-    expect(textBlocks(state.blocks).map((block) => block.text)).toEqual(["alpha\nbeta\n"]);
+    expect(textBlocks(state.blocks).map((block) => block.text)).toEqual(["alpha\nbeta\ngamma"]);
   });
 
   it("updates the open text block in place instead of appending one", () => {
@@ -158,23 +158,32 @@ describe("deltas", () => {
     expect(textBlocks(state.blocks).map((block) => block.text)).toEqual(["alpha\nbeta\n"]);
   });
 
-  it("does not emit a text block before the first line ends", () => {
+  it("emits a text block as soon as the line cannot become a fence", () => {
     const state = newState();
 
-    expect(appendText(state, "partial")).toEqual([]);
+    // "p" can never open a fence, so the reader should not wait for a newline.
+    expect(appendText(state, "partial").map((block) => block.id)).toEqual(["msg-1:text:0"]);
+  });
+
+  it("waits while the first characters could still open a fence", () => {
+    const state = newState();
+
+    expect(appendText(state, "```")).toEqual([]);
     expect(state.blocks).toEqual([]);
   });
 });
 
 describe("flushPendingText", () => {
-  it("turns an un-newlined tail into a text block", () => {
+  it("draws an un-newlined tail before the flush is asked for", () => {
     const state = newState();
     appendText(state, "partial");
 
+    // The prose is already on screen, so the flush has nothing left to add and
+    // the block keeps the text it was given.
     const changed = flushPendingText(state);
     const [text] = textBlocks(state.blocks);
 
-    expect(changed.map((block) => block.id)).toEqual(["msg-1:text:0"]);
+    expect(changed).toEqual([]);
     expect(text?.text).toBe("partial");
     expect(text?.flavor).toBe("markdown");
   });
@@ -183,10 +192,9 @@ describe("flushPendingText", () => {
     const state = newState();
     appendText(state, "a\nb");
 
-    const changed = flushPendingText(state);
+    flushPendingText(state);
     const [text] = textBlocks(state.blocks);
 
-    expect(changed.map((block) => block.id)).toEqual(["msg-1:text:0"]);
     expect(text?.text).toBe("a\nb");
     expect(streamedBlocks(state.blocks).map((block) => block.status)).toEqual(["streaming"]);
   });
@@ -263,10 +271,14 @@ describe("status", () => {
     expect(state.fence.closed).toBe(false);
   });
 
-  it("flushes the tail line at close and marks it complete", () => {
+  it("marks an un-newlined line complete when the message closes", () => {
     const state = newState();
 
-    expect(appendText(state, "tail without newline")).toEqual([]);
+    // The text is on screen already; closing is what turns it from streaming
+    // into finished, and it must not change the words.
+    expect(appendText(state, "tail without newline").map((block) => block.id)).toEqual([
+      "msg-1:text:0",
+    ]);
     const changed = completeMessage(state);
     const [text] = textBlocks(state.blocks);
 

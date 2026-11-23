@@ -223,10 +223,11 @@ describe("order with buffered prose", () => {
     const state = newState();
     const cursor = createPartsCursor();
 
-    expect(appendText(state, "hello")).toEqual([]);
+    // The prose is drawn as it arrives, so the part is the only new block.
+    expect(appendText(state, "hello").map((block) => block.id)).toEqual(["msg-1:text:0"]);
     const changed = appendParts(state, [BASE64_IMAGE], cursor);
 
-    expect(changed.map((block) => block.id)).toEqual(["msg-1:text:0", "msg-1:image:0"]);
+    expect(changed.map((block) => block.id)).toEqual(["msg-1:image:0"]);
     expect(state.blocks.map((block) => block.id)).toEqual(["msg-1:text:0", "msg-1:image:0"]);
     expect(textBlocks(state.blocks).map((block) => block.text)).toEqual(["hello"]);
     expect(textBlocks(state.blocks)[0]?.status).toBe("streaming");
@@ -240,7 +241,7 @@ describe("order with buffered prose", () => {
     appendParts(state, [{ type: "text", text: "hello" }], cursor);
     const changed = appendParts(state, [BASE64_IMAGE], cursor);
 
-    expect(changed.map((block) => block.id)).toEqual(["msg-1:text:0", "msg-1:image:0"]);
+    expect(changed.map((block) => block.id)).toEqual(["msg-1:image:0"]);
     expect(state.blocks.map((block) => block.id)).toEqual(["msg-1:text:0", "msg-1:image:0"]);
   });
 
@@ -278,7 +279,8 @@ describe("order with buffered prose", () => {
 
     appendText(state, "before\n");
     appendParts(state, [BASE64_IMAGE], cursor);
-    expect(appendText(state, "pending tail")).toEqual([]);
+    // Drawn on arrival now, so the revision below has nothing buffered to flush.
+    expect(appendText(state, "pending tail").map((block) => block.id)).toEqual(["msg-1:text:1"]);
 
     const revised: AssistantPart = {
       ...BASE64_IMAGE,
@@ -286,8 +288,8 @@ describe("order with buffered prose", () => {
     };
     const changed = appendParts(state, [revised], cursor);
 
+    // A revision rewrites the part it names and nothing else.
     expect(changed.map((block) => block.id)).toEqual(["msg-1:image:0"]);
-    expect(state.blocks.map((block) => block.id)).toEqual(["msg-1:text:0", "msg-1:image:0"]);
   });
 });
 

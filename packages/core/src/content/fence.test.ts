@@ -16,6 +16,29 @@ import { createFenceState, feedFence, finishFence, scanFence } from "./fence.js"
 import type { FenceSegment } from "./fence.js";
 import type { FenceState } from "./types.js";
 
+/**
+ * Merge runs of adjacent prose.
+ *
+ * The scanner may report one line of prose in several pieces, and a caller
+ * concatenates them anyway, so the concatenation is what has to be stable.
+ */
+function joinAdjacentProse(segments: readonly FenceSegment[]): readonly FenceSegment[] {
+  const out: FenceSegment[] = [];
+
+  for (const segment of segments) {
+    const previous = out.at(-1);
+
+    if (segment.kind === "text" && previous !== undefined && previous.kind === "text") {
+      out[out.length - 1] = { kind: "text", text: previous.text + segment.text };
+      continue;
+    }
+
+    out.push(segment);
+  }
+
+  return out;
+}
+
 /** Feed every chunk in order, then finish, collecting all segments. */
 function feedChunks(chunks: readonly string[]): {
   readonly state: FenceState;
@@ -241,11 +264,21 @@ describe("streaming", () => {
     expect(feedFence(state, "\n")).toEqual([{ kind: "code-open", info: "ts" }]);
   });
 
-  it("holds partial prose until its line ends", () => {
+  it("releases prose as soon as the line cannot open a fence", () => {
     const state = createFenceState();
 
-    expect(feedFence(state, "hel")).toEqual([]);
-    expect(feedFence(state, "lo\n")).toEqual([{ kind: "text", text: "hello\n" }]);
+    // A line that starts with an ordinary character can never become a fence, so
+    // holding it would only delay what the reader could already see.
+    expect(feedFence(state, "hel")).toEqual([{ kind: "text", text: "hel" }]);
+    expect(feedFence(state, "lo\n")).toEqual([{ kind: "text", text: "lo\n" }]);
+  });
+
+  it("keeps a line that could still open a fence", () => {
+    const state = createFenceState();
+
+    // Two spaces then a backtick: an opener is still possible.
+    expect(feedFence(state, "  `")).toEqual([]);
+    expect(feedFence(state, "``ts\n")).toEqual([{ kind: "code-open", info: "ts" }]);
   });
 
   it("ignores an empty feed", () => {
@@ -257,14 +290,17 @@ describe("streaming", () => {
     expect(state.pendingLine).toBe(before);
   });
 
-  it("produces the same segments one character at a time", () => {
+  it("produces the same reading one character at a time", () => {
     const input = "intro\n   ```ts\nconst a = `x`;\n\n```   \nafter\n~~~\nbody\n~~~\ntail";
 
-    const whole = scanFence(input);
+    const whole = joinAdjacentProse(scanFence(input));
     const chars = input.split("");
     const { segments: streamed } = feedChunks(chars);
 
-    expect(streamed).toEqual(whole);
+    // One line of prose may arrive in several pieces; what a caller draws is the
+    // concatenation, so that is the property that has to hold. Requiring the
+    // pieces themselves to match would forbid releasing prose early.
+    expect(joinAdjacentProse(streamed)).toEqual(whole);
     expect(streamed.length).toBeGreaterThan(5);
   });
 });
