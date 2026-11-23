@@ -103,7 +103,9 @@ function rawFrameSummary(frame: {
     out["sourceMessageId"] = delta["source_message_id"] ?? null;
 
     // The text's length, not the text: a raw stream is thousands of frames and
-    // the question here is only whether a chunk carried anything.
+    // the question here is only whether a chunk carried anything. Whether the
+    // chunk carried a line break is the other thing worth knowing, because a
+    // line is only drawn once its newline is in hand.
     const content = delta["content"];
 
     if (Array.isArray(content)) {
@@ -114,6 +116,23 @@ function rawFrameSummary(frame: {
             : "?",
         )
         .join(",");
+
+      let length = 0;
+      let newlines = 0;
+
+      for (const part of content) {
+        if (typeof part !== "object" || part === null) continue;
+
+        const text = (part as Record<string, unknown>)["text"];
+
+        if (typeof text !== "string") continue;
+
+        length += text.length;
+        newlines += text.split("\n").length - 1;
+      }
+
+      out["textLength"] = length;
+      out["newlines"] = newlines;
     }
   }
 
