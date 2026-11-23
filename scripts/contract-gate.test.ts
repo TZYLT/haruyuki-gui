@@ -657,12 +657,18 @@ describe("contract/cli.mjs: usage and output contract", () => {
 });
 
 describe("fixtures/contract: pinned checklist and fixture shape", () => {
-  it("pins 124 sorted, unique, ASCII wire ids", () => {
+  it("pins one sorted, unique, ASCII wire id per snapshot command", () => {
     const ids = expectedCommandIds();
     const text = readFileSync(EXPECTED_COMMANDS, "utf8");
 
-    expect(ids).toHaveLength(124);
-    expect(new Set(ids).size).toBe(124);
+    // Derived from the committed snapshot rather than written as a literal: the
+    // checklist has to be regenerated whenever the pinned engine changes, and a
+    // hard-coded count turns that expected regeneration into a mysterious red.
+    const snapshot = readJson(contractFile(REPO_ROOT, SNAPSHOT_FILE));
+    const expectedCount = snapshot.commands.length;
+
+    expect(ids).toHaveLength(expectedCount);
+    expect(new Set(ids).size).toBe(expectedCount);
     expect(ids).toEqual([...ids].sort());
 
     for (const id of ids) {

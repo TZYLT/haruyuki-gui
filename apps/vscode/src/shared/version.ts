@@ -28,7 +28,7 @@ import type { CoreStatusSnapshot } from "../core/ipc.js";
 export const APP_VERSION = "0.1.0";
 
 /** The engine build this shell targets. Must equal the contract snapshot pin. */
-export const TESTED_ENGINE_VERSION = "0.6.0";
+export const TESTED_ENGINE_VERSION = "0.7.0";
 
 /** The host/panel message family version. Must equal the webview's copy. */
 export const BRIDGE_VERSION = "1";

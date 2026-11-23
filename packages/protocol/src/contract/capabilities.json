@@ -542,6 +542,15 @@
       "notes": "wire update_toolset sets the toolset preference (auto, default, codex, gemini) for one conversation runtime"
     },
     {
+      "name": "topic.list",
+      "wire": "topic_list",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire topic_list reads one conversation's topic markers and the topic blocks cut at their boundaries; agent_id is optional for a listed conversation and required in effect for the implicit default one"
+    },
+    {
       "name": "usage.aggregate",
       "wire": "usage_aggregate",
       "since": "0.6.0",

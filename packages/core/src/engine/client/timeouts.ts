@@ -332,6 +332,17 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
    */
   "toolset.update": "normal",
 
+  /* Topics ------------------------------------------------------------------
+   * `topic.list` reads one conversation's markers and the blocks cut at their
+   * boundaries. The engine derives that index from the transcript on demand
+   * rather than serving a precomputed table, so the cost follows the
+   * conversation's length rather than the caller's range - `normal`, the same
+   * family as the other transcript reads that page the store. It uses the
+   * first stream of a turn for the same reason `message.list` does, so `fast`
+   * would be a budget the engine cannot keep on a long conversation.
+   */
+  "topic.list": "normal",
+
   /* Usage -------------------------------------------------------------------
    * `usage.aggregate` reads ledger totals and per-run buckets over an open range
    * (agent, run, session, or all of it) - a scan whose cost the caller controls

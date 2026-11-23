@@ -489,6 +489,8 @@ export const zhCN = {
   "page.command.terminalSpawn.desc": "打开一个新终端",
   "page.command.toolsetUpdate.label": "更新工具集",
   "page.command.toolsetUpdate.desc": "切换工具集预设",
+  "page.command.topicList.label": "读取话题",
+  "page.command.topicList.desc": "读取一个会话的话题标记与话题块边界",
   "page.command.usageAggregate.label": "用量汇总",
   "page.command.usageAggregate.desc": "汇总用量账本记录",
   "page.command.usageChatgpt.label": "ChatGPT 用量",
@@ -521,6 +523,7 @@ export const zhCN = {
   "page.command.subagent.name": "子代理",
   "page.command.terminal.name": "终端",
   "page.command.toolset.name": "工具集",
+  "page.command.topic.name": "话题",
   "page.command.usage.name": "用量",
   "page.command.workspace.name": "工作区",
 } as const satisfies Record<keyof typeof en, string> & LocaleMessages;

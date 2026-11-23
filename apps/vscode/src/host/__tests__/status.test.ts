@@ -13,6 +13,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { CoreStatusSnapshot } from "../../core/ipc.js";
+import { TESTED_ENGINE_VERSION } from "../../shared/version.js";
 import {
   createStatusBar,
   stateForPhase,
@@ -156,7 +157,9 @@ describe("status bar: what it reports", () => {
 
     expect(typeof tooltip).toBe("string");
     expect(tooltipLine(tooltip, "App version:")).toBe("App version: 9.9.9");
-    expect(tooltipLine(tooltip, "Tested engine:")).toBe("Tested engine: 0.6.0");
+    // The shipped baseline moves with the contract pin; the assertion is that
+    // the tooltip reports that constant, not that it reports a particular number.
+    expect(tooltipLine(tooltip, "Tested engine:")).toBe(`Tested engine: ${TESTED_ENGINE_VERSION}`);
     expect(tooltipLine(tooltip, "Engine version:")).toBe("Engine version: 0.6.0");
     expect(tooltipLine(tooltip, "Engine source:")).toBe("Engine source: bundled");
     expect(tooltipLine(tooltip, "Working directory:")).toBe("Working directory: /tmp/engine");

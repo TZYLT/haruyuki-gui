@@ -20,7 +20,7 @@ import { engineHomeFor } from "../host-port.js";
 import type { SupervisionLog } from "./errors.js";
 
 /** The dev engine bundle, relative to a repository root. */
-const DEV_BUNDLE_RELATIVE = join("_research", "engine-0.6.0", "package", "haruyuki.js");
+const DEV_BUNDLE_RELATIVE = join("_research", "engine-0.7.0", "package", "haruyuki.js");
 
 /** How far up from each search root the dev bundle is looked for. */
 const DEV_SEARCH_DEPTH = 8;

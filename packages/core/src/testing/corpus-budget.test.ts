@@ -88,6 +88,28 @@ const MAX_RECORDING_LINES = 400;
 /** Corpus-wide size ceiling: 4 MB. */
 const MAX_CORPUS_BYTES = 4 * MB;
 
+/**
+ * Recordings deliberately kept on an older engine, each pinned to the pair its
+ * header really carries.
+ *
+ * Re-recording these is a fixture-segment task, not something a contract bump
+ * may do implicitly: the bytes are captured engine output, so rewriting their
+ * header to the new pin would be inventing provenance. Until they are
+ * re-recorded they stay, and the replay tests keep exercising the same shapes.
+ *
+ * The map is an exact pin in both directions. A file listed here whose header
+ * has since moved forward fails, and so does a stale file that is not listed.
+ */
+const LEGACY_ENGINE_RECORDINGS: Readonly<Record<string, string>> = {
+  "approval.jsonl": "0.6.0@1641a4f",
+  "compaction.jsonl": "0.6.0@1641a4f",
+  "memory.jsonl": "0.6.0@1641a4f",
+  "subagent.jsonl": "0.6.0@1641a4f",
+  "terminal.jsonl": "0.6.0@1641a4f",
+  "tool-call.jsonl": "0.6.0@1641a4f",
+  "user-message.jsonl": "0.6.0@1641a4f",
+};
+
 /** True for a JSON object, the only shape a fixture line may have. */
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -236,6 +258,7 @@ describe("fixture corpus budget", () => {
     const pin = await pinnedEngine();
     const recordings = await readCorpus(RECORDINGS_DIR);
     const drift: string[] = [];
+    const stale: string[] = [];
 
     for (const recording of recordings) {
       const header = recording.fixture.header;
@@ -245,19 +268,51 @@ describe("fixture corpus budget", () => {
       }
 
       const engine: Record<string, unknown> = isObject(header.engine) ? header.engine : {};
+      const pair = `${String(engine.version)}@${String(engine.commit)}`;
 
       if (engine.version !== pin.version || engine.commit !== pin.commit) {
-        drift.push(
-          `${recording.name}: engine ${JSON.stringify(engine.version)}@` +
-            `${JSON.stringify(engine.commit)} != pinned ${pin.version}@${pin.commit}`,
-        );
+        stale.push(recording.name);
+
+        // A recording made on an older engine is allowed to stay, but only when
+        // it is named below *with the pair it actually recorded*. Silence is
+        // what this test refuses: a new recording taken against a stale engine
+        // and dropped into the corpus must fail here, not blend in.
+        const declared = LEGACY_ENGINE_RECORDINGS[recording.name];
+
+        if (declared === undefined) {
+          drift.push(
+            `${recording.name}: engine ${JSON.stringify(engine.version)}@` +
+              `${JSON.stringify(engine.commit)} != pinned ${pin.version}@${pin.commit}`,
+          );
+        } else if (declared !== pair) {
+          drift.push(
+            `${recording.name}: declared as recorded on ${declared}, but its header says ${pair}`,
+          );
+        }
       }
     }
 
     expect(
       drift,
       "a wire header must carry the engine pair the contract snapshot pins; " +
-        "re-record or re-pin deliberately, never drift",
+        "re-record it, declare it in LEGACY_ENGINE_RECORDINGS with the pair it really carries, " +
+        "or fix the declaration to match - never let it drift",
+    ).toEqual([]);
+
+    // The declaration is an exact pin, not a blanket allowance: a file that has
+    // been re-recorded against the pinned engine must be removed from the list,
+    // or the next reader is told something untrue about it.
+    const staleButNotDeclared = stale.filter(
+      (name) => LEGACY_ENGINE_RECORDINGS[name] === undefined,
+    );
+    expect(staleButNotDeclared, "an undeclared stale recording slipped through").toEqual([]);
+
+    const declaredButFresh = Object.keys(LEGACY_ENGINE_RECORDINGS).filter(
+      (name) => !stale.includes(name) && recordings.some((recording) => recording.name === name),
+    );
+    expect(
+      declaredButFresh,
+      "these are declared legacy but no longer carry a stale header; drop the declaration",
     ).toEqual([]);
   });
 

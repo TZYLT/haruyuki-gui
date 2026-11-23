@@ -123,7 +123,10 @@ export const COMMAND_PARAMS = {
   "file.unwatch": [{ name: "path", kind: "string", required: true }],
   "file.watch": [{ name: "path", kind: "string", required: true }],
   "file.write": [
+    { name: "append", kind: "boolean", required: false },
     { name: "content", kind: "string", required: true },
+    { name: "encoding", kind: "enum", required: false, options: ["utf8", "base64"] },
+    { name: "move_to", kind: "string", required: false },
     { name: "path", kind: "string", required: true },
   ],
   "git.checkoutBranch": [
@@ -229,6 +232,10 @@ export const COMMAND_PARAMS = {
     { name: "terminal_id", kind: "string", required: true },
   ],
   "toolset.update": [{ name: "toolset_preference", kind: "value", required: true }],
+  "topic.list": [
+    { name: "agent_id", kind: "string", required: false },
+    { name: "conversation_id", kind: "string", required: true },
+  ],
   "usage.aggregate": [
     { name: "agent_id", kind: "string", required: true },
     { name: "from", kind: "string", required: false },

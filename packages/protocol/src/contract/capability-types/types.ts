@@ -33,6 +33,7 @@ import type { SlashIo } from "./slash.js";
 import type { SubagentIo } from "./subagent.js";
 import type { TerminalIo } from "./terminal.js";
 import type { ToolsetIo } from "./toolset.js";
+import type { TopicIo } from "./topic.js";
 import type { UsageIo } from "./usage.js";
 import type { WorkspaceIo } from "./workspace.js";
 
@@ -66,6 +67,7 @@ export type CapabilityIoTypes = AgentIo &
   SubagentIo &
   TerminalIo &
   ToolsetIo &
+  TopicIo &
   UsageIo &
   WorkspaceIo;
 

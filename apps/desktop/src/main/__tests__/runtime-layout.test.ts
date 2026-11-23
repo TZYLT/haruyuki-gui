@@ -74,13 +74,13 @@ describe("computeRuntimeLayout", () => {
     expect(layout.mode).toBe("dev");
     expect(layout.appRoot).toBe(path.resolve(DEV.here, "..", ".."));
     expect(layout.engineDir).toBe(
-      path.resolve("J:\\Projects\\Haruyuki-desktop", "_research", "engine-0.6.0", "package"),
+      path.resolve("J:\\Projects\\Haruyuki-desktop", "_research", "engine-0.7.0", "package"),
     );
     expect(layout.bundlePath).toBe(
       path.resolve(
         "J:\\Projects\\Haruyuki-desktop",
         "_research",
-        "engine-0.6.0",
+        "engine-0.7.0",
         "package",
         "haruyuki.js",
       ),

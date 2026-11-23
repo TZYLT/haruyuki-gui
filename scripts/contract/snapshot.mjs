@@ -146,17 +146,24 @@ export function readEngineVersion(engineRoot) {
 }
 
 /**
- * Read the pinned commit with a read-only `git rev-parse --short HEAD`.
+ * Read the pinned commit with a read-only `git rev-parse --short=8 HEAD`.
  *
  * The engine tree is never modified; a failed read becomes `unknown` plus
  * `degraded: true` for the same reason as the version.
+ *
+ * Length is pinned to eight characters on purpose. Bare `--short` picks the
+ * shortest unambiguous prefix for *the repository it runs in*, so the same
+ * engine commit produced `e89ca64` in one checkout and `e89ca649` in another,
+ * enough to make two byte-identical trees report different provenance and turn
+ * a provenance assertion red for no reason. An exact length is reproducible
+ * across clones.
  *
  * @param {string} engineRoot engine checkout root
  * @returns {{commit: string, degraded: boolean}}
  */
 function readEngineCommit(engineRoot) {
   try {
-    const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], {
+    const commit = execFileSync("git", ["rev-parse", "--short=8", "HEAD"], {
       cwd: engineRoot,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],

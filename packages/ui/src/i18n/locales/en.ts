@@ -577,6 +577,9 @@ export const en = {
   "page.command.terminalSpawn.desc": "Open a new terminal",
   "page.command.toolsetUpdate.label": "Update toolset",
   "page.command.toolsetUpdate.desc": "Switch the harness toolset preset",
+  "page.command.topicList.label": "Read topics",
+  "page.command.topicList.desc":
+    "Read one conversation's topic markers and the blocks cut at their boundaries",
   "page.command.usageAggregate.label": "Usage totals",
   "page.command.usageAggregate.desc": "Aggregate usage ledger rows",
   "page.command.usageChatgpt.label": "ChatGPT usage",
@@ -609,6 +612,7 @@ export const en = {
   "page.command.subagent.name": "Subagents",
   "page.command.terminal.name": "Terminal",
   "page.command.toolset.name": "Toolset",
+  "page.command.topic.name": "Topics",
   "page.command.usage.name": "Usage",
   "page.command.workspace.name": "Workspace",
 } as const satisfies LocaleMessages;

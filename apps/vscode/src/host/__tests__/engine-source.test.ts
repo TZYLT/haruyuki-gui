@@ -318,13 +318,19 @@ describe("inspectEngineDirectory", () => {
     expect(checked.ok && checked.version).toBeUndefined();
   });
   it("starts from the version this shell ships when the caller passes none", async () => {
-    const dir = makeEngine(makeRoot(), "0.7.0");
+    // The build on disk must differ from the shipped one for "tested" to be
+    // judgeable, and which number that is changes with every baseline bump. A
+    // derived sentinel keeps this test about the rule instead of about a
+    // version literal that silently starts satisfying it.
+    const otherBuild = `${TESTED_ENGINE_VERSION}.other`;
+    const dir = makeEngine(makeRoot(), otherBuild);
 
     const resolution = await resolveEngine({ settings: fakeSettings(dir), pathEnv: "" });
 
     // The expected version is the shipped constant, not a second literal.
     expect(resolution.ok && resolution.expectedVersion).toBe(TESTED_ENGINE_VERSION);
     expect(resolution.ok && resolution.tested).toBe(false);
+    expect(resolution.ok && resolution.version).toBe(otherBuild);
   });
 });
 

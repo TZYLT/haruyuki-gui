@@ -5,8 +5,8 @@
  *
  *   1. the artifact produced from the committed truth sources
  *      (`packages/protocol/src/contract/snapshot.json` +
- *      `capabilities.json`), asserted for shape (68 entries, 68 union
- *      literals, 67 detail entries), determinism, ASCII-only output, quote
+ *      `capabilities.json`), asserted for shape (69 entries, 69 union
+ *      literals, 68 detail entries), determinism, ASCII-only output, quote
  *      escaping, and - the frozen promise of risk R-11 - a clean
  *      `prettier --check` and `tsc --strict` run;
  *
@@ -51,8 +51,8 @@ const SNAPSHOT_PATH = path.join(REPO_ROOT, ...SNAPSHOT_FILE.split("/"));
 const CAPABILITIES_PATH = path.join(REPO_ROOT, ...CAPABILITIES_FILE.split("/"));
 
 /** Locked facts for the committed data. */
-const LOCKED_TOTAL = 68;
-const LOCKED_DETAIL = 67;
+const LOCKED_TOTAL = 69;
+const LOCKED_DETAIL = 68;
 
 /** @type {any} */
 const SNAPSHOT = JSON.parse(readFileSync(SNAPSHOT_PATH, "utf8"));
@@ -311,7 +311,7 @@ afterAll(() => {
 });
 
 describe("generated artifact", () => {
-  it("registers every capability once, sorted, with 67 detail entries", () => {
+  it("registers every capability once, sorted, with 68 detail entries", () => {
     const wireNames = parseGeneratedNames(generatedText);
     const unionNames = capabilityNameUnion(generatedText);
     const metaBlockNames = metaNames(generatedText);
@@ -343,7 +343,9 @@ describe("generated artifact", () => {
     );
     expect(generatedText.match(/^export /gm) ?? []).toHaveLength(7);
     expect(generatedText).toContain(
-      'export const CAPABILITY_SNAPSHOT_ENGINE = { version: "0.6.0", commit: "1641a4f" } as const;',
+      `export const CAPABILITY_SNAPSHOT_ENGINE = { version: ${JSON.stringify(
+        SNAPSHOT.engine.version,
+      )}, commit: ${JSON.stringify(SNAPSHOT.engine.commit)} } as const;`,
     );
     expect(generatedText.endsWith("\n")).toBe(true);
     expect(generatedText.endsWith("\n\n")).toBe(false);
@@ -578,7 +580,7 @@ describe("contract-cover closure", () => {
     expect(generated.violations[0].rule).toBe("contract-cover");
   });
 
-  it("closes the loop on the committed data (67 == 67)", () => {
+  it("closes the loop on the committed data (68 == 68)", () => {
     const fieldLevel = SNAPSHOT.commands.filter(
       /** @param {any} command */ (command) => command.fieldLevel === true,
     );

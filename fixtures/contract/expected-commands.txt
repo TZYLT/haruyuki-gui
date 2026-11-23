@@ -1,11 +1,11 @@
-# Wire command ids pinned for engine 0.6.0 @ 1641a4f (human checklist).
+# Wire command ids pinned for engine 0.7.0 @ e89ca649 (human checklist).
 # Regenerate only when the pinned engine changes; every id must stay in snapshot.json.
 # One id per line, lexicographic order.
-
 abort_message
 agent_create
 agent_delete
 agent_list
+agent_personality_apply
 agent_retrieve
 agent_update
 app_server_info
@@ -36,6 +36,7 @@ compaction_cancel
 compaction_commit
 compaction_prepare
 connect_provider
+context_pending
 conversation_compact
 conversation_create
 conversation_delete
@@ -97,9 +98,12 @@ list_models
 memory_commit_diff
 memory_file_at_ref
 memory_history
+message_search
 monitor_stop
 read_file
 read_memory_file
+recall_settings_get
+recall_settings_set
 remove_queue_item
 resume_queue
 runtime_external_tools_update
@@ -119,6 +123,8 @@ terminal_input
 terminal_kill
 terminal_resize
 terminal_spawn
+topic_list
+topic_mark
 unwatch_file
 update_model
 update_toolset
