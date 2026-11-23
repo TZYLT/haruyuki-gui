@@ -37,7 +37,8 @@
  *   it out.
  */
 
-import type { CommandErrorCode, CommandReply } from "@haruyuki/core";
+import { mapRuntimeStart, type CommandReply } from "@haruyuki/core";
+import type { RuntimeStartResult } from "@haruyuki/core";
 
 import type { RuntimeConversation } from "../../shared/runtime.js";
 import type { ConversationCommandInvoker } from "./conversation.js";
@@ -83,27 +84,17 @@ const DEFAULT_AGENT_MODEL = "deepseek/deepseek-flash";
 export type ConversationPair = RuntimeConversation;
 
 /**
- * How one bind attempt ended.
+ * How one bind attempt ended, and the reading that produces it.
  *
- * The failure arm carries the engine's sentence next to the code because a page
- * has to be able to show why it could not send, and only the engine knows.
+ * Both are the shared ones: `runtime_start` has one shape, and reading it is a
+ * property of the wire rather than of this process, so it lives in
+ * `@haruyuki/core` and this module keeps only the call. The alias keeps the
+ * name this module's callers already import.
  */
-export type StartResult =
-  | {
-      readonly ok: true;
-      /** The pair the engine bound, which for a fresh home names a new agent. */
-      readonly pair: ConversationPair;
-      /** Whether this call is what created the agent. */
-      readonly createdAgent: boolean;
-    }
-  | {
-      readonly ok: false;
-      readonly code: CommandErrorCode;
-      /** The engine's own words, or `null` when it said nothing. */
-      readonly engineText: string | null;
-      /** This side's one-line account, for a log rather than a page. */
-      readonly detail: string | null;
-    };
+export { mapRuntimeStart };
+
+/** The shared result under the name this module's callers use for it. */
+export type StartResult = RuntimeStartResult;
 
 /** What a starter needs: the command path and the labels a new agent gets. */
 export interface ConversationStarterOptions {
@@ -243,103 +234,4 @@ export function createConversationStarter(
       return pending;
     },
   };
-}
-
-/**
- * Read one `conversation.switch` answer into the pair it bound.
- *
- * The nested scope is the authority. Its `agent_id` is the only field naming the
- * agent a created runtime belongs to, so a reply without it falls back to the
- * caller's known agent -- the case of a bind-only call, where the caller is the
- * one that supplied the id. A reply with neither leaves the pair unnamed, and
- * that is a failure rather than a guessed id: sending into a conversation the
- * engine did not confirm is exactly what the runtime exists to prevent.
- *
- * @param reply the command's answer, untrusted
- * @param request the pair the caller asked about and the conversation it named
- * @returns the bound pair, or the refusal
- */
-export function mapRuntimeStart(
-  reply: CommandReply,
-  request: { readonly known: ConversationPair | null; readonly conversationId: string },
-): StartResult {
-  if (!reply.ok) {
-    return {
-      ok: false,
-      code: reply.code,
-      engineText: reply.engineText ?? null,
-      detail: reply.detail ?? null,
-    };
-  }
-
-  if (reply.completion !== "answered") {
-    return {
-      ok: false,
-      code: "MALFORMED_RESPONSE",
-      engineText: null,
-      detail: "the start request was written but never answered",
-    };
-  }
-
-  const data = isRecord(reply.data) ? reply.data : null;
-  const runtime = data === null ? null : asRecord(data["runtime"]);
-
-  const agentId = nonEmptyString(runtime?.["agent_id"]) ?? request.known?.agentId ?? null;
-
-  if (agentId === null) {
-    return {
-      ok: false,
-      code: "MALFORMED_RESPONSE",
-      engineText: null,
-      detail: "the runtime reply named no agent",
-    };
-  }
-
-  const conversationId = nonEmptyString(runtime?.["conversation_id"]) ?? request.conversationId;
-
-  return {
-    ok: true,
-    pair: { agentId, conversationId },
-    createdAgent: createdAgent(data),
-  };
-}
-
-/**
- * Whether the reply says this call created the agent.
- *
- * Read as "not false" is deliberately avoided: an absent `created` flag is a
- * build that did not report, and claiming a creation it did not state would make
- * a status line lie about what the engine now holds.
- *
- * @param data the reply payload, or `null` when it carried none
- * @returns whether the engine reported creating the agent
- */
-function createdAgent(data: Record<string, unknown> | null): boolean {
-  const created = data === null ? null : asRecord(data["created"]);
-
-  return created !== null && created["agent"] === true;
-}
-
-/**
- * @param value any value
- * @returns the value when it is a non-empty string
- */
-function nonEmptyString(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
-}
-
-/**
- * @param value any value
- * @returns the value when it is a non-array object
- */
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return isRecord(value) ? value : null;
-}
-
-/**
- * @param value any value
- * @returns whether it is a non-array object
- */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

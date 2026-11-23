@@ -39,7 +39,15 @@
  *   `catch` loses.
  */
 
-import type { CommandErrorCode, CommandReply } from "@haruyuki/core";
+import {
+  dispositionOf,
+  mapInputAccepted,
+  mapRuntimeStart,
+  type CommandReply,
+  type RuntimeStartResult,
+  type SendDisposition,
+  type SendResult,
+} from "@haruyuki/core";
 
 /** Starts or binds the runtime a conversation is served by. */
 const CONVERSATION_SWITCH = "conversation.switch";
@@ -76,42 +84,21 @@ export interface PanelConversation {
   readonly conversationId: string;
 }
 
-/** How one bind attempt ended. */
-export type PanelStartResult =
-  | {
-      readonly ok: true;
-      readonly pair: PanelConversation;
-      /** Whether this call is what created the agent. */
-      readonly createdAgent: boolean;
-    }
-  | {
-      readonly ok: false;
-      readonly code: CommandErrorCode;
-      /** The engine's own words, or `null` when it said nothing. */
-      readonly engineText: string | null;
-      /** This side's one-line account, for a log rather than the page. */
-      readonly detail: string | null;
-    };
-
 /**
- * How an accepted message was taken by the engine.
+ * How one bind attempt ended, how an accepted message is read, and how one send
+ * ended.
  *
- * - `started`  a turn began; the answer arrives as frames.
- * - `queued`   the engine put the message behind a running turn.
- * - `unknown`  accepted without a stated disposition; reported as itself so no
- *              page claims a state the engine did not state.
+ * All three are the shared ones: a `runtime_start` and an `input_accepted` have
+ * one shape each, and reading either is a property of the wire rather than of
+ * this process, so both live in `@haruyuki/core` and this module keeps only the
+ * calls. Re-exported under the names this module's callers already import.
  */
-export type PanelSendDisposition = "started" | "queued" | "unknown";
+export { dispositionOf, mapInputAccepted as mapAccepted, mapRuntimeStart as mapStart };
 
-/** How one send ended. */
-export type PanelSendResult =
-  | { readonly ok: true; readonly disposition: PanelSendDisposition }
-  | {
-      readonly ok: false;
-      readonly code: CommandErrorCode;
-      readonly engineText: string | null;
-      readonly detail: string | null;
-    };
+/** The shared result shapes under the names this module's callers use for them. */
+export type PanelStartResult = RuntimeStartResult;
+export type PanelSendDisposition = SendDisposition;
+export type PanelSendResult = SendResult;
 
 /** What the send path needs to run. */
 export interface PanelSendOptions {
@@ -193,7 +180,7 @@ export function createPanelSender(options: PanelSendOptions): PanelSender {
       };
     }
 
-    return mapStart(reply, { known, conversationId });
+    return mapRuntimeStart(reply, { known, conversationId });
   }
 
   /**
@@ -263,154 +250,8 @@ export function createPanelSender(options: PanelSendOptions): PanelSender {
       };
     }
 
-    return mapAccepted(reply);
+    return mapInputAccepted(reply);
   }
 
   return { start: ensure, send };
-}
-
-/**
- * Read one `runtime_start` answer into the pair it bound.
- *
- * The nested scope is the authority: its `agent_id` is the only field naming the
- * agent a created runtime belongs to, so a reply without it falls back to the
- * caller's known agent -- the bind-only case, where the caller supplied the id. A
- * reply with neither leaves the pair unnamed, and that is a refusal rather than a
- * guessed id: sending into a conversation the engine did not confirm is the exact
- * mistake the runtime exists to prevent.
- *
- * @param reply the command's answer, untrusted
- * @param request the pair the caller asked about and the conversation it named
- * @returns the bound pair, or the refusal
- */
-export function mapStart(
-  reply: CommandReply,
-  request: { readonly known: PanelConversation | null; readonly conversationId: string },
-): PanelStartResult {
-  if (!reply.ok) {
-    return {
-      ok: false,
-      code: reply.code,
-      engineText: reply.engineText ?? null,
-      detail: reply.detail ?? null,
-    };
-  }
-
-  if (reply.completion !== "answered") {
-    return {
-      ok: false,
-      code: "MALFORMED_RESPONSE",
-      engineText: null,
-      detail: "the start request was written but never answered",
-    };
-  }
-
-  const data = isRecord(reply.data) ? reply.data : null;
-  const runtime = data === null ? null : asRecord(data["runtime"]);
-
-  const agentId = nonEmptyString(runtime?.["agent_id"]) ?? request.known?.agentId ?? null;
-
-  if (agentId === null) {
-    return {
-      ok: false,
-      code: "MALFORMED_RESPONSE",
-      engineText: null,
-      detail: "the runtime reply named no agent",
-    };
-  }
-
-  return {
-    ok: true,
-    pair: {
-      agentId,
-      conversationId: nonEmptyString(runtime?.["conversation_id"]) ?? request.conversationId,
-    },
-    createdAgent: createdAgent(data),
-  };
-}
-
-/**
- * Read one `input` answer into the send result.
- *
- * The frame reader has already dropped the verdict fields by the time a reply
- * reaches this side, so `accepted` is not re-checked: a reply that arrived with
- * `ok` is one the engine took. The only field left worth reading is what it says
- * it did with the message.
- *
- * @param reply the command's answer, untrusted
- * @returns the acknowledgement, or the refusal
- */
-export function mapAccepted(reply: CommandReply): PanelSendResult {
-  if (!reply.ok) {
-    return {
-      ok: false,
-      code: reply.code,
-      engineText: reply.engineText ?? null,
-      detail: reply.detail ?? null,
-    };
-  }
-
-  if (reply.completion !== "answered") {
-    // A written-but-unacknowledged send is not a failed send: the frame may still
-    // have reached the engine. "unknown" is the one claim the evidence supports.
-    return { ok: true, disposition: "unknown" };
-  }
-
-  return { ok: true, disposition: dispositionOf(reply.data) };
-}
-
-/**
- * Read the disposition out of an acknowledgement payload.
- *
- * Exported so a caller holding the acknowledgement itself -- the frame path --
- * uses this reading rather than a second one that would drift.
- *
- * @param data the acknowledgement payload, untrusted
- * @returns the disposition it states, or `unknown`
- */
-export function dispositionOf(data: unknown): PanelSendDisposition {
-  if (!isRecord(data)) return "unknown";
-
-  const disposition = data["disposition"];
-
-  return disposition === "started" || disposition === "queued" ? disposition : "unknown";
-}
-
-/**
- * Whether the reply says this call created the agent.
- *
- * An absent `created` flag is a build that did not report, and claiming a creation
- * it did not state would make a status line wrong about what the engine holds.
- *
- * @param data the reply payload, or `null` when it carried none
- * @returns whether the engine reported creating the agent
- */
-function createdAgent(data: Record<string, unknown> | null): boolean {
-  const created = data === null ? null : asRecord(data["created"]);
-
-  return created !== null && created["agent"] === true;
-}
-
-/**
- * @param value any value
- * @returns the value when it is a non-empty string
- */
-function nonEmptyString(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
-}
-
-/**
- * @param value any value
- * @returns the value when it is a non-array object
- */
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return isRecord(value) ? value : null;
-}
-
-/**
- * @param value any value
- * @returns whether it is a non-array object
- */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

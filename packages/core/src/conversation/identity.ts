@@ -1,0 +1,81 @@
+/**
+ * The agent and conversation a listing answer names.
+ *
+ * Why these pickers are shared
+ *   Both shells answer the same question the same way: the first agent the
+ *   engine lists is the one to show, and the conversation listing is read for
+ *   whether it answered at all rather than for a row. The selection rule is a
+ *   fact about the engine's listings, not about the process asking, so it lives
+ *   here once. A second copy in a shell is a second selection rule, and the two
+ *   shells would show different agents from the same engine the first time one
+ *   of them was edited.
+ *
+ * Why the first row is the choice
+ *   Skipping a row because it looks malformed and using the next one would be a
+ *   second selection rule; a reply whose first row cannot be read is reported as
+ *   unread, which is what it is. Remembering a "preferred" agent instead would
+ *   be a preference the user never stated.
+ *
+ * Why an unanswered reply is `null` rather than an empty list
+ *   "The engine answered no rows" and "the engine did not answer" are different
+ *   facts, and only the caller knows which one its surface can explain. The
+ *   helpers return `null` for the second so a caller cannot silently render it
+ *   as the first.
+ */
+
+import type { CommandReply } from "../command/types.js";
+
+/** @param value any value @returns whether it is a non-array object */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * A reply's payload, or `null` when the reply did not answer.
+ *
+ * @param reply the command's answer, untrusted
+ * @returns the payload object, or `null` for a refusal or a non-answered arm
+ */
+function answeredData(reply: CommandReply): Record<string, unknown> | null {
+  if (!reply.ok || reply.completion !== "answered") return null;
+
+  return isRecord(reply.data) ? reply.data : null;
+}
+
+/**
+ * The agent the shell should show, read from an `agent.list` reply.
+ *
+ * The first row is the choice. Skipping a row because it looks malformed and using the
+ * next one would be a second selection rule; a reply whose first row cannot be read is
+ * reported as unread, which is what it is.
+ *
+ * @param reply the command's answer, untrusted
+ * @returns the agent id, or `null` when the reply names no usable agent
+ */
+export function firstListedAgent(reply: CommandReply): string | null {
+  const data = answeredData(reply);
+  const agents = data?.["agents"];
+
+  if (!Array.isArray(agents) || agents.length === 0) return null;
+
+  const first: unknown = agents[0];
+
+  if (!isRecord(first)) return null;
+
+  const id = first["id"];
+
+  return typeof id === "string" && id !== "" ? id : null;
+}
+
+/**
+ * The rows a `conversation.list` reply carries, or `null` when it did not answer one.
+ *
+ * @param reply the command's answer, untrusted
+ * @returns the listing rows, or `null` when the reply carried no listing
+ */
+export function listedConversations(reply: CommandReply): readonly unknown[] | null {
+  const data = answeredData(reply);
+  const conversations = data?.["conversations"];
+
+  return Array.isArray(conversations) ? conversations : null;
+}

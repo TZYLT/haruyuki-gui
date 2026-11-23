@@ -32,8 +32,8 @@
  *   already states.
  */
 
-import { createContentModel, type CommandReply, type SourceMessage } from "@haruyuki/core";
-import type { Block } from "@haruyuki/protocol";
+import { mapMessageListPage, type CommandReply } from "@haruyuki/core";
+import type { ParsedHistoryPage } from "@haruyuki/core";
 
 import {
   CONVERSATION_HISTORY_CHANNEL,
@@ -41,6 +41,17 @@ import {
   type ConversationHistoryRequest,
 } from "../../shared/bridge.js";
 import type { ConversationCommandInvoker } from "./conversation.js";
+
+/**
+ * The page mapping is the shared one: the engine's `message.list` answer has one
+ * shape, and reading it is a property of the wire rather than of this process,
+ * so the reading lives in `@haruyuki/core` and this module keeps only the call.
+ *
+ * Re-exported under the names this module's callers already import, so the
+ * mapping itself exists in exactly one file.
+ */
+export { mapMessageListPage };
+export type { ParsedHistoryPage };
 
 /**
  * The capability a history page reads.
@@ -81,16 +92,6 @@ export interface ConversationHistoryIpcDeps {
    * with a refusal instead of a promise nobody settles.
    */
   readonly invoke: ConversationCommandInvoker | undefined;
-}
-
-/** One parsed page, before it becomes the reply. */
-export interface ParsedHistoryPage {
-  /** The page's blocks, oldest first. */
-  readonly blocks: readonly Block[];
-  /** Whether the engine says an older page exists. */
-  readonly hasMore: boolean;
-  /** The oldest message id of this page, to pass as the next `before`. */
-  readonly cursor: string | null;
 }
 
 /** The refusal for a request that names no usable conversation. */
@@ -152,51 +153,6 @@ function isPageLimit(value: unknown): value is number {
     value >= 1 &&
     value <= HISTORY_PAGE_MAX_LIMIT
   );
-}
-
-/**
- * Turn one history answer into blocks.
- *
- * Accepts the whole response frame as the recorder wrote it as well as the
- * payload the command layer hands back: both carry the three fields read here,
- * and the frame's `type`, `request_id` and `success` are transport facts this
- * mapping does not need.
- *
- * @param response the engine's answer, untrusted
- * @returns the page's blocks and paging facts
- * @throws TypeError when the answer does not carry the three required fields
- */
-export function mapMessageListPage(response: unknown): ParsedHistoryPage {
-  if (!isRecord(response)) {
-    throw new TypeError("the history answer carried no page object");
-  }
-
-  const messages = response["messages"];
-
-  if (!Array.isArray(messages)) {
-    throw new TypeError("the history answer carried no message array");
-  }
-
-  const hasMore = response["has_more"];
-
-  if (typeof hasMore !== "boolean") {
-    throw new TypeError("the history answer carried no has_more flag");
-  }
-
-  const cursor = response["next_before"];
-
-  if (cursor !== null && typeof cursor !== "string") {
-    throw new TypeError("the history answer carried no next_before cursor");
-  }
-
-  // The model's history path keeps no state between calls, so a fresh model per
-  // page is equivalent to calling the parser directly, and that is the exported
-  // path by the package's contract.
-  const blocks = createContentModel().parseMessages(
-    [...messages].reverse() as readonly SourceMessage[],
-  );
-
-  return { blocks, hasMore, cursor };
 }
 
 /**

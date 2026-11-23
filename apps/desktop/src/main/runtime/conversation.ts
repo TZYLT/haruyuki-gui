@@ -40,7 +40,12 @@
  *   URL read the same cell instead of resolving the engine twice.
  */
 
-import type { CommandCall, CommandReply } from "@haruyuki/core";
+import {
+  firstListedAgent,
+  listedConversations,
+  type CommandCall,
+  type CommandReply,
+} from "@haruyuki/core";
 
 import type { RuntimeConversation } from "../../shared/runtime.js";
 
@@ -56,29 +61,14 @@ const DEFAULT_CONVERSATION_ID = "default";
 export type ConversationCommandInvoker = (call: CommandCall) => Promise<CommandReply>;
 
 /**
- * The agent the shell should show, read from an `agent.list` reply.
+ * Which agent and conversation a listing answer names.
  *
- * The first row is the choice. Skipping a row because it looks malformed and using the
- * next one would be a second selection rule; a reply whose first row cannot be read is
- * reported as unread, which is what it is.
- *
- * @param reply the command's answer, untrusted
- * @returns the agent id, or `null` when the reply names no usable agent
+ * Both pickers are the shared ones: the selection rule is a fact about the
+ * engine's listings rather than of this process, so it lives in
+ * `@haruyuki/core` and this module keeps only the calls. `firstListedAgent` is
+ * re-exported under the name this module's callers already import.
  */
-export function firstListedAgent(reply: CommandReply): string | null {
-  const data = answeredData(reply);
-  const agents = data?.["agents"];
-
-  if (!Array.isArray(agents) || agents.length === 0) return null;
-
-  const first: unknown = agents[0];
-
-  if (!isRecord(first)) return null;
-
-  const id = first["id"];
-
-  return typeof id === "string" && id !== "" ? id : null;
-}
+export { firstListedAgent };
 
 /**
  * Map the two replies to the pair the shell shows.
@@ -163,24 +153,4 @@ async function ask(
     // channel is not the place to raise it: `null` records "no conversation".
     return null;
   }
-}
-
-/** The rows a `conversation.list` reply carries, or `null` when it did not answer one. */
-function listedConversations(reply: CommandReply): readonly unknown[] | null {
-  const data = answeredData(reply);
-  const conversations = data?.["conversations"];
-
-  return Array.isArray(conversations) ? conversations : null;
-}
-
-/** A reply's payload, or `null` when the reply did not answer. */
-function answeredData(reply: CommandReply): Record<string, unknown> | null {
-  if (!reply.ok || reply.completion !== "answered") return null;
-
-  return isRecord(reply.data) ? reply.data : null;
-}
-
-/** Narrow an unknown to a plain record, without trusting its prototype. */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

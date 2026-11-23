@@ -60,6 +60,20 @@ export * from "./session/store.js";
 export * from "./session/burst-scheduler.js";
 export * from "./session/capability-gate.js";
 
+/**
+ * The conversation reply mappings: one copy of how a command reply becomes the
+ * shape a renderer draws.
+ *
+ * Both shells used to carry their own copy of each of these, and the copies were
+ * byte-identical, which meant a fix in one was silently absent from the other.
+ * They live here now, and each shell keeps only the adapter that knows its own
+ * transport.
+ */
+export * from "./conversation/history.js";
+export * from "./conversation/identity.js";
+export * from "./conversation/send.js";
+export * from "./conversation/start.js";
+
 export * from "./supervision/index.js";
 
 // The capability availability verdict (`availabilityOf` and its

@@ -35,14 +35,25 @@
  */
 
 import {
-  createContentModel,
+  firstListedAgent,
+  listedConversations,
+  mapMessageListPage,
   type CommandCall,
   type CommandReply,
-  type SourceMessage,
+  type ParsedHistoryPage,
 } from "@haruyuki/core";
 import type { Block } from "@haruyuki/protocol";
 
 import { AGENT_LIST, CONVERSATION_LIST, MESSAGE_LIST } from "./conversation-commands.js";
+
+/**
+ * The two row pickers and the message-list page mapping are the shared ones:
+ * each is a reading of a frame's shape rather than of this process, so each
+ * lives in `@haruyuki/core` and this module keeps only the calls. Re-exported
+ * under the names this module's callers already import.
+ */
+export { firstListedAgent, listedConversations, mapMessageListPage };
+export type { ParsedHistoryPage };
 
 /** The engine's id for an agent's primary conversation (agent-direct mode). */
 const DEFAULT_CONVERSATION_ID = "default";
@@ -135,13 +146,6 @@ export interface ConversationFeed {
    * @returns a function that removes this listener; calling it twice is safe
    */
   subscribe(listener: ConversationListener): () => void;
-}
-
-/** The page a message-list answer is read into, before it becomes the reply. */
-interface ParsedHistoryPage {
-  readonly blocks: readonly Block[];
-  readonly hasMore: boolean;
-  readonly cursor: string | null;
 }
 
 /**
@@ -311,91 +315,6 @@ export function createConversationFeed(options: {
 }
 
 /**
- * The agent the panel should show, read from an agent-list reply.
- *
- * The first row is the choice. Skipping a row because it looks malformed and
- * using the next one would be a second selection rule; a reply whose first row
- * cannot be read is reported as unread, which is what it is.
- *
- * @param reply the command's answer, untrusted
- * @returns the agent id, or `null` when the reply names no usable agent
- */
-function firstListedAgent(reply: CommandReply): string | null {
-  const data = answeredData(reply);
-  const agents = data?.["agents"];
-
-  if (!Array.isArray(agents) || agents.length === 0) return null;
-
-  const first: unknown = agents[0];
-
-  if (!isRecord(first)) return null;
-
-  const id = first["id"];
-
-  return typeof id === "string" && id !== "" ? id : null;
-}
-
-/** The rows a conversation-list reply carries, or `null` when it answered none. */
-function listedConversations(reply: CommandReply): readonly unknown[] | null {
-  const data = answeredData(reply);
-  const conversations = data?.["conversations"];
-
-  return Array.isArray(conversations) ? conversations : null;
-}
-
-/** A reply's payload, or `null` when the reply did not answer. */
-function answeredData(reply: CommandReply): Record<string, unknown> | null {
-  if (!reply.ok || reply.completion !== "answered") return null;
-
-  return isRecord(reply.data) ? reply.data : null;
-}
-
-/**
- * Turn one message-list answer into blocks.
- *
- * Accepts the response frame as the engine wrote it as well as the payload the
- * command layer hands back: both carry the three fields read here, and the
- * frame's own `type`, `request_id` and `success` are transport facts this
- * mapping does not need.
- *
- * @param response the engine's answer, untrusted
- * @returns the page's blocks and paging facts
- * @throws TypeError when the answer does not carry the three required fields
- */
-function mapMessageListPage(response: unknown): ParsedHistoryPage {
-  if (!isRecord(response)) {
-    throw new TypeError("the history answer carried no page object");
-  }
-
-  const messages = response["messages"];
-
-  if (!Array.isArray(messages)) {
-    throw new TypeError("the history answer carried no message array");
-  }
-
-  const hasMore = response["has_more"];
-
-  if (typeof hasMore !== "boolean") {
-    throw new TypeError("the history answer carried no has_more flag");
-  }
-
-  const cursor = response["next_before"];
-
-  if (cursor !== null && typeof cursor !== "string") {
-    throw new TypeError("the history answer carried no next_before cursor");
-  }
-
-  // The model's history path keeps no state between calls, so a fresh model per
-  // page is equivalent to calling the parser directly, which is the exported
-  // path by the package's contract.
-  const blocks = createContentModel().parseMessages(
-    [...messages].reverse() as readonly SourceMessage[],
-  );
-
-  return { blocks, hasMore, cursor };
-}
-
-/**
  * The body one page request carries; the agent is named in the query.
  *
  * `limit` and `order` are stated rather than left to the engine's defaults: the
@@ -442,12 +361,4 @@ function refused(error: string): ConversationHistoryReply {
 /** The message of a caught value, or a fallback when it carries none. */
 function messageOf(error: unknown, fallback: string): string {
   return error instanceof Error && error.message !== "" ? error.message : fallback;
-}
-
-/**
- * @param value any value
- * @returns whether it is a non-array object
- */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
