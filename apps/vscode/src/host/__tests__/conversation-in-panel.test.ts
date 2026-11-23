@@ -89,6 +89,8 @@ interface Harness {
   readonly controller: ReturnType<typeof createController>;
   readonly posted: unknown[];
   readonly calls: string[];
+  /** The calls themselves, by capability, so a body can be inspected. */
+  readonly sent: Record<string, CommandCall | undefined>;
   readonly link: () => PanelLink | null;
 }
 
@@ -101,6 +103,7 @@ function createHarness(answers: Record<string, CommandReply>): Harness {
   const engine = makeEngine(root);
   const posted: unknown[] = [];
   const calls: string[] = [];
+  const sent: Record<string, CommandCall | undefined> = {};
 
   const webview = {
     postMessage(message: unknown): void {
@@ -130,6 +133,7 @@ function createHarness(answers: Record<string, CommandReply>): Harness {
     },
     async invoke(call: CommandCall): Promise<CommandReply> {
       calls.push(call.capability);
+      sent[call.capability] = call;
 
       const answer = answers[call.capability];
 
@@ -198,6 +202,7 @@ function createHarness(answers: Record<string, CommandReply>): Harness {
     controller: createController(options),
     posted,
     calls,
+    sent,
     link: () => link,
   };
 }
@@ -280,6 +285,57 @@ describe("the conversation feed in the assembled panel", () => {
     expect(blocks.map((block) => (block.type === "text" ? block.text : block.type))).toEqual([
       "a turn from the engine",
     ]);
+
+    await controller.close();
+  });
+
+  /**
+   * The last hop of the approval chain, through the assembly.
+   *
+   * A panel document posts one answer; what has to come out the other side is a
+   * command on the child's channel carrying the request id the bar answered and
+   * the scope the request itself named. The reading, the narrowing and the
+   * envelope are the module's own; the route from a document to that module is
+   * what only the assembly can show.
+   */
+  it("carries an answered approval to the child as a send the engine can read", async () => {
+    const harness = createHarness({
+      "agent.list": { ok: true, completion: "answered", data: { agents: [{ id: "a-first" }] } },
+      "conversation.list": { ok: true, completion: "answered", data: { conversations: [] } },
+      "message.send": { ok: true, completion: "accepted" },
+    });
+
+    const { controller } = harness;
+
+    controller.open();
+
+    await vi.waitFor(() => {
+      expect(harness.calls).toContain("conversation.list");
+    });
+
+    harness.link()?.receive(ANNOUNCEMENT);
+
+    harness.link()?.receive({
+      kind: "approval.answer",
+      answer: { kind: "suggestion", requestId: "req-42", suggestionId: "allow-once" },
+      // The request's own pair, not the panel's: a request from a subagent is
+      // still answerable, and the entity the bar was drawn from named these.
+      agentId: "a-subagent",
+      conversationId: "conv-sub",
+    });
+
+    await vi.waitFor(() => {
+      expect(harness.calls).toContain("message.send");
+    });
+
+    const sent = harness.sent["message.send"];
+
+    expect(sent?.runtime).toEqual({ agent_id: "a-subagent", conversation_id: "conv-sub" });
+    expect((sent?.body as { payload: unknown }).payload).toEqual({
+      kind: "approval_response",
+      request_id: "req-42",
+      decision: { behavior: "allow", selected_permission_suggestion_ids: ["allow-once"] },
+    });
 
     await controller.close();
   });

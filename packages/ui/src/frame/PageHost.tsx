@@ -22,12 +22,27 @@
  * it, which is what keeps one page from looking like a second shell.
  */
 
-import { Component, Fragment, type ErrorInfo, type ReactElement, type ReactNode } from "react";
+import {
+  Component,
+  Fragment,
+  useRef,
+  useSyncExternalStore,
+  type ErrorInfo,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import type { IDockviewPanelProps } from "dockview-react";
 
 import { ErrorState } from "../components/ErrorState.js";
 import { useT } from "../i18n/index.js";
+import type { ApprovalAnswer } from "../page/message/approval-bar.js";
 
+import {
+  EMPTY_APPROVALS,
+  NO_APPROVALS_SUBSCRIPTION,
+  scopeOfApprovalAnswer,
+  useFrameApprovals,
+} from "./approvals.js";
 import { useFrameHost } from "./host-context.js";
 import { pageIdOfPanel, pageParamsOf, type PagePanelParams } from "./instance.js";
 import { UnknownPage } from "./UnknownPage.js";
@@ -74,6 +89,43 @@ export function PageHost(props: IDockviewPanelProps<PagePanelParams>): ReactElem
   const tabId = props.api.id;
   const Component = definition?.component;
 
+  // The approval seam, read as an external store: a push arrives between a
+  // render and its effect, and React state set from the listener would lose it.
+  // A tree with no seam subscribes to nothing and reads the empty set, which is
+  // the same drawing a shell with nothing waiting produces.
+  const approvals = useFrameApprovals();
+  const pendingApprovals = useSyncExternalStore(
+    approvals?.subscribe ?? NO_APPROVALS_SUBSCRIPTION,
+    approvals?.get ?? (() => EMPTY_APPROVALS),
+  );
+
+  /**
+   * The set the bars on screen were drawn from.
+   *
+   * Held in a ref rather than read from the store at press time so an answer is
+   * scoped to the request the reader actually saw: the store can drop that
+   * request between the render and the click (another window decided it), and a
+   * lookup against the newer set would then find nothing and drop the press on
+   * the floor with no sign it was ignored.
+   */
+  const drawn = useRef(pendingApprovals);
+
+  drawn.current = pendingApprovals;
+
+  const onAnswerApproval =
+    approvals === null
+      ? undefined
+      : (answer: ApprovalAnswer): void => {
+          const scope = scopeOfApprovalAnswer(answer, drawn.current);
+
+          // No scope means the row was never in a set this host drew, which is a
+          // store bug rather than a refusal: sending it unscoped would answer
+          // some other agent's request.
+          if (scope === null) return;
+
+          approvals.answer(answer, scope);
+        };
+
   return (
     // Dockview fills its own part wrapper, but the page root would still be
     // measured against a parent whose height it does not control. This box does
@@ -87,6 +139,14 @@ export function PageHost(props: IDockviewPanelProps<PagePanelParams>): ReactElem
         <UnknownPage pageId={pageId} onHide={() => host.hideTab(tabId)} />
       ) : (
         <PageBoundary title={t("page.frame.error.title")}>
+          {/*
+            The pair is spread, not passed as `undefined`, and only when this
+            tree has a seam: this build compiles with
+            `exactOptionalPropertyTypes`, where "the key is absent" and "the key
+            holds undefined" are different statements. A page that received the
+            keys holding nothing would be handed a bar with no verb to send it
+            through, which is the one shape the pair exists to prevent.
+          */}
           <Component
             instanceId={tabId}
             params={pageParamsOf(props.params)}
@@ -96,6 +156,7 @@ export function PageHost(props: IDockviewPanelProps<PagePanelParams>): ReactElem
             setBadge={(count) => host.badges.set(tabId, count)}
             openPage={(next, nextParams) => host.openPage(next, nextParams)}
             close={() => host.closeTab(tabId)}
+            {...(onAnswerApproval === undefined ? {} : { pendingApprovals, onAnswerApproval })}
           />
         </PageBoundary>
       )}

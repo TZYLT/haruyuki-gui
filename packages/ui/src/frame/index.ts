@@ -22,6 +22,21 @@ export const FRAME_LAYER = "frame" as const;
 
 export { AppFrame, COMPACT_WIDTH } from "./AppFrame.js";
 export type { AppFrameProps } from "./AppFrame.js";
+export {
+  EMPTY_APPROVALS,
+  FrameApprovalsProvider,
+  NO_APPROVALS_SUBSCRIPTION,
+  readPendingApprovals,
+  sameApprovals,
+  scopeOfApprovalAnswer,
+  useFrameApprovals,
+} from "./approvals.js";
+export type {
+  ApprovalAnswer,
+  ApprovalScope,
+  FrameApprovals,
+  PageApprovalsProps,
+} from "./approvals.js";
 export { Banner, BANNER_SCENE_TONE } from "./Banner.js";
 export type { BannerProps, BannerScene } from "./Banner.js";
 export { CompactSideRail, SideRail } from "./SideRail.js";
@@ -32,6 +47,24 @@ export { createBadgeStore, badgeText } from "./badge.js";
 export type { BadgeStore } from "./badge.js";
 export { createDockPageRegistry, DOCK_CAPABILITIES, SAMPLE_PLACEMENTS } from "./registry.js";
 export type { DockRegistryOptions } from "./registry.js";
+/**
+ * The element that assembles one page's contract.
+ *
+ * Exported because a shell without a dock still renders pages through it: the
+ * panel draws one page at a time and mounts this directly, and a frame that kept
+ * it private would leave that host assembling the contract a second time.
+ */
+export { PageHost } from "./PageHost.js";
+export type { PagePanelParams } from "./instance.js";
+/**
+ * The host context `PageHost` reads its verbs from.
+ *
+ * Exported beside `PageHost` for the same reason: a host that mounts the page
+ * element itself has to provide the verbs that element answers with, and a
+ * second context of its own would be a second answer to "what can this page do".
+ */
+export { FrameHostProvider, useFrameHost } from "./host-context.js";
+export type { FrameHost } from "./host-context.js";
 export { toDockview, toLayoutDoc, docEquals } from "./layout/map.js";
 export { hiddenTabCount, hideTab, preserveResetTabs } from "./layout/hidden.js";
 export { layoutBanner } from "./layout/banner.js";

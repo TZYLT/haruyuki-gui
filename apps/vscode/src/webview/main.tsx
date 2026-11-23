@@ -54,6 +54,7 @@ import "./shell.css";
 import { applyElementLocale } from "../shared/i18n.js";
 import { createRegistry } from "./registry.js";
 import { PageHost, resolvePageId } from "./page-host.js";
+import { PanelApprovalsHost } from "./approvals-host.js";
 import { PanelTransportHost } from "./panel-transport-host.js";
 import { createPanelLiveFeed, type PanelLiveFeedStore } from "./panel-live-feed.js";
 import { createSessionViews } from "./session-views.js";
@@ -357,6 +358,19 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
     };
   }, [conversationId, page, sessionViews]);
 
+  /**
+   * The agent whose waiting approvals this panel draws.
+   *
+   * Read from the same identity the conversation id comes from rather than from a
+   * second message: the pair is published together, and a panel that took one
+   * half from one place and the other from another could scope an answer to the
+   * wrong agent.
+   */
+  const agentId = useSyncExternalStore(
+    transport.conversation.subscribe,
+    () => transport.conversation.identity()?.agentId ?? null,
+  );
+
   return (
     <LocaleProvider locale={locale}>
       <DisplayPrefsShell session={transport}>
@@ -396,12 +410,17 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
             {/* The live half, inside both, so a frame and a send agree about
                 which conversation the page is showing. */}
             <PanelLiveBoundary live={liveFeed}>
-              <PageHost
-                pageId={page}
-                instanceId={page}
-                registry={registry}
-                onTitle={applyDocumentTitle}
-              />
+              {/* Outside the page box, because the set is the agent's rather
+                  than one instance's: the same requests are waiting whichever
+                  page of that agent is on screen. */}
+              <PanelApprovalsHost views={sessionViews} agentId={agentId}>
+                <PageHost
+                  pageId={page}
+                  instanceId={page}
+                  registry={registry}
+                  onTitle={applyDocumentTitle}
+                />
+              </PanelApprovalsHost>
             </PanelLiveBoundary>
           </PanelTransportHost>
         </ConversationFeedShell>

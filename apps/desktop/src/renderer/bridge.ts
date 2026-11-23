@@ -52,6 +52,16 @@ export interface RendererBridgeOptions {
    * parser in the page would be a second answer to "what may a frame carry".
    */
   onContentUpdate?: (body: ContentUpdateBody) => void;
+  /**
+   * Optional; one raw control frame that answers a subscription.
+   *
+   * The payload is handed over unparsed, and on purpose: this module already
+   * decides which channel a frame arrived on, and the session views are the one
+   * consumer that has to tell one selector's frames from another's. Narrowing
+   * here would mean a second place that knows what a `session.view` is, and the
+   * store that holds the answers already has to read one.
+   */
+  onSessionView?: (payload: string) => void;
 }
 
 /** The renderer's bridge handle. */
@@ -99,6 +109,16 @@ export function createRendererBridge(options: RendererBridgeOptions): RendererBr
         const layout = readLayoutBody(payload);
 
         if (layout !== null) options.onLayoutSnapshot?.(layout);
+
+        return;
+      }
+
+      if (channel === BRIDGE_CHANNEL_NAMES.frameDeliver.control) {
+        // The control channel carries the answers to the session requests the
+        // renderer submitted. The payload is forwarded as text because the store
+        // that holds those answers must tell one selector's frames from another's,
+        // and this module has no business knowing which selectors exist.
+        options.onSessionView?.(payload);
 
         return;
       }

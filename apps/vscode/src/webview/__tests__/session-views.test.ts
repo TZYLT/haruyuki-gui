@@ -219,3 +219,179 @@ describe("session views arriving at the panel", () => {
     expect(sent.map((frame) => frame.t)).toEqual(["session.subscribe", "session.unsubscribe"]);
   });
 });
+
+/** One approval entity, as the core's selector pushes it. */
+function approval(requestId = "req-1"): Record<string, unknown> {
+  return {
+    requestId,
+    agentId: "agent-1",
+    conversationId: "conv-1",
+    toolName: "Bash",
+    input: { command: "ls" },
+    toolCallId: null,
+    suggestions: [{ id: "allow-once", text: "Allow once" }],
+    blockedPath: null,
+    state: "pending",
+    requestedAt: 1,
+  };
+}
+
+describe("the pending approvals a panel draws bars from", () => {
+  it("applies a pushed set and keeps the tab activity alongside it", () => {
+    const views = createSessionViews(() => "req-1");
+
+    views.receive(
+      viewFrame({
+        instanceId: "panel-approvals",
+        selector: "view.tabActivity",
+        params: {},
+        revision: 1,
+        epoch: 1,
+        value: { streaming: false, approvals: 1, unread: 0 },
+      }),
+    );
+
+    views.receive(
+      viewFrame({
+        instanceId: "panel-approvals",
+        selector: "view.pendingApprovals",
+        params: { agentId: "agent-1" },
+        revision: 1,
+        epoch: 1,
+        value: [approval("req-7")],
+      }),
+    );
+
+    // Both selectors live in one snapshot: the second must not replace the first,
+    // which is the bug a single-field commit would hide.
+    expect(views.getSnapshot().tabActivity).toEqual({
+      streaming: false,
+      approvals: 1,
+      unread: 0,
+    });
+
+    const held = views.getSnapshot().pendingApprovals;
+
+    expect(held).toHaveLength(1);
+    expect(held[0]?.requestId).toBe("req-7");
+    expect(held[0]?.conversationId).toBe("conv-1");
+  });
+
+  it("publishes once per applied frame and never for another selector", () => {
+    const views = createSessionViews(() => "req-1");
+    let notified = 0;
+
+    views.subscribe(() => {
+      notified += 1;
+    });
+
+    const push = (value: unknown, revision: number, selector = "view.pendingApprovals"): void => {
+      views.receive(
+        viewFrame({
+          instanceId: "panel-approvals",
+          selector,
+          params: { agentId: "agent-1" },
+          revision,
+          epoch: 1,
+          value,
+        }),
+      );
+    };
+
+    push([approval("req-1")], 1);
+
+    expect(notified).toBe(1);
+
+    // Each new value is applied once, not twice: one frame, one publish. The core
+    // already withholds a frame whose value has not moved, so a frame that
+    // arrived at all is news.
+    push([approval("req-2")], 2);
+
+    expect(notified).toBe(2);
+
+    // A selector this store does not draw from leaves the snapshot -- and its
+    // listeners -- alone.
+    push({ anything: true }, 3, "view.agentBadges");
+
+    expect(notified).toBe(2);
+  });
+
+  it("drops a row the page could not answer and keeps the rest", () => {
+    const views = createSessionViews(() => "req-1");
+
+    views.receive(
+      viewFrame({
+        instanceId: "panel-approvals",
+        selector: "view.pendingApprovals",
+        params: { agentId: "agent-1" },
+        revision: 1,
+        epoch: 1,
+        value: [
+          approval("req-good"),
+          { requestId: "req-bad", agentId: "agent-1", conversationId: "conv-1" },
+          { ...approval("req-done"), state: "decided" },
+          "not an object",
+        ],
+      }),
+    );
+
+    const held = views.getSnapshot().pendingApprovals;
+
+    expect(held.map((row) => row.requestId)).toEqual(["req-good"]);
+  });
+
+  it("keeps the last set when a pushed value is not one", () => {
+    const views = createSessionViews(() => "req-1");
+
+    views.receive(
+      viewFrame({
+        instanceId: "panel-approvals",
+        selector: "view.pendingApprovals",
+        params: { agentId: "agent-1" },
+        revision: 1,
+        epoch: 1,
+        value: [approval("req-1")],
+      }),
+    );
+
+    expect(views.getSnapshot().pendingApprovals).toHaveLength(1);
+
+    // A value of the wrong shape is a version skew, not an empty set: clearing
+    // every bar because of it would hide a request the engine is still holding.
+    views.receive(
+      viewFrame({
+        instanceId: "panel-approvals",
+        selector: "view.pendingApprovals",
+        params: { agentId: "agent-1" },
+        revision: 2,
+        epoch: 1,
+        value: { nope: true },
+      }),
+    );
+
+    expect(views.getSnapshot().pendingApprovals).toHaveLength(1);
+  });
+
+  it("subscribes and releases the approval subscription by its own instance", () => {
+    const posted = installApi();
+    const views = createSessionViews(() => "req-1");
+
+    views.watchApprovals("panel-approvals", "agent-1");
+    views.unwatchApprovals("panel-approvals");
+
+    const sent = posted.map(
+      (message) =>
+        JSON.parse((message as { payload: string }).payload) as {
+          t: string;
+          body: { selector: string; instanceId: string; params: Record<string, unknown> };
+        },
+    );
+
+    expect(sent.map((frame) => frame.t)).toEqual(["session.subscribe", "session.unsubscribe"]);
+    expect(sent[0]?.body.selector).toBe("view.pendingApprovals");
+    expect(sent[0]?.body.instanceId).toBe("panel-approvals");
+    // Approvals are bucketed by agent, so the agent is what the selector is asked
+    // about -- not the conversation the panel happens to be showing.
+    expect(sent[0]?.body.params).toEqual({ agentId: "agent-1" });
+  });
+});

@@ -20,7 +20,57 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider, createPageRegistry, type PageProps } from "@haruyuki/ui";
 
+import { FrameApprovalsProvider, type PageApprovalsProps } from "@haruyuki/ui";
+import type { ApprovalEntity } from "@haruyuki/protocol";
+
 import { PageHost, readBadge, readOpenedPages } from "../page-host.js";
+
+/** One waiting request, as `view.pendingApprovals` hands it over. */
+const APPROVAL: ApprovalEntity = {
+  requestId: "req-1",
+  agentId: "agent-1",
+  conversationId: "conv-1",
+  toolName: "Bash",
+  input: { command: "ls" },
+  toolCallId: null,
+  suggestions: [{ id: "allow-once", text: "Allow once" }],
+  blockedPath: null,
+  state: "pending",
+  requestedAt: 1,
+};
+
+/** A page that reports the approval half of what it was handed. */
+function ApprovalProbePage(props: PageProps & PageApprovalsProps): ReactElement {
+  const waiting = props.pendingApprovals ?? [];
+
+  return (
+    <div>
+      <output data-testid="approval-count">{String(waiting.length)}</output>
+      <output data-testid="approval-ids">{waiting.map((row) => row.requestId).join(",")}</output>
+      <output data-testid="approval-verb">{String(props.onAnswerApproval !== undefined)}</output>
+      <button
+        type="button"
+        onClick={() => props.onAnswerApproval?.({ kind: "deny", requestId: "req-1" })}
+      >
+        deny
+      </button>
+    </div>
+  );
+}
+
+/** @returns a registry holding the approval probe */
+function approvalRegistry(): ReturnType<typeof createPageRegistry> {
+  const registry = createPageRegistry();
+
+  registry.register({
+    id: "approval-probe",
+    titleKey: "page.conversation.title",
+    icon: "info",
+    component: ApprovalProbePage as (props: PageProps) => ReactElement,
+  });
+
+  return registry;
+}
 
 /**
  * Mount a page host inside the providers a page needs.
@@ -142,6 +192,48 @@ describe("PageHost", () => {
     // Stored, not drawn: the tab that shows a badge belongs to the extension
     // side, so what this build owes is the value being available.
     expect(readBadge("panel-badge")).toBe(3);
+  });
+
+  it("hands a page the approval pair when the frame has a seam, and nothing when it has none", () => {
+    // The absent case first: the probe page reports what it was handed, and the
+    // answer is "no verb". That is the shape every mount without a provider
+    // produces, so a panel that has not wired approvals cannot draw a bar whose
+    // press goes nowhere.
+    const { unmount } = mount(
+      <PageHost pageId="approval-probe" instanceId="panel-1" registry={approvalRegistry()} />,
+    );
+
+    expect(screen.getByTestId("approval-count").textContent).toBe("0");
+    expect(screen.getByTestId("approval-verb").textContent).toBe("false");
+
+    unmount();
+
+    // The supplied case: one pushed request becomes a one-element set, and the
+    // verb arrives with it.
+    const answers: unknown[] = [];
+    // One frozen array, returned as the same reference every time: a `get` that
+    // built a new one per call would make `useSyncExternalStore` re-render
+    // forever, which is why both real stores hold their set in a variable.
+    const held: readonly ApprovalEntity[] = Object.freeze([APPROVAL]);
+    const seam = {
+      get: (): readonly ApprovalEntity[] => held,
+      subscribe: () => () => undefined,
+      answer: (answer: unknown) => answers.push(answer),
+    };
+
+    mount(
+      <FrameApprovalsProvider value={seam}>
+        <PageHost pageId="approval-probe" instanceId="panel-1" registry={approvalRegistry()} />
+      </FrameApprovalsProvider>,
+    );
+
+    expect(screen.getByTestId("approval-count").textContent).toBe("1");
+    expect(screen.getByTestId("approval-ids").textContent).toBe("req-1");
+    expect(screen.getByTestId("approval-verb").textContent).toBe("true");
+
+    fireEvent.click(screen.getByRole("button", { name: "deny" }));
+
+    expect(answers).toEqual([{ kind: "deny", requestId: "req-1" }]);
   });
 
   it("records an opening and answers with an id a page can keep", () => {

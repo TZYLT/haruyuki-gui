@@ -72,6 +72,8 @@ import {
   readConversationIdentity,
   type ConversationIdentity,
 } from "./conversation-feed-host.js";
+import { ApprovalsHost, APPROVALS_INSTANCE_ID } from "./approvals-host.js";
+import { createApprovalsStore } from "./approvals.js";
 import { ConversationTransportHost } from "./conversation-transport-host.js";
 import { CrashPage, parseCrashParams } from "./crash-page.js";
 import { DiagnosticsPanel } from "./diagnostics-panel.js";
@@ -268,6 +270,21 @@ registerSamplePages(frameRegistry);
 // missing preload is a D1-level failure, not something D3 should paper over.
 const shellBridge = window.haruyuki;
 
+/**
+ * The requests the engine is holding a turn for.
+ *
+ * Built once per document, beside the live feed and for the same reason: the
+ * bridge writes `session.view` frames into it before any component has mounted,
+ * and a store the frame built for itself would never see a subscription's first
+ * answer. The set is scoped by agent, so this holds the frames and the boundary
+ * decides which agent they are for.
+ */
+const approvals = createApprovalsStore({
+  bridge: shellBridge ?? null,
+  instanceId: APPROVALS_INSTANCE_ID,
+  log: (code) => console.debug("approvals", code),
+});
+
 // Notices surface in the panel, one terminal at a time. The two callbacks used to
 // be the same `console.info` twice, and only one of them was ever reached: the
 // router's `onNotice` fires from `router.notice()`, which nothing calls -- the
@@ -421,6 +438,10 @@ if (shellBridge !== undefined && terminalRouter !== null) {
     // `onContentUpdate?.(undefined)`: the page showed an answer that stopped
     // mid-sentence, which is the one failure this frame type exists to prevent.
     onContentUpdate: (body) => liveFeed.apply(body),
+    // The answers to the session requests submitted below: the guard is what
+    // tells one selector's frames from another's, and reading it here is what
+    // keeps the page from having to know the frame vocabulary.
+    onSessionView: (payload) => approvals.receive(payload),
     onLayoutSnapshot: (body: LayoutSnapshotBody) => {
       const doc = body.items[0];
 
@@ -763,15 +784,18 @@ function ConversationFeedBoundary({ children }: { children: ReactNode }): ReactE
     <ConversationFeedHost bridge={shellBridge ?? null} identity={resolved}>
       {/* Inside the feed, so both read the same resolved identity: a page whose
           history shows one conversation and whose sends go to another would be
-          reading its own answer. */}
-      <ConversationTransportHost
-        bridge={shellBridge ?? null}
-        conversationId={resolved?.conversationId ?? null}
-      >
-        {/* The live half, inside both, so a frame and a send agree about which
-            conversation the page is showing. */}
-        <LiveFeedBoundary live={liveFeed}>{children}</LiveFeedBoundary>
-      </ConversationTransportHost>
+          reading its own answer. The approval set is scoped by the agent rather
+          than the conversation, so it reads the same pair. */}
+      <ApprovalsHost store={approvals} agentId={resolved?.agentId ?? null}>
+        <ConversationTransportHost
+          bridge={shellBridge ?? null}
+          conversationId={resolved?.conversationId ?? null}
+        >
+          {/* The live half, inside both, so a frame and a send agree about which
+              conversation the page is showing. */}
+          <LiveFeedBoundary live={liveFeed}>{children}</LiveFeedBoundary>
+        </ConversationTransportHost>
+      </ApprovalsHost>
     </ConversationFeedHost>
   );
 }

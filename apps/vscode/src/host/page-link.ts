@@ -21,6 +21,7 @@
 
 import type { PageId, SendOutcome } from "@haruyuki/ui";
 
+import { answerPanelApproval } from "./approval-answer.js";
 import { createCommandPath, createFrameForwarder, createOutbox } from "./command-path.js";
 import { createConversationChannel } from "./conversation-channel.js";
 import { createPanelSessionChannel } from "./session-channel.js";
@@ -235,6 +236,17 @@ export function createPageLink(
 
       // Then the chat half: send, stop and the draft it is typing into.
       chat(raw);
+
+      // One waiting request answered. It is routed through the same command
+      // path the rest of the page's calls use, so the answer travels as the
+      // envelope the engine reads rather than as a second wire vocabulary.
+      void answerPanelApproval(
+        {
+          invoke: (call) => deps.core.invoke(call),
+          log: (code, detail) => deps.log.event(code, detail),
+        },
+        raw,
+      );
 
       const action = readers.actionOf(raw);
 

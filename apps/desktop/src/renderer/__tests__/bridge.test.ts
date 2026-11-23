@@ -170,6 +170,70 @@ describe("createRendererBridge", () => {
     expect(onAccepted).not.toHaveBeenCalled();
   });
 
+  it("hands every control frame to the session sink, unread", () => {
+    const { surface, handlers } = fakeBridge();
+    const { terminal } = fakeTerminal();
+    const seen: string[] = [];
+
+    createRendererBridge({
+      bridge: surface,
+      boot: BOOT,
+      terminal,
+      onNotice: () => {},
+      onSessionView: (payload) => seen.push(payload),
+    });
+
+    const listener = handlers.get(BRIDGE_CHANNEL_NAMES.frameDeliver.control)?.[0];
+
+    // A handshake frame counts too: this sink is not a frame-type branch, it is
+    // the whole channel. The store that reads it tells one selector's answers
+    // from another's, so narrowing here would put a second reader in the path.
+    listener?.(controlFrame("bridge.accept"));
+    listener?.(controlFrame("session.view"));
+
+    expect(seen).toHaveLength(2);
+    expect(JSON.parse(seen[1] ?? "{}")).toMatchObject({ t: "session.view" });
+  });
+
+  it("keeps the stream channel's frames apart from the control sink", () => {
+    const { surface, handlers } = fakeBridge();
+    const { terminal } = fakeTerminal();
+    const seen: string[] = [];
+    const updates: unknown[] = [];
+
+    createRendererBridge({
+      bridge: surface,
+      boot: BOOT,
+      terminal,
+      onNotice: () => {},
+      onSessionView: (payload) => seen.push(payload),
+      onContentUpdate: (body) => updates.push(body),
+    });
+
+    const stream = handlers.get(BRIDGE_CHANNEL_NAMES.frameDeliver.stream)?.[0];
+
+    stream?.(
+      JSON.stringify({
+        v: 1,
+        ch: "stream",
+        seq: 1,
+        t: "content.update",
+        body: {
+          conversationId: "conv-1",
+          messageId: "m-1",
+          upserts: [{ id: "b-1", text: "hi" }],
+          removes: [],
+          complete: false,
+        },
+      }),
+    );
+
+    // A live update is not a session answer: a sink fed by both channels would
+    // read every content frame as an unreadable view.
+    expect(seen).toHaveLength(0);
+    expect(updates).toHaveLength(1);
+  });
+
   it("does not report acceptance after dispose", () => {
     const { surface, handlers } = fakeBridge();
     const { terminal } = fakeTerminal();

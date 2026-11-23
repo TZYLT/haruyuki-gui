@@ -37,6 +37,8 @@ import {
   Component,
   Fragment,
   useCallback,
+  useRef,
+  useSyncExternalStore,
   type ComponentType,
   type ErrorInfo,
   type ReactElement,
@@ -44,9 +46,14 @@ import {
 } from "react";
 
 import {
+  EMPTY_APPROVALS,
   EmptyState,
   ErrorState,
+  NO_APPROVALS_SUBSCRIPTION,
+  scopeOfApprovalAnswer,
+  useFrameApprovals,
   useT,
+  type ApprovalAnswer,
   type PageDefinition,
   type PageProps,
   type PageRegistry,
@@ -284,6 +291,39 @@ export function PageHost({
     onClose?.();
   }, [onClose]);
 
+  // The approval seam, read as an external store for the same reason the shared
+  // host does: a push arrives between a render and its effect, and React state
+  // set from the listener would lose it. A tree with no seam — every test that
+  // mounts this host without one — subscribes to nothing and reads the empty set.
+  const approvals = useFrameApprovals();
+  const pendingApprovals = useSyncExternalStore(
+    approvals?.subscribe ?? NO_APPROVALS_SUBSCRIPTION,
+    approvals?.get ?? (() => EMPTY_APPROVALS),
+  );
+
+  /**
+   * The set the bars on screen were drawn from.
+   *
+   * A ref rather than a read at press time: the store can drop a request between
+   * the render and the click (another window answered it), and a lookup against
+   * the newer set would find nothing and drop the press with no sign it was
+   * ignored.
+   */
+  const drawn = useRef(pendingApprovals);
+
+  drawn.current = pendingApprovals;
+
+  const onAnswerApproval =
+    approvals === null
+      ? undefined
+      : (answer: ApprovalAnswer): void => {
+          const scope = scopeOfApprovalAnswer(answer, drawn.current);
+
+          if (scope === null) return;
+
+          approvals.answer(answer, scope);
+        };
+
   return (
     // The page's box. The editor sizes the webview, and the webview's body is
     // the last thing that can give a page a definite height: a page surface
@@ -300,6 +340,13 @@ export function PageHost({
         />
       ) : (
         <PageBoundary title={t("page.frame.error.title")}>
+          {/*
+            The pair is spread only when this tree has a seam: this build compiles
+            with `exactOptionalPropertyTypes`, where "the key is absent" and "the
+            key holds undefined" are different statements, and the page's own
+            check is `!== undefined`. A page handed the keys holding nothing would
+            be given a bar with no verb to send it through.
+          */}
           <Component
             instanceId={instanceId}
             params={params}
@@ -309,6 +356,7 @@ export function PageHost({
             setBadge={setBadge}
             openPage={openPage}
             close={close}
+            {...(onAnswerApproval === undefined ? {} : { pendingApprovals, onAnswerApproval })}
           />
         </PageBoundary>
       )}
