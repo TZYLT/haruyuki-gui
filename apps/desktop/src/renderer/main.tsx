@@ -767,7 +767,6 @@ function ConversationFeedBoundary({ children }: { children: ReactNode }): ReactE
       <ConversationTransportHost
         bridge={shellBridge ?? null}
         conversationId={resolved?.conversationId ?? null}
-        live={liveFeed}
       >
         {/* The live half, inside both, so a frame and a send agree about which
             conversation the page is showing. */}
