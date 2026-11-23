@@ -37,16 +37,27 @@ export interface PanelContent {
 }
 
 /**
- * Whether one change closes its message.
+ * Whether one change ends the message it names.
  *
- * A turn's end is the engine's own statement that nothing more is coming, so it
- * is the only arm the page may stop drawing a caret on.
+ * The page is the same code in both shells, so this answer has to be the same in
+ * both: it decides when the page stops drawing under an answer. `message.complete`
+ * is the assembly saying one message is fully received, and `message.final` is a
+ * whole message arriving in one piece; either ends the message it names.
+ *
+ * `turn.finished` is deliberately absent. It ends a *run*, which can hold several
+ * messages, so using it would keep every message open until the whole turn was
+ * over — the opposite of what the flag means.
+ *
+ * `message.reset` is deliberately absent too: a reset means the engine re-sent the
+ * message from the start, so the message is growing again rather than finished.
  *
  * @param change one merger change
- * @returns whether the turn finished
+ * @returns whether the change closes its message
  */
 function closesMessage(change: MergerChange): boolean {
-  return (change as { readonly kind?: unknown }).kind === "turn.finished";
+  const kind = (change as { readonly kind?: unknown }).kind;
+
+  return kind === "message.complete" || kind === "message.final";
 }
 
 /**
@@ -131,12 +142,8 @@ export function createPanelContent(options: PanelContentOptions): PanelContent {
       // id from the first piece; that content has never been shown, so refusing
       // it would swallow the whole second run.
       //
-      // This is defensive here. A message id enters `closed` only through
-      // `closesMessage`, which recognises `turn.finished`, and a turn publishes
-      // blocks only while it has open tool calls — so in practice the guard is
-      // rarely armed, and the release below changes nothing. It stays because the
-      // guard's own rule is what the desktop shell also needs, and a turn that
-      // does end with an open call would otherwise warn wrongly.
+      // The message is closed as soon as the assembly says it is finished, so the
+      // second run would otherwise be dropped frame by frame as late.
       const resendId = resendsMessage(change);
 
       if (resendId !== null) closed.delete(resendId);

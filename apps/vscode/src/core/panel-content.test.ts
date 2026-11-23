@@ -97,3 +97,41 @@ describe("a message the engine starts over", () => {
     expect(last.body?.removes?.length ?? 0).toBeGreaterThan(0);
   });
 });
+
+describe("a resend after the message was closed", () => {
+  it("draws the second run instead of dropping it as late", () => {
+    const { ingest, outlet } = build();
+
+    ingest(delta("m-1", 1, "first "));
+
+    // The assembly says this message is finished, which closes it for the page.
+    ingest({
+      kind: "message.complete",
+      conversationId: "conv-1",
+      messageId: "m-1",
+      runId: "run-1",
+      textLength: 6,
+      incomplete: false,
+      authorAgentId: "agent-1",
+      runtimeAgentId: "agent-1",
+      subagentId: null,
+      at: 2,
+    });
+
+    const closedAt = outlet.frames.length;
+
+    // A late frame under a closed id is refused, which is the point of the guard.
+    ingest(delta("m-1", 4, "late", 3));
+    expect(outlet.frames.length).toBe(closedAt);
+
+    // A resend is not late. The reset publishes the removals, and the frame that
+    // rebuilds the message has to reach the page as well.
+    ingest(reset("m-1", 4));
+
+    const afterReset = outlet.frames.length;
+
+    ingest(delta("m-1", 1, "second ", 5));
+
+    expect(outlet.frames.length).toBe(afterReset + 1);
+  });
+});
