@@ -111,4 +111,31 @@ describe("the back-to-newest control", () => {
 
     expect(screen.getByTestId("jump-latest")).toBeTruthy();
   });
+
+  it("sits outside the scrolling box", async () => {
+    // Inside the scroller the control scrolls away with the content, which is the
+    // opposite of what an affordance for "there is more below" has to do. It also
+    // has to stay inside the page rather than being anchored to the window: a page
+    // is drawn in a host panel, and a viewport-anchored control lands over the
+    // neighbouring pane.
+    draw();
+
+    const scroller = screen.getByTestId("conversation-scroller");
+
+    Object.defineProperty(scroller, "scrollHeight", { value: 1000, configurable: true });
+    Object.defineProperty(scroller, "clientHeight", { value: 200, configurable: true });
+    scroller.scrollTop = 0;
+
+    await act(async () => {
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+
+    const control = screen.getByTestId("jump-latest");
+    const layer = screen.getByTestId("jump-layer");
+
+    expect(scroller.contains(control)).toBe(false);
+    expect(layer.style.position).toBe("absolute");
+    // The layer is placed by the page's own box, so that box must be positioned.
+    expect(layer.parentElement?.style.position).toBe("relative");
+  });
 });

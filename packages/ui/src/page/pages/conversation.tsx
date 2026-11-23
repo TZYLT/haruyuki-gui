@@ -57,24 +57,37 @@ const OLDER_ROW: CSSProperties = {
 };
 
 /**
- * Floats the "back to newest" control over the reading column.
+ * The page's own box, so an overlay can be anchored to the page rather than to
+ * the window.
  *
- * It has to be an overlay, and it has to stay put while the content scrolls. Two
- * placements were tried and both are wrong here: as a row in the scroller it sits
- * in the reading order, so it ends up below the fold; with `sticky` it stops
- * sticking once the content runs out, which is precisely the moment it is wanted.
- * `fixed` is anchored to the viewport, which is the thing the reader perceives.
+ * A page is drawn inside a host panel, not over the whole window: anchoring to the
+ * viewport put the control over whatever sits below the panel.
+ */
+const BODY_BOX: CSSProperties = {
+  position: "relative",
+  height: "100%",
+  minHeight: 0,
+};
+
+/**
+ * Floats the "back to newest" control in the corner of the reading column, just
+ * above the footer.
  *
- * The layer spans the viewport but only the button takes clicks, so it never
- * covers a link in the answer behind it.
+ * Three placements were tried. As a row in the scroller it is part of the reading
+ * order, so at the end of a long conversation it sits below the fold. `sticky`
+ * stops sticking once the content runs out — precisely the moment it is wanted.
+ * `fixed` is anchored to the window, which in a docked panel puts the control over
+ * the neighbouring pane. Anchoring it to this box is what all three got wrong.
+ *
+ * The layer ignores the pointer; only the button takes clicks, so it never covers
+ * a link in the answer behind it.
  */
 const JUMP_LAYER: CSSProperties = {
-  position: "fixed",
-  bottom: "var(--ui-space-6)",
-  left: 0,
-  right: 0,
+  position: "absolute",
+  right: "var(--ui-space-6)",
+  bottom: "var(--ui-space-4)",
   display: "flex",
-  justifyContent: "center",
+  justifyContent: "flex-end",
   pointerEvents: "none",
   zIndex: 2,
 };
@@ -233,15 +246,17 @@ function ConversationPage(_props: PageProps) {
         />
       }
     >
-      <section
-        ref={scroller}
-        aria-label={t("page.conversation.title")}
-        style={PAGE_BODY}
-        data-testid="conversation-scroller"
-      >
-        {body}
+      <div style={BODY_BOX}>
+        <section
+          ref={scroller}
+          aria-label={t("page.conversation.title")}
+          style={PAGE_BODY}
+          data-testid="conversation-scroller"
+        >
+          {body}
+        </section>
         {live.following ? null : (
-          <div style={JUMP_LAYER}>
+          <div style={JUMP_LAYER} data-testid="jump-layer">
             {/* Shown whenever the reader is not at the bottom, which is the only
                 thing the reader needs: it says "there is more below" without
                 claiming anything about whether it is new. Newness belongs to the
@@ -253,7 +268,7 @@ function ConversationPage(_props: PageProps) {
             </span>
           </div>
         )}
-      </section>
+      </div>
     </PageSurface>
   );
 }
