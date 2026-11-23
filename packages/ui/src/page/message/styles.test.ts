@@ -78,10 +78,11 @@ describe("message block styles", () => {
     expect(user).toContain("margin-inline-start: auto");
   });
 
-  it("keeps the collapsed tool row on one line", () => {
-    expect(ruleOf(MESSAGE_CSS, ".hz-message-tool__toggle")).toContain("white-space: nowrap");
-    expect(ruleOf(MESSAGE_CSS, ".hz-message-tool__summary")).toContain("text-overflow: ellipsis");
-    expect(ruleOf(MESSAGE_CSS, ".hz-message-tool__name")).toContain("text-overflow: ellipsis");
+  it("no longer carries tool-row rules of its own", () => {
+    // The tool card owns its sheet now, so a rule for it here would be a second
+    // source of truth that nothing renders. The one-line claim moved with it and
+    // is asserted against that sheet in the card's own suite.
+    expect(MESSAGE_CSS).not.toContain("hz-message-tool");
   });
 
   it("wraps fenced code instead of forcing horizontal scroll", () => {

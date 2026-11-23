@@ -138,75 +138,6 @@ export const MESSAGE_CSS = `
   font-weight: var(--ui-font-weight-2);
 }
 
-/* The collapsed tool row is one line and one line only: the toggle is nowrap
-   and both children ellipsise, so a long name or a long argument summary
-   changes the text the reader sees, not the height of the row. That height is
-   what lets a page full of tool calls stay scannable. */
-.hz-message-tool {
-  overflow: hidden;
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-2);
-  background-color: var(--ui-color-surface-2);
-}
-
-.hz-message-tool__toggle {
-  display: flex;
-  align-items: baseline;
-  gap: var(--ui-space-3);
-  box-sizing: border-box;
-  width: 100%;
-  margin: var(--ui-space-0);
-  padding: var(--ui-space-2) var(--ui-space-4);
-  border: none;
-  background: transparent;
-  color: var(--ui-color-neutral-1);
-  font-family: var(--ui-font-family-code);
-  font-size: var(--ui-font-size-2);
-  line-height: var(--ui-font-lineHeight-3);
-  text-align: start;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.hz-message-tool__name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: var(--ui-font-weight-2);
-}
-
-.hz-message-tool__summary {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--ui-color-neutral-2);
-}
-
-.hz-message-tool__body {
-  padding: var(--ui-space-3) var(--ui-space-4);
-  border-top: 1px solid var(--ui-color-neutral-3);
-}
-
-.hz-message-tool__label {
-  margin: var(--ui-space-0) var(--ui-space-0) var(--ui-space-2);
-  color: var(--ui-color-neutral-2);
-  font-family: var(--ui-font-family-body);
-  font-size: var(--ui-font-size-1);
-  line-height: var(--ui-font-lineHeight-2);
-}
-
-.hz-message-tool__args {
-  margin: var(--ui-space-0);
-  color: var(--ui-color-neutral-1);
-  font-family: var(--ui-font-family-code);
-  font-size: var(--ui-font-size-2);
-  line-height: var(--ui-font-lineHeight-2);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 /* Reasoning is secondary content, so it takes the secondary text tone and a
    rule at the start: visually present, visually quieter than an answer. */
 .hz-message-reasoning {
@@ -309,7 +240,6 @@ export const MESSAGE_CSS = `
 /* The two disclosures are real controls, so a keyboard user must be able to see
    where focus is. The ring matches the component layer's focus treatment; it is
    not removed without a replacement. */
-.hz-message-tool__toggle:focus-visible,
 .hz-message-reasoning__toggle:focus-visible {
   outline: 2px solid var(--ui-color-accent-1);
   outline-offset: var(--ui-space-1);

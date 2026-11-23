@@ -74,6 +74,29 @@ export * from "./conversation/identity.js";
 export * from "./conversation/send.js";
 export * from "./conversation/start.js";
 
+/**
+ * The content stream both shells feed their pages from: the end decision, the
+ * body shape, the frame envelope and the per-conversation bookkeeping.
+ *
+ * The two shells were not identical here - a divergence that had already needed
+ * one fix on `main` to stop them disagreeing about when a message ended - so the
+ * shared mechanism moved and each shell's remaining differences are now an
+ * explicit policy value rather than a copied implementation.
+ */
+export * from "./frame/content-stream.js";
+
+/**
+ * The control channel's per-frame ceiling, and the session-side wiring that
+ * turns merged changes into store publishes and answers `session.view`.
+ *
+ * The ceiling lives here rather than in a shell because there must be exactly
+ * one answer to "how large may a pushed frame be": a frame over it is dropped,
+ * not truncated, so two copies of the number are two ways for a pending
+ * approval to vanish without anyone noticing.
+ */
+export * from "./frame/limit.js";
+export * from "./session/wiring.js";
+
 export * from "./supervision/index.js";
 
 // The capability availability verdict (`availabilityOf` and its

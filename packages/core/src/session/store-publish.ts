@@ -321,6 +321,25 @@ export function createPublisher(deps: PublisherDeps): Publisher {
       }
     };
 
+    /**
+     * Whether two approval buckets hold the same rows, in the same order, by
+     * reference.
+     *
+     * Order is part of the answer: a page draws waiting approvals in the order they
+     * arrived, so a reordering is a visible change even when the set is identical.
+     *
+     * @param left the bucket the last publish sent
+     * @param right the bucket built from the current state
+     * @returns `true` when nothing a page can see has moved
+     */
+    function sameRows(left: readonly ApprovalEntity[], right: readonly ApprovalEntity[]): boolean {
+      if (left.length !== right.length) {
+        return false;
+      }
+
+      return left.every((row, index) => row === right[index]);
+    }
+
     /** Key rows by one of their own fields, keeping the order they arrived in. */
     const keyed = <T>(rows: Iterable<T>, key: (row: T) => string): Map<string, T> => {
       const held = new Map<string, T>();
@@ -406,6 +425,7 @@ export function createPublisher(deps: PublisherDeps): Publisher {
 
     if (dirty.has("approvals")) {
       const held = new Map<string, ApprovalEntity[]>();
+      const before = published["approvals"] as ReadonlyMap<string, ApprovalEntity[]> | undefined;
 
       // Bucketed by agent, because that is the key `entity.approvals` is asked
       // with - not by conversation. The badge counts waiting requests per
@@ -418,6 +438,23 @@ export function createPublisher(deps: PublisherDeps): Publisher {
           held.set(row.agentId, [row]);
         } else {
           bucket.push(row);
+        }
+      }
+
+      // A bucket whose rows are the same objects in the same order is the bucket
+      // the last publish sent, so it keeps that array's identity. Without this the
+      // map is new on every approval publish -- including one for a different
+      // agent -- and `keep` reads every bucket as changed, which wakes every
+      // agent's approval bar for a request that is none of its business. The rows
+      // are compared by reference because that is exactly how every other field
+      // here decides whether anything visible moved.
+      if (before !== undefined) {
+        for (const [agentId, bucket] of held) {
+          const previous = before.get(agentId);
+
+          if (previous !== undefined && sameRows(previous, bucket)) {
+            held.set(agentId, previous as ApprovalEntity[]);
+          }
         }
       }
 

@@ -105,6 +105,9 @@ function populated(): SessionSnapshot {
     conversationId: "conv-a",
     toolName: "bash",
     input: {},
+    toolCallId: null,
+    suggestions: [],
+    blockedPath: null,
     state: "pending",
     requestedAt: 1,
   };

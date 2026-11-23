@@ -133,6 +133,18 @@ export type UsageEntity = {
   readonly history: readonly { turnRef: string; at: number; usage: UsageSnapshot }[];
 };
 
+/**
+ * One option the engine itself offered for one approval request.
+ *
+ * The engine decides which answers exist and what each one is called, so a page
+ * renders these in the engine's order instead of inventing a button set of its
+ * own. `id` is the value to send back; `text` is the engine's own wording.
+ */
+export type ApprovalSuggestion = {
+  readonly id: string;
+  readonly text: string;
+};
+
 /** One approval request, deduplicated across every path that reports it. */
 export type ApprovalEntity = {
   readonly requestId: string;
@@ -140,6 +152,22 @@ export type ApprovalEntity = {
   readonly conversationId: string;
   readonly toolName: string;
   readonly input: Readonly<Record<string, unknown>>;
+  /**
+   * The tool call this request belongs to; null when the engine named none.
+   *
+   * A page uses it to attach the bar to the card that call produced, and to say
+   * so plainly when the id matches no card it holds.
+   */
+  readonly toolCallId: string | null;
+  /**
+   * The engine's own answers, in the engine's order; empty when it offered none.
+   *
+   * Never null: "the engine offered no options" and "the options are not known
+   * yet" would render identically, and only the first is a fact.
+   */
+  readonly suggestions: readonly ApprovalSuggestion[];
+  /** The path the engine reports as blocked, when it reports one; otherwise null. */
+  readonly blockedPath: string | null;
   /** Three states: awaiting a decision, decided, or expired/superseded. Idempotent per id. */
   readonly state: "pending" | "decided" | "expired";
   readonly requestedAt: number;

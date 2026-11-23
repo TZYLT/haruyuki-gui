@@ -1,5 +1,5 @@
 /**
- * The seven view selectors: the derived values a page renders, assembled from
+ * The eight view selectors: the derived values a page renders, assembled from
  * the parts that already own each rule.
  *
  * A page never recomputes a derived value. It asks for one by name, this module
@@ -28,6 +28,7 @@
 import type {
   AgentBadge,
   AgentEntity,
+  ApprovalEntity,
   ConversationEntity,
   ConversationRowView,
   NavView,
@@ -57,7 +58,7 @@ import type { SelectorOutcome } from "./entity.js";
  */
 export type { SelectorOutcome };
 
-/** The seven names, in contract order. The table is the contract; this is it. */
+/** The eight names, in contract order. The table is the contract; this is it. */
 export const VIEW_SELECTOR_NAMES = [
   "view.nav",
   "view.conversationRow",
@@ -66,6 +67,7 @@ export const VIEW_SELECTOR_NAMES = [
   "view.subagentTree",
   "view.agentBadges",
   "view.capabilities",
+  "view.pendingApprovals",
 ] as const;
 
 /** One of the names above. */
@@ -77,7 +79,7 @@ export type ViewSelectorName = (typeof VIEW_SELECTOR_NAMES)[number];
  * The same shape the entity selectors answer with, so the assembly can try one
  * table and then the other without translating an outcome. `value` is declared
  * `unknown` here and narrowed by {@link ViewSelectors.run} callers against the
- * contract, because a single union of seven return shapes would be read as one
+ * contract, because a single union of eight return shapes would be read as one
  * shape by everyone who does not switch on the selector first.
  */
 
@@ -128,7 +130,7 @@ export interface ViewSelectorDeps {
 
 /** The selector table. */
 export interface ViewSelectors {
-  /** The seven names, in contract order. */
+  /** The eight names, in contract order. */
   readonly names: readonly string[];
   /** Whether this table answers for one name. */
   has(selector: string): boolean;
@@ -237,7 +239,7 @@ function titleOf(conversation: ConversationEntity | null): string | null {
 }
 
 /**
- * Build the seven view selectors over one assembly.
+ * Build the eight view selectors over one assembly.
  *
  * @param deps the snapshot source and the optional collaborator seams
  * @returns the table, with the names it answers for
@@ -285,6 +287,40 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
     }
 
     return pending;
+  };
+
+  /**
+   * The approvals still waiting on a decision, for one agent.
+   *
+   * The snapshot buckets approvals by agent and puts the waiting rows before
+   * the finished ones, each half in the order the requests first appeared. So
+   * filtering the bucket keeps that first-appearance order, which is the same
+   * order `ApprovalTable.pending()` documents and the order a page draws: the
+   * request somebody has been waiting on longest is the one at the top. Sorting
+   * here - by `requestedAt`, or by id - would be a second ordering rule for one
+   * list, and it would reorder rows whose stamps tie.
+   *
+   * Why this exists rather than reusing `entity.approvals`: that row returns
+   * every approval the store holds, history included, and a pushed frame that
+   * measures over the channel's ceiling is dropped rather than truncated. A page
+   * watching that row would lose the live approval silently as soon as its
+   * history grew past the ceiling. This view carries only the live set, so the
+   * thing waiting for an answer is the thing in the frame.
+   */
+  const pendingApprovalsOf = (
+    agentId: string,
+    snapshot: SessionSnapshot,
+  ): readonly ApprovalEntity[] => {
+    const held = snapshot.approvals.get(agentId) ?? [];
+    const pending: ApprovalEntity[] = [];
+
+    for (const row of held) {
+      if (attempt(() => row.state, null) === "pending") {
+        pending.push(row);
+      }
+    }
+
+    return Object.freeze(pending);
   };
 
   /**
@@ -703,6 +739,26 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
         ok: true,
         value: capabilityTable({ probe: { state: "unknown" }, engineVersion }),
       };
+    },
+
+    "view.pendingApprovals": (params): SelectorOutcome => {
+      const snapshot = snapshotOrNull();
+
+      if (snapshot === null) {
+        return UNAVAILABLE;
+      }
+
+      const bag = readParams(params);
+      const agentId = bag === null ? null : readId(bag["agentId"]);
+
+      if (agentId === null) {
+        return BAD_PARAMS;
+      }
+
+      // An agent nothing has been heard of is an ordinary empty answer, like a
+      // conversation with no subagent runs: "nothing is waiting" is a state a
+      // page draws, not a caller mistake.
+      return { ok: true, value: pendingApprovalsOf(agentId, snapshot) };
     },
   };
 

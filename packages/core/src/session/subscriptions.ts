@@ -126,6 +126,10 @@ const SELECTOR_AFFINITY: Readonly<Record<string, SelectorAffinity>> = {
     scope: { conversations: "conversationId", turns: "conversationId" },
   },
   "view.subagentTree": { kinds: ["subagents"], scope: { subagents: "conversationId" } },
+  // Approvals are bucketed by agent in the snapshot, and the view is scoped by
+  // the same key, so one agent's decision is no reason to re-run another's
+  // subscription. The kind is `approvals` alone: this view reads nothing else.
+  "view.pendingApprovals": { kinds: ["approvals"], scope: { approvals: "agentId" } },
   "view.agentBadges": {
     kinds: ["agents", "conversations", "turns", "approvals"],
     scope: {},

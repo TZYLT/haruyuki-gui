@@ -143,25 +143,19 @@ describe("message block renderers", () => {
     expect(container.textContent).not.toContain("System notice");
   });
 
-  it("collapses a tool call to one line and expands it to the raw arguments", () => {
+  it("routes a tool call through the card, which owns its own folding rules", () => {
+    // The dispatcher's job is to pick the tool renderer and hand it the block;
+    // how a call folds is the card's, and its suite asserts that in far more
+    // detail than this one could. What is checked here is the hand-off: the
+    // block is drawn, the card is the thing that drew it, and the tool name the
+    // reader needs is on screen.
     const { container } = render(<ToolCallBlockView block={toolCallBlock()} />);
     const block = screen.getByTestId("message-block-tool_call");
-    const toggle = screen.getByRole("button");
 
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(block.querySelector(".hz-message-tool__body")).toBeNull();
+    // The card's root carries both the test id and its own class, so the
+    // hand-off is provable without knowing which of its two shapes was chosen.
+    expect(block.classList.contains("hz-tool-call")).toBe(true);
     expect(container.textContent).toContain("ReadFile");
-    // The collapsed row is the name and a single-line summary, nothing else.
-    expect(block.querySelector(".hz-message-tool__name")?.textContent).toBe("ReadFile");
-    expect(block.querySelector(".hz-message-tool__summary")?.textContent).toBe(
-      '{"path":"src/a.ts"}',
-    );
-
-    fireEvent.click(toggle);
-
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    const args = block.querySelector(".hz-message-tool__args");
-    expect(args?.textContent).toContain('{"path":"src/a.ts"}');
   });
 
   it("keeps reasoning collapsed until it is expanded", () => {

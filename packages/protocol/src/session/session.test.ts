@@ -118,6 +118,9 @@ const approval: ApprovalEntity = {
   conversationId: "conv-1",
   toolName: "run",
   input: {},
+  toolCallId: null,
+  suggestions: [],
+  blockedPath: null,
   state: "pending",
   requestedAt: 0,
 };

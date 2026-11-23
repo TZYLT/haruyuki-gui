@@ -57,7 +57,7 @@
  *   in a diagnostic reading instead of staying invisible.
  */
 
-import type { ApprovalEntity } from "@haruyuki/protocol";
+import type { ApprovalEntity, ApprovalSuggestion } from "@haruyuki/protocol";
 
 import { asRecord, readString } from "../merge/envelope.js";
 import type { MergerChange } from "../merge/types.js";
@@ -139,6 +139,17 @@ type ApprovalFacts = {
   readonly agentId: string;
   readonly conversationId: string;
   readonly requestedAt: number;
+  readonly toolCallId: string | null;
+  /**
+   * The engine's options, or `null` for "this arrival did not mention them".
+   *
+   * The distinction is load-bearing on a refresh. An empty array is a fact - the
+   * engine looked and offered nothing - while a frame that never carries the key
+   * says nothing at all, and collapsing the two would wipe the buttons on a path
+   * that simply does not describe them (a replay entry that is a bare id, say).
+   */
+  readonly suggestions: readonly ApprovalSuggestion[] | null;
+  readonly blockedPath: string | null;
 };
 
 /** The table a session store keeps for its approvals. */
@@ -207,10 +218,48 @@ function requestIdOf(record: Record<string, unknown>): string | null {
 }
 
 /**
+ * The engine's own options out of one request body.
+ *
+ * A `permission_suggestions` list whose entries are not `{id, text}` strings is
+ * dropped rather than repaired: a suggestion is the value to send back, so an
+ * entry this layer had to guess at would be a button that answers something the
+ * engine never offered.
+ *
+ * @param request the already-unwrapped `request` body
+ * @returns the options in the engine's order, or `null` when the body carries no
+ *   such key at all
+ */
+function suggestionsOf(request: Record<string, unknown>): readonly ApprovalSuggestion[] | null {
+  const raw = request["permission_suggestions"];
+
+  if (!Array.isArray(raw)) {
+    return null;
+  }
+
+  const out: { readonly id: string; readonly text: string }[] = [];
+
+  for (const entry of raw) {
+    const record = asRecord(entry);
+    const id = readString(record?.["id"]);
+    const text = readString(record?.["text"]);
+
+    if (id === null || text === null) {
+      continue;
+    }
+
+    out.push(Object.freeze({ id, text }));
+  }
+
+  return Object.freeze(out);
+}
+
+/**
  * The request body out of one entry.
  *
  * A device snapshot nests the body one level down as each entry's `request`, and
- * a `control_request` frame does the same, so every path reads one shape here.
+ * a `control_request` frame does the same, so every path reads one shape here -
+ * including the three fields that used to be dropped: the tool call the request
+ * belongs to, the engine's own answer options, and the path it reports blocked.
  *
  * @param record the entry to read
  * @returns the tool and input, an empty string and an empty object when unnamed
@@ -218,12 +267,18 @@ function requestIdOf(record: Record<string, unknown>): string | null {
 function factsOf(record: Record<string, unknown>): {
   toolName: string;
   input: Readonly<Record<string, unknown>>;
+  toolCallId: string | null;
+  suggestions: readonly ApprovalSuggestion[] | null;
+  blockedPath: string | null;
 } {
   const request = asRecord(record["request"]);
 
   return {
     toolName: readString(request?.["tool_name"]) ?? "",
     input: Object.freeze(asRecord(request?.["input"]) ?? {}),
+    toolCallId: readString(request?.["tool_call_id"]),
+    suggestions: request === null ? null : suggestionsOf(request),
+    blockedPath: readString(request?.["blocked_path"]),
   };
 }
 
@@ -278,6 +333,11 @@ function entityOf(
     conversationId: facts.conversationId,
     toolName: facts.toolName,
     input: facts.input,
+    toolCallId: facts.toolCallId,
+    // `null` never reaches the entity: an arrival that did not mention the
+    // options leaves the field as the empty list a reader already handles.
+    suggestions: facts.suggestions ?? Object.freeze([]),
+    blockedPath: facts.blockedPath,
     state,
     requestedAt: facts.requestedAt,
   });
@@ -408,6 +468,16 @@ export function createApprovalTable(
     // request jump between agents. The descriptive fields take the newest
     // reading, because a snapshot or a replay can carry a fuller body than the
     // first frame.
+    //
+    // The three fields the approval bar reads follow that same rule, with one
+    // addition: a fact this arrival did not mention keeps the reading already
+    // held. `toolCallId` and `blockedPath` use "absent means unchanged", and so
+    // do `suggestions` - but an empty list is not absent. A frame that carries
+    // `permission_suggestions: []` says the engine offered nothing and replaces
+    // the list, while a frame that never carries the key (a replayed bare id,
+    // a device entry with no nested request) leaves the options alone. The wire
+    // carries both facts, so this layer is not inventing the difference; it
+    // would be losing it if it collapsed them.
     waiting.set(
       requestId,
       entityOf(
@@ -419,6 +489,9 @@ export function createApprovalTable(
           conversationId:
             existing.conversationId === "" ? facts.conversationId : existing.conversationId,
           requestedAt: existing.requestedAt,
+          toolCallId: facts.toolCallId ?? existing.toolCallId,
+          suggestions: facts.suggestions ?? existing.suggestions,
+          blockedPath: facts.blockedPath ?? existing.blockedPath,
         },
         "pending",
       ),
@@ -654,7 +727,15 @@ export function createApprovalTable(
       }
 
       note(requestId, {
-        ...(record === null ? { toolName: "", input: Object.freeze({}) } : factsOf(record)),
+        ...(record === null
+          ? {
+              toolName: "",
+              input: Object.freeze({}),
+              toolCallId: null,
+              suggestions: null,
+              blockedPath: null,
+            }
+          : factsOf(record)),
         ...(record === null || change === undefined
           ? { agentId: scope ?? "", conversationId: "" }
           : identityOf(record, change)),
