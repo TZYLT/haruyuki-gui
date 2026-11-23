@@ -197,13 +197,17 @@ export function createContentStream(options: ContentStreamOptions): ContentStrea
     for (const update of updates) {
       if (complete) closed.add(update.messageId);
 
-      // The order blocks reach a page is the order they are drawn in, and the
-      // page has no second rule for it. When a multi-step answer draws out of
-      // order, this is the line that says whether the model emitted them out of
-      // order or the page put them somewhere else.
+      // The order blocks reach a page is the order they are drawn in, so a block
+      // drawn out of reading order is either one that arrived late (`at` is the
+      // arrival time the mover saw) or one the page placed wrong. `complete` is
+      // here because a whole message arriving in one closing update is a different
+      // shape from a streamed one, and the two are drawn identically.
       log("CONTENT_UPSERTS", {
         conversationId,
         messageId: update.messageId,
+        kind: change.kind,
+        at: change.at,
+        complete,
         ids: update.upserts.map((block) => block.id),
         removes: update.removes,
       });
