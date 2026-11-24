@@ -70,6 +70,7 @@ export * from "./session/capability-gate.js";
  * transport.
  */
 export * from "./conversation/history.js";
+export * from "./conversation/topics.js";
 export * from "./conversation/identity.js";
 export * from "./conversation/send.js";
 export * from "./conversation/start.js";

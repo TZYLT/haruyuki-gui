@@ -91,6 +91,7 @@ import { ErrorBoundary, RendererErrorPage } from "./error-page.js";
 import { HomeConflictPage } from "./home-conflict-page.js";
 import { createEngineReadyStore, createRuntimeGate } from "./runtime-gate.js";
 import { RuntimeErrorPage } from "./runtime-error.js";
+import { asRuntimeFailure, isRuntimeLogResult } from "./runtime-values.js";
 import {
   RUNTIME_FAILED_CHANNEL,
   RUNTIME_LOG_CHANNEL,
@@ -724,55 +725,6 @@ async function resetRuntimeEngine(
 }
 
 /** Validate a pushed failure instead of trusting a channel payload. */
-function asRuntimeFailure(value: unknown): RuntimeFailure | null {
-  if (typeof value !== "object" || value === null) return null;
-
-  const candidate = value as Record<string, unknown>;
-  const kind = candidate["kind"];
-  const detail = candidate["detail"];
-
-  if (
-    kind !== "missing-bundle" &&
-    kind !== "entry-mismatch" &&
-    kind !== "tree-mismatch" &&
-    kind !== "external-invalid" &&
-    kind !== "start-failed" &&
-    kind !== "home-in-use"
-  ) {
-    return null;
-  }
-
-  if (typeof detail !== "string") return null;
-
-  return {
-    kind,
-    detail,
-    ...(typeof candidate["engineDir"] === "string" ? { engineDir: candidate["engineDir"] } : {}),
-    ...(typeof candidate["expectedSha256"] === "string"
-      ? { expectedSha256: candidate["expectedSha256"] }
-      : {}),
-    ...(typeof candidate["actualSha256"] === "string"
-      ? { actualSha256: candidate["actualSha256"] }
-      : {}),
-    ...(typeof candidate["logPath"] === "string" ? { logPath: candidate["logPath"] } : {}),
-    ...(typeof candidate["homeDir"] === "string" ? { homeDir: candidate["homeDir"] } : {}),
-  };
-}
-
-/** Validate the log result's two possible shapes. */
-function isRuntimeLogResult(value: unknown): value is RuntimeLogResult {
-  if (typeof value !== "object" || value === null) return false;
-
-  const candidate = value as Record<string, unknown>;
-
-  if (candidate["ok"] === true) return true;
-  if (candidate["ok"] === false) {
-    return candidate["detail"] === undefined || typeof candidate["detail"] === "string";
-  }
-
-  return false;
-}
-
 /**
  * Hand the conversation feed the pair that is known right now.
  *
