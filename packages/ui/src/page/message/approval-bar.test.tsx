@@ -25,6 +25,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   APPROVAL_INPUT_PREVIEW_LIMIT,
+  APPROVAL_STANDING_SUGGESTION_ID,
   ApprovalBar,
   approvalInputText,
   previewOf,
@@ -568,6 +569,276 @@ describe("the input preview helper", () => {
     const text = approvalInputText(cyclic);
 
     expect(text).toContain("path");
+  });
+});
+
+/**
+ * The engine's standing offer, as the wire spells it.
+ *
+ * The text is the wording measured on the wire, punctuation and the nested single
+ * quotes included: the confirmation has to reproduce it character for character,
+ * so the fixture must be the real shape rather than a tidy stand-in.
+ */
+const STANDING_TEXT = "Yes, and don't ask again for 'New-Item …' in this project";
+
+/** A request whose offers include the engine's standing rule, the way it arrives. */
+function approvalWithStandingOffer(overrides: Partial<ApprovalEntity> = {}): ApprovalEntity {
+  return approval({
+    suggestions: [
+      { id: "allow-once", text: "Allow once" },
+      { id: APPROVAL_STANDING_SUGGESTION_ID, text: STANDING_TEXT },
+      { id: "deny-and-stop", text: "Deny and stop the turn" },
+    ],
+    ...overrides,
+  });
+}
+
+/**
+ * One bar's confirmation container, or `null` when none is open.
+ *
+ * @param container the render root
+ * @returns the container element
+ */
+function confirmationOf(container: HTMLElement): HTMLElement | null {
+  return container.querySelector<HTMLElement>('[data-testid="approval-bar-confirm"]');
+}
+
+/**
+ * The offer button carrying one engine id.
+ *
+ * @param container the render root
+ * @param suggestionId the engine's id
+ * @returns the button, or `null` when it is not rendered
+ */
+function offerButton(container: HTMLElement, suggestionId: string): HTMLButtonElement | null {
+  return container.querySelector<HTMLButtonElement>(`[data-suggestion-id="${suggestionId}"]`);
+}
+
+/**
+ * One control inside the open confirmation.
+ *
+ * @param container the render root
+ * @param control which of the two controls
+ * @returns the button
+ */
+function confirmButton(container: HTMLElement, control: "accept" | "cancel"): HTMLButtonElement {
+  const button = container.querySelector<HTMLButtonElement>(
+    `[data-testid="approval-bar-confirm-${control}"]`,
+  );
+
+  if (button === null) throw new Error(`the confirmation has no ${control} control`);
+
+  return button;
+}
+
+/**
+ * Open the standing offer's confirmation, failing loudly if it did not open.
+ *
+ * @param container the render root
+ * @returns the confirmation container
+ */
+function openConfirmation(container: HTMLElement): HTMLElement {
+  const offer = offerButton(container, APPROVAL_STANDING_SUGGESTION_ID);
+
+  if (offer === null) throw new Error("the bar offered no standing suggestion");
+
+  fireEvent.click(offer);
+
+  const confirmation = confirmationOf(container);
+
+  if (confirmation === null) throw new Error("the standing offer opened no confirmation");
+
+  return confirmation;
+}
+
+describe("the standing offer asks a second time", () => {
+  it("opens a confirmation instead of answering, and sends nothing", () => {
+    const { container, answers } = mount(approvalWithStandingOffer());
+
+    openConfirmation(container);
+
+    // The whole point of the step: pressing the engine's standing offer is not an
+    // answer yet, so the callback must not have been called at all.
+    expect(answers).toEqual([]);
+    expect(confirmationOf(container)).not.toBeNull();
+  });
+
+  it("quotes the engine's text character for character and states the consequence", () => {
+    const { container } = mount(approvalWithStandingOffer());
+
+    openConfirmation(container);
+
+    // Character for character, asserted against the entity this test built rather
+    // than against a copy of the sentence: a trimmed, ellipsised or re-worded quote
+    // fails here, and so does one that "helpfully" translated the engine's words.
+    const quoted = container.querySelector('[data-testid="approval-bar-confirm-offer"]');
+
+    expect(quoted?.textContent).toBe(STANDING_TEXT);
+
+    // And the sentence about the rule being the engine's: present, and not the
+    // engine's own words repeated back as if they were this interface's.
+    const persisted = container.querySelector(".hz-approval-bar__confirm-note")?.textContent ?? "";
+
+    expect(persisted).not.toBe("");
+    expect(persisted).not.toBe(STANDING_TEXT);
+  });
+
+  it("sends the engine's own id once confirmed", () => {
+    const { container, answers } = mount(approvalWithStandingOffer());
+
+    openConfirmation(container);
+    fireEvent.click(confirmButton(container, "accept"));
+
+    expect(answers).toEqual([
+      {
+        kind: "suggestion",
+        requestId: "request-1",
+        suggestionId: APPROVAL_STANDING_SUGGESTION_ID,
+      },
+    ]);
+  });
+
+  it("sends nothing when cancelled, and brings the offers back", () => {
+    const { container, answers } = mount(approvalWithStandingOffer());
+
+    openConfirmation(container);
+    fireEvent.click(confirmButton(container, "cancel"));
+
+    expect(answers).toEqual([]);
+    expect(confirmationOf(container)).toBeNull();
+    // Every offer is back, in the engine's order: cancelling is not a decision, so
+    // the bar has to be exactly where it was.
+    expect(suggestionButtons(container).map((button) => button.dataset.suggestionId)).toEqual([
+      "allow-once",
+      APPROVAL_STANDING_SUGGESTION_ID,
+      "deny-and-stop",
+    ]);
+  });
+
+  it("still answers an offer it does not recognise on the first press", () => {
+    // The case a confirmation-on-everything implementation breaks: only the id
+    // whose meaning this component knows gets a second step. Every other offer the
+    // engine sends is answered immediately, including ones added after this code.
+    const { container, answers } = mount(
+      approval({ suggestions: [{ id: "something-new", text: "Yes, and remember for this turn" }] }),
+    );
+
+    fireEvent.click(offerButton(container, "something-new") as HTMLButtonElement);
+
+    expect(answers).toEqual([
+      { kind: "suggestion", requestId: "request-1", suggestionId: "something-new" },
+    ]);
+    expect(confirmationOf(container)).toBeNull();
+  });
+
+  it("leaves no way to send a second answer while the confirmation is open", () => {
+    const { container, answers } = mount(approvalWithStandingOffer());
+
+    const confirmation = openConfirmation(container);
+
+    // The offers are gone from the document, not merely disabled: there is no node
+    // to click, so the other decisions cannot be sent from the same bar.
+    expect(suggestionButtons(container)).toHaveLength(0);
+    expect(offerButton(container, "allow-once")).toBeNull();
+    expect(offerButton(container, "deny-and-stop")).toBeNull();
+
+    // The only controls inside the confirmation are the two it drew: nothing that
+    // carries a suggestion id survives in there to be clicked a second time.
+    expect(
+      confirmation.querySelectorAll("button[data-suggestion-id], button[data-testid]").length,
+    ).toBe(2);
+
+    fireEvent.click(confirmButton(container, "accept"));
+
+    // Exactly one answer was sent across the whole interaction.
+    expect(answers).toHaveLength(1);
+  });
+
+  it("keeps refusal available while the confirmation is open", () => {
+    const { container, answers } = mount(approvalWithStandingOffer());
+
+    const confirmation = openConfirmation(container);
+    const deny = denyButton(container);
+
+    // Refusing is outside the confirmation and still live: the second step must not
+    // trap a reader who has decided against the whole request.
+    expect(confirmation.contains(deny)).toBe(false);
+    expect(deny.disabled).toBe(false);
+
+    fireEvent.click(deny);
+
+    expect(answers).toEqual([{ kind: "deny", requestId: "request-1" }]);
+  });
+
+  it("backs out on Escape without sending", () => {
+    const { container, answers } = mount(approvalWithStandingOffer());
+
+    const confirmation = openConfirmation(container);
+
+    fireEvent.keyDown(confirmation, { key: "Escape" });
+
+    expect(answers).toEqual([]);
+    expect(confirmationOf(container)).toBeNull();
+    expect(suggestionButtons(container)).toHaveLength(3);
+  });
+
+  it("can be operated from the keyboard, and starts focus on cancel", () => {
+    const { container, answers } = mount(approvalWithStandingOffer());
+
+    const confirmation = openConfirmation(container);
+    const cancel = confirmButton(container, "cancel");
+    const accept = confirmButton(container, "accept");
+
+    // It is a real dialog with an accessible name, and both controls are native
+    // buttons, so Tab and Enter operate it without a key handler of ours.
+    expect(confirmation.getAttribute("role")).toBe("alertdialog");
+    expect(confirmation.getAttribute("aria-labelledby")).toBeTruthy();
+    expect(accept.tagName).toBe("BUTTON");
+    expect(cancel.tagName).toBe("BUTTON");
+    expect(accept.type).toBe("button");
+    expect(cancel.type).toBe("button");
+
+    // Focus lands on cancel: a reader who was already pressing Enter backs out
+    // rather than persisting a rule.
+    expect(document.activeElement).toBe(cancel);
+
+    fireEvent.click(cancel);
+
+    expect(answers).toEqual([]);
+  });
+
+  it("closes itself when the engine withdraws the offer under it", () => {
+    // A host re-rendering the bar with the offer gone must not leave a confirmation
+    // for an id the engine is no longer asking about. Rendered directly rather than
+    // through `mount`, because this case needs `rerender` and `mount` records
+    // answers by appending to a local array.
+    const answers: ApprovalAnswer[] = [];
+    const onAnswer = (answer: ApprovalAnswer): void => {
+      answers.push(answer);
+    };
+    const { container, rerender } = render(
+      <ApprovalBar
+        approval={approvalWithStandingOffer()}
+        onAnswer={onAnswer}
+        isToolCallVisible={() => true}
+      />,
+    );
+
+    openConfirmation(container);
+
+    rerender(
+      <ApprovalBar
+        approval={approvalWithStandingOffer({
+          suggestions: [{ id: "allow-once", text: "Allow once" }],
+        })}
+        onAnswer={onAnswer}
+        isToolCallVisible={() => true}
+      />,
+    );
+
+    expect(confirmationOf(container)).toBeNull();
+    // And nothing was sent on the way out: withdrawing an offer is not an answer.
+    expect(answers).toEqual([]);
   });
 });
 

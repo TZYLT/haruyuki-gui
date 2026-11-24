@@ -201,11 +201,104 @@ export const APPROVAL_BAR_CSS = `
   background-color: var(--ui-color-danger-2);
 }
 
+/* The confirmation is a container of its own inside the action row, so it can
+   hold two sentences and a pair of controls without pretending to be one more
+   offer. It is set apart by a border rather than a status tint: the reader is
+   being asked to read one more sentence, not shown an alarm. */
+.hz-approval-bar__confirm {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  box-sizing: border-box;
+  min-width: var(--ui-space-0);
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-1);
+  background-color: var(--ui-color-surface-1);
+}
+
+/* The engine's own sentence, quoted. It is the primary line of the confirmation
+   and the only bold one: it is the thing being agreed to, and this component
+   neither edits nor summarises it. Pre-wrap keeps whatever line breaks the
+   engine's wording carries rather than collapsing them into a sentence that no
+   longer reads as the button did. */
+.hz-approval-bar__confirm-offer {
+  margin: var(--ui-space-0);
+  color: var(--ui-color-neutral-1);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-2);
+  font-weight: var(--ui-font-weight-3);
+  line-height: var(--ui-font-lineHeight-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The consequence: secondary, and the same weight as the other notes so it reads
+   as an explanation rather than as a second headline. */
+.hz-approval-bar__confirm-note {
+  margin: var(--ui-space-0);
+  color: var(--ui-color-neutral-2);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-1);
+  line-height: var(--ui-font-lineHeight-2);
+  overflow-wrap: anywhere;
+}
+
+.hz-approval-bar__confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-2);
+}
+
+/* Confirming is the reader taking the engine's standing rule, so it carries the
+   danger treatment: it is the one control in this bar whose effect outlives the
+   request. Cancel is the ordinary, unfilled control, because backing out is the
+   choice that needs no emphasis and no consequence. */
+.hz-approval-bar__confirm-accept,
+.hz-approval-bar__confirm-cancel {
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-2);
+  font-weight: var(--ui-font-weight-2);
+  line-height: var(--ui-font-lineHeight-2);
+  padding: var(--ui-space-2) var(--ui-space-4);
+  border-radius: var(--ui-radius-2);
+  cursor: pointer;
+  transition: background-color var(--ui-motion-duration-2) var(--ui-motion-easing-1);
+}
+
+.hz-approval-bar__confirm-accept {
+  border: 1px solid var(--ui-color-danger-1);
+  background-color: var(--ui-color-danger-1);
+  color: var(--ui-color-static-1);
+}
+
+.hz-approval-bar__confirm-accept:hover {
+  background-color: var(--ui-color-danger-2);
+  color: var(--ui-color-danger-1);
+}
+
+.hz-approval-bar__confirm-cancel {
+  border: 1px solid var(--ui-color-neutral-3);
+  background-color: var(--ui-color-surface-2);
+  color: var(--ui-color-neutral-1);
+}
+
+.hz-approval-bar__confirm-cancel:hover {
+  background-color: var(--ui-color-surface-3);
+}
+
 /* A keyboard user must be able to see where focus is. The ring is the accent step
    the message layer's other controls use, and the bar's surface is the pair the
    gate measures for it. */
 .hz-approval-bar__suggestion:focus-visible,
 .hz-approval-bar__deny:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: var(--ui-space-1);
+}
+
+.hz-approval-bar__confirm-accept:focus-visible,
+.hz-approval-bar__confirm-cancel:focus-visible {
   outline: 2px solid var(--ui-color-accent-1);
   outline-offset: var(--ui-space-1);
 }

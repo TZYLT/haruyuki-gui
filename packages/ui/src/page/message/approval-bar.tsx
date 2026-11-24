@@ -7,7 +7,7 @@
  * would do, and which answers exist. This component draws those three things and
  * nothing else.
  *
- * Five rules shape the implementation rather than the copy:
+ * Six rules shape the implementation rather than the copy:
  *
  * - **The buttons are the engine's.** `suggestions` carries the answers the engine
  *   itself offered, in its own order and its own wording. They are rendered as
@@ -17,6 +17,17 @@
  *   remember"), and a pair invented here would silently answer a different one.
  *   An empty list is a fact, not a gap: the engine offered nothing, so there is no
  *   suggestion button at all rather than a disabled placeholder.
+ * - **One offer is a standing rule, and that one gets a second step.** The engine's
+ *   `save-default` offer is not "allow this call": choosing it makes the engine
+ *   write a rule of its own, for this command in this project, and this interface
+ *   has no control that unsays it. So exactly that id opens a confirmation inside
+ *   the bar before anything is sent. The sentence it shows first is the engine's,
+ *   passed through character for character -- the offer *is* the engine's wording,
+ *   and a rewritten copy would be this component answering a question the engine
+ *   did not ask. The second sentence is the persisted-rule fact, and it promises
+ *   nothing about undoing it. Any other id keeps the one-press behaviour: guessing
+ *   which of the engine's offers are consequential would be inventing a policy the
+ *   engine never stated, and the engine may add offers this code has never seen.
  * - **Refusing is not one of the offers.** The reader must always be able to say
  *   no, and that is a different act from picking one of the engine's offers: it
  *   answers "not this", not any of the options on the table. So it is a control of
@@ -55,7 +66,7 @@
  */
 
 import type { ApprovalEntity } from "@haruyuki/protocol";
-import { useId, type ReactElement } from "react";
+import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 
 import { useT } from "../../i18n/index.js";
 
@@ -69,6 +80,22 @@ import { ensureApprovalBarStyles } from "./approval-bar-styles.js";
  * the component changes, and the test then proves nothing about the component.
  */
 export const APPROVAL_INPUT_PREVIEW_LIMIT = 600;
+
+/**
+ * The one engine suggestion id that is a standing rule rather than a one-off.
+ *
+ * Named here because the confirmation is about what this id *means*, not about
+ * how its button happens to be worded: the engine writes the text itself and may
+ * reword it at any time, so matching on the sentence would silently stop
+ * confirming the rule. Its meaning is fixed on the wire: the engine persists a
+ * permission rule for this command in this project.
+ *
+ * A closed set of one, on purpose. The engine may add further offers, and a
+ * component that guessed which of the unknown ones were consequential would be
+ * writing a policy the engine did not state; an unrecognised id therefore keeps
+ * the ordinary one-press behaviour.
+ */
+export const APPROVAL_STANDING_SUGGESTION_ID = "save-default";
 
 /**
  * An answer to one approval request.
@@ -211,6 +238,62 @@ export function ApprovalBar({
   // every hook, which is the only shape that is safe across that transition.
   const t = useT();
   const titleId = useId();
+  const confirmTitleId = useId();
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  /** The suggestion id whose confirmation is open, with the request it belongs to. */
+  const [standing, setStanding] = useState<{
+    readonly requestId: string;
+    readonly suggestionId: string;
+  } | null>(null);
+  /** The id to put focus back on once the confirmation closes; a ref, not state. */
+  const returnFocusTo = useRef<string | null>(null);
+
+  // The confirmation is derived, not trusted: it is open only while the *same*
+  // request still offers *that same* id. An engine that withdrew the offer, or a
+  // host that reused this instance for the next request, therefore closes it
+  // instead of confirming an id the engine is no longer asking about.
+  const pending =
+    standing === null ||
+    standing.requestId !== approval.requestId ||
+    !approval.suggestions.some((suggestion) => suggestion.id === standing.suggestionId)
+      ? null
+      : standing;
+  const pendingSuggestion =
+    pending === null
+      ? null
+      : (approval.suggestions.find((suggestion) => suggestion.id === pending.suggestionId) ?? null);
+  const confirming = pendingSuggestion !== null;
+
+  // Focus moves into the confirmation when it opens. This is what makes it
+  // keyboard-operable at all: the button that opened it is unmounted a moment
+  // later, so leaving focus there would drop it to the document body, and the
+  // first Tab would land somewhere unrelated. The cancel control takes focus
+  // rather than the confirming one, so a reader already pressing Enter backs out
+  // instead of persisting a rule.
+  useEffect(() => {
+    if (confirming) cancelRef.current?.focus();
+  }, [confirming]);
+
+  // And back out again once it closes, so a reader who cancelled is standing where
+  // they were rather than at the top of the page. The buttons only exist once the
+  // offers are rendered again, which is why this is an effect and not a line in
+  // the cancel handler.
+  useEffect(() => {
+    if (confirming) return;
+
+    const id = returnFocusTo.current;
+
+    if (id === null) return;
+
+    returnFocusTo.current = null;
+
+    const button = [...(barRef.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+      (candidate) => candidate.dataset.suggestionId === id,
+    );
+
+    button?.focus();
+  }, [confirming]);
 
   // Only a request still awaiting an answer is a bar. A decided or expired one is
   // history: the engine is no longer listening, so a live control would offer an
@@ -233,8 +316,61 @@ export function ApprovalBar({
       ? isToolCallVisible(approval.toolCallId)
       : false;
 
+  // The engine's offers, in the engine's order, with the engine's words. No button
+  // is invented here and none is added when the list is empty. Kept as a value so
+  // the confirmation branch above can leave it out of the document entirely rather
+  // than disabling it.
+  const offers =
+    approval.suggestions.length > 0 ? (
+      <div className="hz-approval-bar__offers" data-testid="approval-bar-suggestions">
+        {approval.suggestions.map((suggestion) => (
+          <button
+            key={suggestion.id}
+            type="button"
+            className="hz-approval-bar__suggestion"
+            data-suggestion-id={suggestion.id}
+            onClick={() => {
+              // The engine owns the list of offers; this side owns only the one id
+              // it knows how to explain. Anything else the engine may add keeps the
+              // one-press behaviour, because guessing which of its offers are
+              // consequential would be inventing a policy it never stated.
+              if (suggestion.id !== APPROVAL_STANDING_SUGGESTION_ID) {
+                onAnswer({
+                  kind: "suggestion",
+                  requestId: approval.requestId,
+                  suggestionId: suggestion.id,
+                });
+
+                return;
+              }
+
+              setStanding({ requestId: approval.requestId, suggestionId: suggestion.id });
+            }}
+          >
+            {suggestion.text}
+          </button>
+        ))}
+      </div>
+    ) : (
+      <>
+        <p className="hz-approval-bar__note">{t("component.message.approvalNoSuggestions")}</p>
+        {/* The engine has a standing offer this bar can carry: allow this one
+            request and accept nothing further. It is drawn here rather than among
+            the offers because it is not one of them. */}
+        <button
+          type="button"
+          className="hz-approval-bar__allow-once"
+          data-testid="approval-bar-allow-once"
+          onClick={() => onAnswer({ kind: "allow", requestId: approval.requestId })}
+        >
+          {t("component.message.approvalAllowOnce")}
+        </button>
+      </>
+    );
+
   return (
     <div
+      ref={barRef}
       className="hz-approval-bar"
       data-testid="approval-bar"
       data-request-id={approval.requestId}
@@ -282,44 +418,82 @@ export function ApprovalBar({
         {contextSentence(approval, visible, t)}
       </p>
       <div className="hz-approval-bar__actions">
-        {/* The engine's offers, in the engine's order, with the engine's words. No
-            button is invented here and none is added when the list is empty. */}
-        {approval.suggestions.length > 0 ? (
-          <div className="hz-approval-bar__offers" data-testid="approval-bar-suggestions">
-            {approval.suggestions.map((suggestion) => (
+        {/* While the confirmation stands, it *replaces* the offers rather than
+            sitting beside them. That is the structural half of "one decision per
+            bar": the other buttons are not merely disabled, they are not in the
+            document, so a second answer cannot be reached by click, by keyboard or
+            by a stale reference to an unmounted node. The refusal control below is
+            deliberately outside this branch and stays live, because backing out is
+            always available. */}
+        {pendingSuggestion === null ? null : (
+          <div
+            className="hz-approval-bar__confirm"
+            data-testid="approval-bar-confirm"
+            data-suggestion-id={pendingSuggestion.id}
+            role="alertdialog"
+            aria-labelledby={confirmTitleId}
+            // Esc backs out. It is handled on the confirmation container rather
+            // than on `document` so it cannot fire for a bar that is not the one
+            // being read, and the cancel control is the visible equivalent for
+            // anyone not using a keyboard.
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+
+              event.preventDefault();
+              event.stopPropagation();
+              returnFocusTo.current = pendingSuggestion.id;
+              setStanding(null);
+            }}
+          >
+            {/* The engine's own sentence, verbatim: no trimming, no ellipsis and
+                no re-wording. It is what the engine says the button does, and a
+                paraphrase here would be this component answering on its behalf. */}
+            <p
+              className="hz-approval-bar__confirm-offer"
+              id={confirmTitleId}
+              data-testid="approval-bar-confirm-offer"
+            >
+              {pendingSuggestion.text}
+            </p>
+            {/* The consequence, in this interface's words. It states what is true
+                -- the rule is the engine's and outlives this bar -- and promises
+                nothing about undoing it. */}
+            <p className="hz-approval-bar__confirm-note">
+              {t("component.message.approvalPersisted")}
+            </p>
+            <div className="hz-approval-bar__confirm-actions">
               <button
-                key={suggestion.id}
                 type="button"
-                className="hz-approval-bar__suggestion"
-                data-suggestion-id={suggestion.id}
+                className="hz-approval-bar__confirm-accept"
+                data-testid="approval-bar-confirm-accept"
                 onClick={() =>
                   onAnswer({
                     kind: "suggestion",
                     requestId: approval.requestId,
-                    suggestionId: suggestion.id,
+                    suggestionId: pendingSuggestion.id,
                   })
                 }
               >
-                {suggestion.text}
+                {t("component.message.approvalConfirm")}
               </button>
-            ))}
+              <button
+                ref={cancelRef}
+                type="button"
+                className="hz-approval-bar__confirm-cancel"
+                data-testid="approval-bar-confirm-cancel"
+                onClick={() => {
+                  returnFocusTo.current = pendingSuggestion.id;
+                  setStanding(null);
+                }}
+              >
+                {t("component.message.approvalCancel")}
+              </button>
+            </div>
           </div>
-        ) : (
-          <>
-            <p className="hz-approval-bar__note">{t("component.message.approvalNoSuggestions")}</p>
-            {/* The engine has a standing offer this bar can carry: allow this one
-                request and accept nothing further. It is drawn here rather than
-                among the offers because it is not one of them. */}
-            <button
-              type="button"
-              className="hz-approval-bar__allow-once"
-              data-testid="approval-bar-allow-once"
-              onClick={() => onAnswer({ kind: "allow", requestId: approval.requestId })}
-            >
-              {t("component.message.approvalAllowOnce")}
-            </button>
-          </>
         )}
+        {/* The engine's offers, in the engine's order, with the engine's words. No
+            button is invented here and none is added when the list is empty. */}
+        {pendingSuggestion !== null ? null : offers}
         {/* Refusing, always available and never one of the offers. */}
         <button
           type="button"
