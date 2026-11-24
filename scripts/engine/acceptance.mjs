@@ -27,11 +27,11 @@ import { tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ENGINE_BUNDLE_PATH as BUNDLE_PATH } from "./engine-artifact.mjs";
+
 /** This script and the repo root derived from it, never from cwd. */
 const SELF_PATH = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(SELF_PATH), "..", "..");
-/** Unpacked engine entry point produced by scripts/engine/fetch-engine.mjs. */
-const BUNDLE_PATH = path.join(REPO_ROOT, "_research", "engine-0.6.0", "package", "haruyuki.js");
 /** Watchdog preload shipped with the package. */
 const WATCHDOG_PATH = path.join(REPO_ROOT, "packages", "core", "src", "runtime", "watchdog.cjs");
 /** Resolution base for `ws`. */

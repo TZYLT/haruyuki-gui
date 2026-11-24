@@ -19,6 +19,7 @@ import { cp, mkdir, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ENGINE_DIR } from "./engine-artifact.mjs";
 import { pruneEngine } from "./prune.mjs";
 
 /** Script location; repository root derived from it. */
@@ -42,9 +43,7 @@ const WATCHDOG_SOURCE = path.join(REPO_ROOT, "packages", "core", "src", "runtime
  * @returns {Promise<{ engineDir: string, watchdogPath: string, targetDir: string }>}
  */
 export async function stageRuntime(options = {}) {
-  const sourceDir = path.resolve(
-    options.sourceDir ?? path.join(REPO_ROOT, "_research", "engine-0.6.0", "package"),
-  );
+  const sourceDir = path.resolve(options.sourceDir ?? path.join(ENGINE_DIR, "package"));
   const targetDir = path.resolve(
     options.targetDir ?? path.join(REPO_ROOT, "apps", "desktop", "runtime"),
   );
@@ -94,7 +93,7 @@ export async function stageRuntime(options = {}) {
 /** Parse the CLI; unknown flags fail instead of being ignored. */
 function parseArgs(argv) {
   const options = {
-    sourceDir: path.join(REPO_ROOT, "_research", "engine-0.6.0", "package"),
+    sourceDir: path.join(ENGINE_DIR, "package"),
     targetDir: path.join(REPO_ROOT, "apps", "desktop", "runtime"),
     platform: process.platform,
     arch: process.arch,

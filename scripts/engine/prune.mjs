@@ -9,8 +9,8 @@
  * is reverted, not defended.
  *
  * The source tree is never modified. `stage-runtime.mjs` calls this with a
- * target under `apps/desktop/runtime/`, so `_research/engine-0.6.0/package`
- * remains the untouched B1 artifact.
+ * target under `apps/desktop/runtime/`, so the unpacked artifact under
+ * `_research/` remains untouched.
  *
  * Rules (win32-x64 is the shipping target):
  *
@@ -26,6 +26,8 @@
 import { cp, lstat, readdir, rm, rmdir, stat, unlink } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { ENGINE_DIR, ENGINE_VERSION } from "./engine-artifact.mjs";
 
 /** Script location; repository root derived from it, never from cwd. */
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
@@ -276,8 +278,8 @@ function mib(bytes) {
 /** Parse the CLI; unknown flags fail instead of being ignored. */
 function parseArgs(argv) {
   const options = {
-    sourceDir: path.join(REPO_ROOT, "_research", "engine-0.6.0", "package"),
-    targetDir: path.join(REPO_ROOT, "_research", "engine-0.6.0-pruned"),
+    sourceDir: path.join(ENGINE_DIR, "package"),
+    targetDir: path.join(REPO_ROOT, "_research", `engine-${ENGINE_VERSION}-pruned`),
     platform: process.platform,
     arch: process.arch,
     dropDts: false,

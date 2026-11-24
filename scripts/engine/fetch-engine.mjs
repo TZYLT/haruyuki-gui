@@ -19,8 +19,12 @@
  * not ship in the tarball, so either one aborts the install.
  *
  * Usage:
- *   node scripts/engine/fetch-engine.mjs            # -> <repo>/_research/engine-0.6.0
+ *   node scripts/engine/fetch-engine.mjs            # -> <repo>/_research/engine-<published>
  *   node scripts/engine/fetch-engine.mjs --out <dir>
+ *
+ * This fetches from npm, so its version is the newest *published* one. That is not
+ * always the version the contract pins -- a pin whose source is a clone is a commit
+ * that npm never shipped. See `PUBLISHED_ENGINE_VERSION` below.
  *
  * Idempotency: if <out>/package/haruyuki.js already exists the script reports
  * the paths it would have produced and exits 0 without touching the network.
@@ -47,8 +51,23 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Pinned engine version. Must stay equal to the version the contract snapshot pins. */
-const ENGINE_VERSION = "0.6.0";
+/**
+ * The newest engine version published to npm.
+ *
+ * Deliberately **not** read from the contract snapshot, and that asymmetry is the
+ * point of this comment. The contract can pin a build that was never published: the
+ * snapshot records where it came from, and a `source: "clone"` pin is a commit in
+ * the engine's own repository. `npm pack` cannot produce those, so following the
+ * contract here fails with `ETARGET` -- the artifact exists locally, is the right
+ * one, and this script cannot fetch it because there is nothing to fetch.
+ *
+ * So this is the last published version, and it exists only for the case where no
+ * unpacked artifact is present at all. Every consumer of the *artifact* reads
+ * `engine-artifact.mjs`, which follows the contract. The two disagree by design
+ * whenever the pin came from a clone, and the disagreement is visible here rather
+ * than being papered over by a single constant used for both jobs.
+ */
+const PUBLISHED_ENGINE_VERSION = "0.6.0";
 
 /** npm package name of the engine build. */
 const ENGINE_PACKAGE = "haruyuki";
@@ -112,7 +131,7 @@ function timed(label, step) {
  * @returns {string} directory that will receive the artifact
  */
 function parseOutDir(argv) {
-  let out = path.join(REPO_ROOT, "_research", `engine-${ENGINE_VERSION}`);
+  let out = path.join(REPO_ROOT, "_research", `engine-${PUBLISHED_ENGINE_VERSION}`);
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -257,7 +276,7 @@ function main() {
   const packageDir = path.join(outDir, "package");
   const entryPoint = path.join(packageDir, "haruyuki.js");
 
-  log(`engine ${ENGINE_PACKAGE}@${ENGINE_VERSION}`);
+  log(`engine ${ENGINE_PACKAGE}@${PUBLISHED_ENGINE_VERSION}`);
   log(`repo root  ${REPO_ROOT}`);
   log(`output dir ${outDir}`);
 
@@ -290,7 +309,7 @@ function main() {
 
   try {
     const packOutput = timed("pack", () =>
-      run("npm", ["pack", `${ENGINE_PACKAGE}@${ENGINE_VERSION}`, "--json"], {
+      run("npm", ["pack", `${ENGINE_PACKAGE}@${PUBLISHED_ENGINE_VERSION}`, "--json"], {
         cwd: stagingDir,
         timeoutMs: 300_000,
       }),
@@ -311,9 +330,9 @@ function main() {
 
     const extractedVersion = readExtractedVersion(packageDir);
     log(`package version ${extractedVersion}`);
-    if (extractedVersion !== ENGINE_VERSION) {
+    if (extractedVersion !== PUBLISHED_ENGINE_VERSION) {
       throw new Error(
-        `version mismatch: wanted ${ENGINE_VERSION}, tarball contains ${extractedVersion}`,
+        `version mismatch: wanted ${PUBLISHED_ENGINE_VERSION}, tarball contains ${extractedVersion}`,
       );
     }
 
@@ -382,7 +401,7 @@ function main() {
 
     // Last step of the whole run: the marker is the only claim that both the
     // extract and the install finished.
-    writeFileSync(completionMarker(packageDir), `${ENGINE_VERSION}\n`, "utf8");
+    writeFileSync(completionMarker(packageDir), `${PUBLISHED_ENGINE_VERSION}\n`, "utf8");
   } finally {
     // Single-point cleanup: drop every tarball in the staging directory, then
     // remove the now-empty directory. No recursive delete.

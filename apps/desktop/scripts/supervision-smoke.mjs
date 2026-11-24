@@ -42,6 +42,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ENGINE_BUNDLE_PATH } from "../../../scripts/engine/engine-artifact.mjs";
+
 /** This script, and the repository root derived from it -- never from cwd. */
 const SELF_PATH = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(SELF_PATH), "..", "..", "..");
@@ -54,13 +56,7 @@ const DEFAULT_ELECTRON_BIN =
     : path.join(REPO_ROOT, "node_modules", "electron", "dist", "electron");
 
 /** The engine package unpacked by `scripts/engine/fetch-engine.mjs`. */
-const DEFAULT_ENGINE_BUNDLE = path.join(
-  REPO_ROOT,
-  "_research",
-  "engine-0.6.0",
-  "package",
-  "haruyuki.js",
-);
+const DEFAULT_ENGINE_BUNDLE = ENGINE_BUNDLE_PATH;
 
 /** The probe bundle this script builds and runs. */
 const PROBE_PATH = path.join(DESKTOP_DIR, "dist", "probe", "supervision-probe.cjs");

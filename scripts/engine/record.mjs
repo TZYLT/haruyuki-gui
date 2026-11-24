@@ -64,9 +64,12 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { ENGINE_BUNDLE_PATH } from "./engine-artifact.mjs";
+
 const SELF_PATH = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(SELF_PATH), "..", "..");
-const BUNDLE_PATH = path.join(REPO_ROOT, "_research", "engine-0.6.0", "package", "haruyuki.js");
+const BUNDLE_PATH = ENGINE_BUNDLE_PATH;
 const CORE_PACKAGE_JSON = path.join(REPO_ROOT, "packages", "core", "package.json");
 const FETCH_HINT = "node scripts/engine/fetch-engine.mjs";
 const RAW_ROOT = path.join(REPO_ROOT, "_research", "engine-raw");

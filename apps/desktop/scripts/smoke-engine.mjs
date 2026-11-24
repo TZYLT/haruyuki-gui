@@ -33,6 +33,8 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { ENGINE_BUNDLE_PATH } from "../../../scripts/engine/engine-artifact.mjs";
+
 /**
  * This script, and the repository root derived from it -- never from cwd.
  *
@@ -45,7 +47,7 @@ const SELF_PATH = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(SELF_PATH), "..", "..", "..");
 
 /** The unpacked engine produced by scripts/engine/fetch-engine.mjs. */
-const BUNDLE_PATH = path.join(REPO_ROOT, "_research", "engine-0.6.0", "package", "haruyuki.js");
+const BUNDLE_PATH = ENGINE_BUNDLE_PATH;
 
 /** The Electron binary the shell is launched with. */
 const ELECTRON_BIN = path.join(REPO_ROOT, "node_modules", "electron", "dist", "electron.exe");

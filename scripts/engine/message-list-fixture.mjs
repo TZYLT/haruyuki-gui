@@ -67,13 +67,14 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
+import { ENGINE_BUNDLE_PATH } from "./engine-artifact.mjs";
 import { writeHome } from "./fixtures-home.mjs";
 import messageList from "./scenarios/message-list.mjs";
 
 const SELF_PATH = fileURLToPath(import.meta.url);
 const REPO_ROOT = path.resolve(path.dirname(SELF_PATH), "..", "..");
 const RECORD_SCRIPT = path.join(REPO_ROOT, "scripts", "engine", "record.mjs");
-const BUNDLE_PATH = path.join(REPO_ROOT, "_research", "engine-0.6.0", "package", "haruyuki.js");
+const BUNDLE_PATH = ENGINE_BUNDLE_PATH;
 const FETCH_HINT = "node scripts/engine/fetch-engine.mjs";
 const DEFAULT_OUT = path.join(
   REPO_ROOT,

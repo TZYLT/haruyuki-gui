@@ -40,12 +40,14 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
+import { ENGINE_DIR } from "../../../scripts/engine/engine-artifact.mjs";
+
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const DESKTOP_DIR = path.resolve(path.dirname(SCRIPT_PATH), "..");
 const REPO_ROOT = path.resolve(DESKTOP_DIR, "..", "..");
 
 /** Where the engine artifact lands before `stage-runtime` copies it. */
-const ENGINE_ARTIFACT = path.join(REPO_ROOT, "_research", "engine-0.6.0");
+const ENGINE_ARTIFACT = ENGINE_DIR;
 
 /** Files that are not part of the shipped engine and must not reach the lock. */
 const NOT_SHIPPED = new Set([".bin"]);
