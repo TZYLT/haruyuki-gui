@@ -30,7 +30,7 @@
 import { createContext, useContext, type ReactElement, type ReactNode } from "react";
 import { createElement } from "react";
 
-import type { SubagentEntity } from "@haruyuki/protocol";
+import type { ApprovalEntity, SubagentEntity } from "@haruyuki/protocol";
 
 import type { SessionFacts } from "../page/session-facts.js";
 
@@ -82,17 +82,21 @@ export interface FrameSessionFacts extends SessionFacts {
  * @returns the bag, with unknown fields absent
  */
 export function sessionFactsOf(facts: {
-  readonly pendingApprovals?: readonly unknown[];
+  readonly pendingApprovals?: readonly ApprovalEntity[];
   readonly queuedCount?: number;
   readonly subagents?: readonly SubagentEntity[];
   readonly topicBoundaries?: readonly TopicBoundaryReading[];
   readonly onOpenTranscript?: (subagentId: string) => void;
   readonly transcript?: ReactNode;
 }): FrameSessionFacts {
+  // Each field is spread from a *narrowed* value, not from the input property.
+  // Spreading an optional property carries its `undefined` into the result's
+  // type, which consumers compiling with `exactOptionalPropertyTypes` reject --
+  // and this package's own typecheck does not, because it turns that flag off.
+  // The narrowing below is what keeps this file honest for its consumers rather
+  // than merely for itself.
   return {
-    ...(facts.pendingApprovals === undefined
-      ? {}
-      : { pendingApprovals: facts.pendingApprovals as SessionFacts["pendingApprovals"] }),
+    ...(facts.pendingApprovals === undefined ? {} : { pendingApprovals: facts.pendingApprovals }),
     ...(facts.queuedCount === undefined ? {} : { queuedCount: facts.queuedCount }),
     ...(facts.subagents === undefined ? {} : { subagents: facts.subagents }),
     ...(facts.topicBoundaries === undefined ? {} : { topicBoundaries: facts.topicBoundaries }),

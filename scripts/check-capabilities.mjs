@@ -57,6 +57,12 @@ const ALLOWLIST = new Map([
     "apps/vscode/src/host/conversation-commands.ts",
     ["agent.list", "conversation.list", "message.list"],
   ],
+  // Reading a conversation's topic index is one call per shell, and its answer is
+  // parsed in the core package, so the name lives in the module that builds the
+  // request rather than in the renderer that asks for it. The panel cannot name it
+  // from the webview: the command layer is the only place a wire name belongs, and
+  // the panel's page asks by message kind instead.
+  ["apps/vscode/src/host/topic-commands.ts", ["topic.list"]],
 ]);
 const SOURCE = /\.(ts|tsx)$/;
 
