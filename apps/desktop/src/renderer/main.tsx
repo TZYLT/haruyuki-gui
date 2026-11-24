@@ -76,6 +76,9 @@ import { ApprovalsHost, APPROVALS_INSTANCE_ID } from "./approvals-host.js";
 import { createApprovalsStore } from "./approvals.js";
 import { QueueCountHost, QUEUE_COUNT_INSTANCE_ID } from "./queue-count-host.js";
 import { createQueueCountStore } from "./queue-count.js";
+import { SessionFactsHost } from "./session-facts-host.js";
+import { createSubagentsStore, SUBAGENTS_INSTANCE_ID } from "./subagents.js";
+import { createTopicBoundariesStore } from "./topics.js";
 import { ConversationTransportHost } from "./conversation-transport-host.js";
 import { CrashPage, parseCrashParams } from "./crash-page.js";
 import { DiagnosticsPanel } from "./diagnostics-panel.js";
@@ -295,6 +298,27 @@ const queueCount = createQueueCountStore({
   log: (code) => console.debug("queuedCount", code),
 });
 
+/**
+ * The subagent runs of the conversation on screen, built once; see
+ * `subagents.ts`.
+ *
+ * Built here rather than inside the frame because its answers are `session.result`
+ * frames the bridge hands to `onSessionView` below, which runs before any
+ * component exists: a store the boundary built for itself would never see the
+ * answer to its own question.
+ */
+const subagents = createSubagentsStore({
+  bridge: shellBridge ?? null,
+  instanceId: SUBAGENTS_INSTANCE_ID,
+  log: (code) => console.debug("subagents", code),
+});
+
+/** The topic boundaries of the conversation on screen, built once; see `topics.ts`. */
+const topics = createTopicBoundariesStore({
+  bridge: shellBridge ?? null,
+  log: (code) => console.debug("topics", code),
+});
+
 // Notices surface in the panel, one terminal at a time. The two callbacks used to
 // be the same `console.info` twice, and only one of them was ever reached: the
 // router's `onNotice` fires from `router.notice()`, which nothing calls -- the
@@ -455,6 +479,9 @@ if (shellBridge !== undefined && terminalRouter !== null) {
     onSessionView: (payload) => {
       approvals.receive(payload);
       queueCount.receive(payload);
+      // A `session.result` rather than a `session.view`: the subagent reading is
+      // pulled (see `subagents.ts`), and this is the arm its answers arrive on.
+      subagents.receive(payload);
     },
     onLayoutSnapshot: (body: LayoutSnapshotBody) => {
       const doc = body.items[0];
@@ -758,8 +785,20 @@ function ConversationFeedBoundary({ children }: { children: ReactNode }): ReactE
             conversationId={resolved?.conversationId ?? null}
           >
             {/* The live half, inside both, so a frame and a send agree about
-                which conversation the page is showing. */}
-            <LiveFeedBoundary live={liveFeed}>{children}</LiveFeedBoundary>
+                which conversation the page is showing. The session facts sit
+                inside it for the same reason and one of their own: the turn-end
+                edge they re-read on is the live feed's own `streaming` flag. */}
+            <LiveFeedBoundary live={liveFeed}>
+              <SessionFactsHost
+                bridge={shellBridge ?? null}
+                subagents={subagents}
+                topics={topics}
+                agentId={resolved?.agentId ?? null}
+                conversationId={resolved?.conversationId ?? null}
+              >
+                {children}
+              </SessionFactsHost>
+            </LiveFeedBoundary>
           </ConversationTransportHost>
         </QueueCountHost>
       </ApprovalsHost>

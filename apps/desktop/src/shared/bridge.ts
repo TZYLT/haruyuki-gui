@@ -282,6 +282,43 @@ export interface ConversationHistoryReply {
 }
 
 /**
+ * What the renderer asks for: the topic boundaries of one conversation.
+ *
+ * The pair is required for the same reason the history request requires it: the
+ * engine owns both ids, and on the implicit `default` conversation it refuses a
+ * request that does not name the owning agent -- the backend resolves a listed
+ * conversation's owner itself, but the default one is keyed per agent and is
+ * never listed, so a request without the agent's id answers "not found".
+ */
+export interface TopicBoundariesRequest {
+  /** The engine's id for the agent that owns the conversation. */
+  readonly agentId: string;
+  /** The engine's conversation id. */
+  readonly conversationId: string;
+}
+
+/**
+ * What the main process answers: the boundaries, or the reason there are none.
+ *
+ * Only the two fields a divider is drawn from cross the bridge. The engine's
+ * answer carries far more per block -- token counts, index ranges, absorbed
+ * titles -- and none of it is drawn, so none of it travels: a wider payload is a
+ * wider thing for the renderer to narrow, and the divisions are the main
+ * process's parse to make.
+ *
+ * `error` is a sentence rather than a code, for the reason the history reply's is:
+ * the engine's own text is the only thing that can say why a listing was refused,
+ * and the renderer has no engine vocabulary to translate a code with. A non-null
+ * `error` always comes with no boundaries.
+ */
+export interface TopicBoundariesReply {
+  /** Where each named topic ends, oldest first. */
+  readonly boundaries: readonly { boundaryMessageId: string; title: string | null }[];
+  /** Why no boundaries could be read, or `null` when they were. */
+  readonly error: string | null;
+}
+
+/**
  * The bridge protocol version this shell speaks.
  *
  * C5's handshake compares `bridgeVersion` with exact equality and never parses
@@ -317,6 +354,7 @@ export const BRIDGE_CHANNEL_NAMES = Object.freeze({
   prefsState: "bridge:control.prefs.state",
   conversationHistory: "bridge:control.conversation.history",
   conversationSend: "bridge:control.conversation.send",
+  topicBoundaries: "bridge:control.topic.boundaries",
   approvalAnswer: "bridge:control.approval.answer",
   draftRead: "bridge:control.draft.read",
   draftWrite: "bridge:control.draft.write",
@@ -379,6 +417,11 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // blocks, not messages, because the content model belongs to a Node package the
   // renderer may only type-import.
   CONVERSATION_HISTORY_CHANNEL,
+  // The topic boundaries of one conversation, parsed in the main process. The
+  // parse reads an engine answer and the engine's own `topic_list` wire, so it
+  // lives beside the history parse for the same reason: the renderer may
+  // type-import the Node packages and never value-import them.
+  BRIDGE_CHANNEL_NAMES.topicBoundaries,
   // Sending one message into the conversation the page is showing. The reply is
   // the dispatcher's three arms, not a boolean: a page has to be able to say why
   // a message did not leave.

@@ -203,6 +203,10 @@ describe("allowlist", () => {
       "bridge:control.prefs.save",
       "bridge:control.prefs.state",
       "bridge:control.conversation.history",
+      // The topic index of one conversation. It travels as boundaries rather than
+      // as the engine's blocks for the same reason the history page travels as
+      // blocks: the parse needs a Node package the renderer may not load.
+      "bridge:control.topic.boundaries",
       // The chat triplet: one message out, and the draft read/write pair the
       // page types into. Added with the conversation page's composer, and listed
       // here because this assertion is where a channel addition is declared.
