@@ -142,6 +142,8 @@ function populated(): SessionSnapshot {
         subagentId: "sub-a",
         parentAgentId: "agent-a",
         conversationId: "conv-a",
+        type: null,
+        description: null,
         status: "running",
         totalTokens: 12,
         durationMs: 34,

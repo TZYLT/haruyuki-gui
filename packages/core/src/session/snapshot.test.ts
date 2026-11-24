@@ -93,6 +93,8 @@ function populated(): SessionSnapshot {
     subagentId: "sub-a",
     parentAgentId: "agent-a",
     conversationId: "conv-a",
+    type: "General-purpose",
+    description: "summarise the change",
     status: "running",
     totalTokens: 0,
     durationMs: 0,

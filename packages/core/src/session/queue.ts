@@ -450,6 +450,11 @@ function composeSubagent(
     // spells it `null`; nothing is made up to fill it in.
     parentAgentId: readId(record["parent_agent_id"]) ?? readId(record["parentAgentId"]),
     conversationId: readId(record["conversation_id"]) ?? readId(record["conversationId"]),
+    // The engine's own label for the run, read through the same id rule as
+    // `error`: a present-but-blank string is "the engine named none", not a
+    // value worth publishing, so `type` and `description` agree on that.
+    type: readId(record["subagent_type"]) ?? readId(record["subagentType"]),
+    description: readId(record["description"]),
     status,
     totalTokens: numberOrZero(record["total_tokens"] ?? record["totalTokens"], counts),
     durationMs: numberOrZero(record["duration_ms"] ?? record["durationMs"], counts),

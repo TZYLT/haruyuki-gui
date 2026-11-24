@@ -114,6 +114,8 @@ function subagent(
     subagentId,
     parentAgentId,
     conversationId,
+    type: null,
+    description: null,
     status: "running",
     totalTokens: 10,
     durationMs: 20,

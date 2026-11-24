@@ -119,6 +119,10 @@ export type SubagentEntity = {
   readonly subagentId: string;
   readonly parentAgentId: string | null;
   readonly conversationId: string | null;
+  /** The engine's type ("General-purpose", ...), or null when it named none. */
+  readonly type: string | null;
+  /** The engine's description, or null. */
+  readonly description: string | null;
   readonly status: "pending" | "running" | "completed" | "error";
   readonly totalTokens: number;
   readonly durationMs: number;

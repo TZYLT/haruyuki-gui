@@ -204,6 +204,7 @@ describe("a subagent list is a snapshot with a closed status set", () => {
     return {
       subagent_id: id,
       subagent_type: "General-purpose",
+      description: "scenario for the fold",
       status,
       parent_agent_id: "agent-1",
       conversation_id: "conv-1",
@@ -259,6 +260,8 @@ describe("a subagent list is a snapshot with a closed status set", () => {
         subagentId: "s-1",
         parentAgentId: "agent-1",
         conversationId: "conv-1",
+        type: "General-purpose",
+        description: "scenario for the fold",
         status: "completed",
         totalTokens: 9192,
         durationMs: 12,
@@ -284,12 +287,76 @@ describe("a subagent list is a snapshot with a closed status set", () => {
         subagentId: "subagent-1794661146742-1",
         parentAgentId: "agent-local-6fdb12c0-b2c6-419d-98c6-36fbc983bd31",
         conversationId: "default",
+        type: "General-purpose",
+        description: "a3 subagent scenario",
         status: "completed",
         totalTokens: 9192,
         durationMs: 2471,
         error: null,
       },
     ]);
+  });
+
+  it("keeps the type and the description the engine sends", () => {
+    const table = createSubagentTable();
+
+    table.apply(changeOf("state.subagents", { subagents: [row("s-1", "running")] }));
+
+    expect(table.subagents("conv-1")?.[0]?.type).toBe("General-purpose");
+    expect(table.subagents("conv-1")?.[0]?.description).toBe("scenario for the fold");
+  });
+
+  it("publishes null for both labels when the row names neither", () => {
+    const table = createSubagentTable();
+
+    table.apply(
+      changeOf("state.subagents", {
+        subagents: [{ subagent_id: "s-1", status: "running", total_tokens: 1, duration_ms: 2 }],
+      }),
+    );
+
+    // Absent is a fact: nothing is invented to stand in for a label the engine
+    // did not send.
+    expect(table.subagents("conv-1")?.[0]?.type).toBeNull();
+    expect(table.subagents("conv-1")?.[0]?.description).toBeNull();
+  });
+
+  it("accepts the camelCase type fallback", () => {
+    const table = createSubagentTable();
+
+    table.apply(
+      changeOf("state.subagents", {
+        subagents: [
+          {
+            subagent_id: "s-1",
+            subagentType: "Explore",
+            description: "find the fold",
+            status: "completed",
+          },
+        ],
+      }),
+    );
+
+    expect(table.subagents("conv-1")?.[0]?.type).toBe("Explore");
+    expect(table.subagents("conv-1")?.[0]?.description).toBe("find the fold");
+  });
+
+  it("treats a blank label the way it treats a blank error: no value", () => {
+    const table = createSubagentTable();
+
+    table.apply(
+      changeOf("state.subagents", {
+        subagents: [
+          { subagent_id: "s-1", subagent_type: "", description: "", error: "", status: "error" },
+        ],
+      }),
+    );
+
+    // `readId` is the rule for every id-like field here, so an empty string is
+    // not published as a label a page would render as an empty heading.
+    expect(table.subagents("conv-1")?.[0]?.type).toBeNull();
+    expect(table.subagents("conv-1")?.[0]?.description).toBeNull();
+    expect(table.subagents("conv-1")?.[0]?.error).toBeNull();
   });
 });
 

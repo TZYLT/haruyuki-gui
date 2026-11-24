@@ -104,6 +104,8 @@ const subagent: SubagentEntity = {
   subagentId: "sub-1",
   parentAgentId: null,
   conversationId: null,
+  type: null,
+  description: null,
   status: "pending",
   totalTokens: 0,
   durationMs: 0,
