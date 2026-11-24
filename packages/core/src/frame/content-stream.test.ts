@@ -15,7 +15,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import type { Block, ContentUpdateBody, Frame } from "@haruyuki/protocol";
+import type { Block, ContentUpdateBody, Frame, ToolCallBlock } from "@haruyuki/protocol";
 
 import type { MergerChange } from "../merge/types.js";
 import {
@@ -515,5 +515,102 @@ describe("robustness", () => {
     const { stream } = collect();
 
     expect(stream.stats()).toEqual({ frames: 0, dropped: 0 });
+  });
+});
+
+describe("the answer to a waiting approval", () => {
+  /**
+   * Put one tool call into the waiting state on a stream.
+   *
+   * @returns the stream and the frames it emitted so far
+   */
+  function withWaitingCall(): {
+    readonly stream: ReturnType<typeof createContentStream>;
+    readonly frames: Frame[];
+  } {
+    const { stream, frames } = collect();
+
+    stream.ingest(
+      final(
+        "m-tool",
+        "approval_request_message",
+        { tool_call: { tool_call_id: "call_1", name: "Bash", arguments: "{}" } },
+        1,
+      ),
+    );
+
+    frames.length = 0;
+
+    return { stream, frames };
+  }
+
+  /** The tool-call blocks a frame carries, flattened over its upserts. */
+  function toolCallsIn(frames: readonly Frame[]): readonly ToolCallBlock[] {
+    return frames.flatMap((frame) => {
+      const body = frame.body as ContentUpdateBody;
+
+      return body.upserts.filter((block): block is ToolCallBlock => block.type === "tool_call");
+    });
+  }
+
+  it("moves the waiting call to running when the answer permits it", () => {
+    // The defect: the engine sends nothing between an answer and the result, so
+    // without this the card kept claiming it was waiting for a reader who had
+    // already answered -- for as long as the tool ran, and permanently for a tool
+    // that never returns a result.
+    const { stream, frames } = withWaitingCall();
+
+    stream.applyApprovalAnswers("conv-1", [{ toolCallId: "call_1", approved: true }]);
+
+    const calls = toolCallsIn(frames);
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.status).toBe("running");
+  });
+
+  it("closes the call when the answer refuses it", () => {
+    const { stream, frames } = withWaitingCall();
+
+    stream.applyApprovalAnswers("conv-1", [{ toolCallId: "call_1", approved: false }]);
+
+    expect(toolCallsIn(frames)[0]?.status).toBe("error");
+  });
+
+  it("says nothing about a conversation it has never drawn", () => {
+    // An answer for another conversation's request must not build a model for it
+    // and must not surface on the page that is on screen.
+    const { stream, frames } = withWaitingCall();
+
+    stream.applyApprovalAnswers("conv-other", [{ toolCallId: "call_1", approved: true }]);
+
+    expect(frames).toHaveLength(0);
+  });
+
+  it("says nothing when the call is already past the gate", () => {
+    const { stream, frames } = withWaitingCall();
+
+    stream.applyApprovalAnswers("conv-1", [{ toolCallId: "call_1", approved: true }]);
+    frames.length = 0;
+
+    stream.applyApprovalAnswers("conv-1", [{ toolCallId: "call_1", approved: true }]);
+
+    // Already moved; a second claim has nothing left to correct, and re-emitting
+    // would make every repeat press look like progress.
+    expect(frames).toHaveLength(0);
+  });
+
+  it("keeps the frame shape a real update uses, so a store cannot tell them apart", () => {
+    const { stream, frames } = withWaitingCall();
+
+    stream.applyApprovalAnswers("conv-1", [{ toolCallId: "call_1", approved: true }]);
+
+    const body = frames[0]?.body as ContentUpdateBody;
+
+    expect(frames[0]?.t).toBe("content.update");
+    expect(frames[0]?.ch).toBe("stream");
+    expect(body.conversationId).toBe("conv-1");
+    expect(body.messageId).toBe("m-tool");
+    // Not a completion: the call has started, it has not finished.
+    expect(body.complete).toBe(false);
   });
 });

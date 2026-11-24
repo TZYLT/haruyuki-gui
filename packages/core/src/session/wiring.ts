@@ -32,6 +32,7 @@
  */
 
 import type {
+  ApprovalEntity,
   ControlFrame,
   Frame,
   SelectRequest,
@@ -97,6 +98,14 @@ export interface SessionWiring {
    * @returns whether a waiting row was actually resolved
    */
   resolveApproval(requestId: string): boolean;
+
+  /**
+   * Answer one request and hand back the entity it held.
+   *
+   * @param requestId the request that was answered
+   * @returns the entity as it was before resolving, or `null`
+   */
+  settleApproval(requestId: string): ApprovalEntity | null;
 
   /** Release every live subscription; idempotent, and never throws. */
   dispose(): void;
@@ -536,5 +545,26 @@ export function createSessionWiring(options: SessionWiringOptions): SessionWirin
     }
   }
 
-  return { onControlFrame, onMergerChange, dispose, withheldPushes, resolveApproval };
+  /**
+   * Answer one request and hand back what it was.
+   *
+   * @param requestId the request that was answered
+   * @returns the entity as it was before resolving, or `null`
+   */
+  function settleApproval(requestId: string): ApprovalEntity | null {
+    try {
+      return store.settleApproval(requestId);
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    onControlFrame,
+    onMergerChange,
+    dispose,
+    withheldPushes,
+    resolveApproval,
+    settleApproval,
+  };
 }

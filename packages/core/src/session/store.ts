@@ -537,12 +537,32 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
     },
 
     resolveApproval(requestId) {
+      return this.settleApproval(requestId) !== null;
+    },
+
+    /**
+     * Answer one request and hand back what it was.
+     *
+     * The entity is returned rather than a boolean because the caller that
+     * delivered the answer needs the `toolCallId`: the engine sends nothing
+     * between an answer and the result, so the block has to be moved out of the
+     * approval gate by the shell that knows the answer left. A boolean would leave
+     * it to look the request up again in a table that has already forgotten it --
+     * `resolve` moves the row to the finished set, and a caller racing that would
+     * read nothing.
+     *
+     * @param requestId the request that was answered
+     * @returns the entity as it was before being resolved, or `null`
+     */
+    settleApproval(requestId) {
       // Answered here rather than learned from the engine: an answered request
       // just stops appearing in later device snapshots, and a page reading the
       // live set would keep drawing its bar until one arrived - long enough for a
       // reader to press the same button twice.
       try {
-        if (!approvals.resolve(requestId)) return false;
+        const entity = approvals.get(requestId);
+
+        if (!approvals.resolve(requestId)) return null;
 
         markDirty("approvals");
 
@@ -550,11 +570,11 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
         // the page drawing a bar for a request that is already answered.
         publish();
 
-        return true;
+        return entity;
       } catch {
         // The table documents that it does not throw. If that regresses, one
         // answer must cost one answer rather than the store.
-        return false;
+        return null;
       }
     },
 

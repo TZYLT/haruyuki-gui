@@ -53,6 +53,7 @@ import {
 } from "./reasoning.js";
 import { sanitizeBlock, sanitizeUpdate } from "./sanitize.js";
 import {
+  applyApprovalAnswers,
   clearTools,
   createToolTable,
   incompleteForRun,
@@ -192,6 +193,33 @@ export function createContentModel(options: ContentModelOptions = {}): ContentMo
         state.parsedMessages += messages.length;
         recordBlocks(state, blocks);
         return blocks;
+      } catch {
+        return [];
+      }
+    },
+
+    applyApprovalAnswers(answers) {
+      try {
+        // One update per message, because `ContentUpdate` is a per-message
+        // statement: a batch can answer calls that belong to different messages,
+        // and folding them together would file each block under the wrong one.
+        const byMessage = new Map<string, Block[]>();
+
+        for (const update of applyApprovalAnswers(state.tools, answers)) {
+          const held = byMessage.get(update.messageId);
+
+          if (held === undefined) {
+            byMessage.set(update.messageId, [sanitizeBlock(update.block)]);
+          } else {
+            held.push(sanitizeBlock(update.block));
+          }
+        }
+
+        return [...byMessage].map(([messageId, upserts]) => ({
+          messageId,
+          upserts,
+          removes: [],
+        }));
       } catch {
         return [];
       }

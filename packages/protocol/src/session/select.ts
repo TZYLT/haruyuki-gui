@@ -12,6 +12,7 @@
  */
 
 import type {
+  ApprovalEntity,
   ContextView,
   MergerChange,
   SessionSelectCode,
@@ -143,6 +144,24 @@ export interface SessionStore {
    * @returns whether a waiting row was actually resolved
    */
   resolveApproval(requestId: string): boolean;
+
+  /**
+   * Answer one request and hand back the entity it held.
+   *
+   * Same act as {@link resolveApproval}, but the caller also needs to know *which
+   * call* it just answered. The engine sends nothing between an answer and the
+   * result, so the only way a block leaves "waiting for approval" is for the side
+   * that delivered the answer to say so -- and that side holds a request id, while
+   * the block is keyed by tool call id.
+   *
+   * Returning the entity rather than a boolean is what makes that possible: the
+   * row moves out of the waiting set as part of resolving, so a caller that
+   * resolved first and looked it up afterwards would read nothing.
+   *
+   * @param requestId the request that was answered
+   * @returns the entity as it was before resolving, or `null` when nothing was waiting
+   */
+  settleApproval(requestId: string): ApprovalEntity | null;
 
   /** The connection boundary: advance the epoch, re-emit to live subscriptions, keep the dedupe table. */
   rebase(): void;

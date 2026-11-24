@@ -82,7 +82,7 @@ export function noteConversation(conversationId: string): void {
  */
 export function serviceDeps(): {
   readonly onConversation: (pair: { readonly conversationId: string }) => void;
-  readonly resolveApproval?: (requestId: string) => boolean;
+  readonly resolveApproval?: (requestId: string, approved: boolean) => boolean;
   readonly drafts?: {
     handleDraftGet(conversationId: string): Promise<{ text: string | null }>;
     handleDraftSet(conversationId: string, text: string): Promise<unknown>;
@@ -99,8 +99,32 @@ export function serviceDeps(): {
     ...(built.current === null
       ? {}
       : {
-          resolveApproval: (requestId: string) =>
-            built.current?.session.resolveApproval(requestId) ?? false,
+          resolveApproval: (requestId: string, approved: boolean): boolean => {
+            const held = built.current;
+
+            if (held === null) return false;
+
+            const entity = held.session.settleApproval(requestId);
+
+            if (entity === null) return false;
+
+            // The block has to leave the approval gate here, because the engine
+            // sends nothing between an answer and the result: no "started" frame,
+            // and a tool that prints nothing sends no interim one either. Without
+            // this the card and the turn both keep saying "waiting for approval"
+            // for as long as the tool runs -- which is what a real run reported,
+            // and why a restart appeared to fix it (history carries the answer).
+            //
+            // The claim is the shell's, not the engine's: it names the call and
+            // the verdict, and any real status that arrives afterwards replaces it.
+            if (entity.toolCallId !== null) {
+              held.content.applyApprovalAnswers(entity.conversationId, [
+                { toolCallId: entity.toolCallId, approved },
+              ]);
+            }
+
+            return true;
+          },
         }),
   };
 }

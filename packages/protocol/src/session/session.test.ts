@@ -251,6 +251,7 @@ const store: SessionStore = {
   setViewState: () => {},
   releaseViewState: () => {},
   resolveApproval: () => true,
+  settleApproval: () => null,
   rebase: () => {},
   stats: () => stats,
 };

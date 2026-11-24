@@ -117,12 +117,47 @@ export type ContentModel = {
   ingest(change: MergerChange): readonly ContentUpdate[];
   /** Parse one page of history; tools pair only inside the page. */
   parseMessages(messages: readonly SourceMessage[]): readonly Block[];
+  /**
+   * Record that the reader answered these calls, before the engine says so.
+   *
+   * The gap this closes is the engine's, not this model's. After an approval is
+   * answered the engine executes the call and says nothing until it finishes --
+   * there is no "started" frame, and a tool that produces no output produces no
+   * interim one either. So between the click and the result the last thing the
+   * page knows is "this is waiting for you", which stops being true the moment
+   * the reader answers. Everything on screen that depends on that state is
+   * therefore wrong for as long as the tool runs.
+   *
+   * This is the caller's claim, not the engine's, and it is deliberately shaped
+   * like one: it names the calls and the answer, it is applied only to calls still
+   * waiting, and any real status that arrives later overwrites it. A caller that
+   * answers a request the engine has already moved on from therefore loses
+   * nothing but its own guess.
+   *
+   * @param answers the calls the reader answered, and how
+   * @returns the blocks it changed
+   */
+  applyApprovalAnswers(answers: readonly ApprovalAnswerClaim[]): readonly ContentUpdate[];
   /** Drop a message's assembly buffers once the consumer has its blocks. */
   release(messageId: string): void;
   /** Clear all in-flight state at a connection or conversation boundary. */
   reset(): void;
   /** Read-only counters. */
   stats(): ContentStats;
+};
+
+/**
+ * One call the reader answered, as the page states it.
+ *
+ * `allow` keeps the call open and moves it to running; `deny` closes it, because a
+ * refused call will never produce a result and leaving it waiting would draw a
+ * spinner for something the engine has finished refusing.
+ */
+export type ApprovalAnswerClaim = {
+  /** The call the reader answered. */
+  readonly toolCallId: string;
+  /** Whether the answer permits the call. */
+  readonly approved: boolean;
 };
 
 /** Bounded counters; the model owns the writable side. */

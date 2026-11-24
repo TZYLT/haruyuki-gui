@@ -61,11 +61,17 @@ export interface ApprovalAnswerIpcDeps {
   /**
    * Told when an answer is delivered, so the waiting row can be marked resolved.
    *
+   * The verdict travels with the request id because the two answers leave the
+   * waiting tool call in different states, and only the answer says which was
+   * given. Reading it back off the request afterwards cannot work: resolving moves
+   * the row out of the waiting set, so a caller that resolved first would find the
+   * entity already gone -- or, worse, find the state it was resolved *into*.
+   *
    * Optional because a runtime may be assembled without a store. When it is
    * absent the answer is still sent; only the local bookkeeping is skipped, and
    * the bar then stays until the engine stops listing the request.
    */
-  readonly onDelivered?: (requestId: string) => void;
+  readonly onDelivered?: (requestId: string, approved: boolean) => void;
 }
 
 /** @param value any value @returns whether it is a non-empty string */
@@ -177,7 +183,16 @@ export function registerApprovalAnswerIpc(deps: ApprovalAnswerIpcDeps): () => vo
     // Only on success. A refused or failed send must leave the row waiting, or a
     // reader whose answer never left would see the bar vanish and believe the
     // engine had it.
-    if (result.ok) deps.onDelivered?.(request.answer.requestId);
+    // Only on success. A refused or failed send must leave the row waiting, or a
+    // reader whose answer never left would see the bar vanish and believe the
+    // engine had it.
+    //
+    // The verdict is anything other than a refusal: `allow` and both suggestion
+    // arms all permit the call, and only `deny` does not. Naming the denial rather
+    // than the three permits means an answer kind added later is treated as a
+    // permit, which is the safer mistake -- the call then shows as running and is
+    // corrected by the engine's own status, instead of being closed as refused.
+    if (result.ok) deps.onDelivered?.(request.answer.requestId, request.answer.kind !== "deny");
 
     return result;
   });

@@ -44,7 +44,11 @@
 
 import type { Block, ContentUpdateBody, Frame } from "@haruyuki/protocol";
 
-import { createContentModel, type ContentModel } from "../content/index.js";
+import {
+  createContentModel,
+  type ApprovalAnswerClaim,
+  type ContentModel,
+} from "../content/index.js";
 import type { MergerChange } from "../merge/types.js";
 
 /**
@@ -246,6 +250,24 @@ export interface ContentStreamOptions {
 export interface ContentStream {
   /** Feed one merged change. Never throws. */
   ingest(change: MergerChange): void;
+  /**
+   * State that the reader answered these calls, and emit what that changes.
+   *
+   * The engine sends nothing between an answer and the result, so without this the
+   * page keeps saying "waiting for approval" about a call nobody is waiting on --
+   * for as long as the tool runs, and forever for a tool that never returns one.
+   *
+   * The frames it emits are ordinary `content.update` frames carrying the same
+   * blocks a real one would, so a store cannot tell them apart and no second code
+   * path exists for the guess. A later real status replaces them.
+   *
+   * Nothing is emitted for a call this stream never drew: an answer for another
+   * conversation's request, or for one already past the gate, changes nothing.
+   *
+   * @param conversationId which conversation the answer belongs to
+   * @param answers the calls and how they were answered
+   */
+  applyApprovalAnswers(conversationId: string, answers: readonly ApprovalAnswerClaim[]): void;
   /** Drop every model's in-flight state, for a connection or conversation boundary. */
   reset(): void;
   /** Read-only counters, for the one log line that says the stream is alive. */
@@ -388,6 +410,34 @@ export function createContentStream(options: ContentStreamOptions): ContentStrea
 
   return {
     ingest,
+    applyApprovalAnswers(conversationId, answers) {
+      const model = models.get(conversationId);
+
+      // No model means this conversation never produced a frame, so there is no
+      // block on screen claiming a wait. Asking for one would build a model for a
+      // conversation the stream has never seen.
+      if (model === undefined || answers.length === 0) return;
+
+      let updates;
+
+      try {
+        updates = model.applyApprovalAnswers(answers);
+      } catch {
+        log("CONTENT_APPROVAL_ANSWER_FAILED", {});
+
+        return;
+      }
+
+      for (const update of updates) {
+        frames += 1;
+
+        try {
+          options.emit(contentUpdateFrame(contentBody(conversationId, update, false)));
+        } catch {
+          log("CONTENT_APPROVAL_ANSWER_SEND_FAILED", {});
+        }
+      }
+    },
     reset() {
       for (const model of models.values()) {
         try {

@@ -38,6 +38,7 @@ import {
   DEFAULT_MAX_TOOLS_PER_MESSAGE,
   makeToolBlockId,
   normalizeLimit,
+  type ApprovalAnswerClaim,
   type SourceMessage,
   type ToolState,
 } from "./types.js";
@@ -386,6 +387,49 @@ function applyApprovalResponse(
 
     entry.lastMessageId = message.id;
     entry.status = refused ? "error" : "running";
+    updates.push(updateFor(entry));
+  }
+
+  return updates;
+}
+
+/**
+ * Move the calls a reader just answered out of the approval gate.
+ *
+ * This is the page's claim rather than the engine's, and it exists because the
+ * engine sends nothing in that window: after an answer it executes the call and
+ * reports only when it finishes, so between the click and the result the page would
+ * otherwise keep saying "waiting for approval" about a call nobody is waiting on.
+ *
+ * The claim is deliberately weak. It touches only calls still at `awaiting_approval`
+ * -- a call the engine already moved on from is left as the engine left it -- and
+ * every later status overwrites it, so a wrong guess here is corrected by the next
+ * real frame instead of sticking.
+ *
+ * @param table the tool table
+ * @param answers the calls and how they were answered
+ * @returns the blocks it changed
+ */
+export function applyApprovalAnswers(
+  table: ToolTable,
+  answers: readonly ApprovalAnswerClaim[],
+): readonly ToolBlockUpdate[] {
+  const updates: ToolBlockUpdate[] = [];
+  const seen = new Set<string>();
+
+  for (const answer of answers) {
+    if (seen.has(answer.toolCallId)) continue;
+
+    seen.add(answer.toolCallId);
+
+    const entry = table.tools.get(answer.toolCallId);
+
+    // No block, an orphan built from a result, or a call that already left the
+    // gate: nothing on screen says "waiting", so there is nothing to correct.
+    if (entry === undefined || entry.orphan) continue;
+    if (entry.status !== "awaiting_approval") continue;
+
+    entry.status = answer.approved ? "running" : "error";
     updates.push(updateFor(entry));
   }
 

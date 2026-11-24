@@ -15,6 +15,7 @@
 export type CONTENT_LAYER = "core/content";
 
 export type {
+  ApprovalAnswerClaim,
   ContentModel,
   ContentModelOptions,
   ContentStats,

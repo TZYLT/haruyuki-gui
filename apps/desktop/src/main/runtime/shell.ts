@@ -116,7 +116,7 @@ export interface RuntimeShellDeps {
    * Absent while the composition root supplied no session: the answer is still
    * sent, and only the local bookkeeping is skipped.
    */
-  readonly resolveApproval?: (requestId: string) => boolean;
+  readonly resolveApproval?: (requestId: string, approved: boolean) => boolean;
   /**
    * Told the moment a send has bound a runtime.
    *
