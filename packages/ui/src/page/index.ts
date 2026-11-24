@@ -28,6 +28,7 @@ export {
   type DisplayPrefsContextValue,
   type DisplayPrefsProviderProps,
 } from "./display-prefs.js";
+export { answeredApprovalUpdate, type AnsweredApproval } from "./approval-blocks.js";
 export {
   ConversationFeedProvider,
   UNAVAILABLE_CONVERSATION_FEED,

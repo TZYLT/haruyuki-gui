@@ -414,7 +414,7 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
               {/* Outside the page box, because the set is the agent's rather
                   than one instance's: the same requests are waiting whichever
                   page of that agent is on screen. */}
-              <PanelApprovalsHost views={sessionViews} agentId={agentId}>
+              <PanelApprovalsHost views={sessionViews} agentId={agentId} liveFeed={liveFeed}>
                 {/* Inside it and outside the page, because the count is the
                     conversation's: the line reports the queue this panel is
                     showing, whichever instance draws it. */}

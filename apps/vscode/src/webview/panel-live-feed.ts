@@ -15,10 +15,12 @@
 
 import type { Block, ContentUpdateBody } from "@haruyuki/protocol";
 import {
+  answeredApprovalUpdate,
   applyUpdate,
   blocksOf,
   INITIAL_LIVE_STATE,
   isStreaming,
+  type AnsweredApproval,
   type LiveState,
 } from "@haruyuki/ui";
 
@@ -35,6 +37,17 @@ export interface PanelLiveFeedStore {
   subscribe(listener: () => void): () => void;
   /** Decode and apply one frame payload; anything else is ignored. */
   receive(payload: string): void;
+  /**
+   * Move a call the reader just answered out of the approval gate.
+   *
+   * The engine sends nothing between an answer and a result, so this store has to
+   * be told by the only side that knows: the one that sent the answer. The rule for
+   * which block and to what lives in the shared package, so the panel and the
+   * window cannot disagree about it.
+   *
+   * @param answer the call, and whether the answer permits it
+   */
+  applyApprovalAnswer(answer: AnsweredApproval): void;
   reset(): void;
   /** Frames whose conversation did not match the one on screen. */
   readonly droppedForOtherConversation: () => number;
@@ -141,6 +154,31 @@ export function createPanelLiveFeed(currentConversation: () => string | null): P
         owner = body.conversationId;
         state = INITIAL_LIVE_STATE;
       }
+
+      state = applyUpdate(state, body);
+
+      snapshot = Object.freeze({
+        blocks: blocksOf(state),
+        streaming: isStreaming(state),
+        late: state.late,
+      });
+
+      notify();
+    },
+
+    applyApprovalAnswer(answer: AnsweredApproval): void {
+      const onScreen = currentConversation();
+
+      // No conversation on screen means no blocks, and there is nothing a wait
+      // could be drawn on.
+      if (onScreen === null) return;
+
+      const body = answeredApprovalUpdate(blocksOf(state), answer, onScreen);
+
+      // Nothing was waiting for this call: a call this page never drew, or one
+      // already past the gate. A claim that does not own a block must not rewrite
+      // one.
+      if (body === null) return;
 
       state = applyUpdate(state, body);
 

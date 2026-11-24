@@ -32,6 +32,7 @@ import {
 import type { ApprovalEntity } from "@haruyuki/protocol";
 
 import { webviewApi } from "./bridge.js";
+import type { PanelLiveFeedStore } from "./panel-live-feed.js";
 import type { SessionViewsStore } from "./session-views.js";
 
 /**
@@ -53,6 +54,15 @@ export interface PanelApprovalsHostProps {
    * has named one.
    */
   readonly agentId: string | null;
+  /**
+   * The page's blocks, so an answered call can leave the approval gate at once.
+   *
+   * Optional because the boundary can be mounted without a live feed in a test,
+   * and the bar is worth drawing either way. When it is absent the answer is still
+   * sent; the card merely keeps saying it is waiting until a frame arrives, which
+   * is the behaviour this callback exists to remove.
+   */
+  readonly liveFeed?: PanelLiveFeedStore;
   /** The page subtree. */
   readonly children: ReactNode;
 }
@@ -79,7 +89,7 @@ function postAnswer(answer: ApprovalAnswer, scope: ApprovalScope): void {
  * @returns the provider element
  */
 export function PanelApprovalsHost(props: PanelApprovalsHostProps): ReactElement {
-  const { views, agentId } = props;
+  const { views, agentId, liveFeed } = props;
 
   useEffect(() => {
     if (agentId === null) return;
@@ -98,9 +108,32 @@ export function PanelApprovalsHost(props: PanelApprovalsHostProps): ReactElement
     () => ({
       get: (): readonly ApprovalEntity[] => views.getSnapshot().pendingApprovals,
       subscribe: (listener) => views.subscribe(listener),
-      answer: postAnswer,
+      answer: (answer: ApprovalAnswer, scope: ApprovalScope): void => {
+        // The block leaves the approval gate here, before the message is even
+        // posted, because the engine sends nothing between an answer and a result:
+        // no "started" frame, and a tool that prints nothing sends no interim one.
+        // Without this the card keeps saying the reader is still being waited on,
+        // for as long as the tool runs -- the same defect the desktop shell had,
+        // closed in the same place relative to its own blocks.
+        //
+        // The call is found through the request the bar answered, which is the only
+        // identity the bar holds; the entity carries the call id.
+        const requestId = answer.requestId;
+        const entity = views
+          .getSnapshot()
+          .pendingApprovals.find((row) => row.requestId === requestId);
+
+        if (liveFeed !== undefined && entity?.toolCallId != null) {
+          liveFeed.applyApprovalAnswer({
+            toolCallId: entity.toolCallId,
+            approved: answer.kind !== "deny",
+          });
+        }
+
+        postAnswer(answer, scope);
+      },
     }),
-    [views],
+    [views, liveFeed],
   );
 
   return <FrameApprovalsProvider value={value}>{props.children}</FrameApprovalsProvider>;
