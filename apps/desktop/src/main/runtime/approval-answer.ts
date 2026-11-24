@@ -58,6 +58,14 @@ export interface ApprovalAnswerIpcDeps {
    * with the channel's own refusal rather than a promise nobody settles.
    */
   readonly invoke: ConversationCommandInvoker | undefined;
+  /**
+   * Told when an answer is delivered, so the waiting row can be marked resolved.
+   *
+   * Optional because a runtime may be assembled without a store. When it is
+   * absent the answer is still sent; only the local bookkeeping is skipped, and
+   * the bar then stays until the engine stops listing the request.
+   */
+  readonly onDelivered?: (requestId: string) => void;
 }
 
 /** @param value any value @returns whether it is a non-empty string */
@@ -164,7 +172,14 @@ export function registerApprovalAnswerIpc(deps: ApprovalAnswerIpcDeps): () => vo
       };
     }
 
-    return deliver(invoke, request);
+    const result = await deliver(invoke, request);
+
+    // Only on success. A refused or failed send must leave the row waiting, or a
+    // reader whose answer never left would see the bar vanish and believe the
+    // engine had it.
+    if (result.ok) deps.onDelivered?.(request.answer.requestId);
+
+    return result;
   });
 
   let disposed = false;

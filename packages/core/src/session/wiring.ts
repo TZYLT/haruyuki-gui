@@ -82,6 +82,22 @@ export interface SessionWiring {
   /** Feed one merged change to the store. Never throws. */
   onMergerChange(change: MergerChange): void;
 
+  /**
+   * Tell the store a waiting request has been answered.
+   *
+   * The engine does not report this: an answered request simply stops appearing
+   * in later device snapshots, and until one arrives the live set still contains
+   * it. A page would keep drawing the bar, and a reader could press the same
+   * button again for a request already resolved.
+   *
+   * The shell calls it after a send it knows succeeded, because that is the only
+   * moment the answer is known to be on its way.
+   *
+   * @param requestId the request that was answered
+   * @returns whether a waiting row was actually resolved
+   */
+  resolveApproval(requestId: string): boolean;
+
   /** Release every live subscription; idempotent, and never throws. */
   dispose(): void;
 
@@ -503,5 +519,22 @@ export function createSessionWiring(options: SessionWiringOptions): SessionWirin
     handles.clear();
   }
 
-  return { onControlFrame, onMergerChange, dispose, withheldPushes };
+  /**
+   * Forward a resolution to the store, without letting a failure escape.
+   *
+   * A store that throws here would turn one answered approval into a broken
+   * channel, and the answer has already been sent by this point.
+   *
+   * @param requestId the request that was answered
+   * @returns whether a waiting row was resolved
+   */
+  function resolveApproval(requestId: string): boolean {
+    try {
+      return store.resolveApproval(requestId);
+    } catch {
+      return false;
+    }
+  }
+
+  return { onControlFrame, onMergerChange, dispose, withheldPushes, resolveApproval };
 }

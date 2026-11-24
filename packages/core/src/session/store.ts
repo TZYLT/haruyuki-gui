@@ -536,6 +536,28 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
       viewStates.release(instanceId);
     },
 
+    resolveApproval(requestId) {
+      // Answered here rather than learned from the engine: an answered request
+      // just stops appearing in later device snapshots, and a page reading the
+      // live set would keep drawing its bar until one arrived - long enough for a
+      // reader to press the same button twice.
+      try {
+        if (!approvals.resolve(requestId)) return false;
+
+        markDirty("approvals");
+
+        // Publishing is what tells a subscriber; marking dirty alone would leave
+        // the page drawing a bar for a request that is already answered.
+        publish();
+
+        return true;
+      } catch {
+        // The table documents that it does not throw. If that regresses, one
+        // answer must cost one answer rather than the store.
+        return false;
+      }
+    },
+
     rebase() {
       try {
         // Crossing a connection boundary: the generation advances and every live

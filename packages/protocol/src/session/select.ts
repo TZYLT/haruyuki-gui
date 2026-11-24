@@ -128,6 +128,22 @@ export interface SessionStore {
   setViewState(instanceId: string, state: ViewState): void;
   releaseViewState(instanceId: string): void;
 
+  /**
+   * Record that a waiting request has been answered.
+   *
+   * The store cannot learn this from the engine: an answered request simply stops
+   * appearing in later device snapshots, and until one arrives, a page that read
+   * the live set would still draw a bar for it - and a reader could press the same
+   * button again for a request that is already resolved.
+   *
+   * The caller says so because the caller is the one that sent the answer. A
+   * request the store does not hold is ignored rather than invented.
+   *
+   * @param requestId the request that was answered
+   * @returns whether a waiting row was actually resolved
+   */
+  resolveApproval(requestId: string): boolean;
+
   /** The connection boundary: advance the epoch, re-emit to live subscriptions, keep the dedupe table. */
   rebase(): void;
 

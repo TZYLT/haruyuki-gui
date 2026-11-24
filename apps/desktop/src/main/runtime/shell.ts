@@ -109,6 +109,14 @@ export interface RuntimeShellDeps {
    */
   readonly commands?: ConversationCommandInvoker;
   /**
+   * Told when an approval answer has been delivered, so the waiting row is
+   * resolved.
+   *
+   * Absent while the composition root supplied no session: the answer is still
+   * sent, and only the local bookkeeping is skipped.
+   */
+  readonly resolveApproval?: (requestId: string) => boolean;
+  /**
    * Told the moment a send has bound a runtime.
    *
    * The live content path needs the conversation id before the first frame of the
@@ -855,7 +863,14 @@ export async function startRuntimeShell(deps: RuntimeShellDeps): Promise<void> {
   // page holds the decision, and the main process has the command path. The
   // answer names its own agent and conversation because the request may belong
   // to a subagent, and the reader's current conversation is not that agent.
-  registerApprovalAnswerIpc({ ipc: deps.ipcMain, invoke: deps.commands });
+  registerApprovalAnswerIpc({
+    ipc: deps.ipcMain,
+    invoke: deps.commands,
+    // Told only after a send that succeeded, so the waiting row leaves the live
+    // set the moment it is answered instead of waiting for the engine to stop
+    // listing it. Without this the bar stays up and can be pressed twice.
+    onDelivered: deps.resolveApproval ?? (() => undefined),
+  });
   if (deps.drafts !== undefined) {
     registerDraftIpc({ ipc: deps.ipcMain, channel: deps.drafts });
   }

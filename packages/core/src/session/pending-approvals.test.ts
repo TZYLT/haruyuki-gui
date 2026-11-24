@@ -171,4 +171,37 @@ describe("the pending-approvals view is answered from the store", () => {
 
     release();
   });
+
+  it("drops an answered request from the live set without waiting for the engine", () => {
+    // The store cannot learn an answer from the engine: the request just stops
+    // appearing in later snapshots. Until one arrives, a page reading the live set
+    // would keep drawing the bar and the reader could answer twice.
+    const store = withApproval();
+    const frames: SelectResult[] = [];
+    const release = store.subscribe(
+      { instanceId: "tab-1", selector: "view.pendingApprovals", params: { agentId: "agent-a" } },
+      (result) => frames.push(result),
+    );
+
+    expect(frames).toHaveLength(1);
+
+    expect(store.resolveApproval("req-1")).toBe(true);
+
+    // The page is told, and it is told an empty list rather than nothing.
+    expect(frames).toHaveLength(2);
+    expect(frames.at(-1)?.value).toEqual([]);
+
+    // A second answer for the same request resolves nothing: the row is gone.
+    expect(store.resolveApproval("req-1")).toBe(false);
+
+    release();
+  });
+
+  it("ignores a resolution for a request the store never held", () => {
+    // Inventing a resolved row from an unknown id would put a request nobody asked
+    // about into the finished list.
+    const store = withApproval();
+
+    expect(store.resolveApproval("req-never-seen")).toBe(false);
+  });
 });

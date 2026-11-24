@@ -82,6 +82,7 @@ export function noteConversation(conversationId: string): void {
  */
 export function serviceDeps(): {
   readonly onConversation: (pair: { readonly conversationId: string }) => void;
+  readonly resolveApproval?: (requestId: string) => boolean;
   readonly drafts?: {
     handleDraftGet(conversationId: string): Promise<{ text: string | null }>;
     handleDraftSet(conversationId: string, text: string): Promise<unknown>;
@@ -92,6 +93,15 @@ export function serviceDeps(): {
   return {
     onConversation: (pair) => noteConversation(pair.conversationId),
     ...(layout === null ? {} : { drafts: layout.channel }),
+    // An answered approval leaves the live set now, not whenever the engine next
+    // stops listing it. Absent while no services were built: the answer still
+    // goes out.
+    ...(built.current === null
+      ? {}
+      : {
+          resolveApproval: (requestId: string) =>
+            built.current?.session.resolveApproval(requestId) ?? false,
+        }),
   };
 }
 
