@@ -50,6 +50,7 @@ import {
   QUEUED_COUNT_UNKNOWN,
   useFrameQueueCount,
 } from "./queue-count.js";
+import { useFrameSessionFacts } from "./session-facts.js";
 import { UnknownPage } from "./UnknownPage.js";
 
 /** Catches a page render failure so the rest of the frame keeps working. */
@@ -141,6 +142,18 @@ export function PageHost(props: IDockviewPanelProps<PagePanelParams>): ReactElem
     queueCount?.get ?? (() => QUEUED_COUNT_UNKNOWN),
   );
 
+  // The facts that arrive with a verb as well as a value: the subagent runs, the
+  // topic boundaries a divider is drawn from, and the pair that opens a run's
+  // transcript. They travel through one seam because they only make sense
+  // together -- a `transcript` with no `onOpenTranscript` is a panel with no way
+  // to open it, and an anchor over an empty `subagents` claims a delegation that
+  // did not happen.
+  //
+  // Every field is spread only when known. `exactOptionalPropertyTypes` catches a
+  // key holding `undefined`, but it does not catch a host writing `[]` as a
+  // placeholder -- and an empty list is a real answer, not an unanswered one.
+  const facts = useFrameSessionFacts();
+
   return (
     // Dockview fills its own part wrapper, but the page root would still be
     // measured against a parent whose height it does not control. This box does
@@ -173,6 +186,14 @@ export function PageHost(props: IDockviewPanelProps<PagePanelParams>): ReactElem
             close={() => host.closeTab(tabId)}
             {...(onAnswerApproval === undefined ? {} : { pendingApprovals, onAnswerApproval })}
             {...(queuedCount === null ? {} : { queuedCount })}
+            {...(facts?.subagents === undefined ? {} : { subagents: facts.subagents })}
+            {...(facts?.topicBoundaries === undefined
+              ? {}
+              : { topicBoundaries: facts.topicBoundaries })}
+            {...(facts?.onOpenTranscript === undefined
+              ? {}
+              : { onOpenTranscript: facts.onOpenTranscript })}
+            {...(facts?.transcript === undefined ? {} : { transcript: facts.transcript })}
           />
         </PageBoundary>
       )}

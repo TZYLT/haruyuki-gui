@@ -46,6 +46,12 @@ export {
   useFrameQueueCount,
 } from "./queue-count.js";
 export type { FrameQueueCount, PageQueueCountProps, QueuedCountReading } from "./queue-count.js";
+export {
+  FrameSessionFactsProvider,
+  sessionFactsOf,
+  useFrameSessionFacts,
+} from "./session-facts.js";
+export type { FrameSessionFacts, TopicBoundaryReading } from "./session-facts.js";
 export { Banner, BANNER_SCENE_TONE } from "./Banner.js";
 export type { BannerProps, BannerScene } from "./Banner.js";
 export { CompactSideRail, SideRail } from "./SideRail.js";
