@@ -39,7 +39,11 @@
 
 import { mapRuntimeStart, type CommandReply } from "@haruyuki/core";
 import type { PermissionMode, RuntimeStartResult } from "@haruyuki/core";
-import { DEFAULT_PERMISSION_MODE, PERMISSION_MODE_FIELD } from "@haruyuki/core";
+import {
+  DEFAULT_PERMISSION_MODE,
+  PERMISSION_MODE_FIELD,
+  RECOVER_APPROVALS_ON_BIND,
+} from "@haruyuki/core";
 
 import type { RuntimeConversation } from "../../shared/runtime.js";
 import type { ConversationCommandInvoker } from "./conversation.js";
@@ -190,6 +194,15 @@ export function createConversationStarter(
     // omission, which is why an approval surface had nothing to show for itself.
     // The mode is a top-level field beside the scope ids, not part of the body.
     body[PERMISSION_MODE_FIELD] = options.permissionMode ?? DEFAULT_PERMISSION_MODE;
+
+    // The engine holds a turn's pending approvals across a reconnect but answers a
+    // bind that does not ask for them with an empty set, so a restarted shell drew
+    // a waiting turn with nothing to answer. It is set on this same payload object
+    // as the mode above, one line from it, and therefore inherits whatever position
+    // that field takes on the wire: the command layer copies these keys onto the
+    // frame, while `runtime` below carries only the ids. Deciding the position here
+    // a second time is how the two fields would come to disagree.
+    body["recover_approvals"] = RECOVER_APPROVALS_ON_BIND;
 
     // The scope travels as its own field, never inside the body: the command
     // layer builds the wire's top-level ids from it, and a body carrying them

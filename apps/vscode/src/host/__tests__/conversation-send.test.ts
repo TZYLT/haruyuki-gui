@@ -313,4 +313,31 @@ describe("createPanelSender", () => {
 
     expect(events).toEqual(["CONVERSATION_START_FAILED"]);
   });
+
+  it("asks the engine to hand back the approvals it is still holding", async () => {
+    // The engine keeps a turn's pending approvals across a reconnect, but a bind
+    // that does not ask for them is answered with an empty set: a restored panel
+    // drew a turn that was visibly waiting and offered nothing to answer. The flag
+    // rides on the same payload object as the permission mode.
+    const invoke = vi.fn(async () => answered({ runtime: { agent_id: "agent-new" } }));
+    const sender = createPanelSender({ invoke: invoke as never });
+
+    await sender.send("hello");
+
+    expect(bodyOf(invoke)["recover_approvals"]).toBe(true);
+  });
+
+  it("puts recover_approvals where the permission mode goes, not inside the scope", async () => {
+    // The scope carries the two ids and nothing else. Written into it instead of
+    // onto the payload, the flag is not an error at run time and nothing says
+    // anything: the engine never reads it, which is indistinguishable from never
+    // having sent it. The absence assertion is what makes that state visible.
+    const invoke = vi.fn(async () => answered({ runtime: { agent_id: "agent-new" } }));
+    const sender = createPanelSender({ invoke: invoke as never });
+
+    await sender.send("hello");
+
+    expect(scopeOf(invoke)).not.toHaveProperty("recover_approvals");
+    expect(scopeOf(invoke)).toEqual({ agent_id: null, conversation_id: "default" });
+  });
 });

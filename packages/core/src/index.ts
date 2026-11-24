@@ -129,3 +129,9 @@ export {
   PERMISSION_MODE_FIELD,
 } from "./engine/permission-mode.js";
 export type { PermissionMode } from "./engine/permission-mode.js";
+
+// Whether a bind asks the engine to hand back the approvals it is still holding.
+// Exported for the same reason as the mode above: both shells issue the same
+// `runtime_start`, and the value has one correct answer. A copy in each shell
+// would be two answers, and the one that drifts is the one nobody reads.
+export { RECOVER_APPROVALS_ON_BIND } from "./engine/recover-approvals.js";

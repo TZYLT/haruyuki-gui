@@ -44,6 +44,7 @@ import {
   dispositionOf,
   mapInputAccepted,
   PERMISSION_MODE_FIELD,
+  RECOVER_APPROVALS_ON_BIND,
   mapRuntimeStart,
   type CommandReply,
   type RuntimeStartResult,
@@ -166,6 +167,14 @@ export function createPanelSender(options: PanelSendOptions): PanelSender {
     // anything unprompted. The mode is a top-level field beside the scope ids,
     // not part of the body - sent in the body the engine ignores it silently.
     body[PERMISSION_MODE_FIELD] = DEFAULT_PERMISSION_MODE;
+
+    // The engine keeps a turn's pending approvals across a reconnect but answers a
+    // bind that does not ask for them with an empty set, so a restored panel drew a
+    // waiting turn with nothing to answer. It travels with the mode above, on the
+    // same payload object, and the command layer decides where those keys land on
+    // the frame; `runtime` below carries only the ids. Re-deciding that position
+    // here is how this field and the mode would come to disagree.
+    body["recover_approvals"] = RECOVER_APPROVALS_ON_BIND;
 
     let reply: CommandReply;
 

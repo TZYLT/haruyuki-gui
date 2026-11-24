@@ -262,6 +262,34 @@ describe("createConversationStarter", () => {
       code: "COMMAND_CHANNEL_UNAVAILABLE",
     });
   });
+
+  it("asks the engine to hand back the approvals it is still holding", async () => {
+    // The engine keeps a turn's pending approvals across a reconnect, but a bind
+    // that does not ask for them is answered with an empty set: a restarted shell
+    // drew a turn that was visibly waiting and offered nothing to answer. The flag
+    // travels on the same payload object as the permission mode, so this pins the
+    // value and that it is set at all - the pair below pins where it lands.
+    const invoke = vi.fn(async () => answered({ runtime: { agent_id: "agent-a" } }));
+    const starter = createConversationStarter({ invoke: invoke as never });
+
+    await starter.ensure({ agentId: "agent-a", conversationId: "default" });
+
+    expect(bodyOf(invoke)["recover_approvals"]).toBe(true);
+  });
+
+  it("puts recover_approvals where the permission mode goes, not inside the scope", async () => {
+    // The scope carries the two ids and nothing else. A flag written into it
+    // instead of onto the payload is not an error at run time and nothing says
+    // anything: the engine simply never reads it, which is indistinguishable from
+    // never having sent it. Asserting the absence is what makes that visible.
+    const invoke = vi.fn(async () => answered({ runtime: { agent_id: "agent-a" } }));
+    const starter = createConversationStarter({ invoke: invoke as never });
+
+    await starter.ensure({ agentId: "agent-a", conversationId: "default" });
+
+    expect(scopeOf(invoke)).not.toHaveProperty("recover_approvals");
+    expect(scopeOf(invoke)).toEqual({ agent_id: "agent-a", conversation_id: "default" });
+  });
 });
 
 describe("sendMessage", () => {
