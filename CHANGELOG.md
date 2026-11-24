@@ -145,7 +145,15 @@ rather than a release note; every later section is appended at release time.
 - The main window's top bar is mounted, but its check-for-updates entry is not
   wired; the check is reachable from the Help menu.
 - The navigation and file-tree pages are sample pages with example content, not
-  real data; the conversation page reads history but cannot send.
+  real data. The conversation page reads history and can send; what it still
+  cannot do is show a topic drawer, a subagent tree, a compression panel, or
+  expand the queue — each belongs to a later increment.
+- An approval whose answer the engine is still holding is asked again after a
+  restart, but the six-step walkthrough in the panel shell has not been done: the
+  approval strip is exercised by tests there, not by a person.
+- A turn that produces no streamed content does not make the panel re-read the
+  subagent runs and the topic index, because that refresh hangs off the edge from
+  streaming to not-streaming. The next conversation switch catches it up.
 - The panel's arrangement lives in memory only: closing the panel or reloading
   the window returns to the default one. Its theme, contrast and text size are
   remembered.
