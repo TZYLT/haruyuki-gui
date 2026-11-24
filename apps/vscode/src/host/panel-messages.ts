@@ -358,7 +358,20 @@ export function conversationIdentityMessage(
  * when there is an id to answer to and a log line when there is not.
  */
 export type ConversationHistoryRequestReading =
-  | { readonly kind: "request"; readonly requestId: string; readonly before: string | null }
+  | {
+      readonly kind: "request";
+      readonly requestId: string;
+      readonly before: string | null;
+      /**
+       * The conversation to read, or `null` for the one this panel shows.
+       *
+       * A subagent's transcript is the message list of the run's *own*
+       * conversation, which is a different id from the panel's. Absence keeps
+       * the page's original meaning -- the conversation the shell settled on --
+       * so a page that does not ask for another one travels exactly as before.
+       */
+      readonly conversationId: string | null;
+    }
   | { readonly kind: "refused"; readonly requestId: string | null; readonly reason: string }
   | null;
 
@@ -400,7 +413,22 @@ export function conversationHistoryRequestOf(raw: unknown): ConversationHistoryR
     return { kind: "refused", requestId, reason: "the paging cursor is not a message id" };
   }
 
-  return { kind: "request", requestId, before: before ?? null };
+  const conversationId = record["conversationId"];
+
+  if (conversationId !== undefined && !isMessageCursor(conversationId)) {
+    // Checked with the same "is this an id" rule the cursor uses, and for the
+    // same reason: a value that is not a name would be forwarded into a command
+    // the engine cannot read, and the page would wait on an answer about a
+    // conversation nobody named.
+    return { kind: "refused", requestId, reason: "the conversation id is not a conversation id" };
+  }
+
+  return {
+    kind: "request",
+    requestId,
+    before: before ?? null,
+    conversationId: conversationId ?? null,
+  };
 }
 
 /**

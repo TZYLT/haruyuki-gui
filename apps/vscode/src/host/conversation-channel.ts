@@ -101,12 +101,17 @@ export function createConversationChannel(options: {
    *
    * @param requestId the panel's correlation id
    * @param before the page's upper bound, or `null` for the newest page
+   * @param conversationId the conversation to read, or `null` for this panel's own
    */
-  async function answer(requestId: string, before: string | null): Promise<void> {
+  async function answer(
+    requestId: string,
+    before: string | null,
+    conversationId: string | null,
+  ): Promise<void> {
     let reply: ConversationHistoryReply;
 
     try {
-      reply = await options.feed.history(before);
+      reply = await options.feed.history(before, conversationId);
     } catch (error) {
       // The feed promises a failure arm rather than a rejection; if that ever
       // regresses, the page still gets an answer instead of a control that never
@@ -146,7 +151,7 @@ export function createConversationChannel(options: {
       return;
     }
 
-    void answer(reading.requestId, reading.before);
+    void answer(reading.requestId, reading.before, reading.conversationId);
   }
 
   // A settlement that lands while this document is listening is posted at once;

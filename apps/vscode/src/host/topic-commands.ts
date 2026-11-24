@@ -1,0 +1,133 @@
+/**
+ * The topic index, read for the panel.
+ *
+ * Why the capability name lives here
+ *   A capability name may appear in exactly one module, and the repository's
+ *   gate refuses one anywhere in `apps/vscode` that is not listed by path. The
+ *   listed modules are the ones that issue the call, so the call is issued here:
+ *   the panel names a message kind, and this module is the only place that knows
+ *   the engine's own name for the question. Keeping the literal in a browser
+ *   context is what the rule exists to prevent.
+ *
+ * Why the parse also lives here, and not in the panel
+ *   `parseTopicIndex` is a value in `@haruyuki/core`, and that package is a Node
+ *   package: its root reaches the engine transport, which reads
+ *   `import.meta.url`, and other modules reach `node:fs`. A webview is a browser
+ *   context and cannot take any of that, so the mapping runs in this process and
+ *   the document receives plain data. This is the same split the conversation
+ *   history already makes, and for the same reason -- the panel asks, the host
+ *   reads.
+ *
+ * Why the owning agent is supplied
+ *   The `default` conversation's id is keyed per agent (`default:<agent_id>`) and
+ *   is never listed, so the backend cannot resolve its owner from the id alone.
+ *   A request for that conversation without `agent_id` is refused rather than
+ *   resolved to some other agent's conversation -- which would hand this panel a
+ *   topic index belonging to a conversation the reader is not looking at.
+ */
+
+import { parseTopicIndex, type CommandReply, type TopicBlockView } from "@haruyuki/core";
+
+/** One boundary the page draws a divider from. */
+export interface TopicBoundary {
+  /** The first message of the block that begins here. */
+  readonly boundaryMessageId: string;
+  /** The topic that ended, or `null` when the engine named none. */
+  readonly title: string | null;
+}
+
+/** One command, as this host issues it. The pipe answers failures as values. */
+export type TopicInvoker = (call: {
+  readonly capability: string;
+  readonly body: Record<string, unknown>;
+}) => Promise<CommandReply>;
+
+/** What one topic read produced. */
+export type TopicReading =
+  | { readonly ok: true; readonly boundaries: readonly TopicBoundary[] }
+  | { readonly ok: false; readonly reason: string };
+
+/** The capability this module issues, spelled once. */
+const TOPIC_LIST = "topic.list";
+
+/**
+ * Turn the engine's blocks into the boundaries a page draws.
+ *
+ * The first block is dropped, and that is the engine's own rule rather than a
+ * convenience here: its first boundary is the first message of the context, a
+ * page edge rather than a point where a topic began. Drawing a divider before it
+ * would announce a topic whose content is the whole conversation. Each remaining
+ * block's boundary is where the *previous* topic ended, so the title travelling
+ * with it is the previous block's.
+ *
+ * @param blocks the engine's blocks, oldest first
+ * @returns the boundaries, in the order they appear in the conversation
+ */
+export function topicBoundariesOf(blocks: readonly TopicBlockView[]): readonly TopicBoundary[] {
+  const boundaries: TopicBoundary[] = [];
+
+  for (let index = 1; index < blocks.length; index += 1) {
+    const previous = blocks[index - 1];
+    const block = blocks[index];
+
+    if (previous === undefined || block === undefined) continue;
+
+    boundaries.push({
+      boundaryMessageId: block.boundaryMessageId,
+      title: previous.title,
+    });
+  }
+
+  return boundaries;
+}
+
+/**
+ * Read one conversation's topic index.
+ *
+ * A refusal and an empty index are different facts and are kept apart: the first
+ * is "the engine would not answer", the second is "this conversation has no
+ * topics yet". Collapsing them would draw a conversation with no dividers and no
+ * way to tell whether the feature had worked.
+ *
+ * @param invoke the command route to the core
+ * @param conversationId the conversation to read
+ * @param agentId the agent that owns it, for the implicit `default` conversation
+ * @returns the boundaries, or the reason none could be read
+ */
+export async function readTopicBoundaries(
+  invoke: TopicInvoker,
+  conversationId: string,
+  agentId: string,
+): Promise<TopicReading> {
+  let reply: CommandReply;
+
+  try {
+    reply = await invoke({
+      capability: TOPIC_LIST,
+      // The body is the capability's own input shape: the conversation, and the
+      // owner, which the default conversation cannot be resolved without.
+      body: { conversation_id: conversationId, agent_id: agentId },
+    });
+  } catch (error) {
+    return { ok: false, reason: error instanceof Error ? error.message : "the topic read failed" };
+  }
+
+  if (!reply.ok) return { ok: false, reason: reply.engineText ?? reply.detail ?? reply.code };
+
+  if (reply.completion !== "answered") {
+    return { ok: false, reason: "the engine sent no topic index" };
+  }
+
+  try {
+    const index = parseTopicIndex(reply.data);
+
+    return { ok: true, boundaries: topicBoundariesOf(index.blocks) };
+  } catch (error) {
+    // `parseTopicIndex` throws with a sentence naming the field it could not
+    // read, which is more useful to a log than any rephrasing here.
+    return {
+      ok: false,
+      reason: error instanceof Error ? error.message : "the topic index could not be read",
+    };
+  }
+}

@@ -53,6 +53,7 @@ import {
   NO_QUEUE_COUNT_SUBSCRIPTION,
   QUEUED_COUNT_UNKNOWN,
   scopeOfApprovalAnswer,
+  sessionFactsOf,
   useFrameApprovals,
   useFrameQueueCount,
   useT,
@@ -63,6 +64,11 @@ import {
 } from "@haruyuki/ui";
 
 import { createRegistry } from "./registry.js";
+import { usePanelSubagents } from "./subagents-host.js";
+import { usePanelTopics } from "./topics-host.js";
+import { usePanelTranscript } from "./transcript-host.js";
+import type { SessionViewsStore } from "./session-views.js";
+import type { ConversationFeedStore } from "./transport.js";
 
 /**
  * The page a panel shows when nothing tells it otherwise.
@@ -213,6 +219,20 @@ export interface PageHostProps {
   readonly onOpenPage?: (pageId: string, params: Record<string, unknown> | undefined) => string;
   /** Called when the page asks to be closed. */
   readonly onClose?: () => void;
+  /**
+   * The session views store, for the facts this page reads beyond its props.
+   *
+   * Optional: a test that mounts this host alone has no subscription machinery,
+   * and every fact below degrades to "not answered" rather than crashing. The
+   * composition root passes the one store the document owns.
+   */
+  readonly views?: SessionViewsStore;
+  /** The conversation on screen, or `null` before the host resolved one. */
+  readonly conversationId?: string | null;
+  /** The agent that owns it, or `null` before the host resolved one. */
+  readonly agentId?: string | null;
+  /** The history route, for a run's own transcript. */
+  readonly conversation?: ConversationFeedStore;
 }
 
 /**
@@ -236,6 +256,10 @@ export function PageHost({
   onTitle,
   onOpenPage,
   onClose,
+  views,
+  conversationId = null,
+  agentId = null,
+  conversation,
 }: PageHostProps): ReactElement {
   const t = useT();
   const pages = registry ?? createRegistry();
@@ -337,6 +361,32 @@ export function PageHost({
     queueCount?.get ?? (() => QUEUED_COUNT_UNKNOWN),
   );
 
+  // The three facts this panel now reads beyond the pushed views. Each one adds
+  // nothing to the page's props until it is answered: an absent key is "nobody
+  // has told me", which every one of these page props already draws differently
+  // from an empty answer.
+  //
+  // Both hooks are called unconditionally, with a null seam when this host was
+  // mounted without one. A conditional call would change the hook count between
+  // renders, which React reports as a crash rather than as a stale value.
+  const subagents = usePanelSubagents(views ?? null, conversationId);
+  const topicBoundaries = usePanelTopics(views ?? null, conversationId, agentId);
+  const { onOpenTranscript, transcript } = usePanelTranscript({
+    subagents,
+    conversation: conversation ?? null,
+  });
+
+  // `sessionFactsOf` rather than five conditional spreads: the omit-don't-pass-
+  // empty rule lives in that helper, and hand-writing the spreads is how one of
+  // them gets lost on the next edit.
+  const facts = sessionFactsOf({
+    ...(queuedCount === null ? {} : { queuedCount }),
+    ...(subagents === undefined ? {} : { subagents }),
+    ...(topicBoundaries === undefined ? {} : { topicBoundaries }),
+    onOpenTranscript,
+    ...(transcript === undefined ? {} : { transcript }),
+  });
+
   return (
     // The page's box. The editor sizes the webview, and the webview's body is
     // the last thing that can give a page a definite height: a page surface
@@ -370,7 +420,7 @@ export function PageHost({
             openPage={openPage}
             close={close}
             {...(onAnswerApproval === undefined ? {} : { pendingApprovals, onAnswerApproval })}
-            {...(queuedCount === null ? {} : { queuedCount })}
+            {...facts}
           />
         </PageBoundary>
       )}

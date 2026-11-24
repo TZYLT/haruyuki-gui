@@ -26,7 +26,7 @@ import {
   readQueuedCount,
   sameApprovals,
 } from "@haruyuki/ui";
-import type { ApprovalEntity } from "@haruyuki/protocol";
+import type { ApprovalEntity, SubagentEntity } from "@haruyuki/protocol";
 import type { QueuedCountReading } from "@haruyuki/ui";
 
 import { SESSION_REQUEST_TYPES, postSessionRequest } from "./session-requests.js";
@@ -65,6 +65,25 @@ export interface SessionViewsSnapshot {
    * conversation's, not the agent's.
    */
   readonly queuedCount: QueuedCountReading;
+  /**
+   * The subagent runs the engine attached to the conversation on screen.
+   *
+   * Read by a one-shot `session.select`, not by a subscription, and the
+   * difference is the whole shape of this field. `entity.subagents` is one of the
+   * selectors the core's wiring refuses to push -- its answer grows with how much
+   * the engine has written rather than with how much of it is on screen, so the
+   * core answers it only when asked (see the core session wiring's on-demand
+   * set). A subscription to it is recorded and then never sends a frame, which is
+   * why mirroring the queued-count subscription here would have produced a panel
+   * that asked and was never told anything.
+   *
+   * `null` until an answer arrives, and `null` again the moment the panel switches
+   * conversation: an unknown list is not an empty one, so the page is handed no
+   * `subagents` key rather than a `[]` that would claim nothing was delegated. An
+   * answer that is not a list is left unread for the same reason -- a version skew
+   * must not be drawn as "no runs".
+   */
+  readonly subagents: readonly SubagentEntity[] | null;
 }
 
 /** The tab's own figures, as `view.tabActivity` answers them. */
@@ -108,6 +127,23 @@ export interface SessionViewsStore {
   unwatch(instanceId: string): void;
   /** Ask a one-shot question; the answer arrives as its own frame. */
   select(instanceId: string, selector: string, params: Record<string, unknown>): void;
+  /**
+   * Read the subagent runs of one conversation, once.
+   *
+   * A pull rather than a subscription, and the reason is a property of the
+   * engine's wiring rather than a preference here: `entity.subagents` is one of
+   * the selectors the core answers only on demand, because its value grows with
+   * how much the engine has written instead of with how much of it is on screen.
+   * A `session.subscribe` naming it is recorded by the core and then never sends
+   * a frame -- see the core session wiring's on-demand set and the early return
+   * in its view emitter. Mirroring the queued-count subscription here would
+   * therefore have produced a panel that asked, believed it was subscribed, and
+   * was never told anything at all.
+   *
+   * The consequence is that nothing corrects this reading on its own. The caller
+   * re-reads after a turn finishes, which is when a run can appear or change.
+   */
+  readSubagents(instanceId: string, conversationId: string): void;
 }
 
 /** The empty snapshot; a module constant so an idle panel never re-renders. */
@@ -115,7 +151,92 @@ const EMPTY: SessionViewsSnapshot = Object.freeze({
   tabActivity: null,
   pendingApprovals: EMPTY_APPROVALS,
   queuedCount: null,
+  subagents: null,
 });
+
+/** The selector the subagent runs are read with, as the protocol spells it. */
+const SUBAGENTS_SELECTOR = "entity.subagents";
+
+/**
+ * Read one `entity.subagents` answer into the list a page draws, or `null`.
+ *
+ * A `null` return is "not understood", never "nothing was delegated". The two
+ * facts are drawn differently: the first leaves the page with no `subagents` key
+ * at all, while the second would claim on screen that the engine delegated
+ * nothing -- a claim this side is in no position to make about an answer it could
+ * not read. The same distinction the queued count draws between an unreadable
+ * value and a real zero.
+ *
+ * @param value the one-shot answer's `value`
+ * @returns the runs, when the value is a list of them
+ */
+function readSubagentList(value: unknown): readonly SubagentEntity[] | null {
+  if (!Array.isArray(value)) return null;
+
+  const runs: SubagentEntity[] = [];
+
+  for (const row of value) {
+    if (typeof row !== "object" || row === null) return null;
+
+    const record = row as Record<string, unknown>;
+    const subagentId = record["subagentId"];
+    const status = record["status"];
+
+    // The two fields the anchor cannot draw a line without. The rest are carried
+    // as they arrived: the transcript needs the run's own `conversationId`, and
+    // the entity's `type` and `description` are what the list is for, so this
+    // reader narrows the shape it must understand and leaves the payload intact.
+    if (typeof subagentId !== "string" || subagentId === "") return null;
+    if (status !== "pending" && status !== "running") {
+      if (status !== "completed" && status !== "error") return null;
+    }
+
+    runs.push(row);
+  }
+
+  return runs;
+}
+
+/**
+ * Read a `session.result` body as one answered select, or `null`.
+ *
+ * The answer is a control frame the bridge routed like any other, so it crosses
+ * the boundary as JSON text. Only the answered arm carries a value; the refusal
+ * arm names a code and no value, and it is deliberately not an empty answer --
+ * an engine that refused to list the runs did not report that there are none.
+ *
+ * @param value the frame's `body`
+ * @returns the correlation id and the value, when the body is an answered select
+ */
+function readSelectAnswer(value: unknown): {
+  readonly reqId: string;
+  readonly selector: string;
+  readonly value: unknown;
+} | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const record = value as Record<string, unknown>;
+
+  if (record["t"] !== "session.result") return null;
+
+  const reqId = record["reqId"];
+
+  if (typeof reqId !== "string" || reqId === "") return null;
+
+  const body = record["body"];
+
+  if (typeof body !== "object" || body === null) return null;
+
+  const answer = body as Record<string, unknown>;
+
+  if (answer["ok"] !== true) return null;
+
+  const selector = answer["selector"];
+
+  if (typeof selector !== "string") return null;
+
+  return { reqId, selector, value: answer["value"] };
+}
 
 /**
  * Read the tab activity out of one view body, or `null` when it is not one.
@@ -183,6 +304,73 @@ export function createSessionViews(
   let watchedQueue: string | null = null;
   /** The conversation whose queue this panel reports, or `null` for none. */
   let shownConversation: string | null = null;
+  /**
+   * One-shot reads this panel is waiting on, by the id it minted.
+   *
+   * A map rather than a slot because two reads can be in flight -- a subagent
+   * list and a topic index are asked about the same conversation independently --
+   * and a slot would let the second request overwrite the first's entry, so the
+   * first answer would be dropped as unknown.
+   *
+   * The conversation is recorded with the request rather than read from
+   * `shownConversation` at answer time: the panel can leave a conversation while
+   * an answer is in flight, and comparing against the current value would then
+   * attribute the old answer to the new conversation.
+   */
+  const pendingReads = new Map<string, { readonly conversationId: string }>();
+  /**
+   * The conversation the current run list belongs to, or `null` for none.
+   *
+   * Kept separate from `shownConversation`, which only the queued-count
+   * subscription sets: the run list is read by its own host, and gating it on a
+   * subscription another host owns would make this reading silently depend on
+   * that host being mounted. A select's answer is compared against the read that
+   * asked for it instead.
+   */
+  let readConversation: string | null = null;
+
+  /**
+   * Apply one answered one-shot read, if this panel is still waiting on it.
+   *
+   * An answer whose id this side never minted is not news: it belongs to a
+   * previous document, or to a request that has already been dropped. An answer
+   * for a conversation the panel has since left is dropped for the reason the
+   * queued-count push is: the run list of the conversation the reader can no
+   * longer see must not be drawn as the one they are looking at, and a wrong list
+   * looks exactly like a right one.
+   *
+   * @param answer the correlated answer, already narrowed
+   */
+  function applySelect(answer: {
+    readonly reqId: string;
+    readonly selector: string;
+    readonly value: unknown;
+  }): void {
+    const asked = pendingReads.get(answer.reqId);
+
+    if (asked === undefined) return;
+
+    pendingReads.delete(answer.reqId);
+
+    // Compared against the read that asked, not against the queue host's
+    // conversation: this reading is taken by its own host, and it must not
+    // depend on another host being mounted. A read taken before a switch is
+    // dropped because the panel has since moved on; the switch itself clears
+    // the list and the pending reads.
+    if (asked.conversationId !== readConversation) return;
+
+    if (answer.selector !== SUBAGENTS_SELECTOR) return;
+
+    const subagents = readSubagentList(answer.value);
+
+    // An answer this side could not read is a skew, not an empty list. Leaving
+    // the previous reading in place would be the lesser evil only if it were
+    // still about this conversation; it was cleared when the conversation
+    // changed, so the page simply keeps drawing nothing.
+    if (subagents === null) return;
+
+    commit({ ...snapshot, subagents });
+  }
 
   /** Publish a new snapshot, but only when it differs. */
   function commit(next: SessionViewsSnapshot): void {
@@ -195,7 +383,8 @@ export function createSessionViews(
     if (
       next.tabActivity === snapshot.tabActivity &&
       sameApprovals(next.pendingApprovals, snapshot.pendingApprovals) &&
-      next.queuedCount === snapshot.queuedCount
+      next.queuedCount === snapshot.queuedCount &&
+      next.subagents === snapshot.subagents
     ) {
       return;
     }
@@ -230,6 +419,18 @@ export function createSessionViews(
       if (typeof parsed !== "object" || parsed === null) return;
 
       const frame = parsed as Record<string, unknown>;
+
+      // The one-shot answers share this listener with the pushes, because both
+      // arrive as control frames on the same bridge and a second listener would
+      // be a second place the envelope is read. They are not views: a select is
+      // answered once, on its own correlation id, and names no instance.
+      const answer = readSelectAnswer(frame);
+
+      if (answer !== null) {
+        applySelect(answer);
+
+        return;
+      }
 
       if (frame["t"] !== "session.view") return;
 
@@ -341,7 +542,16 @@ export function createSessionViews(
       // reader a queue belonging to a page they can no longer see, and the old
       // number would look exactly like a fresh one.
       if (shownConversation !== conversationId) {
-        commit({ ...snapshot, queuedCount: null });
+        // The runs of the conversation the reader left are not this one's, so
+        // they go with the queue figure: a list left in place would draw
+        // another conversation's delegation on the page now on screen, and it
+        // would look exactly like a fresh answer.
+        readConversation = null;
+        commit({ ...snapshot, queuedCount: null, subagents: null });
+
+        // Answers still in flight for the previous conversation are forgotten
+        // rather than matched against the new one at answer time.
+        pendingReads.clear();
       }
 
       watchedQueue = instanceId;
@@ -363,8 +573,12 @@ export function createSessionViews(
 
         // Nothing is watching a queue any more, so nothing is known: a figure
         // left behind here would keep a line on screen that no subscription is
-        // reporting on.
-        commit({ ...snapshot, queuedCount: null });
+        // reporting on. The run list goes with it for the same reason -- it was
+        // read for the conversation this boundary named, and no boundary names
+        // one now.
+        pendingReads.clear();
+        readConversation = null;
+        commit({ ...snapshot, queuedCount: null, subagents: null });
       }
 
       postSessionRequest("session.unsubscribe", {
@@ -380,6 +594,32 @@ export function createSessionViews(
         selector,
         params,
         reqId: newRequestId(),
+      });
+    },
+
+    readSubagents(instanceId: string, conversationId: string): void {
+      const reqId = newRequestId();
+
+      // A read for a different conversation starts from "not known yet": the
+      // list on screen belongs to the conversation the reader left, and it would
+      // draw another page's delegation while looking exactly like a fresh answer.
+      if (readConversation !== conversationId) {
+        readConversation = conversationId;
+        pendingReads.clear();
+
+        if (snapshot.subagents !== null) commit({ ...snapshot, subagents: null });
+      }
+
+      // Registered before the request is posted: an answer can arrive before the
+      // post returns when the host answers from a settled channel, and an answer
+      // this side had not recorded would be dropped as unknown.
+      pendingReads.set(reqId, { conversationId });
+
+      postSessionRequest("session.select", {
+        instanceId,
+        selector: SUBAGENTS_SELECTOR,
+        params: { conversationId },
+        reqId,
       });
     },
   };

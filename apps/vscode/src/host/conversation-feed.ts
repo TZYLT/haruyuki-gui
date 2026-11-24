@@ -135,9 +135,16 @@ export interface ConversationFeed {
    * Read one page of history.
    *
    * @param before the oldest message id already held, or `null` for the newest page
+   * @param conversationId the conversation to read, or `null` for the one this
+   *   panel shows. A subagent's transcript names the run's own conversation, and
+   *   it is read with the same agent: a run belongs to the agent that spawned it.
+   *   The panel's own conversation is **not** substituted when the named one
+   *   cannot be read -- showing the reader the conversation they were already
+   *   reading and calling it the subagent's would be a quieter lie than an
+   *   error, and the two are indistinguishable on screen.
    * @returns the page, or a refusal carrying the reason
    */
-  history(before: string | null): Promise<ConversationHistoryReply>;
+  history(before: string | null, conversationId?: string | null): Promise<ConversationHistoryReply>;
 
   /**
    * Observe settlements.
@@ -240,14 +247,26 @@ export function createConversationFeed(options: {
     settle({ agentId, conversationId: DEFAULT_CONVERSATION_ID });
   }
 
-  async function history(before: string | null): Promise<ConversationHistoryReply> {
+  async function history(
+    before: string | null,
+    conversationId: string | null = null,
+  ): Promise<ConversationHistoryReply> {
     if (!settled) return refused("the conversation is not known yet");
 
     const pair = identity;
 
     if (pair === null) return refused("the engine named no conversation to read");
 
-    const reply = await ask(options.invoke, MESSAGE_LIST, requestBody(pair, before));
+    // A read that names a conversation reads exactly that one. When it cannot be
+    // read the answer is a refusal, never the panel's own conversation: the
+    // reader asked for one run's transcript, and handing them the conversation
+    // behind the panel would look like a working transcript of the wrong thing.
+    const target =
+      conversationId === null || conversationId === pair.conversationId
+        ? pair
+        : { agentId: pair.agentId, conversationId };
+
+    const reply = await ask(options.invoke, MESSAGE_LIST, requestBody(target, before));
 
     // A page that comes back empty is indistinguishable from one the engine
     // refused unless the answer is written down: an empty conversation is a real

@@ -24,6 +24,7 @@ import type { PageId, SendOutcome } from "@haruyuki/ui";
 import { answerPanelApproval } from "./approval-answer.js";
 import { createCommandPath, createFrameForwarder, createOutbox } from "./command-path.js";
 import { createConversationChannel } from "./conversation-channel.js";
+import { createTopicChannel } from "./topic-channel.js";
 import { createPanelSessionChannel } from "./session-channel.js";
 import type { CoreHost } from "./core-host.js";
 import type { PanelLink } from "./panel.js";
@@ -138,6 +139,16 @@ export function createPageLink(
     log: deps.log,
   });
 
+  // 6. The topic route. A capability rather than a selector, so it cannot ride
+  //    on the session channel above, and it names a conversation explicitly
+  //    rather than the settled one, so it cannot ride on the conversation
+  //    channel either.
+  const topicChannel = createTopicChannel({
+    invoke: (call) => deps.core.invoke(call),
+    post,
+    log: pathLog,
+  });
+
   // Released BEFORE the new poster is installed, because the previous handle's
   // `dispose` clears its own poster as part of letting go. The other order looks
   // identical and silently leaves every later status with nowhere to go.
@@ -233,6 +244,10 @@ export function createPageLink(
       // A page asks for session state it is not being pushed: the request goes to
       // the child, and the answer comes back as a frame through the forwarder.
       sessionChannel.receive(raw);
+
+      // A page asks for one conversation's topic boundaries: a capability's
+      // answer, which only this process may name.
+      topicChannel.receive(raw);
 
       // Then the chat half: send, stop and the draft it is typing into.
       chat(raw);

@@ -300,6 +300,14 @@ export interface ConversationHistoryRequestMessage {
   readonly requestId: string;
   /** The oldest message id already held, absent for the newest page. */
   readonly before?: string;
+  /**
+   * The conversation to read, absent for the one this panel shows.
+   *
+   * A subagent's transcript is the message list of the run's own conversation,
+   * which is a different id from the panel's. An absent key keeps the original
+   * meaning so the conversation's own paging travels exactly as before.
+   */
+  readonly conversationId?: string;
 }
 
 /** @param value any value @returns whether it is a non-empty string */
@@ -427,6 +435,27 @@ export interface ConversationFeedStore {
    * @returns once the request is answered, or at once when there is none to make
    */
   loadOlder(): Promise<void>;
+  /**
+   * Read one other conversation's newest page, once.
+   *
+   * A subagent's transcript is the message list of the conversation the run
+   * itself names, which is not the conversation this panel shows. The request
+   * travels on the same history route with that id attached: one message reader
+   * for both, so the paging rules and the parsing cannot drift apart.
+   *
+   * The read is kept apart from the feed's own `state` on purpose. It is a
+   * different conversation, and folding it in would either replace the page the
+   * reader is looking at or append a stranger's messages to it. Nothing here
+   * falls back to the panel's conversation when the named one fails: the caller
+   * gets the failure and decides what to say.
+   *
+   * @param conversationId the conversation to read
+   * @returns the page, or the reason it could not be read
+   */
+  readTranscript(conversationId: string): Promise<{
+    readonly blocks: readonly Block[];
+    readonly error: string | null;
+  }>;
 }
 
 /** @param status the state to build @returns a state with no blocks */
@@ -461,6 +490,17 @@ function createConversationFeedStore(
   let nextBefore: string | null = null;
   /** Requests minted so far; also what keeps two ids from colliding. */
   let minted = 0;
+  /**
+   * Transcript reads waiting on an answer, by the id they were asked with.
+   *
+   * Separate from `pending`, which guards the feed's own one-at-a-time paging:
+   * a transcript read is a different conversation and must not be refused
+   * because the reader happens to be loading an older page behind the overlay.
+   */
+  const transcripts = new Map<
+    string,
+    (reply: { readonly blocks: readonly Block[]; readonly error: string | null }) => void
+  >();
 
   /** @param next the state to show */
   function show(next: ConversationFeedState): void {
@@ -559,6 +599,20 @@ function createConversationFeedStore(
     },
 
     adoptHistory(published: ConversationHistoryMessage): void {
+      // A transcript read is waiting on this id rather than the feed's paging.
+      // It is served first, and it never touches the feed's own state: it is a
+      // different conversation, and folding it in would either replace the page
+      // the reader is looking at or append a run's messages to it.
+      const transcript = transcripts.get(published.requestId);
+
+      if (transcript !== undefined) {
+        transcripts.delete(published.requestId);
+
+        transcript({ blocks: published.blocks, error: published.error });
+
+        return;
+      }
+
       // An answer to a request this page is no longer waiting on belongs to a
       // conversation it has left, or to an id it never minted.
       if (pending === null || published.requestId !== pending) return;
@@ -607,6 +661,28 @@ function createConversationFeedStore(
       request(nextBefore);
 
       return done;
+    },
+
+    readTranscript(
+      conversationId: string,
+    ): Promise<{ readonly blocks: readonly Block[]; readonly error: string | null }> {
+      // The id travels with the request, and the host reads exactly that
+      // conversation. Nothing here substitutes the panel's own conversation when
+      // it fails: the caller is told what went wrong and says so, rather than
+      // being shown the page that is already behind the overlay.
+      minted += 1;
+
+      const requestId = `panel-transcript-${String(minted)}`;
+
+      return new Promise((resolve) => {
+        transcripts.set(requestId, resolve);
+
+        post({
+          kind: "conversation.history.request",
+          requestId,
+          conversationId,
+        });
+      });
     },
   };
 }

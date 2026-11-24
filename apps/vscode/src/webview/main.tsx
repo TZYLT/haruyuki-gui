@@ -424,6 +424,10 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
                     instanceId={page}
                     registry={registry}
                     onTitle={applyDocumentTitle}
+                    views={sessionViews}
+                    conversationId={conversationId}
+                    agentId={agentId}
+                    conversation={transport.conversation}
                   />
                 </PanelQueueCountHost>
               </PanelApprovalsHost>
