@@ -317,56 +317,67 @@ export function ApprovalBar({
       : false;
 
   // The engine's offers, in the engine's order, with the engine's words. No button
-  // is invented here and none is added when the list is empty. Kept as a value so
-  // the confirmation branch above can leave it out of the document entirely rather
-  // than disabling it.
-  const offers =
-    approval.suggestions.length > 0 ? (
-      <div className="hz-approval-bar__offers" data-testid="approval-bar-suggestions">
-        {approval.suggestions.map((suggestion) => (
-          <button
-            key={suggestion.id}
-            type="button"
-            className="hz-approval-bar__suggestion"
-            data-suggestion-id={suggestion.id}
-            onClick={() => {
-              // The engine owns the list of offers; this side owns only the one id
-              // it knows how to explain. Anything else the engine may add keeps the
-              // one-press behaviour, because guessing which of its offers are
-              // consequential would be inventing a policy it never stated.
-              if (suggestion.id !== APPROVAL_STANDING_SUGGESTION_ID) {
-                onAnswer({
-                  kind: "suggestion",
-                  requestId: approval.requestId,
-                  suggestionId: suggestion.id,
-                });
-
-                return;
-              }
-
-              setStanding({ requestId: approval.requestId, suggestionId: suggestion.id });
-            }}
-          >
-            {suggestion.text}
-          </button>
-        ))}
-      </div>
-    ) : (
-      <>
+  // is invented here and none is relabelled. Kept as a value so the confirmation
+  // branch above can leave it out of the document entirely rather than disabling it.
+  //
+  // The allow-once control is drawn *in addition to* the offers, not instead of an
+  // empty list. That changed after a report from a real run: the engine's offer
+  // list is not a menu of every answer, it is the subset it can persist a rule for.
+  // For an ordinary permission prompt it carries exactly one entry, the standing
+  // rule, and sends nothing for "just this once" because there is no rule to save.
+  // So a bar that drew only the offers offered no way to allow a single call: the
+  // reader could accept a permanent rule or refuse, and the middle -- which is the
+  // common answer -- was reachable only by making a larger promise than they meant.
+  //
+  // Drawing it beside the offers is not inventing an answer the engine refused to
+  // offer: an allow with no suggestion ids is the engine's own "allow this one",
+  // the arm its decision type has for exactly this. What would be invention is a
+  // second *suggestion*, carrying an id the engine never sent.
+  const offers = (
+    <div className="hz-approval-bar__offers" data-testid="approval-bar-suggestions">
+      {approval.suggestions.length === 0 ? (
         <p className="hz-approval-bar__note">{t("component.message.approvalNoSuggestions")}</p>
-        {/* The engine has a standing offer this bar can carry: allow this one
-            request and accept nothing further. It is drawn here rather than among
-            the offers because it is not one of them. */}
+      ) : null}
+      {approval.suggestions.map((suggestion) => (
         <button
+          key={suggestion.id}
           type="button"
-          className="hz-approval-bar__allow-once"
-          data-testid="approval-bar-allow-once"
-          onClick={() => onAnswer({ kind: "allow", requestId: approval.requestId })}
+          className="hz-approval-bar__suggestion"
+          data-suggestion-id={suggestion.id}
+          onClick={() => {
+            // The engine owns the list of offers; this side owns only the one id
+            // it knows how to explain. Anything else the engine may add keeps the
+            // one-press behaviour, because guessing which of its offers are
+            // consequential would be inventing a policy it never stated.
+            if (suggestion.id !== APPROVAL_STANDING_SUGGESTION_ID) {
+              onAnswer({
+                kind: "suggestion",
+                requestId: approval.requestId,
+                suggestionId: suggestion.id,
+              });
+
+              return;
+            }
+
+            setStanding({ requestId: approval.requestId, suggestionId: suggestion.id });
+          }}
         >
-          {t("component.message.approvalAllowOnce")}
+          {suggestion.text}
         </button>
-      </>
-    );
+      ))}
+      {/* Allow this request and accept nothing further. Always present, whatever the
+          engine offered, because refusing must never be the only one-press answer
+          besides a permanent rule. */}
+      <button
+        type="button"
+        className="hz-approval-bar__allow-once"
+        data-testid="approval-bar-allow-once"
+        onClick={() => onAnswer({ kind: "allow", requestId: approval.requestId })}
+      >
+        {t("component.message.approvalAllowOnce")}
+      </button>
+    </div>
+  );
 
   return (
     <div

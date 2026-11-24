@@ -119,6 +119,29 @@ function suggestionButtons(container: HTMLElement, index = 0): HTMLButtonElement
 }
 
 /**
+ * The approve-once control of one bar.
+ *
+ * Throws rather than returning `null`: every caller is asserting something about
+ * the control that exists, and a missing one is a failure of the case rather than
+ * an answer to it.
+ *
+ * @param container the render root
+ * @param index which bar, when more than one is on screen
+ * @returns the button
+ */
+function allowOnceButton(container: HTMLElement, index = 0): HTMLButtonElement {
+  const bar = container.querySelectorAll<HTMLElement>('[data-testid="approval-bar"]')[index];
+
+  if (bar === undefined) throw new Error(`no approval bar at index ${index}`);
+
+  const button = bar.querySelector<HTMLButtonElement>('[data-testid="approval-bar-allow-once"]');
+
+  if (button === null) throw new Error("the bar has no approve-once control");
+
+  return button;
+}
+
+/**
  * The refusal button of one bar.
  *
  * @param container the render root
@@ -229,13 +252,30 @@ describe("the buttons are the engine's suggestions", () => {
     // No button claims to be one of the engine's offers. That is the rule this
     // case protects: a fabricated entry would look like the engine's own option
     // and could stand for a standing permission nobody granted. The separate
-    // approve-once control is not one of these -- it carries no suggestion id.
+    // approve-once control is not one of these -- it carries no suggestion id, so
+    // it cannot be mistaken for an offer the engine made.
     expect(suggestionButtons(container)).toHaveLength(0);
-    expect(container.querySelector('[data-testid="approval-bar-suggestions"]')).toBeNull();
 
     for (const button of container.querySelectorAll("button")) {
       expect(button.hasAttribute("data-suggestion-id")).toBe(false);
     }
+  });
+
+  it("keeps a one-press allow when the engine only offered a standing rule", () => {
+    // The arrangement a real run produced, and the defect it exposed: the engine's
+    // offers are the answers it can persist a rule for, so an ordinary prompt
+    // carries exactly the standing one. A bar that drew only the offers left the
+    // reader choosing between a permanent rule and a refusal, with the common
+    // answer -- allow this once -- unreachable.
+    const { container, answers } = mount(
+      approval({ suggestions: [{ id: "save-default", text: "Always allow this command" }] }),
+    );
+
+    expect(suggestionButtons(container)).toHaveLength(1);
+
+    fireEvent.click(allowOnceButton(container));
+
+    expect(answers).toEqual([{ kind: "allow", requestId: "request-1" }]);
   });
 
   it("still offers refusal when the engine offered nothing", () => {
@@ -266,13 +306,21 @@ describe("the buttons are the engine's suggestions", () => {
     expect(answers).toEqual([{ kind: "allow", requestId: "request-1" }]);
   });
 
-  it("does not hide the offers behind the approve-once control when the engine made some", () => {
-    // The approve-once control exists for the case where nothing was offered; when
-    // offers exist, the offers are the answer and this control must not appear
-    // beside them or the reader cannot tell which of the two is the engine's.
+  it("keeps the approve-once control distinguishable from the engine's offers", () => {
+    // The earlier version of this case asserted the control was *absent* whenever
+    // the engine made an offer. That is what a real run turned into defect: the
+    // engine's ordinary prompt offers only the standing rule, so the control's
+    // absence removed the one-press allow entirely.
+    //
+    // What actually matters is that it cannot be confused with an offer. So it is
+    // present, and it carries no suggestion id -- the marker every offer has.
     const { container } = mount(approval());
 
-    expect(container.querySelector('[data-testid="approval-bar-allow-once"]')).toBeNull();
+    const allowOnce = allowOnceButton(container);
+
+    expect(allowOnce).not.toBeNull();
+    expect(allowOnce.hasAttribute("data-suggestion-id")).toBe(false);
+    expect(allowOnce.className).toContain("hz-approval-bar__allow-once");
   });
 });
 
