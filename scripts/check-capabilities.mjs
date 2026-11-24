@@ -63,6 +63,10 @@ const ALLOWLIST = new Map([
   // from the webview: the command layer is the only place a wire name belongs, and
   // the panel's page asks by message kind instead.
   ["apps/vscode/src/host/topic-commands.ts", ["topic.list"]],
+  // The desktop reaches the engine from its main process, so the same read lives
+  // there. Both shells ask for the same wire name from one module each, and the
+  // answer is parsed once in the core package.
+  ["apps/desktop/src/main/runtime/topics.ts", ["topic.list"]],
 ]);
 const SOURCE = /\.(ts|tsx)$/;
 
