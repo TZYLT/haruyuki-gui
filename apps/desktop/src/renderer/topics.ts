@@ -127,6 +127,23 @@ export function readTopicReply(value: unknown): TopicBoundariesReading {
   return Object.freeze(rows);
 }
 
+/**
+ * The engine's or the capability layer's own sentence for a refused reply.
+ *
+ * Read rather than reformatted: the point of carrying it into the log is that it
+ * says which of the two refused and why, in the words of whichever did.
+ *
+ * @param value the raw reply
+ * @returns the sentence, or `null` when the reply carried none
+ */
+function refusalTextOf(value: unknown): string | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const error = (value as { readonly error?: unknown }).error;
+
+  return typeof error === "string" && error.trim().length > 0 ? error : null;
+}
+
 /** Whether two readings would draw the same dividers. */
 function sameBoundaries(a: TopicBoundariesReading, b: TopicBoundariesReading): boolean {
   if (a === b) return true;
@@ -198,7 +215,13 @@ export function createTopicBoundariesStore(
         if (answer === null) {
           // A refusal or a malformed reply is not "no topics": the reading stays
           // unknown, which draws the same page without making the claim.
-          log("TOPICS_UNREADABLE", {});
+          //
+          // The engine's own sentence travels with the code. Without it a reader
+          // looking at a conversation with no dividers has no way to tell "the
+          // engine has marked no topic" from "the request was refused", and those
+          // need opposite fixes -- one is a correct empty page and the other is a
+          // broken feature that looks identical.
+          log("TOPICS_UNREADABLE", { reason: refusalTextOf(raw) });
 
           return;
         }

@@ -128,6 +128,8 @@ export function ingestToolMessage(
       return applyCallRefs(table, message, callRefsOf(body), "client-start");
     case "client_tool_end":
       return applyClientEnd(table, message, body);
+    case "approval_response_message":
+      return applyApprovalResponse(table, message, body);
     case "tool_return_message":
       return applyReturnEntries(table, message, returnEntriesOf(body));
     default:
@@ -323,6 +325,68 @@ function applyCallRefs(
     if (changed) {
       updates.push(updateFor(state));
     }
+  }
+
+  return updates;
+}
+
+/**
+ * Apply one approval response: the answer that ends the wait.
+ *
+ * Why this is its own branch rather than being left to the result
+ *   A call sits at `awaiting_approval` from the moment the engine asks until the
+ *   moment something proves it moved on. `tool_return_message` was assumed to be
+ *   that something, and for a call whose answer was "allow" it eventually is --
+ *   but only once the tool finishes. A reader who has just pressed allow looks at
+ *   a card still labelled "waiting for approval" and a turn still described as
+ *   blocked, for as long as the tool runs: seconds for a command, and the whole
+ *   time the promise "this is waiting on you" is false.
+ *
+ *   The engine states the answer explicitly, so the wait ends where the engine
+ *   says it ends rather than being inferred from an unrelated message arriving.
+ *
+ * Why a refusal closes the call here and an approval does not
+ *   A refused call will never produce a result, so this response is the last thing
+ *   that will ever be said about it; leaving it pending would draw a spinner for a
+ *   call the engine has finished refusing. An approved call *will* produce one, and
+ *   the final return owns the terminal status and the output -- so this moves it to
+ *   `running` and stops there, which is the state the tool is actually in.
+ *
+ * @param table the tool table
+ * @param message the message carrying the response
+ * @param body its body
+ * @returns the blocks it changed
+ */
+function applyApprovalResponse(
+  table: ToolTable,
+  message: SourceMessage,
+  body: Record<string, unknown>,
+): readonly ToolBlockUpdate[] {
+  const updates: ToolBlockUpdate[] = [];
+  const answers = Array.isArray(body.approvals) ? body.approvals : [];
+
+  for (const answer of answers) {
+    if (answer === null || typeof answer !== "object") continue;
+
+    const record = answer as Record<string, unknown>;
+    const toolCallId = typeof record.tool_call_id === "string" ? record.tool_call_id : "";
+    if (toolCallId.length === 0) continue;
+
+    const entry = table.tools.get(toolCallId);
+    // No block to update: the call was never drawn, or it is an orphan built from
+    // a result alone. Either way there is no wait on screen to end.
+    if (entry === undefined || entry.orphan) continue;
+
+    // The response says whether this was refused, and `approve: false` is the only
+    // shape the engine uses for it. A missing `approve` is an approval: treating it
+    // as a refusal would close a call that is about to run and hide its result.
+    const refused = record["approve"] === false;
+
+    if (entry.status !== "awaiting_approval") continue;
+
+    entry.lastMessageId = message.id;
+    entry.status = refused ? "error" : "running";
+    updates.push(updateFor(entry));
   }
 
   return updates;

@@ -531,3 +531,98 @@ describe("malformed bodies", () => {
     expect(toolStats(table).totalTools).toBe(0);
   });
 });
+
+describe("the answer to a waiting approval", () => {
+  it("stops calling an approved call 'waiting' before the tool has finished", () => {
+    // The defect this pins was visible in a real run: after pressing allow, the
+    // card kept its waiting-for-approval styling and the turn kept saying it was
+    // blocked, for as long as the command ran. The engine states the answer, so
+    // the wait ends where the engine says it ends -- not when some later result
+    // happens to arrive.
+    const table = createToolTable();
+    ingestToolMessage(
+      table,
+      message("msg-ask", "approval_request_message", toolCallBody("call_a", "{}")),
+    );
+    expect(table.tools.get("call_a")?.status).toBe("awaiting_approval");
+
+    const updates = ingestToolMessage(
+      table,
+      message("msg-answer", "approval_response_message", {
+        approvals: [{ tool_call_id: "call_a", approve: true, type: "tool" }],
+      }),
+    );
+
+    expect(updates.map((update) => update.block.status)).toEqual(["running"]);
+    expect(table.tools.get("call_a")?.status).toBe("running");
+    expect(toolStats(table).awaitingApproval).toBe(0);
+  });
+
+  it("closes a refused call, because no result will ever arrive for it", () => {
+    const table = createToolTable();
+    ingestToolMessage(
+      table,
+      message("msg-ask", "approval_request_message", toolCallBody("call_a", "{}")),
+    );
+
+    ingestToolMessage(
+      table,
+      message("msg-refused", "approval_response_message", {
+        approvals: [{ tool_call_id: "call_a", approve: false, reason: "no" }],
+      }),
+    );
+
+    // Terminal rather than pending: a refusal is the last thing said about this
+    // call, so leaving it waiting would draw a spinner for a finished refusal.
+    expect(table.tools.get("call_a")?.status).toBe("error");
+    expect(toolStats(table).awaitingApproval).toBe(0);
+  });
+
+  it("leaves a call that was never waiting alone", () => {
+    // A response can arrive for a call this page never drew, or for one that was
+    // already running. Neither has a wait on screen to end, and inventing an
+    // update for them would rewrite a card from a message that does not own it.
+    const table = createToolTable();
+    ingestToolMessage(
+      table,
+      message("msg-call", "tool_call_message", toolCallBody("call_a", "{}")),
+    );
+
+    const updates = ingestToolMessage(
+      table,
+      message("msg-answer", "approval_response_message", {
+        approvals: [{ tool_call_id: "call_a", approve: true }],
+      }),
+    );
+
+    expect(updates).toHaveLength(0);
+    expect(table.tools.get("call_a")?.status).toBe("running");
+
+    const unknown = ingestToolMessage(
+      table,
+      message("msg-unknown", "approval_response_message", {
+        approvals: [{ tool_call_id: "call_never_seen", approve: true }],
+      }),
+    );
+
+    expect(unknown).toHaveLength(0);
+    expect(toolStats(table).totalTools).toBe(1);
+  });
+
+  it("ignores a response with no usable approvals array", () => {
+    const table = createToolTable();
+    ingestToolMessage(
+      table,
+      message("msg-ask", "approval_request_message", toolCallBody("call_a", "{}")),
+    );
+
+    for (const body of [{}, { approvals: "not an array" }, { approvals: [null, {}, 7] }]) {
+      expect(
+        ingestToolMessage(table, message("msg-bad", "approval_response_message", body)),
+      ).toHaveLength(0);
+    }
+
+    // Still waiting: nothing in those bodies named the call.
+    expect(table.tools.get("call_a")?.status).toBe("awaiting_approval");
+  });
+});
