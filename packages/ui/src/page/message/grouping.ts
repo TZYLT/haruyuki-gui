@@ -1,0 +1,144 @@
+/**
+ * Splitting a page of blocks at the topic boundaries the engine named.
+ *
+ * Why this is a grouping function and not a placement function
+ *   The page holds blocks; the engine holds message ids. Several blocks can come
+ *   from one message (a message with prose, a tool call and an error is three),
+ *   so a divider keyed by *block index* would land in a different place than the
+ *   same conversation drawn with a different block split. Grouping by
+ *   `messageId` keeps the divider where the engine put it no matter how the
+ *   content model later slices a message.
+ *
+ * Why the divider goes before the *next* group and not after its own
+ *   A block's `title` names that block, and its `boundaryMessageId` is that
+ *   block's own first message. So the region a title names runs from its own
+ *   boundary to the next block's boundary. Drawing the title at its own
+ *   boundary would put it on the first message of the context -- which is a page
+ *   boundary, not a topic start -- and the label would appear above messages it
+ *   does not name.
+ *
+ * Why a boundary with no loaded group is skipped rather than clamped
+ *   A page holds a window of the conversation. An anchor outside that window
+ *   says nothing about where in the window a topic began, so the only honest
+ *   options are "draw nothing" or "draw at an edge", and the edge is a guess. The
+ *   reader gets no divider for that topic until the page that contains it loads.
+ *
+ * Why this does not use the last block's title
+ *   The trailing block is the topic still in progress; the engine always sends
+ *   `title: null` for it. There is no boundary after it, so no divider is drawn
+ *   for it -- and the code below never needs a special case for that, because a
+ *   block's title is only used as the label of the *next* group's divider.
+ */
+
+import type { Block } from "@haruyuki/protocol";
+
+/**
+ * The two fields this module needs from one topic block.
+ *
+ * Structural rather than imported from the package that parses the wire. The
+ * renderer package does not depend on the Node-side core package, and taking
+ * this shape from there would pull that package's whole source tree into the
+ * renderer's type program -- which is how a page ends up unable to compile for
+ * reasons that have nothing to do with pages. The caller's parsed blocks satisfy
+ * this shape; nothing else about them is read here.
+ */
+export interface TopicBoundary {
+  readonly boundaryMessageId: string;
+  readonly title: string | null;
+}
+
+/** One stretch of the page that belongs to one message, in order. */
+export interface MessageGroup {
+  /** The source message these blocks came from. */
+  readonly messageId: string;
+  readonly blocks: readonly Block[];
+}
+
+/**
+ * Group blocks by the message they were read from, preserving order.
+ *
+ * A block with an empty `messageId` still gets a group keyed by its position, so
+ * no content is dropped: the divider lookup then simply never matches it.
+ *
+ * @param blocks the page's blocks, oldest first
+ * @returns one group per message, oldest first
+ */
+export function groupByMessage(blocks: readonly Block[]): readonly MessageGroup[] {
+  const groups: MessageGroup[] = [];
+  const index = new Map<string, number>();
+
+  for (const block of blocks) {
+    const messageId = block.messageId;
+    const held = index.get(messageId);
+
+    if (held !== undefined) {
+      const group = groups[held];
+
+      if (group !== undefined) {
+        groups[held] = { messageId, blocks: [...group.blocks, block] };
+      }
+
+      continue;
+    }
+
+    index.set(messageId, groups.length);
+    groups.push({ messageId, blocks: [block] });
+  }
+
+  return groups;
+}
+
+/** A divider to draw above one message group. */
+export interface GroupDivider {
+  /** The group this divider sits above. */
+  readonly beforeMessageId: string;
+  /** The topic that ends where this group starts. */
+  readonly title: string;
+}
+
+/**
+ * Decide which group each named topic ends at.
+ *
+ * Walks the engine's blocks in order and pairs each named block with the *next*
+ * block's boundary. A named block with no following block ends the loaded page,
+ * so its divider has no group to sit above and is skipped.
+ *
+ * @param blocks the engine's blocks, oldest first, as `topic_list` returned them
+ * @param groups the page's groups, oldest first
+ * @returns one divider per named topic whose end is on this page
+ */
+export function dividersFor(
+  blocks: readonly TopicBoundary[],
+  groups: readonly MessageGroup[],
+): readonly GroupDivider[] {
+  const onPage = new Set(groups.map((group) => group.messageId));
+  const dividers: GroupDivider[] = [];
+  const taken = new Set<string>();
+
+  for (let position = 0; position < blocks.length - 1; position += 1) {
+    const block = blocks[position];
+    const next = blocks[position + 1];
+
+    if (block === undefined || next === undefined) continue;
+
+    const title = block.title?.trim() ?? "";
+
+    // A blank title names nothing; the trailing block never reaches here because
+    // the loop stops one short.
+    if (title.length === 0) continue;
+
+    const before = next.boundaryMessageId;
+
+    // Not on this page: the divider has no honest position, so it is not drawn.
+    if (!onPage.has(before)) continue;
+
+    // Two topics that end at the same message: the first title wins, matching
+    // how the engine itself absorbs a clamped marker into the block it ends.
+    if (taken.has(before)) continue;
+
+    taken.add(before);
+    dividers.push({ beforeMessageId: before, title });
+  }
+
+  return dividers;
+}

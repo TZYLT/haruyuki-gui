@@ -195,6 +195,21 @@ export const en = {
     "This request names tool call {toolCallId}, which is not on screen.",
   "component.message.approvalContextUnnamed":
     "The engine did not name the tool call this request belongs to.",
+  "component.message.approvalPersisted":
+    "This rule is remembered by the engine; there is no place in this interface to cancel it.",
+  "component.message.approvalConfirm": "Confirm",
+  "component.message.approvalCancel": "Cancel",
+  "component.message.topicDividerTitle": "Topic: {title}",
+  "component.message.subagentAnchor": "Delegated → {total} subagent runs · {running} running",
+  "component.message.subagentAnchorIdle": "Delegated → {total} subagent runs · all finished",
+  "component.transcript.title": "Subagent transcript",
+  "component.transcript.loading": "Reading the subagent's transcript…",
+  "component.transcript.empty": "This subagent has no messages to read yet.",
+  "component.transcript.unavailable":
+    "This subagent has no conversation of its own, so its transcript cannot be read.",
+  "component.transcript.close": "Back to the conversation",
+  "component.transcript.retry": "Try again",
+  "component.transcript.pick": "Choose a subagent run",
   "component.message.reasoningLabel": "Reasoning",
   "component.message.errorLabel": "Error",
   "component.message.errorType": "Type: {type}",

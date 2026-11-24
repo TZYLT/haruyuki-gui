@@ -21,7 +21,7 @@
 
 import { useCallback, useRef, useState, type CSSProperties, type ReactElement } from "react";
 
-import type { ApprovalEntity } from "@haruyuki/protocol";
+import type { ApprovalEntity, SubagentEntity } from "@haruyuki/protocol";
 
 import { Button, EmptyState, ErrorState, Skeleton } from "../../components/index.js";
 import { useT } from "../../i18n/index.js";
@@ -34,7 +34,10 @@ import { useConversationFeed } from "../conversation-feed.js";
 // yet, and widening it from here would make one page's need the whole layer's
 // contract.
 import { ApprovalBar, type ApprovalAnswer } from "../message/approval-bar.js";
+import { dividersFor, groupByMessage } from "../message/grouping.js";
 import { MessageBlockList } from "../message/index.js";
+import { SubagentAnchor, TranscriptOverlay } from "../subagent/index.js";
+import { TopicDivider, type TopicDividerProps } from "../topic/index.js";
 import type { PageDefinition, PageProps } from "../types.js";
 import { useConversationLive } from "./conversation-live.js";
 import { QueuedLine } from "./queued-line.js";
@@ -155,6 +158,33 @@ export type ConversationPageProps = PageProps & {
    * mounted without a host queue draws no line rather than a guessed zero.
    */
   readonly queuedCount?: number;
+  /**
+   * The subagent runs the engine attached to this conversation.
+   *
+   * Absent means the host has not been answered yet, which is why it is not
+   * defaulted to `[]`: an empty list is a claim ("nothing was delegated") and a
+   * missing one is not.
+   */
+  readonly subagents?: readonly SubagentEntity[];
+  /**
+   * Where each topic the engine named ends, as the host read it.
+   *
+   * The page does not fetch this: which blocks a conversation has is a property
+   * of the wire, and a page that asked would need a socket. The host reads it
+   * and hands over the boundaries; absent means not known yet, so no divider is
+   * drawn.
+   */
+  readonly topicBoundaries?: readonly { boundaryMessageId: string; title: string | null }[];
+  /**
+   * Open one run's read-only transcript.
+   *
+   * The pair (this and {@link TranscriptControl}) exists because the page does
+   * not fetch a transcript and does not own the open/closed state: both are the
+   * host's, so the page cannot invent a panel that has nothing behind it.
+   */
+  readonly onOpenTranscript?: (subagentId: string) => void;
+  /** The transcript panel to draw, when the host has one open. */
+  readonly transcript?: ReactElement | null;
 };
 
 /**
@@ -190,6 +220,7 @@ function ConversationPage(props: ConversationPageProps) {
   );
 
   const { pendingApprovals, onAnswerApproval, queuedCount } = props;
+  const { subagents, topicBoundaries, onOpenTranscript, transcript } = props;
 
   // Only a request the engine is still listening for is a bar. Filtering here
   // rather than relying on the bar's own early return keeps this list -- and the
@@ -212,6 +243,48 @@ function ConversationPage(props: ConversationPageProps) {
   // expensive. Scanning a few hundred blocks is cheaper than the render it
   // happens in.
   const isToolCallVisible = createToolCallLookup(live.blocks);
+
+  // The topic dividers this page can honestly draw. `dividersFor` pairs each
+  // named block with the group it ends at; a boundary whose message is not on
+  // this page is skipped there rather than clamped to an edge here.
+  //
+  // Both halves are computed from `live.blocks`, so a divider moves with the
+  // content instead of being pinned to an index. No memo: the grouped list is
+  // rebuilt on every render anyway, and a memo keyed on it would never hit.
+  const topicDividers =
+    topicBoundaries === undefined ? [] : dividersFor(topicBoundaries, groupByMessage(live.blocks));
+  const dividerBefore = new Map(
+    topicDividers.map((divider) => [divider.beforeMessageId, divider.title]),
+  );
+
+  /**
+   * Draw the page's blocks with a topic divider wherever one was placed.
+   *
+   * The divider is inserted between groups rather than inside the block list, so
+   * it never becomes a block: it has no id, is not in `content.update`, and the
+   * live path cannot overwrite it.
+   *
+   * @param blocks the page's blocks, oldest first
+   * @returns the blocks, with dividers interleaved
+   */
+  const withDividers = (blocks: readonly (typeof live.blocks)[number][]): ReactElement => {
+    if (dividerBefore.size === 0) return <MessageBlockList blocks={blocks} />;
+
+    const groups = groupByMessage(blocks);
+    const pieces: ReactElement[] = [];
+
+    for (const group of groups) {
+      const title = dividerBefore.get(group.messageId);
+
+      if (title !== undefined) {
+        pieces.push(<TopicDivider key={`topic-${group.messageId}`} title={title} />);
+      }
+
+      pieces.push(<MessageBlockList key={group.messageId} blocks={group.blocks} />);
+    }
+
+    return <>{pieces}</>;
+  };
 
   const bars =
     answerable && onAnswerApproval !== undefined
@@ -272,11 +345,7 @@ function ConversationPage(props: ConversationPageProps) {
   // asked for invisible -- the page showed "no conversation yet" over an answer
   // that had already been produced.
   if (live.blocks.length > 0 && (feed.status === "loading" || feed.status === "empty")) {
-    body = (
-      <div style={READY_STACK}>
-        <MessageBlockList blocks={live.blocks} />
-      </div>
-    );
+    body = <div style={READY_STACK}>{withDividers(live.blocks)}</div>;
   } else if (feed.status === "loading") {
     // The skeleton carries its own screen-reader announcement, so the wait is
     // not silent and the page does not add a second "loading" sentence.
@@ -294,7 +363,7 @@ function ConversationPage(props: ConversationPageProps) {
     // that caused it, where the retry is.
     body = (
       <div style={READY_STACK}>
-        <MessageBlockList blocks={live.blocks} />
+        {withDividers(live.blocks)}
         <div style={OLDER_ROW}>
           <ErrorState
             title={t("common.state.error")}
@@ -322,7 +391,20 @@ function ConversationPage(props: ConversationPageProps) {
             </Button>
           </div>
         ) : null}
-        <MessageBlockList blocks={live.blocks} />
+        {withDividers(live.blocks)}
+        {/* The anchor sits at the end of the stream, not pinned to a message.
+            A run carries no parent message id, so placing it anywhere else would
+            be inventing a position the engine never gave -- and a line attached
+            to the wrong message reads as that message's result. At the end it
+            says what it means: the delegation happened during this conversation.
+            Absent means the host has not answered, so nothing is drawn; an empty
+            list draws nothing either, which the component decides. */}
+        {subagents === undefined ? null : (
+          <SubagentAnchor
+            subagents={subagents}
+            {...(onOpenTranscript === undefined ? {} : { onOpen: onOpenTranscript })}
+          />
+        )}
       </div>
     );
   } else {
@@ -403,6 +485,12 @@ function ConversationPage(props: ConversationPageProps) {
           </div>
         )}
       </div>
+      {/* The transcript sits outside the scroller on purpose: it is a panel over
+          the conversation, so the reading position underneath must not move while
+          it is open -- closing it returns the reader exactly where they were. The
+          page renders whatever the host hands it and owns no open/closed state,
+          because the transcript's data and the choice of run are both the host's. */}
+      {transcript ?? null}
     </PageSurface>
   );
 }

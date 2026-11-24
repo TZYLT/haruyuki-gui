@@ -84,6 +84,16 @@ export {
   type UseComposerStateOptions,
 } from "./use-composer.js";
 export { createPageRegistry } from "./registry.js";
+export { useSessionView, type SessionFacts, type SessionViewSource } from "./session-facts.js";
+export {
+  SubagentAnchor,
+  TranscriptOverlay,
+  type SubagentAnchorProps,
+  type TranscriptOverlayProps,
+  type TranscriptRun,
+  type TranscriptState,
+} from "./subagent/index.js";
+export { TopicDivider, type TopicDividerProps } from "./topic/index.js";
 export {
   conversationPage,
   navPage,
