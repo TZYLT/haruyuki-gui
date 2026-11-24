@@ -43,6 +43,7 @@ export {
   EMPTY_LIVE_FEED,
   INITIAL_LIVE_STATE,
   isStreaming,
+  hasInFlightTools,
   LiveFeedProvider,
   useLiveFeed,
   type LiveFeedProviderProps,

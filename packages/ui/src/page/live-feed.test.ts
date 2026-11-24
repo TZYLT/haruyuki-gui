@@ -15,6 +15,7 @@ import {
   applyUpdate,
   blocksOf,
   INITIAL_LIVE_STATE,
+  hasInFlightTools,
   isStreaming,
   ORDER_HOLE_LIMIT,
   type LiveState,
@@ -191,5 +192,63 @@ describe("blocksOf", () => {
     ]);
 
     expect(blocksOf(state)).toHaveLength(0);
+  });
+});
+describe("hasInFlightTools", () => {
+  /**
+   * One tool call block in a given status.
+   *
+   * @param status the call's status
+   * @param toolCallId which call
+   * @returns the block
+   */
+  function toolCall(
+    status: "awaiting_approval" | "running" | "success" | "error" | "incomplete",
+    toolCallId = "call_1",
+  ): Block {
+    return {
+      id: `tool:${toolCallId}`,
+      messageId: "m-tool",
+      runId: null,
+      role: "tool",
+      type: "tool_call",
+      toolCallId,
+      name: "Bash",
+      argumentsText: "{}",
+      result: null,
+      status,
+      orphan: false,
+    };
+  }
+
+  it("is true for a call waiting for approval and for one running", () => {
+    // Both are unfinished work. The distinction the page draws between them is a
+    // label, not a statement that the turn is over.
+    expect(hasInFlightTools([toolCall("awaiting_approval")])).toBe(true);
+    expect(hasInFlightTools([toolCall("running")])).toBe(true);
+  });
+
+  it("is false once every call is terminal", () => {
+    expect(hasInFlightTools([toolCall("success")])).toBe(false);
+    expect(hasInFlightTools([toolCall("error")])).toBe(false);
+    expect(hasInFlightTools([toolCall("incomplete")])).toBe(false);
+  });
+
+  it("is false for a page with no tool calls at all", () => {
+    // A turn that only writes text is over when its text stops, and this predicate
+    // must not claim otherwise.
+    const state = applyAll([frame("m-1", [text("b-1", "m-1", "hello")])]);
+
+    expect(hasInFlightTools(blocksOf(state))).toBe(false);
+  });
+
+  it("is true when any one call is still going", () => {
+    const blocks = [
+      toolCall("success"),
+      toolCall("running", "call_2"),
+      toolCall("error", "call_3"),
+    ];
+
+    expect(hasInFlightTools(blocks)).toBe(true);
   });
 });

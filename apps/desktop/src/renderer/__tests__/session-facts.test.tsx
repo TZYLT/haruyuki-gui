@@ -618,3 +618,118 @@ describe("the desktop transcript", () => {
     ).toBe(false);
   });
 });
+
+describe("the turn-end edge when a tool is still running", () => {
+  /**
+   * One running tool call, as the page would hold it mid-turn.
+   *
+   * @param status the call's status
+   * @returns the block
+   */
+  function toolCall(status: "running" | "success"): Block {
+    return {
+      id: "tool:call_1",
+      messageId: "m-tool",
+      runId: null,
+      role: "tool",
+      type: "tool_call",
+      toolCallId: "call_1",
+      name: "TopicMark",
+      argumentsText: "{}",
+      result: status === "success" ? "ok" : null,
+      status,
+      orphan: false,
+    };
+  }
+
+  it("waits for the tool, because text stops before the turn does", async () => {
+    // The defect a real run reported: an agent marks a topic *as a tool call*, so
+    // reading the index when the text stopped returned the index from before the
+    // mark, and the divider only appeared after a restart.
+    const bridge = fakeBridge();
+    const subagents = createSubagentsStore({ bridge, instanceId: SUBAGENTS_INSTANCE_ID });
+    const topics = createTopicBoundariesStore({ bridge });
+
+    const tree = (streaming: boolean, blocks: readonly Block[]): ReactElement => (
+      <LocaleProvider locale="en">
+        <FrameHostProvider value={hostOf(sampleRegistry())}>
+          <LiveFeedProvider
+            value={{ blocks, streaming, late: 0, apply: () => undefined, reset: () => undefined }}
+          >
+            <ConversationFeedProvider value={FEED}>
+              <SessionFactsHost
+                bridge={bridge}
+                subagents={subagents}
+                topics={topics}
+                agentId={AGENT}
+                conversationId={CONVERSATION}
+              >
+                <PageHost {...panelProps("probe", "probe-1")} />
+              </SessionFactsHost>
+            </ConversationFeedProvider>
+          </LiveFeedProvider>
+        </FrameHostProvider>
+      </LocaleProvider>
+    );
+
+    const topicReads = (): number =>
+      bridge.invoke.mock.calls.filter((call) => call[0] === BRIDGE_CHANNEL_NAMES.topicBoundaries)
+        .length;
+
+    // Mid-turn: text streaming, tool running.
+    const { rerender } = render(tree(true, [toolCall("running")]));
+
+    await waitFor(() => expect(topicReads()).toBe(1));
+
+    // The text stops but the tool is still running. Reading now would return the
+    // index from before the mark, so nothing is asked.
+    rerender(tree(false, [toolCall("running")]));
+
+    expect(topicReads()).toBe(1);
+
+    // The tool finishes. This is the first moment the marker can exist.
+    rerender(tree(false, [toolCall("success")]));
+
+    await waitFor(() => expect(topicReads()).toBe(2));
+  });
+
+  it("still fires when the turn ends with no tool at all", async () => {
+    // The plain case must not regress: a turn with no tool calls is over when its
+    // text stops, and that edge still refreshes.
+    const bridge = fakeBridge();
+    const subagents = createSubagentsStore({ bridge, instanceId: SUBAGENTS_INSTANCE_ID });
+    const topics = createTopicBoundariesStore({ bridge });
+
+    const tree = (streaming: boolean): ReactElement => (
+      <LocaleProvider locale="en">
+        <FrameHostProvider value={hostOf(sampleRegistry())}>
+          <LiveFeedProvider value={live(streaming)}>
+            <ConversationFeedProvider value={FEED}>
+              <SessionFactsHost
+                bridge={bridge}
+                subagents={subagents}
+                topics={topics}
+                agentId={AGENT}
+                conversationId={CONVERSATION}
+              >
+                <PageHost {...panelProps("probe", "probe-1")} />
+              </SessionFactsHost>
+            </ConversationFeedProvider>
+          </LiveFeedProvider>
+        </FrameHostProvider>
+      </LocaleProvider>
+    );
+
+    const topicReads = (): number =>
+      bridge.invoke.mock.calls.filter((call) => call[0] === BRIDGE_CHANNEL_NAMES.topicBoundaries)
+        .length;
+
+    const { rerender } = render(tree(true));
+
+    await waitFor(() => expect(topicReads()).toBe(1));
+
+    rerender(tree(false));
+
+    await waitFor(() => expect(topicReads()).toBe(2));
+  });
+});

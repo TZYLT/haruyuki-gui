@@ -45,7 +45,12 @@ import {
   type ReactNode,
 } from "react";
 
-import { FrameSessionFactsProvider, sessionFactsOf, useLiveFeed } from "@haruyuki/ui";
+import {
+  FrameSessionFactsProvider,
+  hasInFlightTools,
+  sessionFactsOf,
+  useLiveFeed,
+} from "@haruyuki/ui";
 
 import type { SubagentsStore } from "./subagents.js";
 import type { TopicBoundariesStore } from "./topics.js";
@@ -119,21 +124,28 @@ export function SessionFactsHost({
     };
   }, [agentId, conversationId, subagents, topics]);
 
-  // The turn-end edge: the page decides a turn is over the same way, so the two
-  // cannot disagree about when to ask again.
-  const { streaming } = useLiveFeed();
-  const wasStreaming = useRef(streaming);
+  // The turn-end edge. "Over" means no text still growing *and* no tool call still
+  // running, and that second half is the fix for a defect a real run reported: the
+  // agent marks a topic as a tool call, so reading the index when the text stops
+  // returns the index from before the mark, and the divider then only appeared
+  // after a restart. Text stops growing well before the turn does.
+  //
+  // Both halves are read from the same live feed the page draws from, so this
+  // cannot disagree with what is on screen.
+  const { streaming, blocks } = useLiveFeed();
+  const busy = streaming || hasInFlightTools(blocks);
+  const wasBusy = useRef(busy);
 
   useEffect(() => {
-    const ended = wasStreaming.current && !streaming;
+    const ended = wasBusy.current && !busy;
 
-    wasStreaming.current = streaming;
+    wasBusy.current = busy;
 
     if (!ended || !known) return;
 
     subagents.refresh();
     topics.refresh();
-  }, [known, streaming, subagents, topics]);
+  }, [known, busy, subagents, topics]);
 
   const openId = useTranscriptSelection(reading === null ? null : reading, conversationId);
 

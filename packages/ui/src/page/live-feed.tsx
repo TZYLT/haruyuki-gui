@@ -226,6 +226,36 @@ export function isStreaming(state: LiveState): boolean {
   return false;
 }
 
+/**
+ * Whether any tool call on the page has not finished yet.
+ *
+ * Why this is separate from {@link isStreaming}, and why a caller usually wants
+ * both
+ *   Text stops growing before the turn does. An assistant that writes a sentence,
+ *   then calls a tool, then writes another one is not streaming during the tool
+ *   call -- so `streaming` alone reports "the turn is over" while a tool is still
+ *   running. A page that refreshes turn-scoped facts on that edge asks too early:
+ *   the fact the turn is about to produce does not exist yet, and nothing asks
+ *   again.
+ *
+ *   Concretely, an agent that marks a topic does it *as a tool call*. Reading the
+ *   topic index when the text stopped returns the index from before the mark, and
+ *   the divider then only appears after a restart -- which is exactly what a real
+ *   run reported.
+ *
+ * @param blocks the blocks on the page
+ * @returns whether a call is still awaiting approval or running
+ */
+export function hasInFlightTools(blocks: readonly Block[]): boolean {
+  for (const block of blocks) {
+    if (block.type !== "tool_call") continue;
+
+    if (block.status === "awaiting_approval" || block.status === "running") return true;
+  }
+
+  return false;
+}
+
 /** The frozen value a page gets when no provider is mounted. */
 export const EMPTY_LIVE_FEED: LiveFeedValue = Object.freeze({
   blocks: Object.freeze([]) as readonly Block[],
