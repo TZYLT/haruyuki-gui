@@ -277,6 +277,10 @@ export const en = {
   "page.conversation.loadOlder": "Load older messages",
   "page.conversation.retryLater": "Try again in a moment",
   "page.conversation.queued": "Received — starting this turn…",
+  // The queue's length, on its own line above the composer. A plural because
+  // English says "1 turn waiting" and "3 turns waiting" and a count that reads
+  // wrong at one is the case a reader notices first.
+  "page.conversation.queuedCount": "{count, plural, =1 {1 turn waiting} other {# turns waiting}}",
   "page.conversation.jumpLatest": "Jump to latest",
   "page.composer.placeholder": "Say something… (Enter sends, Shift+Enter breaks the line)",
   "page.composer.send": "Send",

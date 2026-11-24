@@ -216,6 +216,7 @@ const PARAMS: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   "view.agentBadges": {},
   "view.capabilities": { agentId: AGENT.agentId },
   "view.pendingApprovals": { agentId: AGENT.agentId },
+  "view.queuedCount": { conversationId: "conv-1" },
 };
 
 /**
@@ -352,10 +353,21 @@ const CONTRACT: readonly {
       }
     },
   },
+  {
+    selector: "view.queuedCount",
+    params: PARAMS["view.queuedCount"] ?? {},
+    check: (value) => {
+      // A figure, and nothing else: the line that draws it says how many are
+      // waiting, so anything else in the answer would be a second thing to draw.
+      expect(typeof value).toBe("number");
+      expect(Number.isSafeInteger(value)).toBe(true);
+      expect(value as number).toBeGreaterThanOrEqual(0);
+    },
+  },
 ];
 
 describe("the view selector contract", () => {
-  it("has exactly the eight names the table declares, and no others", () => {
+  it("has exactly the nine names the table declares, and no others", () => {
     // Arity first: the table is the contract, and a row without an
     // implementation reads exactly like a complete table.
     expect(VIEW_SELECTOR_NAMES).toEqual([
@@ -367,6 +379,7 @@ describe("the view selector contract", () => {
       "view.agentBadges",
       "view.capabilities",
       "view.pendingApprovals",
+      "view.queuedCount",
     ]);
     expect(CONTRACT.map((row) => row.selector)).toEqual([...VIEW_SELECTOR_NAMES]);
   });
@@ -807,6 +820,8 @@ describe("failures are codes, not exceptions", () => {
       ["view.capabilities", { agentId: null }],
       ["view.pendingApprovals", {}],
       ["view.pendingApprovals", { agentId: 7 }],
+      ["view.queuedCount", {}],
+      ["view.queuedCount", { conversationId: 42 }],
       ["view.conversationRow", null],
       ["view.conversationRow", []],
     ];

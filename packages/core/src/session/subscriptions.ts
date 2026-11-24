@@ -135,6 +135,10 @@ const SELECTOR_AFFINITY: Readonly<Record<string, SelectorAffinity>> = {
     scope: {},
   },
   "view.capabilities": { kinds: ["agents"], scope: { agents: "agentId" } },
+  // The queue's own length for one conversation, so the kind is `queues` alone
+  // and the scope is the conversation the row is asked about: another
+  // conversation's queue arriving is no reason to re-run this line.
+  "view.queuedCount": { kinds: ["queues"], scope: { queues: "conversationId" } },
 };
 
 /** Every kind, as the affinity of a selector nobody has described. */

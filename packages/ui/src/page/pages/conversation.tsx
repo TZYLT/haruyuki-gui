@@ -37,6 +37,7 @@ import { ApprovalBar, type ApprovalAnswer } from "../message/approval-bar.js";
 import { MessageBlockList } from "../message/index.js";
 import type { PageDefinition, PageProps } from "../types.js";
 import { useConversationLive } from "./conversation-live.js";
+import { QueuedLine } from "./queued-line.js";
 import { createToolCallLookup, NO_TOOL_CALLS } from "./tool-call-lookup.js";
 
 /**
@@ -141,6 +142,19 @@ export type ConversationPageProps = PageProps & {
   readonly pendingApprovals?: readonly ApprovalEntity[];
   /** Send the reader's answer back to the engine. */
   readonly onAnswerApproval?: (answer: ApprovalAnswer) => void;
+  /**
+   * How many turns the engine is holding for this conversation.
+   *
+   * The same seam as the approval pair above, for the same reason: the page has
+   * no queue channel of its own, so the host reads `view.queuedCount` from the
+   * store and hands the number over. A page that counted something itself -- the
+   * frames it saw, the blocks it holds -- would report a figure that could
+   * disagree with the engine's.
+   *
+   * Absent means "not known", which the line treats as nothing waiting: a page
+   * mounted without a host queue draws no line rather than a guessed zero.
+   */
+  readonly queuedCount?: number;
 };
 
 /**
@@ -175,7 +189,7 @@ function ConversationPage(props: ConversationPageProps) {
     feed.blocks,
   );
 
-  const { pendingApprovals, onAnswerApproval } = props;
+  const { pendingApprovals, onAnswerApproval, queuedCount } = props;
 
   // Only a request the engine is still listening for is a bar. Filtering here
   // rather than relying on the bar's own early return keeps this list -- and the
@@ -337,9 +351,23 @@ function ConversationPage(props: ConversationPageProps) {
       // and a box that cannot be used without answering it belong in one place.
       // One bar per request -- two waiting requests are two questions, and a single
       // merged strip would hide one of them behind the other.
+      //
+      // The queued line sits between the bars and the box, and nowhere else. It is
+      // the answer to "did my message go anywhere?" -- the question a reader has
+      // while a turn is running -- so it belongs next to the control they just
+      // used. It is not in the reading order of the conversation: it describes
+      // turns that have not started, so putting it among the blocks would file it
+      // after messages it precedes. And it is drawn above the box rather than
+      // inside it, so a long conversation cannot push it out of sight -- the same
+      // reason the composer is in the footer.
       footer={
         <div style={FOOTER_STACK}>
           {bars}
+          {/* Spread rather than pass `undefined`: the prop type is optional, not
+              optional-and-undefined, so a caller without an answer omits it
+              instead of handing over a value the component would have to
+              interpret. */}
+          <QueuedLine {...(queuedCount === undefined ? {} : { count: queuedCount })} />
           <Composer
             value={live.draft}
             onChange={live.setDraft}

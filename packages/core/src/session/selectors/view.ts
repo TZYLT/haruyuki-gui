@@ -1,5 +1,5 @@
 /**
- * The eight view selectors: the derived values a page renders, assembled from
+ * The view selectors: the derived values a page renders, assembled from
  * the parts that already own each rule.
  *
  * A page never recomputes a derived value. It asks for one by name, this module
@@ -58,7 +58,7 @@ import type { SelectorOutcome } from "./entity.js";
  */
 export type { SelectorOutcome };
 
-/** The eight names, in contract order. The table is the contract; this is it. */
+/** The names, in contract order. The table is the contract; this is it. */
 export const VIEW_SELECTOR_NAMES = [
   "view.nav",
   "view.conversationRow",
@@ -68,6 +68,7 @@ export const VIEW_SELECTOR_NAMES = [
   "view.agentBadges",
   "view.capabilities",
   "view.pendingApprovals",
+  "view.queuedCount",
 ] as const;
 
 /** One of the names above. */
@@ -79,7 +80,7 @@ export type ViewSelectorName = (typeof VIEW_SELECTOR_NAMES)[number];
  * The same shape the entity selectors answer with, so the assembly can try one
  * table and then the other without translating an outcome. `value` is declared
  * `unknown` here and narrowed by {@link ViewSelectors.run} callers against the
- * contract, because a single union of eight return shapes would be read as one
+ * contract, because a single union of every return shape would be read as one
  * shape by everyone who does not switch on the selector first.
  */
 
@@ -130,7 +131,7 @@ export interface ViewSelectorDeps {
 
 /** The selector table. */
 export interface ViewSelectors {
-  /** The eight names, in contract order. */
+  /** The names, in contract order. */
   readonly names: readonly string[];
   /** Whether this table answers for one name. */
   has(selector: string): boolean;
@@ -239,7 +240,7 @@ function titleOf(conversation: ConversationEntity | null): string | null {
 }
 
 /**
- * Build the eight view selectors over one assembly.
+ * Build the view selectors over one assembly.
  *
  * @param deps the snapshot source and the optional collaborator seams
  * @returns the table, with the names it answers for
@@ -759,6 +760,39 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
       // conversation with no subagent runs: "nothing is waiting" is a state a
       // page draws, not a caller mistake.
       return { ok: true, value: pendingApprovalsOf(agentId, snapshot) };
+    },
+
+    "view.queuedCount": (params): SelectorOutcome => {
+      const snapshot = snapshotOrNull();
+
+      if (snapshot === null) {
+        return UNAVAILABLE;
+      }
+
+      const bag = readParams(params);
+      const conversationId = bag === null ? null : readId(bag["conversationId"]);
+
+      if (conversationId === null) {
+        return BAD_PARAMS;
+      }
+
+      // The queue's own length, read off the entity the fold published. Nothing
+      // is counted from frame text here, and nothing is summed across
+      // conversations: a page asks about the conversation it is drawing, and a
+      // count from somebody else's queue would be a figure about a page the
+      // reader cannot see.
+      //
+      // A conversation with no queue row yet answers zero rather than refusing.
+      // That is the difference from `entity.queue`, which keeps "no queue frame
+      // has arrived" apart from "nothing is queued" by refusing the first; this
+      // row exists for a line that may only appear when something is waiting, so
+      // an absent row has to mean an empty queue and an empty queue has to draw
+      // nothing. A refusal would make the page choose between inventing a zero
+      // and showing an error for the ordinary state of a session that has just
+      // started.
+      const queue = snapshot.queues.get(conversationId) ?? null;
+
+      return { ok: true, value: queue === null ? 0 : queue.count };
     },
   };
 
