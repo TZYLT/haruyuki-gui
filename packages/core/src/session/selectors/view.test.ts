@@ -976,11 +976,16 @@ describe("view.pendingApprovals through the store", () => {
     // report on this package.
     expect(frames.at(-1)).toMatchObject([{ requestId: "req-1" }]);
 
-    // The engine lists the request once, then lists nothing waiting. A request
-    // that was listed and is not any more has expired, so the view empties and
-    // the page is told rather than left drawing a decided bar.
+    // The engine lists the request, then lists nothing. It sends that same empty
+    // list while a resumed conversation restores its interrupted state, so an
+    // absence is not a statement that the request stopped waiting: the row stays.
     store.ingest(deviceListing(3, ["req-1"]));
     store.ingest(deviceListing(4, []));
+
+    expect(frames.at(-1)).toMatchObject([{ requestId: "req-1", state: "pending" }]);
+
+    // Answering it here is what ends the wait, and the view says so.
+    expect(store.resolveApproval("req-1")).toBe(true);
 
     expect(frames.length).toBeGreaterThan(1);
     expect(frames.at(-1)).toEqual([]);

@@ -252,6 +252,7 @@ const store: SessionStore = {
   releaseViewState: () => {},
   resolveApproval: () => true,
   settleApproval: () => null,
+  pendingApprovals: () => [],
   rebase: () => {},
   stats: () => stats,
 };

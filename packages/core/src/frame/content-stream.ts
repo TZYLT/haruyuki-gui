@@ -264,10 +264,22 @@ export interface ContentStream {
    * Nothing is emitted for a call this stream never drew: an answer for another
    * conversation's request, or for one already past the gate, changes nothing.
    *
-   * @param conversationId which conversation the answer belongs to
+   * Why it takes no conversation id
+   *   An earlier version did, and looked the model up by it. That was a silent
+   *   no-op waiting to happen: the models are keyed by the conversation the *shell*
+   *   is showing -- a policy answer, not the change's own field -- while the id a
+   *   caller has in hand comes from the engine's approval record. Two names for the
+   *   same conversation, or one of them normalised differently, and the lookup
+   *   missed with no error and no frame.
+   *
+   *   So the models are searched instead. A tool call id is unique, a model that
+   *   does not hold it produces nothing, and every frame carries the key of the
+   *   model that produced it -- which is by construction the conversation the page
+   *   is drawing. That is the same id a real frame would carry.
+   *
    * @param answers the calls and how they were answered
    */
-  applyApprovalAnswers(conversationId: string, answers: readonly ApprovalAnswerClaim[]): void;
+  applyApprovalAnswers(answers: readonly ApprovalAnswerClaim[]): void;
   /** Drop every model's in-flight state, for a connection or conversation boundary. */
   reset(): void;
   /** Read-only counters, for the one log line that says the stream is alive. */
@@ -283,6 +295,21 @@ export interface ContentStream {
  * @param options the sink and the policy answers
  * @returns the ingest handle and the two lifecycle calls
  */
+/**
+ * The tool call ids one update carries.
+ *
+ * @param update one update
+ * @returns the ids of the calls it upserts
+ */
+function toolCallsOf(update: { readonly upserts: readonly Block[] }): readonly string[] {
+  const ids: string[] = [];
+
+  for (const block of update.upserts) {
+    if (block.type === "tool_call") ids.push(block.toolCallId);
+  }
+
+  return ids;
+}
 export function createContentStream(options: ContentStreamOptions): ContentStream {
   const log = options.log ?? ((): void => undefined);
   const { policy } = options;
@@ -410,31 +437,46 @@ export function createContentStream(options: ContentStreamOptions): ContentStrea
 
   return {
     ingest,
-    applyApprovalAnswers(conversationId, answers) {
-      const model = models.get(conversationId);
+    applyApprovalAnswers(answers) {
+      if (answers.length === 0) return;
 
-      // No model means this conversation never produced a frame, so there is no
-      // block on screen claiming a wait. Asking for one would build a model for a
-      // conversation the stream has never seen.
-      if (model === undefined || answers.length === 0) return;
+      /** Calls that at least one model actually moved. */
+      const matched = new Set<string>();
 
-      let updates;
-
-      try {
-        updates = model.applyApprovalAnswers(answers);
-      } catch {
-        log("CONTENT_APPROVAL_ANSWER_FAILED", {});
-
-        return;
-      }
-
-      for (const update of updates) {
-        frames += 1;
+      for (const [conversationId, model] of models) {
+        let updates;
 
         try {
-          options.emit(contentUpdateFrame(contentBody(conversationId, update, false)));
+          updates = model.applyApprovalAnswers(answers);
         } catch {
-          log("CONTENT_APPROVAL_ANSWER_SEND_FAILED", {});
+          log("CONTENT_APPROVAL_ANSWER_FAILED", {});
+
+          continue;
+        }
+
+        for (const update of updates) {
+          matched.add(toolCallsOf(update).join(","));
+          frames += 1;
+
+          try {
+            options.emit(contentUpdateFrame(contentBody(conversationId, update, false)));
+          } catch {
+            log("CONTENT_APPROVAL_ANSWER_SEND_FAILED", {});
+          }
+        }
+      }
+
+      // A call this stream holds no waiting block for is the one failure mode that
+      // leaves no other trace: the answer went out, the engine acted on it, and the
+      // page goes on saying it is waiting. Recording it is the difference between
+      // "the guess was not needed" and "the guess could not be made", which look
+      // identical on screen.
+      for (const answer of answers) {
+        if (!matched.has(answer.toolCallId)) {
+          log("CONTENT_APPROVAL_ANSWER_UNMATCHED", {
+            toolCallId: answer.toolCallId,
+            models: models.size,
+          });
         }
       }
     },

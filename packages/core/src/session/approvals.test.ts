@@ -254,7 +254,17 @@ describe("one request across three paths", () => {
 });
 
 describe("an approval that is no longer waiting", () => {
-  it("stops counting the row when the device snapshot stops listing it", () => {
+  it("keeps the row when a device snapshot lists nothing, because that is ambiguous", () => {
+    // The engine sends the same empty list for "nothing is waiting" and for "do not
+    // believe this list yet": while a resumed conversation is restoring its
+    // interrupted state it answers with `pending_control_requests: []` on purpose,
+    // and it does the same with no scope at all.
+    //
+    // Reading every absence as the first is what made an approved tool call stay
+    // labelled "waiting for approval": the request was filed from the live frame,
+    // immediately expired by the next device frame, and the page kept drawing the
+    // bar from the subscription it already held. The press then reached a table
+    // that no longer had the row.
     const table = createApprovalTable();
 
     table.ingest(decisionRequest("req-4"));
@@ -263,15 +273,13 @@ describe("an approval that is no longer waiting", () => {
     table.ingest(deviceSnapshot([pendingEntry("req-4")]));
     expect(table.pendingCount()).toBe(1);
 
-    // The next snapshot lists nothing: the approval stopped waiting.
     table.ingest(deviceSnapshot([]));
 
-    expect(table.pendingCount()).toBe(0);
-    expect(idsOf(table)).toEqual([]);
-    // The row is still readable, and says how it ended. Nothing on this path
-    // reported a decision, so this module cannot claim one.
-    expect(table.get("req-4")?.state).toBe("expired");
-    expect(table.stats().expired).toBe(1);
+    // Still waiting: an absence is not a statement that it stopped waiting.
+    expect(table.pendingCount()).toBe(1);
+    expect(idsOf(table)).toEqual(["req-4"]);
+    expect(table.get("req-4")?.state).toBe("pending");
+    expect(table.stats().expired).toBe(0);
   });
 
   it("stops counting the row when a replay pass no longer reports it", () => {
@@ -777,20 +785,25 @@ describe("the recorded approval session", () => {
   const frames = recorded("approval.jsonl");
   const changes = frames.map(changeOf).filter((change): change is MergerChange => change !== null);
 
-  it("finds the decision request and the device snapshot that carry one id", () => {
+  it("keeps the request waiting after the snapshot that listed it lists nothing", () => {
     const table = createApprovalTable();
 
     for (const change of changes) {
       table.ingest(change);
     }
 
-    // One request was asked and then stopped being listed: the live frame and
-    // the device snapshot both reported it, the table counted it once, and it is
-    // now a resolved row rather than a waiting one.
-    expect(table.pendingCount()).toBe(0);
-    expect(table.stats().deviceSnapshots + table.stats().missingList).toBeGreaterThan(0);
+    // This is the recorded shape of the defect: the request is listed by exactly
+    // one device frame and by every later one not at all. The old rule read that
+    // absence as "it stopped waiting" and expired the row, so the page kept its bar
+    // from the subscription it already held while the table had nothing left to
+    // resolve. The answer reached the engine and the card never moved.
+    //
+    // Nothing on this path reported a decision, and an absent entry is not one, so
+    // the row is still waiting.
     expect(table.stats().added).toBeGreaterThan(0);
-    expect(table.stats().expired).toBe(table.stats().added);
+    expect(table.stats().deviceSnapshots).toBeGreaterThan(0);
+    expect(table.stats().expired).toBe(0);
+    expect(table.pendingCount()).toBe(table.stats().added);
     expect(table.size).toBe(table.stats().added);
   });
 

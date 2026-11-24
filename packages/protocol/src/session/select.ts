@@ -163,6 +163,17 @@ export interface SessionStore {
    */
   settleApproval(requestId: string): ApprovalEntity | null;
 
+  /**
+   * The waiting requests this store holds.
+   *
+   * Read-only. Exists so a caller that could not find the request it answered can
+   * say what the store does hold, which is the difference between "the answer was
+   * for a stranger" and "the row left before the answer arrived".
+   *
+   * @returns the waiting entities, in the order they first appeared
+   */
+  pendingApprovals(): readonly ApprovalEntity[];
+
   /** The connection boundary: advance the epoch, re-emit to live subscriptions, keep the dedupe table. */
   rebase(): void;
 

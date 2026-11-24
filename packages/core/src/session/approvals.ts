@@ -604,9 +604,28 @@ export function createApprovalTable(
   }
 
   /**
-   * The device snapshot path: the ids it lists are waiting, and an id it listed
-   * before and lists no longer stopped waiting - without this side answering it,
-   * so it expired.
+   * The device snapshot path: the ids it lists are waiting.
+   *
+   * An entry it lists is filed. An entry it no longer lists is *not* resolved on
+   * that alone, and the reason is a real defect this shell shipped: the engine
+   * sends the same empty list for two different statements.
+   *
+   *   - "nothing is waiting", which is a fact about the requests;
+   *   - "do not believe this list yet", which is what it sends while a resumed
+   *     conversation is still restoring its interrupted state
+   *     (`interruptedCacheActive ? [] : getPendingControlRequests(…)`), and what
+   *     it sends with no scope at all.
+   *
+   * The old rule read every absence as the first, so a request that arrived on the
+   * live frame while the engine was restoring got filed and then immediately
+   * expired by the next device frame. The page kept drawing the bar from the
+   * subscription it already had, the reader pressed it, and the main process had
+   * nothing left to resolve: an answer that reached the engine and left the card
+   * untouched, which is exactly what a real run reported.
+   *
+   * A request that genuinely stopped waiting still leaves: the authoritative
+   * statement is the replay pass the reconnect layer performs, and resolution by
+   * this side's own answer is recorded by the caller that sent it.
    *
    * @param change the `state.device` change
    * @returns what it did
@@ -646,27 +665,10 @@ export function createApprovalTable(
       touched.push(requestId);
     }
 
-    // Only this connection's own previous list may be expired: another agent's
-    // approvals are still waiting on another connection, and its device frame
-    // says nothing about them.
-    let resolved = 0;
-
-    for (const requestId of listedByDevice.get(agentId) ?? []) {
-      if (listed.has(requestId)) {
-        continue;
-      }
-
-      if (settle(requestId, "expired")) {
-        resolved += 1;
-        touched.push(requestId);
-      }
-    }
-
+    // Nothing is resolved on the strength of a list an entry left. An absence here
+    // is ambiguous -- see the note above -- so the row stays until this side
+    // answers it or an authoritative replay says it stopped waiting.
     listedByDevice.set(agentId, listed);
-
-    if (resolved > 0) {
-      return { path: "device-snapshot", effect: "resolved", requestIds: touched };
-    }
 
     return {
       path: "device-snapshot",

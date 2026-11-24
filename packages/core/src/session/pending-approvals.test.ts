@@ -96,11 +96,19 @@ describe("the pending-approvals view is answered from the store", () => {
       },
     ]);
 
-    // The engine reports the request once, then reports nothing waiting. A
-    // request the engine listed and stopped listing has expired, so the view
-    // empties and the page is told rather than left drawing a stale bar.
+    // The engine reports the request, then reports no list entries. It sends that
+    // same empty list while a resumed conversation is still restoring its
+    // interrupted state, so absence is not a statement that the request stopped
+    // waiting. The view keeps the row; only an authoritative replay pass, or this
+    // side's own answer, ends it.
     store.ingest(deviceListing(2, ["req-1"]));
     store.ingest(deviceListing(3, []));
+
+    expect(frames.at(-1)?.value).toMatchObject([{ requestId: "req-1", state: "pending" }]);
+
+    // Answering it here is what ends the wait: the answer is sent by this side, so
+    // no inbound frame reports it.
+    expect(store.resolveApproval("req-1")).toBe(true);
 
     expect(frames.length).toBeGreaterThan(1);
     expect(frames.at(-1)?.value).toEqual([]);

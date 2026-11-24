@@ -578,6 +578,19 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
       }
     },
 
+    /**
+     * The waiting requests this store holds.
+     *
+     * @returns the waiting entities, in the order they first appeared
+     */
+    pendingApprovals() {
+      try {
+        return approvals.pending();
+      } catch {
+        return [];
+      }
+    },
+
     rebase() {
       try {
         // Crossing a connection boundary: the generation advances and every live

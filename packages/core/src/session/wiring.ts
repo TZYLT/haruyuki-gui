@@ -107,6 +107,16 @@ export interface SessionWiring {
    */
   settleApproval(requestId: string): ApprovalEntity | null;
 
+  /**
+   * The waiting requests this session is holding.
+   *
+   * Read-only, and exists for diagnostics: when an answer names a request the
+   * session does not hold, the only useful next question is what it does hold.
+   *
+   * @returns the waiting entities, in the order they first appeared
+   */
+  pendingApprovals(): readonly ApprovalEntity[];
+
   /** Release every live subscription; idempotent, and never throws. */
   dispose(): void;
 
@@ -559,6 +569,18 @@ export function createSessionWiring(options: SessionWiringOptions): SessionWirin
     }
   }
 
+  /**
+   * The waiting requests this session holds.
+   *
+   * @returns the waiting entities, in the order they first appeared
+   */
+  function pendingApprovals(): readonly ApprovalEntity[] {
+    try {
+      return store.pendingApprovals();
+    } catch {
+      return [];
+    }
+  }
   return {
     onControlFrame,
     onMergerChange,
@@ -566,5 +588,6 @@ export function createSessionWiring(options: SessionWiringOptions): SessionWirin
     withheldPushes,
     resolveApproval,
     settleApproval,
+    pendingApprovals,
   };
 }

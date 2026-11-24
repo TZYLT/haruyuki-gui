@@ -560,7 +560,7 @@ describe("the answer to a waiting approval", () => {
     // that never returns a result.
     const { stream, frames } = withWaitingCall();
 
-    stream.applyApprovalAnswers("conv-1", [{ toolCallId: "call_1", approved: true }]);
+    stream.applyApprovalAnswers([{ toolCallId: "call_1", approved: true }]);
 
     const calls = toolCallsIn(frames);
 
@@ -571,28 +571,43 @@ describe("the answer to a waiting approval", () => {
   it("closes the call when the answer refuses it", () => {
     const { stream, frames } = withWaitingCall();
 
-    stream.applyApprovalAnswers("conv-1", [{ toolCallId: "call_1", approved: false }]);
+    stream.applyApprovalAnswers([{ toolCallId: "call_1", approved: false }]);
 
     expect(toolCallsIn(frames)[0]?.status).toBe("error");
   });
 
-  it("says nothing about a conversation it has never drawn", () => {
-    // An answer for another conversation's request must not build a model for it
-    // and must not surface on the page that is on screen.
+  it("says nothing about a call no model is holding", () => {
+    // This is the shape the desktop actually has: the models are keyed by the
+    // conversation the *shell* is showing, while the caller has the engine's own
+    // id for the same conversation. An earlier version looked the model up by that
+    // id, and when the two spellings differed the lookup missed -- silently, with
+    // no frame and no error, which is why an approved call kept saying it was
+    // waiting. Searching the models removes the chance of a miss; a call id no
+    // model holds is the only thing that produces nothing.
     const { stream, frames } = withWaitingCall();
 
-    stream.applyApprovalAnswers("conv-other", [{ toolCallId: "call_1", approved: true }]);
+    stream.applyApprovalAnswers([{ toolCallId: "call_never_seen", approved: true }]);
 
     expect(frames).toHaveLength(0);
+  });
+
+  it("addresses the frame to the conversation the model belongs to", () => {
+    // The frame must carry a conversation the page can match, and the only id that
+    // is true by construction is the key of the model that produced it.
+    const { stream, frames } = withWaitingCall();
+
+    stream.applyApprovalAnswers([{ toolCallId: "call_1", approved: true }]);
+
+    expect((frames[0]?.body as ContentUpdateBody).conversationId).toBe("conv-1");
   });
 
   it("says nothing when the call is already past the gate", () => {
     const { stream, frames } = withWaitingCall();
 
-    stream.applyApprovalAnswers("conv-1", [{ toolCallId: "call_1", approved: true }]);
+    stream.applyApprovalAnswers([{ toolCallId: "call_1", approved: true }]);
     frames.length = 0;
 
-    stream.applyApprovalAnswers("conv-1", [{ toolCallId: "call_1", approved: true }]);
+    stream.applyApprovalAnswers([{ toolCallId: "call_1", approved: true }]);
 
     // Already moved; a second claim has nothing left to correct, and re-emitting
     // would make every repeat press look like progress.
@@ -602,7 +617,7 @@ describe("the answer to a waiting approval", () => {
   it("keeps the frame shape a real update uses, so a store cannot tell them apart", () => {
     const { stream, frames } = withWaitingCall();
 
-    stream.applyApprovalAnswers("conv-1", [{ toolCallId: "call_1", approved: true }]);
+    stream.applyApprovalAnswers([{ toolCallId: "call_1", approved: true }]);
 
     const body = frames[0]?.body as ContentUpdateBody;
 

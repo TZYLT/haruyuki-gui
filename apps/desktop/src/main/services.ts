@@ -61,6 +61,18 @@ export interface ShellServices {
  */
 const built: { current: ShellServices | null } = { current: null };
 
+/**
+ * The diagnostic sink, kept beside the services.
+ *
+ * `serviceDeps` is called by the runtime shell's own assembly, which happens after
+ * the composition root returns, so a fragment it returns cannot close over that
+ * scope. The sink is a plain function and holds no state, so keeping the newest
+ * one here is enough.
+ */
+const sink: { log: (code: string, detail?: Record<string, unknown>) => void } = {
+  log: (): void => undefined,
+};
+
 /** The services this app built, or `null` before they exist. */
 export function currentServices(): ShellServices | null {
   return built.current;
@@ -106,6 +118,17 @@ export function serviceDeps(): {
 
             const entity = held.session.settleApproval(requestId);
 
+            // A press that resolves nothing is worth one line, and only then: it
+            // means the page drew a bar for a request this side could not find, so
+            // the answer reached the engine and the card cannot move. It is silent
+            // otherwise because a healthy press is the common case.
+            if (entity === null) {
+              sink.log("approval.unresolved", {
+                approved,
+                waiting: held.session.pendingApprovals().length,
+              });
+            }
+
             if (entity === null) return false;
 
             // The block has to leave the approval gate here, because the engine
@@ -118,9 +141,7 @@ export function serviceDeps(): {
             // The claim is the shell's, not the engine's: it names the call and
             // the verdict, and any real status that arrives afterwards replaces it.
             if (entity.toolCallId !== null) {
-              held.content.applyApprovalAnswers(entity.conversationId, [
-                { toolCallId: entity.toolCallId, approved },
-              ]);
+              held.content.applyApprovalAnswers([{ toolCallId: entity.toolCallId, approved }]);
             }
 
             return true;
@@ -136,6 +157,8 @@ export async function createShellServices(options: {
   readonly host: BridgeWiring;
   readonly log: (code: string, detail?: Record<string, unknown>) => void;
 }): Promise<ShellServices> {
+  sink.log = options.log;
+
   let layout: LayoutWiring | null = null;
 
   try {
