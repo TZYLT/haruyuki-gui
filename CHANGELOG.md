@@ -42,6 +42,14 @@ rather than a release note; every later section is appended at release time.
   call with its arguments one expansion away, collapsed reasoning, an error's
   original text, and a visible placeholder for a block type this version does not
   recognise.
+- **A waiting approval can be answered.** The engine asks before it changes
+  anything on the machine, and a strip now appears with the tool it wants to run,
+  its raw arguments, the path it says is blocked, which tool call above the
+  request belongs to, the options the engine itself offered, and a separate
+  deny. A request the engine attached no option to can still be allowed for that
+  one call. Refusing lets the turn continue; approving runs the command. Working
+  in the desktop shell; the editor panel has the same wiring but has not been
+  walked through the same steps.
 - **A directory in use is explained.** Starting a second instance on a home
   another instance holds names that instance and the directory, and offers
   "choose another directory" or "quit"; the first instance is unaffected. The
@@ -133,8 +141,7 @@ rather than a release note; every later section is appended at release time.
 
 ### Not yet
 
-- Streaming output, a composer, approval surfaces, the file tree and editor, and
-  the settings page.
+- The file tree and editor, and the settings page.
 - The main window's top bar is mounted, but its check-for-updates entry is not
   wired; the check is reachable from the Help menu.
 - The navigation and file-tree pages are sample pages with example content, not

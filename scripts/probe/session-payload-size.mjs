@@ -74,14 +74,39 @@ const WINDOW_MS = 250;
  * The size past which a selector stops receiving pushes and is fetched on
  * demand instead.
  *
- * A design threshold, not a protocol constant. Nothing in this repository
- * defines it: a search for 16384 finds only `term.output`'s slice offsets in
- * `term-slice.test.ts`, which is a different subject. The route stage wrote it
- * into its goal table as "over 16 KB switches to an on-demand fetch", so it is
- * quoted here as a target to measure against and must not be read as a value
- * the wire carries.
+ * The ceiling is now a real constant with one definition, and it is read from
+ * there rather than restated: a second copy of this number is exactly the drift
+ * the constant exists to prevent, and this probe once carried one. Reading the
+ * source keeps this file measuring against the same number the shells enforce.
+ *
+ * The fallback is present so the probe still runs if that file moves; when it is
+ * used the probe says so rather than quietly measuring a stale target.
  */
-const FRAME_LIMIT_BYTES = 16384;
+const FRAME_LIMIT_SOURCE = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../packages/core/src/frame/limit.ts",
+);
+
+/**
+ * Read the shipped ceiling out of its defining module.
+ *
+ * @returns the ceiling in bytes, and whether it came from the real definition
+ */
+function readFrameLimit() {
+  try {
+    const source = readFileSync(FRAME_LIMIT_SOURCE, "utf8");
+    const match = /export const VIEW_FRAME_LIMIT_BYTES = (\d+) \* (\d+)/.exec(source);
+
+    if (match !== null) return { bytes: Number(match[1]) * Number(match[2]), fromSource: true };
+  } catch {
+    // Falls through to the literal below, which prints a warning at the call site.
+  }
+
+  return { bytes: 16384, fromSource: false };
+}
+
+const frameLimit = readFrameLimit();
+const FRAME_LIMIT_BYTES = frameLimit.bytes;
 
 /**
  * The route stage's hand-measured sizes, kept only to be compared against.
@@ -595,9 +620,12 @@ function printWorstCase(sizes, framesPerSecond) {
       `${budgetPerSecond.toFixed(0)} B/s 的预算，${perSecond <= budgetPerSecond ? "通过" : "不通过"}。`,
   );
   console.log(
-    `前提：${FRAME_LIMIT_BYTES} B 是设计阈值，不是仓库常量也不是协议值——仓库里没有这个数（搜到的 16384 ` +
-      `只有 term.output 的切片偏移，与本题无关）。它的含义是“超过 16 KB 就该把这个选择器改成按需取数”，` +
-      `所以本表判的是设计目标，不是协议合规。另一条能查到的是 bulk 页预算 1 MB，口径不同，不能互相套用。`,
+    frameLimit.fromSource
+      ? `前提：${FRAME_LIMIT_BYTES} B 是从控件的单帧上限定义里读出来的（包内 core 的帧上限模块），` +
+          `所以本表判的与两壳实际执行的是同一个数。它的含义是“超过这个上限的推送会被扣下、改由按需取数”，` +
+          `因此这是产品行为，不是协议规定的值。另一条能查到的是 bulk 页预算 1 MB，口径不同，不能互相套用。`
+      : `前提：未能从定义处读到帧上限，下面用的是回落值 ${FRAME_LIMIT_BYTES} B，` +
+          `因此本表的判定可能与两壳实际执行的值不同——这一行本身就是需要修的缺陷。`,
   );
 }
 
