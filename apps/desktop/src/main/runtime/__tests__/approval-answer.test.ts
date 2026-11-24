@@ -119,7 +119,7 @@ describe("readApprovalAnswerRequest", () => {
     [
       "an unknown answer kind",
       {
-        answer: { kind: "allow", requestId: REQUEST_ID },
+        answer: { kind: "maybe", requestId: REQUEST_ID },
         agentId: AGENT_ID,
         conversationId: CONVERSATION_ID,
       },
@@ -194,6 +194,51 @@ describe("registerApprovalAnswerIpc", () => {
         conversationId: CONVERSATION_ID,
       }),
     ).resolves.toEqual({ ok: true });
+  });
+
+  it("marks the waiting request resolved once the answer is delivered", async () => {
+    // The engine does not report an answer back: the request simply stops
+    // appearing in later device snapshots. Without this the bar stays up and the
+    // reader can press the same button a second time for a resolved request.
+    const ipc = createFakeIpc();
+    const route = recorder({ ok: true, completion: "accepted" });
+    const resolved: string[] = [];
+
+    registerApprovalAnswerIpc({
+      ipc,
+      invoke: route.invoke,
+      onDelivered: (requestId) => resolved.push(requestId),
+    });
+
+    await listenerOf(ipc)(undefined, {
+      answer: { kind: "allow", requestId: REQUEST_ID },
+      agentId: AGENT_ID,
+      conversationId: CONVERSATION_ID,
+    });
+
+    expect(resolved).toEqual([REQUEST_ID]);
+  });
+
+  it("leaves the request waiting when the answer was refused", async () => {
+    // The opposite failure: a bar that vanishes on a send that never left would
+    // tell the reader the engine had the answer when it did not.
+    const ipc = createFakeIpc();
+    const route = recorder({ ok: false, code: "NOT_CONNECTED", detail: "no channel" });
+    const resolved: string[] = [];
+
+    registerApprovalAnswerIpc({
+      ipc,
+      invoke: route.invoke,
+      onDelivered: (requestId) => resolved.push(requestId),
+    });
+
+    await listenerOf(ipc)(undefined, {
+      answer: { kind: "deny", requestId: REQUEST_ID },
+      agentId: AGENT_ID,
+      conversationId: CONVERSATION_ID,
+    });
+
+    expect(resolved).toEqual([]);
   });
 
   it("hands a malformed request back as a refusal and sends nothing", async () => {

@@ -222,12 +222,16 @@ describe("the buttons are the engine's suggestions", () => {
     ]);
   });
 
-  it("invents no allow button of its own when the engine offered none", () => {
+  it("invents no suggestion when the engine offered none", () => {
     const { container } = mount(approval({ suggestions: [] }));
 
+    // No button claims to be one of the engine's offers. That is the rule this
+    // case protects: a fabricated entry would look like the engine's own option
+    // and could stand for a standing permission nobody granted. The separate
+    // approve-once control is not one of these -- it carries no suggestion id.
     expect(suggestionButtons(container)).toHaveLength(0);
     expect(container.querySelector('[data-testid="approval-bar-suggestions"]')).toBeNull();
-    // Not a disabled placeholder either: there is no suggestion control at all.
+
     for (const button of container.querySelectorAll("button")) {
       expect(button.hasAttribute("data-suggestion-id")).toBe(false);
     }
@@ -239,6 +243,35 @@ describe("the buttons are the engine's suggestions", () => {
     fireEvent.click(denyButton(container));
 
     expect(answers).toEqual([{ kind: "deny", requestId: "request-1" }]);
+  });
+
+  it("still lets the reader approve, once, when the engine offered no standing option", () => {
+    // A request with no offers is not a request that can only be refused. The
+    // engine accepts an approval that selects nothing, and it is the ordinary
+    // answer for a request it did not attach a standing option to. Offering only
+    // refusal here would force the reader to reject the very call they meant to
+    // permit.
+    const { container, answers } = mount(approval({ suggestions: [] }));
+    const allowOnce = container.querySelector<HTMLButtonElement>(
+      '[data-testid="approval-bar-allow-once"]',
+    );
+
+    expect(allowOnce).not.toBeNull();
+
+    fireEvent.click(allowOnce as HTMLButtonElement);
+
+    // Approving once is its own answer: no suggestion id travels with it, which is
+    // what tells the engine this applies to this request alone.
+    expect(answers).toEqual([{ kind: "allow", requestId: "request-1" }]);
+  });
+
+  it("does not hide the offers behind the approve-once control when the engine made some", () => {
+    // The approve-once control exists for the case where nothing was offered; when
+    // offers exist, the offers are the answer and this control must not appear
+    // beside them or the reader cannot tell which of the two is the engine's.
+    const { container } = mount(approval());
+
+    expect(container.querySelector('[data-testid="approval-bar-allow-once"]')).toBeNull();
   });
 });
 

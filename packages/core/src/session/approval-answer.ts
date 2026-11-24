@@ -74,6 +74,18 @@ export type BarApprovalAnswer =
       readonly suggestionId: string;
     }
   | {
+      /**
+       * The reader approved this one request and accepted no standing offer.
+       *
+       * A request the engine offered no option for can still be approved; without
+       * this arm the only reachable answer would be a refusal, which would make
+       * the reader reject the tool call they meant to permit.
+       */
+      readonly kind: "allow";
+      /** The request being answered, exactly as the bar received it. */
+      readonly requestId: string;
+    }
+  | {
       /** The reader refused the tool call. */
       readonly kind: "deny";
       /** The request being answered, exactly as the bar received it. */
@@ -142,6 +154,10 @@ export function readBarApprovalAnswer(raw: unknown): BarApprovalAnswer | null {
 
   if (kind === "deny") return { kind: "deny", requestId };
 
+  // Approving with nothing selected is an answer in its own right, and it is the
+  // one a request with no offers can give. It carries only the request id.
+  if (kind === "allow") return { kind: "allow", requestId };
+
   if (kind !== "suggestion") return null;
 
   const suggestionId = record["suggestionId"];
@@ -168,6 +184,13 @@ export function toCoreApprovalAnswer(
 ): Parameters<typeof buildApprovalAnswerPayload>[0] {
   if (answer.kind === "deny") {
     return { requestId: answer.requestId, behavior: "deny" };
+  }
+
+  // Approving one request while accepting none of the engine's standing offers.
+  // The engine's payload states that by leaving the ids out entirely, which is a
+  // different claim from an empty list, so it is expressed by not setting them.
+  if (answer.kind === "allow") {
+    return { requestId: answer.requestId, behavior: "allow" };
   }
 
   return {

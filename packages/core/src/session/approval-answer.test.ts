@@ -99,7 +99,7 @@ describe("readBarApprovalAnswer", () => {
   });
 
   it.each([
-    ["an unknown kind", { kind: "allow", requestId: REQUEST_ID }],
+    ["an unknown kind", { kind: "maybe", requestId: REQUEST_ID }],
     ["a missing request id", { kind: "deny" }],
     ["an empty request id", { kind: "deny", requestId: "" }],
     ["a non-string request id", { kind: "deny", requestId: 7 }],
@@ -114,6 +114,22 @@ describe("readBarApprovalAnswer", () => {
     // A coerced `deny` would answer the reader's request with a refusal they
     // never made, and the two silent failures look identical from the page.
     expect(readBarApprovalAnswer(raw)).toBeNull();
+  });
+
+  it("accepts the three answers that are well formed", () => {
+    // The refusal table above owns "unknown"; this owns the other half, so a kind
+    // that stops being legal is caught too rather than only the reverse.
+    expect(readBarApprovalAnswer({ kind: "allow", requestId: REQUEST_ID })).toEqual({
+      kind: "allow",
+      requestId: REQUEST_ID,
+    });
+    expect(readBarApprovalAnswer({ kind: "deny", requestId: REQUEST_ID })).toEqual({
+      kind: "deny",
+      requestId: REQUEST_ID,
+    });
+    expect(
+      readBarApprovalAnswer({ kind: "suggestion", requestId: REQUEST_ID, suggestionId: "s" }),
+    ).toEqual({ kind: "suggestion", requestId: REQUEST_ID, suggestionId: "s" });
   });
 });
 
@@ -202,6 +218,23 @@ describe("approvalAnswerCommand", () => {
     expect(JSON.stringify(payload)).not.toContain("selected_permission_suggestion_ids");
   });
 
+  it("approves one request without naming any offer, and says so by omission", () => {
+    // The engine accepts an allow with no ids, and that is the answer a request
+    // with no standing offers needs. An empty array would be a different claim -
+    // "these are the offers I accept" with none - so the key is left out, and the
+    // test checks its absence rather than its emptiness.
+    const command = approvalAnswerCommand({
+      answer: { kind: "allow", requestId: REQUEST_ID },
+      runtime: RUNTIME,
+    });
+    const payload = bodyOf(command)["payload"] as Record<string, unknown>;
+    const decision = payload["decision"] as Record<string, unknown>;
+
+    expect(decision["behavior"]).toBe("allow");
+    expect(Object.hasOwn(decision, "selected_permission_suggestion_ids")).toBe(false);
+    expect(JSON.stringify(payload)).not.toContain("selected_permission_suggestion_ids");
+  });
+
   it("refuses an answer with no request id instead of sending one that correlates to nothing", () => {
     expect(() =>
       approvalAnswerCommand({
@@ -209,6 +242,27 @@ describe("approvalAnswerCommand", () => {
         runtime: RUNTIME,
       }),
     ).toThrow(TypeError);
+  });
+
+  it("keeps refusing distinct from approving when nothing is selected", () => {
+    // The two must never collapse in translation: a refusal is not an approval
+    // that happened to select nothing.
+    const allowed = approvalAnswerCommand({
+      answer: { kind: "allow", requestId: REQUEST_ID },
+      runtime: RUNTIME,
+    });
+    const denied = approvalAnswerCommand({
+      answer: { kind: "deny", requestId: REQUEST_ID },
+      runtime: RUNTIME,
+    });
+
+    const behaviorOf = (command: Parameters<typeof bodyOf>[0]): unknown =>
+      (bodyOf(command)["payload"] as Record<string, Record<string, unknown>>)["decision"]?.[
+        "behavior"
+      ];
+
+    expect(behaviorOf(allowed)).toBe("allow");
+    expect(behaviorOf(denied)).toBe("deny");
   });
 
   it("refuses a suggestion answer whose offer id is empty", () => {

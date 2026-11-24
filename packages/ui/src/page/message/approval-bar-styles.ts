@@ -153,6 +153,7 @@ export const APPROVAL_BAR_CSS = `
    assertion that refusal is not an offer is the class, the treatment and the
    place in the row, not a different size. */
 .hz-approval-bar__suggestion,
+.hz-approval-bar__allow-once,
 .hz-approval-bar__deny {
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-2);
@@ -172,9 +173,18 @@ export const APPROVAL_BAR_CSS = `
   color: var(--ui-color-static-1);
 }
 
-.hz-approval-bar__suggestion:hover {
+.hz-approval-bar__suggestion:hover,
+.hz-approval-bar__allow-once:hover {
   border-color: var(--ui-color-accent-2);
   background-color: var(--ui-color-accent-2);
+}
+
+/* Approving once is an approval, so it takes the same filled treatment as an
+   offer; it sits outside the offers because it is not one of the engine's. */
+.hz-approval-bar__allow-once {
+  border: 1px solid var(--ui-color-accent-1);
+  background-color: var(--ui-color-accent-1);
+  color: var(--ui-color-static-1);
 }
 
 /* Refusal is the reader's own act, so it is not filled: a filled control reads as

@@ -149,6 +149,7 @@ export const zhCN = {
   "component.message.toolResult": "结果",
   "component.message.toolDuration": "{milliseconds} 毫秒",
   "component.message.approvalDeny": "拒绝",
+  "component.message.approvalAllowOnce": "仅本次允许",
   "component.message.approvalNoSuggestions": "引擎没有提供可选的答复，你只能拒绝。",
   "component.message.approvalBlockedPath": "被拦截的路径：{path}",
   "component.message.approvalInputTruncated": "参数共 {total} 个字符，此处显示前 {shown} 个。",

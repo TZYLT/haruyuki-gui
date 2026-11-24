@@ -85,6 +85,16 @@ export const APPROVAL_INPUT_PREVIEW_LIMIT = 600;
 export type ApprovalAnswer =
   /** One of the engine's own offers, named by the engine's id. */
   | { readonly kind: "suggestion"; readonly requestId: string; readonly suggestionId: string }
+  /**
+   * Approval for this one request, accepting none of the engine's standing offers.
+   *
+   * This is not a fallback for an empty list; it is the ordinary answer for a
+   * request the engine offered no standing option for - and the engine accepts it
+   * explicitly, as an allow with no suggestion ids. Without it, a request whose
+   * offers are empty could only be refused, which would force a reader to reject
+   * the very tool call they meant to permit.
+   */
+  | { readonly kind: "allow"; readonly requestId: string }
   /** The reader refused: not one of the offers, so it carries no suggestion id. */
   | { readonly kind: "deny"; readonly requestId: string };
 
@@ -295,7 +305,20 @@ export function ApprovalBar({
             ))}
           </div>
         ) : (
-          <p className="hz-approval-bar__note">{t("component.message.approvalNoSuggestions")}</p>
+          <>
+            <p className="hz-approval-bar__note">{t("component.message.approvalNoSuggestions")}</p>
+            {/* The engine has a standing offer this bar can carry: allow this one
+                request and accept nothing further. It is drawn here rather than
+                among the offers because it is not one of them. */}
+            <button
+              type="button"
+              className="hz-approval-bar__allow-once"
+              data-testid="approval-bar-allow-once"
+              onClick={() => onAnswer({ kind: "allow", requestId: approval.requestId })}
+            >
+              {t("component.message.approvalAllowOnce")}
+            </button>
+          </>
         )}
         {/* Refusing, always available and never one of the offers. */}
         <button

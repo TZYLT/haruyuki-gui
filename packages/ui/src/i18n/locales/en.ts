@@ -184,6 +184,7 @@ export const en = {
   "component.message.toolResult": "Result",
   "component.message.toolDuration": "{milliseconds} ms",
   "component.message.approvalDeny": "Deny",
+  "component.message.approvalAllowOnce": "Allow just this once",
   "component.message.approvalNoSuggestions":
     "The engine offered no answer options; you can only decline.",
   "component.message.approvalBlockedPath": "Blocked path: {path}",
