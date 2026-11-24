@@ -229,10 +229,10 @@ describe("useSessionView", () => {
     let subscribes = 0;
 
     /**
-     * The store's one read, shared by both subscribers below.
+     * The one subscribe both renders reach, counting how often it is handed to
+     * React.
      *
-     * Filtering a wake is not the point here; only which `subscribe` React was
-     * handed, so this stays a plain `Set`.
+     * Waking a listener is not the point here, so this stays a plain `Set`.
      */
     function subscribeOnce(listener: () => void): () => void {
       subscribes += 1;
@@ -302,9 +302,10 @@ describe("SessionFacts", () => {
     const approvalsKnown: SessionFacts = { pendingApprovals: [] };
     const subagentsKnown: SessionFacts = { subagents: [] };
 
-    // Empty is the engine reporting no rows, which is why the page may draw an
-    // anchor line from it. Absent is the shell not having asked yet, and the two
-    // bags below are two different statements.
+    // Empty is the engine reporting no rows. Absent is the shell not having
+    // asked yet, and the two bags below are two different statements -- the point
+    // of keeping them apart is that the distinction survives even if today's
+    // components happen to draw the same nothing for both.
     expect(approvalsKnown.pendingApprovals).toEqual([]);
     expect(Object.keys(approvalsKnown)).toEqual(["pendingApprovals"]);
     expect(Object.keys(subagentsKnown)).toEqual(["subagents"]);
