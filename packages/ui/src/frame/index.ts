@@ -37,6 +37,15 @@ export type {
   FrameApprovals,
   PageApprovalsProps,
 } from "./approvals.js";
+export {
+  FrameQueueCountProvider,
+  isQueuedCountOf,
+  NO_QUEUE_COUNT_SUBSCRIPTION,
+  QUEUED_COUNT_UNKNOWN,
+  readQueuedCount,
+  useFrameQueueCount,
+} from "./queue-count.js";
+export type { FrameQueueCount, PageQueueCountProps, QueuedCountReading } from "./queue-count.js";
 export { Banner, BANNER_SCENE_TONE } from "./Banner.js";
 export type { BannerProps, BannerScene } from "./Banner.js";
 export { CompactSideRail, SideRail } from "./SideRail.js";

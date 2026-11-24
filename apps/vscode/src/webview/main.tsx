@@ -55,6 +55,7 @@ import { applyElementLocale } from "../shared/i18n.js";
 import { createRegistry } from "./registry.js";
 import { PageHost, resolvePageId } from "./page-host.js";
 import { PanelApprovalsHost } from "./approvals-host.js";
+import { PanelQueueCountHost } from "./queue-count-host.js";
 import { PanelTransportHost } from "./panel-transport-host.js";
 import { createPanelLiveFeed, type PanelLiveFeedStore } from "./panel-live-feed.js";
 import { createSessionViews } from "./session-views.js";
@@ -414,12 +415,17 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
                   than one instance's: the same requests are waiting whichever
                   page of that agent is on screen. */}
               <PanelApprovalsHost views={sessionViews} agentId={agentId}>
-                <PageHost
-                  pageId={page}
-                  instanceId={page}
-                  registry={registry}
-                  onTitle={applyDocumentTitle}
-                />
+                {/* Inside it and outside the page, because the count is the
+                    conversation's: the line reports the queue this panel is
+                    showing, whichever instance draws it. */}
+                <PanelQueueCountHost views={sessionViews} conversationId={conversationId}>
+                  <PageHost
+                    pageId={page}
+                    instanceId={page}
+                    registry={registry}
+                    onTitle={applyDocumentTitle}
+                  />
+                </PanelQueueCountHost>
               </PanelApprovalsHost>
             </PanelLiveBoundary>
           </PanelTransportHost>

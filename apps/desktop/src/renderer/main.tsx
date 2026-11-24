@@ -74,6 +74,8 @@ import {
 } from "./conversation-feed-host.js";
 import { ApprovalsHost, APPROVALS_INSTANCE_ID } from "./approvals-host.js";
 import { createApprovalsStore } from "./approvals.js";
+import { QueueCountHost, QUEUE_COUNT_INSTANCE_ID } from "./queue-count-host.js";
+import { createQueueCountStore } from "./queue-count.js";
 import { ConversationTransportHost } from "./conversation-transport-host.js";
 import { CrashPage, parseCrashParams } from "./crash-page.js";
 import { DiagnosticsPanel } from "./diagnostics-panel.js";
@@ -285,6 +287,13 @@ const approvals = createApprovalsStore({
   log: (code) => console.debug("approvals", code),
 });
 
+/** The queued turns the window is showing, built once; see `queue-count.ts`. */
+const queueCount = createQueueCountStore({
+  bridge: shellBridge ?? null,
+  instanceId: QUEUE_COUNT_INSTANCE_ID,
+  log: (code) => console.debug("queuedCount", code),
+});
+
 // Notices surface in the panel, one terminal at a time. The two callbacks used to
 // be the same `console.info` twice, and only one of them was ever reached: the
 // router's `onNotice` fires from `router.notice()`, which nothing calls -- the
@@ -440,8 +449,12 @@ if (shellBridge !== undefined && terminalRouter !== null) {
     onContentUpdate: (body) => liveFeed.apply(body),
     // The answers to the session requests submitted below: the guard is what
     // tells one selector's frames from another's, and reading it here is what
-    // keeps the page from having to know the frame vocabulary.
-    onSessionView: (payload) => approvals.receive(payload),
+    // keeps the page from having to know the frame vocabulary. Two selectors
+    // arrive here, so each store keeps the frames it asked for.
+    onSessionView: (payload) => {
+      approvals.receive(payload);
+      queueCount.receive(payload);
+    },
     onLayoutSnapshot: (body: LayoutSnapshotBody) => {
       const doc = body.items[0];
 
@@ -784,17 +797,19 @@ function ConversationFeedBoundary({ children }: { children: ReactNode }): ReactE
     <ConversationFeedHost bridge={shellBridge ?? null} identity={resolved}>
       {/* Inside the feed, so both read the same resolved identity: a page whose
           history shows one conversation and whose sends go to another would be
-          reading its own answer. The approval set is scoped by the agent rather
-          than the conversation, so it reads the same pair. */}
+          reading its own answer. The approval set is scoped by the agent, and
+          the queue count by the conversation. */}
       <ApprovalsHost store={approvals} agentId={resolved?.agentId ?? null}>
-        <ConversationTransportHost
-          bridge={shellBridge ?? null}
-          conversationId={resolved?.conversationId ?? null}
-        >
-          {/* The live half, inside both, so a frame and a send agree about which
-              conversation the page is showing. */}
-          <LiveFeedBoundary live={liveFeed}>{children}</LiveFeedBoundary>
-        </ConversationTransportHost>
+        <QueueCountHost store={queueCount} conversationId={resolved?.conversationId ?? null}>
+          <ConversationTransportHost
+            bridge={shellBridge ?? null}
+            conversationId={resolved?.conversationId ?? null}
+          >
+            {/* The live half, inside both, so a frame and a send agree about
+                which conversation the page is showing. */}
+            <LiveFeedBoundary live={liveFeed}>{children}</LiveFeedBoundary>
+          </ConversationTransportHost>
+        </QueueCountHost>
       </ApprovalsHost>
     </ConversationFeedHost>
   );

@@ -50,8 +50,11 @@ import {
   EmptyState,
   ErrorState,
   NO_APPROVALS_SUBSCRIPTION,
+  NO_QUEUE_COUNT_SUBSCRIPTION,
+  QUEUED_COUNT_UNKNOWN,
   scopeOfApprovalAnswer,
   useFrameApprovals,
+  useFrameQueueCount,
   useT,
   type ApprovalAnswer,
   type PageDefinition,
@@ -324,6 +327,16 @@ export function PageHost({
           approvals.answer(answer, scope);
         };
 
+  // The queue count, read the same way the shared host reads it: the same hook,
+  // the same "unknown is not zero" rule, so a panel and a window cannot disagree
+  // about whether the engine has answered yet. `null` adds no `queuedCount` key
+  // to the page's props below -- never a zero, which is a real answer.
+  const queueCount = useFrameQueueCount();
+  const queuedCount = useSyncExternalStore(
+    queueCount?.subscribe ?? NO_QUEUE_COUNT_SUBSCRIPTION,
+    queueCount?.get ?? (() => QUEUED_COUNT_UNKNOWN),
+  );
+
   return (
     // The page's box. The editor sizes the webview, and the webview's body is
     // the last thing that can give a page a definite height: a page surface
@@ -357,6 +370,7 @@ export function PageHost({
             openPage={openPage}
             close={close}
             {...(onAnswerApproval === undefined ? {} : { pendingApprovals, onAnswerApproval })}
+            {...(queuedCount === null ? {} : { queuedCount })}
           />
         </PageBoundary>
       )}

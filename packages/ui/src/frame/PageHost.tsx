@@ -45,6 +45,11 @@ import {
 } from "./approvals.js";
 import { useFrameHost } from "./host-context.js";
 import { pageIdOfPanel, pageParamsOf, type PagePanelParams } from "./instance.js";
+import {
+  NO_QUEUE_COUNT_SUBSCRIPTION,
+  QUEUED_COUNT_UNKNOWN,
+  useFrameQueueCount,
+} from "./queue-count.js";
 import { UnknownPage } from "./UnknownPage.js";
 
 /** Catches a page render failure so the rest of the frame keeps working. */
@@ -126,6 +131,16 @@ export function PageHost(props: IDockviewPanelProps<PagePanelParams>): ReactElem
           approvals.answer(answer, scope);
         };
 
+  // The queue-count seam, read the same way and for the same reason. `null` from
+  // the store is "the engine has not answered yet" and is not a count: the spread
+  // below therefore adds no `queuedCount` key at all, never a zero. Zero is the
+  // engine saying nothing is waiting, and the two must not draw alike.
+  const queueCount = useFrameQueueCount();
+  const queuedCount = useSyncExternalStore(
+    queueCount?.subscribe ?? NO_QUEUE_COUNT_SUBSCRIPTION,
+    queueCount?.get ?? (() => QUEUED_COUNT_UNKNOWN),
+  );
+
   return (
     // Dockview fills its own part wrapper, but the page root would still be
     // measured against a parent whose height it does not control. This box does
@@ -157,6 +172,7 @@ export function PageHost(props: IDockviewPanelProps<PagePanelParams>): ReactElem
             openPage={(next, nextParams) => host.openPage(next, nextParams)}
             close={() => host.closeTab(tabId)}
             {...(onAnswerApproval === undefined ? {} : { pendingApprovals, onAnswerApproval })}
+            {...(queuedCount === null ? {} : { queuedCount })}
           />
         </PageBoundary>
       )}
