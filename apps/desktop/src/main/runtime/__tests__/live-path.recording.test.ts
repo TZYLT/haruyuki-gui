@@ -89,9 +89,6 @@ describe.skipIf(!RECORDED)("a real recording through the live path", () => {
     const bodies: ContentUpdateBody[] = [];
 
     const stream = createContentStream({
-      // A function, because the live path asks which conversation is current at
-      // the moment a change arrives: the reader can switch while the engine talks.
-      conversationId: () => CONVERSATION,
       send: (frame) => {
         bodies.push(frame.body as ContentUpdateBody);
       },

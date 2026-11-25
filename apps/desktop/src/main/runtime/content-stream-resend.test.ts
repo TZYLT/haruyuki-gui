@@ -85,7 +85,6 @@ function collect(): {
 } {
   const frames: unknown[] = [];
   const stream = createContentStream({
-    conversationId: () => "conv-1",
     send: (frame) => frames.push(frame),
   });
 

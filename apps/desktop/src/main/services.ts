@@ -200,7 +200,6 @@ export async function createShellServices(options: {
   // the stream's consumer into whatever service it builds next.
   const conversation = createCurrentConversation();
   const content = createContentStream({
-    conversationId: conversation.get,
     send: options.host.send,
     log: options.log,
   });

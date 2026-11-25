@@ -224,10 +224,11 @@ export interface ContentStreamPolicy {
   /**
    * Which conversation an arriving change belongs to, or `null` to drop it.
    *
-   * One shell asks which conversation the page is showing, so a frame for a
-   * conversation the reader has left is not addressed to anybody. The other reads
-   * the conversation off the change itself, because the merger lifted it from the
-   * frame's runtime block and that process never has to guess.
+   * Both shells answer from the change itself: the merger lifted the id off the
+   * frame's runtime block, so it cannot disagree with the frame that carried it.
+   * The page is not the authority -- a window can show more than one conversation,
+   * and "the one the reader is looking at" does not say where an arriving frame
+   * belongs.
    *
    * A `null` (or empty) answer drops the change: filing it under a made-up id
    * would draw it on a page that asked for a different conversation.
@@ -275,16 +276,16 @@ export interface ContentStream {
    *
    * Why it takes no conversation id
    *   An earlier version did, and looked the model up by it. That was a silent
-   *   no-op waiting to happen: the models are keyed by the conversation the *shell*
-   *   is showing -- a policy answer, not the change's own field -- while the id a
-   *   caller has in hand comes from the engine's approval record. Two names for the
-   *   same conversation, or one of them normalised differently, and the lookup
-   *   missed with no error and no frame.
+   *   no-op waiting to happen: the models are keyed by the conversation each change
+   *   named -- the policy's answer -- while the id a caller has in hand comes from
+   *   the engine's approval record. Two names for the same conversation, or one of
+   *   them normalised differently, and the lookup missed with no error and no
+   *   frame.
    *
    *   So the models are searched instead. A tool call id is unique, a model that
    *   does not hold it produces nothing, and every frame carries the key of the
-   *   model that produced it -- which is by construction the conversation the page
-   *   is drawing. That is the same id a real frame would carry.
+   *   model that produced it -- the conversation that model was built for, which is
+   *   the id a real content frame would carry.
    *
    * @param answers the calls and how they were answered
    */

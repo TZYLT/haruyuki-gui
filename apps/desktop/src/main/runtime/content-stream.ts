@@ -4,16 +4,21 @@
  * Why this shell still has a file of its own
  *   Two things here are the desktop shell's and nobody else's. The first is the
  *   sink: frames leave through the bridge sender, which lives in the main process.
- *   The second is the conversation source: a page draws exactly one conversation
- *   and this shell resolves it from its own state, which can change while the
- *   engine is talking. The assembly, the close guard and the frame envelope are
- *   the same code in both shells and live in `@haruyuki/core`; the interesting
- *   paragraphs of the old duplicate are there now, with the reasoning.
+ *   The second is how a refused change is counted: this shell has always reported
+ *   one drop per refused change, and the shared module takes that as a policy
+ *   answer rather than a constant. The assembly, the close guard and the frame
+ *   envelope are the same code in both shells and live in `@haruyuki/core`; the
+ *   interesting paragraphs of the old duplicate are there now, with the reasoning.
  *
- * Why the conversation is resolved here and carried on the frame
+ * Why the conversation comes from the change
  *   A frame without the id would leave "which conversation is this" to whichever
- *   subscription happened to be live when the frame arrived. Arrival order is not
- *   an identity.
+ *   subscription happened to be live when the frame arrived, and arrival order is
+ *   not an identity. The window cannot answer it either: a window can show more
+ *   than one conversation at a time, so "the one the reader is looking at" is not
+ *   a single answer. The merger lifted the id off the frame the engine annotated,
+ *   the change carries it, and this shell files each frame under that id -- the
+ *   same answer the panel shell gives, for the same reason. A change that carries
+ *   no id is dropped by the shared stream rather than filed under a guess.
  *
  * Why the stream is built in the main process
  *   `@haruyuki/core` is a Node package whose engine transport reaches
@@ -29,7 +34,6 @@ import {
   type ContentStreamOptions as SharedContentStreamOptions,
 } from "@haruyuki/core";
 import type { Frame } from "@haruyuki/protocol";
-import type { MergerChange } from "@haruyuki/core";
 
 /**
  * The handle the composition root keeps.
@@ -41,14 +45,6 @@ export type ContentStream = SharedContentStream;
 
 /** The one consumer this shell adds to the shared module's options. */
 export interface ContentStreamOptions {
-  /**
-   * The conversation whose blocks these are.
-   *
-   * A function rather than a value because the shell resolves it once the engine is
-   * ready, which can happen after this module is built, and because the reader can
-   * switch conversations while the engine is still talking.
-   */
-  readonly conversationId: () => string | null;
   /** The bridge sink. Every frame this module produces leaves through exactly this. */
   readonly send: (frame: Frame) => void;
   /** Diagnostic sink: codes and counters, never block text. */
@@ -58,26 +54,32 @@ export interface ContentStreamOptions {
 /**
  * Build this shell's live content stream.
  *
- * The policy restates the answers this shell has always given, so replacing the
- * local copy with the shared module does not change a single frame:
+ * Two policy answers are unchanged:
  *
- * - the conversation comes from the shell, not from the change, so a frame for a
- *   conversation the reader has left is dropped rather than drawn;
  * - the close guard runs *before* the model, so a refused frame never reaches the
  *   assembly and a later reset cannot report block ids the page never received;
  * - a refused change is counted even when it would have produced no update, which
  *   is how this shell's drop figure has always been reported.
  *
- * @param options the conversation source, the sink and the log
+ * The third changes on purpose. A frame used to be addressed to the conversation
+ * the window was showing, which is one answer where a window can have several: two
+ * conversations streaming at once would put one's blocks under the other's id. The
+ * change's own id is now the address, as in the panel shell.
+ *
+ * @param options the sink and the log
  * @returns the ingest handle and the two lifecycle calls
  */
 export function createContentStream(options: ContentStreamOptions): ContentStream {
   const shared: SharedContentStreamOptions = {
     emit: options.send,
     policy: {
-      // Deliberately ignores the change's own conversation: this shell decides from
-      // the page it is showing.
-      conversationIdOf: (): string | null => options.conversationId(),
+      // The change names its own conversation: the merger lifted the id off the
+      // frame the engine annotated, so it cannot disagree with the frame it came
+      // from. Filing by "the one the reader is looking at" would put one
+      // conversation's blocks under another's id, or drop them once a window shows
+      // both. The merger always fills the id, and the shared stream is what drops a
+      // null or empty one, so this answer needs no fallback of its own.
+      conversationIdOf: (change) => change.conversationId,
       closeGuard: { placement: "before", countRefusedChanges: true },
     },
     ...(options.log === undefined ? {} : { log: options.log }),
