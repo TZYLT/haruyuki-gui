@@ -25,6 +25,25 @@
  *   no cancellation the engine accepts before a handle exists, so the store
  *   refuses the duplicate instead of racing them.
  *
+ *   The same reasoning covers a prepare that arrives while a cancel is travelling.
+ *   The cancel is spending this conversation's handle, and a prepare that started
+ *   now would race it: the engine answers one of the two with `busy`, and which
+ *   one is not something this store can decide. The duplicate is refused with a
+ *   diagnostic instead.
+ *
+ * Why a cancel publishes a waiting phase
+ *   A cancel is a request like the other two, so the reader must not be offered
+ *   the preview's controls while it travels: the handle is being spent, and a
+ *   confirm pressed in that window would be refused by this store and look like a
+ *   button that does nothing. The store therefore publishes `preparing` for the
+ *   duration -- the arm the panel already draws as "a step is in flight", and the
+ *   one that makes the page's derived busy flag true. The cost is that the table
+ *   is not drawn while the cancel travels, and the panel's wording names the
+ *   prepare rather than the cancel; both are brief and both are preferable to a
+ *   live confirm with nothing behind it. `preparing` is chosen over a new arm
+ *   because a new arm would have to be drawn by every surface that switches on
+ *   the phase, and this module does not own those.
+ *
  * Why results and faults are different
  *   "Nothing to compact" and "the run was cancelled" arrive on the failed arm
  *   because the phase has nowhere else to put them, but they are outcomes: the
@@ -58,6 +77,8 @@ import type { CompactionFailure, CompactionPhase } from "@haruyuki/core/compacti
  *   was ignored.
  * - `COMPACTION_PREPARE_DURING_COMMIT` - a prepare arrived while a commit was in
  *   flight and was ignored.
+ * - `COMPACTION_PREPARE_DURING_CANCEL` - a prepare arrived while a cancel was in
+ *   flight and was ignored; the cancel is spending this conversation's handle.
  * - `COMPACTION_COMMIT_WITHOUT_PREVIEW` - a commit arrived with no preview to
  *   land; nothing was sent.
  * - `COMPACTION_COMMIT_NO_ROW` - a commit arrived without a row and the engine
@@ -67,18 +88,25 @@ import type { CompactionFailure, CompactionPhase } from "@haruyuki/core/compacti
  * - `COMPACTION_CANCEL_DURING_COMMIT` - a cancel arrived while a commit was in
  *   flight; the panel disables that control, so this is a wiring report.
  * - `COMPACTION_STALE_PREVIEW_DISCARDED` - a prepare answered after the reader
- *   had left; its preview is dropped (and released, best effort).
+ *   had left; its preview or its unused handle is dropped (and released, best
+ *   effort).
+ * - `COMPACTION_UNUSED_PREVIEW_RELEASED` - a prepare answered that this side
+ *   will not show, and it named a handle the engine still holds; a release was
+ *   sent. The answer is an outcome rather than a preview, so nothing else would
+ *   ever spend that handle.
  * - `COMPACTION_TRANSPORT_REJECTED` - an injected command rejected instead of
  *   answering; folded into the failed arm.
  */
 export const COMPACTION_STORE_DIAGNOSTICS = [
   "COMPACTION_PREPARE_IN_FLIGHT",
   "COMPACTION_PREPARE_DURING_COMMIT",
+  "COMPACTION_PREPARE_DURING_CANCEL",
   "COMPACTION_COMMIT_WITHOUT_PREVIEW",
   "COMPACTION_COMMIT_NO_ROW",
   "COMPACTION_COMMIT_DURING_CANCEL",
   "COMPACTION_CANCEL_DURING_COMMIT",
   "COMPACTION_STALE_PREVIEW_DISCARDED",
+  "COMPACTION_UNUSED_PREVIEW_RELEASED",
   "COMPACTION_TRANSPORT_REJECTED",
 ] as const;
 
@@ -147,7 +175,9 @@ export interface CompactionStore {
   /**
    * Ask for a preview.
    *
-   * Ignored while a prepare or a commit is already in flight.
+   * Ignored while a prepare, a commit or a cancel is already in flight. An answer
+   * that is an outcome rather than a preview still releases the handle it names,
+   * best effort.
    *
    * @param conversationId the conversation to compact
    * @param agentId the agent that owns it
@@ -245,6 +275,11 @@ export function createCompactionStore(options: CompactionStoreOptions): Compacti
    * The engine keeps a preview until its handle expires; a cancel the reader did
    * not wait for is still worth sending. Its answer is deliberately dropped.
    *
+   * Two callers use this: a prepare whose answer arrived after the reader left,
+   * and a prepare whose answer is an outcome rather than a preview but still
+   * named a handle. In both cases the handle is one this side will never spend,
+   * so releasing it is the only way the engine stops holding it.
+   *
    * @param id the conversation the preview belongs to
    * @param previewId the handle to release
    */
@@ -253,6 +288,15 @@ export function createCompactionStore(options: CompactionStoreOptions): Compacti
   }
 
   async function prepare(conversationIdArg: string, agentId: string): Promise<CompactionPhase> {
+    if (cancelInFlight) {
+      // A cancel is spending this conversation's handle. Starting a prepare now
+      // would race it, and whichever call the engine answers second is a fact
+      // about a preview the reader does not hold.
+      log("COMPACTION_PREPARE_DURING_CANCEL");
+
+      return phase;
+    }
+
     if (phase.kind === "preparing") {
       log("COMPACTION_PREPARE_IN_FLIGHT");
 
@@ -276,14 +320,28 @@ export function createCompactionStore(options: CompactionStoreOptions): Compacti
     const result = await answer(() => commands.prepare({ conversationId: id, agentId }));
 
     if (attempt !== generation) {
-      // The reader left (or reset) while this call was in flight. A preview that
-      // arrives now is not theirs to keep: drop it and release the engine side.
+      // The reader left (or reset) while this call was in flight. A handle that
+      // arrives now is not theirs to keep: drop the answer and release the engine
+      // side.
       if (result.kind === "preview") {
         log("COMPACTION_STALE_PREVIEW_DISCARDED");
         releaseAbandoned(id, result.preview.prepareId);
+      } else if (result.kind === "failed" && result.failure.pendingPrepareId !== undefined) {
+        log("COMPACTION_STALE_PREVIEW_DISCARDED");
+        releaseAbandoned(id, result.failure.pendingPrepareId);
       }
 
       return phase;
+    }
+
+    // A prepare that answers "nothing to compact" from a zero-row success still
+    // named a handle the engine holds pending. Nothing downstream spends it -- a
+    // phase that is not a preview has no commit to send -- so it is released
+    // here, best effort. The phase stays the failure the panel draws: one
+    // outcome, not an empty picker.
+    if (result.kind === "failed" && result.failure.pendingPrepareId !== undefined) {
+      log("COMPACTION_UNUSED_PREVIEW_RELEASED");
+      releaseAbandoned(id, result.failure.pendingPrepareId);
     }
 
     publish(result);
@@ -349,6 +407,12 @@ export function createCompactionStore(options: CompactionStoreOptions): Compacti
   }
 
   async function cancel(): Promise<CompactionPhase> {
+    // A cancel already travelling is the duplicate this call would be: the first
+    // one is spending the handle, and this one has nothing left to release. The
+    // check comes first because a cancel in flight publishes `preparing` below,
+    // so the arm test further down could not tell the two situations apart.
+    if (cancelInFlight) return phase;
+
     if (phase.kind === "committing") {
       log("COMPACTION_CANCEL_DURING_COMMIT");
 
@@ -375,8 +439,6 @@ export function createCompactionStore(options: CompactionStoreOptions): Compacti
       return phase;
     }
 
-    if (cancelInFlight) return phase;
-
     const id = conversationId;
 
     if (id === null) {
@@ -391,6 +453,12 @@ export function createCompactionStore(options: CompactionStoreOptions): Compacti
     cancelInFlight = true;
     generation += 1;
     const attempt = generation;
+
+    // The handle is being spent, so the preview's controls must not stay on
+    // offer while the request travels: a confirm pressed now would be refused by
+    // this store and read as a button that does nothing. `preparing` is the arm
+    // that already means "a step is in flight" to every surface a phase reaches.
+    publish({ kind: "preparing" });
 
     const result = await answer(() =>
       commands.cancel({ conversationId: id, prepareId: preview.prepareId }),

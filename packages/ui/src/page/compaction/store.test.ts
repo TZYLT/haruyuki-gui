@@ -106,6 +106,16 @@ const CANCELLED: CompactionPhase = {
     engineText: "Cancelled: the context is unchanged.",
   },
 };
+/** The outcome a successful prepare with no rows answers, and its pending handle. */
+const NOTHING_TO_COMPACT_WITH_HANDLE: CompactionPhase = {
+  kind: "failed",
+  failure: {
+    kind: "nothing-to-compact",
+    commandCode: null,
+    engineText: null,
+    pendingPrepareId: "prep-empty",
+  },
+};
 
 /** One promise a test resolves when it decides the answer should arrive. */
 interface Deferred<T> {
@@ -473,6 +483,91 @@ describe("compaction store cancel", () => {
 
     expect(result).toBe(EXPIRED);
     expect(h.calls.prepare).toHaveLength(1);
+  });
+
+  it("releases the handle a zero-row prepare left pending, with one cancel", async () => {
+    const h = harness();
+
+    // The shape the parser produces for a successful prepare with no rows: an
+    // outcome rather than a preview, and the handle the engine still holds.
+    h.prepareReply.current = async () => NOTHING_TO_COMPACT_WITH_HANDLE;
+
+    const phase = await h.store.prepare("conv-1", "agent-1");
+
+    expect(phase).toBe(NOTHING_TO_COMPACT_WITH_HANDLE);
+    expect(h.calls.prepare).toHaveLength(1);
+    expect(h.calls.cancel).toEqual([{ conversationId: "conv-1", prepareId: "prep-empty" }]);
+    expect(h.diagnostics).toContain("COMPACTION_UNUSED_PREVIEW_RELEASED");
+
+    // The panel still draws one outcome, not an empty picker.
+    expect(phase.kind).toBe("failed");
+
+    // Nothing else spends the handle, so no second release is attempted.
+    await h.store.cancel();
+
+    expect(h.calls.cancel).toHaveLength(1);
+    expect(h.store.getSnapshot()).toEqual(IDLE);
+  });
+
+  it("sends no cancel when a prepare answers an outcome with no handle", async () => {
+    const h = harness();
+
+    h.prepareReply.current = async () => NOTHING_TO_COMPACT;
+
+    await h.store.prepare("conv-1", "agent-1");
+
+    // The refusal spelling names no handle: there is nothing to release, and a
+    // cancel for nobody's preview would be a command sent on a guess.
+    expect(h.calls.cancel).toHaveLength(0);
+    expect(h.diagnostics).not.toContain("COMPACTION_UNUSED_PREVIEW_RELEASED");
+  });
+
+  it("ignores a prepare that arrives while a cancel is in flight", async () => {
+    const h = harness();
+    const answer = deferred<CompactionPhase>();
+
+    await reachPreview(h);
+    h.cancelReply.current = () => answer.promise;
+
+    const cancelling = h.store.cancel();
+    const during = await h.store.prepare("conv-1", "agent-1");
+
+    expect(h.diagnostics).toContain("COMPACTION_PREPARE_DURING_CANCEL");
+    expect(h.calls.prepare).toHaveLength(1);
+    expect(h.calls.cancel).toHaveLength(1);
+    // The refused prepare changed nothing: the phase is still the one the cancel
+    // published, and the caller got that same value back.
+    expect(during).toBe(h.store.getSnapshot());
+
+    answer.resolve(IDLE);
+    await cancelling;
+
+    expect(h.calls.prepare).toHaveLength(1);
+  });
+
+  it("publishes a waiting phase for the duration of a cancel, then the answer", async () => {
+    const h = harness();
+    const answer = deferred<CompactionPhase>();
+    const seen: string[] = [];
+
+    await reachPreview(h);
+    h.cancelReply.current = () => answer.promise;
+
+    h.store.subscribe(() => {
+      seen.push(h.store.getSnapshot().kind);
+    });
+
+    const cancelling = h.store.cancel();
+
+    // The handle is being spent, so the preview's controls must not stay on
+    // offer: the waiting arm is what the page derives its busy flag from.
+    expect(h.store.getSnapshot()).toEqual({ kind: "preparing" });
+
+    answer.resolve(IDLE);
+    await cancelling;
+
+    expect(seen).toEqual(["preparing", "idle"]);
+    expect(h.store.getSnapshot()).toEqual(IDLE);
   });
 
   it("drops everything on reset without sending a command", async () => {
