@@ -84,6 +84,10 @@ describe("bridge channel names", () => {
         BRIDGE_CHANNEL_NAMES.draftRead,
         BRIDGE_CHANNEL_NAMES.draftWrite,
         BRIDGE_CHANNEL_NAMES.commandInvoke,
+        // The renderer's one-way diagnostic route: a short code and counters, so a
+        // fault inside that process leaves a line in the log a support bundle
+        // collects instead of only a console message nobody gathers.
+        BRIDGE_CHANNEL_NAMES.diagEvent,
         "bridge:control.runtime.failed",
         "bridge:control.runtime.log",
         "bridge:control.runtime.pick",

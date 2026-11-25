@@ -180,10 +180,29 @@ export function applyUpdate(
   // permission for a caller that applies a body it built locally.
   const reopen = options?.reopen === true || body.correction === true;
 
-  // A message that reported its close may still receive a frame, because the
-  // engine's final row and the assembly's own close are two separate arrivals.
-  // Drawing it would put text under a finished answer.
-  if (state.closed.has(body.messageId) && !reopen) {
+  // The guard protects one thing: text. A message that reported its close must not
+  // grow more prose, because that would draw words under a finished answer. A tool
+  // call is not prose -- its row is a status, and a status changes after the close.
+  //
+  // The engine reports a tool's message as finished when the call is *asked*: the
+  // approval request, the running state and the result are three separate frames
+  // for one message id, each carrying `complete: true`. Treating the first of them
+  // as the end of the message dropped the other two, so a card froze at whatever
+  // state it happened to reach first -- approved calls stuck at "running", and the
+  // result that followed never drawn.
+  //
+  // So the refusal is scoped to what it was written for: a body whose blocks are all
+  // text or code for a closed message is late; anything else is a status correction
+  // and is applied.
+  const messageClosed = state.closed.has(body.messageId);
+
+  // A removal-only body for a closed message is the tail of a close, not a status
+  // change: nothing in it names a tool call, so it stays refused.
+  const statusCorrection = body.upserts.some(
+    (block) => block.type !== "text" && block.type !== "code",
+  );
+
+  if (messageClosed && !reopen && !statusCorrection) {
     return { ...state, late: state.late + 1 };
   }
 

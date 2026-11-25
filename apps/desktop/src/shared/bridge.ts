@@ -450,6 +450,12 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   BRIDGE_CHANNEL_NAMES.commandInvoke,
   BRIDGE_CHANNEL_NAMES.terminalAck,
   BRIDGE_CHANNEL_NAMES.terminalNotice,
+  // The renderer's one-way diagnostic route. It has to be listed here or the
+  // preload refuses it before the handler is ever reached -- which is what
+  // happened when it was first added: the route was registered, the page called it,
+  // and nothing was written, so the very instrument meant to explain a silent
+  // failure failed silently too.
+  BRIDGE_CHANNEL_NAMES.diagEvent,
   // G1's runtime surface: status, pick, reset, failed push and log. The error
   // page is the only consumer; the engine controller answers.
   ...RUNTIME_CHANNELS,

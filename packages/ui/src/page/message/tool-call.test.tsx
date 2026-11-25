@@ -256,20 +256,61 @@ describe("a real failure", () => {
 });
 
 describe("a pending call", () => {
-  it("names the running state and offers no toggle at all", () => {
+  it("names the running state and lets the reader open it", () => {
+    // A running call is the one case where the reader cannot see what is
+    // happening: the row says "Running" and nothing else. A command that hangs
+    // would leave them with a label and no way to learn what was asked for, so the
+    // arguments -- which are on the block from the start -- are behind a toggle.
     const { container } = render(
       <ToolCallBlockView block={toolCallBlock({ name: "Bash", status: "running" })} />,
     );
     const card = cardOf(container);
 
     expect(card.getAttribute("data-state")).toBe("running");
-    expect(card.getAttribute("data-collapsible")).toBe("false");
+    expect(card.getAttribute("data-collapsible")).toBe("true");
     expect(card.querySelector(".hz-tool-call__state")?.textContent).toBe("Running");
 
-    // The rule: a call the user is waiting on is never collapsible.
+    const toggle = card.querySelector("button");
+
+    expect(toggle).not.toBeNull();
+    expect(toggle?.getAttribute("aria-expanded")).toBe("false");
+
+    // Folded by default: the row stays one line until the reader asks.
+    expect(card.querySelector(".hz-tool-call__args")).toBeNull();
+  });
+
+  it("shows a running call's arguments when opened, and never a result", () => {
+    const { container } = render(
+      <ToolCallBlockView
+        block={toolCallBlock({
+          name: "Bash",
+          status: "running",
+          argumentsText: '{"command":"npm run build"}',
+        })}
+      />,
+    );
+    const card = cardOf(container);
+
+    fireEvent.click(card.querySelector("button") as HTMLButtonElement);
+
+    expect(card.querySelector(".hz-tool-call__args")?.textContent).toContain("npm run build");
+    // There is no result yet, and the card must not draw an empty one as if there
+    // were: a reader would read that as "the tool produced nothing".
+    expect(card.querySelector(".hz-tool-call__output")).toBeNull();
+  });
+
+  it("still offers no toggle while waiting for an answer", () => {
+    // The distinction the previous rule collapsed. A request that has produced
+    // nothing has nothing to reveal, and its arguments are already drawn in the
+    // approval bar above the composer.
+    const { container } = render(
+      <ToolCallBlockView block={toolCallBlock({ name: "Bash", status: "awaiting_approval" })} />,
+    );
+    const card = cardOf(container);
+
+    expect(card.getAttribute("data-collapsible")).toBe("false");
     expect(card.querySelector("button")).toBeNull();
     expect(card.querySelector("[aria-expanded]")).toBeNull();
-    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("distinguishes waiting for approval from running, and still offers no toggle", () => {

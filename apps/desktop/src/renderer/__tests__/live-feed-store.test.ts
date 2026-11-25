@@ -79,19 +79,66 @@ describe("the live feed store", () => {
     expect(store.getSnapshot().late).toBe(0);
   });
 
-  it("refuses an ordinary frame for a message that already closed, and says so", () => {
+  it("draws a tool result that arrives after the message closed", () => {
+    // A tool's message reports its close as soon as the call is *asked*, so the
+    // running state and the result each arrive for a message already closed. Both
+    // are status corrections, not prose, and both must be drawn.
+    const store = createLiveFeedStore(() => "conv-1", vi.fn());
+
+    store.apply(body({ complete: true }));
+    store.apply(body({ upserts: [call("running")], complete: true }));
+
+    expect(store.getSnapshot().blocks[0]).toMatchObject({ status: "running" });
+    expect(store.getSnapshot().late).toBe(0);
+  });
+
+  it("refuses late text, and says so", () => {
     // The guard still has to work, and a refusal has to be visible: a correction
     // that never arrives must not look like one that was applied and ignored.
     const diag = vi.fn();
     const store = createLiveFeedStore(() => "conv-1", diag);
 
-    store.apply(body({ complete: true }));
-    store.apply(body({ upserts: [call("running")] }));
+    store.apply(
+      body({
+        messageId: "m-text",
+        upserts: [
+          {
+            id: "b-1",
+            messageId: "m-text",
+            runId: null,
+            role: "assistant",
+            type: "text",
+            text: "the answer",
+            flavor: "markdown",
+            status: "complete",
+          },
+        ],
+        complete: true,
+      }),
+    );
 
-    expect(store.getSnapshot().blocks[0]).toMatchObject({ status: "awaiting_approval" });
+    store.apply(
+      body({
+        messageId: "m-text",
+        upserts: [
+          {
+            id: "b-2",
+            messageId: "m-text",
+            runId: null,
+            role: "assistant",
+            type: "text",
+            text: "late",
+            flavor: "markdown",
+            status: "streaming",
+          },
+        ],
+      }),
+    );
+
+    expect(store.getSnapshot().blocks).toHaveLength(1);
     expect(store.getSnapshot().late).toBe(1);
     expect(diag).toHaveBeenCalledWith("content.refused", {
-      messageId: "m-tool",
+      messageId: "m-text",
       correction: false,
       late: 1,
     });

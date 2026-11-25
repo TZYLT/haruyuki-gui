@@ -11,14 +11,18 @@
  * | completed, then exited non-zero                    | folded, warning frame, exit code + error   |
  * | succeeded, but the world disagreed (write conflict) | folded, warning frame, the signal          |
  * | errored / interrupted / refused / incomplete       | expanded, danger frame, its original text  |
- * | running / awaiting approval                        | one row, info frame, no toggle at all      |
+ * | running                                            | one row, info frame, expandable arguments  |
+ * | awaiting approval                                  | one row, info frame, no toggle             |
  *
  * Three rules shape the implementation rather than the copy:
  *
- * - **A pending call has no toggle**, which is why the two row shapes are
- *   different elements: the pending one is a `<div>`, the folded one a
- *   `<button>`. A call the user is waiting on has no result to hide, so an
- *   affordance to hide it would misdescribe what is in it.
+ * - **A call waiting for an answer has no toggle; a running one does.** A request
+ *   that has produced nothing has nothing to reveal, and its arguments are already
+ *   drawn in the approval bar, so a second copy behind a toggle would be the same
+ *   text twice. A call that is executing is the opposite case: the reader cannot
+ *   see what it is doing, and a command that hangs would leave them with a label
+ *   and no way to learn what was asked for. The arguments are on the block from the
+ *   moment the engine sends it, so the toggle reveals something real.
  * - **A measurement that is absent renders nothing.** The classifier reports the
  *   duration as `present: false` because no field on the wire carries it, so the
  *   card draws no duration at all instead of a `0 ms` it would have had to
@@ -276,17 +280,63 @@ export function ToolCallBlockView({ block }: ToolCallBlockViewProps): ReactEleme
     </>
   );
 
-  // A pending call is a row, not a control: no result to reveal, so no control to
-  // reveal it with, and no `aria-expanded` that could be wrong about one.
+  // A pending call is a row, and a *running* one is also a control.
+  //
+  // Why running became expandable
+  //   The original rule was that a pending call has no result to hide, so a toggle
+  //   would misdescribe it. That is true of a call waiting for an answer, which has
+  //   produced nothing at all. It is wrong for one that is executing: the reader
+  //   cannot see what it is doing, and a command that hangs leaves them with a label
+  //   and no way to learn what was asked for. The arguments are on the block from the
+  //   moment the engine sends the call, so there is something real to show and
+  //   nothing is invented to show it.
+  //
+  //   Awaiting approval stays a plain row: its sentence is complete ("this is
+  //   waiting for you"), the arguments are already drawn in the approval bar above
+  //   the composer, and a second copy behind a toggle would be the same text twice.
   if (outcome.kind === "pending") {
+    const expandable = outcome.state === "running";
+
+    if (!expandable) {
+      return (
+        <div
+          className="hz-tool-call"
+          data-testid="message-block-tool_call"
+          data-state={outcome.state}
+          data-collapsible="false"
+        >
+          <div className="hz-tool-call__line">{row}</div>
+        </div>
+      );
+    }
+
     return (
       <div
         className="hz-tool-call"
         data-testid="message-block-tool_call"
         data-state={outcome.state}
-        data-collapsible="false"
+        data-collapsible="true"
       >
-        <div className="hz-tool-call__line">{row}</div>
+        <button
+          type="button"
+          className="hz-tool-call__toggle"
+          aria-expanded={expanded}
+          onClick={() => setChoice({ kind, expanded: !expanded })}
+        >
+          {row}
+        </button>
+        {expanded ? (
+          <div className="hz-tool-call__body">
+            <p className="hz-tool-call__label">{t("component.message.toolArguments")}</p>
+            {argumentsText.length > 0 ? (
+              <pre className="hz-tool-call__args">
+                <code>{argumentsText}</code>
+              </pre>
+            ) : (
+              <p className="hz-tool-call__empty">{t("component.message.toolNoArguments")}</p>
+            )}
+          </div>
+        ) : null}
       </div>
     );
   }

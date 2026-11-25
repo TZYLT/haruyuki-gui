@@ -219,6 +219,10 @@ describe("allowlist", () => {
       "bridge:control.command.invoke",
       "bridge:stream.terminal.ack",
       "bridge:stream.terminal.notice",
+      // The renderer's one-way diagnostic route. It is here because a channel the
+      // allowlist omits is refused by the preload before its handler runs -- which
+      // is exactly how the route's first version failed silently.
+      "bridge:control.diag.event",
       "bridge:control.runtime.status",
       "bridge:control.runtime.pick",
       "bridge:control.runtime.reset",

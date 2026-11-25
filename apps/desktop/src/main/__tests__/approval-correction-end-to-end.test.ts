@@ -91,9 +91,13 @@ describe("one answered approval, from the engine to the block the page draws", (
     expect(live.late).toBe(0);
   });
 
-  it("is refused when the correction mark is lost, which is what happened", () => {
-    // The same sequence with the mark stripped, standing in for the boundary reader
-    // that used to drop it. The block stays waiting, which is the reported symptom.
+  it("reaches the page even without the mark, because a tool row is a status", () => {
+    // The mark was the first fix, and it was necessary because a tool call's
+    // message closes before it is answered. It was not sufficient: the *result*
+    // arrives on the same closed message with no mark, so the guard had to learn
+    // the difference between prose (never grows after a close) and a status (does).
+    //
+    // This case carries no mark at all and must still reach `running`.
     const model = createContentModel();
 
     const asked = model.ingest({
@@ -118,7 +122,59 @@ describe("one answered approval, from the engine to the block the page draws", (
       live = applyUpdate(live, bodyOf("conv-1", update, { complete: false }));
     }
 
-    expect(blocksOf(live)[0]).toMatchObject({ status: "awaiting_approval" });
-    expect(live.late).toBeGreaterThan(0);
+    expect(blocksOf(live)[0]).toMatchObject({ status: "running" });
+    expect(live.late).toBe(0);
+  });
+
+  it("draws the result of an approved call, after the outcome", () => {
+    // The other half of the reported defect: approval worked, and the card said
+    // "running" forever because the result was refused for the same closed message.
+    const model = createContentModel();
+
+    const asked = model.ingest({
+      kind: "message.final",
+      conversationId: "conv-1",
+      messageId: "m-tool",
+      runId: "run-1",
+      messageType: "approval_request_message",
+      body: approvalRequest(),
+      at: 1,
+    } as never);
+
+    let live: LiveState = INITIAL_LIVE_STATE;
+
+    for (const update of asked) {
+      live = applyUpdate(live, bodyOf("conv-1", update, { complete: true }));
+    }
+
+    for (const update of model.applyApprovalAnswers([{ toolCallId: "call_1", approved: true }])) {
+      live = applyUpdate(live, bodyOf("conv-1", update, { complete: false, correction: true }));
+    }
+
+    // The engine reports the outcome on the same message id, complete again.
+    const finished = model.ingest({
+      kind: "message.final",
+      conversationId: "conv-1",
+      messageId: "m-tool",
+      runId: "run-1",
+      messageType: "tool_return_message",
+      body: {
+        tool_call_id: "call_1",
+        status: "success",
+        tool_return: "done",
+        is_error: false,
+      },
+      at: 2,
+    } as never);
+
+    for (const update of finished) {
+      live = applyUpdate(live, bodyOf("conv-1", update, { complete: true }));
+    }
+
+    const drawn = blocksOf(live)[0] as ToolCallBlock | undefined;
+
+    expect(drawn?.status).not.toBe("running");
+    expect(drawn?.status).not.toBe("awaiting_approval");
+    expect(live.late).toBe(0);
   });
 });

@@ -286,20 +286,21 @@ describe("a correction aimed at a message that already closed", () => {
     ]);
   }
 
-  it("is dropped when it does not say it is one", () => {
+  it("refuses a late text block, which is what the guard is for", () => {
     // The guard's whole purpose: a late stream update must not be drawn under a
-    // finished answer.
-    const state = closedWhileWaiting();
+    // finished answer. Text is the case it was written for, and it still holds.
+    //
+    // A tool block in the same position is *not* refused, because a tool row is a
+    // status rather than prose and its status changes after the close -- see the
+    // result-after-close cases below.
+    const state = applyAll([
+      frame("m-1", [text("b-1", "m-1", "the answer")]),
+      frame("m-1", [], { complete: true }),
+    ]);
 
-    const after = applyUpdate(state, {
-      conversationId: "conv-1",
-      messageId: "m-tool",
-      upserts: [call("running")],
-      removes: [],
-      complete: false,
-    });
+    const after = applyUpdate(state, frame("m-1", [text("b-2", "m-1", "late")]));
 
-    expect(after.byId.get("tool:call_1")).toMatchObject({ status: "awaiting_approval" });
+    expect(after.byId.has("b-2")).toBe(false);
     expect(after.late).toBe(1);
   });
 
@@ -343,9 +344,9 @@ describe("a correction aimed at a message that already closed", () => {
     expect(after.byId.get("tool:call_1")).toMatchObject({ status: "running" });
   });
 
-  it("does not reopen the message for later frames", () => {
-    // A correction applies to itself and nothing else: a genuinely late delta after
-    // it must still be refused, or the guard would be disabled for that message.
+  it("does not reopen the message for later text", () => {
+    // A correction applies to itself and nothing else: text arriving after it must
+    // still be refused, or the guard would be disabled for that message.
     const state = applyUpdate(closedWhileWaiting(), {
       conversationId: "conv-1",
       messageId: "m-tool",
@@ -358,12 +359,90 @@ describe("a correction aimed at a message that already closed", () => {
     const later = applyUpdate(state, {
       conversationId: "conv-1",
       messageId: "m-tool",
-      upserts: [call("awaiting_approval")],
+      upserts: [text("b-late", "m-tool", "continued")],
       removes: [],
       complete: false,
     });
 
     expect(later.byId.get("tool:call_1")).toMatchObject({ status: "running" });
+    expect(later.byId.has("b-late")).toBe(false);
     expect(later.late).toBe(1);
+  });
+});
+
+describe("a tool call whose message closed before its result arrived", () => {
+  /**
+   * One tool call block.
+   *
+   * @param status the call's status
+   * @returns the block
+   */
+  function call(status: "awaiting_approval" | "running" | "success"): Block {
+    return {
+      id: "tool:call_1",
+      messageId: "m-tool",
+      runId: null,
+      role: "tool",
+      type: "tool_call",
+      toolCallId: "call_1",
+      name: "Bash",
+      argumentsText: "{}",
+      result: status === "success" ? "done" : null,
+      status,
+      orphan: false,
+    };
+  }
+
+  /**
+   * A tool message reported finished three times, as the engine sends it.
+   *
+   * The engine reports a tool's message as complete when the call is *asked*, then
+   * again when it starts, then again when it returns. Every one of those frames
+   * carries `complete: true`, because from the engine's side the message is a
+   * finished row each time it is re-stated.
+   */
+  function askedThenStarted(): LiveState {
+    return applyAll([
+      frame("m-tool", [call("awaiting_approval")], { complete: true }),
+      frame("m-tool", [call("running")], { complete: true }),
+    ]);
+  }
+
+  it("draws the result that arrives after the close", () => {
+    // The reported defect: approval worked and the card said "running" forever,
+    // because the frame carrying the result was refused for a message that had
+    // already reported its close.
+    const state = applyUpdate(
+      askedThenStarted(),
+      frame("m-tool", [call("success")], { complete: true }),
+    );
+
+    expect(state.byId.get("tool:call_1")).toMatchObject({ status: "success" });
+    expect(state.late).toBe(0);
+  });
+
+  it("still refuses text that would land under a finished answer", () => {
+    // The guard's actual job, unchanged: a closed message must not grow more prose.
+    const state = applyAll([
+      frame("m-1", [text("b-1", "m-1", "the answer")]),
+      frame("m-1", [], { complete: true }),
+    ]);
+
+    const after = applyUpdate(state, frame("m-1", [text("b-2", "m-1", "and more")]));
+
+    expect(after.byId.has("b-2")).toBe(false);
+    expect(after.late).toBe(1);
+  });
+
+  it("still refuses a removal-only tail for a closed message", () => {
+    const state = applyAll([
+      frame("m-1", [text("b-1", "m-1", "the answer")]),
+      frame("m-1", [], { complete: true }),
+    ]);
+
+    const after = applyUpdate(state, frame("m-1", [], { removes: ["b-1"] }));
+
+    expect(after.byId.has("b-1")).toBe(true);
+    expect(after.late).toBe(1);
   });
 });
