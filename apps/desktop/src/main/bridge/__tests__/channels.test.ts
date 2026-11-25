@@ -73,6 +73,10 @@ describe("bridge channel names", () => {
         // divider is drawn from two fields of an engine block the renderer may not
         // read for itself.
         BRIDGE_CHANNEL_NAMES.topicBoundaries,
+        // One compaction step. A request channel like the two above, and for the
+        // same reason: the reply is read by a parser in a Node package the
+        // renderer may only type-import, so it crosses as data.
+        BRIDGE_CHANNEL_NAMES.compaction,
         // The three a page uses itself: send one message, and read or write the
         // draft it is typing into. All three answer before the engine is ready,
         // because the page mounts before the child is up.
