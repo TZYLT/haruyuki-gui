@@ -24,6 +24,7 @@ import type { PageId, SendOutcome } from "@haruyuki/ui";
 import { answerPanelApproval } from "./approval-answer.js";
 import { createCommandPath, createFrameForwarder, createOutbox } from "./command-path.js";
 import { createConversationChannel } from "./conversation-channel.js";
+import { createCompactionChannel } from "./compaction-channel.js";
 import { createTopicChannel } from "./topic-channel.js";
 import { createPanelSessionChannel } from "./session-channel.js";
 import type { CoreHost } from "./core-host.js";
@@ -149,6 +150,16 @@ export function createPageLink(
     log: pathLog,
   });
 
+  // 7. The summarizer's three steps. Its own channel rather than the command
+  //    path because the three share a handle: `prepare` mints it and `commit` or
+  //    `cancel` spends it, so the sequence belongs to one module -- and because
+  //    the family's ceiling is three minutes, well past the command path's own.
+  const compactionChannel = createCompactionChannel({
+    invoke: (call) => deps.core.invoke(call),
+    post,
+    log: pathLog,
+  });
+
   // Released BEFORE the new poster is installed, because the previous handle's
   // `dispose` clears its own poster as part of letting go. The other order looks
   // identical and silently leaves every later status with nowhere to go.
@@ -249,6 +260,9 @@ export function createPageLink(
       // answer, which only this process may name.
       topicChannel.receive(raw);
 
+      // A page asks to compact a conversation: prepare, then commit or cancel.
+      compactionChannel.receive(raw);
+
       // Then the chat half: send, stop and the draft it is typing into.
       chat(raw);
 
@@ -278,6 +292,7 @@ export function createPageLink(
       forwarder.dispose();
       commandPath.dispose();
       conversationChannel.dispose();
+      compactionChannel.dispose();
     },
   };
 

@@ -43,6 +43,15 @@ const ALLOWLIST = new Map([
   // show: a generic dispatch here would mean every shell writing its own
   // reading of the reply. The name is checked against the table like the rest.
   ["apps/desktop/src/renderer/turn-abort.ts", ["message.abort"]],
+  // Compacting a conversation is three commands with a preview handle between
+  // them, and the handle is the reason they cannot ride the generic dispatch:
+  // `prepare` mints an id that `commit` and `cancel` must spend, so the module
+  // that sends them is the one place that knows the sequence. The names are
+  // checked against the table like every other entry here.
+  [
+    "apps/vscode/src/host/compaction-commands.ts",
+    ["compaction.prepare", "compaction.commit", "compaction.cancel"],
+  ],
   // Sending is the one call a page makes on its own behalf, and both shells make
   // it from one module each so the wire body is written once per shell. Binding a
   // runtime is a separate module because it happens once per conversation while
