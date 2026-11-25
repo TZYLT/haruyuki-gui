@@ -302,6 +302,40 @@ export const en = {
   "page.composer.stop": "Stop",
   "page.composer.streaming": "Answering…",
   "page.composer.stopped": "This turn was stopped",
+
+  // ------------------------------------------------------------ compaction
+  // The compaction panel's copy. There is one failure sentence per failure kind
+  // because the panel branches on the kind; the three downgrade sentences are
+  // kept apart for the same reason -- "the model refused" and "the structured
+  // output was unavailable" are different problems, and one merged "summary
+  // failed" would hide which one happened.
+  "page.compaction.title": "Context compaction",
+  "page.compaction.preparing": "Preparing the compaction…",
+  "page.compaction.committing": "Compacting…",
+  "page.compaction.cancel": "Cancel",
+  "page.compaction.confirm": "Confirm compaction",
+  "page.compaction.retry": "Try again",
+  "page.compaction.reprepare": "Prepare again",
+  "page.compaction.close": "Close",
+  "page.compaction.failedHeading": "The compaction could not finish",
+  "page.compaction.failure.nothingToCompact": "There is no history to compact",
+  "page.compaction.failure.cancelled": "The compaction was cancelled; the context is unchanged",
+  "page.compaction.failure.prepareExpired": "This preview has expired. Prepare it again",
+  "page.compaction.failure.blockIndexOutOfRange": "That cut point is not in this preview",
+  "page.compaction.failure.backendUnsupported": "This engine cannot compact",
+  "page.compaction.failure.busy": "Another compaction is already running",
+  "page.compaction.failure.unknown": "The compaction did not finish",
+  "page.compaction.degraded.refusal":
+    "This summary is degraded: the model refused or was unavailable",
+  "page.compaction.degraded.format":
+    "This summary is degraded: structured output was unavailable twice",
+  "page.compaction.degraded.unknown": "This summary is degraded, and the cause is unknown",
+  "page.compaction.receipt.executed": "Compaction complete",
+  "page.compaction.receipt.notExecuted": "Nothing was written this time",
+  "page.compaction.receipt.requested": "Your chosen cut: {title}",
+  "page.compaction.receipt.folded": "Topics folded",
+  "page.compaction.receipt.messages": "Messages: {before} → {after}",
+
   "page.nav.title": "Navigation",
   "page.conversation.title": "Conversation",
   "page.tree.title": "Files",

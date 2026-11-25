@@ -97,10 +97,19 @@ export {
 } from "./subagent/index.js";
 export { TopicDivider, type TopicDividerProps } from "./topic/index.js";
 export {
+  COMPACTION_PANEL_LAYER,
+  CompactionPanel,
+  type CompactionPanelProps,
+} from "./compaction/index.js";
+export {
   createDraftShare,
   DRAFTS_LAYER,
+  DraftShareProvider,
   useDraft,
+  useDraftShare,
+  useOptionalDraftShare,
   type DraftShare,
+  type DraftShareProviderProps,
   type DraftValue,
 } from "./drafts/index.js";
 export {
