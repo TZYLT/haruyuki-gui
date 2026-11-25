@@ -53,16 +53,21 @@ export interface ConversationCompaction {
  *
  * @param transport the page's transport; `compact` may be absent
  * @param conversationId the conversation the page draws, or `null` before binding
+ * @param agentId the owner this instance's params name, or `null` when they say
+ *   nothing and the shell's own pair must answer
  * @returns the phase, the busy flag and the four verbs a panel calls
  */
 export function useConversationCompaction(
   transport: CompactionTransport | undefined,
   conversationId: string | null,
+  agentId: string | null = null,
 ): ConversationCompaction {
-  // The store asks for an owner id on a prepare; the page does not have one. The
-  // transport is the side that knows the window's pair, so the id is passed
-  // through an empty marker and resolved there -- a page that guessed one would
-  // be addressing a conversation belonging to somebody else.
+  // The store asks for an owner id on a prepare, and a page usually does not have
+  // one: the transport is the side that knows the window's pair, so an empty
+  // string means "the host knows" and is resolved there. A page whose params name
+  // a second pane's pair does have one, and passes it, because the shell's own
+  // pair belongs to the window's conversation -- a prepare naming one pane's
+  // conversation and the window's agent would ask the wrong question.
   const store = useMemo<CompactionStore>(() => {
     // A window with no compaction transport still gets a store: every step
     // answers a failure phase, so the panel draws a refusal instead of the page
@@ -101,11 +106,13 @@ export function useConversationCompaction(
   const prepare = useCallback((): void => {
     // Without a bound conversation there is nothing to compact. The owner is
     // resolved by the transport, which is the side that holds the window's pair:
-    // the empty string here means "the host knows", not "no owner".
+    // the empty string here means "the host knows", not "no owner". A pane whose
+    // params named a pair passes its own owner instead, so one pane's compaction
+    // never asks about the window's conversation.
     if (conversationId === null) return;
 
-    void store.prepare(conversationId, "");
-  }, [conversationId, store]);
+    void store.prepare(conversationId, agentId ?? "");
+  }, [agentId, conversationId, store]);
 
   const commit = useCallback(
     (blockIndex?: number): void => {

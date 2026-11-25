@@ -44,7 +44,14 @@
  *   unread state rather than pretending it is empty.
  */
 
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
 
 import type { Block } from "@haruyuki/protocol";
 
@@ -57,7 +64,7 @@ import {
 } from "../drafts/index.js";
 import { createScrollFollower, type ScrollFollower } from "../scroll-follow.js";
 import { useComposerState, type ComposerController, type SendOutcome } from "../use-composer.js";
-import { useLiveFeed } from "../live-feed.js";
+import { useLiveFeed, type LiveFeedReading } from "../live-feed.js";
 
 import { parseCompactionEntry } from "./compaction-entry.js";
 
@@ -73,6 +80,20 @@ export const DRAFT_WRITE_DELAY_MS = 500;
  * purpose, so it cannot collide with one.
  */
 export const UNCONNECTED_DRAFT_KEY = "\u0000unconnected";
+
+/**
+ * A subscriber that never fires.
+ *
+ * The fallback for a host that keeps one conversation: it supplies no `read` and
+ * no `subscribe`, and its own boundary already re-renders this page whenever that
+ * one conversation changes. `useSyncExternalStore` requires a stable function, so
+ * this is a module constant rather than an inline arrow.
+ *
+ * @returns an unsubscribe that has nothing to do
+ */
+function subscribeToNothing(): () => void {
+  return () => undefined;
+}
 
 /** What the page must supply from its transport. */
 export interface ConversationLiveOptions {
@@ -209,12 +230,27 @@ export function useConversationLive(
   options: ConversationLiveOptions,
   history: readonly Block[],
 ): ConversationLive {
-  const live = useLiveFeed();
+  const feed = useLiveFeed();
+  const conversationId = options.conversationId;
+
+  // The live turn of the conversation this page draws, not of whichever one the
+  // window happens to be showing. A host that keeps one conversation supplies no
+  // `read`, and the flat fields it does supply are then that conversation's -- so
+  // the fallback is the same value, not a second answer. A host that keeps a
+  // bucket per conversation supplies the read, and two panes on two conversations
+  // then draw two different turns instead of the window's one.
+  const bucket = useSyncExternalStore(
+    // A host that supplies no subscriber is redrawn by its own boundary, which
+    // is what already re-renders this page today; subscribing is additive.
+    feed.subscribe ?? subscribeToNothing,
+    () => feed.read?.(conversationId) ?? feed,
+  );
+  const live: LiveFeedReading = feed.read === undefined ? feed : bucket;
+
   // Following, until the reader scrolls away: a page that opens at the newest
   // message should not offer to go there.
   const [following, setFollowing] = useState(true);
 
-  const conversationId = options.conversationId;
   const onCompaction = options.onCompaction;
 
   // Read-only has two causes and one look: another instance holds the focus, or
@@ -487,10 +523,12 @@ export function useConversationLive(
     if (text === "" || locked) return;
 
     // The one input that is a command rather than a message. It never reaches the
-    // transport. With no handler wired nothing consumes it, so the draft stays in
-    // the box instead of disappearing into a page that cannot act on it.
+    // transport. It is consumed only when this page can actually act on it: a
+    // page whose conversation is not bound yet has nothing to compact, so the
+    // word stays in the box instead of being cleared for a request that was
+    // never made. The same rule covers a host that wired no handler at all.
     if (parseCompactionEntry(text) === "prepare") {
-      if (onCompaction === undefined) return;
+      if (onCompaction === undefined || conversationId === null) return;
 
       onCompaction();
       clearDraft();
@@ -499,7 +537,7 @@ export function useConversationLive(
     }
 
     void composer.send(text);
-  }, [clearDraft, composer, draft, locked, onCompaction]);
+  }, [clearDraft, composer, conversationId, draft, locked, onCompaction]);
 
   const jumpToLatest = useCallback((): void => {
     follower.current?.jumpToLatest();

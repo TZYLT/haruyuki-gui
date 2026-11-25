@@ -295,6 +295,20 @@ function ConversationPage(props: ConversationPageProps) {
       ? props.params.conversationId
       : null;
   const conversationId = paramsConversationId ?? transport.conversationId;
+  /*
+   * The owner this instance's params name, when they name one.
+   *
+   * A pane opened on another conversation carries that conversation's pair, and
+   * the pair is what a prepare needs: the engine resolves the implicit
+   * conversation from the owner, so a prepare that named one pane's conversation
+   * and the window's agent would ask the wrong question. `null` here means the
+   * params say nothing, which is the ordinary single-pane case -- the shell's own
+   * pair then answers, and a page never has to know it.
+   */
+  const paramsAgentId =
+    typeof props.params?.agentId === "string" && props.params.agentId !== ""
+      ? props.params.agentId
+      : null;
   const split = props.params?.split === true;
 
   /*
@@ -320,7 +334,7 @@ function ConversationPage(props: ConversationPageProps) {
   // because that hook needs its two derived answers -- "start" and "busy" -- and
   // passing them the other way round would make the page hold state the hook
   // already publishes.
-  const compaction = useConversationCompaction(transport.compact, conversationId);
+  const compaction = useConversationCompaction(transport.compact, conversationId, paramsAgentId);
 
   const live = useConversationLive(
     {
@@ -581,6 +595,14 @@ function ConversationPage(props: ConversationPageProps) {
             onCancel={compaction.cancel}
             onRetry={compaction.prepare}
             onReprepare={compaction.prepare}
+            /* The same rule the box follows, for the same reason. Two panes of
+               one conversation each hold a store, but the engine keeps one
+               pending preview per conversation: whichever pane spends the handle
+               first wins, and the other is answered `prepare-expired` for an act
+               it did not perform. The unfocused pane therefore reads the preview
+               without being able to commit it, exactly as it mirrors the draft
+               without being able to type into it. */
+            locked={props.active === false}
           />
           <Composer
             value={live.draft}

@@ -32,14 +32,48 @@ import { createContext, useContext, type ReactElement, type ReactNode } from "re
 
 import type { Block, ContentUpdateBody } from "@haruyuki/protocol";
 
-/** What one live conversation looks like to a page. */
-export interface LiveFeedValue {
+/** The three facts a page draws about one conversation. */
+export interface LiveFeedReading {
   /** The blocks of the conversation in the order they were first seen. */
   readonly blocks: readonly Block[];
   /** True while at least one message is still growing. */
   readonly streaming: boolean;
   /** How many frames arrived for a message that had already closed. */
   readonly late: number;
+}
+
+/** What one live conversation looks like to a page. */
+export interface LiveFeedValue extends LiveFeedReading {
+  /**
+   * One named conversation's reading, when the host keeps more than one.
+   *
+   * A window can show two conversations at once, and the engine streams both.
+   * The flat fields above then answer only for whichever conversation the window
+   * happens to be showing, which is the wrong answer for a pane whose own params
+   * name another one: both panes would draw the same turn. A host that keeps a
+   * bucket per conversation supplies this read, and a page that knows which
+   * conversation it is drawing uses it.
+   *
+   * Optional so a host that keeps one conversation -- and every test that does
+   * not need two -- satisfies the type with the flat fields alone.
+   *
+   * @param conversationId the conversation to read, or `null` for none
+   * @returns that conversation's reading; empty when it has no blocks yet
+   */
+  readonly read?: (conversationId: string | null) => LiveFeedReading;
+  /**
+   * Observe every conversation's traffic, when {@link read} is supplied.
+   *
+   * A pair, not a lone read: the read above answers for a specific bucket, and a
+   * page that read it without subscribing would draw that bucket once and then
+   * never again, because the host's own subscription re-renders the tree only
+   * when *its* conversation changes. A second pane's frames would arrive in the
+   * store and never reach the pane.
+   *
+   * @param listener called after any conversation's frames are applied
+   * @returns an idempotent unsubscribe
+   */
+  readonly subscribe?: (listener: () => void) => () => void;
   /** Apply one frame body. A repeated frame is a no-op. */
   readonly apply: (body: ContentUpdateBody) => void;
   /** Drop everything: a different conversation, or a replay after a reconnect. */
@@ -314,10 +348,22 @@ export function hasInFlightTools(blocks: readonly Block[]): boolean {
 }
 
 /** The frozen value a page gets when no provider is mounted. */
-export const EMPTY_LIVE_FEED: LiveFeedValue = Object.freeze({
+/** The one empty reading, so an idle conversation never re-renders. */
+const EMPTY_READING: LiveFeedReading = Object.freeze({
   blocks: Object.freeze([]) as readonly Block[],
   streaming: false,
   late: 0,
+});
+
+/** The frozen value a page gets when no provider is mounted. */
+export const EMPTY_LIVE_FEED: LiveFeedValue = Object.freeze({
+  blocks: EMPTY_READING.blocks,
+  streaming: false,
+  late: 0,
+  // A host with nothing to read has one conversation's worth of nothing: naming
+  // any conversation answers the same empty reading, so a pane that knows its id
+  // still draws its ordinary empty state rather than falling back to a throw.
+  read: (): LiveFeedReading => EMPTY_READING,
   apply: (): void => undefined,
   reset: (): void => undefined,
 });

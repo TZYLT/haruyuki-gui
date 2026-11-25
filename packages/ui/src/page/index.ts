@@ -47,6 +47,7 @@ export {
   LiveFeedProvider,
   useLiveFeed,
   type LiveFeedProviderProps,
+  type LiveFeedReading,
   type LiveFeedValue,
   type LiveState,
 } from "./live-feed.js";

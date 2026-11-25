@@ -8,7 +8,7 @@
  * and the draft that survives both.
  */
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -19,7 +19,7 @@ import {
   type ConversationTransport,
 } from "../conversation-transport.js";
 import { ConversationFeedProvider, type ConversationFeedValue } from "../conversation-feed.js";
-import { LiveFeedProvider, type LiveFeedValue } from "../live-feed.js";
+import { LiveFeedProvider, type LiveFeedReading, type LiveFeedValue } from "../live-feed.js";
 import { LocaleProvider } from "../../i18n/index.js";
 import type { SendOutcome } from "../use-composer.js";
 import { Composer } from "../composer/index.js";
@@ -514,5 +514,165 @@ describe("the compaction entry", () => {
     expect(harness.compaction).not.toHaveBeenCalled();
     expect(harness.sent).toEqual([]);
     expect(input.value).toBe("/compact");
+  });
+});
+
+/**
+ * A live value that keeps one reading per conversation.
+ *
+ * The shape a shell with buckets supplies: the flat fields answer for whichever
+ * conversation the window shows, and `read` answers for the one a page names.
+ *
+ * @param perConversation the blocks of each conversation
+ * @param windowConversation the conversation the flat fields answer for
+ * @returns the value a page reads
+ */
+function bucketed(
+  perConversation: Readonly<Record<string, readonly Block[]>>,
+  windowConversation: string,
+): LiveFeedValue {
+  // Cached per conversation, because `useSyncExternalStore` compares by identity:
+  // a reading rebuilt on every read would re-render forever. A real store caches
+  // for the same reason.
+  const readings = new Map<string, LiveFeedReading>();
+
+  const reading = (id: string | null): LiveFeedReading => {
+    const key = id ?? "";
+
+    const cached = readings.get(key);
+
+    if (cached !== undefined) return cached;
+
+    const blocks = id === null ? [] : (perConversation[id] ?? []);
+    const next: LiveFeedReading = { blocks, streaming: false, late: 0 };
+
+    readings.set(key, next);
+
+    return next;
+  };
+
+  return {
+    ...reading(windowConversation),
+    read: reading,
+    subscribe: () => () => undefined,
+    apply: (): void => undefined,
+    reset: (): void => undefined,
+  };
+}
+
+/** Render one page's live half over a bucketed store, showing what it read. */
+function ReadProbe(props: { readonly conversationId: string | null }): ReactElement {
+  const live = useConversationLive(
+    {
+      conversationId: props.conversationId,
+      send: () => Promise.resolve<SendOutcome>({ kind: "accepted" }),
+      stop: (): void => undefined,
+      readDraft: () => Promise.resolve(null),
+      writeDraft: () => Promise.resolve(),
+    },
+    [],
+  );
+
+  return <span data-testid="probe">{live.blocks.map((block) => block.id).join(",")}</span>;
+}
+
+describe("the live turn a page reads", () => {
+  it("reads the conversation the page draws, not the one the window shows", () => {
+    // Two panes: the window shows `conv-a`, this page draws `conv-b`. Reading the
+    // flat fields would draw `conv-a`'s streaming turn in the pane that sends to
+    // `conv-b` -- the exact mixing a per-conversation model exists to remove.
+    render(
+      <LocaleProvider locale="zh-CN">
+        <LiveFeedProvider
+          value={bucketed(
+            {
+              "conv-a": [text("a-1", "m-a", "A's turn")],
+              "conv-b": [text("b-1", "m-b", "B's turn")],
+            },
+            "conv-a",
+          )}
+        >
+          <ReadProbe conversationId="conv-b" />
+        </LiveFeedProvider>
+      </LocaleProvider>,
+    );
+
+    expect(screen.getByTestId("probe").textContent).toBe("b-1");
+  });
+
+  it("still draws the window's turn for a page that names the same conversation", () => {
+    // The fallback is the ordinary case, not a degraded one: in a single-pane
+    // shell this page's conversation *is* the window's, so the flat fields are
+    // the right answer and a page must not go blank for want of a `read`.
+    const flat: LiveFeedValue = liveWith([text("a-1", "m-a", "A's turn")]);
+
+    render(
+      <LocaleProvider locale="zh-CN">
+        <LiveFeedProvider value={flat}>
+          <ReadProbe conversationId="conv-a" />
+        </LiveFeedProvider>
+      </LocaleProvider>,
+    );
+
+    expect(screen.getByTestId("probe").textContent).toBe("a-1");
+  });
+});
+
+describe("the compaction entry on an unbound page", () => {
+  it("keeps the word in the box instead of clearing a request it never made", () => {
+    // A page with no conversation has nothing to compact: `prepare` returns
+    // before it asks the host. Consuming the word anyway destroyed the reader's
+    // text and looked like a command that ran.
+    const share = createDraftShare();
+
+    share.set("unbound", "/compact");
+
+    function Probe(): ReactElement {
+      const live = useConversationLive(
+        {
+          conversationId: null,
+          send: () => Promise.resolve<SendOutcome>({ kind: "accepted" }),
+          stop: (): void => undefined,
+          readDraft: () => Promise.resolve(null),
+          writeDraft: () => Promise.resolve(),
+          drafts: share,
+          onCompaction: () => undefined,
+        },
+        [],
+      );
+
+      return (
+        <Composer
+          value={live.draft}
+          onChange={live.setDraft}
+          onSend={live.submit}
+          onStop={live.composer.stop}
+          state={live.composer.state}
+          locked={live.locked}
+        />
+      );
+    }
+
+    render(
+      <LocaleProvider locale="zh-CN">
+        <LiveFeedProvider value={liveWith([])}>
+          <Probe />
+        </LiveFeedProvider>
+      </LocaleProvider>,
+    );
+
+    // The page keys an unbound draft under its own placeholder, so seed it there
+    // through the box the way a reader would.
+    const box = screen.getByTestId("composer-input") as HTMLTextAreaElement;
+
+    act(() => {
+      fireEvent.change(box, { target: { value: "/compact" } });
+    });
+
+    act(() => {
+      screen.getByTestId("composer-send").click();
+    });
+
+    expect(box.value).toBe("/compact");
   });
 });

@@ -11,12 +11,13 @@
  * pair yet from drawing a blank page.
  */
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider } from "../../i18n/index.js";
 import { instanceOf, sameInstance, type PanelIdentity } from "../../frame/instance.js";
 import { ConversationFeedProvider, type ConversationFeedValue } from "../conversation-feed.js";
+import type { CompactionTransport } from "../conversation-transport.js";
 import {
   ConversationTransportProvider,
   UNAVAILABLE_TRANSPORT,
@@ -207,5 +208,45 @@ describe("the focused instance is the only writer", () => {
     // The lock is the page's answer to its own `active` prop: the other panel of
     // the same conversation stays readable, and this is the one it must not write.
     expect(composerInput().readOnly).toBe(true);
+  });
+});
+
+describe("a pane that names its own pair compacts its own conversation", () => {
+  it("prepares with the owner from its params, not the window's", async () => {
+    // A second pane carries its own `{conversationId, agentId}`. The engine
+    // resolves the implicit conversation from the owner, so a prepare that named
+    // this pane's conversation and the window's agent would ask about a pair that
+    // does not exist -- and be refused for a reason nobody could see from here.
+    const prepared: Array<{ readonly conversationId: string; readonly agentId?: string }> = [];
+    const compact: CompactionTransport = {
+      prepare: (target) => {
+        prepared.push(target);
+
+        return Promise.resolve({ kind: "idle" } as const);
+      },
+      commit: () => Promise.resolve({ kind: "idle" } as const),
+      cancel: () => Promise.resolve({ kind: "idle" } as const),
+    };
+
+    renderPage(
+      { conversationId: "conv-params-33334444", agentId: "agent-of-params" },
+      transport({ conversationId: WINDOW_ID, compact }),
+    );
+
+    // The word is the only way in; the composer is the only door.
+    const box = screen.getByTestId("composer-input") as HTMLTextAreaElement;
+
+    await waitFor(() => {
+      expect(box.readOnly).toBe(false);
+    });
+
+    fireEvent.change(box, { target: { value: "/compact" } });
+    fireEvent.click(screen.getByTestId("composer-send"));
+
+    await waitFor(() => {
+      expect(prepared).toEqual([
+        { conversationId: "conv-params-33334444", agentId: "agent-of-params" },
+      ]);
+    });
   });
 });
