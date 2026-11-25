@@ -23,7 +23,7 @@ type Equal<A, B> =
 type Expect<T extends true> = T;
 
 /** Every field the frame body carries, spelled out in one place. */
-type BodyKeys = "complete" | "conversationId" | "messageId" | "removes" | "upserts";
+type BodyKeys = "complete" | "conversationId" | "correction" | "messageId" | "removes" | "upserts";
 
 type BodyExact = Expect<Equal<keyof ContentUpdateBody, BodyKeys>>;
 
@@ -35,4 +35,16 @@ type RemovesReadonly = Expect<Equal<ContentUpdateBody["removes"], readonly strin
 /** `complete` is a boolean, not a three-state. */
 type CompleteBoolean = Expect<Equal<ContentUpdateBody["complete"], boolean>>;
 
-export type ContentUpdateTripwire = BodyExact | UpsertsReadonly | RemovesReadonly | CompleteBoolean;
+/**
+ * `correction` is optional, and the only value it can hold is `true`.
+ *
+ * Read through `NonNullable` rather than compared with `true | undefined`: this
+ * package builds under `exactOptionalPropertyTypes`, where an optional member's
+ * read type carries the absence explicitly, so the plain comparison would be
+ * asserting a spelling rather than the property that matters -- that a body which
+ * does not correct anything simply has no key.
+ */
+type CorrectionOnlyTrue = Expect<Equal<NonNullable<ContentUpdateBody["correction"]>, true>>;
+
+export type ContentUpdateTripwire =
+  BodyExact | UpsertsReadonly | RemovesReadonly | CompleteBoolean | CorrectionOnlyTrue;

@@ -141,11 +141,49 @@ function pruneHoles(order: string[], byId: ReadonlyMap<string, Block>): void {
  * @param body one frame body
  * @returns the next state, or the same object when nothing changed
  */
-export function applyUpdate(state: LiveState, body: ContentUpdateBody): LiveState {
+/**
+ * How one update is to be applied.
+ *
+ * `reopen` exists for the one update that is not part of a message's stream: the
+ * correction a shell applies after the reader answers an approval. A tool call's
+ * message closes when the call is *asked*, not when it is answered -- the engine
+ * sends the approval request as a finished message -- so that correction is aimed
+ * at a message already marked closed, and the guard below would drop it as late.
+ * That is what happened: the shell emitted the correction, the store discarded it,
+ * and the card kept saying it was waiting.
+ *
+ * It is not a general permission. Only a caller that knows its update corrects an
+ * existing block, rather than adding to a finished one, passes it.
+ */
+export interface ApplyOptions {
+  /** Apply even to a message that already reported its close. */
+  readonly reopen?: boolean;
+}
+
+/**
+ * Apply one content update to a live state.
+ *
+ * @param state the state to update
+ * @param body the update
+ * @param options how to apply it; see {@link ApplyOptions}
+ * @returns the new state, or the same one when nothing changed
+ */
+export function applyUpdate(
+  state: LiveState,
+  body: ContentUpdateBody,
+  options?: ApplyOptions,
+): LiveState {
+  // The correction a shell applies after the reader answers an approval is not a
+  // continuation: the approval request arrives as a finished message, so this
+  // update is aimed at one already closed. The body says so itself, which is why
+  // the receiver does not have to guess -- `ApplyOptions.reopen` is the same
+  // permission for a caller that applies a body it built locally.
+  const reopen = options?.reopen === true || body.correction === true;
+
   // A message that reported its close may still receive a frame, because the
   // engine's final row and the assembly's own close are two separate arrivals.
   // Drawing it would put text under a finished answer.
-  if (state.closed.has(body.messageId)) {
+  if (state.closed.has(body.messageId) && !reopen) {
     return { ...state, late: state.late + 1 };
   }
 

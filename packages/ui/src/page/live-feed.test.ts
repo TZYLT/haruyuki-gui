@@ -252,3 +252,118 @@ describe("hasInFlightTools", () => {
     expect(hasInFlightTools(blocks)).toBe(true);
   });
 });
+
+describe("a correction aimed at a message that already closed", () => {
+  /**
+   * One tool call block, waiting for an answer.
+   *
+   * @param status the call's status
+   * @returns the block
+   */
+  function call(status: "awaiting_approval" | "running"): Block {
+    return {
+      id: "tool:call_1",
+      messageId: "m-tool",
+      runId: null,
+      role: "tool",
+      type: "tool_call",
+      toolCallId: "call_1",
+      name: "Bash",
+      argumentsText: "{}",
+      result: null,
+      status,
+      orphan: false,
+    };
+  }
+
+  /** The state after a tool message that closed while its call was still waiting. */
+  function closedWhileWaiting(): LiveState {
+    return applyAll([
+      frame("m-tool", [call("awaiting_approval")]),
+      // The engine asks for approval as a *finished* message, so the close arrives
+      // before the reader has answered anything.
+      frame("m-tool", [], { complete: true }),
+    ]);
+  }
+
+  it("is dropped when it does not say it is one", () => {
+    // The guard's whole purpose: a late stream update must not be drawn under a
+    // finished answer.
+    const state = closedWhileWaiting();
+
+    const after = applyUpdate(state, {
+      conversationId: "conv-1",
+      messageId: "m-tool",
+      upserts: [call("running")],
+      removes: [],
+      complete: false,
+    });
+
+    expect(after.byId.get("tool:call_1")).toMatchObject({ status: "awaiting_approval" });
+    expect(after.late).toBe(1);
+  });
+
+  it("is applied when the body says it is a correction", () => {
+    // The defect this closes: the shell emitted the correction and the store
+    // discarded it as late, so the card kept saying it was waiting for a reader who
+    // had already answered.
+    const state = closedWhileWaiting();
+
+    const after = applyUpdate(state, {
+      conversationId: "conv-1",
+      messageId: "m-tool",
+      upserts: [call("running")],
+      removes: [],
+      complete: false,
+      correction: true,
+    });
+
+    expect(after).not.toBe(state);
+    expect(after.byId.get("tool:call_1")).toMatchObject({ status: "running" });
+    expect(after.late).toBe(0);
+  });
+
+  it("is applied when the caller asks for it directly", () => {
+    // The panel closes the gap in its own document and builds the body itself, so
+    // it has no frame to carry the mark; `reopen` is the same permission.
+    const state = closedWhileWaiting();
+
+    const after = applyUpdate(
+      state,
+      {
+        conversationId: "conv-1",
+        messageId: "m-tool",
+        upserts: [call("running")],
+        removes: [],
+        complete: false,
+      },
+      { reopen: true },
+    );
+
+    expect(after.byId.get("tool:call_1")).toMatchObject({ status: "running" });
+  });
+
+  it("does not reopen the message for later frames", () => {
+    // A correction applies to itself and nothing else: a genuinely late delta after
+    // it must still be refused, or the guard would be disabled for that message.
+    const state = applyUpdate(closedWhileWaiting(), {
+      conversationId: "conv-1",
+      messageId: "m-tool",
+      upserts: [call("running")],
+      removes: [],
+      complete: false,
+      correction: true,
+    });
+
+    const later = applyUpdate(state, {
+      conversationId: "conv-1",
+      messageId: "m-tool",
+      upserts: [call("awaiting_approval")],
+      removes: [],
+      complete: false,
+    });
+
+    expect(later.byId.get("tool:call_1")).toMatchObject({ status: "running" });
+    expect(later.late).toBe(1);
+  });
+});

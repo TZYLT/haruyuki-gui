@@ -50,4 +50,21 @@ export interface ContentUpdateBody {
    * drawing it would put text under a finished answer.
    */
   readonly complete: boolean;
+  /**
+   * Set when this update corrects a block rather than continuing a message.
+   *
+   * A page refuses updates for a message that already reported its close, which
+   * is what keeps a late delta from drawing text under a finished answer. One
+   * update is not a continuation and must not be refused that way: the correction
+   * a shell applies after the reader answers an approval. The engine asks for that
+   * approval as a *finished* message, so the correction is aimed at a message
+   * already closed, and a receiver applying the same guard dropped it -- the shell
+   * emitted the correction, the card never moved.
+   *
+   * Absent means "ordinary stream update", so a page that does not know this field
+   * behaves exactly as before. It is spelled `true` rather than `boolean` because
+   * there is no useful `false`: an update either is a correction or is not one, and
+   * `correction: false` would be a third way to say the same thing as omitting it.
+   */
+  readonly correction?: true;
 }

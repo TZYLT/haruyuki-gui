@@ -180,7 +180,11 @@ export function createPanelLiveFeed(currentConversation: () => string | null): P
       // one.
       if (body === null) return;
 
-      state = applyUpdate(state, body);
+      // `reopen`, because this correction is aimed at a message that already
+      // closed: the engine asks for approval as a finished message, so the guard
+      // that keeps late text off a finished answer would drop the correction and
+      // leave the card saying it is waiting.
+      state = applyUpdate(state, body, { reopen: true });
 
       snapshot = Object.freeze({
         blocks: blocksOf(state),

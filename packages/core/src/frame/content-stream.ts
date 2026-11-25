@@ -128,9 +128,16 @@ export function messageIdOf(change: MergerChange): string | null {
  * for the closing change too, and a page needs to know that this was the last one
  * rather than inferring it from an empty upsert list.
  *
+ * `correction` marks the one update that is not part of a message's stream. It
+ * matters because a page refuses updates for a message that already reported its
+ * close, and the approval request arrives as a finished message: without the mark
+ * the receiver treats a real correction as a late frame and drops it, which is
+ * exactly what a real run showed.
+ *
  * @param conversationId the conversation the update belongs to
  * @param update the model's update
  * @param complete whether this was the message's closing update
+ * @param correction whether this update corrects a block instead of extending one
  * @returns the frame body
  */
 export function contentBody(
@@ -141,6 +148,7 @@ export function contentBody(
     readonly removes: readonly string[];
   },
   complete: boolean,
+  correction?: boolean,
 ): ContentUpdateBody {
   return {
     conversationId,
@@ -148,6 +156,7 @@ export function contentBody(
     upserts: update.upserts,
     removes: update.removes,
     complete,
+    ...(correction === true ? { correction: true } : {}),
   };
 }
 
@@ -424,6 +433,12 @@ export function createContentStream(options: ContentStreamOptions): ContentStrea
         at: change.at,
         complete,
         ids: update.upserts.map((block) => block.id),
+        // The status a tool call carries, because a card that says "waiting for
+        // approval" when nobody is waiting is otherwise indistinguishable in the
+        // log from one that never received the change at all.
+        states: update.upserts
+          .filter((block) => block.type === "tool_call")
+          .map((block) => (block.type === "tool_call" ? block.status : "")),
         removes: update.removes,
       });
 
@@ -458,8 +473,21 @@ export function createContentStream(options: ContentStreamOptions): ContentStrea
           matched.add(toolCallsOf(update).join(","));
           frames += 1;
 
+          // The one trace this path leaves. It is not an ordinary ingest, so
+          // nothing else in the log says it happened -- and a press whose card did
+          // not move needs exactly this question answered: did the shell emit the
+          // correction, or did it never get that far?
+          log("CONTENT_APPROVAL_ANSWER_EMITTED", {
+            conversationId,
+            messageId: update.messageId,
+            ids: update.upserts.map((block) => block.id),
+            states: update.upserts
+              .filter((block) => block.type === "tool_call")
+              .map((block) => (block.type === "tool_call" ? block.status : "")),
+          });
+
           try {
-            options.emit(contentUpdateFrame(contentBody(conversationId, update, false)));
+            options.emit(contentUpdateFrame(contentBody(conversationId, update, false, true)));
           } catch {
             log("CONTENT_APPROVAL_ANSWER_SEND_FAILED", {});
           }
