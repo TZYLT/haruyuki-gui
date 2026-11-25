@@ -10,12 +10,14 @@
  *   rather than being painted over -- which is what keeps the page's scroll
  *   anchor where the reader left it.
  *
- * What it deliberately does not draw yet
- *   The summary overview and the cut-point table are separate deliveries. This
- *   component reserves a container for each and nothing else; the containers have
- *   no chrome of their own, so an empty one is not mistaken for a loading state.
- *   Everything else here -- states, buttons, failure sentences, the downgrade
- *   warning -- does not depend on either of them.
+ * What it draws, and what it leaves to a delivery of its own
+ *   The summary overview is its own delivery: this component reserves a container
+ *   for it and nothing else, and the container has no chrome of its own, so an
+ *   empty one is not mistaken for a loading state. The cut-point table is drawn
+ *   here from the phase's own rows, in `preview` and again in `committing`, where
+ *   it is read-only because the pick is already made. Everything else here --
+ *   states, buttons, failure sentences, the downgrade warning -- does not depend
+ *   on the overview.
  *
  * Where it goes in the footer
  *   The footer stacks bottom-up as composer, then approval bars, then this panel.
@@ -33,20 +35,19 @@
  *   verbatim for the two fault tones and is not shown for normal outcomes, where
  *   the panel's own sentence is the required copy.
  *
- * Why selection is not stored here yet
- *   The only cut-point row that exists today is the engine's suggestion, so the
- *   confirming call uses it and is disabled when the engine named no row this
- *   table has. The cut-point table is the next delivery: it renders inside this
- *   panel, owns the pick locally, and tells the store about it through
- *   `onSelectRow`; the confirming call will then read that pick instead of the
- *   suggestion. Storing a selection now would be a second owner with no control
- *   able to change it.
+ * Why selection is stored here
+ *   The reader's pick answers a different question from the engine's suggestion,
+ *   so it is kept locally and confirm sends it; the suggestion is only the
+ *   default selection when the reader has made no pick. A pick belongs to the
+ *   preview it was made against: a `prepareId` names one engine-side preview, so a
+ *   new one is a new question and the pick is cleared rather than carried into a
+ *   table that may not contain that row.
  *
  * Keyboard
  *   Every action is a native button, so Tab reaches it and Enter or Space runs
  *   it. Escape leaves the panel through the same callback as the visible way out,
- *   except while a commit is in flight, when the controls are disabled and there
- *   is nothing to leave.
+ *   except while a commit is in flight or the shell has locked this instance, when
+ *   the controls are disabled and there is nothing to leave.
  */
 
 import type {
@@ -54,7 +55,7 @@ import type {
   CompactionPhase,
   CompactionPreviewView,
 } from "@haruyuki/core/compaction";
-import { useCallback, useState, type KeyboardEvent, type ReactElement } from "react";
+import { useCallback, useEffect, useState, type KeyboardEvent, type ReactElement } from "react";
 
 import { Button } from "../../components/index.js";
 import { CompactionPreviewTable } from "./preview-table.js";
@@ -81,14 +82,17 @@ export interface CompactionPanelProps {
   /** Prepare a fresh preview after the handle expired. */
   readonly onReprepare: () => void;
   /**
-   * Report a row the reader picked.
+   * The shell says this instance must not act -- it is not the focused one.
    *
-   * The cut-point table is a separate delivery and is the only thing that can
-   * produce a click today, so nothing calls this yet. It is declared here so that
-   * delivery can report a pick without widening the panel's contract a second
-   * time.
+   * Two panels can draw the same conversation at once, and the engine-side
+   * handle they address is single use, so the instance the reader is not looking
+   * at must not be able to spend it. A locked panel draws exactly what an
+   * unlocked one draws, so the preview stays readable, but its confirm, cancel,
+   * retry, reprepare and row-picking controls do nothing and Escape leaves
+   * nothing. Close still dismisses the instance, because a receipt or a failure
+   * has nothing pending to cancel.
    */
-  readonly onSelectRow?: (blockIndex: number) => void;
+  readonly locked?: boolean;
 }
 
 /** Failure tones: normal outcome, transient refusal, or a fault. */
@@ -210,6 +214,7 @@ export function CompactionPanel({
   onCancel,
   onRetry,
   onReprepare,
+  locked = false,
 }: CompactionPanelProps): ReactElement | null {
   ensureCompactionPanelStyles();
 
@@ -221,15 +226,39 @@ export function CompactionPanel({
   const [pickedRow, setPickedRow] = useState<number | null>(null);
 
   const preview = phase.kind === "preview" || phase.kind === "committing" ? phase.preview : null;
+  const prepareId = preview?.prepareId ?? null;
 
-  // What the table draws as selected, and what confirm sends: the reader's pick
-  // wins, the engine's suggestion is the fallback, and no suggestion means no
-  // row -- the control is then disabled rather than guessing one.
+  // A `prepareId` names one engine-side preview, and a new one is a new question.
+  // A pick made against the previous table must not answer it: without this, a
+  // pick of row 3 outlived a cancel and was offered again against a preview whose
+  // rows were 1 and 2, so confirm sent a cut point that table never had.
+  useEffect(() => {
+    setPickedRow(null);
+  }, [prepareId]);
+
+  // What the table draws as selected: the reader's pick wins, the engine's
+  // suggestion is the fallback, and no suggestion means no row.
   const selectedIndex = pickedRow ?? preview?.suggestionIndex ?? null;
+
+  // What confirm may send: only a row this table actually has. The check is
+  // repeated against the current rows rather than trusted from the pick, so a
+  // stale number can never leave as a cut point even for a render.
+  const confirmIndex =
+    selectedIndex !== null &&
+    preview !== null &&
+    preview.blocks.some((row) => row.index === selectedIndex)
+      ? selectedIndex
+      : null;
 
   const selectRow = useCallback((blockIndex: number): void => {
     setPickedRow(blockIndex);
   }, []);
+
+  // A table the reader may read but not pick from: the pick is already made, or
+  // this instance is the one the shell has locked. A no-op keeps the rows and the
+  // selection drawn while leaving neither the pointer nor the keyboard a way to
+  // change them.
+  const selectNothing = useCallback((): void => {}, []);
 
   if (phase.kind === "idle") return null;
 
@@ -238,14 +267,14 @@ export function CompactionPanel({
   /**
    * Leave through the same path as the visible way out.
    *
-   * Escape is ignored while the commit is in flight: the controls are disabled
-   * in that state, and a keyboard-only reader must not be able to do what a
-   * pointer cannot.
+   * Escape is ignored while the commit is in flight or while the shell has locked
+   * this instance: the controls are disabled in those states, and a keyboard-only
+   * reader must not be able to do what a pointer cannot.
    *
    * @param event the key event
    */
   function handleKeyDown(event: KeyboardEvent<HTMLElement>): void {
-    if (event.key !== "Escape" || phase.kind === "committing") return;
+    if (event.key !== "Escape" || phase.kind === "committing" || locked) return;
 
     event.preventDefault();
     onCancel();
@@ -272,6 +301,20 @@ export function CompactionPanel({
             >
               {downgradeText(phase.preview.degraded, t)}
             </p>
+          ) : null}
+          {/* The phase keeps the preview after the commit is sent, so the table
+              the reader confirmed stays on screen while the answer travels. It is
+              read-only here: the pick is already made and the handle is spent, so
+              a second pick could not be sent anywhere. */}
+          {phase.kind === "committing" ? (
+            <div data-testid="compaction-table-slot">
+              <CompactionPreviewTable
+                blocks={phase.preview.blocks}
+                selectedIndex={selectedIndex}
+                suggestionIndex={phase.preview.suggestionIndex}
+                onSelect={selectNothing}
+              />
+            </div>
           ) : null}
           <p className="hz-compaction-panel__status" role="status" data-testid="compaction-status">
             {waiting}
@@ -307,7 +350,7 @@ export function CompactionPanel({
               blocks={phase.preview.blocks}
               selectedIndex={selectedIndex}
               suggestionIndex={phase.preview.suggestionIndex}
-              onSelect={selectRow}
+              onSelect={locked ? selectNothing : selectRow}
             />
           </div>
         </>
@@ -333,7 +376,10 @@ export function CompactionPanel({
               {t("page.compaction.receipt.requested", { title: receipt.requestedTitle })}
             </p>
           )}
-          {receipt.foldedTopics === null ? null : (
+          {/* An unstated list and a stated empty one both mean there is nothing
+              to list. Only a stated non-empty list gets a heading, so a fold that
+              folded nothing is not drawn as a heading over an empty list. */}
+          {receipt.foldedTopics === null || receipt.foldedTopics.length === 0 ? null : (
             <>
               <p className="hz-compaction-panel__facts-label">
                 {t("page.compaction.receipt.folded")}
@@ -406,22 +452,32 @@ export function CompactionPanel({
       {body}
       <div className="hz-compaction-panel__actions" data-testid="compaction-actions">
         {phase.kind === "preparing" ? (
-          <Button variant="secondary" data-testid="compaction-cancel" onClick={onCancel}>
+          <Button
+            variant="secondary"
+            data-testid="compaction-cancel"
+            disabled={locked}
+            onClick={onCancel}
+          >
             {t("page.compaction.cancel")}
           </Button>
         ) : null}
 
         {phase.kind === "preview" ? (
           <>
-            <Button variant="secondary" data-testid="compaction-cancel" onClick={onCancel}>
+            <Button
+              variant="secondary"
+              data-testid="compaction-cancel"
+              disabled={locked}
+              onClick={onCancel}
+            >
               {t("page.compaction.cancel")}
             </Button>
             <Button
               data-testid="compaction-confirm"
-              disabled={selectedIndex === null}
+              disabled={locked || confirmIndex === null}
               onClick={() => {
-                if (selectedIndex !== null) {
-                  onConfirm(selectedIndex);
+                if (confirmIndex !== null) {
+                  onConfirm(confirmIndex);
                 }
               }}
             >
@@ -449,16 +505,19 @@ export function CompactionPanel({
 
         {phase.kind === "failed" ? (
           <>
+            {/* Close has nothing pending to cancel -- a receipt or a failure is
+                already over -- so this instance can still dismiss its own view
+                while locked. */}
             <Button variant="secondary" data-testid="compaction-close" onClick={onCancel}>
               {t("page.compaction.close")}
             </Button>
             {failureAction(phase.failure.kind) === "retry" ? (
-              <Button data-testid="compaction-retry" onClick={onRetry}>
+              <Button data-testid="compaction-retry" disabled={locked} onClick={onRetry}>
                 {t("page.compaction.retry")}
               </Button>
             ) : null}
             {failureAction(phase.failure.kind) === "reprepare" ? (
-              <Button data-testid="compaction-reprepare" onClick={onReprepare}>
+              <Button data-testid="compaction-reprepare" disabled={locked} onClick={onReprepare}>
                 {t("page.compaction.reprepare")}
               </Button>
             ) : null}

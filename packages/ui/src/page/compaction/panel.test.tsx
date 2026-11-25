@@ -87,36 +87,65 @@ function failed(kind: CompactionFailureKind, engineText: string | null = null): 
  *
  * @param phase the phase to draw
  * @param locale the catalogue to translate under
- * @returns the render root and the spies
+ * @param options `locked` mirrors the shell's lock on this instance
+ * @returns the render root, the spies and a way to redraw the same instance
  */
 function draw(
   phase: CompactionPhase,
   locale = "en",
+  options: { readonly locked?: boolean } = {},
 ): {
   readonly container: HTMLElement;
   readonly onConfirm: ReturnType<typeof vi.fn>;
   readonly onCancel: ReturnType<typeof vi.fn>;
   readonly onRetry: ReturnType<typeof vi.fn>;
   readonly onReprepare: ReturnType<typeof vi.fn>;
+  readonly rerender: (phase: CompactionPhase, options?: { readonly locked?: boolean }) => void;
 } {
   const onConfirm = vi.fn();
   const onCancel = vi.fn();
   const onRetry = vi.fn();
   const onReprepare = vi.fn();
 
-  const { container } = render(
+  const tree = (nextPhase: CompactionPhase, nextLocked: boolean) => (
     <LocaleProvider locale={locale}>
       <CompactionPanel
-        phase={phase}
+        phase={nextPhase}
+        locked={nextLocked}
         onConfirm={onConfirm}
         onCancel={onCancel}
         onRetry={onRetry}
         onReprepare={onReprepare}
       />
-    </LocaleProvider>,
+    </LocaleProvider>
   );
 
-  return { container, onConfirm, onCancel, onRetry, onReprepare };
+  const locked = options.locked ?? false;
+  const { container, rerender } = render(tree(phase, locked));
+
+  return {
+    container,
+    onConfirm,
+    onCancel,
+    onRetry,
+    onReprepare,
+    rerender: (nextPhase, nextOptions = {}) => {
+      rerender(tree(nextPhase, nextOptions.locked ?? locked));
+    },
+  };
+}
+
+/** Read the drawn row that carries a given engine index. */
+function rowOf(blockIndex: number): HTMLElement {
+  const row = screen
+    .getAllByTestId("compaction-preview-row")
+    .find((candidate) => candidate.getAttribute("data-block-index") === String(blockIndex));
+
+  if (row === undefined) {
+    throw new Error(`no drawn row carries data-block-index ${String(blockIndex)}`);
+  }
+
+  return row;
 }
 
 /** Read the drawn panel, failing the test when nothing was drawn. */
@@ -199,6 +228,121 @@ describe("CompactionPanel states", () => {
 
     expect(screen.getByTestId("compaction-downgrade").getAttribute("data-degraded")).toBe("format");
   });
+
+  it("keeps the preview table while the answer travels, and makes it read-only", async () => {
+    const user = userEvent.setup();
+
+    draw({ kind: "committing", preview: preview() });
+
+    // The store keeps the preview through the committing phase so the reader can
+    // still see the cut they confirmed while the answer travels.
+    expect(screen.getByRole("grid")).toBeTruthy();
+    expect(screen.getByTestId("compaction-table-slot").childNodes.length).toBeGreaterThan(0);
+    expect(screen.getByTestId("compaction-status").textContent).toBe("Compacting…");
+
+    // The pick is already made, so the rows report nothing to change.
+    await user.click(rowOf(1));
+
+    expect(rowOf(2).getAttribute("data-selected")).toBe("true");
+    expect(rowOf(1).getAttribute("data-selected")).toBeNull();
+  });
+});
+
+describe("CompactionPanel preview pick", () => {
+  it("drops a pick when a new preview arrives, without being unmounted", async () => {
+    const user = userEvent.setup();
+    const { onConfirm, rerender } = draw({
+      kind: "preview",
+      preview: preview({
+        prepareId: "prep-1",
+        blocks: [block({ index: 1 }), block({ index: 2 }), block({ index: 3 })],
+        suggestionIndex: null,
+      }),
+    });
+
+    await user.click(rowOf(3));
+
+    expect(screen.getByTestId("compaction-confirm").hasAttribute("disabled")).toBe(false);
+
+    // The page keeps the panel mounted across every phase, so the pick has to be
+    // cleared by the new preview rather than by an unmount and a fresh state.
+    rerender({ kind: "idle" });
+    rerender({
+      kind: "preview",
+      preview: preview({
+        prepareId: "prep-2",
+        blocks: [block({ index: 1 }), block({ index: 2 })],
+        suggestionIndex: null,
+      }),
+    });
+
+    // Row 3 is not in this table. Carrying the pick over would offer a cut point
+    // the engine never sent in this preview, and confirm would send it.
+    expect(screen.getByTestId("compaction-confirm").hasAttribute("disabled")).toBe(true);
+
+    await user.click(screen.getByTestId("compaction-confirm"));
+
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("confirms the row's own engine index rather than its position", async () => {
+    const user = userEvent.setup();
+    const { onConfirm } = draw({
+      kind: "preview",
+      preview: preview({
+        prepareId: "prep-10-20",
+        blocks: [block({ index: 10 }), block({ index: 20, title: "Double bass background" })],
+        suggestionIndex: 10,
+      }),
+    });
+
+    await user.click(rowOf(20));
+
+    expect(rowOf(20).getAttribute("data-selected")).toBe("true");
+
+    await user.click(screen.getByTestId("compaction-confirm"));
+
+    expect(onConfirm).toHaveBeenCalledWith(20);
+    expect(onConfirm).not.toHaveBeenCalledWith(1);
+  });
+});
+
+describe("CompactionPanel lock", () => {
+  it("draws the preview but takes no action while the shell has locked it", async () => {
+    const user = userEvent.setup();
+    const { onCancel } = draw({ kind: "preview", preview: preview() }, "en", { locked: true });
+
+    // What is drawn does not change: the table and the selected row stay, so the
+    // reader can still read the preview this instance is not allowed to spend.
+    expect(screen.getByRole("grid")).toBeTruthy();
+    expect(rowOf(2).getAttribute("data-selected")).toBe("true");
+
+    expect(screen.getByTestId("compaction-confirm").hasAttribute("disabled")).toBe(true);
+    expect(screen.getByTestId("compaction-cancel").hasAttribute("disabled")).toBe(true);
+
+    await user.click(rowOf(1));
+
+    expect(rowOf(1).getAttribute("data-selected")).toBeNull();
+    expect(rowOf(2).getAttribute("data-selected")).toBe("true");
+
+    fireEvent.keyDown(panelOf(), { key: "Escape" });
+
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it("leaves the preview controls enabled when the shell has not locked it", () => {
+    draw({ kind: "preview", preview: preview() });
+
+    expect(screen.getByTestId("compaction-confirm").hasAttribute("disabled")).toBe(false);
+    expect(screen.getByTestId("compaction-cancel").hasAttribute("disabled")).toBe(false);
+  });
+
+  it("disables retry and reprepare while locked, but keeps the way out", () => {
+    draw(failed("prepare-expired"), "en", { locked: true });
+
+    expect(screen.getByTestId("compaction-reprepare").hasAttribute("disabled")).toBe(true);
+    expect(screen.getByTestId("compaction-close").hasAttribute("disabled")).toBe(false);
+  });
 });
 
 describe("CompactionPanel receipt", () => {
@@ -247,6 +391,15 @@ describe("CompactionPanel receipt", () => {
 
     expect(screen.queryByTestId("compaction-folded-topics")).toBeNull();
     expect(screen.queryByTestId("compaction-message-counts")).toBeNull();
+  });
+
+  it("draws no folded-topics heading when the fold stated an empty list", () => {
+    draw({ kind: "receipt", receipt: receipt({ foldedTopics: [] }) });
+
+    // `[]` is a stated "nothing folded", not an unstated answer: a heading over an
+    // empty list would announce topics that are not named below it.
+    expect(screen.queryByTestId("compaction-folded-topics")).toBeNull();
+    expect(screen.queryByText("Topics folded")).toBeNull();
   });
 
   it("offers only the way out", () => {
