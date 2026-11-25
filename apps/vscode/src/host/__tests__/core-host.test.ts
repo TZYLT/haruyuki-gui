@@ -255,6 +255,62 @@ setInterval(() => {}, 1000);
     });
   });
 
+  it("gives a slow capability more than the pipe's default budget", async () => {
+    // The engine's summarizer family is measured in minutes, so a pipe that
+    // armed its timer with the 60 s default would report TIMEOUT while the
+    // engine was still working. The child here answers nothing: the assertion
+    // is that the reply is still pending well past a budget that would have
+    // fired, which is only true when the family ceiling is the one in force.
+    const entry = makeChild(`
+process.on("message", (message) => {
+  if (message.kind === "init") process.send({ kind: "ready" });
+});
+setInterval(() => {}, 1000);
+`);
+    const host = new CoreProcessHost({ entryPath: entry, stopTimeoutMs: 500 });
+
+    started.add(host);
+    await host.start(INIT);
+
+    const settle = vi.fn();
+    const pending = host
+      .invoke({ capability: "compaction.prepare", body: { conversation_id: "c-1" } })
+      .then(settle);
+
+    // A real wait, not a `waitFor` whose callback returns nothing: the point is
+    // that the timer has not fired after wall-clock time has passed.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+
+    expect(settle).not.toHaveBeenCalled();
+
+    await host.stop();
+    await pending;
+  });
+
+  it("uses a caller's budget as given, even when it is smaller than the family's", async () => {
+    // A number the caller names means that number: it is how a test or a shell
+    // imposes a budget shorter than the engine's, and silently raising it would
+    // make that impossible.
+    const entry = makeChild(`
+process.on("message", (message) => {
+  if (message.kind === "init") process.send({ kind: "ready" });
+});
+setInterval(() => {}, 1000);
+`);
+    const host = new CoreProcessHost({
+      entryPath: entry,
+      commandTimeoutMs: 120,
+      stopTimeoutMs: 500,
+    });
+
+    started.add(host);
+    await host.start(INIT);
+
+    await expect(
+      host.invoke({ capability: "compaction.prepare", body: { conversation_id: "c-1" } }),
+    ).resolves.toMatchObject({ ok: false, code: "TIMEOUT" });
+  });
+
   it("settles every in-flight call when the child crashes", async () => {
     // The child takes the command off the pipe and exits without answering it.
     // Nothing calls `stop` here: a stop settles the command before the exit arm

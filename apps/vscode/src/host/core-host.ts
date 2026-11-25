@@ -44,7 +44,12 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
-import type { CommandCall, CommandReply } from "@haruyuki/core";
+import {
+  defaultTimeoutMs,
+  isCapabilityName,
+  type CommandCall,
+  type CommandReply,
+} from "@haruyuki/core";
 
 import {
   isJsonValue,
@@ -62,11 +67,48 @@ import type { SecureInboundAnswerer, SecureReplyMessage } from "./secrets.js";
 /** Fork budget for `start`: the core boots, validates `init` and answers `ready`. */
 const DEFAULT_START_TIMEOUT_MS = 30_000;
 
-/** Budget for one command sent through the pipe to the core. */
+/**
+ * The floor for one command sent through the pipe to the core.
+ *
+ * A floor rather than the answer for every capability: {@link commandBudgetMs}
+ * gives a capability its own family ceiling when that is larger. A pipeline that
+ * gives up before the engine does turns a slow answer into a `TIMEOUT` the caller
+ * cannot tell from a broken pipe -- which is what used to happen to the
+ * summarizer's three commands, whose ceiling is three minutes.
+ */
 const DEFAULT_COMMAND_TIMEOUT_MS = 60_000;
-
 /** Budget for one secret-store operation. */
 const DEFAULT_SECURE_TIMEOUT_MS = 10_000;
+
+/**
+ * The budget one call gets, in milliseconds.
+ *
+ * The pipe's own figure is a floor, and a capability whose family ceiling is
+ * larger than it gets that ceiling instead: the engine already anoints each
+ * capability with a family (a handshake, a fast answer, a normal one, a slow one),
+ * and a pipe that ignores the family cuts slow work short while reporting it as a
+ * dead connection.
+ *
+ * An unknown name keeps the floor rather than mapping onto a guess: a name the
+ * table does not hold will be refused by the command layer in milliseconds, so a
+ * generous budget would only delay the refusal.
+ *
+ * A budget the constructor was given explicitly differs in kind from the default:
+ * a caller who names a number means it, including when it is smaller than the
+ * family ceiling, so it is used as-is. Only the default is raised for a slow
+ * family -- it is a stand-in for "however long this takes", and the engine's own
+ * ceiling is a better statement of that than a constant chosen for the pipe.
+ *
+ * @param call the command about to be sent
+ * @param floorMs the pipe's configured budget
+ * @param explicit whether that budget came from the caller or from the default
+ * @returns the budget to arm the timer with
+ */
+function commandBudgetMs(call: CommandCall, floorMs: number, explicit: boolean): number {
+  if (explicit) return floorMs;
+  if (!isCapabilityName(call.capability)) return floorMs;
+  return Math.max(floorMs, defaultTimeoutMs(call.capability));
+}
 
 /** Budget for a graceful shutdown before the child is killed. */
 const DEFAULT_STOP_TIMEOUT_MS = 8_000;
@@ -220,6 +262,9 @@ export class CoreProcessHost implements CoreHost {
 
   private readonly commandTimeoutMs: number;
 
+  /** Whether {@link commandTimeoutMs} came from the caller rather than the default. */
+  private readonly commandTimeoutIsExplicit: boolean;
+
   private readonly secureTimeoutMs: number;
 
   private readonly secureInbound: SecureInboundAnswerer | undefined;
@@ -260,6 +305,7 @@ export class CoreProcessHost implements CoreHost {
     this.extraEnv = options.env ?? {};
     this.startTimeoutMs = options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;
     this.commandTimeoutMs = options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
+    this.commandTimeoutIsExplicit = options.commandTimeoutMs !== undefined;
     this.secureTimeoutMs = options.secureTimeoutMs ?? DEFAULT_SECURE_TIMEOUT_MS;
     this.secureInbound = options.secureInbound;
     this.stopTimeoutMs = options.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
@@ -381,14 +427,13 @@ export class CoreProcessHost implements CoreHost {
     }
 
     const callId = mintId();
+    const budget = commandBudgetMs(call, this.commandTimeoutMs, this.commandTimeoutIsExplicit);
 
     return new Promise<CommandReply>((resolve) => {
       const timer = setTimeout(() => {
         this.pendingCommands.delete(callId);
-        resolve(
-          failureReply("TIMEOUT", `no command reply within ${String(this.commandTimeoutMs)} ms`),
-        );
-      }, this.commandTimeoutMs);
+        resolve(failureReply("TIMEOUT", `no command reply within ${String(budget)} ms`));
+      }, budget);
 
       this.pendingCommands.set(callId, { resolve, timer });
 
