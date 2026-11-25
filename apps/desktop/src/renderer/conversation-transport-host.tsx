@@ -20,7 +20,7 @@ import {
   UNAVAILABLE_TRANSPORT,
   type ConversationTransport,
 } from "@haruyuki/ui";
-import type { SendOutcome } from "@haruyuki/ui";
+import type { SendOutcome, CompactionEntryOutcome } from "@haruyuki/ui";
 
 import { BRIDGE_CHANNEL_NAMES } from "../shared/bridge.js";
 import { abortTurn } from "./turn-abort.js";
@@ -178,9 +178,33 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
     [bridge],
   );
 
+  // The compaction verb carries no arguments on purpose: the page knows which
+  // conversation it draws, but the owner id belongs to the window's binding, and
+  // the main process is the side that may name the capability. A failed start is
+  // reported as a value, like every other verb here.
+  const compact = useCallback(async (): Promise<CompactionEntryOutcome> => {
+    // The provider below only hands this value out when a bridge exists, but the
+    // closure is built before that branch: the check has to be here too, or the
+    // narrowing is the compiler's guess rather than a fact.
+    if (bridge === null) {
+      return { kind: "failed", reason: "this window has no bridge to compact on" };
+    }
+
+    try {
+      await bridge.invoke(BRIDGE_CHANNEL_NAMES.compaction, { operation: "prepare" });
+
+      return { kind: "accepted" };
+    } catch (thrown: unknown) {
+      return {
+        kind: "failed",
+        reason: thrown instanceof Error ? thrown.message : String(thrown),
+      };
+    }
+  }, [bridge]);
+
   const value = useMemo<ConversationTransport>(
-    () => ({ conversationId, send, stop, readDraft, writeDraft }),
-    [conversationId, send, stop, readDraft, writeDraft],
+    () => ({ conversationId, send, stop, readDraft, writeDraft, compact }),
+    [conversationId, send, stop, readDraft, writeDraft, compact],
   );
 
   // A window with no bridge is a page that can read and not write: the refusing

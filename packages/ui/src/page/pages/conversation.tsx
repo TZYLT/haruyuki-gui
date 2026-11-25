@@ -323,6 +323,12 @@ function ConversationPage(props: ConversationPageProps) {
       writeDraft: transport.writeDraft,
       active: props.active,
       scrollRef: scroller,
+      // The word asks the host for a preview. The page does not own the owner id
+      // -- the window's binding does -- so the verb carries no arguments and the
+      // host resolves who the conversation belongs to.
+      onCompaction: () => {
+        void transport.compact?.();
+      },
     },
     feed.blocks,
   );

@@ -22,9 +22,10 @@
 
 import { createContext, useContext, type ReactElement, type ReactNode } from "react";
 
+import type { CompactionEntryOutcome } from "./pages/compaction-entry.js";
 import type { SendOutcome } from "./use-composer.js";
 
-/** The four verbs a conversation page calls. */
+/** The verbs a conversation page calls. */
 export interface ConversationTransport {
   /**
    * The conversation this page shows, or `null` before a runtime is bound.
@@ -41,6 +42,19 @@ export interface ConversationTransport {
   readonly readDraft: (conversationId: string) => Promise<string | null>;
   /** Write one conversation's draft back. The page debounces. */
   readonly writeDraft: (conversationId: string, text: string) => Promise<void>;
+  /**
+   * Ask for a compaction preview of this page's conversation.
+   *
+   * A verb with no arguments, because the page knows which conversation it draws
+   * but not which agent owns it: the owner travels with the window's binding and
+   * is resolved by the host, which is also the only side that may name the
+   * capability. It answers where the preview goes from there -- the phase is
+   * published by the host, not returned here.
+   *
+   * Optional so a host that cannot compact yet still satisfies the interface; a
+   * page that calls it where it is absent gets a refusal rather than a throw.
+   */
+  readonly compact?: () => Promise<CompactionEntryOutcome>;
 }
 
 /**
@@ -57,6 +71,8 @@ export const UNAVAILABLE_TRANSPORT: ConversationTransport = Object.freeze({
   stop: (): void => undefined,
   readDraft: (): Promise<string | null> => Promise.resolve(null),
   writeDraft: (): Promise<void> => Promise.resolve(),
+  compact: (): Promise<CompactionEntryOutcome> =>
+    Promise.resolve({ kind: "failed", reason: "this window has no engine to compact with yet" }),
 });
 
 /** The context, private so the hook is the only way in. */

@@ -97,6 +97,11 @@ export {
 } from "./subagent/index.js";
 export { TopicDivider, type TopicDividerProps } from "./topic/index.js";
 export {
+  parseCompactionEntry,
+  type CompactionEntry,
+  type CompactionEntryOutcome,
+} from "./pages/compaction-entry.js";
+export {
   COMPACTION_PANEL_LAYER,
   CompactionPanel,
   type CompactionPanelProps,
