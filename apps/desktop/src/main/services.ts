@@ -209,7 +209,21 @@ export async function createShellServices(options: {
     ipc: options.ipc,
     send: options.host.send,
     log: options.log,
-    onMergerChange: session.onMergerChange,
+    onMergerChange: (change) => {
+      session.onMergerChange(change);
+
+      // The one place that knows which calls are really waiting. Every tool call is
+      // projected as an approval request whether or not anybody will be asked, so
+      // the message type cannot say it; the engine's pending list can, and it
+      // changes on these same frames.
+      const waiting: string[] = [];
+
+      for (const entity of session.pendingApprovals()) {
+        if (entity.toolCallId !== null) waiting.push(entity.toolCallId);
+      }
+
+      content.applyPendingApprovals(waiting);
+    },
     onContentChange: content.ingest,
     // Off unless asked for: the raw stream is thousands of lines, and the only
     // question it answers is whether a message's text was ever sent at all.

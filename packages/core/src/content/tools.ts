@@ -247,6 +247,13 @@ export function toolStats(table: ToolTable): ToolTableStats {
  * How a call message contributes its arguments: a streamed call appends
  * fragments, while an approval request and a client start carry a complete
  * record and replace what was assembled so far.
+ *
+ * `approval` is not a claim that the call is waiting for a person. The engine
+ * projects *every* tool call as an `approval_request_message` -- one message per
+ * call, named that way whether or not the permission layer will ask -- so the
+ * message type says "here is a call", not "somebody must answer it". The only
+ * evidence that a person is being waited on is the engine's own pending list,
+ * which arrives on the device snapshot.
  */
 type CallKind = "fragment" | "approval" | "client-start";
 
@@ -279,7 +286,12 @@ function applyCallRefs(
   kind: CallKind,
 ): readonly ToolBlockUpdate[] {
   const updates: ToolBlockUpdate[] = [];
-  const wanted: ToolStatus = kind === "approval" ? "awaiting_approval" : "running";
+  // Every kind starts its call as running. An approval request is not proof that a
+  // person will be asked -- the engine names every projected call that way -- so a
+  // card that said "waiting for approval" here would claim a wait that may never
+  // exist. `awaiting_approval` is set only by the engine's pending list, which is
+  // the one source that knows an answer is actually required.
+  const wanted: ToolStatus = "running";
 
   for (const ref of refs) {
     const ensured = ensure(table, message, ref.toolCallId);
@@ -387,6 +399,52 @@ function applyApprovalResponse(
 
     entry.lastMessageId = message.id;
     entry.status = refused ? "error" : "running";
+    updates.push(updateFor(entry));
+  }
+
+  return updates;
+}
+
+/**
+ * Mark the calls the engine is actually waiting for an answer on.
+ *
+ * The message type cannot say this: the engine projects every tool call as an
+ * `approval_request_message`, so the name reports that a call exists rather than
+ * that somebody has to answer it. Reading it as the latter put auto-approved calls
+ * into the waiting state, where they sat with no bar to press and no frame to move
+ * them -- the card said a person was being waited on while the tool ran and
+ * finished.
+ *
+ * The pending list is the engine's own answer to "what is waiting", so it is
+ * applied as a status claim and nothing more: a call already finished keeps its
+ * result, an orphan built from a result alone is left alone, and a call that leaves
+ * the list afterwards is moved on by the status that arrives for it.
+ *
+ * @param table the tool table
+ * @param toolCallIds the calls the engine is waiting on
+ * @returns the blocks it changed
+ */
+export function applyPendingApprovals(
+  table: ToolTable,
+  toolCallIds: readonly string[],
+): readonly ToolBlockUpdate[] {
+  const updates: ToolBlockUpdate[] = [];
+  const seen = new Set<string>();
+
+  for (const toolCallId of toolCallIds) {
+    if (seen.has(toolCallId)) continue;
+
+    seen.add(toolCallId);
+
+    const entry = table.tools.get(toolCallId);
+
+    // A call this page never drew, one built from a result alone, or one that has
+    // already reached a terminal state: none of them is waiting for a person.
+    if (entry === undefined || entry.orphan) continue;
+    if (isTerminal(entry.status)) continue;
+    if (entry.status === "awaiting_approval") continue;
+
+    entry.status = "awaiting_approval";
     updates.push(updateFor(entry));
   }
 

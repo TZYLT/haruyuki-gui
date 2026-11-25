@@ -138,6 +138,24 @@ export type ContentModel = {
    * @returns the blocks it changed
    */
   applyApprovalAnswers(answers: readonly ApprovalAnswerClaim[]): readonly ContentUpdate[];
+  /**
+   * State which calls the engine is actually waiting for an answer on.
+   *
+   * This exists because the message type cannot be trusted for it. The engine
+   * projects *every* tool call as an `approval_request_message`, naming the call
+   * whether or not the permission layer will ask about it, so a card that switched
+   * to "waiting for approval" on that message claimed a wait that often never
+   * existed -- and, with nothing to answer, stayed that way while the tool ran and
+   * finished.
+   *
+   * The engine's pending list is the only thing that knows an answer is required. A
+   * caller that has it says so here; the model moves those calls to
+   * `awaiting_approval` and leaves every other call alone.
+   *
+   * @param toolCallIds the calls the engine is waiting on
+   * @returns the blocks it changed
+   */
+  applyPendingApprovals(toolCallIds: readonly string[]): readonly ContentUpdate[];
   /** Drop a message's assembly buffers once the consumer has its blocks. */
   release(messageId: string): void;
   /** Clear all in-flight state at a connection or conversation boundary. */

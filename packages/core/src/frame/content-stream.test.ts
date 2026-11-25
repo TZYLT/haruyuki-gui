@@ -559,6 +559,11 @@ describe("the answer to a waiting approval", () => {
       ),
     );
 
+    // The request message says a call exists; the engine's pending list is what
+    // says somebody has to answer it. Both facts are needed to reach the waiting
+    // state, which is the point of the change this helper now reflects.
+    stream.applyPendingApprovals(["call_1"]);
+
     frames.length = 0;
 
     return { stream, frames };

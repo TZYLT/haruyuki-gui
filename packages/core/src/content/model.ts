@@ -54,6 +54,7 @@ import {
 import { sanitizeBlock, sanitizeUpdate } from "./sanitize.js";
 import {
   applyApprovalAnswers,
+  applyPendingApprovals,
   clearTools,
   createToolTable,
   incompleteForRun,
@@ -193,6 +194,33 @@ export function createContentModel(options: ContentModelOptions = {}): ContentMo
         state.parsedMessages += messages.length;
         recordBlocks(state, blocks);
         return blocks;
+      } catch {
+        return [];
+      }
+    },
+
+    applyPendingApprovals(toolCallIds) {
+      try {
+        // Grouped the same way and for the same reason as an answer: an update is a
+        // per-message statement, and the engine's pending list can name calls that
+        // belong to different messages.
+        const byMessage = new Map<string, Block[]>();
+
+        for (const update of applyPendingApprovals(state.tools, toolCallIds)) {
+          const held = byMessage.get(update.messageId);
+
+          if (held === undefined) {
+            byMessage.set(update.messageId, [sanitizeBlock(update.block)]);
+          } else {
+            held.push(sanitizeBlock(update.block));
+          }
+        }
+
+        return [...byMessage].map(([messageId, upserts]) => ({
+          messageId,
+          upserts,
+          removes: [],
+        }));
       } catch {
         return [];
       }

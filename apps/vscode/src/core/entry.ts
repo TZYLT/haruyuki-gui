@@ -263,16 +263,41 @@ async function startEngineWiring(
     tokenDir: init.paths.temp,
   });
 
+  /**
+   * The panel's live path, built after the outlet it sends through.
+   *
+   * A cell, not a `const` read from a closure: two hooks installed here run on the
+   * engine's first frames, and both would read a binding whose declaration has not
+   * been evaluated yet. A `const` in that position is a temporal-dead-zone throw
+   * the first time a frame arrives early, which is exactly when frames arrive.
+   */
+  let live: PanelContent | null = null;
+
   const service = createCommandService({
     engine,
     // The live path is built below, because it sends through the outlet and the
-    // outlet is built from the service. One hop through a cell breaks that cycle
+    // outlet is built from the service. One hop through this cell breaks that cycle
     // without a second frame route.
-    onContentChange: (change) => content?.ingest(change),
+    onContentChange: (change) => live?.ingest(change),
     // The session store is fed from the same arrival, not a second subscription:
     // one engine event is one change, and a second listener on the channel would
     // apply it twice.
-    onMergerChange: session.onMergerChange,
+    onMergerChange: (change) => {
+      session.onMergerChange(change);
+
+      // Which calls are really waiting. Every tool call is projected as an approval
+      // request whether or not anybody will be asked, so the message type cannot
+      // say it; the engine's pending list can, and it changes on these same frames.
+      if (live === null) return;
+
+      const waiting: string[] = [];
+
+      for (const entity of session.pendingApprovals()) {
+        if (entity.toolCallId !== null) waiting.push(entity.toolCallId);
+      }
+
+      live.applyPendingApprovals(waiting);
+    },
   });
 
   // A ready engine has an endpoint, so this builds the pool now rather than on
@@ -282,7 +307,7 @@ async function startEngineWiring(
   const outlet = createFrameOutlet(service);
 
   /** The panel's live path, once the outlet exists to send through. */
-  const content = createPanelContent({
+  live = createPanelContent({
     emit: (channel, frame) => outlet.emit(channel, frame),
     log: () => undefined,
   });
@@ -301,7 +326,7 @@ async function startEngineWiring(
     return stopping;
   };
 
-  return { engine, service, outlet, content, stop };
+  return { engine, service, outlet, content: live, stop };
 }
 
 /**

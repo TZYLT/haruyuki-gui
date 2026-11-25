@@ -12,6 +12,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  applyPendingApprovals,
   clearTools,
   createToolTable,
   incompleteAll,
@@ -188,7 +189,10 @@ describe("argument fragments", () => {
 });
 
 describe("approval record", () => {
-  it("replaces streamed fragments with the complete record and waits for approval", () => {
+  it("replaces streamed fragments with the complete record", () => {
+    // The record is applied; the *wait* is not implied by the message type. The
+    // engine projects every tool call as an `approval_request_message`, so a call
+    // that auto-approves arrives the same way as one that will be asked about.
     const table = createToolTable();
     ingestToolMessage(
       table,
@@ -206,10 +210,18 @@ describe("approval record", () => {
 
     expect(approval).toHaveLength(1);
     expect(approval[0]?.block.id).toBe("tool:call_1");
-    expect(approval[0]?.block.status).toBe("awaiting_approval");
+    // Running, not waiting: the message said a call exists, not that somebody must
+    // answer it.
+    expect(approval[0]?.block.status).toBe("running");
     expect(approval[0]?.block.argumentsText).toBe('{"command":"echo hi"}');
     // The block keeps the call's first message, not the approval message.
     expect(approval[0]?.messageId).toBe("msg-fragment");
+
+    // Only the engine's pending list can move it to waiting.
+    const waited = applyPendingApprovals(table, ["call_1"]);
+
+    expect(waited).toHaveLength(1);
+    expect(waited[0]?.block.status).toBe("awaiting_approval");
 
     // A complete record wins: a fragment after it must not be appended.
     const later = ingestToolMessage(
@@ -544,6 +556,8 @@ describe("the answer to a waiting approval", () => {
       table,
       message("msg-ask", "approval_request_message", toolCallBody("call_a", "{}")),
     );
+    // Waiting only because the engine's own pending list says so.
+    applyPendingApprovals(table, ["call_a"]);
     expect(table.tools.get("call_a")?.status).toBe("awaiting_approval");
 
     const updates = ingestToolMessage(
@@ -564,6 +578,7 @@ describe("the answer to a waiting approval", () => {
       table,
       message("msg-ask", "approval_request_message", toolCallBody("call_a", "{}")),
     );
+    applyPendingApprovals(table, ["call_a"]);
 
     ingestToolMessage(
       table,
@@ -615,6 +630,7 @@ describe("the answer to a waiting approval", () => {
       table,
       message("msg-ask", "approval_request_message", toolCallBody("call_a", "{}")),
     );
+    applyPendingApprovals(table, ["call_a"]);
 
     for (const body of [{}, { approvals: "not an array" }, { approvals: [null, {}, 7] }]) {
       expect(
@@ -624,5 +640,81 @@ describe("the answer to a waiting approval", () => {
 
     // Still waiting: nothing in those bodies named the call.
     expect(table.tools.get("call_a")?.status).toBe("awaiting_approval");
+  });
+});
+
+describe("a call nobody will be asked about", () => {
+  it("stays running when the engine projects it as an approval request", () => {
+    // The defect a real run reported: a tool that needs no approval was drawn as
+    // "waiting for approval" and stayed that way through its whole run. The engine
+    // projects *every* call as an `approval_request_message`, naming the call
+    // whether or not the permission layer will ask, so the message type reports
+    // that a call exists -- never that a person must answer it.
+    const table = createToolTable();
+
+    const updates = ingestToolMessage(
+      table,
+      message("msg-call", "approval_request_message", toolCallBody("call_auto", "{}")),
+    );
+
+    expect(updates).toHaveLength(1);
+    expect(updates[0]?.block.status).toBe("running");
+
+    // Through the whole call, and after its result, it is never "waiting".
+    expect(
+      ingestToolMessage(
+        table,
+        message("msg-return", "tool_return_message", returnBody("call_auto", "done")),
+      )[0]?.block.status,
+    ).toBe("success");
+  });
+
+  it("waits only when the engine's pending list names it", () => {
+    const table = createToolTable();
+
+    ingestToolMessage(
+      table,
+      message("msg-call", "approval_request_message", toolCallBody("call_ask", "{}")),
+    );
+
+    expect(table.tools.get("call_ask")?.status).toBe("running");
+    expect(applyPendingApprovals(table, ["call_ask"])).toHaveLength(1);
+    expect(table.tools.get("call_ask")?.status).toBe("awaiting_approval");
+  });
+
+  it("says nothing for a call it has already finished", () => {
+    // A pending list is a snapshot of what is waiting; a call that already returned
+    // is not, and moving it back to waiting would hide its result behind a gate.
+    const table = createToolTable();
+
+    ingestToolMessage(
+      table,
+      message("msg-call", "approval_request_message", toolCallBody("call_done", "{}")),
+    );
+    ingestToolMessage(
+      table,
+      message("msg-return", "tool_return_message", returnBody("call_done", "done")),
+    );
+
+    expect(applyPendingApprovals(table, ["call_done"])).toHaveLength(0);
+    expect(table.tools.get("call_done")?.status).toBe("success");
+  });
+
+  it("says nothing for a call it never drew", () => {
+    const table = createToolTable();
+
+    expect(applyPendingApprovals(table, ["call_unknown"])).toHaveLength(0);
+  });
+
+  it("is idempotent, so a repeated snapshot is not a repeated frame", () => {
+    const table = createToolTable();
+
+    ingestToolMessage(
+      table,
+      message("msg-call", "approval_request_message", toolCallBody("call_x", "{}")),
+    );
+    applyPendingApprovals(table, ["call_x"]);
+
+    expect(applyPendingApprovals(table, ["call_x"])).toHaveLength(0);
   });
 });

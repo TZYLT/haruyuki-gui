@@ -72,7 +72,16 @@ describe("one answered approval, from the engine to the block the page draws", (
     }
 
     expect(blocksOf(live)).toHaveLength(1);
-    expect(blocksOf(live)[0]).toMatchObject({ type: "tool_call", status: "awaiting_approval" });
+    // Running after the request message alone: the engine names every call that
+    // way whether or not anybody will be asked. The wait begins when its own
+    // pending list says so.
+    expect(blocksOf(live)[0]).toMatchObject({ type: "tool_call", status: "running" });
+
+    for (const update of model.applyPendingApprovals(["call_1"])) {
+      live = applyUpdate(live, bodyOf("conv-1", update, { complete: false, correction: true }));
+    }
+
+    expect(blocksOf(live)[0]).toMatchObject({ status: "awaiting_approval" });
 
     // The reader answers. The model moves the call, and the shell emits a correction.
     const corrected = model.applyApprovalAnswers([{ toolCallId: "call_1", approved: true }]);

@@ -289,6 +289,17 @@ export interface ContentStream {
    * @param answers the calls and how they were answered
    */
   applyApprovalAnswers(answers: readonly ApprovalAnswerClaim[]): void;
+  /**
+   * State which calls the engine is actually waiting for an answer on.
+   *
+   * The message type cannot carry this: every tool call is projected as an
+   * `approval_request_message` whether or not anybody will be asked, so a call that
+   * auto-approves would be drawn as waiting and then sit there. The engine's
+   * pending list is the only thing that knows, and this is where it is handed over.
+   *
+   * @param toolCallIds the calls the engine is waiting on
+   */
+  applyPendingApprovals(toolCallIds: readonly string[]): void;
   /** Drop every model's in-flight state, for a connection or conversation boundary. */
   reset(): void;
   /** Read-only counters, for the one log line that says the stream is alive. */
@@ -452,6 +463,35 @@ export function createContentStream(options: ContentStreamOptions): ContentStrea
 
   return {
     ingest,
+    applyPendingApprovals(toolCallIds) {
+      if (toolCallIds.length === 0) return;
+
+      for (const [conversationId, model] of models) {
+        let updates;
+
+        try {
+          updates = model.applyPendingApprovals(toolCallIds);
+        } catch {
+          log("CONTENT_PENDING_APPROVALS_FAILED", {});
+
+          continue;
+        }
+
+        for (const update of updates) {
+          frames += 1;
+
+          try {
+            // A correction like an answer: the page has already drawn this call as
+            // running, and the walk back to "waiting" must get past the closed-message
+            // guard for the same reason.
+            options.emit(contentUpdateFrame(contentBody(conversationId, update, false, true)));
+          } catch {
+            log("CONTENT_PENDING_APPROVALS_SEND_FAILED", {});
+          }
+        }
+      }
+    },
+
     applyApprovalAnswers(answers) {
       if (answers.length === 0) return;
 

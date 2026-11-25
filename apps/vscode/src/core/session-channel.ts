@@ -33,7 +33,7 @@ import {
   type SessionWiring,
   type WithheldPush,
 } from "@haruyuki/core";
-import type { Frame, FrameChannel } from "@haruyuki/protocol";
+import type { ApprovalEntity, Frame, FrameChannel } from "@haruyuki/protocol";
 
 /** Where one assembled frame goes on its way to the extension host. */
 export type SessionFrameEmit = (channel: FrameChannel, frame: Frame) => void;
@@ -49,6 +49,17 @@ export interface SessionChannel {
   onControlFrame(payload: string): boolean;
   /** Feed one merged change into the store. */
   onMergerChange(change: MergerChange): void;
+  /**
+   * The requests the engine is waiting for an answer on.
+   *
+   * The panel's live content path needs this to know which tool calls are really
+   * waiting: every call is projected as an approval request whether or not anybody
+   * will be asked, so the message type cannot say it. Same reason and same shape as
+   * the desktop shell's accessor.
+   *
+   * @returns the waiting entities
+   */
+  pendingApprovals(): readonly ApprovalEntity[];
   /**
    * The pushes withheld for exceeding the control channel's ceiling, by selector.
    *
@@ -104,6 +115,7 @@ export function createSessionChannel(options: SessionChannelOptions): SessionCha
   return {
     onControlFrame: wiring.onControlFrame,
     onMergerChange: wiring.onMergerChange,
+    pendingApprovals: wiring.pendingApprovals,
     withheldPushes: wiring.withheldPushes,
     dispose: wiring.dispose,
   };
