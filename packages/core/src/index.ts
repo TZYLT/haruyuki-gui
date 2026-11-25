@@ -99,6 +99,17 @@ export * from "./frame/limit.js";
 export * from "./session/wiring.js";
 
 /**
+ * Reading a compaction preview and its receipt.
+ *
+ * Pure: the command reply goes in and the view model comes out, so the panel, the
+ * store and the tests share one reading of the engine's answer. The reading is
+ * here rather than beside the panel because what the engine means by "executed",
+ * "kept" and "degraded" is a property of the wire, not of a window.
+ */
+export * from "./compaction/parse.js";
+export * from "./compaction/types.js";
+
+/**
  * Turning the bar's answer into a command, and sending it.
  *
  * The bar's shape and the wire's shape are kept apart on purpose: the page has no
