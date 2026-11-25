@@ -205,6 +205,26 @@ describe("contentBody", () => {
       complete: true,
     });
   });
+
+  it("marks a correction, and leaves an ordinary body without the key", () => {
+    // The receiver grants permission to draw into a closed message on the strength
+    // of this key alone, so both halves matter: the mark must be carried when
+    // asked for, and must not appear where it was not.
+    const upserts: readonly Block[] = [];
+
+    expect(contentBody("conv-1", { messageId: "m-1", upserts, removes: [] }, false, true)).toEqual({
+      conversationId: "conv-1",
+      messageId: "m-1",
+      upserts,
+      removes: [],
+      complete: false,
+      correction: true,
+    });
+
+    const ordinary = contentBody("conv-1", { messageId: "m-1", upserts, removes: [] }, false);
+
+    expect("correction" in ordinary).toBe(false);
+  });
 });
 
 describe("contentUpdateFrame", () => {
@@ -627,5 +647,17 @@ describe("the answer to a waiting approval", () => {
     expect(body.messageId).toBe("m-tool");
     // Not a completion: the call has started, it has not finished.
     expect(body.complete).toBe(false);
+  });
+
+  it("marks the frame as a correction, because the page must let it past a closed message", () => {
+    // The engine asks for approval as a finished message, so the block this
+    // corrects belongs to a message the receiver has already closed. Without the
+    // mark the receiver refuses the update as late -- silently -- and the card keeps
+    // saying it is waiting. The emit is the only place that can state it.
+    const { stream, frames } = withWaitingCall();
+
+    stream.applyApprovalAnswers([{ toolCallId: "call_1", approved: true }]);
+
+    expect((frames[0]?.body as ContentUpdateBody).correction).toBe(true);
   });
 });

@@ -1,0 +1,124 @@
+/**
+ * The approval correction, end to end through the pieces it crosses.
+ *
+ * Three separate fixes were reported as done and were not, because each was tested
+ * only at the layer it touched. This file follows one correction across every hop
+ * a real shell puts it through -- the content model, the frame body, the renderer's
+ * boundary reader, and the live store -- and asserts the block the page would draw.
+ *
+ * A test that stops at any single hop cannot see the defect this describes: the
+ * emit was correct, the body was correct, and the store refused what it received.
+ *
+ * Why it does not live beside the renderer sources
+ *   It drives the content model, which is a value from a package the renderer may
+ *   only type-import. The real renderer never loads that value, and a test is not a
+ *   reason to relax the rule; the hops are checked here, and the renderer-side
+ *   pieces have their own tests next to them.
+ */
+
+import { createContentModel } from "@haruyuki/core";
+import type { ContentUpdateBody, ToolCallBlock } from "@haruyuki/protocol";
+import { applyUpdate, blocksOf, INITIAL_LIVE_STATE, type LiveState } from "@haruyuki/ui";
+import { describe, expect, it } from "vitest";
+
+/** The frame body the content stream would emit for one model update. */
+function bodyOf(
+  conversationId: string,
+  update: {
+    readonly messageId: string;
+    readonly upserts: readonly import("@haruyuki/protocol").Block[];
+    readonly removes: readonly string[];
+  },
+  options: { readonly complete: boolean; readonly correction?: true },
+): ContentUpdateBody {
+  return {
+    conversationId,
+    messageId: update.messageId,
+    upserts: update.upserts,
+    removes: update.removes,
+    complete: options.complete,
+    ...(options.correction === true ? { correction: true as const } : {}),
+  };
+}
+
+/** A tool call the engine is asking about. */
+function approvalRequest(): unknown {
+  return {
+    type: "approval_request_message",
+    tool_call: { tool_call_id: "call_1", name: "Bash", arguments: "{}" },
+  };
+}
+
+describe("one answered approval, from the engine to the block the page draws", () => {
+  it("reaches the page as running, through a message that already closed", () => {
+    const model = createContentModel();
+
+    // The engine asks for approval. Its message is reported finished, which is the
+    // fact that made this defect: the close arrives before the answer.
+    const asked = model.ingest({
+      kind: "message.final",
+      conversationId: "conv-1",
+      messageId: "m-tool",
+      runId: "run-1",
+      messageType: "approval_request_message",
+      body: approvalRequest(),
+      at: 1,
+    } as never);
+
+    let live: LiveState = INITIAL_LIVE_STATE;
+
+    for (const update of asked) {
+      live = applyUpdate(live, bodyOf("conv-1", update, { complete: true }));
+    }
+
+    expect(blocksOf(live)).toHaveLength(1);
+    expect(blocksOf(live)[0]).toMatchObject({ type: "tool_call", status: "awaiting_approval" });
+
+    // The reader answers. The model moves the call, and the shell emits a correction.
+    const corrected = model.applyApprovalAnswers([{ toolCallId: "call_1", approved: true }]);
+
+    expect(corrected.length).toBeGreaterThan(0);
+
+    for (const update of corrected) {
+      live = applyUpdate(live, bodyOf("conv-1", update, { complete: false, correction: true }));
+    }
+
+    const drawn = blocksOf(live)[0] as ToolCallBlock | undefined;
+
+    // This is the assertion the three earlier fixes lacked: the block a page would
+    // draw, after crossing every hop.
+    expect(drawn?.status).toBe("running");
+    expect(live.late).toBe(0);
+  });
+
+  it("is refused when the correction mark is lost, which is what happened", () => {
+    // The same sequence with the mark stripped, standing in for the boundary reader
+    // that used to drop it. The block stays waiting, which is the reported symptom.
+    const model = createContentModel();
+
+    const asked = model.ingest({
+      kind: "message.final",
+      conversationId: "conv-1",
+      messageId: "m-tool",
+      runId: "run-1",
+      messageType: "approval_request_message",
+      body: approvalRequest(),
+      at: 1,
+    } as never);
+
+    let live: LiveState = INITIAL_LIVE_STATE;
+
+    for (const update of asked) {
+      live = applyUpdate(live, bodyOf("conv-1", update, { complete: true }));
+    }
+
+    const corrected = model.applyApprovalAnswers([{ toolCallId: "call_1", approved: true }]);
+
+    for (const update of corrected) {
+      live = applyUpdate(live, bodyOf("conv-1", update, { complete: false }));
+    }
+
+    expect(blocksOf(live)[0]).toMatchObject({ status: "awaiting_approval" });
+    expect(live.late).toBeGreaterThan(0);
+  });
+});
