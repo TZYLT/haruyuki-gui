@@ -85,6 +85,7 @@ import { DiagnosticsPanel } from "./diagnostics-panel.js";
 import { DisplayPrefsHost } from "./display-prefs-host.js";
 import { BRIDGE_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS, asPrefFontScale } from "../shared/bridge.js";
 import { createRendererBridge, type BridgeBoot } from "./bridge.js";
+import { reportDiagnostic } from "./diagnostics.js";
 import { createLiveFeedStore } from "./live-feed-store.js";
 import { createTerminalCommandSender } from "./terminal-command.js";
 import { terminalNotices } from "./terminal-notices.js";
@@ -249,7 +250,10 @@ let runtimeConversationIdentity: ConversationIdentity | null | undefined = undef
  * into it before any component has mounted and the page can subscribe to it
  * afterwards.
  */
-const liveFeed = createLiveFeedStore(() => runtimeConversationIdentity?.conversationId ?? null);
+const liveFeed = createLiveFeedStore(
+  () => runtimeConversationIdentity?.conversationId ?? null,
+  reportDiagnostic,
+);
 const runtimeConversationListeners = new Set<() => void>();
 
 /** Replace the pair and wake the feed host. */

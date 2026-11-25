@@ -45,7 +45,7 @@ import {
 import { registerConversationHistoryIpc } from "./conversation-history.js";
 import { registerTopicIpc } from "./topics.js";
 import { registerApprovalAnswerIpc } from "./approval-answer.js";
-import { registerConversationSendIpc, registerDraftIpc } from "./page-channels.js";
+import { registerConversationSendIpc, registerDiagIpc, registerDraftIpc } from "./page-channels.js";
 import { sendMessage, type SendResult } from "./conversation-send.js";
 import {
   createConversationStarter,
@@ -865,6 +865,10 @@ export async function startRuntimeShell(deps: RuntimeShellDeps): Promise<void> {
   // because the page mounts before the child is up: a draft it reads then is the
   // one from last time, and a send it makes comes back as a refusal it can show.
   registerConversationSendIpc({ ipc: deps.ipcMain, send: (text) => controller.send(text) });
+
+  // The renderer's only way to reach this log. A page that cannot say anything
+  // leaves a defect invisible in the file a support bundle collects.
+  registerDiagIpc({ ipc: deps.ipcMain, log: (code, detail) => deps.onLog(code, detail) });
   // The answer to a waiting approval, on the same routing rule as a send: the
   // page holds the decision, and the main process has the command path. The
   // answer names its own agent and conversation because the request may belong

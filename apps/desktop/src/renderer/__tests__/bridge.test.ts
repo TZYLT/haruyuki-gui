@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
 import { createRendererBridge, type RendererBridgeSurface } from "../bridge.js";
+import type { ContentUpdateBody } from "@haruyuki/protocol";
 import type { TerminalRouter } from "@haruyuki/ui";
 
 /** A bridge surface whose subscriptions can be driven by the test. */
@@ -323,6 +324,85 @@ describe("createRendererBridge", () => {
     // The terminal router must not see another type's frame: a page's text
     // reaching xterm would print the conversation into the shell.
     expect(delivered).toEqual([]);
+  });
+
+  it("carries the correction mark through the boundary", () => {
+    // This parser rebuilds the body from named parts, so a field the protocol has
+    // and this literal does not is dropped without a word. `correction` was exactly
+    // that field: the main process emitted a real correction, the renderer received
+    // a copy without the mark, and the live feed discarded it as a late frame for a
+    // message that had already closed. The card then said "waiting for approval"
+    // forever. Asserting the mark arrives is the only thing that catches it.
+    const { surface, handlers } = fakeBridge();
+    const { terminal } = fakeTerminal();
+    const updates: ContentUpdateBody[] = [];
+
+    createRendererBridge({
+      bridge: surface,
+      boot: BOOT,
+      terminal,
+      onNotice: () => {},
+      onContentUpdate: (body) => updates.push(body),
+    });
+
+    const listener = handlers.get(BRIDGE_CHANNEL_NAMES.frameDeliver.stream)?.[0];
+
+    listener?.(
+      JSON.stringify({
+        v: 1,
+        ch: "stream",
+        seq: 9,
+        t: "content.update",
+        body: {
+          conversationId: "conv-1",
+          messageId: "m-1",
+          upserts: [],
+          removes: [],
+          complete: false,
+          correction: true,
+        },
+      }),
+    );
+
+    expect(updates).toHaveLength(1);
+    expect(updates[0]?.correction).toBe(true);
+  });
+
+  it("does not invent a correction on an ordinary update", () => {
+    // The mark is what grants permission to draw into a closed message, so adding
+    // it where the frame did not state it would disable the guard for every update.
+    const { surface, handlers } = fakeBridge();
+    const { terminal } = fakeTerminal();
+    const updates: ContentUpdateBody[] = [];
+
+    createRendererBridge({
+      bridge: surface,
+      boot: BOOT,
+      terminal,
+      onNotice: () => {},
+      onContentUpdate: (body) => updates.push(body),
+    });
+
+    const listener = handlers.get(BRIDGE_CHANNEL_NAMES.frameDeliver.stream)?.[0];
+
+    listener?.(
+      JSON.stringify({
+        v: 1,
+        ch: "stream",
+        seq: 10,
+        t: "content.update",
+        body: {
+          conversationId: "conv-1",
+          messageId: "m-1",
+          upserts: [],
+          removes: [],
+          complete: false,
+        },
+      }),
+    );
+
+    expect(updates).toHaveLength(1);
+    expect(updates[0] && "correction" in updates[0]).toBe(false);
   });
 
   it("drops a content update whose body is not one", () => {

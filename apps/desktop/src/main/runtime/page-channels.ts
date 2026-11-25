@@ -161,3 +161,55 @@ export function registerDraftIpc(deps: DraftDeps): () => void {
     deps.ipc.removeHandler(BRIDGE_CHANNEL_NAMES.draftWrite);
   };
 }
+
+/** What the renderer's diagnostic route needs. */
+export interface DiagDeps {
+  /** The IPC registry. */
+  readonly ipc: IpcMain;
+  /** The shell's log sink: a code and counters, never content. */
+  readonly log: (code: string, detail?: Record<string, unknown>) => void;
+}
+
+/**
+ * Register the renderer's one-way diagnostic route.
+ *
+ * A page that cannot say anything leaves a defect invisible in the file a support
+ * bundle collects: three separate fixes were aimed at the main process because its
+ * half was the only half that could be observed, while the fault was in the
+ * renderer the whole time. This is that voice, and it is deliberately narrow --
+ * a code and a bag of counters, no message text, never awaited.
+ *
+ * @param deps the log sink and the IPC registry
+ * @returns an idempotent disposer
+ */
+export function registerDiagIpc(deps: DiagDeps): () => void {
+  deps.ipc.handle(BRIDGE_CHANNEL_NAMES.diagEvent, (_event, raw) => {
+    const record =
+      typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : null;
+    const code = record?.["code"];
+
+    // A code is the whole point: an entry that cannot be identified in the log is
+    // noise, and an unbounded string would let a page write whatever it liked.
+    if (typeof code !== "string" || code === "" || code.length > 64) return { ok: false };
+
+    const detail = record?.["detail"];
+    const bag = typeof detail === "object" && detail !== null ? (detail as object) : {};
+
+    try {
+      deps.log(`renderer.${code}`, bag as Record<string, unknown>);
+    } catch {
+      // A log sink that throws must not cost the page its listener.
+    }
+
+    return { ok: true };
+  });
+
+  let disposed = false;
+
+  return () => {
+    if (disposed) return;
+
+    disposed = true;
+    deps.ipc.removeHandler(BRIDGE_CHANNEL_NAMES.diagEvent);
+  };
+}

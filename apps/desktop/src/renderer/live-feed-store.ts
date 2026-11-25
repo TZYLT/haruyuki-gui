@@ -63,9 +63,13 @@ const EMPTY: LiveFeedSnapshot = Object.freeze({
  * Build the live store.
  *
  * @param currentConversation reads the conversation on screen, at frame time
+ * @param diag writes one diagnostic line into the shell's own log; absent is silent
  * @returns the store the shell wires between the bridge and the page
  */
-export function createLiveFeedStore(currentConversation: () => string | null): LiveFeedStore {
+export function createLiveFeedStore(
+  currentConversation: () => string | null,
+  diag?: (code: string, detail?: Record<string, unknown>) => void,
+): LiveFeedStore {
   const listeners = new Set<() => void>();
 
   let state: LiveState = INITIAL_LIVE_STATE;
@@ -121,6 +125,11 @@ export function createLiveFeedStore(currentConversation: () => string | null): L
       if (onScreen !== null && body.conversationId !== onScreen) {
         dropped += 1;
 
+        diag?.("content.dropped-conversation", {
+          conversationId: body.conversationId,
+          onScreen,
+        });
+
         return;
       }
 
@@ -132,7 +141,21 @@ export function createLiveFeedStore(currentConversation: () => string | null): L
         state = INITIAL_LIVE_STATE;
       }
 
-      publish(applyUpdate(state, body));
+      const next = applyUpdate(state, body);
+
+      // The one place that can say whether an update reached the page. A refused
+      // one is not an error -- the guard exists -- but it must be visible, or a
+      // correction that never arrives looks exactly like one that was applied and
+      // ignored.
+      if (next === state || next.late !== state.late) {
+        diag?.("content.refused", {
+          messageId: body.messageId,
+          correction: body.correction === true,
+          late: next.late,
+        });
+      }
+
+      publish(next);
       notify();
     },
 

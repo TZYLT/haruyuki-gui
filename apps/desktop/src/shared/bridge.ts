@@ -362,6 +362,18 @@ export const BRIDGE_CHANNEL_NAMES = Object.freeze({
   terminalAck: "bridge:stream.terminal.ack",
   terminalNotice: "bridge:stream.terminal.notice",
   appPing: "bridge:control.app.ping",
+  /**
+   * One diagnostic line from the renderer, written into the shell's own log.
+   *
+   * The renderer had no way to say anything: its logs went to the developer
+   * console, so a defect that lived entirely in that process left no trace in the
+   * file a support bundle collects. Three separate fixes were aimed at the main
+   * process because its half was the only half that could be observed.
+   *
+   * Not a general logging API: it carries a code and counters, and the handler is
+   * free to drop it.
+   */
+  diagEvent: "bridge:control.diag.event",
 } as const);
 
 /**

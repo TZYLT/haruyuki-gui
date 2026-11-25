@@ -330,12 +330,21 @@ function readContentBody(payload: string): ContentUpdateBody | null {
     if (!Array.isArray(removes)) return null;
     if (typeof complete !== "boolean") return null;
 
+    // Every optional field has to be carried explicitly. This function rebuilds
+    // the body from named parts rather than returning the parsed object, so a field
+    // nobody names here is silently dropped -- which is what happened to
+    // `correction`: the main process emitted it, the page never saw it, and the
+    // correction was discarded as a late frame. A field added to the protocol and
+    // not to this literal does nothing at all.
+    const correction = record["correction"];
+
     return {
       conversationId,
       messageId,
       upserts: upserts as ContentUpdateBody["upserts"],
       removes: removes.filter((id): id is string => typeof id === "string"),
       complete,
+      ...(correction === true ? { correction: true as const } : {}),
     };
   } catch {
     return null;
