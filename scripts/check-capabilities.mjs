@@ -52,6 +52,14 @@ const ALLOWLIST = new Map([
     "apps/vscode/src/host/compaction-commands.ts",
     ["compaction.prepare", "compaction.commit", "compaction.cancel"],
   ],
+  // The desktop shell's own copy of the same three steps. Both shells issue these
+  // rather than one calling the other: the panel host and the desktop main process
+  // cannot reach each other's command client, so the sequence is written twice and
+  // the wire body is the contract between them.
+  [
+    "apps/desktop/src/main/runtime/compaction.ts",
+    ["compaction.prepare", "compaction.commit", "compaction.cancel"],
+  ],
   // Sending is the one call a page makes on its own behalf, and both shells make
   // it from one module each so the wire body is written once per shell. Binding a
   // runtime is a separate module because it happens once per conversation while
