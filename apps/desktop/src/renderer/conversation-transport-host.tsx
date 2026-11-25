@@ -1,7 +1,7 @@
 /**
  * The desktop shell's answer to "can this page talk?".
  *
- * Why the conversation id is a prop and not read here
+ * Why the conversation id and its owner are props and not read here
  *   The identity the runtime settled on lives in the composition root's own
  *   external store, beside the one `ConversationFeedHost` already reads. Reading
  *   it here as well would mean two subscriptions to one fact, and the feed and the
@@ -44,6 +44,16 @@ export interface ConversationTransportHostProps {
   readonly bridge: TransportBridge | null;
   /** The conversation the runtime settled on, or `null` before one exists. */
   readonly conversationId: string | null;
+  /**
+   * The agent that owns the conversation this window shows, or `null` before the
+   * runtime resolved it.
+   *
+   * A prop for the same reason the conversation id is one: the page cannot know
+   * which agent owns the conversation it draws, and the composition root is the
+   * one subscriber to the pair. A compaction needs the owner, so this shell
+   * supplies it rather than asking the page to learn it.
+   */
+  readonly agentId: string | null;
   /** The page subtree. */
   readonly children: ReactNode;
 }
@@ -146,7 +156,7 @@ function asCommandReply(reply: unknown): CommandReply {
 }
 
 export function ConversationTransportHost(props: ConversationTransportHostProps): ReactElement {
-  const { bridge, conversationId } = props;
+  const { bridge, conversationId, agentId } = props;
 
   const send = useCallback(
     async (text: string): Promise<SendOutcome> => {
@@ -217,21 +227,35 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
 
   // The three compaction steps. Each one posts the conversation the page draws
   // and the handle or row the step needs, then reads the reply into the phase the
-  // store holds. The owner is not posted: the page cannot know it, and the main
-  // process resolves the window's pair before it sends, because only that side
-  // may name the capability.
+  // store holds. The page cannot know the owner, so this shell resolves the
+  // window's pair: an empty owner from the caller means "use the window's", and
+  // this component's `agentId` prop is what that resolves to. A prepare is not
+  // posted at all without an owner, because the main process refuses an ownerless
+  // one and that refusal names a different cause than the real one.
   const compact = useMemo<CompactionTransport>(
     () => ({
       prepare: async (target) => {
         if (bridge === null) return unavailableCompaction();
 
+        // The caller's id wins when it has one: a page is allowed to know its
+        // owner, and it is plainly not wrong about a fact it stated. Otherwise
+        // the window's own pair answers.
+        const owner =
+          target.agentId === undefined || target.agentId === "" ? agentId : target.agentId;
+
+        if (owner === null || owner === "") {
+          return unavailableCompaction(
+            target.conversationId === ""
+              ? "this window has no bound conversation to compact"
+              : "this window has no resolved owner for the conversation it shows",
+          );
+        }
+
         try {
           const reply = await bridge.invoke(BRIDGE_CHANNEL_NAMES.compaction, {
             operation: "prepare",
             conversationId: target.conversationId,
-            ...(target.agentId === undefined || target.agentId === ""
-              ? {}
-              : { agentId: target.agentId }),
+            agentId: owner,
           });
 
           return parseCompactionPrepareReply(asCommandReply(reply));
@@ -271,12 +295,12 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
         }
       },
     }),
-    [bridge],
+    [bridge, agentId],
   );
 
   const value = useMemo<ConversationTransport>(
     () => ({ conversationId, send, stop, readDraft, writeDraft, compact }),
-    [conversationId, send, stop, readDraft, writeDraft, compact],
+    [conversationId, send, stop, readDraft, writeDraft, compact, agentId],
   );
 
   // A window with no bridge is a page that can read and not write: the refusing

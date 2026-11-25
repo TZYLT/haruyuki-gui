@@ -68,6 +68,7 @@ export function ConversationFeedBoundary({ children }: { children: ReactNode }):
           <ConversationTransportHost
             bridge={shellBridge ?? null}
             conversationId={resolved?.conversationId ?? null}
+            agentId={resolved?.agentId ?? null}
           >
             {/* The live half, inside both, so a frame and a send agree about
                 which conversation the page is showing. The session facts sit
@@ -166,7 +167,15 @@ function LiveFeedBoundary({
       blocks: snapshot.blocks,
       streaming: snapshot.streaming,
       late: snapshot.late,
+      // The flat fields above answer for the conversation the window shows,
+      // because a page with no instance key of its own reads them. A page that
+      // does know its conversation -- a second pane, or a tab restored with a
+      // pair -- reads its own bucket through here, so the two panes draw two
+      // turns instead of the same one twice.
+      read: (conversationId: string | null) => live.getSnapshot(conversationId),
+      subscribe: live.subscribe,
       apply: (body: ContentUpdateBody) => live.apply(body),
+      // Naming the conversation keeps one pane's reset from wiping the other's.
       reset: () => live.reset(),
     }),
     [live, snapshot],
