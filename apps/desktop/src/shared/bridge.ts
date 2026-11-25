@@ -355,7 +355,7 @@ export const BRIDGE_CHANNEL_NAMES = Object.freeze({
   conversationHistory: "bridge:control.conversation.history",
   conversationSend: "bridge:control.conversation.send",
   topicBoundaries: "bridge:control.topic.boundaries",
-  compaction: "bridge:control.compaction",
+  compaction: "bridge:control.compaction.invoke",
   approvalAnswer: "bridge:control.approval.answer",
   draftRead: "bridge:control.draft.read",
   draftWrite: "bridge:control.draft.write",

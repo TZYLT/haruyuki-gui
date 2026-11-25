@@ -207,6 +207,11 @@ describe("allowlist", () => {
       // as the engine's blocks for the same reason the history page travels as
       // blocks: the parse needs a Node package the renderer may not load.
       "bridge:control.topic.boundaries",
+      // One compaction step. A request channel like the two above it, and for the
+      // same reason: the reply is read by a parser in a Node package the renderer
+      // may only type-import, so it crosses as data. This assertion is where a
+      // channel addition is declared.
+      "bridge:control.compaction.invoke",
       // The chat triplet: one message out, and the draft read/write pair the
       // page types into. Added with the conversation page's composer, and listed
       // here because this assertion is where a channel addition is declared.
