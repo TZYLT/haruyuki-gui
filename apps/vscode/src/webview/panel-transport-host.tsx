@@ -23,9 +23,12 @@
 import { useCallback, useEffect, useMemo, useRef, type ReactElement, type ReactNode } from "react";
 
 import { ConversationTransportProvider, type ConversationTransport } from "@haruyuki/ui";
+import type { CompactionTransport } from "@haruyuki/ui";
 import type { SendOutcome } from "@haruyuki/ui";
 
 import { webviewApi } from "./bridge.js";
+import { createPanelCompaction } from "./panel-compaction.js";
+import { webviewTransport } from "./transport.js";
 
 /** One message this module posts or hears. */
 type ChatMessage =
@@ -73,15 +76,48 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
   /** The draft read that is waiting, if one is. */
   const pendingDraft = useRef<((text: string | null) => void) | null>(null);
 
+  /**
+   * The panel's compaction sender.
+   *
+   * Built once for the life of the document: it owns the call ids it mints and
+   * the timers it set, so a second instance would answer the same reply twice.
+   * A post that cannot leave (the panel closed between the click and the write)
+   * throws, which the sender turns into a failed phase rather than a wait it
+   * can never end.
+   */
+  const compaction = useMemo(
+    () =>
+      createPanelCompaction({
+        post: (message) => {
+          const api = webviewApi();
+
+          if (api === null) throw new Error("this page is not a panel");
+
+          api.postMessage(message);
+        },
+        // The page cannot know which agent owns the conversation it draws; the
+        // session resolved that pair when it adopted the host's identity.
+        resolveAgentId: () => webviewTransport().conversation.identity()?.agentId ?? null,
+      }),
+    [],
+  );
+
   useEffect(() => {
     // The answer to a send, or to a draft read. One listener for both because a
-    // panel has one page and the kinds do not overlap.
+    // panel has one page and the kinds do not overlap. Compaction replies are
+    // handed to the sender, which pairs them by the call id it minted.
     const onMessage = (event: MessageEvent): void => {
       const data: unknown = event.data;
 
       if (typeof data !== "object" || data === null) return;
 
       const kind = (data as { kind?: unknown }).kind;
+
+      if (kind === "compaction.reply") {
+        compaction.receive(data);
+
+        return;
+      }
 
       if (kind === "conversation.send.result") {
         const outcome = (data as { outcome?: unknown }).outcome;
@@ -114,7 +150,9 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
     return () => {
       globalThis.removeEventListener?.("message", onMessage);
     };
-  }, []);
+  }, [compaction]);
+
+  useEffect(() => () => compaction.dispose(), [compaction]);
 
   const send = useCallback((text: string): Promise<SendOutcome> => {
     const api = webviewApi();
@@ -153,9 +191,39 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
     return Promise.resolve();
   }, []);
 
+  /**
+   * The three compaction steps, mapped onto the sender.
+   *
+   * The page names the conversation and, when it knows one, the agent that owns
+   * it. The empty string means "this page cannot say"; it is passed through
+   * unchanged rather than guessed, and the sender refuses a prepare without an
+   * owner because the engine cannot resolve the conversation without one.
+   */
+  const compact = useMemo<CompactionTransport>(
+    () => ({
+      prepare: (target) =>
+        compaction.prepare({
+          conversationId: target.conversationId,
+          agentId: target.agentId ?? "",
+        }),
+      commit: (target) =>
+        compaction.commit({
+          conversationId: target.conversationId,
+          prepareId: target.prepareId,
+          ...(target.blockIndex === undefined ? {} : { blockIndex: target.blockIndex }),
+        }),
+      cancel: (target) =>
+        compaction.cancel({
+          conversationId: target.conversationId,
+          prepareId: target.prepareId,
+        }),
+    }),
+    [compaction],
+  );
+
   const value = useMemo<ConversationTransport>(
-    () => ({ conversationId: props.conversationId, send, stop, readDraft, writeDraft }),
-    [props.conversationId, send, stop, readDraft, writeDraft],
+    () => ({ conversationId: props.conversationId, send, stop, readDraft, writeDraft, compact }),
+    [props.conversationId, send, stop, readDraft, writeDraft, compact],
   );
 
   return (

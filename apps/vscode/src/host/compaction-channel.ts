@@ -47,8 +47,11 @@ const CALL_ID_LIMIT = 128;
  * How long this channel waits for one compaction answer.
  *
  * The engine's slow family is capped at 180 seconds; five seconds of margin
- * covers the child's own bookkeeping. Overridable for tests, never for a
- * production caller.
+ * covers the child's own bookkeeping. The panel's own wait is longer than this
+ * one, because the panel arms its timer before it posts while this channel arms
+ * on receipt: an equal budget would always expire there first, and the `TIMEOUT`
+ * below -- the more precise code -- could never reach the page. Overridable for
+ * tests, never for a production caller.
  */
 export const COMPACTION_REPLY_BUDGET_MS = 185_000;
 
@@ -266,12 +269,14 @@ export function createCompactionChannel(options: CompactionChannelOptions): Comp
     try {
       answer = callFor(request);
     } catch (error) {
-      // The command path answers refusals as values; a throw is a wiring bug.
-      // The page still gets an answer instead of a hung call.
+      // The command path answers refusals as values; a throw means the call
+      // never left this process, which the closed set names
+      // `COMMAND_CHANNEL_UNAVAILABLE`. The page still gets an answer instead of
+      // a hung call.
       options.log("COMPACTION_CALL_FAILED", { reason: describe(error) });
       answer = Promise.resolve({
         ok: false,
-        code: "REJECTED",
+        code: "COMMAND_CHANNEL_UNAVAILABLE",
         detail: "the compaction request failed before the engine answered",
       });
     }
@@ -284,7 +289,7 @@ export function createCompactionChannel(options: CompactionChannelOptions): Comp
         options.log("COMPACTION_CALL_FAILED", { reason: describe(error) });
         settle(callId, {
           ok: false,
-          code: "REJECTED",
+          code: "COMMAND_CHANNEL_UNAVAILABLE",
           detail: "the compaction request failed before the engine answered",
         });
       });

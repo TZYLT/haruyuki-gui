@@ -302,7 +302,7 @@ describe("the compaction channel", () => {
     await flush();
 
     expect(posted).toHaveLength(1);
-    expect(posted[0]?.reply).toMatchObject({ ok: false, code: "REJECTED" });
+    expect(posted[0]?.reply).toMatchObject({ ok: false, code: "COMMAND_CHANNEL_UNAVAILABLE" });
   });
 
   it("forwards an engine refusal byte for byte", async () => {

@@ -44,11 +44,14 @@ import {
 /**
  * How long this side waits for one compaction answer.
  *
- * Matches the host channel's own budget: the engine files all three steps under
- * its slow family (180 s), and the extra five seconds cover the host's
- * bookkeeping. Kept in step by the budget case in the tests.
+ * Deliberately longer than the host channel's 185 s budget. This side arms its
+ * timer before it posts, while the host arms on receipt, so an equal budget
+ * would always expire here first and the host's own answer -- its `TIMEOUT` with
+ * the more precise code, or a late engine refusal -- could never be delivered.
+ * The five seconds of margin keep this budget the fallback for a port that has
+ * gone silent, not the normal ending. The ordering is pinned by the tests.
  */
-export const PANEL_COMPACTION_REPLY_BUDGET_MS = 185_000;
+export const PANEL_COMPACTION_REPLY_BUDGET_MS = 190_000;
 
 /** The conversation a prepare starts from, and the agent that owns it. */
 export interface PanelCompactionTarget {
@@ -94,6 +97,16 @@ export interface PanelCompactionReplyMessage {
 export interface PanelCompactionOptions {
   /** The one field a sender writes on: the panel's own `postMessage`. */
   readonly post: (message: unknown) => void;
+  /**
+   * The owner, when the page could not name it.
+   *
+   * A page that draws a conversation usually does not know which agent owns it;
+   * its own call passes an empty string for exactly that reason. The shell is
+   * the side that holds the resolved pair, so it answers here. `null` means this
+   * side cannot say either, and the prepare is refused rather than sent without
+   * an owner the engine cannot resolve.
+   */
+  readonly resolveAgentId?: () => string | null;
   /** Override for the wait. Production uses {@link PANEL_COMPACTION_REPLY_BUDGET_MS}. */
   readonly replyTimeoutMs?: number;
   /** Override for the id factory; tests use it to make pairing readable. */
@@ -149,9 +162,16 @@ type PendingCall = {
 /** A local failure, shaped like the failed arm the shared parsers produce. */
 function localFailure(
   commandCode:
-    "COMMAND_BAD_PAYLOAD" | "COMMAND_CHANNEL_UNAVAILABLE" | "REJECTED" | "SEND_FAILED" | "TIMEOUT",
+    | "COMMAND_BAD_PAYLOAD"
+    | "COMMAND_CHANNEL_UNAVAILABLE"
+    | "MALFORMED_RESPONSE"
+    | "SEND_FAILED"
+    | "TIMEOUT",
 ): CompactionPhase {
-  return { kind: "failed", failure: { kind: "unknown", commandCode, engineText: null } };
+  return {
+    kind: "failed",
+    failure: { kind: "unknown", commandCode, engineText: null },
+  };
 }
 
 /**
@@ -163,6 +183,7 @@ function localFailure(
 export function createPanelCompaction(options: PanelCompactionOptions): PanelCompactionSender {
   const replyBudgetMs = options.replyTimeoutMs ?? PANEL_COMPACTION_REPLY_BUDGET_MS;
   const log = options.log ?? ((): void => undefined);
+  const resolveAgentId = options.resolveAgentId;
   const mintCallId =
     options.newCallId ?? ((): string => `compaction-${globalThis.crypto.randomUUID()}`);
 
@@ -233,8 +254,12 @@ export function createPanelCompaction(options: PanelCompactionOptions): PanelCom
     prepare(target: PanelCompactionTarget): Promise<CompactionPhase> {
       // Never send a prepare without its owner: the engine answers such a call
       // within a few milliseconds with "Conversation default not found", which
-      // reads as an engine fault when it is a missing request field.
-      if (target.conversationId === "" || target.agentId === "") {
+      // reads as an engine fault when it is a missing request field. The page
+      // passes an empty string when it cannot say, so the shell's resolver is
+      // asked before the request is refused.
+      const owner = target.agentId === "" ? (resolveAgentId?.() ?? "") : target.agentId;
+
+      if (target.conversationId === "" || owner === "") {
         log("PANEL_COMPACTION_BAD_REQUEST", { operation: "prepare" });
 
         return Promise.resolve(localFailure("COMMAND_BAD_PAYLOAD"));
@@ -244,7 +269,7 @@ export function createPanelCompaction(options: PanelCompactionOptions): PanelCom
         {
           operation: "prepare",
           conversationId: target.conversationId,
-          agentId: target.agentId,
+          agentId: owner,
         },
         parseCompactionPrepareReply,
       );
@@ -312,8 +337,11 @@ export function createPanelCompaction(options: PanelCompactionOptions): PanelCom
       if (call === undefined) return true;
 
       if (!isRecord(reply) || typeof reply["ok"] !== "boolean") {
+        // Not the engine's refusal: bytes arrived that do not decode into the
+        // closed reply shape. Kept distinct from the host's own `REJECTED`, so a
+        // reader (or a log filter) can tell a broken answer from a negative one.
         log("PANEL_COMPACTION_BAD_REPLY", { callId });
-        settle(callId, localFailure("REJECTED"));
+        settle(callId, localFailure("MALFORMED_RESPONSE"));
 
         return true;
       }

@@ -19,6 +19,7 @@ import {
   PANEL_COMPACTION_REPLY_BUDGET_MS,
   type PanelCompactionSender,
 } from "../panel-compaction.js";
+import { COMPACTION_REPLY_BUDGET_MS } from "../../host/compaction-channel.js";
 
 /** One posted message, as the fake host records it. */
 type Posted = Record<string, unknown>;
@@ -74,6 +75,7 @@ const CANCEL_REPLY = answered({ cancelled: true });
 function createRig(options?: {
   readonly post?: (message: unknown) => void;
   readonly replyTimeoutMs?: number;
+  readonly resolveAgentId?: () => string | null;
 }): {
   readonly sender: PanelCompactionSender;
   readonly posted: Posted[];
@@ -98,6 +100,7 @@ function createRig(options?: {
       logs.push({ code, ...(detail === undefined ? {} : { detail }) });
     },
     ...(options?.replyTimeoutMs === undefined ? {} : { replyTimeoutMs: options.replyTimeoutMs }),
+    ...(options?.resolveAgentId === undefined ? {} : { resolveAgentId: options.resolveAgentId }),
   });
 
   return { sender, posted, logs };
@@ -116,6 +119,13 @@ afterEach(() => {
 describe("the compaction sender", () => {
   it("keeps its wait at or above the host channel's budget", () => {
     expect(PANEL_COMPACTION_REPLY_BUDGET_MS).toBeGreaterThanOrEqual(185_000);
+  });
+
+  it("waits longer than the host channel, which arms its timer only on receipt", () => {
+    // This side arms before it posts, so an equal budget would always expire
+    // here first and the host's own answer could never be delivered. Comparing
+    // the two constants keeps them from drifting back into a tie.
+    expect(PANEL_COMPACTION_REPLY_BUDGET_MS).toBeGreaterThan(COMPACTION_REPLY_BUDGET_MS);
   });
 
   it("sends a prepare with the owning agent and answers with the parsed preview", async () => {
@@ -157,6 +167,38 @@ describe("the compaction sender", () => {
     // Nothing was posted: the host must never see the request shape it would
     // refuse, so there is no round trip to explain.
     expect(posted).toHaveLength(0);
+  });
+
+  it("resolves the owner the page could not name and sends it", async () => {
+    const { sender, posted } = createRig({ resolveAgentId: () => "agent-7" });
+
+    // The page draws a conversation but not the pair; it passes the empty string
+    // on purpose. The shell's resolver is the side that holds the owner.
+    const phase = sender.prepare({ conversationId: "conversation-1", agentId: "" });
+
+    expect(posted).toEqual([
+      {
+        kind: "compaction.invoke",
+        callId: "c-1",
+        operation: "prepare",
+        conversationId: "conversation-1",
+        agentId: "agent-7",
+      },
+    ]);
+
+    sender.receive({ kind: "compaction.reply", callId: "c-1", reply: PREPARE_REPLY });
+
+    await expect(phase).resolves.toMatchObject({ kind: "preview" });
+  });
+
+  it("keeps the caller's owner when the page names one", async () => {
+    const { sender, posted } = createRig({ resolveAgentId: () => "agent-7" });
+
+    // A caller that does know the pair outranks the resolver: a substituted id
+    // would address a conversation belonging to somebody else.
+    sender.prepare({ conversationId: "conversation-1", agentId: "agent-1" });
+
+    expect(posted[0]).toMatchObject({ agentId: "agent-1" });
   });
 
   it("sends a commit with the handle and the chosen row, and reads the receipt with that row", async () => {
@@ -291,7 +333,7 @@ describe("the compaction sender", () => {
 
     await expect(phase).resolves.toMatchObject({
       kind: "failed",
-      failure: { commandCode: "REJECTED" },
+      failure: { commandCode: "MALFORMED_RESPONSE" },
     });
     expect(logs.map((line) => line.code)).toContain("PANEL_COMPACTION_BAD_REPLY");
   });
