@@ -139,9 +139,7 @@ describe("CompactionPanel states", () => {
 
     expect(panel.getAttribute("data-state")).toBe("preparing");
     expect(panel.getAttribute("aria-busy")).toBe("true");
-    expect(screen.getByTestId("compaction-status").textContent).toBe(
-      "Preparing the compaction…",
-    );
+    expect(screen.getByTestId("compaction-status").textContent).toBe("Preparing the compaction…");
     expect(screen.getByTestId("compaction-cancel")).toBeDefined();
     expect(screen.queryByTestId("compaction-confirm")).toBeNull();
   });
@@ -196,9 +194,7 @@ describe("CompactionPanel states", () => {
   it("keeps the warning about a degraded summary in the committing state too", () => {
     draw({ kind: "committing", preview: preview({ degraded: "format" }) });
 
-    expect(screen.getByTestId("compaction-downgrade").getAttribute("data-degraded")).toBe(
-      "format",
-    );
+    expect(screen.getByTestId("compaction-downgrade").getAttribute("data-degraded")).toBe("format");
   });
 });
 
@@ -268,6 +264,7 @@ describe("CompactionPanel failures", () => {
   }> = [
     { kind: "nothing-to-compact", tone: "neutral", action: "dismiss" },
     { kind: "cancelled", tone: "neutral", action: "dismiss" },
+    { kind: "no-row-chosen", tone: "neutral", action: "reprepare" },
     { kind: "prepare-expired", tone: "neutral", action: "reprepare" },
     { kind: "block-index-out-of-range", tone: "danger", action: "retry" },
     { kind: "backend-unsupported", tone: "danger", action: "retry" },
@@ -279,6 +276,7 @@ describe("CompactionPanel failures", () => {
   const sentenceKeys: Readonly<Record<CompactionFailureKind, MessageKey>> = {
     "nothing-to-compact": "page.compaction.failure.nothingToCompact",
     cancelled: "page.compaction.failure.cancelled",
+    "no-row-chosen": "page.compaction.failure.noRowChosen",
     "prepare-expired": "page.compaction.failure.prepareExpired",
     "block-index-out-of-range": "page.compaction.failure.blockIndexOutOfRange",
     "backend-unsupported": "page.compaction.failure.backendUnsupported",
@@ -314,7 +312,7 @@ describe("CompactionPanel failures", () => {
   });
 
   it("does not paint a normal outcome as an error", () => {
-    for (const kind of ["nothing-to-compact", "cancelled"] as const) {
+    for (const kind of ["nothing-to-compact", "cancelled", "no-row-chosen"] as const) {
       const { container } = draw(failed(kind));
       const panel = container.querySelector<HTMLElement>('[data-testid="compaction-panel"]');
 
@@ -324,11 +322,21 @@ describe("CompactionPanel failures", () => {
       expect(
         container.querySelector('[data-testid="compaction-outcome"]')?.getAttribute("role"),
       ).toBe("status");
-      expect(
-        container.querySelector('[data-testid="compaction-failed-heading"]'),
-        kind,
-      ).toBeNull();
+      expect(container.querySelector('[data-testid="compaction-failed-heading"]'), kind).toBeNull();
     }
+  });
+
+  it("guides a reader who never chose a row instead of reporting a fault", () => {
+    draw(failed("no-row-chosen"));
+
+    // Nothing was sent and nothing failed; the reader still has to choose. The
+    // copy therefore asks for a cut point and the way on is a fresh preview.
+    expect(panelOf().getAttribute("data-tone")).toBe("neutral");
+    expect(screen.getByTestId("compaction-outcome").textContent).toBe("Choose a cut point first");
+    expect(screen.getByTestId("compaction-outcome").getAttribute("role")).toBe("status");
+    expect(screen.getByTestId("compaction-reprepare")).toBeDefined();
+    expect(screen.queryByTestId("compaction-retry")).toBeNull();
+    expect(screen.queryByTestId("compaction-engine-text")).toBeNull();
   });
 
   it("treats an expired preview as a thing to redo, not as a fault", () => {

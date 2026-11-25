@@ -147,6 +147,12 @@ export interface CompactionReceiptView {
  * - `cancelled` - the run stopped on its own and the context is unchanged. The
  *   engine's sentence begins "Cancelled:". This is an outcome, not a fault, and
  *   is kept apart from `unknown` so a surface does not paint it as an error.
+ * - `no-row-chosen` - this side declined to send the commit because there was no
+ *   row to name: the caller picked none and the preview suggested none. The
+ *   engine was never called, so there is no refusal to quote and no state to
+ *   recover -- the reader still has to choose a cut point. Kept apart from
+ *   `unknown` for the same reason as `cancelled`: nothing failed, so a surface
+ *   guides instead of reporting a fault.
  * - `prepare-expired` - the handle names nothing pending any more: it expired,
  *   was cancelled, was already committed, or was replaced by a newer preview.
  * - `block-index-out-of-range` - the commit named a row the preview does not
@@ -160,6 +166,7 @@ export interface CompactionReceiptView {
 export const COMPACTION_FAILURE_KINDS = [
   "nothing-to-compact",
   "cancelled",
+  "no-row-chosen",
   "prepare-expired",
   "block-index-out-of-range",
   "backend-unsupported",

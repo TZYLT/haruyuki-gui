@@ -17,6 +17,7 @@ import {
   parseCompactionPrepareReply,
 } from "./parse.js";
 import type { CompactionPhase } from "./types.js";
+import { COMPACTION_FAILURE_KINDS } from "./types.js";
 
 /** The engine's sentence for a handle that is no longer pending, verbatim. */
 const EXPIRED =
@@ -405,6 +406,30 @@ describe("compaction failure classification", () => {
     expect(failure.kind).toBe("unknown");
     expect(failure.engineText).toBeNull();
     expect(failure.commandCode).toBe("TIMEOUT");
+  });
+
+  it("never classifies an engine sentence as the client's own refusal", () => {
+    // `no-row-chosen` names a call this side declined to send, so no engine
+    // sentence can ever produce it. Every sentence the classifier knows, plus an
+    // unrecognised one, must land somewhere else.
+    const sentences = [
+      EXPIRED,
+      OUT_OF_RANGE,
+      NOT_SUPPORTED,
+      BACKEND_WITHOUT_COMPACTION,
+      BUSY,
+      "Nothing to trim: the conversation is too short to summarize. Nothing was written.",
+      "Cancelled: the context is unchanged.",
+      "the summarizer provider refused the call: rate limited",
+    ];
+
+    for (const sentence of sentences) {
+      expect(failureOf(parseCompactionPrepareReply(refused(sentence))).kind, sentence).not.toBe(
+        "no-row-chosen",
+      );
+    }
+
+    expect(COMPACTION_FAILURE_KINDS).toContain("no-row-chosen");
   });
 });
 

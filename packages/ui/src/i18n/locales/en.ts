@@ -325,6 +325,7 @@ export const en = {
   "page.compaction.failure.backendUnsupported": "This engine cannot compact",
   "page.compaction.failure.busy": "Another compaction is already running",
   "page.compaction.failure.unknown": "The compaction did not finish",
+  "page.compaction.failure.noRowChosen": "Choose a cut point first",
   "page.compaction.degraded.refusal":
     "This summary is degraded: the model refused or was unavailable",
   "page.compaction.degraded.format":
@@ -335,6 +336,18 @@ export const en = {
   "page.compaction.receipt.requested": "Your chosen cut: {title}",
   "page.compaction.receipt.folded": "Topics folded",
   "page.compaction.receipt.messages": "Messages: {before} → {after}",
+  "page.compaction.column.index": "#",
+  "page.compaction.column.title": "Title",
+  "page.compaction.column.messages": "Messages",
+  "page.compaction.column.tokens": "Tokens",
+  "page.compaction.column.by": "Marked by",
+  "page.compaction.column.startsAt": "Started",
+  "page.compaction.untitled": "Current topic, not marked as ended",
+  "page.compaction.suggested": "Suggested",
+  "page.compaction.sparse": "Only one message — compacting it alone gains little",
+  "page.compaction.by.agent": "Agent",
+  "page.compaction.by.user": "You",
+  "page.compaction.by.summarizer": "Summarizer",
 
   "page.nav.title": "Navigation",
   "page.conversation.title": "Conversation",

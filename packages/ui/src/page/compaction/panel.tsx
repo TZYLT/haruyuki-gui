@@ -106,6 +106,7 @@ function failureTone(kind: CompactionFailureKind): FailureTone {
   switch (kind) {
     case "nothing-to-compact":
     case "cancelled":
+    case "no-row-chosen":
     case "prepare-expired":
       return "neutral";
     case "busy":
@@ -121,7 +122,8 @@ function failureTone(kind: CompactionFailureKind): FailureTone {
  * The primary action one failure kind offers.
  *
  * A normal outcome has nothing to retry, so its only control is the way out. An
- * expired preview can be prepared again; the other refusals are retried.
+ * expired preview and an attempt with no row to name both need a fresh preview,
+ * so they offer to prepare one; the other refusals are retried as they are.
  *
  * @param kind the classified failure
  * @returns the action
@@ -132,6 +134,7 @@ function failureAction(kind: CompactionFailureKind): FailureAction {
     case "cancelled":
       return "dismiss";
     case "prepare-expired":
+    case "no-row-chosen":
       return "reprepare";
     case "block-index-out-of-range":
     case "backend-unsupported":
@@ -154,6 +157,8 @@ function failureText(kind: CompactionFailureKind, t: Translator): string {
       return t("page.compaction.failure.nothingToCompact");
     case "cancelled":
       return t("page.compaction.failure.cancelled");
+    case "no-row-chosen":
+      return t("page.compaction.failure.noRowChosen");
     case "prepare-expired":
       return t("page.compaction.failure.prepareExpired");
     case "block-index-out-of-range":
@@ -240,7 +245,10 @@ export function CompactionPanel({
   switch (phase.kind) {
     case "preparing":
     case "committing": {
-      const waiting = phase.kind === "preparing" ? t("page.compaction.preparing") : t("page.compaction.committing");
+      const waiting =
+        phase.kind === "preparing"
+          ? t("page.compaction.preparing")
+          : t("page.compaction.committing");
 
       body = (
         <>
@@ -254,11 +262,7 @@ export function CompactionPanel({
               {downgradeText(phase.preview.degraded, t)}
             </p>
           ) : null}
-          <p
-            className="hz-compaction-panel__status"
-            role="status"
-            data-testid="compaction-status"
-          >
+          <p className="hz-compaction-panel__status" role="status" data-testid="compaction-status">
             {waiting}
           </p>
         </>
@@ -295,7 +299,11 @@ export function CompactionPanel({
 
       body = (
         <div data-testid="compaction-receipt">
-          <p className="hz-compaction-panel__outcome" role="status" data-testid="compaction-outcome">
+          <p
+            className="hz-compaction-panel__outcome"
+            role="status"
+            data-testid="compaction-outcome"
+          >
             {receipt.executed
               ? t("page.compaction.receipt.executed")
               : t("page.compaction.receipt.notExecuted")}

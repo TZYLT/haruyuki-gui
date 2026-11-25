@@ -16,6 +16,18 @@
 export const COMPACTION_PANEL_LAYER = "page/compaction" as const;
 
 export { CompactionPanel, type CompactionPanelProps } from "./panel.js";
+export { CompactionPreviewTable, type CompactionPreviewTableProps } from "./preview-table.js";
+export {
+  COMPACTION_STORE_DIAGNOSTICS,
+  createCompactionStore,
+  type CompactionCancelTarget,
+  type CompactionCommitTarget,
+  type CompactionPrepareTarget,
+  type CompactionStore,
+  type CompactionStoreCommands,
+  type CompactionStoreDiagnostic,
+  type CompactionStoreOptions,
+} from "./store.js";
 export {
   COMPACTION_PANEL_CSS,
   COMPACTION_PANEL_STYLE_ELEMENT_ID,
