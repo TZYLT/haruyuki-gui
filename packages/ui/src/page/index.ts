@@ -97,6 +97,13 @@ export {
 } from "./subagent/index.js";
 export { TopicDivider, type TopicDividerProps } from "./topic/index.js";
 export {
+  createDraftShare,
+  DRAFTS_LAYER,
+  useDraft,
+  type DraftShare,
+  type DraftValue,
+} from "./drafts/index.js";
+export {
   conversationPage,
   navPage,
   patternsPage,
