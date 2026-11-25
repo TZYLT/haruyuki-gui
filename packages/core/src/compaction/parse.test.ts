@@ -130,6 +130,92 @@ describe("compaction preview", () => {
     expect(failure.engineText).toBeNull();
   });
 
+  it("keeps the handle a zero-row success leaves pending, so it can be released", () => {
+    const phase = parseCompactionPrepareReply(
+      prepared(report({ blocks: [], numbered_blocks: 0, overview: "" }), "prep-zero"),
+    );
+    const failure = failureOf(phase);
+
+    // The kind is still the outcome the panel draws: one state, not an empty
+    // picker. The handle travels beside it because the engine is holding it.
+    expect(failure.kind).toBe("nothing-to-compact");
+    expect(failure.pendingPrepareId).toBe("prep-zero");
+  });
+
+  it("names no pending handle when the engine refused with nothing to trim", () => {
+    const failure = failureOf(
+      parseCompactionPrepareReply(
+        refused("Nothing to trim: this conversation is too short to summarize."),
+      ),
+    );
+
+    // The refusal spelling never carried a handle, so there is nothing to release.
+    expect(failure.kind).toBe("nothing-to-compact");
+    expect(failure.pendingPrepareId).toBeUndefined();
+  });
+
+  it("refuses a row whose own number is not a whole number at or above one", () => {
+    for (const index of [0, -1, 1.5]) {
+      const phase = parseCompactionPrepareReply(
+        prepared(report({ blocks: [block({ index })], suggestion_index: index })),
+      );
+
+      expect(failureOf(phase).kind, `index ${String(index)}`).toBe("unknown");
+    }
+  });
+
+  it("refuses a table that numbers two rows the same", () => {
+    const phase = parseCompactionPrepareReply(
+      prepared(
+        report({
+          blocks: [block({ index: 1 }), block({ index: 1, title: "Another row" })],
+          suggestion_index: 1,
+        }),
+      ),
+    );
+
+    // A commit names a row by its number, so a repeated number makes the request
+    // ambiguous; the whole reply is unreadable rather than a table with a pick
+    // that cannot be sent.
+    expect(failureOf(phase).kind).toBe("unknown");
+  });
+
+  it("refuses counts that are not whole numbers at or above zero", () => {
+    const unreadable = [
+      { message_count: 2.5 },
+      { message_count: -1 },
+      { tokens: 456.5 },
+      { tokens: -1 },
+    ];
+
+    for (const overrides of unreadable) {
+      const phase = parseCompactionPrepareReply(prepared(report({ blocks: [block(overrides)] })));
+
+      expect(failureOf(phase).kind, JSON.stringify(overrides)).toBe("unknown");
+    }
+  });
+
+  it("still reads a well-formed table, including its lowest legal counts", () => {
+    const preview = previewOf(
+      parseCompactionPrepareReply(
+        prepared(
+          report({
+            blocks: [
+              block({ index: 1, title: "Session start and greeting", message_count: 0, tokens: 0 }),
+              block({ index: 2, title: "Double bass background", message_count: 5, tokens: 900 }),
+            ],
+            suggestion_index: 2,
+          }),
+        ),
+      ),
+    );
+
+    expect(preview.blocks.map((row) => row.index)).toEqual([1, 2]);
+    expect(preview.blocks[0]?.messageCount).toBe(0);
+    expect(preview.blocks[0]?.tokens).toBe(0);
+    expect(preview.suggestionIndex).toBe(2);
+  });
+
   it("reports both of the engine's nothing-to-trim sentences as the same outcome", () => {
     const tooShort =
       "Nothing to trim: this conversation is too short to summarize. Nothing was written.";

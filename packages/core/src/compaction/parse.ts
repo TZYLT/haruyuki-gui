@@ -15,6 +15,14 @@
  *   "Nothing to trim:", so both spellings become one kind and a surface shows
  *   one state instead of recognising two.
  *
+ *   The two spellings differ in one fact this module must not drop. A successful
+ *   prepare with zero rows still carries a `prepare_id`, so the engine holds a
+ *   pending preview for it; the refusal spelling names no handle at all. The
+ *   zero-row answer therefore reports the handle it received on the failure's
+ *   `pendingPrepareId`, and the caller releases it with a cancel. Dropping it
+ *   would leave the handle pending until it expires, and every `/compact` in
+ *   that window would be answered as busy for a run that is not running.
+ *
  * Why the engine's sentence is recovered from the refusal detail
  *   The engine client classifies a refused answer as a refusal and, in this
  *   build, folds the engine's sentence into the human `detail` behind its own
@@ -88,6 +96,23 @@ function isFiniteNumber(value: unknown): value is number {
 }
 
 /**
+ * Whether a value is a whole number at or above one the field's domain allows.
+ *
+ * The counted fields in a preview row are counts and a 1-based row number, so a
+ * fraction is not a value this side can render or send back: `index: 1.5` would
+ * sort between two rows and `message_count: 0.5` would say half a message
+ * exists. Rejecting it here is what keeps every number downstream a number the
+ * engine could actually have meant.
+ *
+ * @param value any value
+ * @param minimum the lowest value the field's domain allows
+ * @returns whether it is an integer at or above `minimum`
+ */
+function isWholeNumberAtLeast(value: unknown, minimum: number): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= minimum;
+}
+
+/**
  * One nullable text field, distinguishing "stated empty" from "not there".
  *
  * @param value any value
@@ -114,6 +139,11 @@ function creatorOrNull(value: unknown): CompactionBlockView["createdBy"] | undef
 /**
  * One row of the preview table.
  *
+ * `index` is the row's own 1-based number and `message_count`/`tokens` are
+ * counts, so each is required to be a whole number in its domain rather than
+ * merely finite: a fraction or a zero row number is not a row any surface could
+ * draw or send back.
+ *
  * @param value any value
  * @returns the row, or `undefined` when a field it needs is unreadable
  */
@@ -127,9 +157,9 @@ function readBlock(value: unknown): CompactionBlockView | undefined {
   const title = textOrNull(value["title"]);
   const createdBy = creatorOrNull(value["created_by"]);
 
-  if (!isFiniteNumber(index)) return undefined;
-  if (!isFiniteNumber(messageCount)) return undefined;
-  if (!isFiniteNumber(tokens)) return undefined;
+  if (!isWholeNumberAtLeast(index, 1)) return undefined;
+  if (!isWholeNumberAtLeast(messageCount, 0)) return undefined;
+  if (!isWholeNumberAtLeast(tokens, 0)) return undefined;
   if (typeof startsAt !== "string") return undefined;
   if (title === undefined || createdBy === undefined) return undefined;
 
@@ -147,17 +177,28 @@ function readBlock(value: unknown): CompactionBlockView | undefined {
 /**
  * The whole preview table.
  *
+ * A table whose rows repeat a number is not a table this side can send an index
+ * back for: a commit names a row by `index`, so two rows carrying the same one
+ * make the request ambiguous, and a picker that keys its rows by `index` would
+ * draw one row where the engine counted two. Rejecting the whole reply turns an
+ * ambiguous answer into `unknown` rather than a preview whose pick cannot be
+ * expressed.
+ *
  * @param value any value
- * @returns the rows, or `undefined` when any row is unreadable
+ * @returns the rows, or `undefined` when any row is unreadable or numbered twice
  */
 function readBlocks(value: unknown): CompactionBlockView[] | undefined {
   if (!Array.isArray(value)) return undefined;
 
   const blocks: CompactionBlockView[] = [];
+  const seen = new Set<number>();
 
   for (const raw of value) {
     const block = readBlock(raw);
     if (block === undefined) return undefined;
+    if (seen.has(block.index)) return undefined;
+
+    seen.add(block.index);
     blocks.push(block);
   }
 
@@ -367,10 +408,16 @@ function failureOf(reply: Extract<CommandReply, { ok: false }>): CompactionFailu
  * An outcome this side judged, with no command code and no engine sentence.
  *
  * @param kind the outcome kind
+ * @param pendingPrepareId the handle this outcome leaves pending, when a prepare
+ *   produced one it will not use; omitted when nothing is pending
  * @returns the failure-shaped value the failed arm carries
  */
-function localFailure(kind: CompactionFailureKind): CompactionFailure {
-  return { kind, commandCode: null, engineText: null };
+function localFailure(kind: CompactionFailureKind, pendingPrepareId?: string): CompactionFailure {
+  const failure: CompactionFailure = { kind, commandCode: null, engineText: null };
+
+  // Left absent rather than set to `undefined`: the field means "a handle the
+  // engine still holds", and a present-but-empty one would read as a fact.
+  return pendingPrepareId === undefined ? failure : { ...failure, pendingPrepareId };
 }
 
 /**
@@ -395,7 +442,15 @@ export function parseCompactionPrepareReply(reply: CommandReply): CompactionPhas
 
   const preview = readPreview(reply.data);
   if (preview === undefined) return failed(localFailure("unknown"));
-  if (preview.blocks.length === 0) return failed(localFailure("nothing-to-compact"));
+
+  if (preview.blocks.length === 0) {
+    // The reply named a handle, and the engine holds it pending until it expires
+    // or is released. This is still `nothing-to-compact` -- the panel draws one
+    // outcome, not an empty picker -- but the failure carries the handle so the
+    // caller can cancel it. A handle dropped here is a preview nobody can reach
+    // and a `/compact` answered as busy for a run that is not running.
+    return failed(localFailure("nothing-to-compact", preview.prepareId));
+  }
 
   return { kind: "preview", preview };
 }

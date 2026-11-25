@@ -143,7 +143,10 @@ export interface CompactionReceiptView {
  *   two ways: a successful prepare with no rows at all, and a sentence that
  *   begins "Nothing to trim:". Both mean the same thing to a reader, so both are
  *   reported under this one kind; a surface shows one state ("nothing to
- *   compact") instead of having to recognise two spellings of it.
+ *   compact") instead of having to recognise two spellings of it. The first
+ *   spelling still names a pending handle on the engine (see
+ *   {@link CompactionFailure.pendingPrepareId}), which is why that field exists;
+ *   the sentence spelling names none.
  * - `cancelled` - the run stopped on its own and the context is unchanged. The
  *   engine's sentence begins "Cancelled:". This is an outcome, not a fault, and
  *   is kept apart from `unknown` so a surface does not paint it as an error.
@@ -197,4 +200,19 @@ export interface CompactionFailure {
    * `null` when the refusal carried no engine sentence.
    */
   readonly engineText: string | null;
+  /**
+   * The handle this outcome leaves pending, when a prepare produced one it will
+   * not use.
+   *
+   * A prepare whose answer succeeds but carries no row still names a handle in
+   * the engine: the preview exists there until its handle expires, and a second
+   * prepare for the same conversation is answered as busy while it does. This
+   * field is how that handle stays reachable after the answer became an outcome
+   * instead of a preview, so the caller can release it with a cancel.
+   *
+   * The field is absent on every failure that left nothing pending: a refusal
+   * names no handle, and a preview whose handle was already spent has none worth
+   * releasing. A consumer therefore tests for presence, not for `null`.
+   */
+  readonly pendingPrepareId?: string;
 }
