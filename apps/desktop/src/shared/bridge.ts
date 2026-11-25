@@ -355,6 +355,7 @@ export const BRIDGE_CHANNEL_NAMES = Object.freeze({
   conversationHistory: "bridge:control.conversation.history",
   conversationSend: "bridge:control.conversation.send",
   topicBoundaries: "bridge:control.topic.boundaries",
+  compaction: "bridge:control.compaction",
   approvalAnswer: "bridge:control.approval.answer",
   draftRead: "bridge:control.draft.read",
   draftWrite: "bridge:control.draft.write",
@@ -434,6 +435,11 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // lives beside the history parse for the same reason: the renderer may
   // type-import the Node packages and never value-import them.
   BRIDGE_CHANNEL_NAMES.topicBoundaries,
+  // One compaction step, in and out. A request channel rather than a framed one:
+  // prepare, commit and cancel each answer once and then say nothing. The reply
+  // crosses unread for the same reason a history page does -- the parsers live in
+  // a Node package the renderer may only type-import.
+  BRIDGE_CHANNEL_NAMES.compaction,
   // Sending one message into the conversation the page is showing. The reply is
   // the dispatcher's three arms, not a boolean: a page has to be able to say why
   // a message did not leave.

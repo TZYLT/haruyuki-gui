@@ -43,6 +43,7 @@ import {
   type ConversationCommandInvoker,
 } from "./conversation.js";
 import { registerConversationHistoryIpc } from "./conversation-history.js";
+import { registerCompactionIpc } from "./compaction-ipc.js";
 import { registerTopicIpc } from "./topics.js";
 import { registerApprovalAnswerIpc } from "./approval-answer.js";
 import { registerConversationSendIpc, registerDiagIpc, registerDraftIpc } from "./page-channels.js";
@@ -860,6 +861,11 @@ export async function startRuntimeShell(deps: RuntimeShellDeps): Promise<void> {
   // and the handler is registered here so a request arriving before the engine is
   // ready is refused rather than missing.
   registerTopicIpc({ ipc: deps.ipcMain, invoke: deps.commands });
+
+  // Compaction shares the command client with the two above, and for the same
+  // reason: the client outlives any one page, so the channel is registered where
+  // the runtime is assembled rather than where a page opens.
+  registerCompactionIpc({ ipc: deps.ipcMain, invoke: deps.commands });
 
   // The two channels a page uses itself. Answerable before the engine is ready,
   // because the page mounts before the child is up: a draft it reads then is the
