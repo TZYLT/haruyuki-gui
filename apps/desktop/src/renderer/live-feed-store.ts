@@ -9,11 +9,21 @@
  *   and the page subscribes to, through the same snapshot discipline the display
  *   preferences already use.
  *
- * Why the conversation check lives here
- *   The frame's body names its conversation, and a shell can be showing a
- *   different one. That decision belongs to one place: a page that re-derived it
- *   per frame, and a second page that did it differently, would put one
- *   conversation's answer on another's page.
+ * Why one model per conversation
+ *   A window can show more than one conversation at once, and the engine streams
+ *   all of them. The main process already addresses every frame by the conversation
+ *   its change named, so this store files it there and never asks which conversation
+ *   the window is looking at: that question has no single answer once two panes are
+ *   open. The old store kept one model and replaced it whenever a frame named a
+ *   different conversation, so another pane's frame either overwrote this one or
+ *   had to be dropped, and switching away and back threw away whatever had arrived
+ *   meanwhile. A bucket per conversation makes both cases ordinary: every frame is
+ *   stored where it says it belongs, and a switch reads another bucket instead of
+ *   clearing the only one.
+ *
+ *   Nothing here is dropped for being "another conversation's". The one thing still
+ *   refused is an update that would add prose to a message that already reported
+ *   its close -- the model's own guard, unchanged, now counted per conversation.
  */
 
 import type { Block, ContentUpdateBody } from "@haruyuki/protocol";
@@ -25,44 +35,61 @@ import {
   type LiveState,
 } from "@haruyuki/ui";
 
-/** What a page reads. */
+/** What a page reads for one conversation. */
 export interface LiveFeedSnapshot {
-  /** The blocks of the conversation on screen, in first-seen order. */
+  /** The blocks of that conversation, in first-seen order. */
   readonly blocks: readonly Block[];
-  /** True while at least one message is still growing. */
+  /** True while at least one message of that conversation is still growing. */
   readonly streaming: boolean;
-  /** Frames dropped for a message that had already closed. */
+  /** Frames of that conversation refused for a message that had already closed. */
   readonly late: number;
-  /** The conversation these blocks belong to, or `null` when none has arrived. */
-  readonly conversationId: string | null;
 }
 
 /** The store the bridge writes into and the page reads. */
 export interface LiveFeedStore {
-  /** The current snapshot; stable between changes. */
-  getSnapshot(): LiveFeedSnapshot;
-  /** Observe changes; returns an idempotent unsubscribe. */
+  /**
+   * One conversation's snapshot.
+   *
+   * Omitted, it answers for the conversation the window shows -- the read the live
+   * boundary makes while its page has no instance key of its own. A page that knows
+   * which conversation it is drawing passes that id and never sees another one's
+   * blocks.
+   *
+   * Stable between changes: one conversation keeps answering with the same object
+   * until one of its own frames is applied, so a subscriber to one bucket is not
+   * asked to re-render for another's traffic.
+   *
+   * @param conversationId the conversation to read; omitted means the window's
+   * @returns that conversation's snapshot, empty before its first frame
+   */
+  getSnapshot(conversationId?: string | null): LiveFeedSnapshot;
+  /** Observe changes in any bucket; returns an idempotent unsubscribe. */
   subscribe(listener: () => void): () => void;
-  /** Apply one frame body. A body for another conversation is dropped. */
+  /** Apply one frame body to the conversation it names. A frame is never dropped. */
   apply(body: ContentUpdateBody): void;
-  /** Forget everything: a different conversation, or a reconnect. */
-  reset(): void;
-  /** Frames dropped for another conversation, for a diagnostic. */
-  readonly droppedForOtherConversation: () => number;
+  /**
+   * Forget one conversation's blocks, or every bucket when given no id.
+   *
+   * A pane that closes forgets its own conversation; the other pane's blocks stay
+   * where they are.
+   *
+   * @param conversationId the conversation to forget; omitted means all of them
+   */
+  reset(conversationId?: string | null): void;
 }
 
-/** The empty snapshot; a module constant so an idle shell never re-renders. */
+/** The empty snapshot; a module constant so an idle conversation never re-renders. */
 const EMPTY: LiveFeedSnapshot = Object.freeze({
   blocks: Object.freeze([]) as readonly Block[],
   streaming: false,
   late: 0,
-  conversationId: null,
 });
 
 /**
  * Build the live store.
  *
- * @param currentConversation reads the conversation on screen, at frame time
+ * @param currentConversation reads the conversation on screen, for the reads that
+ *   name none; never consulted to decide where a frame goes
  * @param diag writes one diagnostic line into the shell's own log; absent is silent
  * @returns the store the shell wires between the bridge and the page
  */
@@ -72,36 +99,53 @@ export function createLiveFeedStore(
 ): LiveFeedStore {
   const listeners = new Set<() => void>();
 
-  let state: LiveState = INITIAL_LIVE_STATE;
-  let owner: string | null = null;
-  let dropped = 0;
-  let snapshot: LiveFeedSnapshot = EMPTY;
+  /** One model per conversation, keyed by the id the frame itself carries. */
+  const states = new Map<string, LiveState>();
+
+  /**
+   * The published snapshot per conversation.
+   *
+   * Cached because `useSyncExternalStore` compares by identity: a fresh object on
+   * every read would re-render every subscriber for every frame of any
+   * conversation.
+   */
+  const snapshots = new Map<string, LiveFeedSnapshot>();
 
   const notify = (): void => {
     for (const listener of [...listeners]) listener();
   };
 
   /**
-   * Publish a state as the new snapshot.
+   * Store one conversation's model and publish its snapshot.
    *
-   * @param next the state to publish
+   * @param conversationId the conversation the frame named
+   * @param next the model after this frame
    */
-  const publish = (next: LiveState): void => {
-    state = next;
+  const publish = (conversationId: string, next: LiveState): void => {
+    states.set(conversationId, next);
 
-    const blocks = blocksOf(next);
-
-    snapshot = Object.freeze({
-      blocks,
-      streaming: isStreaming(next),
-      late: next.late,
-      conversationId: owner,
-    });
+    snapshots.set(
+      conversationId,
+      Object.freeze({
+        blocks: blocksOf(next),
+        streaming: isStreaming(next),
+        late: next.late,
+      }),
+    );
   };
 
+  /**
+   * The snapshot of one conversation.
+   *
+   * @param conversationId the conversation to read, or `null` for none
+   * @returns its snapshot; the empty constant until its first frame
+   */
+  const snapshotOf = (conversationId: string | null): LiveFeedSnapshot =>
+    conversationId === null ? EMPTY : (snapshots.get(conversationId) ?? EMPTY);
+
   return {
-    getSnapshot() {
-      return snapshot;
+    getSnapshot(conversationId) {
+      return snapshotOf(conversationId === undefined ? currentConversation() : conversationId);
     },
 
     subscribe(listener: () => void): () => void {
@@ -118,54 +162,45 @@ export function createLiveFeedStore(
     },
 
     apply(body: ContentUpdateBody): void {
-      const onScreen = currentConversation();
-
-      // A frame for a conversation this window is not showing belongs to the
-      // other one. Applying it would put somebody else's answer on this page.
-      if (onScreen !== null && body.conversationId !== onScreen) {
-        dropped += 1;
-
-        diag?.("content.dropped-conversation", {
-          conversationId: body.conversationId,
-          onScreen,
-        });
-
-        return;
-      }
-
-      // A switch is not an append. The first frame of a different conversation
-      // replaces what was there, because keeping the old blocks would mix two
-      // conversations into one reading order.
-      if (owner !== body.conversationId) {
-        owner = body.conversationId;
-        state = INITIAL_LIVE_STATE;
-      }
-
+      const conversationId = body.conversationId;
+      const state = states.get(conversationId) ?? INITIAL_LIVE_STATE;
       const next = applyUpdate(state, body);
 
       // The one place that can say whether an update reached the page. A refused
       // one is not an error -- the guard exists -- but it must be visible, or a
       // correction that never arrives looks exactly like one that was applied and
-      // ignored.
+      // ignored. The conversation is named because one log now holds several.
       if (next === state || next.late !== state.late) {
         diag?.("content.refused", {
+          conversationId,
           messageId: body.messageId,
           correction: body.correction === true,
           late: next.late,
         });
       }
 
-      publish(next);
+      // A refusal that changed nothing leaves the model untouched; publishing it
+      // again would only make every reader of that conversation re-render.
+      if (next === state) return;
+
+      publish(conversationId, next);
       notify();
     },
 
-    reset(): void {
-      owner = null;
-      state = INITIAL_LIVE_STATE;
-      snapshot = EMPTY;
+    reset(conversationId?: string | null): void {
+      if (conversationId === undefined) {
+        states.clear();
+        snapshots.clear();
+        notify();
+
+        return;
+      }
+
+      if (conversationId === null) return;
+
+      states.delete(conversationId);
+      snapshots.delete(conversationId);
       notify();
     },
-
-    droppedForOtherConversation: () => dropped,
   };
 }
