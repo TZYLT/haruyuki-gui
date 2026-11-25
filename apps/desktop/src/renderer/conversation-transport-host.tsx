@@ -15,12 +15,20 @@
 
 import { useCallback, useMemo, type ReactElement, type ReactNode } from "react";
 
+import type { CommandReply } from "@haruyuki/core";
+import {
+  parseCompactionCancelReply,
+  parseCompactionCommitReply,
+  parseCompactionPrepareReply,
+  type CompactionPhase,
+} from "@haruyuki/core/compaction";
 import {
   ConversationTransportProvider,
   UNAVAILABLE_TRANSPORT,
+  type CompactionTransport,
   type ConversationTransport,
+  type SendOutcome,
 } from "@haruyuki/ui";
-import type { SendOutcome, CompactionEntryOutcome } from "@haruyuki/ui";
 
 import { BRIDGE_CHANNEL_NAMES } from "../shared/bridge.js";
 import { abortTurn } from "./turn-abort.js";
@@ -108,6 +116,35 @@ export function readSendReply(reply: unknown): SendOutcome {
  * @param props the bridge, the conversation and the subtree
  * @returns the provider element
  */
+/** The phase a step answers when this window cannot ask at all. */
+function unavailableCompaction(thrown?: unknown): CompactionPhase {
+  const reason =
+    thrown instanceof Error
+      ? thrown.message
+      : typeof thrown === "string"
+        ? thrown
+        : "this window has no bridge to compact on";
+
+  return { kind: "failed", failure: { kind: "unknown", commandCode: null, engineText: reason } };
+}
+
+/**
+ * Read a bridge reply as the command layer's own shape.
+ *
+ * The bridge hands back whatever crossed the pipe. The parsers branch on `ok` and
+ * on `completion`, so a reply that is not an object would throw inside them
+ * rather than answer a phase; this narrows once, here, at the place the reply
+ * enters the renderer.
+ *
+ * @param reply the value the bridge answered
+ * @returns the reply as the command type, or a shape the parsers read as unknown
+ */
+function asCommandReply(reply: unknown): CommandReply {
+  if (typeof reply === "object" && reply !== null && "ok" in reply) return reply as CommandReply;
+
+  return { ok: false, code: "REJECTED", detail: "the compaction channel answered nothing usable" };
+}
+
 export function ConversationTransportHost(props: ConversationTransportHostProps): ReactElement {
   const { bridge, conversationId } = props;
 
@@ -178,29 +215,64 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
     [bridge],
   );
 
-  // The compaction verb carries no arguments on purpose: the page knows which
-  // conversation it draws, but the owner id belongs to the window's binding, and
-  // the main process is the side that may name the capability. A failed start is
-  // reported as a value, like every other verb here.
-  const compact = useCallback(async (): Promise<CompactionEntryOutcome> => {
-    // The provider below only hands this value out when a bridge exists, but the
-    // closure is built before that branch: the check has to be here too, or the
-    // narrowing is the compiler's guess rather than a fact.
-    if (bridge === null) {
-      return { kind: "failed", reason: "this window has no bridge to compact on" };
-    }
+  // The three compaction steps. Each one posts the conversation the page draws
+  // and the handle or row the step needs, then reads the reply into the phase the
+  // store holds. The owner is not posted: the page cannot know it, and the main
+  // process resolves the window's pair before it sends, because only that side
+  // may name the capability.
+  const compact = useMemo<CompactionTransport>(
+    () => ({
+      prepare: async (target) => {
+        if (bridge === null) return unavailableCompaction();
 
-    try {
-      await bridge.invoke(BRIDGE_CHANNEL_NAMES.compaction, { operation: "prepare" });
+        try {
+          const reply = await bridge.invoke(BRIDGE_CHANNEL_NAMES.compaction, {
+            operation: "prepare",
+            conversationId: target.conversationId,
+            ...(target.agentId === undefined || target.agentId === ""
+              ? {}
+              : { agentId: target.agentId }),
+          });
 
-      return { kind: "accepted" };
-    } catch (thrown: unknown) {
-      return {
-        kind: "failed",
-        reason: thrown instanceof Error ? thrown.message : String(thrown),
-      };
-    }
-  }, [bridge]);
+          return parseCompactionPrepareReply(asCommandReply(reply));
+        } catch (thrown: unknown) {
+          return unavailableCompaction(thrown);
+        }
+      },
+      commit: async (target) => {
+        if (bridge === null) return unavailableCompaction();
+
+        try {
+          const reply = await bridge.invoke(BRIDGE_CHANNEL_NAMES.compaction, {
+            operation: "commit",
+            conversationId: target.conversationId,
+            prepareId: target.prepareId,
+            ...(target.blockIndex === undefined ? {} : { blockIndex: target.blockIndex }),
+          });
+
+          return parseCompactionCommitReply(asCommandReply(reply), target.blockIndex ?? null);
+        } catch (thrown: unknown) {
+          return unavailableCompaction(thrown);
+        }
+      },
+      cancel: async (target) => {
+        if (bridge === null) return unavailableCompaction();
+
+        try {
+          const reply = await bridge.invoke(BRIDGE_CHANNEL_NAMES.compaction, {
+            operation: "cancel",
+            conversationId: target.conversationId,
+            prepareId: target.prepareId,
+          });
+
+          return parseCompactionCancelReply(asCommandReply(reply));
+        } catch (thrown: unknown) {
+          return unavailableCompaction(thrown);
+        }
+      },
+    }),
+    [bridge],
+  );
 
   const value = useMemo<ConversationTransport>(
     () => ({ conversationId, send, stop, readDraft, writeDraft, compact }),
