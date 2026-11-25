@@ -32,8 +32,10 @@ import type { ApprovalEntity, SubagentEntity } from "@haruyuki/protocol";
 
 import { Button, EmptyState, ErrorState, Skeleton } from "../../components/index.js";
 import { useT } from "../../i18n/index.js";
+import { useConversationCompaction } from "./conversation-compaction.js";
 import { PageSurface } from "../PageSurface.js";
 import { Composer } from "../composer/index.js";
+import { CompactionPanel } from "../compaction/index.js";
 import { useConversationTransport } from "../conversation-transport.js";
 import { useConversationFeed } from "../conversation-feed.js";
 // The bar is imported from its own module rather than the message barrel: the
@@ -314,6 +316,12 @@ function ConversationPage(props: ConversationPageProps) {
   /** The element the conversation scrolls in, so the follow logic can watch it. */
   const scroller = useRef<HTMLElement | null>(null);
 
+  // One compaction surface per mounted page. It is created before the live hook
+  // because that hook needs its two derived answers -- "start" and "busy" -- and
+  // passing them the other way round would make the page hold state the hook
+  // already publishes.
+  const compaction = useConversationCompaction(transport.compact, conversationId);
+
   const live = useConversationLive(
     {
       conversationId,
@@ -323,12 +331,11 @@ function ConversationPage(props: ConversationPageProps) {
       writeDraft: transport.writeDraft,
       active: props.active,
       scrollRef: scroller,
-      // The word asks the host for a preview. The page does not own the owner id
-      // -- the window's binding does -- so the verb carries no arguments and the
-      // host resolves who the conversation belongs to.
-      onCompaction: () => {
-        void transport.compact?.();
-      },
+      // The word asks for a preview. The compaction surface is created above this
+      // call so the hook can hand it in: one store per page, alive as long as the
+      // page is, because a preview belongs to the reader looking at it.
+      onCompaction: compaction.prepare,
+      compactionBusy: compaction.busy,
     },
     feed.blocks,
   );
@@ -564,6 +571,17 @@ function ConversationPage(props: ConversationPageProps) {
               instead of handing over a value the component would have to
               interpret. */}
           <QueuedLine {...(queuedCount === undefined ? {} : { count: queuedCount })} />
+          {/* The compaction panel sits directly above the box, and below the bars:
+              a preview is a decision about this conversation's history, so it
+              belongs next to the control that asked for it, and a waiting request
+              still has to be answered before the reader can act on the preview. */}
+          <CompactionPanel
+            phase={compaction.phase}
+            onConfirm={compaction.commit}
+            onCancel={compaction.cancel}
+            onRetry={compaction.prepare}
+            onReprepare={compaction.prepare}
+          />
           <Composer
             value={live.draft}
             onChange={live.setDraft}

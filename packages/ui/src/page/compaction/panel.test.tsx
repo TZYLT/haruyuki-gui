@@ -144,12 +144,15 @@ describe("CompactionPanel states", () => {
     expect(screen.queryByTestId("compaction-confirm")).toBeNull();
   });
 
-  it("reserves the overview and table regions without drawing their content", () => {
+  it("draws the cut-point table in its region and leaves the overview to its own delivery", () => {
     draw({ kind: "preview", preview: preview() });
 
+    // The table is here: its six headers are what a reader picks a cut from, and
+    // an empty slot would be a preview nobody can act on.
+    expect(screen.getByTestId("compaction-table-slot").childNodes.length).toBeGreaterThan(0);
+    expect(screen.getByRole("grid")).toBeTruthy();
+    // The overview is still its own delivery; this is the assertion that says so.
     expect(screen.getByTestId("compaction-overview-slot").childNodes).toHaveLength(0);
-    expect(screen.getByTestId("compaction-table-slot").childNodes).toHaveLength(0);
-    // A skeleton that filled either one would be the delivery that owns it.
     expect(panelOf().getAttribute("data-state")).toBe("preview");
   });
 
@@ -391,6 +394,14 @@ describe("CompactionPanel keyboard and locale", () => {
 
     const cancel = screen.getByTestId("compaction-cancel");
     const confirm = screen.getByTestId("compaction-confirm");
+
+    // The table comes first in reading order, and it is one tab stop rather than
+    // one per row: a roving index means a table of ten blocks does not cost ten
+    // presses to walk past. A keyboard reader therefore reaches the row it will
+    // confirm before reaching the control that confirms it.
+    await user.tab();
+
+    expect(document.activeElement?.getAttribute("data-block-index")).toBe("2");
 
     await user.tab();
     expect(document.activeElement).toBe(cancel);

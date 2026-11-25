@@ -54,9 +54,10 @@ import type {
   CompactionPhase,
   CompactionPreviewView,
 } from "@haruyuki/core/compaction";
-import type { KeyboardEvent, ReactElement } from "react";
+import { useCallback, useState, type KeyboardEvent, type ReactElement } from "react";
 
 import { Button } from "../../components/index.js";
+import { CompactionPreviewTable } from "./preview-table.js";
 import { useT, type Translator } from "../../i18n/index.js";
 
 import { ensureCompactionPanelStyles } from "./styles.js";
@@ -214,11 +215,21 @@ export function CompactionPanel({
 
   const t = useT();
 
-  // The only row that exists in the skeleton is the engine's suggestion. A null
-  // suggestion means no row this table has was named, so there is nothing to
-  // confirm and the control is disabled rather than guessing a row.
+  // The reader's own pick, or nothing until they make one. Not initialised from
+  // the suggestion: the two answer different questions, and a pre-filled pick
+  // could be confirmed without the reader having looked at the table.
+  const [pickedRow, setPickedRow] = useState<number | null>(null);
+
   const preview = phase.kind === "preview" || phase.kind === "committing" ? phase.preview : null;
-  const selectedIndex = preview === null ? null : preview.suggestionIndex;
+
+  // What the table draws as selected, and what confirm sends: the reader's pick
+  // wins, the engine's suggestion is the fallback, and no suggestion means no
+  // row -- the control is then disabled rather than guessing one.
+  const selectedIndex = pickedRow ?? preview?.suggestionIndex ?? null;
+
+  const selectRow = useCallback((blockIndex: number): void => {
+    setPickedRow(blockIndex);
+  }, []);
 
   if (phase.kind === "idle") return null;
 
@@ -286,10 +297,19 @@ export function CompactionPanel({
           {/* The overview is its own delivery. It will render the summary text
               with the six-line fold; this container is where it mounts. */}
           <div data-testid="compaction-overview-slot" />
-          {/* The cut-point table is its own delivery. It will render the six
-              columns, the suggestion mark and the sparse note; this container is
-              where it mounts. Until then there is no row to click. */}
-          <div data-testid="compaction-table-slot" />
+          {/* The cut-point table: six columns, the suggestion mark and the
+              sparse note. It is handed the phase's own rows and the reader's
+              pick, and reports a pick by the row's engine index rather than by
+              its position -- the two differ, and the difference decides which
+              block is folded. */}
+          <div data-testid="compaction-table-slot">
+            <CompactionPreviewTable
+              blocks={phase.preview.blocks}
+              selectedIndex={selectedIndex}
+              suggestionIndex={phase.preview.suggestionIndex}
+              onSelect={selectRow}
+            />
+          </div>
         </>
       );
       break;
