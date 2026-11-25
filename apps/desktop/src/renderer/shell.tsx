@@ -9,7 +9,7 @@
  *   bootstrap sequence.
  */
 
-import { useEffect, useState, useSyncExternalStore, type ReactElement } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from "react";
 
 import type { LayoutDoc, LayoutState } from "@haruyuki/protocol";
 import { AppFrame, LocaleProvider, TopBar } from "@haruyuki/ui";
@@ -23,7 +23,14 @@ import { DEFAULT_LAYOUT } from "./default-layout.js";
 import { DiagnosticsPanel } from "./diagnostics-panel.js";
 import { ErrorBoundary, RendererErrorPage } from "./error-page.js";
 import { frameRegistry } from "./frame-registry.js";
-import { layoutView, publishLayout, subscribeLayout } from "./stores.js";
+import {
+  fillConversationParams,
+  layoutView,
+  publishLayout,
+  runtimeConversationIdentity,
+  subscribeLayout,
+  subscribeRuntimeConversation,
+} from "./stores.js";
 import { RuntimeGate } from "./runtime-gate-view.js";
 
 /**
@@ -42,6 +49,24 @@ import { RuntimeGate } from "./runtime-gate-view.js";
 export function Shell(): ReactElement {
   const [locale] = useState(boot.locale);
   const layout = useSyncExternalStore(subscribeLayout, () => layoutView);
+
+  // The pair the window is bound to: the status channel's answer once one has
+  // arrived, the boot URL's before that. It is the same resolution the feed and
+  // the scoped hosts use, so a tab stamped from it shows the conversation its
+  // neighbours do.
+  const liveConversation = useSyncExternalStore(
+    subscribeRuntimeConversation,
+    () => runtimeConversationIdentity,
+  );
+  const conversation = liveConversation === undefined ? boot.identity : liveConversation;
+
+  // The document the frame gets is the saved one plus the window's pair on the
+  // default conversation tab. Memoized on its two inputs so the frame does not
+  // see a new document on every render and re-apply it.
+  const doc = useMemo(
+    () => fillConversationParams(layout.doc, conversation),
+    [layout.doc, conversation],
+  );
 
   useEffect(() => {
     if (shellBridge === undefined) return;
@@ -138,7 +163,7 @@ export function Shell(): ReactElement {
                   />
                   <AppFrame
                     registry={frameRegistry}
-                    doc={layout.doc}
+                    doc={doc}
                     revision={layout.revision}
                     onLayoutChange={saveLayout}
                   />

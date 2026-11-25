@@ -14,7 +14,7 @@
  *   to stores that already exist rather than building a second copy.
  */
 
-import type { LayoutDoc } from "@haruyuki/protocol";
+import type { LayoutDoc, LayoutNode, LayoutTab } from "@haruyuki/protocol";
 
 import { APPROVALS_INSTANCE_ID } from "./approvals-host.js";
 import { createApprovalsStore } from "./approvals.js";
@@ -86,6 +86,80 @@ export function subscribeRuntimeConversation(listener: () => void): () => void {
   return () => {
     runtimeConversationListeners.delete(listener);
   };
+}
+
+/**
+ * The id the shared page layer registers the conversation page under.
+ *
+ * The default layout in this folder already names it, and the frame resolves it
+ * through the registry by the same string; the alternative is importing the page
+ * definition into a store module, which would make a store depend on a component
+ * tree for one constant.
+ */
+const CONVERSATION_PAGE_ID = "conversation";
+
+/**
+ * Put the window's conversation pair on the conversation page's tabs.
+ *
+ * Why the layout document, and not the open call
+ *   The conversation page is restored from the saved document as well as opened
+ *   by a click, and only the document reaches both. The page takes its instance
+ *   identity and its live subscription from these params, so the pair has to be
+ *   there before the frame builds a panel -- which is the render that hands the
+ *   frame its document.
+ *
+ * Why only a tab that names no conversation
+ *   An explicit id belongs to whoever opened the tab: a second pane may show a
+ *   conversation that is not the window's, and the page contract says that id
+ *   wins over the window. Overwriting it here would erase the opener's choice
+ *   and make the params precedence a lie. A tab that has none is the default
+ *   pane, which follows the window by design.
+ *
+ * Why the rest of the props are kept
+ *   `split` and `splitOf` belong to the opener, not to the window; only the pair
+ *   is added.
+ *
+ * @param doc the layout document the frame is about to render
+ * @param pair the conversation the window is bound to, or null before one exists
+ * @returns the document with the missing pairs filled in; the same reference
+ *   when there is no pair or no conversation tab needs one
+ */
+export function fillConversationParams(
+  doc: LayoutDoc,
+  pair: ConversationIdentity | null,
+): LayoutDoc {
+  if (pair === null) return doc;
+
+  const fillTab = (tab: LayoutTab): LayoutTab => {
+    if (tab.pageId !== CONVERSATION_PAGE_ID) return tab;
+
+    const existing = tab.props?.["conversationId"];
+
+    if (typeof existing === "string" && existing !== "") return tab;
+
+    return {
+      ...tab,
+      props: { ...(tab.props ?? {}), conversationId: pair.conversationId, agentId: pair.agentId },
+    };
+  };
+
+  const fillNode = (node: LayoutNode): LayoutNode => {
+    if (node.type === "panel") {
+      const tabs = node.tabs.map(fillTab);
+
+      return tabs.some((tab, index) => tab !== node.tabs[index]) ? { ...node, tabs } : node;
+    }
+
+    const children = node.children.map(fillNode);
+
+    return children.some((child, index) => child !== node.children[index])
+      ? { ...node, children }
+      : node;
+  };
+
+  const root = fillNode(doc.root);
+
+  return root === doc.root ? doc : { ...doc, root };
 }
 
 /**

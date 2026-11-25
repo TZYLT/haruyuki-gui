@@ -19,7 +19,14 @@
  *   policy, and a user would see the page move when a result arrived.
  */
 
-import { useCallback, useRef, useState, type CSSProperties, type ReactElement } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactElement,
+} from "react";
 
 import type { ApprovalEntity, SubagentEntity } from "@haruyuki/protocol";
 
@@ -117,6 +124,74 @@ const FOOTER_STACK: CSSProperties = {
 };
 
 /**
+ * How much of a conversation id a tab title carries.
+ *
+ * Eight characters is enough to tell two engine ids apart in a tab strip and
+ * short enough that the title still reads as a title beside a neighbouring tab.
+ */
+const SHORT_ID_LENGTH = 8;
+
+/**
+ * The mark a split view of a conversation adds to its title.
+ *
+ * A glyph rather than a word: it means the same thing in every locale, so the
+ * second view is distinguishable without a catalogue key that only this line
+ * would ever use.
+ */
+const SPLIT_MARK = "⧉";
+
+/**
+ * The tail of a conversation id, which is what a tab has room to show.
+ *
+ * Engine ids share a prefix within a family; the tail is the part that differs,
+ * so that is the part a reader comparing two tabs can actually use.
+ *
+ * @param conversationId the full id
+ * @returns its last {@link SHORT_ID_LENGTH} characters
+ */
+function shortConversationId(conversationId: string): string {
+  return conversationId.slice(-SHORT_ID_LENGTH);
+}
+
+/**
+ * Build the title one instance shows in its tab.
+ *
+ * The page has no conversation title of its own -- the engine's name for a
+ * conversation is not on this surface -- so the default title plus enough of the
+ * id to tell two conversations apart is what it can say honestly. The split mark
+ * is what tells two views of the same conversation apart.
+ *
+ * @param title the localized page title
+ * @param conversationId the conversation this instance shows
+ * @param split whether this instance is the split view
+ * @returns the tab title
+ */
+function conversationTabTitle(title: string, conversationId: string, split: boolean): string {
+  const base = `${title} · ${shortConversationId(conversationId)}`;
+
+  return split ? `${base} ${SPLIT_MARK}` : base;
+}
+
+/**
+ * The params the page reads back from the host's document.
+ *
+ * `conversationId` is the instance's conversation, put there by whichever host
+ * opened it; without one the page follows the window's own pair. `split` (and
+ * the opener's `splitOf`) name a second view of the same conversation, so the
+ * host's identity rules can tell "open it again" from "open it beside".
+ */
+export type ConversationPageParams = {
+  /** The conversation this instance shows; absent means "the window's". */
+  readonly conversationId?: string;
+  /** The agent that conversation belongs to, carried beside it for the host. */
+  readonly agentId?: string;
+  /** This instance is the split view of its conversation. */
+  readonly split?: boolean;
+  /** Which split view of the conversation this is, when the opener names one. */
+  readonly splitOf?: string;
+};
+
+/**
  * What the page needs in order to answer a waiting request.
  *
  * Deliberately a prop pair rather than something the page digs up for itself.
@@ -133,7 +208,7 @@ const FOOTER_STACK: CSSProperties = {
  * missing the page draws no bar and lets the composer carry the honest "this turn
  * is waiting for approval" sentence instead.
  */
-export type ConversationPageProps = PageProps & {
+export type ConversationPageProps = PageProps<ConversationPageParams> & {
   /**
    * The approval requests this conversation is waiting on, as the engine
    * reported them.
@@ -204,16 +279,49 @@ function ConversationPage(props: ConversationPageProps) {
   const transport = useConversationTransport();
   const [loadingOlder, setLoadingOlder] = useState(false);
 
+  /*
+   * The conversation this instance reads.
+   *
+   * The params win when the host put a pair there, because a host may open a
+   * second view of another conversation; without one the page follows the
+   * window, which is the only conversation a shell without a per-instance
+   * transport can show. The fallback is why a page opened by a host that has not
+   * learned the pair yet draws its normal states instead of an empty one.
+   */
+  const paramsConversationId =
+    typeof props.params?.conversationId === "string" && props.params.conversationId !== ""
+      ? props.params.conversationId
+      : null;
+  const conversationId = paramsConversationId ?? transport.conversationId;
+  const split = props.params?.split === true;
+
+  /*
+   * The tab's default title is the catalogue's; this effect is the only thing
+   * that makes two instances distinguishable, and it fires only when the facts
+   * it reads change. `setTitle` is deliberately not a dependency: the host hands
+   * a fresh closure on every render, and re-running on those would re-title the
+   * tab for no new information.
+   */
+  useEffect(() => {
+    // A host that renders the page without a tab has no sink for a title; the
+    // page still draws, so the sink is checked rather than assumed. The frame
+    // always supplies one, and it is what makes two instances distinguishable.
+    if (conversationId === null || typeof props.setTitle !== "function") return;
+
+    props.setTitle(conversationTabTitle(t("page.conversation.title"), conversationId, split));
+  }, [conversationId, split, t]);
+
   /** The element the conversation scrolls in, so the follow logic can watch it. */
   const scroller = useRef<HTMLElement | null>(null);
 
   const live = useConversationLive(
     {
-      conversationId: transport.conversationId,
+      conversationId,
       send: transport.send,
       stop: transport.stop,
       readDraft: transport.readDraft,
       writeDraft: transport.writeDraft,
+      active: props.active,
       scrollRef: scroller,
     },
     feed.blocks,
@@ -458,6 +566,7 @@ function ConversationPage(props: ConversationPageProps) {
             state={live.composer.state}
             error={live.composer.error}
             notice={noticeText(noticeCode, t)}
+            locked={live.locked}
           />
         </div>
       }
@@ -540,9 +649,29 @@ function noticeText(
 }
 
 /** Registration for the main conversation page. */
-export const conversationPage: PageDefinition = {
+export const conversationPage: PageDefinition<ConversationPageParams> = {
   id: "conversation",
   titleKey: "page.conversation.title",
   icon: "info",
+  allowMultiple: true,
+  /**
+   * Identify one conversation, and one split view of it.
+   *
+   * A plain reopen of the same conversation must land on the tab that already
+   * shows it, so the key is the conversation alone; a split request is a
+   * different intent and deliberately adds a suffix so it opens beside the first
+   * one. Params that name no conversation have no identity at all: a host must
+   * pass the conversation it wants, rather than two "whatever the window shows"
+   * requests collapsing into one tab.
+   *
+   * @param params the page's own params, without the tab's routing key
+   * @returns the instance key, or null when the params name no instance
+   */
+  instanceKey: (params) =>
+    typeof params.conversationId === "string"
+      ? `${params.conversationId}${
+          params.split === true ? `#split-${String(params.splitOf ?? "")}` : ""
+        }`
+      : null,
   component: ConversationPage,
 };
