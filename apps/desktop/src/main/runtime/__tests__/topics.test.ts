@@ -135,11 +135,21 @@ describe("readTopicBoundaries", () => {
 
     const reply = await readTopicBoundaries(invoke, REQUEST);
 
-    // The two fields a divider reads, and nothing else: the engine's block carries
+    // The three fields a divider reads, and nothing else: the engine's block carries
     // token counts and index ranges that no divider draws.
+    //
+    // Two positions, deliberately. `boundaryMessageId` is where the engine cut the
+    // context; `anchorMessageId` is where the marker was set. They differ here by
+    // three messages, which is the rewind the engine applies -- and the reason a
+    // divider drawn from the cut appeared earlier than the reader's mark.
     expect(reply).toEqual({
       boundaries: [
-        { boundaryMessageId: "m-1", title: "Setting up the project" },
+        {
+          boundaryMessageId: "m-1",
+          anchorMessageId: "m-4",
+          title: "Setting up the project",
+        },
+        // The trailing block ended at no marker, so it names no anchor.
         { boundaryMessageId: "m-5", title: null },
       ],
       error: null,
@@ -219,7 +229,11 @@ describe("registerTopicIpc", () => {
 
     await expect(listener?.({}, REQUEST)).resolves.toEqual({
       boundaries: [
-        { boundaryMessageId: "m-1", title: "Setting up the project" },
+        {
+          boundaryMessageId: "m-1",
+          anchorMessageId: "m-4",
+          title: "Setting up the project",
+        },
         { boundaryMessageId: "m-5", title: null },
       ],
       error: null,

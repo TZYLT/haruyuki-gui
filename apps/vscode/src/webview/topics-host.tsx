@@ -81,9 +81,13 @@ function readAnswer(raw: unknown): TopicReadAnswer | null {
     if (typeof boundaryMessageId !== "string" || boundaryMessageId === "") continue;
 
     const title = item["title"];
+    const anchor = item["anchorMessageId"];
 
     readings.push({
       boundaryMessageId,
+      // The place the marker was set, when the host sends one. The page draws the
+      // divider there and falls back to the cut otherwise.
+      ...(typeof anchor === "string" && anchor !== "" ? { anchorMessageId: anchor } : {}),
       title: typeof title === "string" ? title : null,
     });
   }

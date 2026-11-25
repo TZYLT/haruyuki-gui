@@ -137,3 +137,49 @@ describe("dividersFor", () => {
     );
   });
 });
+
+describe("where a divider sits, given a marker's anchor", () => {
+  it("draws at the anchor, not at the cut the engine computed from it", () => {
+    // The engine rewinds a boundary by a couple of user turns when it decides where
+    // the context is cut. The reader put the marker somewhere; showing them the
+    // cut instead moved the line backwards for no reason they could see.
+    const groups = groupByMessage([
+      blockAt("b1", "m-1"),
+      blockAt("b2", "m-3"),
+      blockAt("b3", "m-7"),
+    ]);
+
+    const dividers = dividersFor(
+      [topicBlock("m-1", "Probe topic"), { ...topicBlock("m-3", null), anchorMessageId: "m-7" }],
+      groups,
+    );
+
+    expect(dividers).toEqual([{ beforeMessageId: "m-7", title: "Probe topic" }]);
+  });
+
+  it("falls back to the cut when the anchor is not on this page", () => {
+    // A marker placed before the page's first message has no row to sit above. The
+    // cut is still a position the engine named, so the divider is drawn there
+    // rather than dropped.
+    const groups = groupByMessage([blockAt("b1", "m-1"), blockAt("b2", "m-5")]);
+
+    const dividers = dividersFor(
+      [topicBlock("m-1", "Probe topic"), { ...topicBlock("m-5", null), anchorMessageId: "m-0" }],
+      groups,
+    );
+
+    expect(dividers).toEqual([{ beforeMessageId: "m-5", title: "Probe topic" }]);
+  });
+
+  it("treats a null anchor as the cut, which is what a summariser marker carries", () => {
+    // A marker the engine created itself names no anchor: it was never a click.
+    const groups = groupByMessage([blockAt("b1", "m-1"), blockAt("b2", "m-5")]);
+
+    const dividers = dividersFor(
+      [topicBlock("m-1", "Probe topic"), { ...topicBlock("m-5", null), anchorMessageId: null }],
+      groups,
+    );
+
+    expect(dividers).toEqual([{ beforeMessageId: "m-5", title: "Probe topic" }]);
+  });
+});

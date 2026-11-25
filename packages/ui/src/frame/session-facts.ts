@@ -37,6 +37,13 @@ import type { SessionFacts } from "../page/session-facts.js";
 /** One block boundary, as a page draws a divider from it. */
 export interface TopicBoundaryReading {
   readonly boundaryMessageId: string;
+  /**
+   * Where the marker was placed, before the engine rewound the cut.
+   *
+   * Optional so a host that only knows the cut keeps working: the page falls back
+   * to `boundaryMessageId` then, which is what it always drew.
+   */
+  readonly anchorMessageId?: string | null;
   readonly title: string | null;
 }
 

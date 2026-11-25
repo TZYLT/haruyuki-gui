@@ -33,6 +33,8 @@ interface TopicReadAnswer {
   readonly conversationId: string;
   readonly boundaries?: readonly {
     readonly boundaryMessageId: string;
+    /** Where the marker was set, when the engine named one. */
+    readonly anchorMessageId?: string;
     readonly title: string | null;
   }[];
   readonly error?: string;

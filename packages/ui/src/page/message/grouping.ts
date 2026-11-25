@@ -44,6 +44,14 @@ import type { Block } from "@haruyuki/protocol";
  */
 export interface TopicBoundary {
   readonly boundaryMessageId: string;
+  /**
+   * Where the marker was placed, before the engine rewound it.
+   *
+   * Optional because an engine that created the marker itself names no anchor, and
+   * because a host that has not been updated should keep working: absent means
+   * "draw at the cut", which is what every caller did before this field existed.
+   */
+  readonly anchorMessageId?: string | null;
   readonly title: string | null;
 }
 
@@ -127,7 +135,22 @@ export function dividersFor(
     // the loop stops one short.
     if (title.length === 0) continue;
 
-    const before = next.boundaryMessageId;
+    // Where this divider belongs.
+    //
+    // The engine cuts the context a couple of user turns *before* the place
+    // somebody tagged, so a block carries two positions: the cut it was computed
+    // from and the anchor the marker was actually placed at. Drawing the cut is
+    // honest about the engine's arithmetic and surprising to the reader, who put
+    // the marker somewhere and then saw the line two turns earlier. The anchor is
+    // what they did; the cut is what the engine did with it.
+    //
+    // So the anchor wins when it is on the page. Falling back to the cut keeps a
+    // divider visible for a marker placed before the page's first message, where
+    // the anchor has no row to sit above.
+    // `undefined` and `null` both mean "the engine named no anchor", so the test is
+    // on the value rather than on one of the two absences.
+    const anchored = typeof next.anchorMessageId === "string" ? next.anchorMessageId : null;
+    const before = anchored !== null && onPage.has(anchored) ? anchored : next.boundaryMessageId;
 
     // Not on this page: the divider has no honest position, so it is not drawn.
     if (!onPage.has(before)) continue;

@@ -86,7 +86,11 @@ function isNonEmptyString(value: unknown): value is string {
 function readBoundary(raw: unknown): TopicBoundaryReading | null {
   if (typeof raw !== "object" || raw === null) return null;
 
-  const record = raw as { readonly boundaryMessageId?: unknown; readonly title?: unknown };
+  const record = raw as {
+    readonly boundaryMessageId?: unknown;
+    readonly anchorMessageId?: unknown;
+    readonly title?: unknown;
+  };
 
   if (!isNonEmptyString(record.boundaryMessageId)) return null;
 
@@ -94,7 +98,16 @@ function readBoundary(raw: unknown): TopicBoundaryReading | null {
 
   if (title !== null && typeof title !== "string") return null;
 
-  return { boundaryMessageId: record.boundaryMessageId, title };
+  // Carried, not derived: the page needs the place the marker was set as well as
+  // the cut the engine computed from it. A host that sends only the cut keeps
+  // working, because the field is omitted rather than invented.
+  const anchor = record.anchorMessageId;
+
+  return {
+    boundaryMessageId: record.boundaryMessageId,
+    ...(isNonEmptyString(anchor) ? { anchorMessageId: anchor } : {}),
+    title,
+  };
 }
 
 /**

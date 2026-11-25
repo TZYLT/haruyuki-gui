@@ -45,6 +45,18 @@ export interface TopicBlockView {
    * *next* block's boundary, using this block's title.
    */
   readonly boundaryMessageId: string;
+  /**
+   * Where the marker for this block was placed, before the engine rewound it.
+   *
+   * The engine moves a boundary back by a couple of user turns when it computes
+   * where the context is actually cut, so `boundaryMessageId` is the cut point
+   * rather than the place somebody tagged. A surface that draws the tag where the
+   * reader clicked reads this; one that draws the cut reads the field above.
+   *
+   * `null` for a marker the engine created itself (a summariser marker carries no
+   * anchor), and for a marker whose anchor is no longer in the conversation.
+   */
+  readonly anchorMessageId: string | null;
   readonly startIndex: number;
   readonly endIndex: number;
   readonly messageCount: number;
@@ -137,6 +149,7 @@ export function parseTopicIndex(value: unknown): ParsedTopicIndex {
       title: textOf(raw["title"]),
       markerId: textOf(raw["marker_id"]),
       boundaryMessageId,
+      anchorMessageId: textOf(raw["anchor_message_id"]),
       startIndex: numberOf(raw["start_index"], 0),
       endIndex: numberOf(raw["end_index"], 0),
       messageCount: numberOf(raw["message_count"], 0),

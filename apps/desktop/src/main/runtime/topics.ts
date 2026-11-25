@@ -146,13 +146,21 @@ export async function readTopicBoundaries(
 
   if (reply.completion !== "answered") return refused("the engine sent no topic index");
 
-  let boundaries: readonly { boundaryMessageId: string; title: string | null }[];
+  let boundaries: readonly {
+    boundaryMessageId: string;
+    anchorMessageId?: string;
+    title: string | null;
+  }[];
 
   try {
     const parsed = parseTopicIndex(reply.data);
 
     boundaries = parsed.blocks.map((block) => ({
       boundaryMessageId: block.boundaryMessageId,
+      // The place the marker was set, when the engine named one. Omitted rather
+      // than null so a reader that does not know the field still sees the shape it
+      // always did.
+      ...(block.anchorMessageId === null ? {} : { anchorMessageId: block.anchorMessageId }),
       title: block.title,
     }));
   } catch (error) {

@@ -32,6 +32,12 @@ import { parseTopicIndex, type CommandReply, type TopicBlockView } from "@haruyu
 export interface TopicBoundary {
   /** The first message of the block that begins here. */
   readonly boundaryMessageId: string;
+  /**
+   * Where the marker for this block was set, before the engine rewound the cut.
+   *
+   * Omitted when the engine named none, so the page falls back to the cut.
+   */
+  readonly anchorMessageId?: string;
   /** The topic that ended, or `null` when the engine named none. */
   readonly title: string | null;
 }
@@ -74,6 +80,7 @@ export function topicBoundariesOf(blocks: readonly TopicBlockView[]): readonly T
 
     boundaries.push({
       boundaryMessageId: block.boundaryMessageId,
+      ...(block.anchorMessageId === null ? {} : { anchorMessageId: block.anchorMessageId }),
       title: previous.title,
     });
   }
