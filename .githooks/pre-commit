@@ -9,7 +9,7 @@
 # Bypass:  git commit --no-verify
 #
 # Three checks; the first failure aborts the commit with exit code 1:
-#   1. eslint on the staged source files (.ts .mts .cts .js .mjs .cjs)
+#   1. eslint on the staged source files (.ts .mts .cts .tsx .js .mjs .cjs .jsx)
 #   2. the 1000-line per-file limit (node scripts/check-file-size.mjs, whole tree)
 #   3. prettier --check on the same staged source files
 #
@@ -55,11 +55,14 @@ set -f
 # The pathspecs are not needed for correctness (the loop below filters again)
 # but they keep the index read cheap on a large commit.
 staged=$(git diff --cached --name-only --diff-filter=ACMR -- \
-  '*.ts' '*.mts' '*.cts' '*.js' '*.mjs' '*.cjs') ||
+  '*.ts' '*.mts' '*.cts' '*.tsx' '*.js' '*.mjs' '*.cjs' '*.jsx') ||
   die "cannot read the staged file list (git diff --cached failed)"
 
 # Second filter, deliberately redundant with the git pathspecs: whatever reaches
 # the list, only existing files with a script extension are handed to the tools.
+# `tsx` and `jsx` are part of that set: the renderer is written in them, and while
+# they were missing here a whole component tree could be staged without either
+# check running.
 # A stray non-source path (README.md, .gitignore, ...) would otherwise make
 # prettier fail on "no parser could be inferred" and block an innocent commit.
 # The existence fallback also covers a staged path that is gone from the work
@@ -70,7 +73,7 @@ skipped=0
 for file in $staged; do
   [ -n "$file" ] || continue
   case $file in
-    *.ts|*.mts|*.cts|*.js|*.mjs|*.cjs) ;;
+    *.ts|*.mts|*.cts|*.tsx|*.js|*.mjs|*.cjs|*.jsx) ;;
     *) continue ;;
   esac
   if [ ! -f "$file" ]; then
