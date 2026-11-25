@@ -12,3 +12,9 @@ export const DRAFTS_LAYER = "page/drafts" as const;
 
 export { createDraftShare, type DraftShare, type DraftValue } from "./draft-share.js";
 export { useDraft } from "./use-draft.js";
+export {
+  DraftShareProvider,
+  useDraftShare,
+  useOptionalDraftShare,
+  type DraftShareProviderProps,
+} from "./DraftShareProvider.js";

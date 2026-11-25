@@ -8,7 +8,7 @@
  * those has a test that fails if its guard is removed.
  */
 
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider } from "../../i18n/index.js";
@@ -52,6 +52,22 @@ function show(overrides: Partial<ComposerProps> = {}): {
 /** The textarea the test types into. */
 function input(): HTMLTextAreaElement {
   return screen.getByTestId("composer-input") as HTMLTextAreaElement;
+}
+
+/**
+ * Put text into the box the way a keystroke would.
+ *
+ * A plain assignment does not reach a controlled input: React tracks the DOM
+ * value it last wrote, so the prototype setter is used to make the element look
+ * changed before the input event is dispatched.
+ *
+ * @param node the textarea to fill
+ * @param text the text it should hold
+ */
+function setText(node: HTMLTextAreaElement, text: string): void {
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+
+  setter?.call(node, text);
 }
 
 describe("Composer", () => {
@@ -126,5 +142,92 @@ describe("Composer", () => {
     show({ value: "", state: "stopped" });
 
     expect(screen.getByTestId("composer-hint").textContent).toContain("已中断");
+  });
+
+  it("locks the box and both actions without adding a sentence", () => {
+    show({ value: "held", locked: true });
+
+    // Read-only rather than disabled: the text is still there to select and
+    // copy, and the reader can put the caret in it.
+    expect(input().readOnly).toBe(true);
+    expect(input().disabled).toBe(false);
+    expect((screen.getByTestId("composer-send") as HTMLButtonElement).disabled).toBe(true);
+
+    // The focused panel is the explanation. A sentence such as "the input is in
+    // another panel" would describe a focus the reader can already see.
+    expect(screen.queryByTestId("composer-hint")).toBeNull();
+  });
+
+  it("does not send from a locked box", () => {
+    const onSend = vi.fn();
+
+    show({ value: "held", locked: true, onSend });
+
+    input().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("disables stopping while locked", () => {
+    show({ value: "", state: "streaming", locked: true });
+
+    expect((screen.getByTestId("composer-stop") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("marks an unread draft instead of drawing it as an empty one", () => {
+    show({ value: undefined });
+
+    expect(input().getAttribute("data-draft-state")).toBe("unread");
+    expect(input().getAttribute("aria-busy")).toBe("true");
+
+    // No placeholder: an empty draft invites typing, and this box has not been
+    // read yet. It is still typeable, because a host that never answers the read
+    // must not leave the reader with a keyboard that goes nowhere.
+    expect(input().placeholder).toBe("");
+    expect(input().readOnly).toBe(false);
+  });
+
+  it("draws a completed read of nothing as a known, empty box", () => {
+    show({ value: null });
+
+    expect(input().getAttribute("data-draft-state")).toBe("absent");
+    expect(input().getAttribute("aria-busy")).toBeNull();
+    expect(input().placeholder).not.toBe("");
+    expect(input().readOnly).toBe(false);
+  });
+
+  it("draws an empty draft as text the reader cleared", () => {
+    show({ value: "" });
+
+    expect(input().getAttribute("data-draft-state")).toBe("empty");
+    expect(input().value).toBe("");
+    expect(input().readOnly).toBe(false);
+  });
+
+  it("does not report a composing string, only the committed text", () => {
+    const onChange = vi.fn();
+
+    show({ value: "", onChange });
+
+    const box = input();
+
+    box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+
+    act(() => {
+      setText(box, "nihao");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    // The candidate is the IME's, not the draft's: mirroring it would put half a
+    // word into the shared store and into every other panel.
+    expect(onChange).not.toHaveBeenCalled();
+
+    act(() => {
+      setText(box, "你好");
+      box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    });
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("你好");
   });
 });

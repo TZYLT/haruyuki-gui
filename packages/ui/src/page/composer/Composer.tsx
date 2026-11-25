@@ -27,11 +27,33 @@
  *   chrome around one 32-pixel control. The composer's own two controls are
  *   drawn here so their type, spacing and disabled states come from the same
  *   rules as the box they sit beside.
+ *
+ * Why a locked composer says nothing about being locked
+ *   Two panels can show one conversation, and only the focused one may write:
+ *   they share one draft, and two writers would either merge two cursors (a
+ *   guess) or overwrite each other. The unfocused box is read-only, and that is
+ *   the whole explanation. A label such as "the input is in another panel" would
+ *   describe a focus the reader can see, so it is not drawn.
+ *
+ * Why the draft arrives as three states rather than as a string
+ *   A draft can be unread, known to be absent, or known text (possibly empty).
+ *   The composer must not turn "we have not read it yet" into an empty box that
+ *   invites typing as if the reader had cleared it: the first has not been
+ *   answered, the second is a fact. It therefore takes the state as it is, marks
+ *   the unread case, and never invents a value.
+ *
+ * Why composition does not reach the draft
+ *   An IME holds a candidate (half-typed pinyin, a kana run) before it commits.
+ *   Mirroring that intermediate string would put it in the shared draft and
+ *   therefore in every other panel, which then flashes a word that was never
+ *   written. Only committed text is handed on; the candidate stays in this box,
+ *   which is where the IME is drawing it anyway.
  */
 
 import { useCallback, useEffect, useRef, type ReactElement } from "react";
 
 import { useT } from "../../i18n/index.js";
+import type { DraftValue } from "../drafts/index.js";
 import { ensureComposerStyles } from "./styles.js";
 
 /** How tall the box may grow before it scrolls, in lines. */
@@ -48,9 +70,16 @@ export type ComposerState = "idle" | "sending" | "streaming" | "stopped";
 
 /** Props of {@link Composer}. */
 export interface ComposerProps {
-  /** The text this conversation's draft holds. */
-  readonly value: string;
-  /** Called on every keystroke, with the new text. */
+  /**
+   * The draft this conversation holds: text, `null` when the read found none,
+   * or `undefined` when it has not been read yet.
+   *
+   * Deliberately not coerced to a string before it arrives. The three states
+   * decide different things below, and a default `""` applied here would erase
+   * the difference before any render could show it.
+   */
+  readonly value: DraftValue;
+  /** Called on every keystroke with the committed text, so the draft can follow. */
   readonly onChange: (next: string) => void;
   /** Send the current text. Not called for empty or whitespace-only input. */
   readonly onSend: () => void;
@@ -58,6 +87,14 @@ export interface ComposerProps {
   readonly onStop: () => void;
   /** What the composer is doing; drives the buttons and the hint row. */
   readonly state: ComposerState;
+  /**
+   * Whether this instance may write.
+   *
+   * `true` renders the box read-only and disables both actions. It adds no
+   * sentence: the focused panel is the only one that accepts text, and the
+   * reader can see which one that is.
+   */
+  readonly locked?: boolean;
   /**
    * Why the last attempt failed, in the engine's own words.
    *
@@ -72,6 +109,14 @@ export interface ComposerProps {
    * than as a toast that they may miss.
    */
   readonly notice?: string | null;
+}
+
+/** How a draft looks at this moment, for the markup and for a test. */
+function draftStateOf(value: DraftValue): "unread" | "absent" | "empty" | "text" {
+  if (value === undefined) return "unread";
+  if (value === null) return "absent";
+
+  return value === "" ? "empty" : "text";
 }
 
 /** Whether the box may grow a line rather than scroll. */
@@ -98,9 +143,19 @@ export function Composer(props: ComposerProps): ReactElement {
   // been flushed by then. The state pair only drives the caret-less redraw.
   const composing = useRef(false);
 
+  const locked = props.locked === true;
+
+  // Unread is not empty. The box shows no text because there is none to show
+  // yet, so it does not offer the placeholder that an empty draft does; it stays
+  // typeable all the same, because a host that never answers the read must not
+  // leave the reader with a keyboard that goes nowhere.
+  const unread = props.value === undefined;
+  const text = props.value ?? "";
+
   const busy = props.state === "sending" || props.state === "streaming";
-  const canSend = props.value.trim() !== "" && !busy;
-  const canStop = props.state === "streaming";
+  const canSend = !locked && text.trim() !== "" && !busy;
+  const streaming = props.state === "streaming";
+  const canStop = streaming && !locked;
 
   const send = useCallback((): void => {
     if (!canSend) return;
@@ -114,10 +169,12 @@ export function Composer(props: ComposerProps): ReactElement {
     // copy of the line height, which the density switch owns.
     if (input.current === null) return;
 
-    input.current.rows = rowsFor(props.value);
-  }, [props.value]);
+    input.current.rows = rowsFor(text);
+  }, [text]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (locked) return;
+
     // A candidate picker's Enter is not a send. Both spellings of "composing"
     // are checked: the property is not present on every build, and the legacy
     // keyCode reports the same state for engines that never set it.
@@ -129,6 +186,32 @@ export function Composer(props: ComposerProps): ReactElement {
 
     event.preventDefault();
     send();
+  };
+
+  const onChange = (event: React.ChangeEvent<HTMLTextAreaElement>): void => {
+    // The candidate string is the IME's, not the draft's: it has not been
+    // committed, so it must not reach the shared store where another panel
+    // would read it as text the reader wrote. The native flag is probed rather
+    // than read directly because a plain change event's native event is typed
+    // as the base `Event`, and the property is not on every build anyway.
+    const native = event.nativeEvent;
+    const nativeComposing = "isComposing" in native && native.isComposing === true;
+
+    if (composing.current || nativeComposing) return;
+
+    props.onChange(event.target.value);
+  };
+
+  const onCompositionEnd = (event: React.CompositionEvent<HTMLTextAreaElement>): void => {
+    composing.current = false;
+
+    // Some builds commit the final text with composition's last input event
+    // rather than with one after it. Flushing here (and comparing, so the input
+    // event that may follow is a no-op) keeps the committed text from being
+    // lost in exactly the build where the change event is suppressed.
+    const next = event.currentTarget.value;
+
+    if (next !== text) props.onChange(next);
   };
 
   const hint =
@@ -143,7 +226,7 @@ export function Composer(props: ComposerProps): ReactElement {
             : null;
 
   return (
-    <div className="hz-composer" data-state={props.state}>
+    <div className="hz-composer" data-state={props.state} data-locked={locked ? "true" : undefined}>
       {hint === null ? null : (
         <p
           className="hz-composer__hint"
@@ -161,27 +244,29 @@ export function Composer(props: ComposerProps): ReactElement {
         <textarea
           ref={input}
           className="hz-composer__input"
-          value={props.value}
-          rows={rowsFor(props.value)}
-          placeholder={t("page.composer.placeholder")}
+          value={text}
+          rows={rowsFor(text)}
+          placeholder={unread ? undefined : t("page.composer.placeholder")}
           aria-label={t("page.composer.placeholder")}
+          aria-busy={unread ? true : undefined}
           data-testid="composer-input"
+          data-draft-state={draftStateOf(props.value)}
+          readOnly={locked}
           disabled={busy}
-          onChange={(event) => props.onChange(event.target.value)}
+          onChange={onChange}
           onKeyDown={onKeyDown}
           onCompositionStart={() => {
             composing.current = true;
           }}
-          onCompositionEnd={() => {
-            composing.current = false;
-          }}
+          onCompositionEnd={onCompositionEnd}
         />
         <div className="hz-composer__actions">
-          {canStop ? (
+          {streaming ? (
             <button
               type="button"
               className="hz-composer__stop"
               data-testid="composer-stop"
+              disabled={!canStop}
               onClick={props.onStop}
             >
               {t("page.composer.stop")}

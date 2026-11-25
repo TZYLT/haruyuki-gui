@@ -19,18 +19,58 @@
  *   A page that mounted with an empty box and filled it a moment later would show
  *   the reader their own text appearing twice. Writing on every keystroke would
  *   put a file write behind each one.
+ *
+ * Why the draft lives in the shared store
+ *   The same conversation can be open in two panels, and there is one unsent
+ *   sentence, not two. A page-local `useState` gave each panel its own copy: one
+ *   panel showed a draft the other did not, and which one the send button used
+ *   depended on which panel the reader happened to press. The store is keyed by
+ *   conversation, so a keystroke in one panel is visible in the other on the next
+ *   frame, and the page only decides what to draw.
+ *
+ * Why only the focused panel may write
+ *   Two writers on one text either have to merge two cursors (a guess about
+ *   where the other one was) or overwrite each other (typing eats typing). One
+ *   writer is the only arrangement that cannot lose a keystroke silently. The
+ *   other panels stay readable, and when focus moves the new one starts writing
+ *   at the next keystroke; there is nothing to confirm, because the reader's act
+ *   of moving focus is the decision.
+ *
+ * Why the box is not seeded while the read is in flight
+ *   The read is asynchronous. Seeding the store with the box's current text
+ *   would mark the conversation as known and make the stored draft lose -- so a
+ *   reader who did nothing would still lose their sentence. The store's own
+ *   `hydrate` writes only into an unread slot, and the composer sketches the
+ *   unread state rather than pretending it is empty.
  */
 
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import type { Block } from "@haruyuki/protocol";
 
+import {
+  createDraftShare,
+  useDraft,
+  useOptionalDraftShare,
+  type DraftShare,
+  type DraftValue,
+} from "../drafts/index.js";
 import { createScrollFollower, type ScrollFollower } from "../scroll-follow.js";
 import { useComposerState, type ComposerController, type SendOutcome } from "../use-composer.js";
 import { useLiveFeed } from "../live-feed.js";
 
 /** How long a keystroke waits before the draft is written, in milliseconds. */
 export const DRAFT_WRITE_DELAY_MS = 500;
+
+/**
+ * The store key a page uses before it has a conversation to key a draft by.
+ *
+ * It is not a conversation id and never goes to disk: a page whose conversation
+ * has not been created yet still accepts text, and that text is handed to the
+ * conversation when it appears. The value is not shaped like an engine id on
+ * purpose, so it cannot collide with one.
+ */
+export const UNCONNECTED_DRAFT_KEY = "\u0000unconnected";
 
 /** What the page must supply from its transport. */
 export interface ConversationLiveOptions {
@@ -44,6 +84,23 @@ export interface ConversationLiveOptions {
   readonly readDraft: (conversationId: string) => Promise<string | null>;
   /** Write one conversation's draft; the caller debounces. */
   readonly writeDraft: (conversationId: string, text: string) => Promise<void>;
+  /**
+   * Whether this instance is the focused one, from the page's `active` prop.
+   *
+   * Only the focused instance writes. Absent means the page has not been taught
+   * to pass it; the box then stays writable, because locking an instance on a
+   * missing fact would make every page that has not been updated read-only.
+   */
+  readonly active?: boolean;
+  /**
+   * The renderer's one draft share, when the caller wants to pass it directly.
+   *
+   * Normally the share arrives through {@link useOptionalDraftShare} -- the
+   * shell provides one above every page -- so a page needs no prop for it. This
+   * option exists for a test or a host that wires the share itself, and it wins
+   * over the provided one when both are present.
+   */
+  readonly drafts?: DraftShare;
   /** The element the conversation scrolls in, once it exists. */
   readonly scrollRef?: RefObject<HTMLElement | null>;
   /** Test seam: the delay before a draft write. */
@@ -52,10 +109,19 @@ export interface ConversationLiveOptions {
 
 /** Everything the page renders from. */
 export interface ConversationLive {
-  /** The text in the box. Controlled, because the draft is shared state. */
-  readonly draft: string;
-  /** Replace the draft and schedule its write. */
+  /**
+   * The draft in the box: text, `null` when a completed read found none, or
+   * `undefined` when nothing has been read or typed yet.
+   *
+   * The page hands this straight to the composer, which draws the three states
+   * differently. A page that wrote `draft ?? ""` here would report a failed read
+   * as an empty box and lose the distinction the store exists to keep.
+   */
+  readonly draft: DraftValue;
+  /** Replace the draft and schedule its write. Ignored while locked. */
   readonly setDraft: (next: string) => void;
+  /** Whether this instance is read-only because another one has the focus. */
+  readonly locked: boolean;
   /** The composer's state machine. */
   readonly composer: ComposerController;
   /** The blocks to draw, history first and the arriving turn after it. */
@@ -119,62 +185,101 @@ export function useConversationLive(
   history: readonly Block[],
 ): ConversationLive {
   const live = useLiveFeed();
-  const [draft, setDraftState] = useState("");
   // Following, until the reader scrolls away: a page that opens at the newest
   // message should not offer to go there.
   const [following, setFollowing] = useState(true);
 
-  /** The last text written per conversation, so a no-op change costs no file write. */
-  const lastWritten = useRef<string | null>(null);
+  const conversationId = options.conversationId;
+  const locked = options.active === false;
+
+  /**
+   * The share this page writes through.
+   *
+   * The normal path is the renderer's share, provided above every page by the
+   * shell: it is what makes two panels of one conversation agree. The explicit
+   * `drafts` option is the same seam for a test or a host that wires the share
+   * itself, and it wins when both are present.
+   *
+   * With neither, the page falls back to a private share so it still draws and
+   * still writes its own drafts. That is a degraded path, not a second design:
+   * a private share is single-panel correct and silently stops a second panel
+   * from agreeing, which is the failure the shared store exists to remove. A
+   * shell that wants the shared behaviour provides the share.
+   *
+   * The private share is not disposed on unmount: a StrictMode mount runs the
+   * cleanup and then mounts again with the same refs, so disposing there would
+   * leave the second mount reading a dead store and its typed text
+   * unrecoverable. Nothing outlives the component either way -- the share is
+   * reachable only from this ref, so the collector takes it with the page, and
+   * its listeners were detached by `useDraft` when the page went away.
+   */
+  const provided = useOptionalDraftShare();
+  const privateShare = useRef<DraftShare | null>(null);
+  const share = options.drafts ?? provided ?? (privateShare.current ??= createDraftShare());
+
+  /** The key this page's text lives under until a conversation id exists. */
+  const draftKey = conversationId ?? UNCONNECTED_DRAFT_KEY;
+
+  // The subscription is this page's read of the shared draft. It re-renders the
+  // page when any panel writes, which is the whole of the cross-panel sync.
+  const draft = useDraft(share, draftKey);
+
+  /**
+   * The last text written, together with the conversation it belongs to.
+   *
+   * The conversation is part of the record because a page can be switched from
+   * one conversation to another: a bare string would let the same sentence
+   * suppress the write in the second conversation.
+   */
+  const lastWritten = useRef<{
+    readonly conversationId: string;
+    readonly text: string;
+  } | null>(null);
 
   /** The pending write's timer, so a fast typist cannot queue a timer per key. */
   const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  /**
-   * Whether the reader has typed since this conversation was opened.
-   *
-   * The stored draft is read asynchronously, and filling it in afterwards would
-   * overwrite whatever was typed while that read was in flight -- which is the
-   * reader's own text, deleted on purpose by nobody.
-   */
-  const touched = useRef(false);
-
   /** The scroll follower, created once and kept: it holds the follow decision. */
   const follower = useRef<ScrollFollower | null>(null);
 
-  const conversationId = options.conversationId;
+  const writeDraft = options.writeDraft;
+  const draftDelayMs = options.draftDelayMs ?? DRAFT_WRITE_DELAY_MS;
 
   /** Schedule one draft write; a fast typist must not queue a timer per key. */
   const scheduleWrite = useCallback(
-    (text: string): void => {
-      if (conversationId === null) return;
-
+    (id: string, text: string): void => {
       if (pending.current !== null) clearTimeout(pending.current);
 
       pending.current = setTimeout(() => {
         pending.current = null;
 
-        if (lastWritten.current === text) return;
+        const previous = lastWritten.current;
 
-        lastWritten.current = text;
+        if (previous !== null && previous.conversationId === id && previous.text === text) return;
 
-        void options.writeDraft(conversationId, text).catch(() => {
+        lastWritten.current = { conversationId: id, text };
+
+        void writeDraft(id, text).catch(() => {
           // A draft that cannot be written is a lost draft, not a lost message:
           // the reader still has it on screen, and shouting about a failed save
           // would bury the failure that matters.
         });
-      }, options.draftDelayMs ?? DRAFT_WRITE_DELAY_MS);
+      }, draftDelayMs);
     },
-    [conversationId, options],
+    [draftDelayMs, writeDraft],
   );
 
   const setDraft = useCallback(
     (next: string): void => {
-      touched.current = true;
-      setDraftState(next);
-      scheduleWrite(next);
+      // The unfocused panel is a reader, not a writer: a programmatic change must
+      // not become the second writer the two panels would then have to merge.
+      if (locked) return;
+
+      share.set(draftKey, next);
+
+      if (conversationId !== null) scheduleWrite(conversationId, next);
     },
-    [scheduleWrite],
+    [conversationId, draftKey, locked, scheduleWrite, share],
   );
 
   const composer = useComposerState({
@@ -196,13 +301,14 @@ export function useConversationLive(
           pending.current = null;
         }
 
-        setDraftState("");
-        lastWritten.current = "";
+        share.clear(draftKey);
 
         // No conversation id is a page that has not been told what to store
         // against yet; there is no entry to clear in that case either.
         if (conversationId !== null) {
-          void options.writeDraft(conversationId, "").catch(() => {
+          lastWritten.current = { conversationId, text: "" };
+
+          void writeDraft(conversationId, "").catch(() => {
             // A clear that cannot be written leaves the sent text behind on disk.
             // Nothing can be done about it from here, and it is not worth shouting
             // over the send that already succeeded.
@@ -221,27 +327,46 @@ export function useConversationLive(
     if (conversationId === null) return;
 
     lastWritten.current = null;
-    touched.current = false;
+
+    // Text typed before the conversation existed belongs to it now, and it is
+    // the only copy: hand it over before the read, so a stored draft cannot win
+    // over something the reader wrote on purpose.
+    const waiting = share.get(UNCONNECTED_DRAFT_KEY);
+
+    if (
+      share.get(conversationId) === undefined &&
+      waiting !== undefined &&
+      waiting !== null &&
+      waiting !== ""
+    ) {
+      share.hydrate(conversationId, waiting);
+      share.clear(UNCONNECTED_DRAFT_KEY);
+    }
+
+    let cancelled = false;
 
     void options
       .readDraft(conversationId)
       .then((stored) => {
-        const text = stored ?? "";
+        // `stored` is `null` about as often as it is text: the read completed and
+        // there is no draft. It is handed over unchanged, because the store keeps
+        // "none stored" apart from "not read yet". A keystroke that landed while
+        // this read was in flight wins inside `hydrate`, without a flag here.
+        if (cancelled) return;
 
-        // The reader may have typed while the read was in flight. Their text
-        // wins: overwriting it would delete something they wrote on purpose, and
-        // the stored draft is only ever the starting point of a box they had not
-        // touched yet.
-        if (touched.current) return;
-
-        lastWritten.current = text;
-        setDraftState(text);
+        share.hydrate(conversationId, stored);
       })
       .catch(() => {
-        // No draft is the ordinary case for a new conversation, and a failure to
-        // read one must not stop the page from opening.
+        // A failed read leaves the slot unread, which is the truth, and the
+        // composer marks the box as unread and keeps it typeable. Recording
+        // `null` here would claim the conversation has no draft, and a later
+        // successful read could then no longer fill the box.
       });
-  }, [conversationId, options.readDraft]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId, options.readDraft, share]);
 
   // The follower, rebuilt only when the element it watches changes identity.
   useEffect(() => {
@@ -312,12 +437,15 @@ export function useConversationLive(
   }, [options.scrollRef]);
 
   const submit = useCallback((): void => {
-    const text = draft.trim();
+    const text = (draft ?? "").trim();
 
-    if (text === "") return;
+    // Nothing to send while the draft is unread or absent, and an unfocused
+    // panel must not send at all: its box is the reader's mirror, not a second
+    // writer racing the focused one.
+    if (text === "" || locked) return;
 
     void composer.send(text);
-  }, [composer, draft]);
+  }, [composer, draft, locked]);
 
   const jumpToLatest = useCallback((): void => {
     follower.current?.jumpToLatest();
@@ -373,6 +501,7 @@ export function useConversationLive(
   return {
     draft,
     setDraft,
+    locked,
     composer,
     blocks: mergeBlocks(history, live.blocks),
     streaming: live.streaming,
