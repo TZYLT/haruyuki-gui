@@ -138,6 +138,26 @@ rather than a release note; every later section is appended at release time.
 - A step of an answer that the engine resends from the start keeps the place the
   reader first saw it in, instead of moving to the end of the conversation and
   putting an intermediate step after the step that followed it.
+- Approving a request no longer leaves the strip saying it is still being
+  approved. The answer ends the wait when it is given, rather than when the tool
+  happens to finish, and a waiting request is no longer discarded because a
+  device snapshot stopped mentioning it while the engine was between states.
+- "Allow just this once" is offered even when the engine attached its own standing
+  option, instead of only when it attached none.
+- A tool call that needs no approval is drawn as running rather than as waiting
+  for an approval that will never appear.
+- A tool call's result is drawn when it arrives. The card used to stay on
+  "running" for good, because the engine marks the call's message finished when
+  the call is asked about, so the result arrived for a message already closed.
+- A call that is still running can be expanded to read its arguments, so a command
+  that hangs can be looked at instead of leaving only a label on screen. A call
+  still waiting for approval stays one line: it has produced nothing yet, and its
+  arguments are already on the strip.
+- A topic divider is drawn where the marker was set, not at the position the
+  engine rewinds to when it decides where to cut the context.
+- In the desktop shell, a turn that produces no streamed text now refreshes the
+  subagent runs and the topic index when the turn ends, so a divider appears
+  without a restart. The panel still refreshes on the text edge; see "Not yet".
 
 ### Not yet
 
