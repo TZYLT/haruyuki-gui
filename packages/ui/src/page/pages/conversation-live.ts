@@ -59,6 +59,8 @@ import { createScrollFollower, type ScrollFollower } from "../scroll-follow.js";
 import { useComposerState, type ComposerController, type SendOutcome } from "../use-composer.js";
 import { useLiveFeed } from "../live-feed.js";
 
+import { parseCompactionEntry } from "./compaction-entry.js";
+
 /** How long a keystroke waits before the draft is written, in milliseconds. */
 export const DRAFT_WRITE_DELAY_MS = 500;
 
@@ -93,6 +95,26 @@ export interface ConversationLiveOptions {
    */
   readonly active?: boolean;
   /**
+   * Whether a compaction of this conversation is in flight.
+   *
+   * Derived by the caller from the compaction phase, not owned here: the page
+   * must not learn the store's vocabulary. While true the box is read-only for
+   * the same reason an unfocused one is -- the reader should not send a message
+   * into the history that is being compacted -- and it says nothing, because
+   * the panel above the composer is already saying what is happening.
+   */
+  readonly compactionBusy?: boolean;
+  /**
+   * Ask for a compaction of this conversation, when the page is wired to one.
+   *
+   * The page only reports that the reader typed the command. Finding the
+   * conversation's owner, calling the command layer and drawing the panel all
+   * belong to the host: this page knows a conversation id and nothing else.
+   * Absent means the entry is not wired yet; the command then sends nothing
+   * rather than falling back to a message the engine would read as prose.
+   */
+  readonly onCompaction?: () => void;
+  /**
    * The renderer's one draft share, when the caller wants to pass it directly.
    *
    * Normally the share arrives through {@link useOptionalDraftShare} -- the
@@ -120,7 +142,10 @@ export interface ConversationLive {
   readonly draft: DraftValue;
   /** Replace the draft and schedule its write. Ignored while locked. */
   readonly setDraft: (next: string) => void;
-  /** Whether this instance is read-only because another one has the focus. */
+  /**
+   * Whether this instance is read-only because another one has the focus or a
+   * compaction of this conversation is in flight.
+   */
   readonly locked: boolean;
   /** The composer's state machine. */
   readonly composer: ComposerController;
@@ -138,7 +163,7 @@ export interface ConversationLive {
   readonly following: boolean;
   /** Scroll to the bottom and follow again. */
   readonly jumpToLatest: () => void;
-  /** Send what is in the box, and clear it only once it left. */
+  /** Send what is in the box, or run the one command it holds. */
   readonly submit: () => void;
   /** Whether the page has a conversation to send into at all. */
   readonly ready: boolean;
@@ -176,7 +201,7 @@ export function mergeBlocks(history: readonly Block[], live: readonly Block[]): 
 /**
  * Build the page's live half.
  *
- * @param options the transport verbs and the conversation
+ * @param options the transport verbs, the conversation and the compaction seams
  * @param history the blocks the feed already holds
  * @returns the draft, the turn and the scroll state
  */
@@ -190,7 +215,13 @@ export function useConversationLive(
   const [following, setFollowing] = useState(true);
 
   const conversationId = options.conversationId;
-  const locked = options.active === false;
+  const onCompaction = options.onCompaction;
+
+  // Read-only has two causes and one look: another instance holds the focus, or
+  // a compaction is rewriting the history this box would send into. Neither adds
+  // a sentence -- the panel above says what is happening, and a second line
+  // would be a second place the wording lives.
+  const locked = options.active === false || options.compactionBusy === true;
 
   /**
    * The share this page writes through.
@@ -282,6 +313,42 @@ export function useConversationLive(
     [conversationId, draftKey, locked, scheduleWrite, share],
   );
 
+  /**
+   * Drop the draft, now and on disk.
+   *
+   * One implementation, two callers: a message that left, and a command the page
+   * consumed instead. A second copy of this block in the command arm is exactly
+   * how `/compact` would be left in the box -- the arm that forgets to duplicate
+   * the debounce cancellation keeps a scheduled write alive, and the next Enter
+   * fires the command again.
+   *
+   * Written now, not through `scheduleWrite`: that debounce exists to spare a
+   * fast typist one disk write per key, and it is exactly wrong here. A reader
+   * who sends and closes the window within the delay would have the clear
+   * cancelled with the page, and the next launch would hand them back the
+   * sentence they just sent.
+   */
+  const clearDraft = useCallback((): void => {
+    if (pending.current !== null) {
+      clearTimeout(pending.current);
+      pending.current = null;
+    }
+
+    share.clear(draftKey);
+
+    // No conversation id is a page that has not been told what to store against
+    // yet; there is no entry to clear in that case either.
+    if (conversationId === null) return;
+
+    lastWritten.current = { conversationId, text: "" };
+
+    void writeDraft(conversationId, "").catch(() => {
+      // A clear that cannot be written leaves the sent text behind on disk.
+      // Nothing can be done about it from here, and it is not worth shouting
+      // over the send that already succeeded.
+    });
+  }, [conversationId, draftKey, share, writeDraft]);
+
   const composer = useComposerState({
     send: async (text) => {
       const outcome = await options.send(text);
@@ -289,32 +356,7 @@ export function useConversationLive(
       // The draft is cleared here rather than by the caller: this is the one
       // place that knows the message actually left, and clearing earlier would
       // destroy the text of a send that failed.
-      //
-      // Written now, not through `scheduleWrite`: that debounce exists to spare a
-      // fast typist one disk write per key, and it is exactly wrong here. A reader
-      // who sends and closes the window within the delay would have the clear
-      // cancelled with the page, and the next launch would hand them back the
-      // sentence they just sent.
-      if (outcome.kind !== "failed") {
-        if (pending.current !== null) {
-          clearTimeout(pending.current);
-          pending.current = null;
-        }
-
-        share.clear(draftKey);
-
-        // No conversation id is a page that has not been told what to store
-        // against yet; there is no entry to clear in that case either.
-        if (conversationId !== null) {
-          lastWritten.current = { conversationId, text: "" };
-
-          void writeDraft(conversationId, "").catch(() => {
-            // A clear that cannot be written leaves the sent text behind on disk.
-            // Nothing can be done about it from here, and it is not worth shouting
-            // over the send that already succeeded.
-          });
-        }
-      }
+      if (outcome.kind !== "failed") clearDraft();
 
       return outcome;
     },
@@ -439,13 +481,25 @@ export function useConversationLive(
   const submit = useCallback((): void => {
     const text = (draft ?? "").trim();
 
-    // Nothing to send while the draft is unread or absent, and an unfocused
-    // panel must not send at all: its box is the reader's mirror, not a second
-    // writer racing the focused one.
+    // Nothing to send while the draft is unread or absent, and an unfocused or
+    // compacting panel must not send at all: its box is the reader's mirror, not
+    // a second writer racing the focused one.
     if (text === "" || locked) return;
 
+    // The one input that is a command rather than a message. It never reaches the
+    // transport. With no handler wired nothing consumes it, so the draft stays in
+    // the box instead of disappearing into a page that cannot act on it.
+    if (parseCompactionEntry(text) === "prepare") {
+      if (onCompaction === undefined) return;
+
+      onCompaction();
+      clearDraft();
+
+      return;
+    }
+
     void composer.send(text);
-  }, [composer, draft, locked]);
+  }, [clearDraft, composer, draft, locked, onCompaction]);
 
   const jumpToLatest = useCallback((): void => {
     follower.current?.jumpToLatest();

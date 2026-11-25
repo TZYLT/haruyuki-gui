@@ -22,8 +22,11 @@ import { ConversationFeedProvider, type ConversationFeedValue } from "../convers
 import { LiveFeedProvider, type LiveFeedValue } from "../live-feed.js";
 import { LocaleProvider } from "../../i18n/index.js";
 import type { SendOutcome } from "../use-composer.js";
+import { Composer } from "../composer/index.js";
+import { createDraftShare, type DraftShare } from "../drafts/index.js";
 
 import { conversationPage } from "./conversation.js";
+import { useConversationLive, type ConversationLiveOptions } from "./conversation-live.js";
 
 /** A text block, which is what an answer is made of. */
 function text(id: string, messageId: string, body: string): Block {
@@ -362,5 +365,154 @@ describe("the conversation page's live half", () => {
     expect((screen.getByTestId("composer-input") as HTMLTextAreaElement).value).toBe(
       "please retry",
     );
+  });
+});
+
+/**
+ * The live half with a real composer: the page's composer wiring, without the
+ * page.
+ *
+ * The page does not inject the two compaction seams yet -- that is a separate
+ * wiring change -- so driving them through `conversationPage.component` is
+ * impossible without editing the page. This harness calls the same hook and draws
+ * the same `Composer` with the same props the page passes, which is what makes the
+ * readOnly and Enter assertions below about the real components rather than a
+ * mock.
+ */
+function LiveHarness(props: { readonly options: ConversationLiveOptions }): ReactElement {
+  const live = useConversationLive(props.options, []);
+
+  return (
+    <Composer
+      value={live.draft}
+      onChange={live.setDraft}
+      onSend={live.submit}
+      onStop={live.composer.stop}
+      state={live.composer.state}
+      locked={live.locked}
+    />
+  );
+}
+
+/**
+ * Mount the live half with a seeded draft and the given compaction seams.
+ *
+ * @param initialText what the box holds before the first keystroke
+ * @param settings whether the command is wired, and whether a compaction is busy
+ * @returns the send log, the draft writes and the command spy
+ */
+function mountLive(
+  initialText: string,
+  settings: {
+    readonly compactionBusy?: boolean;
+    readonly wired?: boolean;
+  } = {},
+): {
+  readonly sent: string[];
+  readonly written: Array<[string, string]>;
+  readonly compaction: ReturnType<typeof vi.fn>;
+  readonly share: DraftShare;
+} {
+  const sent: string[] = [];
+  const written: Array<[string, string]> = [];
+  const compaction = vi.fn();
+  const share = createDraftShare();
+
+  share.set("conv-1", initialText);
+
+  const options: ConversationLiveOptions = {
+    conversationId: "conv-1",
+    send: (text: string) => {
+      sent.push(text);
+
+      return Promise.resolve<SendOutcome>({ kind: "accepted" });
+    },
+    stop: (): void => undefined,
+    readDraft: () => Promise.resolve(null),
+    writeDraft: (conversationId, text) => {
+      written.push([conversationId, text]);
+
+      return Promise.resolve();
+    },
+    drafts: share,
+    ...(settings.wired === false ? {} : { onCompaction: compaction }),
+    ...(settings.compactionBusy === true ? { compactionBusy: true } : {}),
+  };
+
+  render(
+    <LocaleProvider locale="zh-CN">
+      <LiveFeedProvider value={liveWith([])}>
+        <LiveHarness options={options} />
+      </LiveFeedProvider>
+    </LocaleProvider>,
+  );
+
+  return { sent, written, compaction, share };
+}
+
+describe("the compaction entry", () => {
+  it("runs the command instead of sending it, and clears the box once", async () => {
+    const harness = mountLive("/compact");
+
+    act(() => {
+      screen.getByTestId("composer-send").click();
+    });
+
+    expect(harness.compaction).toHaveBeenCalledTimes(1);
+    expect(harness.sent).toEqual([]);
+    expect(harness.written).toContainEqual(["conv-1", ""]);
+
+    await waitFor(() => {
+      expect((screen.getByTestId("composer-input") as HTMLTextAreaElement).value).toBe("");
+    });
+
+    // An empty box cannot fire the command again: the clear is what makes a second
+    // Enter a no-op instead of a second prepare.
+    act(() => {
+      screen.getByTestId("composer-send").click();
+    });
+
+    expect(harness.compaction).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["/compact 3", "/compact --force", "/COMPACT", "/compactx", "/help"])(
+    "sends %s as an ordinary message",
+    (text) => {
+      const harness = mountLive(text);
+
+      act(() => {
+        screen.getByTestId("composer-send").click();
+      });
+
+      expect(harness.sent).toEqual([text]);
+      expect(harness.compaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("sends nothing when the entry is not wired, and keeps the draft", () => {
+    const harness = mountLive("/compact", { wired: false });
+
+    act(() => {
+      screen.getByTestId("composer-send").click();
+    });
+
+    expect(harness.compaction).not.toHaveBeenCalled();
+    expect(harness.sent).toEqual([]);
+    expect((screen.getByTestId("composer-input") as HTMLTextAreaElement).value).toBe("/compact");
+  });
+
+  it("is read-only while a compaction is in flight, and Enter sends nothing", () => {
+    const harness = mountLive("/compact", { compactionBusy: true });
+    const input = screen.getByTestId("composer-input") as HTMLTextAreaElement;
+
+    expect(input.readOnly).toBe(true);
+
+    act(() => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    expect(harness.compaction).not.toHaveBeenCalled();
+    expect(harness.sent).toEqual([]);
+    expect(input.value).toBe("/compact");
   });
 });
