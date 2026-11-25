@@ -2,17 +2,22 @@
  * The conversation boundaries around the frame.
  *
  * Why this is a module rather than part of the entry point
- *   These components are the two things whose nesting order is a decision: the feed
- *   wraps the frame, and the scoped hosts wrap the pages inside it so one conversation
- *   reads history, approvals, queue counts and live frames from the same pair. Keeping
- *   that order in one file is what makes it reviewable; `main.tsx` only places the
- *   result.
+ *   These components are the things whose nesting order is a decision: the feed
+ *   wraps the frame, the draft store wraps it too, and the scoped hosts wrap the
+ *   pages inside it so one conversation reads history, approvals, queue counts
+ *   and live frames from the same pair. Keeping that order in one file is what
+ *   makes it reviewable; `main.tsx` only places the result.
  */
 
-import { useMemo, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
+import { useMemo, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 
 import type { ContentUpdateBody } from "@haruyuki/protocol";
-import { LiveFeedProvider, type LiveFeedValue } from "@haruyuki/ui";
+import {
+  createDraftShare,
+  DraftShareProvider,
+  LiveFeedProvider,
+  type LiveFeedValue,
+} from "@haruyuki/ui";
 
 import { ApprovalsHost } from "./approvals-host.js";
 import { ConversationFeedHost } from "./conversation-feed-host.js";
@@ -84,6 +89,57 @@ export function ConversationFeedBoundary({ children }: { children: ReactNode }):
       </ApprovalsHost>
     </ConversationFeedHost>
   );
+}
+
+/**
+ * Give every page in the frame one draft store.
+ *
+ * Why the store is created here rather than by a page
+ *   The window has one draft per conversation, not one per panel: two panes of
+ *   the same conversation must show the same unsent sentence, and a page-local
+ *   store is exactly the silence that breaks when the second pane opens. The
+ *   boundary is mounted once for the window, so the lazy initialiser below runs
+ *   once and every page under it reads the same object.
+ *
+ * Why the boundary wraps the frame rather than the whole window
+ *   The frame is the only place a page is mounted: its dock renders one page
+ *   host per tab and keeps every pane of a split in that same React tree, while
+ *   the crash and diagnostics routes render no pages at all. The frame's own
+ *   props expose no slot between the frame and its pages, so this is the
+ *   innermost shell-side position that contains every page instance.
+ *
+ * Why the share is not disposed on unmount
+ *   StrictMode runs the cleanup and then mounts again with the same refs; a
+ *   dispose there would leave the second mount reading a dead store, and the
+ *   draft typed in that window would be unrecoverable. The store holds memory
+ *   only -- writing it to disk is the page transport's debounced job -- so the
+ *   window closing takes it with the JavaScript context, and there is nothing to
+ *   flush or release here.
+ *
+ * What must change before `FrameCapabilities.popout` becomes true
+ *   A popped-out panel can be rendered into another window, which is another
+ *   React root: context does not cross that boundary, so the page would silently
+ *   fall back to its private share and the two panes would stop agreeing while
+ *   both still looked correct. The share would have to move to a layer both
+ *   roots share, or reach the page through props, before popout is enabled.
+ *
+ * When two panes seem not to share a draft, check what they are showing
+ *   A restored tab takes its conversation from the layout the shell fills; if
+ *   that pair is stale, the two panes are drawing two different conversations
+ *   and their drafts are supposed to differ. That is a page-parameter question,
+ *   not a provider one, so check the pair before suspecting this boundary.
+ *
+ * @param props the frame that contains every page instance
+ * @returns the frame inside one draft store
+ */
+export function DraftShareBoundary({ children }: { children: ReactNode }): ReactElement {
+  // A lazy initialiser, not `useRef(createDraftShare())`: the ref form builds a
+  // share on every render and throws all but the first away, and `useMemo` is
+  // not a place to own a store React is free to drop. `useState`'s value
+  // survives StrictMode's cleanup/setup pair, which is why it is not disposed.
+  const [share] = useState(createDraftShare);
+
+  return <DraftShareProvider share={share}>{children}</DraftShareProvider>;
 }
 
 /**

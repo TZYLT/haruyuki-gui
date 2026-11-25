@@ -15,7 +15,7 @@ import type { LayoutDoc, LayoutState } from "@haruyuki/protocol";
 import { AppFrame, LocaleProvider, TopBar } from "@haruyuki/ui";
 
 import { BRIDGE_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS } from "../shared/bridge.js";
-import { ConversationFeedBoundary } from "./boundaries.js";
+import { ConversationFeedBoundary, DraftShareBoundary } from "./boundaries.js";
 import { boot, shellBridge } from "./boot.js";
 import { CommandSample } from "./CommandSample.js";
 import { CrashPage } from "./crash-page.js";
@@ -161,12 +161,23 @@ export function Shell(): ReactElement {
                       saveLayout(DEFAULT_LAYOUT);
                     }}
                   />
-                  <AppFrame
-                    registry={frameRegistry}
-                    doc={doc}
-                    revision={layout.revision}
-                    onLayoutChange={saveLayout}
-                  />
+                  {/*
+                   * The draft store wraps the frame and nothing else: every page
+                   * instance the dock mounts is a descendant, including the
+                   * second pane of a split, while the crash and diagnostics
+                   * routes never see it. The frame is the only page host on this
+                   * route, and its props have no slot to put a provider between
+                   * itself and its pages, so this is the closest enclosing
+                   * position the shell can choose.
+                   */}
+                  <DraftShareBoundary>
+                    <AppFrame
+                      registry={frameRegistry}
+                      doc={doc}
+                      revision={layout.revision}
+                      onLayoutChange={saveLayout}
+                    />
+                  </DraftShareBoundary>
                 </div>
               </ConversationFeedBoundary>
               {/*
