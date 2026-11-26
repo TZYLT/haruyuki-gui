@@ -312,6 +312,20 @@ describe("sanitizeBlock", () => {
     }
   });
 
+  it("drops a summary measurement of the wrong type instead of carrying it", () => {
+    // A known type rebuilds its shape from known fields, so a count that arrived
+    // as a string is dropped rather than cleaned into a field no reader can use.
+    const malformed = {
+      ...summaryBlock(),
+      compactionStats: { messagesCountBefore: "twelve", messagesCountAfter: 3 },
+    } as unknown as SummaryBlock;
+
+    const cleaned = sanitizeBlock(malformed) as SummaryBlock;
+
+    expect(cleaned.compactionStats).toEqual({ messagesCountAfter: 3 });
+    expect(cleaned.summary).toBe(summaryBlock().summary);
+  });
+
   it("keeps image bytes and urls verbatim without decoding or rewriting them", () => {
     const cleanBase64 = sanitizeBlock(imageBlock()) as ImageBlock;
     expect(cleanBase64.source).toEqual({

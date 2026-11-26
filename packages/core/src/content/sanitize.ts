@@ -167,6 +167,14 @@ export function sanitizeBlock(block: Block): Block {
         detail: asTextOrNull(block.detail),
       };
     }
+    // A summary is a type this version knows, so it gets its own case rather
+    // than falling through to the generic cleaner. The difference is not what
+    // the wire ends up carrying -- `toJsonSafe` cleans recursively either way --
+    // but what the next reader concludes: `default` is documented as the path
+    // for a block type this version does not understand, and a known type on it
+    // would read as still unrecognised. The shape is also rebuilt from the
+    // known fields here, so a measurement of the wrong type is dropped instead
+    // of being cleaned into an object nothing can use.
     case "summary": {
       const base = copyBase(block);
       const stats = summaryStatsSafe(block.compactionStats);
