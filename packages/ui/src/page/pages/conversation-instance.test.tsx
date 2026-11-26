@@ -102,54 +102,102 @@ function transport(overrides: Partial<ConversationTransport> = {}): Conversation
 }
 
 describe("the conversation instance key", () => {
+  /** The key the host compares for one set of params. */
+  const key = (params: ConversationPageParams): string | null =>
+    conversationPage.instanceKey?.(params) ?? null;
+
+  /** The definition as the host reads it: typed for its params, erased. */
+  const definition = conversationPage as unknown as PageDefinition;
+
+  /** One open tab, with the params the host built it from. */
+  const panel = (id: string, params: Record<string, unknown>): PanelIdentity => ({
+    id,
+    params: { pageId: "conversation", ...params },
+    api: { setActive: vi.fn() },
+  });
+
   it("allows more than one instance", () => {
     expect(conversationPage.allowMultiple).toBe(true);
   });
 
-  it("gives the same conversation the same key, and its split view another", () => {
-    const key = (params: ConversationPageParams): string | null =>
-      conversationPage.instanceKey?.(params) ?? null;
+  it("never returns null, so no params shape is left without an identity", () => {
+    // The contract pairs a null key with `allowMultiple: false`; this page allows
+    // several instances, so it has to name one for every request it can receive.
+    const shapes: ConversationPageParams[] = [
+      {},
+      { conversationId: "conv-a" },
+      { followsWindow: true, conversationId: "conv-a" },
+      { split: true },
+      { conversationId: "conv-a", split: true },
+      { conversationId: "conv-a", split: true, splitOf: "right" },
+    ];
 
+    for (const params of shapes) expect(key(params)).toEqual(expect.any(String));
+  });
+
+  it("gives the same conversation the same key, and a named split view another", () => {
     expect(key({ conversationId: "conv-a" })).toBe("conv-a");
     expect(key({ conversationId: "conv-a" })).toBe(key({ conversationId: "conv-a" }));
-    expect(key({ conversationId: "conv-a", split: true })).not.toBe(
+
+    // `splitOf` is what names a second view; without it there is nothing stable to
+    // anchor a second identity to.
+    expect(key({ conversationId: "conv-a", split: true, splitOf: "right" })).not.toBe(
       key({ conversationId: "conv-a" }),
     );
-    // Two split views are different intents too, which is what `splitOf` names.
-    expect(key({ conversationId: "conv-a", split: true, splitOf: "right" })).not.toBe(
-      key({ conversationId: "conv-a", split: true }),
+    expect(key({ conversationId: "conv-a", split: true, splitOf: "left" })).not.toBe(
+      key({ conversationId: "conv-a", split: true, splitOf: "right" }),
+    );
+    expect(key({ conversationId: "conv-a", split: true, splitOf: "right" })).toBe(
+      key({ conversationId: "conv-a", split: true, splitOf: "right" }),
     );
   });
 
-  it("names no instance when the params name no conversation", () => {
-    expect(conversationPage.instanceKey?.({})).toBeNull();
-    expect(conversationPage.instanceKey?.({ split: true })).toBeNull();
+  it("keeps two conversations apart", () => {
+    expect(key({ conversationId: "conv-a" })).not.toBe(key({ conversationId: "conv-b" }));
   });
 
-  it("focuses the open tab on a plain reopen and opens beside it on a split", () => {
-    const open: PanelIdentity[] = [
-      {
-        id: "conversation-1",
-        params: { pageId: "conversation", conversationId: "conv-a" },
-        api: { setActive: vi.fn() },
-      },
-    ];
-    // The definition is typed for its own params; the host reads it erased.
-    const definition = conversationPage as unknown as PageDefinition;
+  it("gives a tab that follows the window the same identity as a request that names none", () => {
+    // The shell marks the tab it filled; the picker opens with no params at all.
+    // They are the same instance, and the key has to say so or every picker click
+    // opens a duplicate of the tab that is already on screen.
+    expect(key({ followsWindow: true, conversationId: "conv-a" })).toBe(key({}));
+
+    // A conversation an opener pinned is a different instance, whatever the window
+    // is bound to.
+    expect(key({ conversationId: "conv-a" })).not.toBe(key({}));
+  });
+
+  it("focuses the tab already showing the window when the picker opens with no params", () => {
+    const restored = panel("conversation-1", {
+      conversationId: "conv-a",
+      agentId: "agent-a",
+      followsWindow: true,
+    });
+    const pinned = panel("conversation-2", { conversationId: "conv-b" });
+
+    // The second open lands on the instance that is already there, rather than
+    // creating a third tab that would show the same conversation.
+    expect(instanceOf([restored, pinned], definition, {})).toBe(restored);
+
+    // And a request that names nothing does not land on a pinned tab.
+    expect(instanceOf([pinned], definition, {})).toBeUndefined();
+
+    expect(sameInstance(definition, {}, {})).toBe(true);
+  });
+
+  it("focuses on a plain reopen or an unnamed split, and opens beside on a named one", () => {
+    const open: PanelIdentity[] = [panel("conversation-1", { conversationId: "conv-a" })];
 
     expect(instanceOf(open, definition, { conversationId: "conv-a" })).toBe(open[0]);
-    expect(instanceOf(open, definition, { conversationId: "conv-a", split: true })).toBeUndefined();
 
+    // An unnamed split is the conversation again: with no second name to key on, it
+    // must focus rather than mint a tab whose identity would move after a restart.
+    expect(instanceOf(open, definition, { conversationId: "conv-a", split: true })).toBe(open[0]);
+
+    // A named split is a different instance, so the host opens beside it.
     expect(
-      sameInstance(definition, { conversationId: "conv-a" }, { conversationId: "conv-a" }),
-    ).toBe(true);
-    expect(
-      sameInstance(
-        definition,
-        { conversationId: "conv-a" },
-        { conversationId: "conv-a", split: true },
-      ),
-    ).toBe(false);
+      instanceOf(open, definition, { conversationId: "conv-a", split: true, splitOf: "right" }),
+    ).toBeUndefined();
   });
 });
 

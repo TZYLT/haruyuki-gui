@@ -115,9 +115,17 @@ const CONVERSATION_PAGE_ID = "conversation";
  *   and make the params precedence a lie. A tab that has none is the default
  *   pane, which follows the window by design.
  *
+ * Why the filled tab is marked
+ *   The pair is a cached value, not the tab's identity: the tab follows the window,
+ *   and the page has to be able to tell it apart from an opener that pinned a
+ *   conversation. `followsWindow` is that statement. Without it the restored tab
+ *   would key on a concrete conversation while a fresh "whatever the window shows"
+ *   request keys on the window, and the request would open a duplicate of a tab
+ *   that is already there.
+ *
  * Why the rest of the props are kept
  *   `split` and `splitOf` belong to the opener, not to the window; only the pair
- *   is added.
+ *   and the marker are added.
  *
  * @param doc the layout document the frame is about to render
  * @param pair the conversation the window is bound to, or null before one exists
@@ -139,7 +147,12 @@ export function fillConversationParams(
 
     return {
       ...tab,
-      props: { ...(tab.props ?? {}), conversationId: pair.conversationId, agentId: pair.agentId },
+      props: {
+        ...(tab.props ?? {}),
+        conversationId: pair.conversationId,
+        agentId: pair.agentId,
+        followsWindow: true,
+      },
     };
   };
 
@@ -165,24 +178,27 @@ export function fillConversationParams(
 /**
  * The props a tab gets from the window rather than from whoever opened it.
  *
- * The pair is resolved at runtime from the runtime's own answer, so a copy in the
- * saved document can only be a copy of what the previous window knew. Restoring
- * it would make a tab show the conversation a window was bound to last time even
- * after this window has bound another.
+ * The pair is resolved at runtime from the runtime's own answer, and the marker
+ * says the tab follows the window. A copy in the saved document can therefore only
+ * be a copy of what the previous window knew. Restoring it would make a tab show
+ * the conversation a window was bound to last time even after this window has bound
+ * another, and the marker would name a window that no longer exists.
  */
-const DERIVED_TAB_PROPS: readonly string[] = ["conversationId", "agentId"];
+const DERIVED_TAB_PROPS: readonly string[] = ["conversationId", "agentId", "followsWindow"];
 
 /**
- * Remove the window's derived conversation pair, on the way in or out of the file.
+ * Remove the window's derived conversation props, on the way in or out of the file.
  *
- * One rule with two callers: the read path drops a pair a previous window left in
- * the document (ignoring it, not refusing the document, so an older file still
- * opens), and the save path never writes one. What stays is the opener's own
- * choice -- `split` and `splitOf` -- which is not derivable, so it has to survive
- * a restart or the second pane comes back as a plain one.
+ * One rule with two callers: the read path drops what a previous window left in the
+ * document (ignoring it, not refusing the document, so an older file still opens),
+ * and the save path never writes it. What stays is the opener's own choice --
+ * `split` and `splitOf` -- which is not derivable, so it has to survive a restart or
+ * the second pane comes back as a plain one.
  *
- * The whole pair goes rather than just the conversation: an `agentId` beside no
- * conversation names an owner for a conversation that is not in the document.
+ * The whole group goes rather than just the conversation: an `agentId` beside no
+ * conversation names an owner for a conversation that is not in the document, and
+ * the marker says "follows the window", which is true of the window that wrote it
+ * and not of the next one.
  *
  * @param doc the layout document, filled or not
  * @returns the document without derived props; the same reference when it carries

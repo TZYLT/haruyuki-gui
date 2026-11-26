@@ -145,6 +145,17 @@ const SHORT_ID_LENGTH = 8;
 const SPLIT_MARK = "⧉";
 
 /**
+ * The identity of the tab that follows the window's conversation.
+ *
+ * A tab opened without params does not name a conversation; it shows whichever one
+ * the window is bound to, and that is one instance, not "no instance". The value is
+ * not shaped like an engine id, so it cannot collide with one, and it is never
+ * persisted: the document stores what the opener named, and the shell marks a
+ * window tab when it fills the pair in.
+ */
+const WINDOW_INSTANCE_KEY = "\u0000window";
+
+/**
  * The tail of a conversation id, which is what a tab has room to show.
  *
  * Engine ids share a prefix within a family; the tail is the part that differs,
@@ -179,19 +190,37 @@ function conversationTabTitle(title: string, conversationId: string, split: bool
 /**
  * The params the page reads back from the host's document.
  *
- * `conversationId` is the instance's conversation, put there by whichever host
- * opened it; without one the page follows the window's own pair. `split` (and
- * the opener's `splitOf`) name a second view of the same conversation, so the
- * host's identity rules can tell "open it again" from "open it beside".
+ * `conversationId` is the conversation this instance draws. On a tab that follows
+ * the window it is the pair the shell stamped there, not the tab's identity; an
+ * opener that names its own conversation leaves `followsWindow` unset and pins the
+ * tab to that id. `split` (and the opener's `splitOf`) name a second view of the
+ * same conversation, so the host's identity rules can tell "open it again" from
+ * "open it beside".
  */
 export type ConversationPageParams = {
   /** The conversation this instance shows; absent means "the window's". */
   readonly conversationId?: string;
   /** The agent that conversation belongs to, carried beside it for the host. */
   readonly agentId?: string;
+  /**
+   * This tab follows the window rather than naming a conversation of its own.
+   *
+   * Written by the shell beside the pair it stamps into a tab that named none, and
+   * stripped before the document is saved, so it never outlives the window that
+   * derived it. It is what keeps the tab's identity "the window's view" even though
+   * the pair beside it is a concrete conversation: without it, the tab the shell
+   * restored and a fresh "whatever the window shows" request would look like two
+   * different instances, and the request would open a duplicate.
+   */
+  readonly followsWindow?: boolean;
   /** This instance is the split view of its conversation. */
   readonly split?: boolean;
-  /** Which split view of the conversation this is, when the opener names one. */
+  /**
+   * Which split view of the conversation this is, when the opener names one.
+   *
+   * An unnamed split has no stable name to anchor a second identity to, so it
+   * carries the conversation's own identity instead of inventing one.
+   */
   readonly splitOf?: string;
 };
 
@@ -754,23 +783,39 @@ export const conversationPage: PageDefinition<ConversationPageParams> = {
   icon: "info",
   allowMultiple: true,
   /**
-   * Identify one conversation, and one split view of it.
+   * Identify one instance: the window's view, one conversation, or one named split.
    *
-   * A plain reopen of the same conversation must land on the tab that already
-   * shows it, so the key is the conversation alone; a split request is a
-   * different intent and deliberately adds a suffix so it opens beside the first
-   * one. Params that name no conversation have no identity at all: a host must
-   * pass the conversation it wants, rather than two "whatever the window shows"
-   * requests collapsing into one tab.
+   * Why every params shape names an instance
+   *   A tab that names no conversation follows the window, which is one
+   *   conversation at a time; two "whatever the window shows" requests are the same
+   *   instance, not two. Returning `null` here made the host open a duplicate on
+   *   every such request, and the contract pairs a null key with
+   *   `allowMultiple: false`, which this page cannot declare. The window's key is
+   *   marked so it cannot collide with an engine id.
+   *
+   * Why a split only changes the key when it is named
+   *   The suffix exists to tell a second view of one conversation from the first,
+   *   and only `splitOf` gives that view a stable name. An unnamed split has none,
+   *   and inventing a sequence number would hand the same tab a different identity
+   *   after a restart. It therefore carries the conversation's identity, so a
+   *   reopen focuses it; an opener that wants a second pane names it.
    *
    * @param params the page's own params, without the tab's routing key
-   * @returns the instance key, or null when the params name no instance
+   * @returns the instance key; never null, because every params shape names either
+   *   a conversation or the window's view
    */
-  instanceKey: (params) =>
-    typeof params.conversationId === "string"
-      ? `${params.conversationId}${
-          params.split === true ? `#split-${String(params.splitOf ?? "")}` : ""
-        }`
-      : null,
+  instanceKey: (params) => {
+    const named =
+      typeof params.conversationId === "string" && params.conversationId !== ""
+        ? params.conversationId
+        : null;
+    const base = params.followsWindow === true || named === null ? WINDOW_INSTANCE_KEY : named;
+    const splitOf =
+      params.split === true && typeof params.splitOf === "string" && params.splitOf !== ""
+        ? params.splitOf
+        : null;
+
+    return splitOf === null ? base : `${base}#split-${splitOf}`;
+  },
   component: ConversationPage,
 };

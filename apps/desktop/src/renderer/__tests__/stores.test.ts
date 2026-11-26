@@ -4,9 +4,11 @@
  * The conversation page reads its instance identity and its live subscription
  * from its own params, and the desktop owns one conversation per window. Filling
  * that pair into the saved document is therefore the only way the page ever sees
- * it; these cases pin the three rules the fill must keep: the window's pair is
- * written only where the opener named none, an explicit id is never overwritten,
- * and the input document is not mutated.
+ * it; these cases pin the rules the fill must keep: the window's pair is written
+ * only where the opener named none, an explicit id is never overwritten, the filled
+ * tab is marked as following the window, and the input document is not mutated. The
+ * other half -- what may reach the file -- is the strip: derived props go, and an
+ * opener's own props stay.
  */
 
 import { describe, expect, it, vi } from "vitest";
@@ -53,8 +55,21 @@ describe("fillConversationParams", () => {
     const filled = fillConversationParams(layout([tab("conversation")]), PAIR);
 
     expect(filled).toMatchObject({
-      root: { tabs: [{ props: { conversationId: "conv-a", agentId: "agent-a" } }] },
+      root: {
+        tabs: [{ props: { conversationId: "conv-a", agentId: "agent-a", followsWindow: true } }],
+      },
     });
+  });
+
+  it("marks the tab it filled as following the window", () => {
+    const filled = fillConversationParams(layout([tab("conversation")]), PAIR);
+
+    // The pair is a cached value, not the tab's identity: without the marker, the
+    // page would key this tab on a concrete conversation and a picker click with no
+    // params would open a duplicate of it.
+    const props = filled.root.type === "panel" ? filled.root.tabs[0]?.props : undefined;
+
+    expect(props?.["followsWindow"]).toBe(true);
   });
 
   it("keeps an explicit conversation, because the opener's id wins", () => {
@@ -63,6 +78,11 @@ describe("fillConversationParams", () => {
 
     expect(filled).toBe(explicit);
     expect(filled).toMatchObject({ root: { tabs: [{ props: { conversationId: "conv-b" } }] } });
+
+    // A pinned tab is not marked: the mark means "the window filled this in".
+    const props = filled.root.type === "panel" ? filled.root.tabs[0]?.props : undefined;
+
+    expect(props?.["followsWindow"]).toBeUndefined();
   });
 
   it("keeps the other props the opener stored", () => {
@@ -135,6 +155,16 @@ describe("stripDerivedConversationParams", () => {
     // the next window resolves its own.
     expect(saved.root).toMatchObject({ tabs: [{ pageId: "conversation" }] });
     expect(saved.root.type === "panel" ? saved.root.tabs[0]?.props : undefined).toBeUndefined();
+  });
+
+  it("drops the window's marker before the document is saved", () => {
+    const persisted = layout([tab("conversation", { followsWindow: true })]);
+
+    // The marker says "the window filled this in", which is true of the window that
+    // wrote it and of no later one.
+    expect(stripDerivedConversationParams(persisted).root).toMatchObject({
+      tabs: [{ pageId: "conversation" }],
+    });
   });
 
   it("keeps the props the opener chose, because they cannot be derived", () => {
