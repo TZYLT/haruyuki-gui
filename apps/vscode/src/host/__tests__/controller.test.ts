@@ -181,7 +181,7 @@ const panel = {
         if (!panel.linksByPage.has(pageId) && link !== undefined) {
           panel.linksByPage.set(
             pageId,
-            link({ webview: webviewFor(pageId) } as never, pageId as never),
+            link({ webview: webviewFor(pageId) } as never, pageId as never, null),
           );
         }
 

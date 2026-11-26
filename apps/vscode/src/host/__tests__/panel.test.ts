@@ -1,25 +1,30 @@
 /**
- * The panel host: one panel per page, one document each, one frame path each.
+ * The panel host: one panel per page instance, one document each, one frame path
+ * each.
  *
  * The editor is doubled, not launched. Four API members are all this module can
  * observe -- `Uri.joinPath`, `ViewColumn`, `window.createWebviewPanel` and the
  * panel it returns -- so a recording double is the whole fixture, and each case
  * can assert what the editor would have seen.
  *
- * Three claims this file exists for. One panel per page: opening the same page
- * twice must create once and reveal once, because a second document of one page
- * is two drafts with nothing on screen to say which one the core answers. Pages
- * are independent: closing one page's tab must not free another page's replay
- * point, and that is the failure a single shared handle produces. And the
- * retained context: the option has to be `true` at the creation site, because the
- * editor reads it once and cannot be told later -- a panel that is rebuilt on
- * every tab switch is a reload the user sees.
+ * Three claims this file exists for. One panel per page *instance*: opening two
+ * different instances of one page (two conversations, two named splits) must
+ * create two tabs, while opening one instance twice must reveal the tab that
+ * already shows it -- a second document of one instance is two drafts with
+ * nothing on screen to say which one the core answers. Pages are otherwise
+ * independent: closing one tab must not free another tab's replay point, and that
+ * includes two tabs of the same page. And the panel's own state: `active` and
+ * `visible` come from the editor's view-state events rather than from a constant,
+ * and the retained context has to be `true` at the creation site, because the
+ * editor reads it once and cannot be told later.
  */
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { PageId } from "@haruyuki/ui";
 
 /** One recorded call into the editor's API. */
 interface Recorded {
@@ -47,6 +52,8 @@ interface FakePanel {
   fireMessage(raw: unknown): void;
   /** Fire a visibility change, as switching tabs would. */
   fireViewState(visible: boolean): void;
+  /** Fire an active change that leaves the panel visible, as a split would. */
+  fireActive(active: boolean): void;
   /** Fire the disposal listener, as the user closing the tab would. */
   fireDispose(): void;
 }
@@ -115,6 +122,7 @@ vi.mock("vscode", () => {
         let revealed = 0;
         let disposeCalls = 0;
         let visible = true;
+        let active = true;
 
         const panel: FakePanel = {
           options,
@@ -128,8 +136,10 @@ vi.mock("vscode", () => {
             set html(next: string) {
               html = next;
             },
-            postMessage(): void {
-              editor.calls.push({ member: "postMessage", args: [index] });
+            postMessage(message: unknown): void {
+              // The payload is recorded, not just the call: several messages
+              // share this member and a case has to say which one it means.
+              editor.calls.push({ member: "postMessage", args: [index, message] });
             },
             asWebviewUri(uri: UriLike): UriLike {
               editor.calls.push({ member: "asWebviewUri", args: [uri] });
@@ -168,8 +178,23 @@ vi.mock("vscode", () => {
           fireViewState(next: boolean): void {
             visible = next;
 
+            // A panel that becomes visible is the front tab of its column, and a
+            // hidden one is not in front of anything. A pane that is on screen
+            // without being in front is the split case, produced by `fireActive`.
+            active = next;
+
             for (const listener of [...viewStateListeners]) {
               listener({ webviewPanel: { visible: next } });
+            }
+          },
+          fireActive(next: boolean): void {
+            active = next;
+
+            // A panel cannot be in front of a column it is not in.
+            if (next) visible = true;
+
+            for (const listener of [...viewStateListeners]) {
+              listener({ webviewPanel: { visible } });
             }
           },
           fireDispose(): void {
@@ -215,6 +240,9 @@ vi.mock("vscode", () => {
           get visible(): boolean {
             return visible;
           },
+          get active(): boolean {
+            return active;
+          },
         };
 
         editor.panels.push(panel);
@@ -225,7 +253,13 @@ vi.mock("vscode", () => {
   };
 });
 
-import { createPanelHost, PANEL_TITLE, PANEL_VIEW_TYPE, type PanelLink } from "../panel.js";
+import {
+  createPanelHost,
+  PANEL_TITLE,
+  PANEL_VIEW_TYPE,
+  type PanelLink,
+  type PanelPageRules,
+} from "../panel.js";
 
 /**
  * Build a host with a template that needs no build tree.
@@ -233,12 +267,19 @@ import { createPanelHost, PANEL_TITLE, PANEL_VIEW_TYPE, type PanelLink } from ".
  * @param language the editor's language tag
  * @param link the two directions the assembly would hand over, when a case is
  *   about them
+ * @param titles the page titles, when a case is about them
+ * @param rules extra instance rules a case injects for a page of its own
  * @returns the host and the sink it logs into
  */
 function createHost(
   language = "zh-cn",
-  link?: (panel: { readonly webview: unknown }) => PanelLink,
+  link?: (
+    panel: { readonly webview: unknown },
+    pageId: PageId,
+    instanceKey: string | null,
+  ) => PanelLink,
   titles?: Record<string, string>,
+  rules?: PanelPageRules,
 ): { readonly host: ReturnType<typeof createPanelHost>; readonly lines: string[] } {
   const lines: string[] = [];
 
@@ -253,6 +294,7 @@ function createHost(
       '<script type="module" src="./assets/index-x.js"></script></body></html>',
     ...(link === undefined ? {} : { createLink: link }),
     ...(titles === undefined ? {} : { titles }),
+    ...(rules === undefined ? {} : { pageRules: rules }),
   });
 
   return { host, lines };
@@ -272,22 +314,141 @@ function createdOptions(): Record<string, unknown>[] {
     .map((call) => call.args[3] as Record<string, unknown>);
 }
 
+/**
+ * Every message posted into a document, in order.
+ *
+ * @param panelIndex which panel's document, defaults to the first
+ * @returns the payloads, as the editor would have delivered them
+ */
+function posted(panelIndex = 0): Record<string, unknown>[] {
+  return editor.calls
+    .filter((call) => call.member === "postMessage" && call.args[0] === panelIndex + 1)
+    .map((call) => call.args[1] as Record<string, unknown>);
+}
+
+/**
+ * The `boot` messages posted into one document.
+ *
+ * The version announcement is its own family, so a count of it is a claim about
+ * the replay edge rather than about every message the host sends.
+ *
+ * @param panelIndex which panel's document, defaults to the first
+ * @returns the announcements, in order
+ */
+function boots(panelIndex = 0): Record<string, unknown>[] {
+  return posted(panelIndex).filter((message) => message["kind"] === "boot");
+}
+
+/**
+ * The visibility snapshots posted into one document.
+ *
+ * @param panelIndex which panel's document, defaults to the first
+ * @returns the snapshots, in order
+ */
+function visibilityPosts(panelIndex = 0): Record<string, unknown>[] {
+  return posted(panelIndex).filter((message) => message["kind"] === "page.visibility");
+}
+
 describe("panel host", () => {
   beforeEach(() => {
     editor.reset();
   });
 
-  it("creates exactly one panel however often it is opened", () => {
+  it("reveals one instance's panel however often that instance is opened", () => {
     const { host } = createHost();
 
     host.open();
     host.open();
     host.open();
 
-    // One creation and two reveals: the second and third opens reach the dock
-    // that is already showing rather than a second one.
+    // One creation and two reveals: the second and third opens name the same
+    // instance -- no params means the page's own default -- so they reach the tab
+    // that is already showing it rather than building a second document.
     expect(editor.panels).toHaveLength(1);
     expect(editor.panels[0]?.revealed).toBe(2);
+  });
+
+  it("opens a second panel for a second instance of one page", () => {
+    const { host } = createHost();
+
+    host.open("conversation", { conversationId: "conv-a" });
+    host.open("conversation", { conversationId: "conv-b" });
+
+    // Two conversations are two instances, so they are two tabs. This is the
+    // rule the page contract states and this host now mirrors: the page id alone
+    // is not the identity, its instance key is.
+    expect(editor.panels).toHaveLength(2);
+    expect(editor.panels.map((panel) => panel.revealed)).toEqual([0, 0]);
+  });
+
+  it("reveals the panel holding the instance a further open names", () => {
+    const { host } = createHost();
+
+    host.open("conversation", { conversationId: "conv-a" });
+    host.open("conversation", { conversationId: "conv-b" });
+    host.open("conversation", { conversationId: "conv-a" });
+
+    // The same key finds the tab it already has; a different key must not.
+    expect(editor.panels).toHaveLength(2);
+    expect(editor.panels[0]?.revealed).toBe(1);
+    expect(editor.panels[1]?.revealed).toBe(0);
+  });
+
+  it("treats a named split view as an instance of its own", () => {
+    const { host } = createHost();
+
+    host.open("conversation", { conversationId: "conv-a" });
+    host.open("conversation", { conversationId: "conv-a", split: true, splitOf: "right" });
+
+    // The page's own key for the second view is the conversation plus the split's
+    // name, so opening the same conversation beside itself is a second tab.
+    expect(editor.panels).toHaveLength(2);
+  });
+
+  it("keeps one panel for a page this build opens once", () => {
+    const { host } = createHost();
+
+    host.open("patterns", { section: "components" });
+    host.open("patterns", { section: "layout" });
+
+    // A page with no instance rule has no way to tell two tabs apart, so params
+    // never turn it into a second one; the reveal is the answer, not a copy.
+    expect(editor.panels).toHaveLength(1);
+    expect(editor.panels[0]?.revealed).toBe(1);
+  });
+
+  it("follows the rules a caller injects for a page", () => {
+    const { host } = createHost("zh-cn", undefined, undefined, {
+      tree: {
+        allowMultiple: true,
+        instanceKey: (params) => (typeof params["path"] === "string" ? params["path"] : null),
+      },
+    });
+
+    host.open("tree", { path: "/a" });
+    host.open("tree", { path: "/b" });
+    host.open("tree", { path: "/a" });
+    host.open("tree", { path: "/b" });
+
+    // A rule the caller supplies is the whole identity: two paths are two tabs,
+    // and each is revealed by the open that names it again.
+    expect(editor.panels).toHaveLength(2);
+    expect(editor.panels.map((panel) => panel.revealed)).toEqual([1, 1]);
+  });
+
+  it("keeps one panel for params that name no instance", () => {
+    const { host } = createHost("zh-cn", undefined, undefined, {
+      tree: { allowMultiple: true, instanceKey: () => null },
+    });
+
+    host.open("tree", { path: "/a" });
+    host.open("tree", { path: "/b" });
+
+    // A null key means "these params name no instance"; treating each set as its
+    // own instance would open tabs nothing could tell apart, so the second open
+    // reveals the page's one tab.
+    expect(editor.panels).toHaveLength(1);
+    expect(editor.panels[0]?.revealed).toBe(1);
   });
 
   it("registers the panel under the id the package declares", () => {
@@ -445,15 +606,16 @@ describe("panel host", () => {
 
     editor.panels[0]?.fireDispose();
 
-    // The surviving page keeps its document, its replay point and its document
-    // subscription, and its entry is still in the map: the one that closed is
-    // dropped by key, not by "some panel closed". Clearing the map here is the
-    // shape a single handle produces, and it makes the next open of the page the
-    // user is still looking at build a second document behind its back.
+    // The surviving page keeps its document, its replay point, its visibility
+    // subscription and its document subscription, and its entry is still in the
+    // map: the one that closed is dropped by key, not by "some panel closed".
+    // Clearing the map here is the shape a single handle produces, and it makes
+    // the next open of the page the user is still looking at build a second
+    // document behind its back.
     expect(editor.panels[0]?.messageListeners).toBe(0);
     expect(editor.panels[0]?.viewStateListeners).toBe(0);
     expect(editor.panels[1]?.messageListeners).toBe(1);
-    expect(editor.panels[1]?.viewStateListeners).toBe(1);
+    expect(editor.panels[1]?.viewStateListeners).toBe(2);
 
     host.open("tree");
 
@@ -461,18 +623,71 @@ describe("panel host", () => {
     expect(editor.panels[1]?.revealed).toBe(1);
   });
 
+  it("releases only the closed instance of one page", () => {
+    const { host } = createHost("zh-cn", () => ({
+      receive(): void {},
+      dispose(): void {},
+    }));
+
+    host.open("conversation", { conversationId: "conv-a" });
+    host.open("conversation", { conversationId: "conv-b" });
+
+    editor.panels[0]?.fireDispose();
+
+    // The two tabs are two instances of one page: closing one must leave the
+    // other's subscriptions and entry exactly where they were, or the survivor
+    // goes deaf while still on screen.
+    expect(editor.panels[1]?.messageListeners).toBe(1);
+    expect(editor.panels[1]?.viewStateListeners).toBe(2);
+
+    host.open("conversation", { conversationId: "conv-b" });
+
+    expect(editor.panels).toHaveLength(2);
+    expect(editor.panels[1]?.revealed).toBe(1);
+
+    // The closed instance is built fresh rather than revealed.
+    host.open("conversation", { conversationId: "conv-a" });
+
+    expect(editor.panels).toHaveLength(3);
+    expect(editor.panels[2]?.revealed).toBe(0);
+  });
+
+  it("hands the instance key to the link it builds", () => {
+    const built: { readonly pageId: string; readonly instanceKey: string | null }[] = [];
+
+    const { host } = createHost("zh-cn", (_panel, pageId, instanceKey) => {
+      built.push({ pageId, instanceKey });
+
+      return { receive(): void {}, dispose(): void {} };
+    });
+
+    host.open("conversation", { conversationId: "conv-a" });
+    host.open("conversation", { conversationId: "conv-b" });
+    host.open("tree");
+
+    // The key is what lets the composition root keep one link per panel: two
+    // documents of one page are two links, and a link keyed by page alone would
+    // let the second tab's link dispose the first's.
+    expect(built).toEqual([
+      { pageId: "conversation", instanceKey: "conv-a" },
+      { pageId: "conversation", instanceKey: "conv-b" },
+      { pageId: "tree", instanceKey: null },
+    ]);
+  });
+
   it("closes every page's panel", async () => {
     const { host } = createHost();
 
-    host.open("conversation");
+    host.open("conversation", { conversationId: "conv-a" });
+    host.open("conversation", { conversationId: "conv-b" });
     host.open("tree");
 
     await host.close();
 
     // Deactivation has to leave no document behind: a panel whose host is gone
     // keeps the engine's frames arriving to a link nobody will release.
-    expect(editor.panels.map((panel) => panel.disposeCalls)).toEqual([1, 1]);
-    expect(editor.panels.map((panel) => panel.viewStateListeners)).toEqual([0, 0]);
+    expect(editor.panels.map((panel) => panel.disposeCalls)).toEqual([1, 1, 1]);
+    expect(editor.panels.map((panel) => panel.viewStateListeners)).toEqual([0, 0, 0]);
   });
 
   it("can be reopened for every page after a close", async () => {
@@ -535,19 +750,20 @@ describe("panel host", () => {
 
     // One announcement on creation: the document needs the versions to build its
     // receiver, and the visibility edge that replays them is a separate event.
-    expect(editor.calls.filter((call) => call.member === "postMessage")).toHaveLength(1);
+    expect(boots()).toHaveLength(1);
   });
 
-  it("subscribes the frame path to the panel's visibility, and drops it on close", async () => {
+  it("subscribes the panel's visibility and its flags, and drops both on close", async () => {
     const { host } = createHost();
 
     host.open();
 
     const panel = editor.panels[0];
 
-    // The edge is what puts the panel back in sync after a return to the tab, so
-    // it must be subscribed while the panel lives and not afterwards.
-    expect(panel?.viewStateListeners).toBe(1);
+    // Two subscriptions and not one: the replay edge is what puts the panel back
+    // in sync after a return to the tab, and the flags are what the page reads to
+    // know it is on screen and in front. Both must be gone afterwards.
+    expect(panel?.viewStateListeners).toBe(2);
 
     await host.close();
 
@@ -560,22 +776,70 @@ describe("panel host", () => {
     host.open();
 
     const panel = editor.panels[0];
-    const posts = (): number => editor.calls.filter((call) => call.member === "postMessage").length;
 
     panel?.fireViewState(false);
 
     // Going away is not an announcement: nothing is buffered and nothing is sent.
-    expect(posts()).toBe(1);
+    expect(boots()).toHaveLength(1);
 
     panel?.fireViewState(true);
 
-    expect(posts()).toBe(2);
+    expect(boots()).toHaveLength(2);
 
     // An active-tab change inside the same group reports the event without
     // crossing the boundary, so it must not produce a third announcement.
     panel?.fireViewState(true);
 
-    expect(posts()).toBe(2);
+    expect(boots()).toHaveLength(2);
+  });
+
+  it("posts the panel's own visibility when it is created", () => {
+    createHost().host.open();
+
+    // The host is the only side that can see these flags, and a panel can be
+    // created in a column that is not the front one: the first snapshot says
+    // which it is rather than leaving the page to assume.
+    expect(visibilityPosts()).toEqual([{ kind: "page.visibility", active: true, visible: true }]);
+  });
+
+  it("posts the panel's flags whenever the editor changes them", () => {
+    const { host } = createHost();
+
+    host.open();
+
+    const panel = editor.panels[0];
+
+    // Hidden: neither flag is true. Then back in front: both are. Then a split
+    // where the tab stays on screen but is no longer the front one -- the case
+    // the two flags exist for, and the one a single constant got wrong.
+    panel?.fireViewState(false);
+    panel?.fireActive(true);
+    panel?.fireActive(false);
+
+    expect(visibilityPosts()).toEqual([
+      { kind: "page.visibility", active: true, visible: true },
+      { kind: "page.visibility", active: false, visible: false },
+      { kind: "page.visibility", active: true, visible: true },
+      { kind: "page.visibility", active: false, visible: true },
+    ]);
+  });
+
+  it("posts the flags to the panel they belong to", () => {
+    const { host } = createHost();
+
+    host.open("conversation", { conversationId: "conv-a" });
+    host.open("conversation", { conversationId: "conv-b" });
+
+    editor.panels[1]?.fireViewState(false);
+
+    // Two documents, one change: the other tab must not hear this one's state.
+    expect(visibilityPosts(0)).toHaveLength(1);
+    expect(visibilityPosts(1)).toHaveLength(2);
+    expect(visibilityPosts(1)[1]).toEqual({
+      kind: "page.visibility",
+      active: false,
+      visible: false,
+    });
   });
 });
 

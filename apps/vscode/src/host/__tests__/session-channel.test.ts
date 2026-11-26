@@ -46,7 +46,7 @@ const panel = {
     return {
       open(): void {
         if (panel.link === null && link !== undefined)
-          panel.link = link({ webview } as never, "conversation");
+          panel.link = link({ webview } as never, "conversation", null);
       },
       async close(): Promise<void> {
         panel.link = null;

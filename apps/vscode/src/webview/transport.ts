@@ -56,6 +56,7 @@ import {
   type VsCodeApi,
 } from "./bridge.js";
 import { faultOf, type ShellFaultAction, type FaultInput } from "./errors/fault.js";
+import { readPanelVisibility } from "./panel-visibility.js";
 
 /**
  * Host to webview: the display preference this panel already had stored.
@@ -418,6 +419,13 @@ export function createTransport(options: WebviewTransportOptions = {}): WebviewT
   });
 
   const onMessage = (event: MessageEvent): void => {
+    // The panel's own visibility is read here for the same reason as the two
+    // families below: it is the shell's vocabulary, not a frame. It must be
+    // consumed before the bridge sees it, or every time the editor switches
+    // tabs the bridge counts an unknown kind as a malformed frame -- a
+    // diagnostic that would read as a defect in the protocol.
+    if (readPanelVisibility(event.data) !== null) return;
+
     const published = readDisplayPrefs(event.data);
 
     if (published !== null) {

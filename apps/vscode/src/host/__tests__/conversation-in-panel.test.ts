@@ -115,7 +115,7 @@ function createHarness(answers: Record<string, CommandReply>): Harness {
 
   const panel: PanelHost = {
     open(): void {
-      link ??= createLink({ webview } as never, "conversation");
+      link ??= createLink({ webview } as never, "conversation", null);
     },
     async close(): Promise<void> {
       link = null;

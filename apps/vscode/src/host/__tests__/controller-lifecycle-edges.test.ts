@@ -52,7 +52,7 @@ const panel = {
     return {
       open(): void {
         if (panel.link === null && link !== undefined)
-          panel.link = link({ webview } as never, "conversation");
+          panel.link = link({ webview } as never, "conversation", null);
 
         panel.openCalls += 1;
       },
@@ -306,7 +306,7 @@ describe("a picker the user dismissed", () => {
         panel.openCalls += 1;
 
         if (link === null) {
-          link = factoryRef.current?.({ webview } as never, "conversation") ?? null;
+          link = factoryRef.current?.({ webview } as never, "conversation", null) ?? null;
           panel.link = link;
         }
       },
@@ -342,7 +342,7 @@ describe("a picker the user dismissed", () => {
     link = null;
     panel.link = null;
 
-    const reopened = factoryRef.current?.({ webview } as never, "conversation") ?? null;
+    const reopened = factoryRef.current?.({ webview } as never, "conversation", null) ?? null;
 
     panel.link = reopened;
 

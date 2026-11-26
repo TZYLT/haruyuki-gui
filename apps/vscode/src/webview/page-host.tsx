@@ -37,7 +37,9 @@ import {
   Component,
   Fragment,
   useCallback,
+  useEffect,
   useRef,
+  useState,
   useSyncExternalStore,
   type ComponentType,
   type ErrorInfo,
@@ -64,6 +66,7 @@ import {
 } from "@haruyuki/ui";
 
 import { createRegistry } from "./registry.js";
+import { readPanelVisibility, type PanelVisibility } from "./panel-visibility.js";
 import { usePanelSubagents } from "./subagents-host.js";
 import { usePanelTopics } from "./topics-host.js";
 import { usePanelTranscript } from "./transcript-host.js";
@@ -159,6 +162,68 @@ export function readBadge(instanceId: string): number | null {
 }
 
 /**
+ * The two flags the extension host reports for this panel.
+ *
+ * They are the page contract's `active` and `visible`, and they are the panel's
+ * own state rather than the page's: a tab is in front or not, and on screen or
+ * not, whatever it happens to draw. Re-exported so a caller that already names
+ * this module keeps one import; the definitions live in `panel-visibility.ts`
+ * because the routing seam reads them before the frame bridge sees the message.
+ */
+export type { PanelVisibility } from "./panel-visibility.js";
+
+/**
+ * What a panel is before the host has spoken.
+ *
+ * On screen and in front, because that is what creating a panel in the editor's
+ * active column means; a document mounted in a panel that is already hidden is
+ * told otherwise by the host's first snapshot, which it posts for exactly that
+ * reason.
+ */
+const ON_SCREEN: PanelVisibility = { active: true, visible: true };
+
+/**
+ * The panel's own visibility, as the extension host last pushed it.
+ *
+ * The document cannot answer this for itself: inside a webview
+ * `document.visibilityState` stays `"visible"` while the tab is hidden (measured;
+ * `../host/frame-path.ts` carries the same fact), so the host posts every change
+ * and this hook keeps the last one. The subscription lives as long as the page is
+ * mounted: the flags belong to this page, and a page that unmounted has nothing
+ * left to be told.
+ *
+ * @returns the two flags, defaulting to on screen and in front
+ */
+function usePanelVisibility(): PanelVisibility {
+  const [pushed, setPushed] = useState<PanelVisibility | null>(null);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent): void => {
+      const next = readPanelVisibility(event.data);
+
+      if (next === null) return;
+
+      // A new object only when a flag moved: a visibility message that repeats
+      // the current pair must not re-render the page.
+      setPushed((previous) =>
+        previous !== null && previous.active === next.active && previous.visible === next.visible
+          ? previous
+          : next,
+      );
+    };
+
+    // The host posts into the document, which arrives here as a message event.
+    globalThis.addEventListener?.("message", onMessage);
+
+    return () => {
+      globalThis.removeEventListener?.("message", onMessage);
+    };
+  }, []);
+
+  return pushed ?? ON_SCREEN;
+}
+
+/**
  * Catch one page's render failure.
  *
  * A class because React only offers an error boundary as a class. The heading
@@ -238,12 +303,13 @@ export interface PageHostProps {
 /**
  * Render one registered page.
  *
- * `active` and `visible` are both `true`, always. A webview is one page in one
- * editor tab: while the panel is on screen that page is the front page of its
- * container and it is visible, and when the panel is hidden the whole document
- * stops running, so there is no state in which either flag should be false. The
- * two are kept apart in the contract for a host that can split a container --
- * that host would answer them from its own layout, not from this constant.
+ * `active` and `visible` are the panel's, not this component's: a webview is one
+ * page in one editor tab, so the editor is the only side that can see the tab
+ * being hidden or losing the front. The extension host reads `panel.active` and
+ * `panel.visible`, posts them whenever `onDidChangeViewState` fires and once at
+ * creation, and this component hands the latest pair to the page. Before the
+ * first push the pair is "on screen and in front", which is what creating the
+ * panel meant, so no state is invented while the document boots.
  *
  * @param props the page, its instance, its params and the injected verbs
  * @returns the page inside its box
@@ -387,6 +453,11 @@ export function PageHost({
     ...(transcript === undefined ? {} : { transcript }),
   });
 
+  // The panel's own state, pushed by the extension host; see
+  // {@link usePanelVisibility}. Read here rather than by the caller so the two
+  // flags cannot be handed to a page from anywhere but the host that owns them.
+  const { active, visible } = usePanelVisibility();
+
   return (
     // The page's box. The editor sizes the webview, and the webview's body is
     // the last thing that can give a page a definite height: a page surface
@@ -413,8 +484,8 @@ export function PageHost({
           <Component
             instanceId={instanceId}
             params={params}
-            active
-            visible
+            active={active}
+            visible={visible}
             setTitle={setTitle}
             setBadge={setBadge}
             openPage={openPage}

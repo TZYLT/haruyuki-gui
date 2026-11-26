@@ -56,7 +56,7 @@ const panel = {
     return {
       open(): void {
         if (panel.link === null && link !== undefined)
-          panel.link = link({ webview } as never, "conversation");
+          panel.link = link({ webview } as never, "conversation", null);
 
         panel.openCalls += 1;
       },
@@ -652,7 +652,7 @@ describe("the panel and the core are separate lifetimes", () => {
         panel.openCalls += 1;
 
         if (link === null) {
-          link = factoryRef.current?.({ webview } as never, "conversation") ?? null;
+          link = factoryRef.current?.({ webview } as never, "conversation", null) ?? null;
           panel.link = link;
         }
       },
@@ -684,7 +684,7 @@ describe("the panel and the core are separate lifetimes", () => {
     link = null;
     panel.link = null;
 
-    const reopened = factoryRef.current?.({ webview } as never, "conversation") ?? null;
+    const reopened = factoryRef.current?.({ webview } as never, "conversation", null) ?? null;
 
     panel.link = reopened;
 

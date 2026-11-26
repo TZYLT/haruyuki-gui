@@ -24,6 +24,7 @@ import { FrameApprovalsProvider, type PageApprovalsProps } from "@haruyuki/ui";
 import type { ApprovalEntity } from "@haruyuki/protocol";
 
 import { PageHost, readBadge, readOpenedPages } from "../page-host.js";
+import { readPanelVisibility } from "../panel-visibility.js";
 
 /** One waiting request, as `view.pendingApprovals` hands it over. */
 const APPROVAL: ApprovalEntity = {
@@ -146,7 +147,7 @@ afterEach(() => {
 });
 
 describe("PageHost", () => {
-  it("assembles the page contract: identity, params, and both flags true", () => {
+  it("assembles the page contract: identity, params, and the flags before a push", () => {
     mount(
       <PageHost
         pageId="probe"
@@ -159,10 +160,55 @@ describe("PageHost", () => {
     expect(screen.getByTestId("instance").textContent).toBe("panel-1");
     expect(screen.getByTestId("param").textContent).toBe("hello");
 
-    // A webview is one page in one editor tab: on screen it is both the front
-    // page of its container and visible, and when the panel is hidden nothing
-    // runs at all.
+    // Before the extension host has posted a snapshot the panel is what it was
+    // created as: on screen and in front. The pair is no longer a constant -- the
+    // case below is where it changes -- but a page always gets both.
     expect(screen.getByTestId("flags").textContent).toBe("true/true");
+  });
+
+  it("takes both flags from the snapshot the extension host posts", async () => {
+    mount(<PageHost pageId="probe" instanceId="panel-flags" registry={createTestRegistry()} />);
+
+    // The editor is the only side that sees a tab hidden or losing the front, so
+    // the host reads `panel.active` and `panel.visible` and posts them; the page
+    // draws the last snapshot it was handed. A hidden tab is both false, and a
+    // split pane is visible without being in front -- the reason the contract
+    // keeps the two apart.
+    globalThis.dispatchEvent(
+      new MessageEvent("message", {
+        data: { kind: "page.visibility", active: false, visible: true },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("flags").textContent).toBe("false/true");
+    });
+
+    globalThis.dispatchEvent(
+      new MessageEvent("message", {
+        data: { kind: "page.visibility", active: false, visible: false },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("flags").textContent).toBe("false/false");
+    });
+  });
+
+  it("reads a snapshot only when it carries both flags", () => {
+    expect(readPanelVisibility({ kind: "page.visibility", active: false, visible: true })).toEqual({
+      active: false,
+      visible: true,
+    });
+
+    // A message missing a flag is unreadable rather than false: guessing one
+    // would draw a state the host never reported.
+    expect(readPanelVisibility({ kind: "page.visibility", active: false })).toBeNull();
+    expect(
+      readPanelVisibility({ kind: "page.visibility", active: "no", visible: true }),
+    ).toBeNull();
+    expect(readPanelVisibility({ kind: "status" })).toBeNull();
+    expect(readPanelVisibility(null)).toBeNull();
   });
 
   it("passes a title override to the injected callback", () => {
