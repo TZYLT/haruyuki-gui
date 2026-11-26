@@ -142,15 +142,19 @@ function runLiveText(spec: LiveSpec): readonly Block[] {
   const state = createDeltaState({
     messageId: spec.messageId,
     runId: spec.runId,
+    runSeq: 0,
     text: "",
     parts: [],
     first: true,
   });
 
+  let runSeq = 0;
   for (const frame of spec.frames) {
+    runSeq += 1;
     ingestDelta(state, {
       messageId: spec.messageId,
       runId: spec.runId,
+      runSeq,
       text: frame.text ?? "",
       parts: frame.parts ?? [],
       first: false,

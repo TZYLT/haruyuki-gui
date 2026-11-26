@@ -46,6 +46,15 @@ export type SourceMessage = {
 export type SourceDelta = {
   readonly messageId: string;
   readonly runId: string | null;
+  /**
+   * `delta.seq_id`: this piece's position within its message.
+   *
+   * The one coordinate that says two fragments are the same fragment. Text
+   * cannot answer that (a stream may send the same character twice) and neither
+   * can arrival time (two connections stamp one frame twice), but a message
+   * numbers its pieces once, so a repeat carries the number it already had.
+   */
+  readonly runSeq: number;
   /** The text seen so far, as merged by the upstream assembly. */
   readonly text: string;
   /** Every part of the message seen so far, in source order. */
@@ -188,6 +197,8 @@ export type ContentStats = {
   readonly orphanTools: number;
   readonly overflows: number;
   readonly truncatedTools: number;
+  /** Fragments refused because the message had already applied that piece. */
+  readonly replayedDeltas: number;
   readonly lastErrorAt: number | null;
 };
 

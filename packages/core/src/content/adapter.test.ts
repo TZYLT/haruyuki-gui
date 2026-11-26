@@ -8,10 +8,12 @@
  * character at a time or in one piece, once or twice.
  */
 
-import type { Block, TextBlock } from "@haruyuki/protocol";
+import type { Block, ContentUpdate, TextBlock } from "@haruyuki/protocol";
 import { describe, expect, it } from "vitest";
 
-import type { AssistantPart } from "../merge/types.js";
+import type { EngineEventFrame, RuntimeScope } from "../engine/client/index.js";
+import { createEventMerger } from "../merge/event-merger.js";
+import type { AssistantPart, MergerChange } from "../merge/types.js";
 import {
   completeMessage,
   createDeltaState,
@@ -25,6 +27,7 @@ import {
   type MessageDeltaChange,
   type MessageFinalChange,
 } from "./adapter.js";
+import { createContentModel } from "./model.js";
 import { contentKey, type MessageState } from "./types.js";
 
 const AT = 1_700_000_000_000;
@@ -117,6 +120,7 @@ describe("translation", () => {
     expect(delta).toEqual({
       messageId: "msg-1",
       runId: "run-1",
+      runSeq: 1,
       text: "hi",
       parts,
       first: true,
@@ -231,11 +235,11 @@ describe("text and parts", () => {
     const state = newState();
     const prose = textPart("before\n");
 
-    ingestDelta(state, deltaChange({ text: "before\n", parts: [prose] }));
-    ingestDelta(state, deltaChange({ text: "", parts: [prose, IMAGE] }));
+    ingestDelta(state, deltaChange({ text: "before\n", parts: [prose], runSeq: 1 }));
+    ingestDelta(state, deltaChange({ text: "", parts: [prose, IMAGE], runSeq: 2 }));
     ingestDelta(
       state,
-      deltaChange({ text: "after\n", parts: [prose, IMAGE, textPart("after\n")] }),
+      deltaChange({ text: "after\n", parts: [prose, IMAGE, textPart("after\n")], runSeq: 3 }),
     );
 
     expect(state.blocks.map((block) => block.id)).toEqual([
@@ -263,17 +267,19 @@ describe("reset", () => {
     const state = newState();
     const prose = textPart("one\n");
 
-    ingestDelta(state, deltaChange({ text: "one\n", parts: [prose] }));
-    ingestDelta(state, deltaChange({ text: "", parts: [prose, IMAGE] }));
+    ingestDelta(state, deltaChange({ text: "one\n", parts: [prose], runSeq: 1 }));
+    ingestDelta(state, deltaChange({ text: "", parts: [prose, IMAGE], runSeq: 2 }));
 
     expect(removedBlockIds(state)).toEqual(["msg-1:text:0", "msg-1:image:0"]);
     expect(resetMessage(state)).toEqual(["msg-1:text:0", "msg-1:image:0"]);
     expect(state.blocks).toEqual([]);
     expect(state.blockIndex.size).toBe(0);
 
+    // A resend restarts the numbering with `first`, and the reset above has
+    // already dropped the guard that remembered the old pieces.
     const rebuilt = ingestDelta(
       state,
-      deltaChange({ text: "again\n", parts: [textPart("again\n")], first: true }),
+      deltaChange({ text: "again\n", parts: [textPart("again\n")], first: true, runSeq: 1 }),
     );
 
     expect(rebuilt.map((block) => block.id)).toEqual(["msg-1:text:0"]);
@@ -392,5 +398,126 @@ describe("stability", () => {
     expect(changed.map((block) => block.id)).toEqual(["msg-1:image:0"]);
     expect(state.blocks).toHaveLength(2);
     expect(textOf(state)).toBe("hello\n");
+  });
+});
+
+/**
+ * One frame, two mergers, one message.
+ *
+ * This is the shape of the defect that put whole fragments on screen twice: a
+ * frame that reaches the shell on two connections is assembled once per
+ * connection, so two change objects carry one `seq_id` and one piece of text.
+ * Each merger is right about its own stream, and the duplicate is visible only
+ * to the message -- which is what these tests pin. The frames are built the way
+ * the engine sends them, so a change in the envelope or in the delta field
+ * names fails here rather than in the shell.
+ */
+describe("one frame through two mergers", () => {
+  const RUNTIME: RuntimeScope = { agent_id: "agent-1", conversation_id: "conv-1" };
+
+  function deltaFrame(eventSeq: number, seqId: number, text: string): EngineEventFrame {
+    return {
+      type: "stream_delta",
+      raw: {
+        type: "stream_delta",
+        delta: {
+          message_type: "assistant_message",
+          id: "msg-dup",
+          run_id: "run-1",
+          seq_id: seqId,
+          content: [{ type: "text", text }],
+        },
+      },
+      at: eventSeq,
+      envelope: { event_seq: eventSeq, runtime: RUNTIME },
+    };
+  }
+
+  /** The single change a frame produced, or a failure naming what arrived. */
+  function onlyChange(changes: readonly MergerChange[]): MergerChange {
+    const change = changes.at(0);
+    if (change === undefined || changes.length !== 1) {
+      throw new Error(`expected exactly one change, got ${String(changes.length)}`);
+    }
+    return change;
+  }
+
+  /** The text the model has handed out: latest upsert per block, in id order. */
+  function textOfUpdates(updates: readonly ContentUpdate[]): string {
+    const latest = new Map<string, Block>();
+    for (const update of updates) {
+      for (const block of update.upserts) {
+        latest.set(block.id, block);
+      }
+    }
+    return [...latest.values()]
+      .filter((block): block is TextBlock => block.type === "text")
+      .map((block) => block.text)
+      .join("");
+  }
+
+  it("applies the fragment once when two mergers deliver it", () => {
+    const agent = createEventMerger({ agentId: "agent-1" });
+    const control = createEventMerger({ agentId: "__control__" });
+    const model = createContentModel();
+    const frame = deltaFrame(1, 1, "semaphore is a counter");
+
+    const viaAgent = onlyChange(agent.ingest(frame));
+    const viaControl = onlyChange(control.ingest(frame));
+
+    expect(viaAgent.kind).toBe("message.delta");
+    expect(viaControl.kind).toBe("message.delta");
+    // Two merges, two objects: identity cannot see that they are one piece.
+    expect(viaAgent).not.toBe(viaControl);
+
+    const updates = [...model.ingest(viaAgent), ...model.ingest(viaControl)];
+
+    expect(textOfUpdates(updates)).toBe("semaphore is a counter");
+    expect(model.stats().replayedDeltas).toBe(1);
+  });
+
+  it("keeps one copy of every piece when the streams interleave", () => {
+    const agent = createEventMerger({ agentId: "agent-1" });
+    const control = createEventMerger({ agentId: "__control__" });
+    const model = createContentModel();
+
+    const pieces = ["AA sem", "aphore", " is is", " a a", " counter"];
+    const updates: ContentUpdate[] = [];
+
+    for (const [index, piece] of pieces.entries()) {
+      const frame = deltaFrame(index + 1, index + 1, piece);
+      updates.push(...model.ingest(onlyChange(agent.ingest(frame))));
+      updates.push(...model.ingest(onlyChange(control.ingest(frame))));
+    }
+
+    expect(textOfUpdates(updates)).toBe("AA semaphore is is a a counter");
+    expect(model.stats().replayedDeltas).toBe(pieces.length);
+  });
+
+  it("still applies a resent stream after the reset the merger emits for it", () => {
+    const agent = createEventMerger({ agentId: "agent-1" });
+    const model = createContentModel();
+
+    // A message that was being assembled from a later piece: the first numbers
+    // never arrived on this connection.
+    for (const frame of [deltaFrame(1, 2, " two"), deltaFrame(2, 3, " three")]) {
+      model.ingest(onlyChange(agent.ingest(frame)));
+    }
+    expect(model.stats().replayedDeltas).toBe(0);
+
+    // The engine starts the message over at piece one with new text. The merger
+    // announces that with a reset before the new text, and the reset must drop
+    // the guard rather than be swallowed by it: the resent pieces reuse numbers
+    // this message has already applied.
+    const replay: ContentUpdate[] = [];
+    for (const frame of [deltaFrame(3, 1, "one"), deltaFrame(4, 2, " two")]) {
+      for (const change of agent.ingest(frame)) {
+        replay.push(...model.ingest(change));
+      }
+    }
+
+    expect(replay.flatMap((update) => update.removes)).toEqual(["msg-dup:text:0"]);
+    expect(textOfUpdates(replay)).toBe("one two");
+    expect(model.stats().replayedDeltas).toBe(0);
   });
 });

@@ -45,6 +45,7 @@ import {
   createDeltaState,
   ingestDelta,
   resetMessage,
+  takeReplayedDeltas,
   toSourceDelta,
   toSourceMessage,
   type MessageDeltaChange,
@@ -149,6 +150,7 @@ type ModelState = {
   blocksEmitted: number;
   unknownBlocks: number;
   overflows: number;
+  replayedDeltas: number;
   lastErrorAt: number | null;
 };
 
@@ -186,6 +188,7 @@ export function createContentModel(options: ContentModelOptions = {}): ContentMo
     blocksEmitted: 0,
     unknownBlocks: 0,
     overflows: 0,
+    replayedDeltas: 0,
     lastErrorAt: null,
   };
 
@@ -313,7 +316,12 @@ function ingestDeltaChange(
   }
 
   const delta = sourceDeltaOf(state, change);
-  return publish(state, [...evicted, ...ingestDelta(message, delta)]);
+  const blocks = ingestDelta(message, delta);
+  // A frame the message had already applied contributes nothing; counting it is
+  // what makes a double delivery visible in the diagnostics instead of silently
+  // duplicating a sentence on screen.
+  state.replayedDeltas += takeReplayedDeltas(message);
+  return publish(state, [...evicted, ...blocks]);
 }
 
 /**
@@ -558,6 +566,7 @@ function resetState(state: ModelState): void {
   state.blocksEmitted = 0;
   state.unknownBlocks = 0;
   state.overflows = 0;
+  state.replayedDeltas = 0;
   state.lastErrorAt = null;
 }
 
@@ -573,6 +582,7 @@ function statsOf(state: ModelState): ContentStats {
     orphanTools: tools.orphanTools,
     overflows: state.overflows,
     truncatedTools: tools.truncatedTools,
+    replayedDeltas: state.replayedDeltas,
     lastErrorAt: state.lastErrorAt,
   };
 }

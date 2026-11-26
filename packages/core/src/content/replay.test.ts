@@ -45,13 +45,13 @@ function base(at: number) {
   };
 }
 
-function deltaChange(messageId: string, text: string, at: number): Delta {
+function deltaChange(messageId: string, text: string, at: number, runSeq: number): Delta {
   return {
     ...base(at),
     kind: "message.delta",
     messageId,
     runId: RUN,
-    runSeq: 1,
+    runSeq,
     text,
     parts: [],
     first: false,
@@ -128,10 +128,10 @@ function idsOf(blocks: readonly Block[]): readonly BlockId[] {
 /** Prose, a fence, a tool call and a reasoning segment, in that order. */
 function recording(at: number = AT): readonly MergerChange[] {
   return [
-    deltaChange("msg-a", "Here is the plan.\n", at),
-    deltaChange("msg-a", "```ts\nconst answer = 42;\n", at),
-    deltaChange("msg-a", "```\n", at),
-    deltaChange("msg-a", "All done.", at),
+    deltaChange("msg-a", "Here is the plan.\n", at, 1),
+    deltaChange("msg-a", "```ts\nconst answer = 42;\n", at, 2),
+    deltaChange("msg-a", "```\n", at, 3),
+    deltaChange("msg-a", "All done.", at, 4),
     completeChange("msg-a", at),
     finalChange(
       "msg-tc",

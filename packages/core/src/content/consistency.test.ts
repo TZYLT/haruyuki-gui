@@ -47,13 +47,14 @@ function deltaChange(
   text: string,
   parts: readonly AssistantPart[] = [],
   runId: string = RUN,
+  runSeq: number = 1,
 ): Delta {
   return {
     ...base(),
     kind: "message.delta",
     messageId,
     runId,
-    runSeq: 1,
+    runSeq,
     text,
     parts,
     first: false,
@@ -155,6 +156,7 @@ type Chunker = (text: string) => readonly string[];
 function liveBlocks(messageId: string, steps: readonly Step[], chunk: Chunker): readonly Block[] {
   const model = createContentModel();
   const updates: ContentUpdate[] = [];
+  let runSeq = 0;
 
   for (const step of steps) {
     if (step.kind === "final") {
@@ -163,10 +165,12 @@ function liveBlocks(messageId: string, steps: readonly Step[], chunk: Chunker): 
     }
 
     for (const piece of chunk(step.text)) {
-      updates.push(...model.ingest(deltaChange(messageId, piece)));
+      runSeq += 1;
+      updates.push(...model.ingest(deltaChange(messageId, piece, [], RUN, runSeq)));
     }
     if (step.parts !== undefined) {
-      updates.push(...model.ingest(deltaChange(messageId, "", step.parts)));
+      runSeq += 1;
+      updates.push(...model.ingest(deltaChange(messageId, "", step.parts, RUN, runSeq)));
     }
   }
 
@@ -188,8 +192,10 @@ function liveFromFrames(
   const model = createContentModel();
   const updates: ContentUpdate[] = [];
 
+  let runSeq = 0;
   for (const frame of frames) {
-    updates.push(...model.ingest(deltaChange(messageId, frame.text, frame.parts)));
+    runSeq += 1;
+    updates.push(...model.ingest(deltaChange(messageId, frame.text, frame.parts, RUN, runSeq)));
   }
   updates.push(...model.ingest(completeChange(messageId)));
 

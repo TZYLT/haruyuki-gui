@@ -19,12 +19,22 @@
  *    first. Because both steps append to "the last block", the source order is
  *    preserved either way.
  *
- * Idempotence is part of the contract: the *same frame object* delivered twice
- * must not append its text twice. The guard deliberately compares object
- * identity only: two frames may legitimately carry the same text (a stream can
- * send the same character or space twice in a row), and the upstream merger
- * already removes re-delivered frames by their idempotency key. Comparing
- * content here would silently shorten real text.
+ * Idempotence is part of the contract, and it has two guards rather than one
+ * because a frame can reach this layer twice in two different ways:
+ *
+ * 1. **The same frame object, twice.** Answered by object identity, the cheap
+ *    test, before anything is translated.
+ * 2. **The same frame through two mergers.** A frame that reaches the shell on
+ *    two connections is merged once per connection, so two change objects carry
+ *    the same text and the same `seq_id`. Identity cannot see them as the same
+ *    frame, and the result is text that repeats whole sentences: "AA sem
+ *    semaphoreaphore". This one is answered by `(messageId, runSeq)`, the
+ *    message-local sequence the engine numbers its pieces with -- see
+ *    {@link isReplayedPiece}.
+ *
+ * Neither guard compares content. Two frames may legitimately carry the same
+ * text (a stream can send the same character or space twice in a row), and
+ * comparing content here would silently shorten real text.
  *
  * Nothing here reads a clock, generates randomness, touches the network or
  * decides what a tool, a reasoning segment or a notice means. Those live in
@@ -52,6 +62,34 @@ type FrameMemo = {
 
 /** Repeat guard per message; a weak key so a released state costs nothing. */
 const frames = new WeakMap<MessageState, FrameMemo>();
+
+/**
+ * How many applied sequence numbers one message remembers.
+ *
+ * The window is memory rather than decoration: the highest accepted `runSeq`
+ * alone would answer "is this piece new", while the window answers "which piece
+ * is repeating", and either way a message that streams for an hour costs the
+ * same as one that streams for a second.
+ */
+const REPLAY_WINDOW = 32;
+
+/** One message's replay guard: the newest applied piece and a short window. */
+type ReplayMemo = {
+  /** The highest `runSeq` applied so far; -1 before the first piece. */
+  max: number;
+  /** Applied sequence numbers still inside the window, oldest first. */
+  applied: number[];
+  /** Pieces this message dropped as repeats, waiting to be reported. */
+  dropped: number;
+};
+
+/**
+ * Replay guards per message.
+ *
+ * Kept beside the message state for the same reason the assembler keeps its
+ * `seen` map: the information belongs to the message, not to the transport.
+ */
+const replays = new WeakMap<MessageState, ReplayMemo>();
 
 /** Part-position cursor per message. */
 const cursors = new WeakMap<MessageState, PartsCursor>();
@@ -87,6 +125,7 @@ export function toSourceDelta(change: MessageDeltaChange): SourceDelta {
   return {
     messageId: change.messageId,
     runId: change.runId,
+    runSeq: change.runSeq,
     text: change.text,
     parts: change.parts,
     first: change.first,
@@ -151,6 +190,9 @@ export function ingestDelta(state: MessageState, change: SourceDelta): readonly 
   if (isRepeatedFrame(state, change)) {
     return [];
   }
+  if (isReplayedPiece(state, change)) {
+    return [];
+  }
 
   const cursor = cursorFor(state);
   const partsCarryText = textFromNewParts(change.parts, cursor.seen) === change.text;
@@ -194,6 +236,7 @@ export function resetMessage(state: MessageState): readonly BlockId[] {
 
   frames.delete(state);
   cursors.delete(state);
+  replays.delete(state);
 
   return removed;
 }
@@ -201,14 +244,90 @@ export function resetMessage(state: MessageState): readonly BlockId[] {
 /**
  * Whether this frame is the very object this message accepted last.
  *
- * Identity is the only safe test. Content equality is not: a stream can send
- * the same character or space in two consecutive frames, and treating that as a
- * repeat would shorten the text. Re-delivered frames are the merger's problem,
- * not this layer's.
+ * Identity is the cheaper of the two repeat guards and it answers the case the
+ * transport makes: one change object handed to the model twice. It cannot
+ * answer a repeat that arrives as two objects, which is what
+ * {@link isReplayedPiece} is for.
  */
 function isRepeatedFrame(state: MessageState, change: SourceDelta): boolean {
   const memo = frames.get(state);
   return memo !== undefined && memo.change === change;
+}
+
+/**
+ * Whether this fragment is a piece this message has already applied.
+ *
+ * The upstream merger removes re-delivered frames, but it does so *per stream*:
+ * a frame that reaches the shell on two connections is assembled twice, into two
+ * change objects that share `seq_id` and text. Each merger is right that its own
+ * piece is new; only the message's own numbering sees one piece. Without this
+ * guard the second copy appends after the first and the reader sees whole
+ * fragments twice: "AA sem semaphoreaphore is is a a counter".
+ *
+ * The rule is that a message's pieces are numbered in order, so a piece is new
+ * only when its `runSeq` is above the highest one applied. Anything at or below
+ * that watermark is refused. The window of recent numbers is what tells a piece
+ * that just arrived twice apart from one that is merely behind, and it is bounded
+ * because a message streams for as long as its answer does; the watermark alone
+ * would answer the same question, but not say which piece repeated.
+ *
+ * A genuine resend is not swallowed here: the engine restarts a message's
+ * numbering together with a `message.reset`, and a reset drops this memo with
+ * the rest of the message's assembly state, so the resent pieces start from a
+ * fresh watermark.
+ */
+function isReplayedPiece(state: MessageState, change: SourceDelta): boolean {
+  const memo = replayFor(state);
+
+  // The common case, answered exactly: a piece that is still in the window has
+  // been applied and must not be applied again.
+  if (memo.applied.includes(change.runSeq)) {
+    memo.dropped += 1;
+    return true;
+  }
+
+  if (change.runSeq <= memo.max) {
+    // Below the watermark but no longer in the window. The stream has moved
+    // past this position, so appending it now would put old text after newer
+    // text; it is refused like a repeat, and counted the same way.
+    memo.dropped += 1;
+    return true;
+  }
+
+  memo.max = change.runSeq;
+  memo.applied.push(change.runSeq);
+  if (memo.applied.length > REPLAY_WINDOW) {
+    memo.applied.shift();
+  }
+  return false;
+}
+
+/** The replay guard of one message, created on first use. */
+function replayFor(state: MessageState): ReplayMemo {
+  const held = replays.get(state);
+  if (held !== undefined) {
+    return held;
+  }
+  const created: ReplayMemo = { max: -1, applied: [], dropped: 0 };
+  replays.set(state, created);
+  return created;
+}
+
+/**
+ * How many fragments this message has dropped as repeats since the last read.
+ *
+ * Reads and clears, so the model can keep a running total that survives the
+ * message being released; a message state is thrown away with its turn, and a
+ * counter that vanished with it would hide the defect exactly when it matters.
+ */
+export function takeReplayedDeltas(state: MessageState): number {
+  const memo = replays.get(state);
+  if (memo === undefined || memo.dropped === 0) {
+    return 0;
+  }
+  const dropped = memo.dropped;
+  memo.dropped = 0;
+  return dropped;
 }
 
 /** The part cursor of one message, created on first use. */
