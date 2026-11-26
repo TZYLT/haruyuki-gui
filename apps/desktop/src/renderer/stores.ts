@@ -163,6 +163,80 @@ export function fillConversationParams(
 }
 
 /**
+ * The props a tab gets from the window rather than from whoever opened it.
+ *
+ * The pair is resolved at runtime from the runtime's own answer, so a copy in the
+ * saved document can only be a copy of what the previous window knew. Restoring
+ * it would make a tab show the conversation a window was bound to last time even
+ * after this window has bound another.
+ */
+const DERIVED_TAB_PROPS: readonly string[] = ["conversationId", "agentId"];
+
+/**
+ * Remove the window's derived conversation pair, on the way in or out of the file.
+ *
+ * One rule with two callers: the read path drops a pair a previous window left in
+ * the document (ignoring it, not refusing the document, so an older file still
+ * opens), and the save path never writes one. What stays is the opener's own
+ * choice -- `split` and `splitOf` -- which is not derivable, so it has to survive
+ * a restart or the second pane comes back as a plain one.
+ *
+ * The whole pair goes rather than just the conversation: an `agentId` beside no
+ * conversation names an owner for a conversation that is not in the document.
+ *
+ * @param doc the layout document, filled or not
+ * @returns the document without derived props; the same reference when it carries
+ *   none, so a save does not hand the frame a document that merely looks new
+ */
+export function stripDerivedConversationParams(doc: LayoutDoc): LayoutDoc {
+  const stripTab = (tab: LayoutTab): LayoutTab => {
+    if (tab.pageId !== CONVERSATION_PAGE_ID || tab.props === undefined) return tab;
+
+    let derived = false;
+    const props: Record<string, unknown> = {};
+
+    for (const [key, value] of Object.entries(tab.props)) {
+      if (DERIVED_TAB_PROPS.includes(key)) {
+        derived = true;
+        continue;
+      }
+
+      props[key] = value;
+    }
+
+    if (!derived) return tab;
+
+    if (Object.keys(props).length === 0) {
+      const bare = { ...tab };
+
+      delete bare.props;
+
+      return bare;
+    }
+
+    return { ...tab, props };
+  };
+
+  const stripNode = (node: LayoutNode): LayoutNode => {
+    if (node.type === "panel") {
+      const tabs = node.tabs.map(stripTab);
+
+      return tabs.some((tab, index) => tab !== node.tabs[index]) ? { ...node, tabs } : node;
+    }
+
+    const children = node.children.map(stripNode);
+
+    return children.some((child, index) => child !== node.children[index])
+      ? { ...node, children }
+      : node;
+  };
+
+  const root = stripNode(doc.root);
+
+  return root === doc.root ? doc : { ...doc, root };
+}
+
+/**
  * The live conversation: the frames the engine is still sending.
  *
  * Built once per document, beside the identity it reads, so the bridge can write

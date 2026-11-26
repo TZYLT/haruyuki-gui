@@ -28,7 +28,7 @@ vi.mock("../boot.js", () => ({
   shellBridge: undefined,
 }));
 
-import { fillConversationParams } from "../stores.js";
+import { fillConversationParams, stripDerivedConversationParams } from "../stores.js";
 
 /** The pair a ready runtime resolves. */
 const PAIR = { agentId: "agent-a", conversationId: "conv-a" };
@@ -121,6 +121,88 @@ describe("fillConversationParams", () => {
     if (root.type !== "split") throw new Error("the fixture is a split");
 
     // Only the branch that changed is rebuilt; the untouched one keeps its identity.
+    expect(root.children[1]).toBe(treePanel);
+  });
+});
+
+describe("stripDerivedConversationParams", () => {
+  it("drops the window's pair before the document is saved", () => {
+    const saved = stripDerivedConversationParams(
+      fillConversationParams(layout([tab("conversation")]), PAIR),
+    );
+
+    // What the frame draws carries the pair; what reaches the file does not, because
+    // the next window resolves its own.
+    expect(saved.root).toMatchObject({ tabs: [{ pageId: "conversation" }] });
+    expect(saved.root.type === "panel" ? saved.root.tabs[0]?.props : undefined).toBeUndefined();
+  });
+
+  it("keeps the props the opener chose, because they cannot be derived", () => {
+    const opened = layout([tab("conversation", { split: true, splitOf: "right" })]);
+
+    const saved = stripDerivedConversationParams(fillConversationParams(opened, PAIR));
+
+    // A split pane that comes back as a plain tab is the regression this guards.
+    expect(saved.root).toMatchObject({
+      tabs: [{ props: { split: true, splitOf: "right" } }],
+    });
+  });
+
+  it("ignores a pair a previous window left in the file", () => {
+    const persisted = layout([
+      tab("conversation", { conversationId: "conv-old", agentId: "agent-old" }),
+    ]);
+
+    // The read path strips first, so the document is filled with this window's pair
+    // rather than pinning the tab to the conversation the last window knew.
+    const restored = fillConversationParams(stripDerivedConversationParams(persisted), PAIR);
+
+    expect(restored.root).toMatchObject({
+      tabs: [{ props: { conversationId: "conv-a", agentId: "agent-a" } }],
+    });
+  });
+
+  it("leaves the document alone when nothing is derived", () => {
+    const doc = layout([tab("conversation"), tab("tree")]);
+
+    expect(stripDerivedConversationParams(doc)).toBe(doc);
+  });
+
+  it("leaves another page's own conversation prop alone", () => {
+    const doc = layout([tab("tree", { conversationId: "conv-tree" })]);
+
+    // Only the conversation page's pair is the window's; another page that names a
+    // conversation named it itself.
+    expect(stripDerivedConversationParams(doc)).toBe(doc);
+  });
+
+  it("reaches a conversation tab inside a nested split", () => {
+    const treePanel = { type: "panel" as const, id: "right", tabs: [tab("tree")] };
+    const doc: LayoutDoc = {
+      version: 1,
+      root: {
+        type: "split",
+        orientation: "horizontal",
+        sizes: [0.5, 0.5],
+        children: [
+          { type: "panel", id: "left", tabs: [tab("conversation", { conversationId: "conv-a" })] },
+          treePanel,
+        ],
+      },
+    };
+
+    const stripped = stripDerivedConversationParams(doc);
+
+    expect(stripped).not.toBe(doc);
+    expect(stripped.root).toMatchObject({
+      type: "split",
+      children: [{ tabs: [{ pageId: "conversation" }] }, {}],
+    });
+
+    const root = stripped.root;
+
+    if (root.type !== "split") throw new Error("the fixture is a split");
+
     expect(root.children[1]).toBe(treePanel);
   });
 });

@@ -28,6 +28,7 @@ import {
   layoutView,
   publishLayout,
   runtimeConversationIdentity,
+  stripDerivedConversationParams,
   subscribeLayout,
   subscribeRuntimeConversation,
 } from "./stores.js";
@@ -63,8 +64,12 @@ export function Shell(): ReactElement {
   // The document the frame gets is the saved one plus the window's pair on the
   // default conversation tab. Memoized on its two inputs so the frame does not
   // see a new document on every render and re-apply it.
+  //
+  // The pair a previous window left in the file is dropped first: this window
+  // resolves its own, and a restored copy would pin the tab to a conversation the
+  // window is not bound to.
   const doc = useMemo(
-    () => fillConversationParams(layout.doc, conversation),
+    () => fillConversationParams(stripDerivedConversationParams(layout.doc), conversation),
     [layout.doc, conversation],
   );
 
@@ -88,7 +93,10 @@ export function Shell(): ReactElement {
     void shellBridge
       .invoke(BRIDGE_CHANNEL_NAMES.layoutSave, {
         baseRevision: layoutView.revision,
-        doc,
+        // The frame hands back the document it drew, which carries the window's
+        // pair on the tabs that follow it. That pair is derived, not chosen, so it
+        // must not reach the file.
+        doc: stripDerivedConversationParams(doc),
       })
       .then((value) => {
         const ack = value as { ok?: boolean; revision?: number } | undefined;
