@@ -28,7 +28,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createTranslator, LocaleProvider, type MessageKey } from "../../i18n/index.js";
 
-import { CompactionPanel } from "./panel.js";
+import { CompactionPanel, OVERVIEW_FOLD_LINES } from "./panel.js";
 import { COMPACTION_PANEL_CSS, COMPACTION_PANEL_STYLE_ELEMENT_ID } from "./styles.js";
 
 /** One cut-point row with every field the panel reads. */
@@ -56,6 +56,13 @@ function preview(overrides: Partial<CompactionPreviewView> = {}): CompactionPrev
     degraded: null,
     ...overrides,
   };
+}
+
+/** An overview of exactly `lines` source lines, so the fold is deterministic. */
+function overviewWithLines(lines: number): string {
+  return Array.from({ length: lines }, (_, at) =>
+    at === 0 ? "## Open threads" : `- Thread ${String(at)}`,
+  ).join("\n");
 }
 
 /** One receipt that wrote something. */
@@ -173,15 +180,19 @@ describe("CompactionPanel states", () => {
     expect(screen.queryByTestId("compaction-confirm")).toBeNull();
   });
 
-  it("draws the cut-point table in its region and leaves the overview to its own delivery", () => {
+  it("draws the overview and the cut-point table as separate regions", () => {
     draw({ kind: "preview", preview: preview() });
 
     // The table is here: its six headers are what a reader picks a cut from, and
     // an empty slot would be a preview nobody can act on.
     expect(screen.getByTestId("compaction-table-slot").childNodes.length).toBeGreaterThan(0);
     expect(screen.getByRole("grid")).toBeTruthy();
-    // The overview is still its own delivery; this is the assertion that says so.
-    expect(screen.getByTestId("compaction-overview-slot").childNodes).toHaveLength(0);
+    // The overview is its own region, drawn from the engine's own text rather
+    // than reserved empty: what will be kept and where the cut goes are separate
+    // facts, and neither is a slot inside the other.
+    const overview = screen.getByTestId("compaction-overview");
+    expect(overview.textContent).toContain("## Open threads");
+    expect(screen.getByTestId("compaction-table-slot").contains(overview)).toBe(false);
     expect(panelOf().getAttribute("data-state")).toBe("preview");
   });
 
@@ -245,6 +256,87 @@ describe("CompactionPanel states", () => {
 
     expect(rowOf(2).getAttribute("data-selected")).toBe("true");
     expect(rowOf(1).getAttribute("data-selected")).toBeNull();
+  });
+});
+
+describe("CompactionPanel overview", () => {
+  it("draws the engine's text and folds it once it runs past the fold", () => {
+    const overview = overviewWithLines(OVERVIEW_FOLD_LINES + 1);
+
+    draw({ kind: "preview", preview: preview({ overview }) });
+
+    const text = screen.getByTestId("compaction-overview-text");
+
+    expect(text.textContent).toBe(overview);
+    expect(text.getAttribute("data-folded")).toBe("true");
+    expect(screen.getByTestId("compaction-overview-toggle").textContent).toBe("Show more");
+  });
+
+  it("shows the whole overview once the reader expands it", async () => {
+    const user = userEvent.setup();
+    const overview = overviewWithLines(OVERVIEW_FOLD_LINES + 3);
+
+    draw({ kind: "preview", preview: preview({ overview }) });
+
+    const toggle = screen.getByTestId("compaction-overview-toggle");
+
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toBe("Show more");
+
+    await user.click(toggle);
+
+    const expanded = screen.getByTestId("compaction-overview-text");
+
+    // The text was never cut by characters -- the fold is a clamp -- so expanding
+    // removes the clamp and every line is drawn.
+    expect(expanded.textContent).toBe(overview);
+    expect(expanded.getAttribute("data-folded")).toBeNull();
+    expect(expanded.className).not.toContain("--folded");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toBe("Show less");
+
+    await user.click(toggle);
+
+    expect(screen.getByTestId("compaction-overview-text").getAttribute("data-folded")).toBe("true");
+    expect(toggle.textContent).toBe("Show more");
+  });
+
+  it("offers no toggle when the overview fits in the fold", () => {
+    draw({
+      kind: "preview",
+      preview: preview({ overview: overviewWithLines(OVERVIEW_FOLD_LINES) }),
+    });
+
+    expect(screen.getByTestId("compaction-overview-text").getAttribute("data-folded")).toBeNull();
+    expect(screen.queryByTestId("compaction-overview-toggle")).toBeNull();
+  });
+
+  it("draws no overview region for a stated-empty overview", () => {
+    draw({ kind: "preview", preview: preview({ overview: "" }) });
+
+    // An empty overview is the engine saying there is nothing to summarise yet;
+    // a frame around nothing, or an invented placeholder, would say more.
+    expect(screen.queryByTestId("compaction-overview")).toBeNull();
+    expect(screen.queryByText("Overview")).toBeNull();
+    expect(screen.getByTestId("compaction-table-slot").childNodes.length).toBeGreaterThan(0);
+  });
+
+  it("keeps the overview while the answer travels", () => {
+    const overview = overviewWithLines(2);
+
+    draw({ kind: "committing", preview: preview({ overview }) });
+
+    expect(screen.getByTestId("compaction-overview-text").textContent).toBe(overview);
+    expect(screen.getByTestId("compaction-status").textContent).toBe("Compacting…");
+  });
+
+  it("clamps to the same line count the toggle is decided by", () => {
+    const rule =
+      /\.hz-compaction-panel__overview-text--folded\s*\{([^}]*)\}/.exec(
+        COMPACTION_PANEL_CSS,
+      )?.[1] ?? "";
+
+    expect(rule).toContain(`-webkit-line-clamp: ${String(OVERVIEW_FOLD_LINES)}`);
   });
 });
 

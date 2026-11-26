@@ -10,14 +10,22 @@
  *   rather than being painted over -- which is what keeps the page's scroll
  *   anchor where the reader left it.
  *
- * What it draws, and what it leaves to a delivery of its own
- *   The summary overview is its own delivery: this component reserves a container
- *   for it and nothing else, and the container has no chrome of its own, so an
- *   empty one is not mistaken for a loading state. The cut-point table is drawn
- *   here from the phase's own rows, in `preview` and again in `committing`, where
- *   it is read-only because the pick is already made. Everything else here --
- *   states, buttons, failure sentences, the downgrade warning -- does not depend
- *   on the overview.
+ * What a preview draws
+ *   Both regions: the engine's overview as plain text, folded to a few lines
+ *   until the reader asks for more, and the cut-point table built from the
+ *   phase's own rows. Both appear in `preview` and again in
+ *   `committing`, where the table is read-only because the pick is already made.
+ *   Neither region has chrome of its own, so an empty one is never mistaken for a
+ *   loading state; a stated-empty overview draws nothing at all. Everything else
+ *   here -- states, buttons, failure sentences, the downgrade warning -- does not
+ *   depend on either region.
+ *
+ * Why the overview fold counts source lines
+ *   The engine's overview is Markdown-shaped plain text, drawn as text and never
+ *   cut inside a line: a summary of six lines or fewer is shown whole, and a
+ *   longer one is clamped to six rendered lines with a control that reveals the
+ *   rest. The fold therefore hides nothing that cannot be shown, which a
+ *   character-count truncation could not promise.
  *
  * Where it goes in the footer
  *   The footer stacks bottom-up as composer, then approval bars, then this panel.
@@ -55,7 +63,14 @@ import type {
   CompactionPhase,
   CompactionPreviewView,
 } from "@haruyuki/core/compaction";
-import { useCallback, useEffect, useState, type KeyboardEvent, type ReactElement } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+} from "react";
 
 import { Button } from "../../components/index.js";
 import { CompactionPreviewTable } from "./preview-table.js";
@@ -203,6 +218,91 @@ function downgradeText(
 }
 
 /**
+ * How many lines a folded overview shows.
+ *
+ * Exported so the stylesheet's clamp and the toggle's threshold are recognisably
+ * one number: a test pins the two together, because a fold that hides lines
+ * without offering a way to reveal them is the defect this constant guards.
+ */
+export const OVERVIEW_FOLD_LINES = 6;
+
+/** Props of {@link PreviewOverview}. */
+interface PreviewOverviewProps {
+  /** The engine's own text, unrewritten; newlines are significant. */
+  readonly text: string;
+}
+
+/**
+ * Draw the engine's overview, folded until the reader asks for the rest.
+ *
+ * The overview is plain text in a Markdown-like shape, not markup, and no
+ * Markdown renderer is brought in for a summary the panel only has to show: the
+ * text is quoted exactly as the engine wrote it, with its own line breaks. The
+ * fold is a line clamp rather than a character cut, so no glyph is ever half
+ * drawn: the clamp stops between rendered lines, and the stylesheet breaks an
+ * unbreakable token only at a character boundary, so that it wraps instead of
+ * being clipped at the edge.
+ *
+ * A stated-empty overview draws nothing. That is the engine saying there is
+ * nothing to summarise yet, and an empty frame would be a claim it did not make.
+ *
+ * @param props the engine's text
+ * @returns the region, or `null` when the overview is empty
+ */
+function PreviewOverview({ text }: PreviewOverviewProps): ReactElement | null {
+  const t = useT();
+  const [expanded, setExpanded] = useState(false);
+  const headingId = useId();
+  const textId = useId();
+
+  // Counted on complete source lines, with trailing newlines ignored: the unit
+  // the fold reasons about is a line the engine wrote, never a character.
+  const overflowing = text.trimEnd().split(/\r?\n/).length > OVERVIEW_FOLD_LINES;
+
+  if (text.trim() === "") return null;
+
+  const folded = overflowing && !expanded;
+
+  return (
+    <section
+      className="hz-compaction-panel__overview"
+      aria-labelledby={headingId}
+      data-testid="compaction-overview"
+    >
+      <p className="hz-compaction-panel__overview-heading" id={headingId}>
+        {t("page.compaction.overview.heading")}
+      </p>
+      <p
+        className={
+          folded
+            ? "hz-compaction-panel__overview-text hz-compaction-panel__overview-text--folded"
+            : "hz-compaction-panel__overview-text"
+        }
+        id={textId}
+        data-testid="compaction-overview-text"
+        data-folded={folded ? "true" : undefined}
+      >
+        {text}
+      </p>
+      {overflowing ? (
+        <button
+          type="button"
+          className="hz-compaction-panel__overview-toggle"
+          data-testid="compaction-overview-toggle"
+          aria-expanded={expanded}
+          aria-controls={textId}
+          onClick={() => {
+            setExpanded((value) => !value);
+          }}
+        >
+          {expanded ? t("page.compaction.overview.collapse") : t("page.compaction.overview.expand")}
+        </button>
+      ) : null}
+    </section>
+  );
+}
+
+/**
  * Draw the compaction panel.
  *
  * @param props panel props
@@ -302,6 +402,11 @@ export function CompactionPanel({
               {downgradeText(phase.preview.degraded, t)}
             </p>
           ) : null}
+          {/* The preview is still the phase's own, so the overview the reader was
+              reading stays above the rows while the answer travels. */}
+          {phase.kind === "committing" ? (
+            <PreviewOverview key={phase.preview.prepareId} text={phase.preview.overview} />
+          ) : null}
           {/* The phase keeps the preview after the commit is sent, so the table
               the reader confirmed stays on screen while the answer travels. It is
               read-only here: the pick is already made and the handle is spent, so
@@ -337,9 +442,12 @@ export function CompactionPanel({
               {downgradeText(phase.preview.degraded, t)}
             </p>
           )}
-          {/* The overview is its own delivery. It will render the summary text
-              with the six-line fold; this container is where it mounts. */}
-          <div data-testid="compaction-overview-slot" />
+          {/* The overview is its own region: the engine's summary of what will be
+              kept, drawn above the rows because it answers "what happens to my
+              context" before the table answers "where does the cut go". It is
+              keyed by the preview so an expanded one does not carry into the
+              next preview's text. */}
+          <PreviewOverview key={phase.preview.prepareId} text={phase.preview.overview} />
           {/* The cut-point table: six columns, the suggestion mark and the
               sparse note. It is handed the phase's own rows and the reader's
               pick, and reports a pick by the row's engine index rather than by

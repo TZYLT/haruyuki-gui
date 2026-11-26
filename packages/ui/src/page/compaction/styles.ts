@@ -21,11 +21,13 @@
  *   outcome -- nothing to compact, a cancelled run, an expired preview -- keeps
  *   the neutral edge the approval bar uses. Painting a normal result in the error
  *   colour is the defect this split exists to prevent.
- * - **The two future regions are unstyled containers.** The overview and the
- *   cut-point table are separate deliveries; until they land the panel has to be
- *   renderable without them. They therefore have no minimum height, border or
- *   padding of their own -- an empty bordered box would read as a loading state
- *   the panel never claims.
+ * - **The two regions carry no chrome of their own.** The overview and the
+ *   cut-point table are separate regions -- a summary of what will be kept and
+ *   the rows a cut is picked from -- and neither gets a border, a minimum height
+ *   or padding of its own: a second edge inside the panel would read as a nested
+ *   alert, and a reserved box would read as a loading state the panel never
+ *   claims. The overview is folded by one class whose line count is pinned to the
+ *   constant that decides whether the toggle is offered.
  *
  * The classes are prefixed `hz-compaction-panel` so the page layer cannot collide
  * with the component layer's `ui-` namespace.
@@ -103,6 +105,60 @@ export const COMPACTION_PANEL_CSS = `
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-2);
   line-height: var(--ui-font-lineHeight-2);
+}
+
+/* The overview is the engine's own prose, not markup: it is drawn as text with
+   its line breaks intact, and it can run to thousands of characters. */
+.hz-compaction-panel__overview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+/* The label names what the text below is, so it takes the secondary step. */
+.hz-compaction-panel__overview-heading {
+  margin: var(--ui-space-0);
+  color: var(--ui-color-neutral-2);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+}
+
+/* Overflow wrapping is what keeps the fold from reaching a glyph: the clamped
+   box hides its overflow, so a token that cannot wrap would be clipped at the
+   edge. Breaking it is the lesser evil, and no character is ever half drawn. */
+.hz-compaction-panel__overview-text {
+  margin: var(--ui-space-0);
+  color: var(--ui-color-neutral-1);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The fold. A line clamp clips along complete rendered lines, which is the only
+   way to hide the tail of a paragraph without measuring the layout in script;
+   the count is pinned to the panel's fold constant by a test. */
+.hz-compaction-panel__overview-text--folded {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  overflow: hidden;
+}
+
+.hz-compaction-panel__overview-toggle {
+  align-self: flex-start;
+  margin: var(--ui-space-0);
+  padding: var(--ui-space-0);
+  border: none;
+  background: none;
+  color: var(--ui-color-accent-1);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 /* The failed arm's sentence. It is the panel's own words; the engine's sentence,
