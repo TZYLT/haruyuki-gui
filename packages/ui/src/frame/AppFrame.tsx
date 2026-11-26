@@ -61,7 +61,7 @@ import { createBadgeStore } from "./badge.js";
 import { Banner, type BannerProps } from "./Banner.js";
 import { FallbackFrame } from "./FallbackFrame.js";
 import { FrameHostProvider, type FrameHost } from "./host-context.js";
-import { firstInstanceOf, instanceOf, pageIdOfPanel } from "./instance.js";
+import { firstInstanceOf, instanceOf, pageIdOfPanel, pageParamsOf } from "./instance.js";
 import { hiddenTabCount, hideTab as hideTabInDoc } from "./layout/hidden.js";
 import { swapSidePanels } from "./layout/sides.js";
 import { docEquals, toDockview, toLayoutDoc } from "./layout/map.js";
@@ -308,6 +308,23 @@ export function AppFrame(props: AppFrameProps): ReactElement {
       title: definition === undefined ? pageId : t(definition.titleKey),
       params: { pageId, ...(params ?? {}) },
     };
+
+    // A placement beside a named group is its own branch rather than another
+    // value the group lookup below resolves. The area targets derive a group
+    // from the grid (the remembered main group, the rails' own groups), while
+    // this one already names the group the pane must split; running it through
+    // that lookup would fall through the placement chain to a bare `addPanel`,
+    // which appends the pane at the grid's edge instead of splitting this group.
+    if (typeof target === "object") {
+      api.addPanel({
+        ...base,
+        floating: false,
+        position: { referenceGroup: target.referenceGroup, direction: target.direction },
+      });
+
+      return id;
+    }
+
     const remembered =
       lastMainGroup.current === null ? undefined : api.getGroup(lastMainGroup.current);
     const host =
@@ -595,7 +612,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
       else panel.api.close();
     };
 
-    return [
+    const closeItems = [
       { label: t("page.frame.tab.close"), action: () => close(params.panel) },
       {
         label: t("page.frame.tab.closeOthers"),
@@ -612,6 +629,41 @@ export function AppFrame(props: AppFrameProps): ReactElement {
           for (const panel of params.api.panels) {
             if (props.registry.get(pageIdOfPanel(panel))?.pinned !== true) close(panel);
           }
+        },
+      },
+    ];
+
+    // A second pane of a page is only worth offering where the dock can tell it
+    // from the first one: `openPage` focuses the instance whose key matches, so a
+    // page with no `instanceKey` would have the split request focus the tab that
+    // was right-clicked, and `allowMultiple: false` says the page may not exist
+    // twice at all. The answer comes from the registry rather than from naming
+    // the conversation page, so a page that gains a split identity gets the item
+    // without this menu being edited.
+    if (
+      definition === undefined ||
+      definition.allowMultiple === false ||
+      definition.instanceKey === undefined
+    ) {
+      return closeItems;
+    }
+
+    return [
+      ...closeItems,
+      {
+        label: t("page.frame.tab.splitRight"),
+        action: () => {
+          // The clicked tab's params are copied whole instead of rebuilt from
+          // what the pane shows. The shell strips the window's derived pair out
+          // of a saved tab and stamps it back in on load, so a synthesised pair
+          // would give the restored pane a different instance key than the one
+          // opened here -- and the next click would open a third pane instead of
+          // focusing this one.
+          openPage(
+            pageId,
+            { ...pageParamsOf(params.panel.params), split: true, splitOf: "right" },
+            { referenceGroup: params.group.id, direction: "right" },
+          );
         },
       },
     ];

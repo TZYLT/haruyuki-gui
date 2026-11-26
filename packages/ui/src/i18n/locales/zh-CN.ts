@@ -336,6 +336,7 @@ export const zhCN = {
   "page.frame.tab.close": "关闭标签页",
   "page.frame.tab.closeOthers": "关闭其他",
   "page.frame.tab.closeAll": "关闭全部",
+  "page.frame.tab.splitRight": "在右侧分屏打开",
   "page.frame.picker.title": "打开页面",
   "page.frame.picker.main": "主区",
   "page.frame.picker.side": "侧轨",

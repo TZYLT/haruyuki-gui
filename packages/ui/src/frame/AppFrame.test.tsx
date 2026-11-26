@@ -19,7 +19,8 @@ import { LocaleProvider } from "../i18n/index.js";
 /** One fake dock panel, shaped like the part of `IDockviewPanel` the frame uses. */
 interface FakePanel {
   readonly id: string;
-  readonly params: { pageId: string };
+  /** The routing key plus whatever the page persisted for this instance. */
+  readonly params: { readonly pageId: string; readonly [key: string]: unknown };
   readonly api: { close: () => void; setActive: () => void; isVisible: boolean };
   group?: FakeGroup;
 }
@@ -97,7 +98,7 @@ vi.mock("dockview-react", () => ({
   },
 }));
 
-import { registerSamplePages } from "../page/index.js";
+import { conversationPage, registerSamplePages } from "../page/index.js";
 
 import { AppFrame } from "./AppFrame.js";
 import { createDockPageRegistry } from "./registry.js";
@@ -163,6 +164,24 @@ function makeGroup(id: string, panels: FakePanel[]): FakeGroup {
       isMaximized: () => state.maximized,
     },
   };
+}
+
+/**
+ * Build the frame's tab menu for one panel, the way dockview asks for it.
+ *
+ * @param panel the tab to build the menu for
+ * @param group its group, which a split names as the placement reference
+ * @returns the items the frame would show
+ */
+function tabMenu(
+  panel: FakePanel,
+  group: FakeGroup = makeGroup("main-panel", [panel]),
+): Array<{ label: string; action: () => void }> {
+  const build = state.props?.["getTabContextMenuItems"] as (
+    params: unknown,
+  ) => Array<{ label: string; action: () => void }>;
+
+  return build({ panel, group, api: { panels: state.panels }, event: {} });
 }
 
 /** @returns the three panels of the default layout, wired into three groups */
@@ -584,6 +603,146 @@ describe("AppFrame", () => {
     expect(main.tabs.filter((tab) => tab.hidden === true)).toEqual([
       { tabId: "mystery-1", pageId: "mystery", hidden: true },
     ]);
+  });
+
+  it("offers a split beside a tab whose page can be open twice", () => {
+    render(
+      <LocaleProvider locale="en">
+        <AppFrame registry={registry()} doc={doc} revision={1} onLayoutChange={vi.fn()} />
+      </LocaleProvider>,
+    );
+
+    expect(tabMenu(makePanel("conversation", "conversation")).map((item) => item.label)).toEqual([
+      "Close tab",
+      "Close others",
+      "Close all",
+      "Open in split right",
+    ]);
+  });
+
+  it("labels the split item in the active locale", () => {
+    render(
+      <LocaleProvider locale="zh-CN">
+        <AppFrame registry={registry()} doc={doc} revision={1} onLayoutChange={vi.fn()} />
+      </LocaleProvider>,
+    );
+
+    expect(tabMenu(makePanel("conversation", "conversation")).map((item) => item.label)).toContain(
+      "在右侧分屏打开",
+    );
+  });
+
+  it("opens the split beside the clicked tab, copying that tab's own params", () => {
+    render(
+      <LocaleProvider locale="en">
+        <AppFrame registry={registry()} doc={doc} revision={1} onLayoutChange={vi.fn()} />
+      </LocaleProvider>,
+    );
+
+    const source: FakePanel = {
+      ...makePanel("conversation", "conversation"),
+      params: {
+        pageId: "conversation",
+        conversationId: "conv-1",
+        agentId: "agent-1",
+        followsWindow: true,
+      },
+    };
+    const group = makeGroup("main-panel", [source]);
+
+    // The dock's panel list is what `openPage` dedupes against, so the split has
+    // to differ from the clicked tab's own instance key, not merely from its id.
+    state.panels = [source];
+
+    tabMenu(source, group)
+      .find((item) => item.label === "Open in split right")
+      ?.action();
+
+    expect(state.addPanel).toHaveBeenCalledTimes(1);
+
+    const options = state.addPanel.mock.calls[0]?.[0] as {
+      params: Record<string, unknown>;
+      position: Record<string, unknown>;
+    };
+
+    expect(options.params).toEqual({
+      pageId: "conversation",
+      conversationId: "conv-1",
+      agentId: "agent-1",
+      followsWindow: true,
+      split: true,
+      splitOf: "right",
+    });
+    expect(options.position).toEqual({ referenceGroup: "main-panel", direction: "right" });
+  });
+
+  it("keeps a split's instance key stable across a save and a restart", () => {
+    render(
+      <LocaleProvider locale="en">
+        <AppFrame registry={registry()} doc={doc} revision={1} onLayoutChange={vi.fn()} />
+      </LocaleProvider>,
+    );
+
+    const source = makePanel("conversation", "conversation");
+
+    state.panels = [source];
+
+    tabMenu(source)
+      .find((item) => item.label === "Open in split right")
+      ?.action();
+
+    const opened = (state.addPanel.mock.calls[0]?.[0] as { params: Record<string, unknown> })
+      .params;
+    const pageParams = { ...opened };
+
+    delete pageParams["pageId"];
+
+    // The save drops the window's derived pair and keeps what the opener chose;
+    // the next launch stamps in whichever window opened the file. The two shapes
+    // name the same pane only when they key identically -- otherwise the next
+    // "split right" click opens a third view instead of focusing this one.
+    const restored = {
+      ...pageParams,
+      conversationId: "conv-9",
+      agentId: "agent-9",
+      followsWindow: true,
+    };
+
+    expect(conversationPage.instanceKey?.(pageParams)).toBe("\u0000window#split-right");
+    expect(conversationPage.instanceKey?.(restored)).toBe(
+      conversationPage.instanceKey?.(pageParams),
+    );
+  });
+
+  it("does not offer a split where a second pane would only refocus the same tab", () => {
+    render(
+      <LocaleProvider locale="en">
+        <AppFrame registry={registry()} doc={doc} revision={1} onLayoutChange={vi.fn()} />
+      </LocaleProvider>,
+    );
+
+    // `patterns` may be open once; `tree` declares no instance key, so the dock
+    // cannot tell a second pane from the first and `openPage` would focus it.
+    expect(tabMenu(makePanel("patterns", "patterns-1")).map((item) => item.label)).toEqual([
+      "Close tab",
+      "Close others",
+      "Close all",
+    ]);
+    expect(tabMenu(makePanel("tree", "tree-1")).map((item) => item.label)).toEqual([
+      "Close tab",
+      "Close others",
+      "Close all",
+    ]);
+  });
+
+  it("offers no tab menu on a pinned page", () => {
+    render(
+      <LocaleProvider locale="en">
+        <AppFrame registry={registry()} doc={doc} revision={1} onLayoutChange={vi.fn()} />
+      </LocaleProvider>,
+    );
+
+    expect(tabMenu(makePanel("nav"))).toEqual([]);
   });
 
   it("renders a shell banner and a hidden-tab banner, and dismisses the latter", () => {

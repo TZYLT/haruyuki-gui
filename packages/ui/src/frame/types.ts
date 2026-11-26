@@ -49,6 +49,25 @@ export type DockPageDefinition<P extends object = Record<string, unknown>> = Pag
   DockPlacement;
 
 /**
+ * A placement beside one existing group.
+ *
+ * A group id rather than a panel id: "open it next to the tab I right-clicked"
+ * and "open it next to that tab's group" are the same request, and dockview
+ * splits a group, not a tab.
+ *
+ * The direction is the literal `right` on purpose. A split's identity in the
+ * layout is the side its pane was opened on (`splitOf`), so a target that could
+ * name other sides without a matching identity would let the two disagree about
+ * which pane this is.
+ */
+export type OpenBeside = {
+  /** The group the new pane is placed beside; the clicked tab's own group. */
+  readonly referenceGroup: string;
+  /** The side of that group the new pane takes. */
+  readonly direction: "right";
+};
+
+/**
  * Where a host-initiated open request lands.
  *
  * Pages never use this: their `openPage` names a page and params, and the host
@@ -56,8 +75,11 @@ export type DockPageDefinition<P extends object = Record<string, unknown>> = Pag
  * operations that do need to name an area.
  *
  * `focused` is the default, so an ordinary open lands where the user already is.
+ * The four string targets name an *area* -- the main grid, a rail -- which is
+ * why none of them can express "beside that other panel"; that is what
+ * {@link OpenBeside} adds.
  */
-export type OpenTarget = "focused" | "main" | "side-left" | "side-right";
+export type OpenTarget = "focused" | "main" | "side-left" | "side-right" | OpenBeside;
 
 /**
  * What the frame can actually do in this build.

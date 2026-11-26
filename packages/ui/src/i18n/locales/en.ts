@@ -430,6 +430,7 @@ export const en = {
   "page.frame.tab.close": "Close tab",
   "page.frame.tab.closeOthers": "Close others",
   "page.frame.tab.closeAll": "Close all",
+  "page.frame.tab.splitRight": "Open in split right",
   "page.frame.picker.title": "Open a page",
   "page.frame.picker.main": "Main area",
   "page.frame.picker.side": "Side rail",
