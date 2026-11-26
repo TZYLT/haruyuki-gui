@@ -417,15 +417,35 @@ function unknownBlock(message: SourceMessage): Block {
 function parseSummary(message: SourceMessage): SummaryBlock {
   const body = recordOf(message.body) ?? {};
   const stats = summaryStatsOf(body["compaction_stats"]);
+  const summary = textOf(body["summary"]) ?? "";
+
+  const id = blockIdFor(message.id, "summary", 0);
+
+  // Two literals rather than one with a conditional spread. A typed literal that
+  // spreads cannot be read statically, and the frame gate reads exactly that to
+  // decide whether a block type is registered; naming every field here keeps the
+  // block readable to the gate. A measurement the engine did not write stays
+  // absent, which is what the field's type says and what the second branch keeps.
+  if (stats === undefined) {
+    return {
+      id,
+      messageId: message.id,
+      runId: message.runId,
+      role: message.role,
+      type: "summary",
+      summary,
+      raw: message.body,
+    };
+  }
 
   return {
-    id: blockIdFor(message.id, "summary", 0),
+    id,
     messageId: message.id,
     runId: message.runId,
     role: message.role,
     type: "summary",
-    summary: textOf(body["summary"]) ?? "",
-    ...(stats === undefined ? {} : { compactionStats: stats }),
+    summary,
+    compactionStats: stats,
     raw: message.body,
   };
 }

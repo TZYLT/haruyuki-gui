@@ -178,15 +178,34 @@ export function sanitizeBlock(block: Block): Block {
     case "summary": {
       const base = copyBase(block);
       const stats = summaryStatsSafe(block.compactionStats);
+      const summary = asText(block.summary);
+      const raw = toJsonSafe(block.raw);
+
+      // Two literals rather than one with a conditional spread: a typed literal
+      // that spreads is opaque to the frame gate that checks every block type is
+      // registered. A measurement of the wrong type was already dropped above, so
+      // the second branch only runs when there is one to carry.
+      if (stats === undefined) {
+        return {
+          id: base.id,
+          messageId: base.messageId,
+          runId: base.runId,
+          role: base.role,
+          type: "summary",
+          summary,
+          raw,
+        };
+      }
+
       return {
         id: base.id,
         messageId: base.messageId,
         runId: base.runId,
         role: base.role,
         type: "summary",
-        summary: asText(block.summary),
-        ...(stats === undefined ? {} : { compactionStats: stats }),
-        raw: toJsonSafe(block.raw),
+        summary,
+        compactionStats: stats,
+        raw,
       };
     }
     case "unknown": {
