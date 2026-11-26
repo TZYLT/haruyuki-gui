@@ -56,6 +56,7 @@ const COUNTERS = [
   "incompleteTurns",
   "rebaselines",
   "terminalDropped",
+  "ingestFailures",
 ] as const satisfies readonly CounterName[];
 
 type Counts = Record<CounterName, number> & {
@@ -84,6 +85,7 @@ export function createStats(maxUnknownTypes = 64): MergeStatsTracker {
     incompleteTurns: 0,
     rebaselines: 0,
     terminalDropped: 0,
+    ingestFailures: 0,
     lastGapAt: null,
     lastGapFrom: null,
     lastGapTo: null,
@@ -132,6 +134,7 @@ export function createStats(maxUnknownTypes = 64): MergeStatsTracker {
         incompleteTurns: counts.incompleteTurns,
         rebaselines: counts.rebaselines,
         terminalDropped: counts.terminalDropped,
+        ingestFailures: counts.ingestFailures,
         lastGapAt: counts.lastGapAt,
         lastGapFrom: counts.lastGapFrom,
         lastGapTo: counts.lastGapTo,

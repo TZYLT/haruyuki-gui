@@ -539,9 +539,14 @@ export function createEventMerger(options: EventMergerOptions): EventMerger {
 
         return out;
       } catch {
-        // A merge loop that throws is a dead session. Whatever went wrong is
-        // counted by the branch that saw it; this net exists for the branch
-        // that did not anticipate it.
+        // A merge loop that throws is a dead session. Every branch that
+        // anticipated a problem has already counted it before returning; this net
+        // exists for the branch that did not, so it has to count the frame itself.
+        // Otherwise a frame this loop choked on and a frame that never arrived
+        // read the same in the field, which is the one difference an operator
+        // needs. The count is readable through `stats()`, which both shells log.
+        counters.count("ingestFailures");
+
         return out;
       }
     },

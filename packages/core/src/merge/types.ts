@@ -153,6 +153,16 @@ export type MergeCounters = {
   readonly incompleteTurns: number;
   readonly rebaselines: number;
   readonly terminalDropped: number;
+  /**
+   * Frames whose ingestion threw, and which the loop therefore lost.
+   *
+   * The loop's contract is that it never throws, so the catch that keeps a
+   * malformed frame from killing the session is the one path where a frame leaves
+   * with nobody having looked at it. Without a count, "the frame never arrived"
+   * and "the frame arrived and the merge loop choked on it" read the same in the
+   * field.
+   */
+  readonly ingestFailures: number;
   readonly lastGapAt: number | null;
   readonly lastGapFrom: number | null;
   readonly lastGapTo: number | null;

@@ -126,3 +126,31 @@ describe("unknown types", () => {
     expect(merger.stats().unknownTypes).toBe(100);
   });
 });
+
+describe("an ingest that throws", () => {
+  /** One frame whose payload cannot be read at all, not merely unknown. */
+  const unreadable: EngineEventFrame = {
+    type: "stream_delta",
+    get raw(): never {
+      throw new Error("the payload could not be read");
+    },
+    at: 1,
+  };
+
+  it("counts the frame it swallowed instead of losing it without a trace", () => {
+    const merger = createEventMerger({ agentId: "agent-a" });
+
+    expect(merger.stats().ingestFailures).toBe(0);
+
+    // The contract is that one malformed frame costs one frame, not the session;
+    // the count is what keeps that frame distinguishable from one that never
+    // arrived at all.
+    expect(merger.ingest(unreadable)).toEqual([]);
+    expect(merger.stats().ingestFailures).toBe(1);
+
+    // The loop still works for the next frame, and the failed one is not
+    // re-counted as anything else.
+    expect(merger.ingest(frame(1, delta(1, "a")))).not.toHaveLength(0);
+    expect(merger.stats().ingestFailures).toBe(1);
+  });
+});
