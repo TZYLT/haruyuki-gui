@@ -20,7 +20,16 @@
  * I/O, and a malformed entry degrades instead of throwing.
  */
 
-import type { Block, BlockId, ErrorBlock, NoticeBlock, TextBlock } from "@haruyuki/protocol";
+import type {
+  Block,
+  BlockId,
+  ErrorBlock,
+  NoticeBlock,
+  SummaryBlock,
+  SummaryCompactionStats,
+  SummaryTrimStats,
+  TextBlock,
+} from "@haruyuki/protocol";
 
 import type { AssistantPart } from "../merge/types.js";
 import { createMessageStateFor, roleForMessageType } from "./adapter.js";
@@ -87,6 +96,11 @@ export function parseHistoryPage(messages: readonly SourceMessage[]): readonly B
         break;
       case "error_message":
         put(page, parseError(message));
+        break;
+      case "summary_message":
+        // A compaction summary is content, not an unknown payload: it is what a
+        // reader has in place of the history that was folded away.
+        put(page, parseSummary(message));
         break;
       default:
         if (TOOL_MESSAGE_TYPES.has(message.messageType)) {
@@ -384,6 +398,124 @@ function unknownBlock(message: SourceMessage): Block {
     rawType: message.messageType.length > 0 ? message.messageType : "untyped",
     raw: message.body,
   };
+}
+
+/**
+ * Build the block for a compaction summary.
+ *
+ * The engine writes the summary on the row's own `summary` field and the fold's
+ * measurements beside it under `compaction_stats`. Both are copied as written:
+ * a missing summary is an empty string rather than an invented sentence, and a
+ * missing measurement stays absent rather than becoming zero.
+ *
+ * `raw` keeps the whole row, so a field a newer engine adds reaches a surface
+ * even though this version does not mirror it.
+ *
+ * @param message the normalised history entry
+ * @returns the summary block
+ */
+function parseSummary(message: SourceMessage): SummaryBlock {
+  const body = recordOf(message.body) ?? {};
+  const stats = summaryStatsOf(body["compaction_stats"]);
+
+  return {
+    id: blockIdFor(message.id, "summary", 0),
+    messageId: message.id,
+    runId: message.runId,
+    role: message.role,
+    type: "summary",
+    summary: textOf(body["summary"]) ?? "",
+    ...(stats === undefined ? {} : { compactionStats: stats }),
+    raw: message.body,
+  };
+}
+
+/**
+ * Read the engine's fold measurements, mirroring only the fields it writes.
+ *
+ * Every value is optional because the engine omits what it did not measure. A
+ * field of the wrong shape is dropped rather than coerced: a string where a
+ * count belongs is not a count.
+ *
+ * @param value the row's `compaction_stats`, unvalidated
+ * @returns the mirrored measurements, or `undefined` when the row has none
+ */
+function summaryStatsOf(value: unknown): SummaryCompactionStats | undefined {
+  const outer = recordOf(value);
+
+  if (outer === null) return undefined;
+
+  const trim = recordOf(outer["trim"]);
+  const stats: SummaryCompactionStats = {
+    ...optionalCounts(outer, "context_tokens_before", "contextTokensBefore"),
+    ...optionalCounts(outer, "messages_count_before", "messagesCountBefore"),
+    ...optionalCounts(outer, "messages_count_after", "messagesCountAfter"),
+    ...(trim === null ? {} : { trim: trimStatsOf(trim) }),
+  };
+
+  // An empty object would claim the engine recorded nothing, which is what an
+  // absent key already says. Only a row with something in it becomes a value.
+  return Object.keys(stats).length === 0 ? undefined : stats;
+}
+
+/**
+ * Mirror one numeric measurement under its camel-case name.
+ *
+ * @param record the record it sits on
+ * @param from the engine's field name
+ * @param to the name this layer uses
+ * @returns one spreadable entry, or none when the field is not a finite number
+ */
+function optionalCounts(
+  record: Record<string, unknown>,
+  from: string,
+  to: string,
+): Record<string, number> {
+  const value = record[from];
+
+  return typeof value === "number" && Number.isFinite(value) ? { [to]: value } : {};
+}
+
+/**
+ * Read the fold's decision record.
+ *
+ * @param trim the row's `trim`, already known to be a record
+ * @returns the mirrored decision
+ */
+function trimStatsOf(trim: Record<string, unknown>): SummaryTrimStats {
+  const titles = trim["summarized_titles"];
+  const folded = trim["folded_topic_ids"];
+  const topicTitle = trim["topic_title"];
+  const retentionCap = trim["retention_cap_tokens"];
+
+  return {
+    ...optionalText(trim, "source", "source"),
+    ...(typeof topicTitle === "string" || topicTitle === null ? { topicTitle } : {}),
+    ...(Array.isArray(titles) ? { summarizedTitles: titles.filter(isString) } : {}),
+    ...optionalCounts(trim, "rewind_turns", "rewindTurns"),
+    ...optionalCounts(trim, "requested_retention_tokens", "requestedRetentionTokens"),
+    ...optionalCounts(trim, "retention_tokens", "retentionTokens"),
+    ...(typeof retentionCap === "number" || retentionCap === null
+      ? { retentionCapTokens: retentionCap }
+      : {}),
+    ...(Array.isArray(folded) ? { foldedTopicIds: folded.filter(isString) } : {}),
+  };
+}
+
+/** @param record the record it sits on @param from engine name @param to local name */
+function optionalText(
+  record: Record<string, unknown>,
+  from: string,
+  to: string,
+): Record<string, string> {
+  const value = record[from];
+
+  return typeof value === "string" ? { [to]: value } : {};
+}
+
+/** @param value any array element @returns whether it is a string */
+function isString(value: unknown): value is string {
+  return typeof value === "string";
 }
 
 /**

@@ -30,7 +30,14 @@
  * randomness, no I/O, no subscription and no output frame here.
  */
 
-import type { Block, BlockId, ContentUpdate, ErrorBlock, UnknownBlock } from "@haruyuki/protocol";
+import type {
+  Block,
+  BlockId,
+  ContentUpdate,
+  ErrorBlock,
+  SummaryBlock,
+  UnknownBlock,
+} from "@haruyuki/protocol";
 
 import type { MergerChange } from "../merge/types.js";
 import {
@@ -99,9 +106,15 @@ const TOOL_MESSAGE_TYPES: ReadonlySet<string> = new Set([
  * show the same event twice. The command families are open-ended, so their
  * shared prefixes are recognised instead of enumerating every member.
  *
- * Deliberately absent: `summary_message`, `event_message`, `system_message` and
- * anything else this version does not know. Those are content types that happen
- * to be unsupported, so they must still degrade to one unknown block.
+ * Deliberately absent: `event_message`, `system_message` and anything else this
+ * version does not know. Those are content types that happen to be unsupported,
+ * so they must still degrade to one unknown block.
+ *
+ * `summary_message` used to be on that list and is not any more: a compaction
+ * writes one in place of the history it folded away, so it has a mapping of its
+ * own ({@link summaryBlockOf}) and a block type a surface can draw. Its absence
+ * here is what keeps the two rules apart -- a type is degraded because nothing
+ * reads it, not because this list forgot it.
  */
 const PROCESS_MESSAGE_TYPES: ReadonlySet<string> = new Set([
   "status",
@@ -333,6 +346,10 @@ function blocksForFinal(state: ModelState, message: SourceMessage): readonly Blo
       return [];
     case "error_message":
       return [errorBlockOf(message)];
+    case "summary_message":
+      // A compaction summary has its own mapping now, so it is content this
+      // version does read rather than an unknown payload it preserves.
+      return [summaryBlockOf(message)];
     default:
       if (isProcessMessageType(message.messageType)) {
         return [];
@@ -568,6 +585,37 @@ function recordBlocks(state: ModelState, blocks: readonly Block[]): void {
       state.unknownBlocks += 1;
     }
   }
+}
+
+/**
+ * The block for a compaction summary arriving on the live path.
+ *
+ * The summary has its own type now, so a surface draws the text the engine wrote
+ * instead of an unknown payload. The row is built once and both the mirror
+ * fields and `raw` are read from it by the same function the history path uses,
+ * which is what keeps the two paths from disagreeing about one message.
+ *
+ * @param message the normalised message
+ * @returns the summary block
+ */
+function summaryBlockOf(message: SourceMessage): SummaryBlock {
+  const block = parseHistoryPage([message])[0];
+
+  if (block !== undefined && block.type === "summary") {
+    return block;
+  }
+
+  // The page parser Windows the same message; reaching here means it changed
+  // shape under this caller. Degrading is still the honest answer.
+  return {
+    id: blockIdFor(message.id, "summary", 0),
+    messageId: message.id,
+    runId: message.runId,
+    role: message.role,
+    type: "summary",
+    summary: "",
+    raw: message.body,
+  };
 }
 
 /** The block for a message type this version does not understand. */

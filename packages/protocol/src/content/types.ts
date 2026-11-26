@@ -160,6 +160,68 @@ export interface UnknownBlock extends BlockBase {
   readonly raw: unknown;
 }
 
+/**
+ * The summary a compaction wrote in place of the history it folded away.
+ *
+ * A compaction removes messages from the conversation and leaves one of these
+ * where they used to start. It is content, not a status: the rows below it are
+ * the messages that were kept, the rows above it no longer exist, and this block
+ * is what a reader has instead of them.
+ *
+ * Why `summary` is text and not Markdown
+ *   The engine writes the summary as prose it generated, and nothing marks it as
+ *   Markdown, so no surface may promise a rendering the source does not declare.
+ *   The text keeps its own newlines: they are the paragraph breaks the summariser
+ *   wrote.
+ *
+ * Why `raw` is here as well as the mirror fields
+ *   The same rule as {@link UnknownBlock}: the fields above are the ones this
+ *   version reads, and `raw` keeps whatever else the engine put on the row. A
+ *   field added by a newer engine reaches a surface through `raw` instead of
+ *   being dropped, which is what makes reading the mirror fields safe.
+ *
+ * Why `compactionStats` is optional and flat
+ *   The engine writes it only when it measured the fold, and it is absent
+ *   otherwise -- so absence is a fact, and a zero here would claim a measurement
+ *   that was never taken. The fields are the ones the engine actually writes,
+ *   named as it names them; anything else stays in `raw`.
+ */
+export interface SummaryBlock extends BlockBase {
+  readonly type: "summary";
+  /** The summary text the engine generated, with its own line breaks. */
+  readonly summary: string;
+  /** What the engine measured about the fold, when it recorded any. */
+  readonly compactionStats?: SummaryCompactionStats;
+  /** The row this block was read from, as the engine wrote it. */
+  readonly raw: unknown;
+}
+
+/**
+ * What the engine recorded about one fold.
+ *
+ * Every field is optional because the engine's own record is: it writes the
+ * counts it has and omits the rest. A consumer that reads these must treat a
+ * missing value as "not recorded", never as zero.
+ */
+export interface SummaryCompactionStats {
+  readonly contextTokensBefore?: number;
+  readonly messagesCountBefore?: number;
+  readonly messagesCountAfter?: number;
+  readonly trim?: SummaryTrimStats;
+}
+
+/** How the engine chose what to fold, when it recorded the decision. */
+export interface SummaryTrimStats {
+  readonly source?: string;
+  readonly topicTitle?: string | null;
+  readonly summarizedTitles?: readonly string[];
+  readonly rewindTurns?: number;
+  readonly requestedRetentionTokens?: number;
+  readonly retentionTokens?: number;
+  readonly retentionCapTokens?: number | null;
+  readonly foldedTopicIds?: readonly string[];
+}
+
 /** Every block a conversation can contain. */
 export type Block =
   | TextBlock
@@ -169,6 +231,7 @@ export type Block =
   | ReasoningBlock
   | NoticeBlock
   | ErrorBlock
+  | SummaryBlock
   | UnknownBlock;
 
 /** Block types by discriminator, for consumers that switch on `type`. */

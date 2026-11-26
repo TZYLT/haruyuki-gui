@@ -165,37 +165,32 @@ export function dividersFor(
 }
 
 /**
- * The message type a compaction summary arrives as.
- *
- * The engine writes one row of this type per compaction: the summary it
- * generated, at the position where the folded history used to start. Nothing
- * else in the engine produces the type, which is what makes it a reliable signal
- * rather than a heuristic -- see the derivation in {@link compactionCutsFor}.
- */
-const SUMMARY_MESSAGE_TYPE = "summary_message";
-
-/**
  * Where each compaction folded the history, as the blocks already loaded say.
  *
  * Why this reads the content instead of the receipt
  *   The commit answer describes the cut it just made, but it is a one-shot value:
  *   it is gone after a refresh, it is not shared between two panes showing the
  *   same conversation, and a conversation restored from disk has no receipt at
- *   all. The summary row is content, so the mark survives all three -- it moves
+ *   all. The summary block is content, so the mark survives all three -- it moves
  *   with the conversation rather than with the act of compacting it.
  *
- * Why the summary type rather than the first message it is followed by
- *   A compaction summary is the only thing the engine emits as
- *   `summary_message`, and it is emitted at exactly the fold point: it is written
- *   where the removed history began. Reading the row *after* a summary, or the
- *   last summary on the page, would be a guess about ordering; reading the
- *   summary itself is not.
+ * Why the summary block rather than the first message it is followed by
+ *   A compaction writes exactly one summary where the removed history began, so
+ *   the block's own position is the fold point. Reading the message *after* a
+ *   summary, or the last summary on the page, would be a guess about ordering;
+ *   reading the summary itself is not.
+ *
+ * Why the block type and nothing else
+ *   A summary has its own type, so the discriminator is the whole test. Matching
+ *   a preserved payload by its original type name as well would be a second
+ *   judgement about the same fact, and the two would drift: one edit would have
+ *   to be made in both places or the mark would be drawn twice or not at all.
  *
  * Why a summary that is not on the page draws nothing
  *   A page holds a window of the conversation. If the reader has scrolled into
  *   later messages, no summary is loaded and there is no fold point in the
  *   window -- so the honest answer is no mark, not one clamped to the page's
- *   first row. The mark appears when the page that holds the summary loads.
+ *   first row.
  *
  * @param blocks the page's blocks, oldest first
  * @returns one cut per loaded compaction summary, in reading order
@@ -207,9 +202,7 @@ export function compactionCutsFor(
   const seen = new Set<string>();
 
   for (const block of blocks) {
-    // The parser degrades a type it does not model to an unknown block that
-    // still names it, which is how a summary reaches this layer today.
-    if (block.type !== "unknown" || block.rawType !== SUMMARY_MESSAGE_TYPE) continue;
+    if (block.type !== "summary") continue;
 
     const messageId = block.messageId;
 

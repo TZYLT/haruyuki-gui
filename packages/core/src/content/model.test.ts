@@ -46,6 +46,14 @@ function base() {
   };
 }
 
+/**
+ * Sequence numbers handed out per message, so a fixture streams the way the
+ * merger does: every piece of one message is numbered, and a number is never
+ * reused within a message. A test that wants a repeat of an applied piece says
+ * so with `runSeq`.
+ */
+const nextRunSeq = new Map<string, number>();
+
 function delta(
   messageId: string,
   text: string,
@@ -56,12 +64,15 @@ function delta(
     first?: boolean;
   } = {},
 ): Delta {
+  const assigned = (nextRunSeq.get(messageId) ?? 0) + 1;
+  const runSeq = options.runSeq ?? assigned;
+  nextRunSeq.set(messageId, Math.max(assigned, runSeq));
   return {
     ...base(),
     kind: "message.delta",
     messageId,
     runId: options.runId === undefined ? "run-1" : options.runId,
-    runSeq: options.runSeq ?? 1,
+    runSeq,
     text,
     parts: options.parts ?? [],
     first: options.first ?? false,
@@ -160,7 +171,7 @@ describe("streamed text", () => {
     expect(streaming.text).toBe("Hello\n");
     expect(streaming.status).toBe("streaming");
 
-    const second = model.ingest(delta("m1", " world\n", { runSeq: 2 }));
+    const second = model.ingest(delta("m1", " world\n"));
     const grown = typed(onlyBlock(second), "text");
     expect(grown.id).toBe("m1:text:0");
     expect(grown.text).toBe("Hello\n world\n");
@@ -549,6 +560,7 @@ describe("reset and release", () => {
       orphanTools: 0,
       overflows: 0,
       truncatedTools: 0,
+      replayedDeltas: 0,
       lastErrorAt: null,
     });
   });
@@ -707,7 +719,9 @@ describe("unknown and malformed input", () => {
   it("still degrades a genuinely unknown message type to one unknown block", () => {
     const model = createContentModel();
 
-    for (const messageType of ["new_message_type", "summary_message", "event_message"]) {
+    // A summary is not on this list any more: it has its own mapping, and a
+    // type is degraded because nothing reads it, not because it is unfamiliar.
+    for (const messageType of ["new_message_type", "system_message", "event_message"]) {
       const block = typed(
         onlyBlock(model.ingest(final(`m-${messageType}`, messageType, { tag: messageType }))),
         "unknown",
@@ -716,6 +730,29 @@ describe("unknown and malformed input", () => {
     }
 
     expect(model.stats().unknownBlocks).toBe(3);
+  });
+
+  it("maps a compaction summary to its own block instead of an unknown one", () => {
+    const model = createContentModel();
+
+    const block = onlyBlock(
+      model.ingest(
+        final("m-sum", "summary_message", {
+          summary: "What the folded history said",
+          compaction_stats: { messages_count_before: 12, messages_count_after: 3 },
+        }),
+      ),
+    );
+
+    expect(block.type).toBe("summary");
+
+    const summary = typed(block, "summary");
+    expect(summary.summary).toBe("What the folded history said");
+    expect(summary.compactionStats?.messagesCountBefore).toBe(12);
+    expect(summary.compactionStats?.messagesCountAfter).toBe(3);
+
+    // Counted as content, not as a payload this version failed to read.
+    expect(model.stats().unknownBlocks).toBe(0);
   });
 
   it("names a missing message type untyped in the unknown block", () => {

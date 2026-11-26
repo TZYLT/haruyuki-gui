@@ -184,15 +184,15 @@ describe("where a divider sits, given a marker's anchor", () => {
   });
 });
 
-/** One compaction summary, as the content model degrades it today. */
+/** One compaction summary, as the content model now maps it. */
 function summaryAt(id: string, messageId: string, summary: string): Block {
   return {
     id,
     messageId,
     runId: null,
     role: "system",
-    type: "unknown",
-    rawType: "summary_message",
+    type: "summary",
+    summary,
     raw: { id: messageId, message_type: "summary_message", summary },
   };
 }
@@ -242,9 +242,9 @@ describe("compactionCutsFor", () => {
   });
 
   it("does not mistake another unknown type for a compaction", () => {
-    // `system_message` and friends also degrade to an unknown block. Matching on
-    // the block type alone would put a fold mark on a conversation that was never
-    // folded, which is the failure this test exists to prevent.
+    // A type this version does not model also degrades to an unknown block. The
+    // mark is drawn from the summary's own type, so an unsupported type cannot
+    // put a fold mark on a conversation that was never folded.
     expect(compactionCutsFor([otherUnknownAt("u1", "m-1"), blockAt("b1", "m-2")])).toEqual([]);
   });
 

@@ -30,6 +30,7 @@ import { NoticeBlockView } from "./notice.js";
 import { ReasoningBlockView } from "./reasoning.js";
 import { TextBlockView } from "./text.js";
 import { ToolCallBlockView } from "./tool-call.js";
+import { SummaryBlockView } from "./summary.js";
 import { UnknownBlockView } from "./unknown.js";
 
 /** Props of {@link MessageBlock}. */
@@ -100,6 +101,8 @@ function renderBlock(block: Block): ReactElement {
       return <ReasoningBlockView block={block} />;
     case "error":
       return <ErrorBlockView block={block} />;
+    case "summary":
+      return <SummaryBlockView block={block} />;
     case "unknown":
       return <UnknownBlockView block={block} />;
     case "image":

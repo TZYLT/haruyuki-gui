@@ -20,6 +20,7 @@ import type {
   ImageBlock,
   NoticeBlock,
   ReasoningBlock,
+  SummaryBlock,
   TextBlock,
   ToolCallBlock,
   UnknownBlock,
@@ -143,6 +144,37 @@ function unknownBlock(raw: unknown): UnknownBlock {
   };
 }
 
+/**
+ * One compaction summary, with the measurements the engine records beside it.
+ *
+ * @returns the block
+ */
+function summaryBlock(): SummaryBlock {
+  return {
+    id: "msg-9:summary:0",
+    messageId: "msg-9",
+    runId: "run-1",
+    role: "system",
+    type: "summary",
+    summary: "What the folded history said\n\nand a second paragraph",
+    compactionStats: {
+      contextTokensBefore: 42_000,
+      messagesCountBefore: 12,
+      messagesCountAfter: 3,
+      trim: {
+        source: "topic",
+        topicTitle: "Deploys",
+        summarizedTitles: ["Deploys"],
+        rewindTurns: 0,
+        retentionTokens: 500,
+        retentionCapTokens: null,
+        foldedTopicIds: ["t-1"],
+      },
+    },
+    raw: { id: "msg-9", message_type: "summary_message" },
+  };
+}
+
 function fixtureBlocks(): Block[] {
   return [
     textBlock("hello"),
@@ -152,6 +184,7 @@ function fixtureBlocks(): Block[] {
     reasoningBlock(),
     noticeBlock(),
     errorBlock(),
+    summaryBlock(),
     unknownBlock({ type: "new_part", nested: { value: 1 } }),
   ];
 }
@@ -265,9 +298,11 @@ describe("toJsonSafe", () => {
 });
 
 describe("sanitizeBlock", () => {
-  it("passes each of the eight block types through unchanged and JSON-safe", () => {
+  it("passes each of the nine block types through unchanged and JSON-safe", () => {
     const blocks = fixtureBlocks();
-    expect(new Set(blocks.map((block) => block.type)).size).toBe(8);
+    // The count is asserted so that adding a block type to the union without
+    // adding it here fails instead of leaving it silently uncovered.
+    expect(new Set(blocks.map((block) => block.type)).size).toBe(9);
 
     for (const block of blocks) {
       const cleaned = sanitizeBlock(block);

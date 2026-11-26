@@ -50,15 +50,15 @@ function textBlock(id: string, text: string): TextBlock {
   };
 }
 
-/** One compaction summary, as the content model degrades it today. */
+/** One compaction summary, as the content model now maps it. */
 function summary(messageId: string, text: string): Block {
   return {
-    id: `${messageId}:unknown:0`,
+    id: `${messageId}:summary:0`,
     messageId,
     runId: null,
     role: "system",
-    type: "unknown",
-    rawType: "summary_message",
+    type: "summary",
+    summary: text,
     raw: { id: messageId, message_type: "summary_message", summary: text },
   };
 }

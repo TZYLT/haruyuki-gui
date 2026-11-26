@@ -28,7 +28,15 @@
  * instances therefore keep just their own fields, usually none.
  */
 
-import type { Block, BlockBase, BlockId, ContentUpdate, ImageSource } from "@haruyuki/protocol";
+import type {
+  Block,
+  BlockBase,
+  BlockId,
+  ContentUpdate,
+  ImageSource,
+  SummaryCompactionStats,
+  SummaryTrimStats,
+} from "@haruyuki/protocol";
 
 /** Internal marker for "JSON cannot represent this"; never escapes this module. */
 const OMIT = Symbol("json-omit");
@@ -157,6 +165,20 @@ export function sanitizeBlock(block: Block): Block {
         message: asText(block.message),
         errorType: asTextOrNull(block.errorType),
         detail: asTextOrNull(block.detail),
+      };
+    }
+    case "summary": {
+      const base = copyBase(block);
+      const stats = summaryStatsSafe(block.compactionStats);
+      return {
+        id: base.id,
+        messageId: base.messageId,
+        runId: base.runId,
+        role: base.role,
+        type: "summary",
+        summary: asText(block.summary),
+        ...(stats === undefined ? {} : { compactionStats: stats }),
+        raw: toJsonSafe(block.raw),
       };
     }
     case "unknown": {
@@ -328,6 +350,69 @@ function uniqueBlockIds(ids: readonly unknown[]): BlockId[] {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Clean the fold measurements on a summary block.
+ *
+ * Every field is optional, so a measurement that is not a usable value is
+ * dropped rather than replaced: the absent key already says "not recorded", and
+ * a zero would say the opposite.
+ *
+ * @param value the block's measurements, possibly malformed
+ * @returns the cleaned measurements, or `undefined` when nothing survives
+ */
+function summaryStatsSafe(
+  value: SummaryCompactionStats | undefined,
+): SummaryCompactionStats | undefined {
+  if (value === undefined || value === null || typeof value !== "object") return undefined;
+
+  const stats: SummaryCompactionStats = {
+    ...optionalCount(value.contextTokensBefore, "contextTokensBefore"),
+    ...optionalCount(value.messagesCountBefore, "messagesCountBefore"),
+    ...optionalCount(value.messagesCountAfter, "messagesCountAfter"),
+    ...(value.trim === undefined || value.trim === null ? {} : { trim: trimSafe(value.trim) }),
+  };
+
+  return Object.keys(stats).length === 0 ? undefined : stats;
+}
+
+/**
+ * Clean the fold's decision record.
+ *
+ * @param trim the record, possibly malformed
+ * @returns the cleaned record
+ */
+function trimSafe(trim: SummaryTrimStats): SummaryTrimStats {
+  const source = asTextOrNull(trim.source);
+  const topicTitle = trim.topicTitle;
+  const cap = trim.retentionCapTokens;
+
+  return {
+    ...(source === null ? {} : { source }),
+    ...(typeof topicTitle === "string" || topicTitle === null ? { topicTitle } : {}),
+    ...(Array.isArray(trim.summarizedTitles)
+      ? { summarizedTitles: trim.summarizedTitles.filter((title) => typeof title === "string") }
+      : {}),
+    ...optionalCount(trim.rewindTurns, "rewindTurns"),
+    ...optionalCount(trim.requestedRetentionTokens, "requestedRetentionTokens"),
+    ...optionalCount(trim.retentionTokens, "retentionTokens"),
+    ...(typeof cap === "number" || cap === null ? { retentionCapTokens: cap } : {}),
+    ...(Array.isArray(trim.foldedTopicIds)
+      ? { foldedTopicIds: trim.foldedTopicIds.filter((id) => typeof id === "string") }
+      : {}),
+  };
+}
+
+/**
+ * Keep one measurement when it is a finite number.
+ *
+ * @param value the value, possibly malformed
+ * @param name the field to write it under
+ * @returns one spreadable entry, or none
+ */
+function optionalCount(value: number | undefined, name: string): Record<string, number> {
+  return typeof value === "number" && Number.isFinite(value) ? { [name]: value } : {};
 }
 
 function asText(value: unknown): string {

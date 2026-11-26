@@ -361,22 +361,108 @@ describe("reasoning messages", () => {
 });
 
 describe("degraded content", () => {
-  it("downgrades system, summary and event messages to unknown blocks", () => {
+  it("downgrades system and event messages to unknown blocks", () => {
     const entries = [
       { id: "s1", message_type: "system_message", role: "system", content: "sys" },
-      { id: "su1", message_type: "summary_message", role: "system", summary: "sum" },
       { id: "e1", message_type: "event_message", role: "system", event: "evt" },
     ];
     const blocks = parseHistoryPage(page(...entries));
 
-    expect(blocks.map((block) => block.type)).toEqual(["unknown", "unknown", "unknown"]);
+    expect(blocks.map((block) => block.type)).toEqual(["unknown", "unknown"]);
     expect(blocks.map((block) => typed(block, "unknown").rawType)).toEqual([
       "system_message",
-      "summary_message",
       "event_message",
     ]);
     expect(typed(blocks[0], "unknown").id).toBe("s1:unknown:0");
     expect(typed(blocks[0], "unknown").raw).toEqual(entries[0]);
+  });
+
+  it("reads a compaction summary as its own block instead of degrading it", () => {
+    // A summary is what a reader has in place of the history a compaction folded
+    // away, so it is content this layer understands rather than a payload it
+    // preserves for a future version.
+    const entry = {
+      id: "su1",
+      message_type: "summary_message",
+      role: "system",
+      summary: "What the folded history said",
+    };
+    const blocks = parseHistoryPage(page(entry));
+
+    expect(blocks).toHaveLength(1);
+
+    const summary = typed(blocks[0], "summary");
+    expect(summary.id).toBe("su1:summary:0");
+    expect(summary.summary).toBe("What the folded history said");
+    // The row is kept whole, so a field this version does not mirror survives.
+    expect(summary.raw).toEqual(entry);
+  });
+
+  it("leaves the measurements out when the engine recorded none", () => {
+    const blocks = parseHistoryPage(
+      page({ id: "su2", message_type: "summary_message", role: "system", summary: "s" }),
+    );
+    const summary = typed(blocks[0], "summary");
+
+    // Absence is a fact: a zero would claim a measurement that was never taken.
+    expect(summary.compactionStats).toBeUndefined();
+  });
+
+  it("mirrors the measurements the engine wrote, under this layer's names", () => {
+    const blocks = parseHistoryPage(
+      page({
+        id: "su3",
+        message_type: "summary_message",
+        role: "system",
+        summary: "s",
+        compaction_stats: {
+          context_tokens_before: 42000,
+          messages_count_before: 12,
+          messages_count_after: 3,
+          trim: {
+            source: "topic",
+            topic_title: "Deploys",
+            summarized_titles: ["Deploys"],
+            rewind_turns: 0,
+            retention_tokens: 500,
+            retention_cap_tokens: null,
+            folded_topic_ids: ["t-1"],
+          },
+        },
+      }),
+    );
+    const summary = typed(blocks[0], "summary");
+
+    expect(summary.compactionStats).toEqual({
+      contextTokensBefore: 42000,
+      messagesCountBefore: 12,
+      messagesCountAfter: 3,
+      trim: {
+        source: "topic",
+        topicTitle: "Deploys",
+        summarizedTitles: ["Deploys"],
+        rewindTurns: 0,
+        retentionTokens: 500,
+        retentionCapTokens: null,
+        foldedTopicIds: ["t-1"],
+      },
+    });
+  });
+
+  it("drops a measurement of the wrong shape instead of coercing it", () => {
+    const blocks = parseHistoryPage(
+      page({
+        id: "su4",
+        message_type: "summary_message",
+        role: "system",
+        summary: "s",
+        compaction_stats: { messages_count_before: "twelve" },
+      }),
+    );
+    const summary = typed(blocks[0], "summary");
+
+    // A string where a count belongs is not a count.
+    expect(summary.compactionStats).toBeUndefined();
   });
 
   it("turns an error message into an error block", () => {

@@ -237,6 +237,54 @@ export const MESSAGE_CSS = `
   overflow-wrap: anywhere;
 }
 
+/* A compaction's summary: the heading, the counts the engine recorded, and the
+   disclosure holding the text. It is drawn as a quiet card rather than an alert,
+   because it is not a failure -- it is what the reader has instead of the
+   history above it. */
+.hz-message-summary {
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-2);
+  background-color: var(--ui-color-neutral-1);
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+}
+
+.hz-message-summary__title {
+  margin: var(--ui-space-0);
+  font-size: var(--ui-font-size-2);
+  font-weight: var(--ui-font-weight-2);
+}
+
+.hz-message-summary__counts {
+  margin: var(--ui-space-1) var(--ui-space-0) var(--ui-space-0);
+  color: var(--ui-color-neutral-3);
+}
+
+.hz-message-summary__toggle {
+  margin-block-start: var(--ui-space-2);
+  padding: var(--ui-space-0);
+  border: none;
+  background: none;
+  color: var(--ui-color-accent-1);
+  font: inherit;
+  cursor: pointer;
+}
+
+.hz-message-summary__toggle:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: var(--ui-space-1);
+}
+
+/* The text is plain prose with its own paragraph breaks: the summariser wrote
+   them, so pre-wrap keeps them and nothing re-parses the string. */
+.hz-message-summary__text {
+  margin: var(--ui-space-2) var(--ui-space-0) var(--ui-space-0);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* A compaction's cut point. It sits in the same family as the topic divider, so
    a reader meets one kind of rule between stretches of a conversation rather
    than two competing marks, but it is drawn with a heavier rule and the body
