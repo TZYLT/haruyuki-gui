@@ -21,6 +21,37 @@ The format follows the spirit of Keep a Changelog. The sections are `Added`,
 `Changed`, `Fixed`, `Removed`, `Security` and `Not yet`; use only the ones a
 release needs.
 
+## [Unreleased]
+
+Work already on the line since the `0.1.0` summary below. No tag or download
+exists for it yet.
+
+### Added
+
+- **Context compaction.** A conversation can be folded in place. A preview lists
+  the points a compaction could start from — how many messages and tokens each
+  one covers, who marked it, and which one the engine suggests — together with
+  the engine's own overview of what will be kept. Confirming reports what was
+  folded, the message list marks where the history was folded, and the summary
+  stays readable in the transcript as plain text with the message counts it
+  recorded. The conversation is re-read after a compaction instead of needing a
+  window reload.
+
+### Fixed
+
+- **A window that sent the first message in a fresh home** kept reporting its
+  conversation as unavailable until it was reloaded.
+- **A compaction answer whose verdict was not a real boolean** was read as
+  success, so a refused compaction could be shown as a preview of nothing.
+- **Streamed text no longer doubles** when the same frame reaches the renderer
+  twice.
+- **A draft still waiting out its debounce is written** when the conversation
+  changes, instead of being dropped.
+- **The window's conversation is no longer saved into the layout**, so a restored
+  tab follows the window it is in rather than the one before it.
+- **Shared drafts are bounded**, so a long session no longer holds every
+  conversation it ever showed.
+
 ## [0.1.0] — unreleased
 
 The version the current build produces. No tag has been created for it yet:
