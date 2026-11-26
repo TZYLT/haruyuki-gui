@@ -320,6 +320,9 @@ export const en = {
   "page.compaction.overview.heading": "Overview",
   "page.compaction.overview.expand": "Show more",
   "page.compaction.overview.collapse": "Show less",
+  // The message feed labels where retained content begins with this; it is
+  // declared here because the compaction surface owns the boundary's wording.
+  "page.compaction.boundary.kept": "Everything below is kept",
   "page.compaction.failedHeading": "The compaction could not finish",
   "page.compaction.failure.nothingToCompact": "There is no history to compact",
   "page.compaction.failure.cancelled": "The compaction was cancelled; the context is unchanged",

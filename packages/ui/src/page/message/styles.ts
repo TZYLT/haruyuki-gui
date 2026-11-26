@@ -237,6 +237,27 @@ export const MESSAGE_CSS = `
   overflow-wrap: anywhere;
 }
 
+/* A compaction's cut point. It sits in the same family as the topic divider, so
+   a reader meets one kind of rule between stretches of a conversation rather
+   than two competing marks, but it is drawn with a heavier rule and the body
+   step: a fold removed content, and a mark that recedes like a topic name would
+   understate what happened above it. */
+.hz-message-boundary {
+  display: block;
+  box-sizing: border-box;
+  min-width: var(--ui-space-0);
+  margin: var(--ui-space-0);
+  padding-block-start: var(--ui-space-2);
+  padding-block-end: var(--ui-space-2);
+  border-block-start: 2px solid var(--ui-color-neutral-3);
+  color: var(--ui-color-neutral-2);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-2);
+  font-weight: var(--ui-font-weight-2);
+  line-height: var(--ui-font-lineHeight-2);
+  overflow-wrap: anywhere;
+}
+
 /* The two disclosures are real controls, so a keyboard user must be able to see
    where focus is. The ring matches the component layer's focus treatment; it is
    not removed without a replacement. */

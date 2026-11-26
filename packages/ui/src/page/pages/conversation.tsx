@@ -44,7 +44,8 @@ import { useConversationFeed } from "../conversation-feed.js";
 // yet, and widening it from here would make one page's need the whole layer's
 // contract.
 import { ApprovalBar, type ApprovalAnswer } from "../message/approval-bar.js";
-import { dividersFor, groupByMessage } from "../message/grouping.js";
+import { CompactionBoundary } from "../message/compaction-boundary.js";
+import { compactionCutsFor, dividersFor, groupByMessage } from "../message/grouping.js";
 import { MessageBlockList } from "../message/index.js";
 import { SubagentAnchor, TranscriptOverlay } from "../subagent/index.js";
 import { TopicDivider, type TopicDividerProps } from "../topic/index.js";
@@ -429,6 +430,12 @@ function ConversationPage(props: ConversationPageProps) {
     topicDividers.map((divider) => [divider.beforeMessageId, divider.title]),
   );
 
+  // Where a compaction folded the history, read from the summary rows already in
+  // the blocks. The commit receipt is deliberately not consulted: it describes
+  // one act, and a mark that must survive a refresh, a restart and a second pane
+  // cannot be derived from a value only one pane saw once.
+  const compactionCuts = new Set(compactionCutsFor(live.blocks).map((cut) => cut.beforeMessageId));
+
   /**
    * Draw the page's blocks with a topic divider wherever one was placed.
    *
@@ -440,12 +447,21 @@ function ConversationPage(props: ConversationPageProps) {
    * @returns the blocks, with dividers interleaved
    */
   const withDividers = (blocks: readonly (typeof live.blocks)[number][]): ReactElement => {
-    if (dividerBefore.size === 0) return <MessageBlockList blocks={blocks} />;
+    if (dividerBefore.size === 0 && compactionCuts.size === 0) {
+      return <MessageBlockList blocks={blocks} />;
+    }
 
     const groups = groupByMessage(blocks);
     const pieces: ReactElement[] = [];
 
     for (const group of groups) {
+      // Two marks can land on one group -- a topic ends where a compaction also
+      // cut. The fold is drawn first because it is the outer fact: everything
+      // below it was kept, and the topic line names a boundary inside that.
+      if (compactionCuts.has(group.messageId)) {
+        pieces.push(<CompactionBoundary key={`compaction-${group.messageId}`} />);
+      }
+
       const title = dividerBefore.get(group.messageId);
 
       if (title !== undefined) {

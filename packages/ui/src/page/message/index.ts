@@ -15,6 +15,18 @@ export { MessageBlock, MessageBlockList } from "./dispatcher.js";
 export type { MessageBlockListProps, MessageBlockProps } from "./dispatcher.js";
 
 /**
+ * The mark a compaction leaves where it folded the history.
+ *
+ * Published beside the renderers because a host that composes the page's blocks
+ * itself -- an exported transcript, a second pane -- needs the same mark in the
+ * same place, and reaching one level below this layer for it would make the
+ * wording a thing two modules own.
+ */
+export { CompactionBoundary } from "./compaction-boundary.js";
+export { compactionCutsFor, dividersFor, groupByMessage } from "./grouping.js";
+export type { GroupDivider, MessageGroup, TopicBoundary } from "./grouping.js";
+
+/**
  * The Markdown renderer is reachable from here as well as from its own directory.
  *
  * A host that wants to draw a Markdown string without a block around it -- a

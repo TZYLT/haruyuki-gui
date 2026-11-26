@@ -91,4 +91,13 @@ describe("message block styles", () => {
     expect(pre).toContain("white-space: pre-wrap");
     expect(pre).toContain("overflow-wrap: anywhere");
   });
+
+  it("draws the compaction boundary as a heavier rule than a topic divider", () => {
+    const boundary = ruleOf(MESSAGE_CSS, ".hz-message-boundary");
+
+    // A fold removed content; a mark that receded like a topic name would
+    // understate what happened above it.
+    expect(boundary).toContain("border-block-start: 2px solid var(--ui-color-neutral-3)");
+    expect(boundary).toContain("font-size: var(--ui-font-size-2)");
+  });
 });

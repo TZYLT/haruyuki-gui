@@ -10,7 +10,7 @@
 import type { Block } from "@haruyuki/protocol";
 import { describe, expect, it } from "vitest";
 
-import { dividersFor, groupByMessage, type TopicBoundary } from "./grouping.js";
+import { compactionCutsFor, dividersFor, groupByMessage, type TopicBoundary } from "./grouping.js";
 
 /** One text block from one message, enough for grouping. */
 function blockAt(id: string, messageId: string): Block {
@@ -181,5 +181,90 @@ describe("where a divider sits, given a marker's anchor", () => {
     );
 
     expect(dividers).toEqual([{ beforeMessageId: "m-5", title: "Probe topic" }]);
+  });
+});
+
+/** One compaction summary, as the content model degrades it today. */
+function summaryAt(id: string, messageId: string, summary: string): Block {
+  return {
+    id,
+    messageId,
+    runId: null,
+    role: "system",
+    type: "unknown",
+    rawType: "summary_message",
+    raw: { id: messageId, message_type: "summary_message", summary },
+  };
+}
+
+/** One system message that is not a compaction summary. */
+function otherUnknownAt(id: string, messageId: string): Block {
+  return {
+    id,
+    messageId,
+    runId: null,
+    role: "system",
+    type: "unknown",
+    rawType: "system_message",
+    raw: { id: messageId, message_type: "system_message" },
+  };
+}
+
+describe("compactionCutsFor", () => {
+  it("marks the summary itself, not the message after it", () => {
+    // The summary is written where the removed history began, so the mark belongs
+    // above it: from the summary down is what was kept.
+    const cuts = compactionCutsFor([
+      blockAt("b1", "m-1"),
+      summaryAt("s1", "m-2", "What came before"),
+      blockAt("b2", "m-3"),
+    ]);
+
+    expect(cuts).toEqual([{ beforeMessageId: "m-2" }]);
+  });
+
+  it("draws one mark per compaction when there are several", () => {
+    // A conversation can be compacted more than once. Each fold is its own fact
+    // and each keeps the content below it, so all of them are drawn.
+    const cuts = compactionCutsFor([
+      summaryAt("s1", "m-1", "First fold"),
+      blockAt("b1", "m-2"),
+      summaryAt("s2", "m-3", "Second fold"),
+      blockAt("b2", "m-4"),
+    ]);
+
+    expect(cuts).toEqual([{ beforeMessageId: "m-1" }, { beforeMessageId: "m-3" }]);
+  });
+
+  it("draws nothing when the page holds no summary", () => {
+    // The ordinary case: a conversation nobody compacted.
+    expect(compactionCutsFor([blockAt("b1", "m-1"), blockAt("b2", "m-2")])).toEqual([]);
+  });
+
+  it("does not mistake another unknown type for a compaction", () => {
+    // `system_message` and friends also degrade to an unknown block. Matching on
+    // the block type alone would put a fold mark on a conversation that was never
+    // folded, which is the failure this test exists to prevent.
+    expect(compactionCutsFor([otherUnknownAt("u1", "m-1"), blockAt("b1", "m-2")])).toEqual([]);
+  });
+
+  it("draws nothing when the summary is not on the loaded window", () => {
+    // The reader scrolled into later messages: this page holds only the tail, so
+    // there is no fold point in it. Clamping the mark to the first row would put
+    // it above messages that were kept, which is a claim about a position the
+    // page cannot see.
+    const cuts = compactionCutsFor([blockAt("b1", "m-7"), blockAt("b2", "m-8")]);
+
+    expect(cuts).toEqual([]);
+  });
+
+  it("marks a summary once even when its message spans several blocks", () => {
+    const cuts = compactionCutsFor([
+      summaryAt("s1", "m-1", "Fold"),
+      summaryAt("s2", "m-1", "Fold"),
+      blockAt("b1", "m-2"),
+    ]);
+
+    expect(cuts).toEqual([{ beforeMessageId: "m-1" }]);
   });
 });

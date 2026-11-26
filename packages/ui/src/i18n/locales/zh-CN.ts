@@ -245,6 +245,7 @@ export const zhCN = {
   "page.compaction.overview.heading": "概览",
   "page.compaction.overview.expand": "展开",
   "page.compaction.overview.collapse": "收起",
+  "page.compaction.boundary.kept": "此处往后的内容保留",
   "page.compaction.failedHeading": "压缩未能完成",
   "page.compaction.failure.nothingToCompact": "没有可压缩的历史",
   "page.compaction.failure.cancelled": "压缩已取消，上下文没有任何变化",
