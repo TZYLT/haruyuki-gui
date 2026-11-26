@@ -37,6 +37,22 @@ exists for it yet.
   recorded. The conversation is re-read after a compaction instead of needing a
   window reload.
 
+- **A conversation can be open in two panes at once.** A tab's menu offers
+  "Open in split right": the new pane shows the same conversation beside the
+  one it was opened from, both panes stream the same answer as it arrives, and
+  each pane scrolls on its own. Typing in either pane updates the shared draft,
+  but only the pane that has focus can send, so an answer is asked for once.
+  Closing one pane leaves the other intact.
+
+- **A long answer is folded rather than drawn whole.** An answer past forty
+  lines shows its opening lines and a control that names how many are hidden;
+  opening it shows the rest and a control to put it away again. The choice is
+  remembered per pane, so two panes of one conversation can disagree about what
+  they have opened.
+
+- **The editor extension can open a second panel** for the same conversation,
+  instead of revealing the one it already had.
+
 ### Fixed
 
 - **A window that sent the first message in a fresh home** kept reporting its
