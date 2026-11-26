@@ -139,20 +139,49 @@ function unavailableCompaction(thrown?: unknown): CompactionPhase {
 }
 
 /**
+ * The reply an answer this layer cannot read becomes.
+ *
+ * A refusal code and a sentence saying so: the compaction parsers classify a
+ * reply with no recognisable engine sentence as `unknown`, which is a state the
+ * reader can retry from, and no `data` is invented to fill a preview with.
+ *
+ * @returns a reply the parsers read as a failure
+ */
+function unusableReply(): CommandReply {
+  return { ok: false, code: "REJECTED", detail: "the compaction channel answered nothing usable" };
+}
+
+/**
  * Read a bridge reply as the command layer's own shape.
  *
- * The bridge hands back whatever crossed the pipe. The parsers branch on `ok` and
- * on `completion`, so a reply that is not an object would throw inside them
- * rather than answer a phase; this narrows once, here, at the place the reply
- * enters the renderer.
+ * The bridge hands back whatever crossed the pipe, so the verdict is a value and
+ * not a fact. Only a real boolean counts: `"true"`, `1` and `{}` are what a
+ * malformed answer looks like, and reading one of them as success would report a
+ * failed command as a finished one with no data -- the reader would get a preview
+ * built from nothing and no way to tell it from a real one. `"false"` is not a
+ * refusal either; it is the same unreadable answer, and this layer has no verdict
+ * to act on.
+ *
+ * The engine client already takes this position on the frames it reads
+ * (`verdictOf` accepts a boolean and nothing else). The bridge is a second wire,
+ * so its answer needs the same rule rather than a truthiness test.
  *
  * @param reply the value the bridge answered
  * @returns the reply as the command type, or a shape the parsers read as unknown
  */
 function asCommandReply(reply: unknown): CommandReply {
-  if (typeof reply === "object" && reply !== null && "ok" in reply) return reply as CommandReply;
+  if (typeof reply !== "object" || reply === null) return unusableReply();
 
-  return { ok: false, code: "REJECTED", detail: "the compaction channel answered nothing usable" };
+  const record = reply as Record<string, unknown>;
+
+  if (typeof record["ok"] !== "boolean") return unusableReply();
+
+  // A refusal without a code is the other shape this layer cannot branch on: the
+  // parsers keep the code for the failure, and passing `undefined` where the type
+  // promises a value would be a lie nothing downstream can correct.
+  if (record["ok"] === false && typeof record["code"] !== "string") return unusableReply();
+
+  return reply as CommandReply;
 }
 
 export function ConversationTransportHost(props: ConversationTransportHostProps): ReactElement {

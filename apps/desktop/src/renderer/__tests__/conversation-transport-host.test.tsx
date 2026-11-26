@@ -67,12 +67,12 @@ function PrepareProbe({
   );
 }
 
-/** A bridge whose compaction channel answers a plain refusal. */
-function makeBridge(): {
+/** A bridge whose compaction channel answers one given value. */
+function makeBridge(reply: unknown = { ok: false, code: "REJECTED" }): {
   readonly bridge: TransportBridge;
   readonly invoke: ReturnType<typeof vi.fn>;
 } {
-  const invoke = vi.fn().mockResolvedValue({ ok: false, code: "REJECTED" });
+  const invoke = vi.fn().mockResolvedValue(reply);
   const bridge: TransportBridge = { invoke };
 
   return { bridge, invoke };
@@ -148,5 +148,95 @@ describe("a compaction prepare's owner", () => {
         engineText: "this window has no resolved owner for the conversation it shows",
       },
     });
+  });
+});
+
+describe("a compaction reply whose verdict is not a boolean", () => {
+  /** A preview the parser accepts, so only the verdict can decide the phase. */
+  const PREVIEW = {
+    prepare_id: "prep-1",
+    topic_report: {
+      model: "deepseek/deepseek-flash",
+      overview: "",
+      blocks: [
+        {
+          index: 1,
+          title: null,
+          created_by: null,
+          message_count: 2,
+          tokens: 456,
+          starts_at: "2026-11-25T10:44:54.290Z",
+        },
+      ],
+      suggestion_index: 1,
+      degraded: false,
+    },
+  };
+
+  /** The phase an unreadable answer must produce, whatever it claimed. */
+  const UNREADABLE = {
+    kind: "failed",
+    failure: { kind: "unknown", commandCode: "REJECTED", engineText: null },
+  };
+
+  it("still reads a real true as the success it is", async () => {
+    const { bridge } = makeBridge({ ok: true, completion: "answered", data: PREVIEW });
+    const onPhase = vi.fn();
+
+    await prepareOnce(WINDOW_OWNER, "", bridge, onPhase);
+    await waitFor(() => expect(onPhase).toHaveBeenCalledTimes(1));
+
+    expect(onPhase.mock.calls[0]?.[0]).toMatchObject({ kind: "preview" });
+  });
+
+  it("still reads a real false as the refusal it is, with the engine's code", async () => {
+    const { bridge } = makeBridge({ ok: false, code: "TIMEOUT", detail: "timed out" });
+    const onPhase = vi.fn();
+
+    await prepareOnce(WINDOW_OWNER, "", bridge, onPhase);
+    await waitFor(() => expect(onPhase).toHaveBeenCalledTimes(1));
+
+    expect(onPhase.mock.calls[0]?.[0]).toMatchObject({
+      kind: "failed",
+      failure: { kind: "unknown", commandCode: "TIMEOUT" },
+    });
+  });
+
+  // `"false"` is in here on purpose: it is truthy, and a truthiness test would
+  // have read it as success. It is not a refusal either -- this layer has no
+  // verdict to act on, so it takes the same unreadable branch as the rest.
+  const unreadableVerdicts: ReadonlyArray<readonly [string, unknown]> = [
+    ['the string "true"', "true"],
+    ['the string "false"', "false"],
+    ["the number 1", 1],
+    ["the number 0", 0],
+    ["an object", {}],
+    ["an array", []],
+    ["undefined", undefined],
+  ];
+
+  it.each(unreadableVerdicts)(
+    "reads %s as unreadable, never as a verdict",
+    async (label, verdict) => {
+      const { bridge } = makeBridge({ ok: verdict, completion: "answered", data: PREVIEW });
+      const onPhase = vi.fn();
+
+      await prepareOnce(WINDOW_OWNER, "", bridge, onPhase);
+      await waitFor(() => expect(onPhase).toHaveBeenCalledTimes(1));
+
+      // Nothing about the answer is used to fill a preview: the phase is a failure
+      // the reader can retry from, not an empty preview presented as the engine's.
+      expect(onPhase.mock.calls[0]?.[0], label).toEqual(UNREADABLE);
+    },
+  );
+
+  it("reads a reply that carries no verdict at all the same way", async () => {
+    const { bridge } = makeBridge({ completion: "answered", data: PREVIEW });
+    const onPhase = vi.fn();
+
+    await prepareOnce(WINDOW_OWNER, "", bridge, onPhase);
+    await waitFor(() => expect(onPhase).toHaveBeenCalledTimes(1));
+
+    expect(onPhase.mock.calls[0]?.[0]).toEqual(UNREADABLE);
   });
 });
