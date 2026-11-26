@@ -666,3 +666,71 @@ describe("the answer to a waiting approval", () => {
     expect((frames[0]?.body as ContentUpdateBody).correction).toBe(true);
   });
 });
+
+describe("reporting an unaddressed drop", () => {
+  /** A stream whose policy never names a conversation, plus what it reported. */
+  function unaddressable(): {
+    readonly stream: ReturnType<typeof createContentStream>;
+    readonly reports: Array<Record<string, unknown>>;
+  } {
+    const reports: Array<Record<string, unknown>> = [];
+    const stream = createContentStream({
+      emit: () => undefined,
+      policy: {
+        conversationIdOf: () => null,
+        closeGuard: { placement: "before", countRefusedChanges: true },
+      },
+      log: (code, detail) => {
+        if (code === "CONTENT_UNADDRESSED_CHANGE") reports.push(detail ?? {});
+      },
+    });
+
+    return { stream, reports };
+  }
+
+  it("names the first drop, and says which frame was lost", () => {
+    const { stream, reports } = unaddressable();
+
+    stream.ingest(delta("m-1", 1, "hello\n"));
+
+    // The frame is gone either way; this line is what makes "it never arrived" and
+    // "it arrived and nobody could claim it" two different field reports.
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({
+      reason: "no conversation to address it to",
+      requestedConversationId: null,
+      authorAgentId: "agent-1",
+      kind: "message.delta",
+      dropped: 1,
+      suppressed: 0,
+    });
+  });
+
+  it("bounds the lines by doubling the interval, and keeps the running total", () => {
+    const { stream, reports } = unaddressable();
+
+    for (let index = 0; index < 8; index += 1) {
+      stream.ingest(delta("m-1", index + 1, "a"));
+    }
+
+    // Eight drops, four lines: at 1, 2, 4 and 8. A thousand dropped deltas cost
+    // about ten lines instead of a thousand, and both numbers are cumulative, so
+    // the last line states the whole loss rather than the interval's share of it.
+    expect(reports.map((report) => report["dropped"])).toEqual([1, 2, 4, 8]);
+    expect(reports.map((report) => report["suppressed"])).toEqual([0, 1, 3, 7]);
+    expect(stream.stats().dropped).toBe(8);
+  });
+
+  it("stays silent for a change that had an address", () => {
+    const reports: Array<Record<string, unknown>> = [];
+    const { stream } = collect({
+      log: (code, detail) => {
+        if (code === "CONTENT_UNADDRESSED_CHANGE") reports.push(detail ?? {});
+      },
+    });
+
+    stream.ingest(delta("m-1", 1, "hello\n"));
+
+    expect(reports).toHaveLength(0);
+  });
+});

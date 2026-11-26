@@ -70,6 +70,16 @@ import type { MergerChange } from "../merge/types.js";
 export type ClosingChange = Extract<MergerChange, { kind: "message.complete" | "message.final" }>;
 
 /**
+ * The most unaddressed drops one log line may stand for.
+ *
+ * A window whose policy answers no conversation mismatches every change of that
+ * conversation, and a streaming turn produces one change per delta. At the limit a
+ * burst costs one line per 4096 drops, which a reader can still follow, while the
+ * running total each line carries keeps the size of the loss exact.
+ */
+const UNADDRESSED_REPORT_LIMIT = 4096;
+
+/**
  * Whether one change ends the message it names.
  *
  * Narrowing rather than a boolean: a caller that has asked this question can read
@@ -344,6 +354,20 @@ export function createContentStream(options: ContentStreamOptions): ContentStrea
   let frames = 0;
   let dropped = 0;
 
+  /**
+   * Unaddressed drops, and the counters that keep reporting them bounded.
+   *
+   * The branch that uses these is on the streaming path -- an unaddressable change
+   * is one per delta, for as long as the window and the policy disagree -- so a
+   * line per drop would bury the one message that matters. The cadence doubles
+   * instead: the first drop is reported, then the second, fourth, eighth ... up to
+   * one line per {@link UNADDRESSED_REPORT_LIMIT} drops. It is a count rather than
+   * a clock so that a burst and a trickle report the same way, and so a test can
+   * drive it deterministically.
+   */
+  let unaddressedDrops = 0;
+  let unaddressedNextReport = 1;
+
   /** The model for one conversation, created on first use. */
   function modelFor(conversationId: string): ContentModel {
     const existing = models.get(conversationId);
@@ -374,14 +398,47 @@ export function createContentStream(options: ContentStreamOptions): ContentStrea
     return messageId !== null && closed.has(messageId);
   }
 
+  /**
+   * Report an unaddressed drop, at a cadence that cannot flood the log.
+   *
+   * Both numbers are cumulative over the stream's lifetime, never over the
+   * interval: `dropped` is every unaddressed change this stream has lost, and
+   * `suppressed` is the rest of that total -- the ones this line names only by
+   * number. A reader never has to add up a series of lines to learn the size of
+   * the loss, which is the question a field report asks. The information is not
+   * bounded, only the number of lines.
+   *
+   * @param change the change that could not be addressed
+   * @param conversationId what the policy answered: null or empty, never an id
+   */
+  function reportUnaddressed(change: MergerChange, conversationId: string | null): void {
+    unaddressedDrops += 1;
+
+    if (unaddressedDrops < unaddressedNextReport) return;
+
+    log("CONTENT_UNADDRESSED_CHANGE", {
+      reason: "no conversation to address it to",
+      requestedConversationId: conversationId,
+      authorAgentId: change.authorAgentId,
+      kind: change.kind,
+      dropped: unaddressedDrops,
+      suppressed: unaddressedDrops - 1,
+    });
+
+    unaddressedNextReport = Math.min(UNADDRESSED_REPORT_LIMIT, unaddressedNextReport * 2);
+  }
+
   function ingest(change: MergerChange): void {
     const conversationId = policy.conversationIdOf(change);
 
     // A change with no conversation cannot be addressed to a page. Dropping it is
     // the only honest answer: filing it under a made-up id would draw it on a page
-    // that asked for a different conversation.
+    // that asked for a different conversation. It is also the one drop a reader
+    // could not see, so it is reported -- bounded, because this is the streaming
+    // path and a mismatch lasts as long as the window does.
     if (conversationId === null || conversationId === "") {
       dropped += 1;
+      reportUnaddressed(change, conversationId);
 
       return;
     }
