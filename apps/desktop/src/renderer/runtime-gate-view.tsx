@@ -11,8 +11,9 @@
 
 import { useEffect, useSyncExternalStore, type ReactElement } from "react";
 
-import type { RuntimeFailure, RuntimeStatus } from "../shared/runtime.js";
+import type { RuntimeFailure } from "../shared/runtime.js";
 import {
+  RUNTIME_CHANGED_CHANNEL,
   RUNTIME_FAILED_CHANNEL,
   RUNTIME_LOG_CHANNEL,
   RUNTIME_PICK_CHANNEL,
@@ -25,11 +26,13 @@ import { DIAGNOSTICS_CHANNELS } from "../shared/bridge.js";
 import { HomeConflictPage } from "./home-conflict-page.js";
 import { RuntimeErrorPage } from "./runtime-error.js";
 import { asRuntimeFailure, isRuntimeLogResult } from "./runtime-values.js";
+import { WATCH_INTERVAL_MS, pushNeedsPoll, readRuntimeStatus } from "./runtime-gate.js";
 import { runtimeGate, showFailure } from "./runtime-wiring.js";
 
 /**
  * Show the runtime error page when the engine could not start, and keep watching
- * readiness for as long as the engine is not up.
+ * readiness until the page knows both that the engine is up and which conversation
+ * it shows.
  *
  * The failed push can arrive before this component mounts; the status request on
  * mount covers that race. The reverse (a failure arriving twice) is harmless:
@@ -38,10 +41,12 @@ import { runtimeGate, showFailure } from "./runtime-wiring.js";
  * The watch is deliberately not one-shot. A failure leaves the runtime restartable
  * from the failure page itself -- another directory, another engine, the bundled
  * one -- so the watch stays alive while the runtime is not ready and asks again;
- * only a ready answer ends it. Ending it on a failure is what made a successful
- * restart invisible: the frame returned, but nothing re-read the status, so the
- * terminal never auto-started, the conversation pair was never published, and a
- * reload was the only way to notice the engine.
+ * a ready answer that names no conversation is not the end either, because a fresh
+ * home has no conversation until the reader sends one. Only an answer that names a
+ * pair ends it. Ending it on a failure is what made a successful restart invisible:
+ * the frame returned, but nothing re-read the status, so the terminal never
+ * auto-started, the conversation pair was never published, and a reload was the
+ * only way to notice the engine.
  *
  * @param props the routed children
  * @returns the error page, or the children
@@ -70,14 +75,22 @@ export function RuntimeGate({ children }: { children: ReactElement }): ReactElem
           asking = false;
 
           if (stopped) return;
-          if (runtimeGate.applyStatus(value as RuntimeStatus | undefined)) schedule();
+
+          // The answer crosses the same boundary the push does, so it is read by
+          // the same reader. A value this build cannot read is handed on as the
+          // "nothing usable" answer: the gate then treats the runtime as not up and
+          // the watch asks again, which is the safe direction for a window that
+          // cannot tell what the engine is doing.
+          const wait = runtimeGate.applyStatus(readRuntimeStatus(value) ?? undefined);
+
+          if (wait !== false) schedule(wait);
         })
         .catch(() => {
           // The status handler is registered after the full tree check; the
           // first invocation can therefore race it. Retry until it exists.
           asking = false;
 
-          if (!stopped) schedule();
+          if (!stopped) schedule(WATCH_INTERVAL_MS);
         });
     };
 
@@ -85,15 +98,19 @@ export function RuntimeGate({ children }: { children: ReactElement }): ReactElem
      * Ask again in a moment.
      *
      * A pending ask wins: one watch is enough, and a second timer per failure push
-     * would double the poll rate for as long as the runtime stayed down.
+     * would double the poll rate for as long as the runtime stayed down. The delay
+     * is the gate's answer, because only it knows whether the runtime is up and
+     * still has no conversation to name.
+     *
+     * @param delayMs how long to wait before the next ask
      */
-    const schedule = (): void => {
+    const schedule = (delayMs: number): void => {
       if (stopped || pending !== undefined) return;
 
       pending = setTimeout(() => {
         pending = undefined;
         ask();
-      }, 1_000);
+      }, delayMs);
     };
 
     const off = bridge.on(RUNTIME_FAILED_CHANNEL, (payload) => {
@@ -105,7 +122,22 @@ export function RuntimeGate({ children }: { children: ReactElement }): ReactElem
       // A failure can arrive after the watch had settled on ready, because a
       // restart from a running window is a fresh start: the failure page's answer
       // is another restart, and the watch has to be running to notice it succeed.
-      schedule();
+      schedule(WATCH_INTERVAL_MS);
+    });
+
+    // The status push, beside the failure one and subordinate to the watch. The
+    // pushed answer is applied exactly as an asked one would be, and the watch is
+    // re-armed whenever that answer says the runtime can still move -- a restart
+    // starting, or a ready engine that has not named its pair yet. It is never
+    // stopped here: a push is a notice, and stopping is the poll's verdict.
+    const offChanged = bridge.on(RUNTIME_CHANGED_CHANNEL, (payload) => {
+      const next = readRuntimeStatus(payload);
+
+      if (next === null) return;
+
+      runtimeGate.applyStatus(next);
+
+      if (pushNeedsPoll(next)) schedule(WATCH_INTERVAL_MS);
     });
 
     ask();
@@ -113,6 +145,7 @@ export function RuntimeGate({ children }: { children: ReactElement }): ReactElem
     return () => {
       stopped = true;
       off();
+      offChanged();
 
       if (pending !== undefined) clearTimeout(pending);
     };

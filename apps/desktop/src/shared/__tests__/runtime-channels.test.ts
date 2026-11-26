@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   RUNTIME_CHANNELS,
+  RUNTIME_CHANGED_CHANNEL,
   RUNTIME_FAILED_CHANNEL,
   RUNTIME_LOG_CHANNEL,
   RUNTIME_PICK_CHANNEL,
@@ -42,18 +43,19 @@ function fakeIpc(): {
 const READY: RuntimeStatus = { phase: "ready", appVersion: "0.1.0", source: "bundled" };
 
 describe("runtime channels", () => {
-  it("declares exactly the five channels, frozen", () => {
+  it("declares exactly the six channels, frozen", () => {
     expect(RUNTIME_CHANNELS).toEqual([
       "bridge:control.runtime.status",
       "bridge:control.runtime.pick",
       "bridge:control.runtime.reset",
       "bridge:control.runtime.failed",
+      "bridge:control.runtime.changed",
       "bridge:control.runtime.log",
     ]);
     expect(Object.isFrozen(RUNTIME_CHANNELS)).toBe(true);
   });
 
-  it("registers status, pick, reset and log; failed is a push, not a handler", () => {
+  it("registers status, pick, reset and log; the two pushes are not handlers", () => {
     const { ipc, handlers } = fakeIpc();
     const host: RuntimeChannelHost = {
       status: vi.fn(async () => READY),
@@ -73,6 +75,7 @@ describe("runtime channels", () => {
       ].sort(),
     );
     expect(handlers.has(RUNTIME_FAILED_CHANNEL)).toBe(false);
+    expect(handlers.has(RUNTIME_CHANGED_CHANNEL)).toBe(false);
   });
 
   it("delegates each handler to the host", async () => {

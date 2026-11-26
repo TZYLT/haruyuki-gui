@@ -11,15 +11,32 @@
  *   until the window was reloaded. Reading status answers in a function the shell
  *   calls -- and a test calls the same way -- keeps that rule checkable.
  *
- * Why the status watch is the recovery stream, and there is no second one
- *   The main process already keeps the ready status and already pushes `failed`, so
- *   a ready push would be the second stream this file exists to avoid. It would
- *   also not replace the poll: a push only reaches a window that was already
- *   listening, and a window created after the engine came up learns the current
- *   answer only by asking. Since the poll can never be removed, a ready push would
- *   be one more thing to keep in step with it for a fact the poll already carries.
- *   So the watch simply refuses to treat a failure as final: it keeps asking while
- *   the runtime is not ready, and stops only when the runtime says it is.
+ * Why the poll is the authority and the pushes are notices
+ *   A push reaches only a window that is already listening, and a window created
+ *   after the engine came up has no other way to learn the current answer, so the
+ *   poll can never be removed and is what decides when the watch is over. The
+ *   pushes sit beside it: `failed` shows the error page before the first
+ *   round-trip finishes, `changed` carries a restart starting and a pair that
+ *   appeared after the last ready answer, and either one re-arms the watch when
+ *   the state it carries can still move. None of them stops the watch -- a push
+ *   says "there is something new", the poll says "nothing more will come" -- which
+ *   is what keeps the two paths from cancelling each other.
+ *
+ * Why `ready` is not the end when it names no conversation
+ *   `ready` is a statement about the engine, not about its data. On a fresh home the
+ *   engine is up before any agent or conversation exists, so the settled pair is
+ *   `null` and the first send is what creates the real one. A watch that stopped on
+ *   that answer would be right for every later launch and wrong for exactly the
+ *   first one, so it keeps asking -- more slowly, because a send may not come for a
+ *   while -- until the answer names a pair. That slow path is what still works when
+ *   the push is lost.
+ *
+ * Why a ready answer with no pair field counts the same as a `null` one
+ *   An absent field says the producer did not settle the pair; `null` says it
+ *   settled "none". Neither says the pair can never appear, and a window that
+ *   stopped on either would sit on "unbound" for a conversation that exists -- the
+ *   exact shape of the defect the slow path exists to prevent. The cost is one IPC
+ *   per five seconds for a state that ends with the reader's next send.
  *
  * Why the watch still listens to the failure push
  *   The push is what shows the failure page before the first status round-trip
@@ -29,7 +46,31 @@
  *   end of the story in either direction.
  */
 
-import type { RuntimeConversation, RuntimeFailure, RuntimeStatus } from "../shared/runtime.js";
+import type {
+  RuntimeConversation,
+  RuntimeFailure,
+  RuntimeSource,
+  RuntimeStatus,
+} from "../shared/runtime.js";
+
+import { asRuntimeFailure } from "./runtime-values.js";
+
+/**
+ * How long the watch waits before asking again while the runtime is not up.
+ *
+ * Short, because the failure page's own action restarts the runtime and the next
+ * answer is the only notice that it worked.
+ */
+export const WATCH_INTERVAL_MS = 1_000;
+
+/**
+ * How long the watch waits once the runtime is ready but names no conversation.
+ *
+ * Longer, because nothing is broken: a fresh home has no conversation until the
+ * reader sends one, which may not happen for a while. Polling at the short
+ * interval would ask a question whose answer cannot change without a send.
+ */
+export const WATCH_INTERVAL_WITHOUT_CONVERSATION_MS = 5_000;
 
 /**
  * The engine-ready flag the terminal page reads.
@@ -119,6 +160,16 @@ export interface RuntimeGateDeps {
   readonly conversation: (pair: RuntimeConversation | null) => void;
 }
 
+/**
+ * What the watch does after one status answer.
+ *
+ * A delay rather than a boolean because there are three outcomes, not two. `false`
+ * stops the watch; a number is how long to wait before asking again. The slow
+ * delay is the rule that keeps a conversation created after readiness reachable
+ * even when the push that would have announced it is lost.
+ */
+export type StatusWatchDelay = number | false;
+
 /** The gate the failure page and the status watch share. */
 export interface RuntimeGate {
   /** @returns the state the failure page renders from */
@@ -126,17 +177,133 @@ export interface RuntimeGate {
   /** @param listener called after each state change @returns unsubscribe */
   subscribe(listener: () => void): () => void;
   /**
-   * Record one answer from the status channel.
+   * Record one answer from the status channel, or one pushed status.
+   *
+   * Both take the same path: a value that changes what the page can draw is the
+   * same value however it arrived, so a push cannot publish a pair an answer
+   * would not have.
    *
    * @param status the answer, or `undefined` when the channel sent nothing a reader
    *   can use
-   * @returns whether the watch should ask again; only a ready runtime settles it
+   * @returns how long the watch waits before asking again, or `false` when the
+   *   answer is settled: a ready runtime that names a conversation. A ready
+   *   runtime that names none -- settled `null`, or an absent field -- is not
+   *   settled, because the first send can still create the pair
    */
-  applyStatus(status: RuntimeStatus | undefined): boolean;
+  applyStatus(status: RuntimeStatus | undefined): StatusWatchDelay;
   /** Record a failure the main process pushed, or a pick reported as failed. */
   setFailure(failure: RuntimeFailure): void;
   /** Drop the failure because the action that replaced it restarted the runtime. */
   clearFailure(): void;
+}
+
+/**
+ * Read one pushed status, or refuse it.
+ *
+ * The payload crossed the bridge, so it arrives as `unknown`: the push is main to
+ * renderer, and nothing on this side produced it. Every field the gate reads is
+ * checked, and a shape this build cannot read is refused rather than half-applied
+ * -- a status whose pair is unreadable must not clear a pair the page already
+ * shows. A refusal costs nothing, because the watch is still asking.
+ *
+ * @param value whatever the bridge pushed
+ * @returns the status, or `null` when the value is not one this build can apply
+ */
+export function readRuntimeStatus(value: unknown): RuntimeStatus | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const record = value as Record<string, unknown>;
+  const appVersion = record["appVersion"];
+
+  if (typeof appVersion !== "string") return null;
+
+  const source = readSource(record["source"]);
+  const engineVersion =
+    typeof record["engineVersion"] === "string" ? record["engineVersion"] : undefined;
+  const externalNotice =
+    typeof record["externalNotice"] === "string" ? record["externalNotice"] : undefined;
+
+  const settled = {
+    appVersion,
+    ...(source === undefined ? {} : { source }),
+    ...(engineVersion === undefined ? {} : { engineVersion }),
+    ...(externalNotice === undefined ? {} : { externalNotice }),
+  };
+
+  if (record["phase"] === "failed") {
+    const failure = asRuntimeFailure(record["failure"]);
+
+    return failure === null ? null : { phase: "failed", failure, ...settled };
+  }
+
+  if (record["phase"] === "starting") return { phase: "starting", ...settled };
+
+  if (record["phase"] !== "ready") return null;
+
+  const conversation = record["conversation"];
+
+  if (conversation === undefined) return { phase: "ready", ...settled };
+  if (conversation === null) return { phase: "ready", ...settled, conversation: null };
+
+  const pair = readConversation(conversation);
+
+  return pair === null ? null : { phase: "ready", ...settled, conversation: pair };
+}
+
+/**
+ * Read one status's source, or `undefined` when it is not one this build knows.
+ *
+ * Unknown rather than refused: the source is a label on a page, and a status from
+ * a newer producer should still apply its phase and pair.
+ *
+ * @param value the source field of a pushed status
+ * @returns the source, or `undefined`
+ */
+function readSource(value: unknown): RuntimeSource | undefined {
+  return value === "bundled" || value === "external" || value === "path" ? value : undefined;
+}
+
+/**
+ * Read one conversation pair off the wire.
+ *
+ * Both ids are checked for content, not merely for type: an empty id is what the
+ * feed reports as unavailable, so a pushed pair carrying one would be a pair the
+ * page cannot address while looking like one it can.
+ *
+ * @param value the pair field of a pushed status
+ * @returns the pair, or `null` when the value is not one
+ */
+function readConversation(value: unknown): RuntimeConversation | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const record = value as Record<string, unknown>;
+  const agentId = record["agentId"];
+  const conversationId = record["conversationId"];
+
+  if (typeof agentId !== "string" || agentId === "") return null;
+  if (typeof conversationId !== "string" || conversationId === "") return null;
+
+  return { agentId, conversationId };
+}
+
+/**
+ * Whether one pushed status should nudge the watch.
+ *
+ * A push is a notice, never the authority: it says "there may be something new",
+ * and the poll is what decides when the story is over. So this asks for another
+ * ask whenever the pushed state can still move -- the runtime is starting or
+ * failed, or it is ready with no pair named. A ready answer that names a pair
+ * needs no nudge: it has already been applied, and a running watch stops on its
+ * own next answer. Nothing here stops a watch, which is what keeps the two paths
+ * from cancelling each other.
+ *
+ * @param status one read pushed status
+ * @returns whether the window should ask the status channel again
+ */
+export function pushNeedsPoll(status: RuntimeStatus): boolean {
+  return (
+    status.phase !== "ready" || status.conversation === undefined || status.conversation === null
+  );
 }
 
 /**
@@ -179,8 +346,19 @@ export function createRuntimeGate(deps: RuntimeGateDeps): RuntimeGate {
         // the window already shows keeps standing; `null` is the settled "none".
         if (status.conversation !== undefined) deps.conversation(status.conversation);
 
-        // Nothing is left to learn, so another ask would poll for a fact that is
-        // already final. A later failure re-arms the watch through `setFailure`.
+        // Only a named pair is final. `null` means the engine has no conversation
+        // yet -- true on a fresh home until the first send creates one -- and an
+        // absent field means the producer never said, which is ignorance rather
+        // than absence. A conversation can still appear in both states, and until
+        // it does the page stays on "unbound", so the watch asks again. The slower
+        // interval, because nothing is broken: the next send is what changes the
+        // answer, and polling for it at the short interval would only add IPC.
+        if (status.conversation === undefined || status.conversation === null) {
+          return WATCH_INTERVAL_WITHOUT_CONVERSATION_MS;
+        }
+
+        // A named pair ends the watch: nothing but another ready transition can
+        // change it, and a later failure re-arms the watch through `setFailure`.
         return false;
       }
 
@@ -195,7 +373,7 @@ export function createRuntimeGate(deps: RuntimeGateDeps): RuntimeGate {
       publish({ failure, notice });
       deps.engineReady.setRuntimeReady(false);
 
-      return true;
+      return WATCH_INTERVAL_MS;
     },
     setFailure: (failure) => {
       publish({ failure, notice: null });

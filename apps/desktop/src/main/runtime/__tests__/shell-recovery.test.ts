@@ -9,16 +9,65 @@
  * it publishes, not how Electron launches a process.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 
-import { RUNTIME_FAILED_CHANNEL } from "../../../shared/runtime-channels.js";
-import type { RuntimeFailure } from "../../../shared/runtime.js";
+import {
+  RUNTIME_CHANGED_CHANNEL,
+  RUNTIME_FAILED_CHANNEL,
+} from "../../../shared/runtime-channels.js";
+import type {
+  RuntimeConversation,
+  RuntimeFailure,
+  RuntimeStatus,
+} from "../../../shared/runtime.js";
 import type { ConversationCommandInvoker } from "../conversation.js";
 import type { RuntimeLayout } from "../layout.js";
 import type { EngineHost } from "../../supervision/engine-host.js";
 import { RuntimeController, type RuntimeShellDeps } from "../shell.js";
+
+/**
+ * What the faked picker hands back.
+ *
+ * `vi.hoisted` so the mock factory below can read it: a factory is lifted above
+ * the imports, where a module-level constant would not exist yet.
+ */
+const fakes = vi.hoisted(() => ({
+  /** The directory the picker reports as chosen. */
+  picked: { canceled: false as boolean, filePaths: ["D:/engine-b"] as string[] },
+}));
+
+// The picker and the restart's spec build are this path's only Electron and
+// filesystem touchpoints; the sequence under test is what the controller
+// publishes, not what a dialog or a disk does.
+vi.mock("electron", () => ({
+  app: { isPackaged: false, getPath: (name: string) => `D:/user-data/${name}` },
+  dialog: { showOpenDialog: async () => fakes.picked },
+  shell: {},
+}));
+
+vi.mock("../selection.js", () => ({
+  selectBundle: async () => ({
+    kind: "selected",
+    location: {
+      source: "external",
+      engineDir: "D:/engine-b",
+      bundlePath: "D:/engine-b/haruyuki.js",
+    },
+  }),
+}));
+
+vi.mock("../../host-port.js", () => ({
+  desktopPaths: () => ({}),
+  ensurePaths: async () => undefined,
+  buildSpawnSpec: async () => ({ ok: true, spec: {} }),
+}));
+
+vi.mock("../state.js", () => ({
+  readRuntimeState: async () => ({ state: { stateVersion: 1 }, recovered: false }),
+  writeRuntimeState: async () => undefined,
+}));
 
 /** The layout the controller reads; nothing it publishes depends on these paths. */
 const LAYOUT: RuntimeLayout = {
@@ -134,8 +183,17 @@ describe("a runtime that fails and then starts", () => {
       conversation: { agentId: "agent-a", conversationId: "default" },
     });
 
-    // Readiness travelled on the status channel, not as a second push: one stream.
-    expect(window.sent).toHaveLength(1);
+    // Two pushes and no more: the failure, and the settled pair. Readiness itself
+    // still travels on the status channel -- the pair is pushed because a window
+    // whose watch already stopped would otherwise never learn it.
+    expect(window.sent.map((message) => message.channel)).toEqual([
+      RUNTIME_FAILED_CHANNEL,
+      RUNTIME_CHANGED_CHANNEL,
+    ]);
+    expect(window.sent[1]?.payload).toMatchObject({
+      phase: "ready",
+      conversation: { agentId: "agent-a", conversationId: "default" },
+    });
   });
 
   it("reports no conversation while the status is failed", async () => {
@@ -203,5 +261,68 @@ describe("a runtime that fails and then starts", () => {
       phase: "ready",
       conversation: null,
     });
+  });
+});
+
+/** The status payloads a controller pushed, in order. */
+function pushedStatuses(window: FakeWindow): RuntimeStatus[] {
+  return window.sent
+    .filter((message) => message.channel === RUNTIME_CHANGED_CHANNEL)
+    .map((message) => message.payload as RuntimeStatus);
+}
+
+/** The pair each pushed ready status carried, in order. */
+function pushedPairs(window: FakeWindow): (RuntimeConversation | null | undefined)[] {
+  return pushedStatuses(window)
+    .filter((status) => status.phase === "ready")
+    .map((status) => (status.phase === "ready" ? status.conversation : undefined));
+}
+
+/** A host whose restart seam answers with the given new host, as D4 does. */
+function restartableHost(next: EngineHost): EngineHost {
+  return {
+    restartWithSpec: async () => ({ ok: true, host: next }),
+  } as unknown as EngineHost;
+}
+
+describe("a restart from a settled window", () => {
+  it("pushes pair A, then starting, then pair B, without a reload", async () => {
+    const window = new FakeWindow();
+    /** The agent each engine lists; the pair's conversation id is always "default". */
+    let agent = "agent-a";
+
+    const controller = new RuntimeController(LAYOUT, {
+      ...depsFor(window),
+      commands: async (call: CommandCall) => {
+        if (call.capability === "agent.list") return answered({ agents: [{ id: agent }] });
+        if (call.capability === "conversation.list") return answered({ conversations: [] });
+
+        return REFUSED;
+      },
+    });
+
+    // First engine: the ready transition settles pair A and pushes it, because a
+    // window that opened earlier is already listening.
+    controller.ready(restartableHost(asHost()));
+    await controller.status();
+
+    expect(pushedPairs(window)).toEqual([{ agentId: "agent-a", conversationId: "default" }]);
+
+    // The picker chooses another engine. The window's watch stopped on the ready
+    // answer it already had, so these pushes are its only notice.
+    agent = "agent-b";
+
+    await expect(controller.pick()).resolves.toMatchObject({ ok: true });
+    await controller.status();
+
+    expect(pushedStatuses(window).map((status) => status.phase)).toEqual([
+      "ready",
+      "starting",
+      "ready",
+    ]);
+    expect(pushedPairs(window)).toEqual([
+      { agentId: "agent-a", conversationId: "default" },
+      { agentId: "agent-b", conversationId: "default" },
+    ]);
   });
 });

@@ -93,6 +93,10 @@ describe("bridge channel names", () => {
         // collects instead of only a console message nobody gathers.
         BRIDGE_CHANNEL_NAMES.diagEvent,
         "bridge:control.runtime.failed",
+        // The status push beside the failure one: the window's watch stops on its
+        // first ready answer, so a conversation pair that a send creates after it
+        // has no poll left to reach the page.
+        "bridge:control.runtime.changed",
         "bridge:control.runtime.log",
         "bridge:control.runtime.pick",
         "bridge:control.runtime.reset",

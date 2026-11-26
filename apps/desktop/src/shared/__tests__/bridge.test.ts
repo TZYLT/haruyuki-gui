@@ -232,6 +232,10 @@ describe("allowlist", () => {
       "bridge:control.runtime.pick",
       "bridge:control.runtime.reset",
       "bridge:control.runtime.failed",
+      // The status push. Added with the conversation a first send creates: the
+      // window's watch stops on its first ready answer, so a pair that appears
+      // later has no poll left to reach it.
+      "bridge:control.runtime.changed",
       "bridge:control.runtime.log",
       // The about window's three: the update check, the read-only facts and the
       // three legal documents. Listed here rather than assumed, for the reason

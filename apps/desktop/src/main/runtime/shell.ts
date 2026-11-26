@@ -22,7 +22,6 @@ import { startShellEngine, type ShellEngineDeps } from "../supervision/engine-li
 import type { SupervisionLog } from "../supervision/errors.js";
 import type { QuitSupervisor } from "../supervision/quit.js";
 import {
-  RUNTIME_FAILED_CHANNEL,
   registerRuntimeChannels,
   type RuntimeChannelHost,
   type RuntimePickRequest,
@@ -57,7 +56,9 @@ import { openLogsDirectory } from "./log.js";
 import { computeRuntimeLayout, type RuntimeLayout } from "./layout.js";
 import { selectBundle } from "./selection.js";
 import { readRuntimeState, writeRuntimeState } from "./state.js";
+import { pushFailure, pushStatus } from "./status-push.js";
 import { prepareRuntime, type RuntimePlan } from "./startup.js";
+import { confirmUntestedVersion } from "./version-warning.js";
 
 /**
  * How long the pair resolution keeps asking while the command channel dials.
@@ -149,12 +150,22 @@ export interface RuntimeShellDeps {
  * launched shell; the composition root still reaches it only through
  * `startRuntimeShell`.
  *
- * The ready status is stored, not pushed. A failed start already pushes its failure,
- * and the failure page's own answer is a restart, so the renderer keeps asking
- * `status` while the runtime is not ready: the next answer is how it learns the
- * restart worked. Pushing readiness as well would be a second stream for a fact the
- * status channel already carries, and the poll cannot be dropped anyway -- a window
- * created after the engine came up has no other way to hear the current answer.
+ * Why the ready status is still stored rather than pushed
+ *   A failed start already pushes its failure, and the failure page's own answer is
+ *   a restart, so the renderer keeps asking `status` while the runtime is not ready.
+ *   Pushing readiness as well would be a second stream for a fact the status
+ *   channel already carries, and the poll cannot be dropped anyway -- a window
+ *   created after the engine came up has no other way to hear the current answer.
+ *   `publishReady` therefore stays silent, and that is also why the pair it would
+ *   carry is not worth sending: the pair is cleared before it is published, so a
+ *   push from there would wipe the one a window got from its boot URL.
+ *
+ * What is pushed, and why
+ *   Exactly the changes a window can no longer poll for, because its watch stops at
+ *   the first settled answer: a pair a ready transition resolved, a pair a send
+ *   bound after that answer went out, and a restart starting. All three send
+ *   `statusValue` itself on `RUNTIME_CHANGED_CHANNEL`, so a pushed answer and an
+ *   asked one cannot disagree.
  */
 export class RuntimeController implements RuntimeChannelHost {
   private statusValue: RuntimeStatus;
@@ -290,11 +301,15 @@ export class RuntimeController implements RuntimeChannelHost {
   }
 
   /**
-   * Tell the composition root, and the status channel, which pair is live.
+   * Tell the composition root, the status channel, and the window which pair is live.
    *
    * The remembered pair moves too: a window created after the first send paints the
    * boot URL from that cell, and the agent this send bootstrapped is the one the
    * engine now shows.
+   *
+   * This is also the one status change that has to be pushed: the window's watch
+   * stopped at its first ready answer, and on a fresh home that answer said there
+   * was no conversation until this send created one.
    *
    * @param pair the pair the send bound
    */
@@ -306,6 +321,7 @@ export class RuntimeController implements RuntimeChannelHost {
 
     if (current.phase === "ready") {
       this.statusValue = { ...current, conversation: pair };
+      pushStatus(this.deps.window, this.statusValue);
     }
 
     try {
@@ -365,28 +381,14 @@ export class RuntimeController implements RuntimeChannelHost {
       };
     }
 
-    const lock = await this.currentLockVersion();
-    const mismatch =
-      lock !== undefined && location.version !== undefined && location.version !== lock;
-
-    if (mismatch) {
-      const confirm = await dialog.showMessageBox(this.deps.window, {
-        type: "warning",
-        buttons: ["Cancel", "Use anyway"],
-        defaultId: 0,
-        cancelId: 0,
-        title: "Untested engine version",
-        message: `This engine is ${location.version}; the bundled engine is ${lock}.`,
-        detail: "It may write state this app cannot read. Use it only if you trust the directory.",
-      });
-
-      if (confirm.response !== 1) {
-        return {
-          ok: false,
-          failureKind: "start-failed",
-          detail: "Cancelled at the version warning.",
-        };
-      }
+    // A version this app was not verified against may write state it cannot read,
+    // so the user is asked before the restart rather than after the damage.
+    if (!(await confirmUntestedVersion(this.deps.window, this.layout.lockPath, location.version))) {
+      return {
+        ok: false,
+        failureKind: "start-failed",
+        detail: "Cancelled at the version warning.",
+      };
     }
 
     const read = await readRuntimeState(this.layout.statePath);
@@ -550,7 +552,7 @@ export class RuntimeController implements RuntimeChannelHost {
       failure,
       appVersion: this.deps.appVersion,
     };
-    sendFailed(this.deps.window, failure);
+    pushFailure(this.deps.window, failure);
   }
 
   /** Publish a host as ready and start resolving which conversation it shows. */
@@ -577,6 +579,26 @@ export class RuntimeController implements RuntimeChannelHost {
     this.host = host;
 
     if (host !== null) this.ready(host, externalNotice);
+  }
+
+  /**
+   * Publish the restart status, and push it.
+   *
+   * A restart is neither ready nor failed, so nothing else would tell the window:
+   * its watch stopped on the ready answer it already had, and it would keep
+   * drawing the previous engine's conversation until something unrelated woke it.
+   * The status carries no pair, so the window keeps the pair it shows -- and the
+   * new engine's pair arrives with its own push, once `recordConversation` knows
+   * it.
+   */
+  private publishStarting(): void {
+    this.statusValue = {
+      phase: "starting",
+      appVersion: this.deps.appVersion,
+      source: this.source,
+      ...(this.engineVersion === undefined ? {} : { engineVersion: this.engineVersion }),
+    };
+    pushStatus(this.deps.window, this.statusValue);
   }
 
   /** Publish the ready status, with whichever pair is known at this moment. */
@@ -683,6 +705,11 @@ export class RuntimeController implements RuntimeChannelHost {
 
     rememberShellConversation(pair);
     this.statusValue = { ...current, conversation: pair };
+
+    // The pair is settled here and nowhere else for a ready engine, so this is the
+    // push that ends the window's wait: a restart or a first send that resolved on
+    // this path needs no reload to read the new conversation.
+    pushStatus(this.deps.window, this.statusValue);
   }
 
   /** Start or restart through D4 and publish the outcome. */
@@ -700,6 +727,13 @@ export class RuntimeController implements RuntimeChannelHost {
     } else {
       this.engineVersion = version;
     }
+
+    // Before the first await: a window whose watch has stopped, or is stopped by
+    // the ready answer it already has, learns from this push that the runtime it
+    // was reading is gone. `publishReady` stays silent on purpose -- the pair it
+    // would carry is the cleared one, and pushing that would wipe the pair a
+    // window got from its boot URL.
+    this.publishStarting();
 
     if (this.host !== null) {
       const spec = await this.buildSpec(bundlePath);
@@ -808,31 +842,6 @@ export class RuntimeController implements RuntimeChannelHost {
 
     return { ok: true, spec: built.spec };
   }
-
-  /** Read the bundled lock version for the "untested combination" warning. */
-  private async currentLockVersion(): Promise<string | undefined> {
-    try {
-      const text = await readFileText(this.layout.lockPath);
-      const parsed: unknown = JSON.parse(text);
-
-      if (typeof parsed === "object" && parsed !== null) {
-        const version = (parsed as Record<string, unknown>)["engineVersion"];
-
-        return typeof version === "string" ? version : undefined;
-      }
-    } catch {
-      return undefined;
-    }
-
-    return undefined;
-  }
-}
-
-/** Read a small file without importing the async fs module twice. */
-async function readFileText(file: string): Promise<string> {
-  const { readFile } = await import("node:fs/promises");
-
-  return readFile(file, "utf8");
 }
 
 /**
@@ -939,23 +948,6 @@ export async function startRuntimeShell(deps: RuntimeShellDeps): Promise<void> {
 
     deps.onHost(null);
     return;
-  }
-}
-
-/** Send the failure after the page can receive it. */
-function sendFailed(window: BrowserWindow, failure: RuntimeFailure): void {
-  if (window.isDestroyed()) return;
-
-  const send = (): void => {
-    if (!window.isDestroyed()) {
-      window.webContents.send(RUNTIME_FAILED_CHANNEL, failure);
-    }
-  };
-
-  if (window.webContents.isLoading()) {
-    window.webContents.once("did-finish-load", send);
-  } else {
-    send();
   }
 }
 

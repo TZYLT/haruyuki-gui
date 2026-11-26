@@ -1,5 +1,5 @@
 /**
- * The four runtime channels and their payloads.
+ * The runtime channels and their payloads.
  *
  * They are declared once and consumed by three sides: the bridge allowlist
  * (preload), the main process's `ipcMain.handle` registrations, and the
@@ -21,6 +21,16 @@ export const RUNTIME_PICK_CHANNEL = "bridge:control.runtime.pick" as const;
 export const RUNTIME_RESET_CHANNEL = "bridge:control.runtime.reset" as const;
 /** Main -> renderer: startup failed, show the runtime error page. */
 export const RUNTIME_FAILED_CHANNEL = "bridge:control.runtime.failed" as const;
+/**
+ * Main -> renderer: the runtime's status changed after it was last asked.
+ *
+ * A push rather than a second request channel, because the window's watch stops
+ * as soon as it reads a settled answer: a pair the runtime only learns later --
+ * the conversation a first send bootstraps on a fresh home -- would otherwise
+ * wait for a reload. The payload is the same `RuntimeStatus` the status channel
+ * returns, so a reader has one shape to know.
+ */
+export const RUNTIME_CHANGED_CHANNEL = "bridge:control.runtime.changed" as const;
 /** Open the log directory; failure is a value, not a silent success. */
 export const RUNTIME_LOG_CHANNEL = "bridge:control.runtime.log" as const;
 
@@ -30,6 +40,7 @@ export const RUNTIME_CHANNELS = Object.freeze([
   RUNTIME_PICK_CHANNEL,
   RUNTIME_RESET_CHANNEL,
   RUNTIME_FAILED_CHANNEL,
+  RUNTIME_CHANGED_CHANNEL,
   RUNTIME_LOG_CHANNEL,
 ]) as readonly string[];
 
@@ -96,10 +107,11 @@ export interface RuntimeIpcMain {
 }
 
 /**
- * Register the three request/response channels.
+ * Register the four request/response channels.
  *
- * `failed` is deliberately not registered: it is a push from main to renderer,
- * sent by the startup coordinator through `webContents.send`, not a request.
+ * `failed` and `changed` are deliberately not registered: they are pushes from
+ * main to renderer, sent by the runtime controller through `webContents.send`,
+ * not requests.
  *
  * @param ipcMain the main process's IPC registry
  * @param host the controller that owns the answers

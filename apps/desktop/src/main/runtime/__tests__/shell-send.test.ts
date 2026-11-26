@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 
+import { RUNTIME_CHANGED_CHANNEL } from "../../../shared/runtime-channels.js";
 import type { RuntimeConversation } from "../../../shared/runtime.js";
 import type { ConversationCommandInvoker } from "../conversation.js";
 import type { RuntimeLayout } from "../layout.js";
@@ -58,13 +59,43 @@ function commands(): ConversationCommandInvoker {
   };
 }
 
+/** One message the main process put on a channel. */
+interface SentMessage {
+  readonly channel: string;
+  readonly payload: unknown;
+}
+
+/** A window that records what the controller pushes instead of delivering it. */
+class FakeWindow {
+  readonly sent: SentMessage[] = [];
+  readonly webContents = {
+    isLoading: () => false,
+    send: (channel: string, payload: unknown) => {
+      this.sent.push({ channel, payload });
+    },
+    once: () => undefined,
+  };
+
+  isDestroyed(): boolean {
+    return false;
+  }
+}
+
+/** The window fact the shell deps carry, without importing Electron in the test. */
+function asWindow(window: FakeWindow): RuntimeShellDeps["window"] {
+  return window as unknown as RuntimeShellDeps["window"];
+}
+
 /** The deps a controller needs, with a fake window and the given command path. */
 function depsFor(
   invoke: ConversationCommandInvoker,
-  onConversation?: (pair: RuntimeConversation) => void,
+  options: {
+    readonly window?: FakeWindow;
+    readonly onConversation?: (pair: RuntimeConversation) => void;
+  } = {},
 ): RuntimeShellDeps {
   return {
-    window: {} as unknown as RuntimeShellDeps["window"],
+    window: asWindow(options.window ?? new FakeWindow()),
     ipcMain: {} as unknown as RuntimeShellDeps["ipcMain"],
     userData: "D:/user-data",
     appVersion: "0.1.0",
@@ -76,7 +107,7 @@ function depsFor(
     quitSupervisor: null,
     onHost: () => undefined,
     commands: invoke,
-    ...(onConversation === undefined ? {} : { onConversation }),
+    ...(options.onConversation === undefined ? {} : { onConversation: options.onConversation }),
   };
 }
 
@@ -97,7 +128,7 @@ describe("RuntimeController.send", () => {
 
     const controller = new RuntimeController(
       LAYOUT,
-      depsFor(invoke, (pair) => published.push(pair)),
+      depsFor(invoke, { onConversation: (pair) => published.push(pair) }),
     );
 
     controller.ready(asHost());
@@ -203,5 +234,47 @@ describe("RuntimeController.send", () => {
       ok: false,
       code: "COMMAND_CHANNEL_UNAVAILABLE",
     });
+  });
+
+  it("pushes the status a send changed, on the channel the window watches", async () => {
+    const window = new FakeWindow();
+    const controller = new RuntimeController(LAYOUT, depsFor(commands(), { window }));
+
+    controller.ready(asHost());
+    await controller.status();
+
+    await controller.send("hello");
+
+    // The window's watch stops on its first ready answer, and on a fresh home that
+    // answer named no conversation. The first push is that settled `null`; the
+    // second is the send's pair, and it is the only notice the page gets that the
+    // send created one -- which keeps it off "history unavailable" without a reload.
+    expect(window.sent.map((message) => message.channel)).toEqual([
+      RUNTIME_CHANGED_CHANNEL,
+      RUNTIME_CHANGED_CHANNEL,
+    ]);
+    expect(window.sent[0]?.payload).toMatchObject({ phase: "ready", conversation: null });
+
+    const last = window.sent.at(-1);
+
+    expect(last?.payload).toMatchObject({
+      phase: "ready",
+      conversation: { agentId: "agent-new", conversationId: "default" },
+    });
+
+    // Pushed and asked are one shape: the payload is the status the channel returns.
+    await expect(controller.status()).resolves.toEqual(last?.payload);
+  });
+
+  it("does not push a status while the runtime is not ready", async () => {
+    const window = new FakeWindow();
+    const controller = new RuntimeController(LAYOUT, depsFor(commands(), { window }));
+
+    // A send can land before readiness; the pair it binds is real, but the status
+    // it would push has no phase to describe and would tell the page the engine
+    // went away. The poll is the one that announces readiness.
+    await expect(controller.send("hello")).resolves.toMatchObject({ ok: true });
+
+    expect(window.sent).toEqual([]);
   });
 });
