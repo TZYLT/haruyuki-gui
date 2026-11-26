@@ -39,6 +39,23 @@
  *   page's transport, which knows the conversation's identity and the write
  *   cadence; a store that also wrote would be a second writer for one fact.
  *
+ * Why the table is bounded instead of kept for the window's lifetime
+ *   One window shows many conversations over a session, and every one of them
+ *   leaves the text that was in its box here. Nothing tells this store that a
+ *   conversation was removed -- only the page knows a conversation id, and
+ *   closing a panel is not removing a conversation -- so retention has to be a
+ *   rule of its own rather than a signal: the table is kept in write order and
+ *   the oldest entries are dropped once it holds more than
+ *   {@link MAX_IDLE_DRAFTS}. Dropping is safe because the page persists every
+ *   draft and re-reads it when the conversation is shown again.
+ *
+ *   Two things must not be dropped. A conversation some panel is watching is
+ *   protected here by name, because its text exists in no other place until the
+ *   debounced write lands. The known-empty marker a send leaves behind is not,
+ *   and cannot be: it is indistinguishable from a box the reader emptied. It does
+ *   not need to be. Eviction is not tied to a panel unmounting, so the marker only
+ *   has to outlive the clear already on its way to disk.
+ *
  * Why the methods are closures rather than class methods
  *   Callers pass them to `useSyncExternalStore` and to plain callbacks, and a
  *   method that needed its receiver would silently break the first time one was
@@ -53,6 +70,16 @@
  * a missing return value, it is the "nothing read or typed yet" state.
  */
 export type DraftValue = string | null | undefined;
+
+/**
+ * How many drafts with no panel watching them are kept in memory.
+ *
+ * The bound exists to stop a long session from holding every conversation it
+ * ever showed; it is not a cache size to tune. It is comfortably larger than
+ * the number of panels a window can show, so the limit only ever bites on
+ * conversations nobody is looking at.
+ */
+export const MAX_IDLE_DRAFTS = 64;
 
 /** The renderer's shared drafts, keyed by conversation id. */
 export interface DraftShare {
@@ -169,6 +196,39 @@ export function createDraftShare(): DraftShare {
   }
 
   /**
+   * Drop the oldest drafts no panel is watching, once the table is too big.
+   *
+   * The map is in write order, so its front is the least recently written
+   * conversation. A watched conversation is stepped over rather than moved: it is
+   * the case eviction must never touch, and moving it would only hide that the
+   * bound was reached.
+   *
+   * The conversation being written is never a candidate either, even though it is
+   * at the end: a table whose every older entry is watched would otherwise walk all
+   * the way through and drop the text it was just handed. That case leaves the
+   * table one entry over the bound, which is the right trade -- a bound is a
+   * memory rule, not a reason to lose a sentence.
+   *
+   * Deleting never loses text a reader can see: an entry is gone only when no
+   * panel watches it, and the page persists the draft it was showing.
+   *
+   * @param keeping the conversation just written, which eviction must skip
+   */
+  function prune(keeping: string): void {
+    if (drafts.size <= MAX_IDLE_DRAFTS) return;
+
+    for (const conversationId of drafts.keys()) {
+      if (drafts.size <= MAX_IDLE_DRAFTS) return;
+
+      if (conversationId === keeping) continue;
+
+      if (listeners.has(conversationId)) continue;
+
+      drafts.delete(conversationId);
+    }
+  }
+
+  /**
    * Write one value and notify, unless the value is already the known one.
    *
    * @param conversationId the conversation to write
@@ -183,7 +243,12 @@ export function createDraftShare(): DraftShare {
     // the first `set(conversationId, "")` still has to be news.
     if (drafts.has(conversationId) && drafts.get(conversationId) === value) return;
 
+    // Re-insert rather than assign so the map stays in write order: `prune` reads
+    // its front as "least recently written".
+    drafts.delete(conversationId);
     drafts.set(conversationId, value);
+
+    prune(conversationId);
     emit(conversationId);
   }
 
@@ -240,6 +305,7 @@ export function createDraftShare(): DraftShare {
       if (drafts.has(conversationId)) return false;
 
       drafts.set(conversationId, value);
+      prune(conversationId);
       emit(conversationId);
 
       return true;

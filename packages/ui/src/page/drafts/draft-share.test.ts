@@ -14,7 +14,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import { createDraftShare } from "./draft-share.js";
+import { createDraftShare, MAX_IDLE_DRAFTS } from "./draft-share.js";
 
 describe("createDraftShare", () => {
   it("keeps not-read, absent and empty apart", () => {
@@ -177,5 +177,75 @@ describe("createDraftShare", () => {
     share.set("another", "after");
 
     expect(late).not.toHaveBeenCalled();
+  });
+});
+
+describe("createDraftShare retention", () => {
+  it("forgets the oldest draft instead of holding every conversation forever", () => {
+    const share = createDraftShare();
+    const total = 500;
+
+    for (let index = 0; index < total; index += 1) share.set(`conv-${index}`, `text-${index}`);
+
+    // The box the reader is typing into is the last one written, and it is intact.
+    expect(share.get(`conv-${total - 1}`)).toBe(`text-${total - 1}`);
+
+    // A conversation nobody watches is not kept for the window's lifetime: the
+    // page writes drafts to disk, and reopening one reads it back.
+    expect(share.get("conv-0")).toBeUndefined();
+  });
+
+  it("drops the least recently written, not the least recently created", () => {
+    const share = createDraftShare();
+
+    share.set("cold", "cold");
+    for (let index = 0; index < MAX_IDLE_DRAFTS; index += 1) share.set(`pre-${index}`, "x");
+
+    // Writing again is what makes a conversation recent; reading it is not, because
+    // a mounted panel reads on every render and would pin the whole table.
+    share.set("warm", "rewritten");
+    for (let index = 0; index < 3; index += 1) share.set(`post-${index}`, "x");
+
+    expect(share.get("warm")).toBe("rewritten");
+    expect(share.get("pre-0")).toBeUndefined();
+  });
+
+  it("never forgets a draft a mounted panel is watching", () => {
+    const share = createDraftShare();
+    const listener = vi.fn();
+
+    share.set("held", "still being edited");
+    const release = share.subscribe("held", listener);
+    listener.mockClear();
+
+    for (let index = 0; index < 500; index += 1) share.set(`conv-${index}`, "x");
+
+    // A panel that is open is exactly the case eviction must not touch: its text is
+    // in no other place until the debounced write lands.
+    expect(share.get("held")).toBe("still being edited");
+    expect(listener).not.toHaveBeenCalled();
+
+    release();
+  });
+
+  it("keeps the text it was just handed even when every older draft is watched", () => {
+    const share = createDraftShare();
+    const release: Array<() => void> = [];
+
+    for (let index = 0; index < MAX_IDLE_DRAFTS; index += 1) {
+      const id = `watched-${index}`;
+
+      release.push(share.subscribe(id, () => undefined));
+      share.set(id, "x");
+    }
+
+    // Nothing older may be dropped and the bound is exceeded by one; losing the
+    // write in hand would be the eviction rule eating the sentence it was called to
+    // make room for.
+    share.set("newest", "just typed");
+
+    expect(share.get("newest")).toBe("just typed");
+
+    for (const undo of release) undo();
   });
 });
