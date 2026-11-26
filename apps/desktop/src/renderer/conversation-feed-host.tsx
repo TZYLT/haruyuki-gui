@@ -178,8 +178,8 @@ function requestBody(
   };
 }
 
-/** The feed state the host renders from; `loadOlder` is added by the provider. */
-type FeedState = Omit<ConversationFeedValue, "loadOlder">;
+/** The feed state the host renders from; the two verbs are added by the provider. */
+type FeedState = Omit<ConversationFeedValue, "loadOlder" | "reload">;
 
 /** The value before any request has been made for a known identity. */
 const LOADING: FeedState = Object.freeze({
@@ -201,9 +201,10 @@ const UNAVAILABLE: FeedState = Object.freeze({
  * Load one conversation's history and publish it through the feed context.
  *
  * The first page is loaded on mount. `loadOlder` loads the page before the
- * cursor the previous answer returned, or retries the newest page after the
- * first load failed; either way it is one request, and the page's affordance is
- * disabled while it runs.
+ * cursor the previous answer returned, or retries the request that failed;
+ * either way it is one request, and the page's affordance is disabled while it
+ * runs. `reload` asks for the newest page again and replaces the list, which is
+ * what a page uses when history changed underneath it.
  *
  * @param props the bridge, the identity and the subtree
  * @returns the feed provider element
@@ -240,8 +241,27 @@ export function ConversationFeedHost({
   /** Bumped when the identity changes or the host unmounts, to drop stale answers. */
   const generation = useRef(0);
 
+  /**
+   * What one request is for, which decides what it does to the list.
+   *
+   * Three modes rather than one function with flags, because the three differ in
+   * both halves of the state: what goes on screen while the request is in flight
+   * and what the answer replaces.
+   *
+   * - `first` is the mount load. Nothing is on screen, so it may show a wait and
+   *   the answer becomes the whole list.
+   * - `older` asks for what precedes the oldest message held and puts the answer
+   *   in front of it.
+   * - `replace` asks for the newest page again and swaps the list for it. What is
+   *   already loaded stays visible until the answer arrives: history can change
+   *   underneath a reader -- a compaction folds messages and the engine pushes no
+   *   frame at all -- and emptying the page for the length of the request is a
+   *   worse answer than showing the stale list one moment longer.
+   */
+  type LoadMode = "first" | "older" | "replace";
+
   const load = useCallback(
-    async (cursor: string | null): Promise<void> => {
+    async (cursor: string | null, mode: LoadMode): Promise<void> => {
       if (bridge === null || known === null || pending.current) return;
 
       pending.current = true;
@@ -249,11 +269,13 @@ export function ConversationFeedHost({
 
       setState((current) => ({
         // A first page has nothing to keep on screen, so it may show the wait.
-        // An older page or a retry over loaded blocks stays `ready`: replacing
-        // the conversation with skeletons would take away the very control the
-        // user just pressed, and the page disables that control itself.
-        status: cursor === null ? "loading" : "ready",
-        blocks: cursor === null ? [] : current.blocks,
+        // An older page, a retry or a replacement over loaded blocks stays as it
+        // is: replacing the conversation with skeletons would take away the very
+        // control the user just pressed, and the page disables that control
+        // itself.
+        status:
+          mode === "first" ? "loading" : current.status === "loading" ? "ready" : current.status,
+        blocks: mode === "first" ? [] : current.blocks,
         hasMore: current.hasMore,
         error: null,
       }));
@@ -282,7 +304,7 @@ export function ConversationFeedHost({
         nextBefore.current = page.cursor;
 
         setState((current) => {
-          const blocks = cursor === null ? page.blocks : [...page.blocks, ...current.blocks];
+          const blocks = mode === "older" ? [...page.blocks, ...current.blocks] : page.blocks;
 
           return {
             status: blocks.length === 0 && !hasMore ? "empty" : "ready",
@@ -337,7 +359,7 @@ export function ConversationFeedHost({
     }
 
     setState(LOADING);
-    void load(null);
+    void load(null, "first");
 
     return () => {
       // A late answer from this generation must not overwrite the next one.
@@ -350,12 +372,29 @@ export function ConversationFeedHost({
     // The error state's retry is the same request: with no cursor it asks for the
     // newest page again, and after a failed older page it asks for that same
     // older page because the cursor was not advanced.
+    //
+    // Which of the two it is follows the cursor, not the status. A failed older
+    // page leaves a cursor behind and its retry must still prepend; only a
+    // failure with no cursor asks for the newest page, and that one replaces a
+    // list which is empty anyway.
     if (state.status === "error" || (state.status === "ready" && state.hasMore)) {
-      await load(nextBefore.current);
+      const cursor = nextBefore.current;
+
+      await load(cursor, cursor === null ? "replace" : "older");
     }
   }, [load, state.hasMore, state.status]);
 
-  const value = useMemo<ConversationFeedValue>(() => ({ ...state, loadOlder }), [state, loadOlder]);
+  const reload = useCallback(async (): Promise<void> => {
+    // Always the newest page, and never through `nextBefore`: a refresh is not a
+    // page walk, and carrying a cursor here would ask for history the reader has
+    // already read on top of a list that is about to be replaced.
+    await load(null, "replace");
+  }, [load]);
+
+  const value = useMemo<ConversationFeedValue>(
+    () => ({ ...state, loadOlder, reload }),
+    [state, loadOlder, reload],
+  );
 
   return <ConversationFeedProvider value={value}>{children}</ConversationFeedProvider>;
 }

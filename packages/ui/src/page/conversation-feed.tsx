@@ -16,13 +16,23 @@
  *   engine. A throw here would turn a readable sentence into an error boundary
  *   for every panel user, so the fallback is an explicit unavailable feed.
  *
- * Why `loadOlder` is the only fetch verb
- *   The page has exactly two occasions to ask for history: the first page, which
- *   the host loads on its own, and an older page, which the user asks for. The
- *   error state's retry is that same request, so a second "reload" verb would be
- *   a second spelling of a call the context already has.
+ * Why there are two fetch verbs and not one
+ *   Paging and refreshing are different requests, and the difference is the whole
+ *   reason this seam has two verbs. `loadOlder` asks for what precedes the oldest
+ *   message held and appends the answer above it; its retry path, with no cursor,
+ *   asks for the newest page and *replaces* the list -- which is the right answer
+ *   for a first load that failed and the wrong one for a reader who is already
+ *   reading, because it empties the page while the request is in flight.
  *
- * Why `loadOlder` returns a promise
+ *   `reload` is the other request: ask for the newest page again and replace the
+ *   list with it, keeping what is on screen until the answer arrives. The page
+ *   needs it because history can change underneath it without anything being
+ *   pushed. Compaction is the case that forced this: a commit folds messages on
+ *   disk and the engine emits no frame at all afterwards, so a page that only
+ *   paged would keep drawing a stream that no longer exists until the reader
+ *   reloaded the whole window.
+ *
+ * Why both verbs return a promise
  *   The affordance must be disabled while a load is in flight. A void verb would
  *   force every page to infer settlement from a changed block list, and a failed
  *   load changes nothing, so the button would stay disabled forever. The promise
@@ -43,7 +53,7 @@ import type { Block } from "@haruyuki/protocol";
  */
 export type ConversationFeedStatus = "unavailable" | "loading" | "empty" | "ready" | "error";
 
-/** The value a page reads; `loadOlder` is the only verb. */
+/** The value a page reads. */
 export interface ConversationFeedValue {
   /** Which of the five states the host is in. */
   readonly status: ConversationFeedStatus;
@@ -53,6 +63,17 @@ export interface ConversationFeedValue {
   readonly hasMore: boolean;
   /** Ask for the next older page, or retry the page that failed. Never rejects. */
   readonly loadOlder: () => Promise<void>;
+  /**
+   * Ask for the newest page again, replacing the list when the answer arrives.
+   *
+   * What is on screen stays until then: a reader who is mid-conversation must not
+   * watch the page empty itself because something asked for a refresh. A failure
+   * surfaces through `status`/`error` like any other request, and the blocks that
+   * were already drawn are kept beside it.
+   *
+   * Never rejects, for the same reason `loadOlder` does not.
+   */
+  readonly reload: () => Promise<void>;
   /** The engine's own text when `status` is `error`; otherwise `null`. */
   readonly error: string | null;
 }
@@ -71,6 +92,10 @@ export const UNAVAILABLE_CONVERSATION_FEED: ConversationFeedValue = Object.freez
   blocks: Object.freeze([]) as readonly Block[],
   hasMore: false,
   loadOlder: NO_OLDER,
+  // A host that cannot read history has nothing newer to offer either. Answering
+  // the call rather than refusing it keeps a page from having to branch on which
+  // of the two verbs a shell happened to implement.
+  reload: NO_OLDER,
   error: null,
 });
 

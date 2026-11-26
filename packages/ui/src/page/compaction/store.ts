@@ -52,10 +52,16 @@
  *   into an error in exactly one layer, where nobody would look for it.
  *
  * Why nothing is reloaded here
- *   A commit lands with no pushed frames; the conversation page re-reads its
- *   messages and topics on its own. This store only records the receipt. Adding
- *   a reload call here would make the store depend on the page's data sources and
- *   would run twice when two panels share a conversation.
+ *   A commit lands with no pushed frames: the engine writes the new summary and
+ *   drops the folded messages, then says nothing at all. Re-reading the
+ *   conversation is therefore the page's job, and the page does it from its own
+ *   effect when it sees the receipt. This store only records the receipt.
+ *
+ *   Keeping it out of here is not tidiness. The store has no data source and must
+ *   not grow one -- it would tie a preview's lifecycle to the page's transport --
+ *   and a commit driven from two panes of one conversation would run the reload
+ *   twice for one fold. The receipt is published once per transition, so the page
+ *   that draws it is the right place to react to it.
  *
  * Why the failure of "no row to commit" is refused locally
  *   A commit needs a row. When the engine suggested none, there is nothing to

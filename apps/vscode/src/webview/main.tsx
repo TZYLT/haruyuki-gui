@@ -199,11 +199,15 @@ export function ConversationFeedShell({
   );
 
   const loadOlder = useCallback((): Promise<void> => store.loadOlder(), [store]);
+  const reload = useCallback((): Promise<void> => store.reload(), [store]);
 
-  // A new value object only when the state or the verb moved: the provider hands
+  // A new value object only when the state or a verb moved: the provider hands
   // its value straight to every page that reads it, so a fresh object per render
   // would re-render the conversation page for unrelated frames.
-  const value = useMemo<ConversationFeedValue>(() => ({ ...state, loadOlder }), [state, loadOlder]);
+  const value = useMemo<ConversationFeedValue>(
+    () => ({ ...state, loadOlder, reload }),
+    [state, loadOlder, reload],
+  );
 
   return <ConversationFeedProvider value={value}>{children}</ConversationFeedProvider>;
 }

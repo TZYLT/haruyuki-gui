@@ -29,6 +29,7 @@ import {
 } from "react";
 
 import type { ApprovalEntity, SubagentEntity } from "@haruyuki/protocol";
+import type { CompactionPhase } from "@haruyuki/core/compaction";
 
 import { Button, EmptyState, ErrorState, Skeleton } from "../../components/index.js";
 import { useT } from "../../i18n/index.js";
@@ -356,6 +357,42 @@ function ConversationPage(props: ConversationPageProps) {
 
   const { pendingApprovals, onAnswerApproval, queuedCount } = props;
   const { subagents, topicBoundaries, onOpenTranscript, transcript } = props;
+
+  /*
+   * Re-read the history once a compaction has landed.
+   *
+   * A commit folds messages on disk and the engine pushes nothing afterwards --
+   * not a content frame, not a topic frame -- so a page that waited to be told
+   * would keep drawing a stream that no longer exists until the reader reloaded
+   * the whole window. The receipt is the only signal there is, which is why this
+   * effect watches it rather than a transport event.
+   *
+   * "Exactly once" is the receipt object, not the phase name. The store publishes
+   * one phase instance per transition and drops a repeat, so holding the receipt
+   * here and comparing by identity is enough to keep a re-render, a changed verb
+   * or an unrelated frame from asking again; the next compaction produces a
+   * different receipt and is read then.
+   *
+   * A commit that executed nothing wrote nothing, so there is nothing to re-read:
+   * the reader gets one request fewer and, more to the point, cannot be shown an
+   * error about a refresh of history that did not change.
+   */
+  const reloadedFrom = useRef<CompactionPhase | null>(null);
+
+  useEffect(() => {
+    const phase = compaction.phase;
+
+    if (phase.kind !== "receipt" || reloadedFrom.current === phase) return;
+
+    reloadedFrom.current = phase;
+
+    if (!phase.receipt.executed) return;
+
+    // The feed owns the failure: it never rejects, and a refusal arrives as the
+    // error state the page already draws, with the blocks that were read kept
+    // beside it.
+    void feed.reload();
+  }, [compaction.phase, feed.reload]);
 
   // Only a request the engine is still listening for is a bar. Filtering here
   // rather than relying on the bar's own early return keeps this list -- and the

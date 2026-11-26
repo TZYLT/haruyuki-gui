@@ -299,4 +299,105 @@ describe("the conversation feed store", () => {
 
     session.transport.dispose();
   });
+
+  it("asks for the newest page again on a reload and replaces the list", async () => {
+    const session = createSession();
+
+    session.deliver(IDENTITY);
+    answerPage(session, requests(session)[0]?.["requestId"], {
+      blocks: [BLOCK],
+      hasMore: true,
+      cursor: "m-1",
+    });
+
+    const reloaded = session.transport.conversation.reload();
+
+    // A refresh is not a page walk: it carries no cursor, because asking for what
+    // precedes the oldest message held would fetch history the reader has already
+    // read on top of a list that is about to be replaced.
+    expect(requests(session)).toHaveLength(2);
+    expect(requests(session)[1]?.["before"]).toBeUndefined();
+
+    // What is on screen stays until the answer arrives.
+    expect(session.transport.conversation.getSnapshot().blocks).toHaveLength(1);
+
+    answerPage(session, requests(session)[1]?.["requestId"], {
+      blocks: [OLDER_BLOCK],
+      hasMore: false,
+      cursor: null,
+    });
+
+    await reloaded;
+
+    const state = session.transport.conversation.getSnapshot();
+
+    // Replaced, not prepended: the answer is the whole list.
+    expect(state.blocks.map((block) => (block.type === "text" ? block.text : block.type))).toEqual([
+      "the older page",
+    ]);
+    expect(state.hasMore).toBe(false);
+
+    session.transport.dispose();
+  });
+
+  it("refuses a reload while another request is pending", async () => {
+    const session = createSession();
+
+    session.deliver(IDENTITY);
+    answerPage(session, requests(session)[0]?.["requestId"], {
+      blocks: [BLOCK],
+      hasMore: true,
+      cursor: "m-1",
+    });
+
+    const older = session.transport.conversation.loadOlder();
+
+    // One request at a time, whichever verb asked: a refresh that ran beside a
+    // page walk would answer with the same newest page and race the prepend.
+    await expect(session.transport.conversation.reload()).resolves.toBeUndefined();
+
+    expect(requests(session)).toHaveLength(2);
+
+    answerPage(session, requests(session)[1]?.["requestId"], {
+      blocks: [OLDER_BLOCK],
+      hasMore: false,
+      cursor: null,
+    });
+
+    await older;
+
+    session.transport.dispose();
+  });
+
+  it("keeps the loaded page when a reload is refused", async () => {
+    const session = createSession();
+
+    session.deliver(IDENTITY);
+    answerPage(session, requests(session)[0]?.["requestId"], { blocks: [BLOCK] });
+
+    const reloaded = session.transport.conversation.reload();
+
+    answerPage(session, requests(session)[1]?.["requestId"], { error: "the engine gave up" });
+
+    await reloaded;
+
+    const state = session.transport.conversation.getSnapshot();
+
+    expect(state.status).toBe("error");
+    expect(state.error).toBe("the engine gave up");
+    // A failed refresh is not a reason to take the conversation away.
+    expect(state.blocks).toHaveLength(1);
+
+    session.transport.dispose();
+  });
+
+  it("does not post a reload before an identity arrives", async () => {
+    const session = createSession();
+
+    await expect(session.transport.conversation.reload()).resolves.toBeUndefined();
+
+    expect(requests(session)).toEqual([]);
+
+    session.transport.dispose();
+  });
 });

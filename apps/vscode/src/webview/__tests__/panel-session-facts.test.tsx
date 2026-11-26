@@ -214,6 +214,7 @@ function feedStub(reads: string[]): ConversationFeedStore {
     identity: () => ({ agentId: "agent-1", conversationId: "conversation-1" }),
     adoptHistory: () => undefined,
     loadOlder: () => Promise.resolve(),
+    reload: async () => undefined,
     readTranscript: (conversationId: string) => {
       reads.push(conversationId);
 

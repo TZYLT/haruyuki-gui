@@ -50,6 +50,7 @@ function emptyFeed(): ConversationFeedValue {
     error: null,
     hasMore: false,
     loadOlder: () => Promise.resolve(),
+    reload: async () => undefined,
   } as unknown as ConversationFeedValue;
 }
 

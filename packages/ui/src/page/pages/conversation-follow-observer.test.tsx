@@ -44,6 +44,7 @@ const FEED: ConversationFeedValue = {
   hasMore: false,
   error: null,
   loadOlder: async () => undefined,
+  reload: async () => undefined,
 };
 
 /** No live blocks; the observer setup does not depend on them. */

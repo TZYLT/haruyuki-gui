@@ -33,6 +33,7 @@ const FEED: ConversationFeedValue = {
   hasMore: false,
   error: null,
   loadOlder: async () => undefined,
+  reload: async () => undefined,
 };
 
 /** One answer block whose text the case can grow. */

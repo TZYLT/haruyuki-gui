@@ -58,6 +58,7 @@ function renderConversation(feed: Partial<ConversationFeedValue> = {}) {
     blocks: [],
     hasMore: false,
     loadOlder: async () => undefined,
+    reload: async () => undefined,
     error: null,
     ...feed,
   };

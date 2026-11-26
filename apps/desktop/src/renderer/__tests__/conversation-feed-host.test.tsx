@@ -17,7 +17,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { conversationPage, LocaleProvider } from "@haruyuki/ui";
+import { conversationPage, LocaleProvider, useConversationFeed } from "@haruyuki/ui";
 import type { Block } from "@haruyuki/protocol";
 
 import {
@@ -99,6 +99,49 @@ function renderFeed(
       </ConversationFeedHost>
     </LocaleProvider>,
   );
+}
+
+/**
+ * Mount the page under the host and hand back the feed's `reload`.
+ *
+ * A refresh has no control of its own -- nothing in the page asks for one today,
+ * because the one caller is the compaction receipt -- so there is no element to
+ * click. A probe inside the provider reads the verb off the context instead, which
+ * is the same value the page gets, so what this exercises is the verb the page
+ * would be handed rather than a test-only copy of it.
+ *
+ * @param bridge the fake preload
+ * @returns the live `reload` of the mounted feed
+ */
+function renderFeedWithVerbs(bridge: ConversationFeedBridge): {
+  readonly reload: () => Promise<void>;
+} {
+  const Component = conversationPage.component;
+  const verbs: { reload: () => Promise<void> } = {
+    reload: () => Promise.resolve(),
+  };
+
+  /** Copies the two verbs out of the context on every render. */
+  function Probe(): null {
+    const feed = useConversationFeed();
+
+    verbs.reload = feed.reload;
+
+    return null;
+  }
+
+  render(
+    <LocaleProvider locale="en">
+      <ConversationFeedHost bridge={bridge} identity={IDENTITY}>
+        <Probe />
+        <Component {...PAGE_PROPS} />
+      </ConversationFeedHost>
+    </LocaleProvider>,
+  );
+
+  return {
+    reload: () => verbs.reload(),
+  };
 }
 
 describe("readHistoryReply", () => {
@@ -260,5 +303,96 @@ describe("the desktop conversation feed host", () => {
 
     expect(screen.queryByText("Conversation history is not available")).toBeNull();
     expect(bridge.invoke).not.toHaveBeenCalled();
+  });
+
+  it("re-reads the newest page on a reload and replaces the list", async () => {
+    const bridge = bridgeAnswering(
+      page([textBlock("m1", "Before the fold"), textBlock("m2", "Folded too")], "m2", true),
+      page([textBlock("m3", "After the fold")], null, false),
+    );
+
+    const { reload } = renderFeedWithVerbs(bridge);
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId("message-block-text").map((node) => node.textContent)).toEqual([
+        "Before the fold",
+        "Folded too",
+      ]),
+    );
+
+    await act(async () => {
+      await reload();
+    });
+
+    await waitFor(() =>
+      expect(screen.getAllByTestId("message-block-text").map((node) => node.textContent)).toEqual([
+        "After the fold",
+      ]),
+    );
+
+    // A refresh asks for the newest page with no cursor: carrying the oldest id
+    // held would ask for history the reader has already read on top of the list
+    // that is about to be replaced.
+    expect(bridge.invoke.mock.calls[1]?.[1]).toEqual({
+      agentId: "agent-1",
+      conversationId: "conversation-1",
+    });
+  });
+
+  it("keeps the loaded page on screen while a reload is in flight", async () => {
+    let release: ((reply: unknown) => void) | undefined;
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce(page([textBlock("m1", "Still readable")], "m1", true))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = resolve;
+          }),
+      );
+
+    const { reload } = renderFeedWithVerbs({ invoke });
+
+    await screen.findByText("Still readable");
+
+    let settled: Promise<void> | undefined;
+
+    await act(async () => {
+      settled = reload();
+    });
+
+    // The reader is mid-conversation: emptying the page for the length of the
+    // request would take away the content the refresh exists to keep current.
+    expect(screen.getByText("Still readable")).toBeDefined();
+    expect(screen.queryByText("Loading")).toBeNull();
+
+    await act(async () => {
+      release?.(page([textBlock("m2", "Fresher")], null, false));
+      await settled;
+    });
+
+    expect(screen.queryByText("Still readable")).toBeNull();
+    expect(screen.getByText("Fresher")).toBeDefined();
+  });
+
+  it("shows a reload the main process refused without dropping the page", async () => {
+    const bridge = bridgeAnswering(page([textBlock("m1", "Already read")], "m1", true), {
+      blocks: [],
+      hasMore: false,
+      cursor: null,
+      error: "Agent agent-1 not found",
+    });
+
+    const { reload } = renderFeedWithVerbs(bridge);
+
+    await screen.findByText("Already read");
+
+    await act(async () => {
+      await reload();
+    });
+
+    expect(await screen.findByText("Agent agent-1 not found")).toBeDefined();
+    // A failed refresh is not a reason to take the conversation away.
+    expect(screen.getByText("Already read")).toBeDefined();
   });
 });

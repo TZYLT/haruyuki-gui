@@ -90,6 +90,7 @@ const FEED: ConversationFeedValue = {
   hasMore: false,
   error: null,
   loadOlder: async () => undefined,
+  reload: async () => undefined,
 };
 
 /** A live store with no blocks of its own. */

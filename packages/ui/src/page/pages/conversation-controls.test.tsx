@@ -43,6 +43,7 @@ function feed(overrides: Partial<ConversationFeedValue> = {}): ConversationFeedV
     hasMore: true,
     error: null,
     loadOlder: async () => undefined,
+    reload: async () => undefined,
     ...overrides,
   };
 }

@@ -128,6 +128,7 @@ function draw(
     blocks: options.blocks ?? [textBlock("block-1", "Here is what I would run.")],
     hasMore: false,
     loadOlder: async () => undefined,
+    reload: async () => undefined,
     error: null,
   };
 

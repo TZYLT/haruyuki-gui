@@ -33,6 +33,7 @@ const FEED: ConversationFeedValue = {
   hasMore: false,
   error: null,
   loadOlder: async () => undefined,
+  reload: async () => undefined,
 };
 
 /** A live store with nothing unseen below the fold. */

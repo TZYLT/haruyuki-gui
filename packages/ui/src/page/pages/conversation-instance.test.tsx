@@ -39,6 +39,7 @@ const EMPTY_FEED: ConversationFeedValue = {
   blocks: [],
   hasMore: false,
   loadOlder: async () => undefined,
+  reload: async () => undefined,
   error: null,
 };
 
