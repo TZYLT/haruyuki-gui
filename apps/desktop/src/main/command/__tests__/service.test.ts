@@ -554,6 +554,74 @@ describe("createCommandService", () => {
     expect(frames).toHaveLength(1);
   });
 
+  it("does not hand the control channel's changes to the content consumer", () => {
+    const engineRig = createEngineRig();
+    engineRig.setEndpoint(ENDPOINT);
+    const poolRig = createPoolRig();
+    const mergerRig = createMergerRig();
+    const ingested: MergerChange[] = [];
+    const logs: Array<{ code: string; detail: Record<string, unknown> | undefined }> = [];
+
+    createCommandService({
+      engine: engineRig.engine,
+      send: () => undefined,
+      log: (code, detail) => {
+        logs.push({ code, detail });
+      },
+      createPool: () => poolRig.pool,
+      createMerger: mergerRig.factory,
+      onContentChange: (change) => {
+        ingested.push(change);
+      },
+    });
+    engineRig.emit("ready");
+
+    const control = poolRig.channels.get("__control__");
+    mergerRig.records[0]?.changes.push(CHANGE);
+    control?.emit({ type: "terminal_output", raw: {}, at: 1 });
+
+    // The control connection carries the agent's frames again, so its changes are
+    // copies. Content is append-only downstream: feeding them would draw the same
+    // fragment twice.
+    expect(ingested).toEqual([]);
+    // The change is still a change: the merger ingested the frame and the counter
+    // logged it. Only the content consumer is skipped.
+    expect(mergerRig.records[0]?.frames.map((frame) => frame.type)).toEqual(["terminal_output"]);
+    expect(logs.find((entry) => entry.code === "COMMAND_MERGE_CHANGES")?.detail).toMatchObject({
+      agentId: "__control__",
+      count: 1,
+      total: 1,
+    });
+  });
+
+  it("hands an agent channel's changes to the content consumer", async () => {
+    const engineRig = createEngineRig();
+    engineRig.setEndpoint(ENDPOINT);
+    const poolRig = createPoolRig();
+    const mergerRig = createMergerRig();
+    const ingested: MergerChange[] = [];
+
+    const service = createCommandService({
+      engine: engineRig.engine,
+      send: () => undefined,
+      createPool: () => poolRig.pool,
+      createMerger: mergerRig.factory,
+      onContentChange: (change) => {
+        ingested.push(change);
+      },
+    });
+    engineRig.emit("ready");
+
+    // Opening the agent's channel is what subscribes it, exactly as in production.
+    await service.invoke(terminalKill("a1"));
+
+    const agent = mergerRig.records.find((record) => record.options.agentId === "a1");
+    agent?.changes.push(CHANGE);
+    poolRig.channels.get("a1")?.emit({ type: "terminal_output", raw: {}, at: 1 });
+
+    expect(ingested).toEqual([CHANGE]);
+  });
+
   it("counts and logs changes with no consumer injected", () => {
     const rig = ready();
     const control = rig.poolRig.channels.get("__control__");

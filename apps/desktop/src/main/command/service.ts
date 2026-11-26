@@ -299,6 +299,28 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
 
     const merger = mergerFor(agentId);
 
+    /**
+     * Whether this channel's changes may reach the conversation content model.
+     *
+     * The control connection is a second subscription to the same engine stream:
+     * when it carries an agent's frames, its merger produces a second change for
+     * every frame that agent's own merger already produced. The content model
+     * appends what it is given, so the second copy lands after the first and the
+     * reader sees whole fragments twice ("AA sem semaphoreaphore is is a
+     * a counter").
+     *
+     * A healthy run shows the split plainly: the control merger logs no changes
+     * at all, while the agent's merger logs every one of them. So a change that
+     * reaches content through the control connection is a copy of a change the
+     * agent's own channel already delivered, never the only copy.
+     *
+     * This gate is the stopgap. The content model also refuses a piece it has
+     * already applied (keyed on `messageId` and the engine's `seq_id`), so the
+     * outcome no longer depends on which copy arrives first, and a repeat that
+     * reaches it by some other route is dropped and counted there.
+     */
+    const carriesContent = agentId !== CONTROL_AGENT_ID;
+
     try {
       const off = channel.onEvent((frame) => {
         let changes: readonly MergerChange[];
@@ -344,7 +366,10 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
         // store, never instead of it: a page that received blocks for a turn the
         // store had not recorded would be rendering a conversation the rest of
         // the shell does not believe in.
-        if (onContentChange !== undefined) {
+        //
+        // Skipped for the control connection, whose copies of an agent's frames
+        // would otherwise be drawn a second time; see `carriesContent`.
+        if (onContentChange !== undefined && carriesContent) {
           for (const change of changes) onContentChange(change);
         }
 
