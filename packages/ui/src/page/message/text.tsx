@@ -49,7 +49,7 @@ export interface TextBlockViewProps {
    * passes neither this nor {@link TextBlockViewProps.onToggleExpanded} draws
    * every answer whole, exactly as it did before this control existed.
    */
-  readonly expandedMessageIds?: ExpandedMessageIds;
+  readonly expandedMessageIds?: ExpandedMessageIds | undefined;
   /**
    * Record the reader's choice for one message.
    *
@@ -60,7 +60,7 @@ export interface TextBlockViewProps {
    * @param messageId the message the choice is about
    * @param expanded whether the reader wants it open
    */
-  readonly onToggleExpanded?: (messageId: string, expanded: boolean) => void;
+  readonly onToggleExpanded?: ((messageId: string, expanded: boolean) => void) | undefined;
 }
 
 /** Props of the literal prose path, kept local because only this file draws it. */

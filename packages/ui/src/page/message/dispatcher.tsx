@@ -44,15 +44,24 @@ import { UnknownBlockView } from "./unknown.js";
  * never drawn without a control.
  */
 export interface MessageCollapseProps {
-  /** The messages this pane has opened. */
-  readonly expandedMessageIds?: ExpandedMessageIds;
+  /**
+   * The messages this pane has opened.
+   *
+   * `| undefined` is written out because this package compiles both ways. Its own
+   * build relaxes `exactOptionalPropertyTypes`, but the shells that consume this
+   * source enable it, and there "absent" and "present and undefined" are different
+   * types. The value is forwarded through several components, so every hop has to
+   * accept the undefined a caller legitimately holds -- otherwise only the shell
+   * that turns the option on fails, which is exactly how this was found.
+   */
+  readonly expandedMessageIds?: ExpandedMessageIds | undefined;
   /**
    * Record the reader's choice for one message.
    *
    * @param messageId the message the choice is about
    * @param expanded whether the reader wants it open
    */
-  readonly onToggleExpanded?: (messageId: string, expanded: boolean) => void;
+  readonly onToggleExpanded?: ((messageId: string, expanded: boolean) => void) | undefined;
 }
 
 /** Props of {@link MessageBlock}. */
