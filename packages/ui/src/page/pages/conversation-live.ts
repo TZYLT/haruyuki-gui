@@ -81,6 +81,13 @@ export const DRAFT_WRITE_DELAY_MS = 500;
  */
 export const UNCONNECTED_DRAFT_KEY = "\u0000unconnected";
 
+/** One debounced draft write, waiting for its timer to come due. */
+interface PendingWrite {
+  readonly conversationId: string;
+  readonly text: string;
+  readonly timer: ReturnType<typeof setTimeout>;
+}
+
 /**
  * A subscriber that never fires.
  *
@@ -303,8 +310,14 @@ export function useConversationLive(
     readonly text: string;
   } | null>(null);
 
-  /** The pending write's timer, so a fast typist cannot queue a timer per key. */
-  const pending = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /**
+   * The one write waiting out the debounce: what it would write, and its timer.
+   *
+   * The payload is kept beside the timer so a write can be flushed before it is
+   * cancelled. A page that moves to another conversation must not trade the old
+   * conversation's keystroke for the new one's debounce.
+   */
+  const pending = useRef<PendingWrite | null>(null);
 
   /** The scroll follower, created once and kept: it holds the follow decision. */
   const follower = useRef<ScrollFollower | null>(null);
@@ -312,28 +325,93 @@ export function useConversationLive(
   const writeDraft = options.writeDraft;
   const draftDelayMs = options.draftDelayMs ?? DRAFT_WRITE_DELAY_MS;
 
-  /** Schedule one draft write; a fast typist must not queue a timer per key. */
-  const scheduleWrite = useCallback(
+  /**
+   * Write one draft now.
+   *
+   * Deduplicated against the last write, so a flush followed by the timer that was
+   * already due cannot write the same text twice. Failure-proof on purpose: a
+   * transport that rejects, or one that throws before it returns a promise, is a
+   * draft that did not reach the disk -- not a page that stops working, and not a
+   * switch that has to be abandoned half-way.
+   *
+   * @param id the conversation the text belongs to
+   * @param text the whole text of the box
+   */
+  const writeNow = useCallback(
     (id: string, text: string): void => {
-      if (pending.current !== null) clearTimeout(pending.current);
+      const previous = lastWritten.current;
 
-      pending.current = setTimeout(() => {
-        pending.current = null;
+      if (previous !== null && previous.conversationId === id && previous.text === text) return;
 
-        const previous = lastWritten.current;
+      lastWritten.current = { conversationId: id, text };
 
-        if (previous !== null && previous.conversationId === id && previous.text === text) return;
-
-        lastWritten.current = { conversationId: id, text };
-
+      try {
         void writeDraft(id, text).catch(() => {
           // A draft that cannot be written is a lost draft, not a lost message:
           // the reader still has it on screen, and shouting about a failed save
           // would bury the failure that matters.
         });
-      }, draftDelayMs);
+      } catch {
+        // The rethrow case: a transport that throws instead of rejecting. Swallowed
+        // here because this also runs from a cleanup, where a throw would abort the
+        // conversation switch that is already under way.
+      }
     },
-    [draftDelayMs, writeDraft],
+    [writeDraft],
+  );
+
+  /**
+   * Write whatever the debounce is holding, now.
+   *
+   * Called when this page stops being the writer for that text: a conversation
+   * switch, or the page going away. Cancelling instead is how a reader who typed
+   * and moved on lost the sentence they had just typed.
+   */
+  const flushPending = useCallback((): void => {
+    const current = pending.current;
+
+    if (current === null) return;
+
+    pending.current = null;
+    clearTimeout(current.timer);
+    writeNow(current.conversationId, current.text);
+  }, [writeNow]);
+
+  /**
+   * Schedule one draft write; a fast typist must not queue a timer per key.
+   *
+   * A pending write for another conversation is flushed rather than cancelled: the
+   * debounce exists to spare the disk, not to decide which conversation's last
+   * keystroke survives.
+   *
+   * @param id the conversation the text belongs to
+   * @param text the whole text of the box
+   */
+  const scheduleWrite = useCallback(
+    (id: string, text: string): void => {
+      const current = pending.current;
+
+      if (current !== null) {
+        if (current.conversationId === id) clearTimeout(current.timer);
+        else flushPending();
+      }
+
+      const entry: PendingWrite = {
+        conversationId: id,
+        text,
+        timer: setTimeout(() => {
+          // A timer that was superseded or flushed must not write its own text over
+          // the newer one: only the entry still in the ref may speak.
+          if (pending.current !== entry) return;
+
+          pending.current = null;
+          writeNow(entry.conversationId, entry.text);
+        }, draftDelayMs),
+      };
+
+      pending.current = entry;
+    },
+    [draftDelayMs, flushPending, writeNow],
   );
 
   const setDraft = useCallback(
@@ -365,9 +443,13 @@ export function useConversationLive(
    * sentence they just sent.
    */
   const clearDraft = useCallback((): void => {
-    if (pending.current !== null) {
-      clearTimeout(pending.current);
+    const outstanding = pending.current;
+
+    if (outstanding !== null) {
+      // Cancelled, not flushed: the sentence is being cleared because it was sent,
+      // and writing it a moment before the clear would only put it on disk twice.
       pending.current = null;
+      clearTimeout(outstanding.timer);
     }
 
     share.clear(draftKey);
@@ -445,6 +527,11 @@ export function useConversationLive(
       cancelled = true;
     };
   }, [conversationId, options.readDraft, share]);
+
+  // A write due within the debounce must not be dropped by the page going away: the
+  // reader closed the panel, not their sentence. Kept in its own effect so that a
+  // transport whose identity churns cannot turn the debounce into a write per render.
+  useEffect(() => () => flushPending(), [flushPending]);
 
   // The follower, rebuilt only when the element it watches changes identity.
   useEffect(() => {

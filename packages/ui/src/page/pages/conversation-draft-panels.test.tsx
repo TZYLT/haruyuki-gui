@@ -23,11 +23,7 @@ import type { Block } from "@haruyuki/protocol";
 
 import { LocaleProvider } from "../../i18n/index.js";
 import { Composer } from "../composer/index.js";
-import {
-  createDraftShare,
-  DraftShareProvider,
-  type DraftShare,
-} from "../drafts/index.js";
+import { createDraftShare, DraftShareProvider, type DraftShare } from "../drafts/index.js";
 import type { SendOutcome } from "../use-composer.js";
 
 import { UNCONNECTED_DRAFT_KEY, useConversationLive } from "./conversation-live.js";
@@ -51,23 +47,28 @@ interface Shell {
 /**
  * A shell that records what the page asked for.
  *
- * @param options overrides for the read and the send
+ * @param options overrides for the read, the write and the send
  * @returns the verbs plus the recordings the assertions read
  */
-function shell(options: {
-  readonly readDraft?: (conversationId: string) => Promise<string | null>;
-  readonly send?: (text: string) => Promise<SendOutcome>;
-} = {}): Shell {
+function shell(
+  options: {
+    readonly readDraft?: (conversationId: string) => Promise<string | null>;
+    readonly writeDraft?: (conversationId: string, text: string) => Promise<void>;
+    readonly send?: (text: string) => Promise<SendOutcome>;
+  } = {},
+): Shell {
   const sent: string[] = [];
   const written: Array<[string, string]> = [];
 
   return {
     readDraft: options.readDraft ?? (() => Promise.resolve<string | null>(null)),
-    writeDraft: (conversationId, text) => {
-      written.push([conversationId, text]);
+    writeDraft:
+      options.writeDraft ??
+      ((conversationId, text) => {
+        written.push([conversationId, text]);
 
-      return Promise.resolve();
-    },
+        return Promise.resolve();
+      }),
     send:
       options.send ??
       ((text) => {
@@ -515,5 +516,69 @@ describe("two panels of one conversation", () => {
     // own read left it. This is the degraded path, and the assertion states its
     // limit rather than hiding it: only a provided share makes panels agree.
     expect(inputOf("right").value).toBe("");
+  });
+});
+
+/**
+ * What a page does with a draft whose write is still ticking.
+ *
+ * The write is debounced so a fast typist does not write the file once per key.
+ * The debounce must never be the reason a sentence is lost: moving the box to
+ * another conversation is not the reader deleting what they typed there.
+ */
+describe("a pending draft write across conversations", () => {
+  /** Mount one panel whose conversation the case can change. */
+  const tree = (conversationId: string, share: DraftShare, verbs: Shell): ReactElement =>
+    mountPanel({ id: "only", share, active: true, conversationId, shell: verbs });
+
+  it("writes the old conversation's draft before the page moves to another", async () => {
+    const share = createDraftShare();
+    const verbs = shell({ readDraft: () => Promise.resolve<string | null>("") });
+    const { rerender } = render(tree("conv-a", share, verbs));
+
+    await waitFor(() => {
+      expect(inputOf("only").getAttribute("data-draft-state")).toBe("empty");
+    });
+
+    typeInto("only", "typed in a");
+    rerender(tree("conv-b", share, verbs));
+
+    // The keystroke below is what used to discard the old write: scheduling the new
+    // conversation's debounce cancelled the pending one. The switch has to have
+    // flushed it already.
+    typeInto("only", "typed in b");
+
+    await waitFor(() => {
+      expect(verbs.written).toContainEqual(["conv-a", "typed in a"]);
+    });
+
+    await waitFor(() => {
+      expect(verbs.written).toContainEqual(["conv-b", "typed in b"]);
+    });
+  });
+
+  it("moves to the new conversation when the flush fails", async () => {
+    const share = createDraftShare();
+    const verbs = shell({
+      readDraft: () => Promise.resolve<string | null>(""),
+      writeDraft: () => Promise.reject(new Error("the disk is gone")),
+    });
+    const { rerender } = render(tree("conv-a", share, verbs));
+
+    await waitFor(() => {
+      expect(inputOf("only").getAttribute("data-draft-state")).toBe("empty");
+    });
+
+    typeInto("only", "a text");
+    rerender(tree("conv-b", share, verbs));
+    typeInto("only", "b text");
+
+    // A failed flush is a lost draft on disk, not a page that refuses to move: the
+    // reader's new conversation is still theirs to type into.
+    await waitFor(() => {
+      expect(share.get("conv-b")).toBe("b text");
+    });
+
+    expect(inputOf("only").value).toBe("b text");
   });
 });
