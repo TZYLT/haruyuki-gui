@@ -36,20 +36,27 @@ import { homedir } from "node:os";
 
 import * as vscode from "vscode";
 
+import type { PageId } from "@haruyuki/ui";
+
 import { createController, type Controller, type ControllerEditor } from "./host/controller.js";
 import { createVSCodeEngineSettings } from "./host/engine-source.js";
 import { createLifecycle, type Lifecycle, type LifecycleCoreHost } from "./host/lifecycle.js";
 import { createShellLog, type ShellLog } from "./host/log.js";
 import { createPanelHost, type PanelLinkFactory } from "./host/panel.js";
 import { createStatusBar, type StatusBar } from "./host/status.js";
-import { COMMAND_OPEN_PANEL, OUTPUT_CHANNEL_NAME, VIEW_LAUNCHER } from "./shared/channels.js";
+import {
+  COMMAND_OPEN_PANEL,
+  COMMAND_OPEN_PANEL_BESIDE,
+  OUTPUT_CHANNEL_NAME,
+  VIEW_LAUNCHER,
+} from "./shared/channels.js";
 import { APP_VERSION } from "./shared/version.js";
 
 /**
  * What this file needs in order to open the panel.
  *
- * Deliberately one method: an opener that also knew how to close would be a
- * lifetime owner, and the panel's lifetime -- the `WebviewPanel`, its frame
+ * Deliberately one required method: an opener that also knew how to close would
+ * be a lifetime owner, and the panel's lifetime -- the `WebviewPanel`, its frame
  * path, its command path -- belongs to the module that creates it. `close` is
  * optional for the same reason: a shell that has nothing to tear down at
  * deactivation has nothing to implement.
@@ -57,6 +64,23 @@ import { APP_VERSION } from "./shared/version.js";
 export interface PanelOpener {
   /** Create the panel, or focus it when it is already there. Must be idempotent. */
   open(): void;
+  /**
+   * Create one named instance of a page, or focus it when it is already open.
+   *
+   * Separate from {@link open} because the two answer different requests. `open`
+   * is "show me the panel", which every entry point in this shell means and which
+   * therefore names no instance: it reveals whatever the page's default view is.
+   * This one is "show me *that* view", and the params are what the panel host
+   * reads its instance key out of -- so a caller that wants a second view of the
+   * same conversation asks for one instead of hoping a bare open will produce it.
+   *
+   * Optional so a build with a simpler host still satisfies this seam; a caller
+   * that finds it absent says so in the log rather than opening the wrong thing.
+   *
+   * @param pageId the page to show
+   * @param params the instance to show, in the page's own vocabulary
+   */
+  openInstance?(pageId: PageId, params: Readonly<Record<string, unknown>>): void;
   /** Release the panel and everything it owns. Called once, from `deactivate`. */
   close?(): Promise<void>;
 }
@@ -210,6 +234,79 @@ export function openPanel(): void {
 }
 
 /**
+ * The page a second panel shows.
+ *
+ * The conversation, because that is the only page this shell can show twice: its
+ * contracts name an instance key, and the split it declares is exactly "the same
+ * conversation, a second view". Any other page is one tab by construction, so
+ * asking for a second view of one would focus the tab that is already open.
+ */
+const BESIDE_PAGE_ID: PageId = "conversation";
+
+/**
+ * The split this shell asks for when it opens a second panel.
+ *
+ * The label is the conversation page's own vocabulary: `split` marks the second
+ * view and `splitOf` gives it the stable name that keeps the instance key the
+ * same across reopenings. `"right"` is what the desktop frame uses for "the pane
+ * on the right", so a reader who learns the mark in one shell finds it in the
+ * other. It is not a column index: VS Code places the panel in the column this
+ * side asks for, and the key is only an identity.
+ */
+const BESIDE_SPLIT = { split: true, splitOf: "right" } as const;
+
+/**
+ * The instance a second panel asks for.
+ *
+ * The conversation's own id is deliberately NOT named here. Two panels of the
+ * same conversation must share it, and the pair the shell resolved is the only
+ * answer to "which conversation" this process has -- but reaching into the feed
+ * from this file would make the entry a second reader of the resolution rule. A
+ * view that names no conversation follows the window's, which is the same
+ * conversation the first panel shows, so {@link BESIDE_SPLIT} is the whole
+ * difference and the two panels agree on everything else.
+ *
+ * @param pageId the page being opened beside
+ * @returns the params for that page's second view
+ */
+function besideParams(pageId: PageId): Readonly<Record<string, unknown>> {
+  return pageId === BESIDE_PAGE_ID ? { ...BESIDE_SPLIT } : {};
+}
+
+/**
+ * Open a second panel of the conversation, in a column of its own.
+ *
+ * The editor's own split command creates the column: `createWebviewPanel` is
+ * always called with `ViewColumn.Active`, and a panel host that guessed a column
+ * number would be wrong as soon as the user rearranged theirs. Splitting the
+ * active group first makes the newly created panel land beside the first one
+ * instead of on top of it, which is the whole point of the command.
+ *
+ * The split command is awaited before the panel is asked for, because the order
+ * is the feature: opening first and splitting afterwards would create the panel
+ * in the old group and then move the reader's focus away from it.
+ */
+export async function openPanelBeside(): Promise<void> {
+  shellLog?.event("PANEL_BESIDE_REQUESTED", { appVersion: APP_VERSION });
+
+  if (panelOpener?.openInstance === undefined) {
+    shellLog?.write(
+      "the panel cannot open beside itself in this build: no instance-aware panel opener is installed, so the command did nothing",
+    );
+
+    return;
+  }
+
+  try {
+    await vscode.commands.executeCommand("workbench.action.splitEditorRight");
+
+    panelOpener.openInstance(BESIDE_PAGE_ID, besideParams(BESIDE_PAGE_ID));
+  } catch (error) {
+    shellLog?.failure("PANEL_BESIDE_FAILED", error);
+  }
+}
+
+/**
  * The one item the launcher view shows.
  *
  * `command` is what makes the activity-bar icon do something: without it the
@@ -271,6 +368,14 @@ export function activate(context: vscode.ExtensionContext): void {
     openPanel();
   });
 
+  // Registered beside the first one because it is the same entry point with a
+  // different answer: the same conversation, in a column of its own. Both go
+  // through the opener the assembly installs, so neither can start the child a
+  // second time.
+  const besideCommand = vscode.commands.registerCommand(COMMAND_OPEN_PANEL_BESIDE, () => {
+    void openPanelBeside();
+  });
+
   const treeView = vscode.window.createTreeView(VIEW_LAUNCHER, {
     treeDataProvider: launcherProvider,
   });
@@ -325,12 +430,15 @@ export function activate(context: vscode.ExtensionContext): void {
     open: () => {
       controller.open();
     },
+    openInstance: (pageId, params) => {
+      controller.open(pageId, params);
+    },
     close: async () => {
       await controller.close();
     },
   });
 
-  context.subscriptions.push(channel, item, command, treeView);
+  context.subscriptions.push(channel, item, command, besideCommand, treeView);
 }
 
 /**

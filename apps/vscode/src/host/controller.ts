@@ -239,14 +239,15 @@ export function createController(options: ControllerOptions): Controller {
   const installed: { dispose(): void }[] = [];
 
   /**
-   * The open panel's directions, one per page.
+   * The open panels' directions, one per page and one per instance of it.
    *
-   * Keyed rather than singular because the panel host can now show several pages
-   * at once: one editor tab each. A single slot would let the second page's link
-   * replace the first's, and the first tab would then be a connected document
-   * nobody was posting to -- it would sit on a stale status forever.
+   * Keyed rather than singular because the panel host can show several pages at
+   * once, and keyed by instance as well because it can now show two documents of
+   * one page. A single slot per page would let the second document's link replace
+   * the first's, and the first tab would then be a connected document nobody was
+   * posting to -- it would sit on a stale status forever.
    */
-  const links = new Map<PageId, PanelLink>();
+  const links = new Map<PageId, Map<string, PanelLink>>();
 
   /**
    * The last status this host told any panel.
@@ -272,7 +273,7 @@ export function createController(options: ControllerOptions): Controller {
   });
 
   /** The two directions for one page's panel, installed the moment it exists. */
-  const link: PanelLinkFactory = (concrete, pageId): PanelLink => {
+  const link: PanelLinkFactory = (concrete, pageId, instanceKey): PanelLink => {
     return createPageLink(
       {
         core,
@@ -296,6 +297,7 @@ export function createController(options: ControllerOptions): Controller {
       { announcementOf: bridgeAnnouncementOf, applyDisplayPrefsChange, actionOf },
       concrete as never,
       pageId,
+      instanceKey,
     );
   };
 
@@ -350,7 +352,7 @@ export function createController(options: ControllerOptions): Controller {
   return {
     prefs,
 
-    open(pageId: PageId = "conversation"): void {
+    open(pageId: PageId = "conversation", params: Readonly<Record<string, unknown>> = {}): void {
       if (phase === "closed") return;
 
       // The panel first, always: the outbox is bound to its `postMessage`, and
@@ -358,7 +360,10 @@ export function createController(options: ControllerOptions): Controller {
       // `open` is the idempotent step, so a second call only reveals it.
       panel ??= options.createPanel(link);
 
-      panel.open(pageId);
+      // The params travel through untouched: they are what the panel host reads
+      // its instance key out of, and a caller that named a second view of a page
+      // must reach the host as that view rather than as the page's default one.
+      panel.open(pageId, params);
 
       if (phase !== "idle") return;
 
@@ -374,8 +379,10 @@ export function createController(options: ControllerOptions): Controller {
       phase = "closed";
 
       // Snapshot before disposing: a link's own `dispose` removes its entry, so
-      // iterating the map directly would skip every other one.
-      for (const handle of [...links.values()]) handle.dispose();
+      // iterating the maps directly would skip every other one.
+      const open = [...links.values()].flatMap((byInstance) => [...byInstance.values()]);
+
+      for (const handle of open) handle.dispose();
 
       links.clear();
       statusPosters.clear();

@@ -17,6 +17,15 @@
  *   A rebuild disposes the previous page's link *after* the new one exists, so an
  *   unconditional clear would wipe the document that just replaced it. The same
  *   rule applies to the page map and to both poster families.
+ *
+ * Why the key is the page plus its instance
+ *   A page id names a page, and the host can now show two documents of one page.
+ *   Keying this file's map and both poster families by the page alone made the
+ *   second document dispose the first one's link -- and the first tab then stayed
+ *   on screen with no forwarders and no posters, which is a panel that looks
+ *   connected and hears nothing. The slot is therefore the panel host's own
+ *   instance key, threaded through the factory rather than re-derived here, and
+ *   the same slot helper keys every collection that answers "which document".
  */
 
 import type { PageId, SendOutcome } from "@haruyuki/ui";
@@ -30,6 +39,7 @@ import { createPanelSessionChannel } from "./session-channel.js";
 import type { CoreHost } from "./core-host.js";
 import type { PanelLink } from "./panel.js";
 import type { PagePosters } from "./page-posters.js";
+import { instanceSlot } from "./page-posters.js";
 import type { ShellLog } from "./log.js";
 import type { DisplayPrefsPublished, StatusMessage } from "./panel-messages.js";
 import { isKind, readDraftWrite, readSendRequest } from "./chat-messages.js";
@@ -48,8 +58,11 @@ export interface PageLinkDeps {
   readonly statusPosters: PagePosters<StatusMessage>;
   /** The preference posters, same rule. */
   readonly prefsPosters: PagePosters<DisplayPrefsPublished>;
-  /** The links by page, so this page's entry can be registered and dropped. */
-  readonly links: Map<PageId, PanelLink>;
+  /**
+   * The links by page, then by instance, so this document's entry can be
+   * registered and dropped without touching another document of the same page.
+   */
+  readonly links: Map<PageId, Map<string, PanelLink>>;
   /** Re-post the settled display preferences to every open document. */
   readonly publishDisplayPrefs: () => void;
   /** The last status any page heard, for the document that just appeared. */
@@ -97,6 +110,8 @@ export interface PageLinkReaders {
  * @param readers the two message readers
  * @param concrete the panel the document lives in
  * @param pageId which page this link serves
+ * @param instanceKey which document of that page, exactly as the panel host
+ *   computed it; `null` for a page that has only one
  * @returns the link, already registered
  */
 export function createPageLink(
@@ -106,6 +121,7 @@ export function createPageLink(
     webview: { postMessage(message: unknown): void };
   },
   pageId: PageId,
+  instanceKey: string | null,
 ): PanelLink {
   const post = (message: unknown): void => {
     concrete.webview.postMessage(message);
@@ -163,17 +179,24 @@ export function createPageLink(
   // Released BEFORE the new poster is installed, because the previous handle's
   // `dispose` clears its own poster as part of letting go. The other order looks
   // identical and silently leaves every later status with nowhere to go.
-  deps.links.get(pageId)?.dispose();
+  //
+  // Only THIS document's handle: the previous link of the same page and the same
+  // instance is replaced, and a different instance of that page keeps its own.
+  // Replacing by page alone disposed a second conversation's neighbour and left
+  // the first tab connected-looking and deaf.
+  const slot = instanceSlot(instanceKey);
 
-  // The one message the outbox's shape has no room for. Bound per page: a poster
-  // kept from a closed document writes nowhere.
+  deps.links.get(pageId)?.get(slot)?.dispose();
+
+  // The one message the outbox's shape has no room for. Bound per document: a
+  // poster kept from a closed document writes nowhere.
   const mine = (message: StatusMessage): void => {
     deps.rememberStatus(message);
     post(message);
   };
 
-  deps.statusPosters.set(pageId, mine);
-  deps.prefsPosters.set(pageId, post);
+  deps.statusPosters.set(pageId, instanceKey, mine);
+  deps.prefsPosters.set(pageId, instanceKey, post);
 
   /**
    * Answer the chat half of the page's vocabulary.
@@ -282,12 +305,21 @@ export function createPageLink(
       if (action !== null) deps.handleAction(action);
     },
     dispose(): void {
-      if (deps.links.get(pageId) === handle) deps.links.delete(pageId);
+      // This document's own entry, and only while it is still the one holding
+      // the slot: a replace installs the successor before the predecessor lets
+      // go, and a stale handle must not unregister the live one.
+      const byInstance = deps.links.get(pageId);
 
-      // Only the posters this handle installed, and only for its own page: a
-      // rebuild disposes the previous link after the new one exists.
-      deps.statusPosters.drop(pageId, mine);
-      deps.prefsPosters.drop(pageId, post);
+      if (byInstance?.get(slot) === handle) {
+        byInstance.delete(slot);
+
+        if (byInstance.size === 0) deps.links.delete(pageId);
+      }
+
+      // Only the posters this handle installed, and only for its own document:
+      // a rebuild disposes the previous link after the new one exists.
+      deps.statusPosters.drop(pageId, instanceKey, mine);
+      deps.prefsPosters.drop(pageId, instanceKey, post);
 
       forwarder.dispose();
       commandPath.dispose();
@@ -296,7 +328,10 @@ export function createPageLink(
     },
   };
 
-  deps.links.set(pageId, handle);
+  const registeredByInstance = deps.links.get(pageId) ?? new Map<string, PanelLink>();
+
+  registeredByInstance.set(slot, handle);
+  deps.links.set(pageId, registeredByInstance);
 
   deps.log.event("HOST_LINK_READY", {});
 

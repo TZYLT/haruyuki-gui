@@ -24,7 +24,12 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { COMMAND_OPEN_PANEL, OUTPUT_CHANNEL_NAME, VIEW_LAUNCHER } from "../channels.js";
+import {
+  COMMAND_OPEN_PANEL,
+  COMMAND_OPEN_PANEL_BESIDE,
+  OUTPUT_CHANNEL_NAME,
+  VIEW_LAUNCHER,
+} from "../channels.js";
 import { APP_VERSION, BRIDGE_VERSION, TESTED_ENGINE_VERSION } from "../version.js";
 import { WEBVIEW_BRIDGE_VERSION } from "../../webview/bridge.js";
 
@@ -81,10 +86,20 @@ describe("shared constants: the manifest contract", () => {
     expect(declared).toContain(COMMAND_OPEN_PANEL);
   });
 
+  it("registers the beside command it declares", () => {
+    const declared = contributes.commands.map((entry) => entry.command);
+
+    // The second view is unreachable from the palette unless both halves agree
+    // on the id, and nothing but this comparison checks that they do.
+    expect(declared).toContain(COMMAND_OPEN_PANEL_BESIDE);
+    expect(COMMAND_OPEN_PANEL_BESIDE).not.toBe(COMMAND_OPEN_PANEL);
+  });
+
   it("declares an activation event for the command and the view", () => {
     // Both entry points have to be activators: a command with no event is a
     // palette entry that only works once something else started the shell.
     expect(activationEvents).toContain(`onCommand:${COMMAND_OPEN_PANEL}`);
+    expect(activationEvents).toContain(`onCommand:${COMMAND_OPEN_PANEL_BESIDE}`);
     expect(activationEvents).toContain(`onView:${VIEW_LAUNCHER}`);
   });
 

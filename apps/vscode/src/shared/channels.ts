@@ -19,6 +19,17 @@
 export const COMMAND_OPEN_PANEL = "haruyuki.openPanel";
 
 /**
+ * Command that opens a second panel beside the first.
+ *
+ * Declared in `package.json` `contributes.commands` like the one above. It is a
+ * separate command rather than a flag on the first because the two ask for
+ * different things: one is "show me the conversation", the other is "show me the
+ * same conversation again, in a column of its own", and a single command would
+ * have to guess which one a click meant.
+ */
+export const COMMAND_OPEN_PANEL_BESIDE = "haruyuki.openPanelBeside";
+
+/**
  * The activity-bar view. The activity-bar container itself cannot carry a
  * command, so this id is what the tree view is created with and the click
  * handler lives on the tree item.

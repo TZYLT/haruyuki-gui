@@ -46,6 +46,19 @@ const editor = {
   panels: [] as { viewType: string; title: string }[],
   /** Every `fork` the editor-side code made, so a startup can be counted. */
   forks: 0,
+  /**
+   * The two steps of the beside command, in the order they happened.
+   *
+   * Recorded here rather than read off `calls` because the assertion is about
+   * ORDER across two different members, and a filtered call log cannot say which
+   * came first once one of them is the panel rather than the editor.
+   */
+  order: [] as string[],
+  /**
+   * When set, the editor refuses to split, which is what a locked layout or a
+   * build without the command looks like to the extension.
+   */
+  splitFailure: undefined as Error | undefined,
 
   reset(): void {
     editor.calls.length = 0;
@@ -56,6 +69,8 @@ const editor = {
     editor.panels.length = 0;
     editor.forks = 0;
     editor.channelsClosed = false;
+    editor.order.length = 0;
+    editor.splitFailure = undefined;
   },
 };
 
@@ -189,6 +204,15 @@ vi.mock("vscode", () => {
 
         return { dispose: () => undefined };
       },
+      async executeCommand(command: string, ...args: unknown[]): Promise<unknown> {
+        editor.calls.push({ member: "executeCommand", args: [command, ...args] });
+
+        if (editor.splitFailure !== undefined) throw editor.splitFailure;
+
+        if (command === "workbench.action.splitEditorRight") editor.order.push("split");
+
+        return undefined;
+      },
     },
   };
 });
@@ -303,8 +327,10 @@ describe("extension entry: activation", () => {
 
     extension.activate(ctx as never);
 
-    // Channel, status item, command and tree view: four handles, no more.
-    expect(ctx.subscriptions).toHaveLength(4);
+    // Channel, status item, both commands and the tree view: five handles, no
+    // more. A command left out of the list is one the editor keeps after
+    // deactivation, which is a palette entry that runs against a torn-down host.
+    expect(ctx.subscriptions).toHaveLength(5);
     expect(editor.channels).toHaveLength(1);
   });
 
@@ -450,6 +476,93 @@ describe("extension entry: the panel seam", () => {
     // Positive half: the first open reached the panel host, so "nothing before"
     // is not the vacuous reading of an opener that never ran.
     expect(editor.panels).toHaveLength(1);
+  });
+});
+
+describe("extension entry: the second column", () => {
+  beforeEach(() => {
+    editor.reset();
+    extension.setPanelOpener(undefined);
+  });
+
+  afterEach(() => {
+    extension.setPanelOpener(undefined);
+  });
+
+  it("registers the command the manifest declares", () => {
+    extension.activate(context() as never);
+
+    // The id has to be the one `contributes.commands` names, or the palette
+    // entry is a command nobody answers.
+    expect(editor.commands.has("haruyuki.openPanelBeside")).toBe(true);
+  });
+
+  it("splits the editor before asking for the panel", async () => {
+    extension.activate(context() as never);
+
+    extension.setPanelOpener({
+      open: vi.fn(),
+      openInstance: () => {
+        editor.order.push("panel");
+      },
+    });
+
+    await extension.openPanelBeside();
+
+    // The panel is created into `ViewColumn.Active`, so the column has to exist
+    // first: opening into the old group and splitting afterwards would create
+    // the panel and then move the reader's focus away from it.
+    expect(editor.order).toEqual(["split", "panel"]);
+  });
+
+  it("asks for the conversation's named split, not a bare reopen", async () => {
+    const openInstance = vi.fn();
+
+    extension.activate(context() as never);
+    extension.setPanelOpener({ open: vi.fn(), openInstance });
+
+    await extension.openPanelBeside();
+
+    // The params are what the panel host reads its instance key out of. Without
+    // `split` and `splitOf` the host would resolve the page's default instance
+    // and reveal the panel that is already on screen.
+    expect(openInstance).toHaveBeenCalledWith("conversation", { split: true, splitOf: "right" });
+  });
+
+  it("says so instead of opening the wrong panel when no instance opener is installed", async () => {
+    const open = vi.fn();
+
+    extension.activate(context() as never);
+    extension.setPanelOpener({ open });
+
+    await extension.openPanelBeside();
+
+    const lines = editor.channels[0]?.lines.join("\n") ?? "";
+
+    // A bare `open` here would silently show the first panel and look like the
+    // command worked, which is worse than a line saying it did not.
+    expect(open).not.toHaveBeenCalled();
+    expect(lines).toContain("PANEL_BESIDE_REQUESTED");
+    expect(lines).toContain("no instance-aware panel opener is installed");
+  });
+
+  it("logs a refused split rather than throwing out of the command", async () => {
+    const openInstance = vi.fn();
+
+    extension.activate(context() as never);
+    extension.setPanelOpener({ open: vi.fn(), openInstance });
+    editor.splitFailure = new Error("the group is locked");
+
+    // The editor refusing to split is a real case -- a locked layout, a build
+    // without the command -- and this runs from a palette entry, so the failure
+    // has to become a log line rather than an unhandled rejection.
+    await expect(extension.openPanelBeside()).resolves.toBeUndefined();
+
+    const lines = editor.channels[0]?.lines.join("\n") ?? "";
+
+    expect(lines).toContain("PANEL_BESIDE_FAILED");
+    // And no panel: a second view opened into the old group is the wrong thing.
+    expect(openInstance).not.toHaveBeenCalled();
   });
 });
 

@@ -147,13 +147,18 @@ export interface Controller {
   /**
    * Open one page's panel, starting the child the first time.
    *
-   * Idempotent per step: a second call for the same page only reveals the tab
-   * that page already has, and a call for another page opens a second tab
-   * without disturbing the first.
+   * Idempotent per instance: a second call naming the same instance only reveals
+   * the tab that instance already has, and a call naming another page -- or
+   * another instance of one page -- opens a second tab without disturbing the
+   * first.
    *
    * @param pageId which page to show; the conversation page unless told otherwise
+   * @param params the instance the caller means; empty means the page's own
+   *   default one. They are handed to the panel host untouched, because the host
+   *   is the only place that turns params into "which document" and a second
+   *   reading of that rule here would be a second answer to the same question.
    */
-  open(pageId?: PageId): void;
+  open(pageId?: PageId, params?: Readonly<Record<string, unknown>>): void;
   /** Release the panel and both directions through it. Idempotent. */
   close(): Promise<void>;
 }

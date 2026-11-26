@@ -12,6 +12,33 @@
  *   store already owns the rules a draft needs (a version, a corrupted copy, one
  *   writer). A second implementation here would be a second answer to "what is a
  *   readable draft", and the two would disagree on the first recovery.
+ *
+ * Why one of these is shared by every panel rather than built per panel
+ *   The desktop frame's rule for "who may send" is not a second sender: it is the
+ *   focused pane, enforced where the focus is known. A page is told `active` and
+ *   `visible` by the host (`./panel.ts` posts them per panel), and the composer is
+ *   read-only while `active` is false, so the unfocused pane is a mirror rather
+ *   than a writer. Building one of these per panel would not spread sends -- the
+ *   renderer already refuses them -- it would only give each panel its own `bound`
+ *   cell over the same conversation, which is the same fact stated twice, and it
+ *   would double the binds a fresh home has to pay for.
+ *
+ *   What the two panels share through this object is the conversation and the
+ *   draft *file*: this module keys the draft by conversation id, so whichever pane
+ *   writes last wrote the same sentence for both. They do not share the sentence
+ *   while it is being typed. A panel's document keeps the unsent text in the
+ *   renderer, and this shell mounts no draft-share boundary, so each document
+ *   falls back to a private store (`packages/ui/src/page/pages/conversation-live.ts`
+ *   takes the provided share when there is one and a private one otherwise). The
+ *   second panel therefore shows what was on disk when it opened, not what the
+ *   first pane has typed since. Adding the boundary is a change to
+ *   `../webview/main.tsx`, which this module cannot make.
+ *
+ *   The shared `bound` cell is also why two panels cannot show two *different*
+ *   conversations today: the pair this module binds comes from the single
+ *   conversation feed (`./conversation-feed.ts`), which resolves one conversation
+ *   per ready child. That is a limit of the feed, not of this object, and it is
+ *   recorded where the feed is built.
  */
 
 import type { SendOutcome } from "@haruyuki/ui";
@@ -57,6 +84,10 @@ const RETRY_AFTER_BIND_MS = 250;
 
 /**
  * Build the chat verbs for one panel.
+ *
+ * The verbs are handed to every page link, so two panels of one conversation use
+ * the same `bound` cell. That is what makes the pair one fact rather than two: a
+ * second bind for the same runtime would create a second agent on a fresh home.
  *
  * @param deps the sender, the conversation and the draft store
  * @returns the four verbs a page calls

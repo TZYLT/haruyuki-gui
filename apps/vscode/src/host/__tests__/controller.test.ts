@@ -144,49 +144,61 @@ const core = {
 const panel = {
   openCalls: 0,
   closeCalls: 0,
-  /** Every message the assembly posted, by the page it was posted to. */
+  /** Every message the assembly posted, in order. */
   posted: [] as unknown[],
-  /** The same messages, per page, so a case can tell two tabs apart. */
-  postedByPage: new Map<string, unknown[]>(),
-  /** The two directions per page, because the host can show several at once. */
-  linksByPage: new Map<string, PanelLink>(),
+  /** The same messages, per document, so a case can tell two documents apart. */
+  postedByDocument: new Map<string, unknown[]>(),
+  /** The two directions per document, because a page may be open twice. */
+  linksByDocument: new Map<string, PanelLink>(),
   /** The last page asked for, for the cases that only ever open one. */
   page: "conversation" as string,
+  /** The params of the last open, so a case can read what a caller asked for. */
+  params: {} as Readonly<Record<string, unknown>>,
 
   /** The two directions of the page this case is about, if it opened one. */
   get link(): PanelLink | null {
-    return panel.linksByPage.get(panel.page) ?? null;
+    return panel.linksByDocument.get(documentSlot(panel.page, panel.params)) ?? null;
   },
 
   reset(): void {
     panel.openCalls = 0;
     panel.closeCalls = 0;
     panel.posted.length = 0;
-    panel.postedByPage.clear();
-    panel.linksByPage.clear();
+    panel.postedByDocument.clear();
+    panel.linksByDocument.clear();
     panel.page = "conversation";
+    panel.params = {};
   },
 
   double(link?: PanelLinkFactory): PanelHost {
-    // The host the entry would have built, faithful to the real one in the one
-    // way that matters here: it builds the two directions immediately after the
+    // The host the entry would have built, faithful to the real one in the two
+    // ways that matter here: it builds the two directions immediately after the
     // document is filled and before anything can be posted, which is what makes
-    // the forwarder exist before the child is started.
+    // the forwarder exist before the child is started; and it names the document
+    // it is building by page AND instance, which is what lets one page be open
+    // twice.
     if (link !== undefined) links.push(link);
 
     return {
-      open(pageId = "conversation"): void {
+      open(pageId = "conversation", params: Readonly<Record<string, unknown>> = {}): void {
         panel.page = pageId;
+        panel.params = params;
 
-        if (!panel.linksByPage.has(pageId) && link !== undefined) {
-          panel.linksByPage.set(
-            pageId,
-            link({ webview: webviewFor(pageId) } as never, pageId as never, null),
+        const slot = documentSlot(pageId, params);
+
+        if (!panel.linksByDocument.has(slot) && link !== undefined) {
+          panel.linksByDocument.set(
+            slot,
+            link(
+              { webview: webviewFor(slot) } as never,
+              pageId as never,
+              instanceKeyFor(pageId, params),
+            ),
           );
         }
 
         panel.openCalls += 1;
-        calls.push({ member: "panel.open", args: [pageId] });
+        calls.push({ member: "panel.open", args: [pageId, params] });
       },
       async close(): Promise<void> {
         panel.closeCalls += 1;
@@ -197,23 +209,64 @@ const panel = {
 };
 
 /**
- * A `WebviewPanel` whose posts are filed under one page.
+ * The identity of one open document, in the double's vocabulary.
  *
- * Per page rather than one shared sink, because "both tabs were told" and "the
- * last tab was told twice" look identical through a single array.
+ * A page that may exist twice is told apart by the params it was opened with;
+ * every other page is one document. The real rule lives in `../panel.ts` and is
+ * tested there -- this only has to produce two different names for two different
+ * documents and the same name twice for one.
  *
- * @param pageId the page this document belongs to
+ * @param pageId the page
+ * @param params what the caller opened with
+ * @returns the slot the double files that document under
+ */
+function documentSlot(pageId: string, params: Readonly<Record<string, unknown>>): string {
+  return `${pageId}\u0000${instanceKeyFor(pageId, params) ?? ""}`;
+}
+
+/**
+ * The instance key the conversation page would resolve for a set of params.
+ *
+ * @param pageId the page being opened
+ * @param params what the caller opened with
+ * @returns the key, or `null` for a page that exists once
+ */
+function instanceKeyFor(pageId: string, params: Readonly<Record<string, unknown>>): string | null {
+  if (pageId !== "conversation") return null;
+
+  const conversationId = params["conversationId"];
+  const base =
+    params["followsWindow"] === true || typeof conversationId !== "string" || conversationId === ""
+      ? "\u0000window"
+      : conversationId;
+  const splitOf =
+    params["split"] === true && typeof params["splitOf"] === "string" && params["splitOf"] !== ""
+      ? params["splitOf"]
+      : null;
+
+  return splitOf === null ? base : `${base}#split-${splitOf}`;
+}
+
+/**
+ * A `WebviewPanel` whose posts are filed under one document.
+ *
+ * Per document rather than one shared sink, because "both tabs were told" and
+ * "the last tab was told twice" look identical through a single array -- and
+ * because a page can now be open twice, so the page id alone is not enough to
+ * tell two documents apart.
+ *
+ * @param slot the document this panel shows
  * @returns the panel the link posts into
  */
-function webviewFor(pageId: string): { postMessage(message: unknown): void } {
+function webviewFor(slot: string): { postMessage(message: unknown): void } {
   return {
     postMessage(message: unknown): void {
       panel.posted.push(message);
 
-      const bucket = panel.postedByPage.get(pageId) ?? [];
+      const bucket = panel.postedByDocument.get(slot) ?? [];
 
       bucket.push(message);
-      panel.postedByPage.set(pageId, bucket);
+      panel.postedByDocument.set(slot, bucket);
     },
   };
 }
@@ -222,7 +275,7 @@ function webviewFor(pageId: string): { postMessage(message: unknown): void } {
 const links: PanelLinkFactory[] = [];
 
 /** A `WebviewPanel` as far as the link's own `postMessage` needs. */
-const webview = webviewFor("conversation");
+const webview = webviewFor("conversation\u0000");
 
 /** The log lines the assembly wrote, so a case can assert a refusal was logged. */
 const lines: string[] = [];
@@ -610,10 +663,12 @@ describe("controller: the child's phases", () => {
 
   it("keeps both open pages reachable when a second one opens", async () => {
     const controller = createController(options());
+    const conversation = documentSlot("conversation", {});
+    const tree = documentSlot("tree", {});
 
     controller.open("conversation");
     await until(() =>
-      (panel.postedByPage.get("conversation") ?? []).some(
+      (panel.postedByDocument.get(conversation) ?? []).some(
         (message) => (message as { kind: string }).kind === "status",
       ),
     );
@@ -621,27 +676,30 @@ describe("controller: the child's phases", () => {
     controller.open("tree");
 
     // Two live links, built separately: the whole point of the per-page key.
-    expect(panel.linksByPage.size).toBe(2);
+    expect(panel.linksByDocument.size).toBe(2);
 
-    // Snapshot each page's history, then make one change. Reading only what
+    // Snapshot each document's history, then make one change. Reading only what
     // arrived after it is what separates "both tabs were told" from "the last
     // tab was told twice" -- a bucket alone cannot.
     const seen = new Map<string, number>();
 
-    for (const [pageId, bucket] of panel.postedByPage) seen.set(pageId, bucket.length);
+    for (const [slot, bucket] of panel.postedByDocument) seen.set(slot, bucket.length);
 
     for (const listener of [...core.statusListeners]) {
       listener({ phase: "ready", engineVersion: "0.6.0", source: "external" });
     }
 
-    for (const pageId of ["conversation", "tree"]) {
-      const fresh = (panel.postedByPage.get(pageId) ?? []).slice(seen.get(pageId) ?? 0);
+    for (const [slot, label] of [
+      [conversation, "conversation"],
+      [tree, "tree"],
+    ] as const) {
+      const fresh = (panel.postedByDocument.get(slot) ?? []).slice(seen.get(slot) ?? 0);
       const status = fresh.find((message) => (message as { kind: string }).kind === "status") as
         { kind: string; phase: string } | undefined;
 
       // Without a poster per page, the page whose link was replaced hears the
       // phase it saw at mount and never this one.
-      expect(status?.phase, `page ${pageId} missed the change`).toBe("ready");
+      expect(status?.phase, `page ${label} missed the change`).toBe("ready");
     }
   });
 
@@ -651,10 +709,69 @@ describe("controller: the child's phases", () => {
     controller.open("conversation");
     controller.open("conversation");
 
-    // Idempotent per page: the tab that page already has is revealed, and no
-    // second document is built behind it.
-    expect(panel.linksByPage.size).toBe(1);
+    // Idempotent per instance: the tab that page's default view already has is
+    // revealed, and no second document is built behind it.
+    expect(panel.linksByDocument.size).toBe(1);
     expect(panel.openCalls).toBe(2);
+  });
+
+  it("keeps the first document alive when a second instance of its page opens", async () => {
+    const controller = createController(options());
+    const first = documentSlot("conversation", {});
+    const second = documentSlot("conversation", {
+      conversationId: "conv-a",
+      split: true,
+      splitOf: "right",
+    });
+
+    controller.open("conversation");
+
+    await until(() =>
+      (panel.postedByDocument.get(first) ?? []).some(
+        (message) => (message as { kind: string }).kind === "status",
+      ),
+    );
+
+    controller.open("conversation", { conversationId: "conv-a", split: true, splitOf: "right" });
+
+    // Two documents of ONE page: the bug this case exists for made the second
+    // open dispose the first one's link, and the first tab then stayed on screen
+    // with no forwarders and no posters.
+    expect(panel.linksByDocument.size).toBe(2);
+    expect(panel.linksByDocument.get(first)).not.toBe(panel.linksByDocument.get(second));
+
+    const seen = new Map<string, number>();
+
+    for (const [slot, bucket] of panel.postedByDocument) seen.set(slot, bucket.length);
+
+    for (const listener of [...core.statusListeners]) {
+      listener({ phase: "ready", engineVersion: "0.6.0", source: "external" });
+    }
+
+    for (const [slot, label] of [
+      [first, "the first view"],
+      [second, "the second view"],
+    ] as const) {
+      const fresh = (panel.postedByDocument.get(slot) ?? []).slice(seen.get(slot) ?? 0);
+      const status = fresh.find((message) => (message as { kind: string }).kind === "status") as
+        { kind: string; phase: string } | undefined;
+
+      // Both views of the conversation describe the same conversation, so both
+      // must hear its phase. A page-keyed poster leaves the first view deaf.
+      expect(status?.phase, `${label} missed the change`).toBe("ready");
+    }
+  });
+
+  it("passes the params a caller named through to the panel host", () => {
+    const controller = createController(options());
+    const params = { conversationId: "conv-a", split: true, splitOf: "right" };
+
+    controller.open("conversation", params);
+
+    // The params are the whole of what names a second view: the entry hands them
+    // over untouched because the instance rule lives in the panel host, and a
+    // copy of it here would be a second answer to "which document".
+    expect(panel.params).toBe(params);
   });
 
   it("writes the child's log lines to the shell log", () => {
