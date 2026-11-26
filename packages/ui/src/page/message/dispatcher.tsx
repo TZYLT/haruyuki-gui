@@ -24,6 +24,7 @@
 import type { Block, BlockBase, UnknownBlock } from "@haruyuki/protocol";
 import type { ReactElement } from "react";
 
+import type { ExpandedMessageIds } from "./collapse.js";
 import { CodeBlockView } from "./code.js";
 import { ErrorBlockView } from "./error.js";
 import { NoticeBlockView } from "./notice.js";
@@ -33,14 +34,35 @@ import { ToolCallBlockView } from "./tool-call.js";
 import { SummaryBlockView } from "./summary.js";
 import { UnknownBlockView } from "./unknown.js";
 
+/**
+ * The per-pane disclosure state, forwarded to the one renderer that draws it.
+ *
+ * Both fields are optional and passed together or not at all. The subagent
+ * transcript composes its own block list and holds no expansion state, so a list
+ * rendered without them must draw exactly what it drew before the feature
+ * existed: every answer whole. See {@link TextBlockViewProps} for why a stub is
+ * never drawn without a control.
+ */
+export interface MessageCollapseProps {
+  /** The messages this pane has opened. */
+  readonly expandedMessageIds?: ExpandedMessageIds;
+  /**
+   * Record the reader's choice for one message.
+   *
+   * @param messageId the message the choice is about
+   * @param expanded whether the reader wants it open
+   */
+  readonly onToggleExpanded?: (messageId: string, expanded: boolean) => void;
+}
+
 /** Props of {@link MessageBlock}. */
-export interface MessageBlockProps {
+export interface MessageBlockProps extends MessageCollapseProps {
   /** The parsed block to draw. */
   readonly block: Block;
 }
 
 /** Props of {@link MessageBlockList}. */
-export interface MessageBlockListProps {
+export interface MessageBlockListProps extends MessageCollapseProps {
   /** One page of parsed blocks, in document order. */
   readonly blocks: readonly Block[];
 }
@@ -84,13 +106,24 @@ function placeholderFor(block: BlockBase, rawType: string, raw: unknown): Unknow
 /**
  * Choose the renderer for one block.
  *
+ * The collapse pair travels with the block rather than through a context: only
+ * the prose renderer reads it, and a context would make every renderer in the
+ * layer subscribe to state that one of them draws.
+ *
  * @param block the parsed block
+ * @param collapse the pane's disclosure state, or empty when there is none
  * @returns the renderer element
  */
-function renderBlock(block: Block): ReactElement {
+function renderBlock(block: Block, collapse: MessageCollapseProps): ReactElement {
   switch (block.type) {
     case "text":
-      return <TextBlockView block={block} />;
+      return (
+        <TextBlockView
+          block={block}
+          expandedMessageIds={collapse.expandedMessageIds}
+          onToggleExpanded={collapse.onToggleExpanded}
+        />
+      );
     case "code":
       return <CodeBlockView block={block} />;
     case "notice":
@@ -126,10 +159,14 @@ function renderBlock(block: Block): ReactElement {
  * @param props block props
  * @returns the wrapper element around the chosen renderer
  */
-export function MessageBlock({ block }: MessageBlockProps): ReactElement {
+export function MessageBlock({
+  block,
+  expandedMessageIds,
+  onToggleExpanded,
+}: MessageBlockProps): ReactElement {
   return (
     <div className="hz-message-block" data-block-type={typeOf(block)}>
-      {renderBlock(block)}
+      {renderBlock(block, { expandedMessageIds, onToggleExpanded })}
     </div>
   );
 }
@@ -143,11 +180,20 @@ export function MessageBlock({ block }: MessageBlockProps): ReactElement {
  * @param props list props
  * @returns the list element
  */
-export function MessageBlockList({ blocks }: MessageBlockListProps): ReactElement {
+export function MessageBlockList({
+  blocks,
+  expandedMessageIds,
+  onToggleExpanded,
+}: MessageBlockListProps): ReactElement {
   return (
     <div className="hz-message-list" data-testid="message-block-list">
       {blocks.map((block, index) => (
-        <MessageBlock key={block.id ?? index} block={block} />
+        <MessageBlock
+          key={block.id ?? index}
+          block={block}
+          expandedMessageIds={expandedMessageIds}
+          onToggleExpanded={onToggleExpanded}
+        />
       ))}
     </div>
   );

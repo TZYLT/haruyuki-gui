@@ -227,6 +227,10 @@ export const zhCN = {
   "page.conversation.queued": "已收到，正在开始这一轮…",
   "page.conversation.queuedCount": "{count, plural, other {# 个回合排队中}}",
   "page.conversation.jumpLatest": "回到最新",
+  // 长回答在消息列表里折叠。按钮写的是读者的动作，后面的数字说明还藏着多少行。
+  "page.message.collapse.expand": "展开全文",
+  "page.message.collapse.collapse": "收起",
+  "page.message.collapse.hidden": "{count, plural, other {还有 # 行}}",
   "page.composer.placeholder": "说点什么…（Enter 发送，Shift+Enter 换行）",
   "page.composer.send": "发送",
   "page.composer.stop": "中断",

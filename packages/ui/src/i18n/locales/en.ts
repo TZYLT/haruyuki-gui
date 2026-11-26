@@ -297,6 +297,12 @@ export const en = {
   // wrong at one is the case a reader notices first.
   "page.conversation.queuedCount": "{count, plural, =1 {1 turn waiting} other {# turns waiting}}",
   "page.conversation.jumpLatest": "Jump to latest",
+  // A long answer is folded in the message list. The label names the reader's
+  // action, and the count beside it says how much of the answer is not drawn --
+  // a plural because "1 line hidden" is the case a reader notices first.
+  "page.message.collapse.expand": "Show the rest",
+  "page.message.collapse.collapse": "Show less",
+  "page.message.collapse.hidden": "{count, plural, one {# line hidden} other {# lines hidden}}",
   "page.composer.placeholder": "Say something… (Enter sends, Shift+Enter breaks the line)",
   "page.composer.send": "Send",
   "page.composer.stop": "Stop",

@@ -12,7 +12,26 @@
 export const MESSAGE_BLOCKS_LAYER = "page/message" as const;
 
 export { MessageBlock, MessageBlockList } from "./dispatcher.js";
-export type { MessageBlockListProps, MessageBlockProps } from "./dispatcher.js";
+export type {
+  MessageBlockListProps,
+  MessageBlockProps,
+  MessageCollapseProps,
+} from "./dispatcher.js";
+
+/**
+ * The long-answer rule and the state a pane keeps for it.
+ *
+ * Published because a page owns the expansion set: the renderer reads it but
+ * does not remember it, and a caller that kept its own copy of "more than forty
+ * lines collapses" would be a second place the product rule could drift.
+ */
+export {
+  COLLAPSE_LINE_THRESHOLD,
+  countContentLines,
+  decideCollapse,
+  withExpanded,
+} from "./collapse.js";
+export type { CollapseDecision, CollapseQuery, ExpandedMessageIds } from "./collapse.js";
 
 /**
  * The mark a compaction leaves where it folded the history.

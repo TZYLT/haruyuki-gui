@@ -46,7 +46,7 @@ import { useConversationFeed } from "../conversation-feed.js";
 import { ApprovalBar, type ApprovalAnswer } from "../message/approval-bar.js";
 import { CompactionBoundary } from "../message/compaction-boundary.js";
 import { compactionCutsFor, dividersFor, groupByMessage } from "../message/grouping.js";
-import { MessageBlockList } from "../message/index.js";
+import { MessageBlockList, withExpanded, type ExpandedMessageIds } from "../message/index.js";
 import { SubagentAnchor, TranscriptOverlay } from "../subagent/index.js";
 import { TopicDivider, type TopicDividerProps } from "../topic/index.js";
 import type { PageDefinition, PageProps } from "../types.js";
@@ -361,6 +361,31 @@ function ConversationPage(props: ConversationPageProps) {
   /** The element the conversation scrolls in, so the follow logic can watch it. */
   const scroller = useRef<HTMLElement | null>(null);
 
+  /*
+   * The long answers this pane has opened.
+   *
+   * Per page instance, because two panes of one conversation are two readers:
+   * opening a folded answer in one must not unfold it in the other. The set is
+   * the whole state -- the renderer asks it a pure question on every frame, so a
+   * streaming answer crossing the line threshold needs nothing stored per
+   * message beyond the reader's own choice.
+   */
+  const [expandedMessages, setExpandedMessages] = useState<ExpandedMessageIds>(() => new Set());
+
+  /**
+   * Record one answer's disclosure choice.
+   *
+   * The set is copied rather than mutated, which is what makes the choice a
+   * value React can compare and what keeps two panes' sets from ever being the
+   * same object.
+   *
+   * @param messageId the message the reader opened or closed
+   * @param expanded whether they want it open
+   */
+  const onToggleExpanded = useCallback((messageId: string, expanded: boolean) => {
+    setExpandedMessages((current) => withExpanded(current, messageId, expanded));
+  }, []);
+
   // One compaction surface per mounted page. It is created before the live hook
   // because that hook needs its two derived answers -- "start" and "busy" -- and
   // passing them the other way round would make the page hold state the hook
@@ -477,7 +502,13 @@ function ConversationPage(props: ConversationPageProps) {
    */
   const withDividers = (blocks: readonly (typeof live.blocks)[number][]): ReactElement => {
     if (dividerBefore.size === 0 && compactionCuts.size === 0) {
-      return <MessageBlockList blocks={blocks} />;
+      return (
+        <MessageBlockList
+          blocks={blocks}
+          expandedMessageIds={expandedMessages}
+          onToggleExpanded={onToggleExpanded}
+        />
+      );
     }
 
     const groups = groupByMessage(blocks);
@@ -497,7 +528,14 @@ function ConversationPage(props: ConversationPageProps) {
         pieces.push(<TopicDivider key={`topic-${group.messageId}`} title={title} />);
       }
 
-      pieces.push(<MessageBlockList key={group.messageId} blocks={group.blocks} />);
+      pieces.push(
+        <MessageBlockList
+          key={group.messageId}
+          blocks={group.blocks}
+          expandedMessageIds={expandedMessages}
+          onToggleExpanded={onToggleExpanded}
+        />,
+      );
     }
 
     return <>{pieces}</>;
