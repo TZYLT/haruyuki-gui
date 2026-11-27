@@ -35,7 +35,9 @@ exists for it yet.
   folded, the message list marks where the history was folded, and the summary
   stays readable in the transcript as plain text with the message counts it
   recorded. The conversation is re-read after a compaction instead of needing a
-  window reload.
+  window reload, and what was already on screen stays: a fold removes messages
+  from the page the engine serves, not from the transcript, so the stretch a
+  reader had scrolled to is still there and older history can still be asked for.
 
 - **A conversation can be open in two panes at once.** A tab's menu offers
   "Open in split right": the new pane shows the same conversation beside the
