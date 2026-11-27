@@ -30,11 +30,22 @@
  *   seen, and a page that destructured it blind would crash instead of showing a
  *   refusal. Narrowing once here keeps that decision out of the state machine.
  *
- * Why the cursor is the page's oldest message id, not an index
- *   The next request asks for what precedes that message, not for the next slot, so
- *   one reversed page is enough to append the older page in front of it. A `has_more`
- *   without a cursor cannot be followed; the host treats that as the end, because the
- *   alternative is a control that does nothing.
+ * Why the cursor is a message id, and which message it names
+ *   The next request asks for what precedes a message, not for the next slot, so
+ *   one reversed page is enough to append the older page in front of it. Which
+ *   message that is follows the list on screen: the oldest block held is where the
+ *   reader stopped reading, and after a fold the newest page no longer reaches that
+ *   far. A `has_more` without a cursor cannot be followed; the host treats that as
+ *   the end, because the alternative is a control that does nothing.
+ *
+ * Why a reload merges instead of replacing
+ *   A reload exists to show what changed underneath the reader, and a compaction
+ *   commits no frame at all -- it writes a summary where it folded history away, so
+ *   the only way to see it is to read the newest page again. That page is short: it
+ *   no longer contains everything the reader had already read. Replacing the list
+ *   with it therefore deleted messages that were on screen a moment earlier, and,
+ *   because the short page reported the end of history, left not even a control to
+ *   ask for them back. Merging keeps the held list and adds what is new.
  */
 
 import {
@@ -161,6 +172,147 @@ export function readConversationIdentity(search: string): ConversationIdentity |
 }
 
 /**
+ * A `before` token for one block, or `null` when it carries none.
+ *
+ * A request names a *message*, and a block's id is derived from its content -- one
+ * message can produce several blocks -- so the message id is the token to page
+ * from, never the block id. The block crossed two process boundaries, so the
+ * field is checked rather than trusted.
+ *
+ * @param block the block to anchor a request on, when there is one
+ * @returns the message id to ask for what precedes it, or `null`
+ */
+function messageIdOf(block: Block | undefined): string | null {
+  const messageId: unknown = block?.messageId;
+
+  return typeof messageId === "string" && messageId !== "" ? messageId : null;
+}
+
+/**
+ * Merge one answered page into the blocks already on screen.
+ *
+ * The held list is the spine and the page adds to it. A page block the held list
+ * also has only refreshes it -- a message that finished streaming -- and keeps the
+ * position the reader already sees it at, so nothing appears twice. A block only
+ * the page has is placed relative to the blocks both sides share; a compaction
+ * writes its summary at the cut, so the summary lands at the fold rather than on
+ * top of the conversation, and the blocks the fold removed from the served page
+ * stay above it, because the reader is looking at them.
+ *
+ * Why the held order wins rather than the page's
+ *   Reading order is the one thing a wrong merge cannot repair later: an answer
+ *   above its question misreads the conversation. The held list is what the reader
+ *   has, so its order is the order; the page only decides where its new blocks go.
+ *
+ * Why blocks are matched by id
+ *   A block id is derived from its source content, so the same message from either
+ *   side carries the same id. Matching by position would duplicate every block
+ *   above the fold, and matching by text would merge two identical replies.
+ *
+ * @param held the blocks already on screen, oldest first
+ * @param page the page the engine just answered, oldest first
+ * @param direction whether the page precedes the held list (a walk back) or carries
+ *   the newest end of it (the first load and the reload). A walk back can share
+ *   nothing with the list -- the page before the oldest message is, by definition,
+ *   before all of it -- and after a fold the newest page shares nothing with it
+ *   either, so the two cases cannot be told apart from the blocks alone.
+ * @returns the held blocks with the page's blocks merged in, oldest first
+ */
+function mergeHistoryPage(
+  held: readonly Block[],
+  page: readonly Block[],
+  direction: "older" | "newest",
+): readonly Block[] {
+  if (held.length === 0) return page;
+  if (page.length === 0) return held;
+
+  const byId = new Map<string, Block>();
+  const ordered: Block[] = [];
+
+  for (const block of page) {
+    // A page that names one block twice is a defect on the other side of the
+    // bridge; drawing it once is the only answer that does not duplicate it.
+    if (byId.has(block.id)) continue;
+
+    byId.set(block.id, block);
+    ordered.push(block);
+  }
+
+  const at = new Map<string, number>();
+
+  held.forEach((block, index) => {
+    if (!at.has(block.id)) at.set(block.id, index);
+  });
+
+  // A block both sides carry keeps the position it already had and takes the
+  // page's content, which is how a message that finished streaming is refreshed
+  // without moving.
+  const spine = held.map((block) => byId.get(block.id) ?? block);
+
+  if (direction === "older") {
+    // Everything the page has and the list does not comes before the list: the
+    // request asked for what precedes the oldest block held.
+    return [...ordered.filter((block) => !at.has(block.id)), ...spine];
+  }
+
+  const merged: Block[] = [];
+
+  let copied = 0;
+  let pending: Block[] = [];
+
+  /** Copy the spine up to `target`, without an index that could be undefined. */
+  const copyUntil = (target: number): void => {
+    while (copied < target) {
+      const block = spine[copied];
+
+      if (block !== undefined) merged.push(block);
+
+      copied += 1;
+    }
+  };
+
+  for (const block of ordered) {
+    const index = at.get(block.id);
+
+    if (index === undefined) {
+      pending.push(block);
+
+      continue;
+    }
+
+    if (index < copied) {
+      // The page's order disagreed with the list on screen about a block both of
+      // them have. The list wins and the blocks that were waiting for this anchor
+      // are dropped rather than guessed at: appending them would place content
+      // where nothing says it belongs.
+      pending = [];
+
+      continue;
+    }
+
+    copyUntil(index);
+    merged.push(...pending);
+    pending = [];
+
+    const anchor = spine[index];
+
+    if (anchor !== undefined) merged.push(anchor);
+
+    copied = index + 1;
+  }
+
+  copyUntil(spine.length);
+
+  // What the newest page has after its last shared block is newer than everything
+  // held -- it is the end of the conversation, and a message that arrived during
+  // the fold belongs there. With nothing shared, the page is all of that; that is
+  // the page a compaction just produced.
+  merged.push(...pending);
+
+  return merged;
+}
+
+/**
  * The request body for one page.
  *
  * `limit` is left out on purpose: the page size belongs to the module that reads
@@ -201,10 +353,10 @@ const UNAVAILABLE: FeedState = Object.freeze({
  * Load one conversation's history and publish it through the feed context.
  *
  * The first page is loaded on mount. `loadOlder` loads the page before the
- * cursor the previous answer returned, or retries the request that failed;
- * either way it is one request, and the page's affordance is disabled while it
- * runs. `reload` asks for the newest page again and replaces the list, which is
- * what a page uses when history changed underneath it.
+ * oldest block held, or retries the request that failed; either way it is one
+ * request, and the page's affordance is disabled while it runs. `reload` asks for
+ * the newest page again and merges it into the list, which is what a page uses
+ * when history changed underneath it.
  *
  * @param props the bridge, the identity and the subtree
  * @returns the feed provider element
@@ -236,6 +388,15 @@ export function ConversationFeedHost({
 
   /** The cursor for the next older page; `null` asks for the newest page. */
   const nextBefore = useRef<string | null>(null);
+  /**
+   * The blocks the reader holds, oldest first.
+   *
+   * The requests are the only thing that changes this list, so it is kept beside
+   * the render state rather than read back from it: an answer arrives after the
+   * render that asked for it, and a merge has to look at the blocks that were on
+   * screen when the request was made, not at the ones from before that render.
+   */
+  const held = useRef<readonly Block[]>([]);
   /** One request at a time; a second click while one runs is not a second page. */
   const pending = useRef(false);
   /** Bumped when the identity changes or the host unmounts, to drop stale answers. */
@@ -245,18 +406,19 @@ export function ConversationFeedHost({
    * What one request is for, which decides what it does to the list.
    *
    * Three modes rather than one function with flags, because the three differ in
-   * both halves of the state: what goes on screen while the request is in flight
-   * and what the answer replaces.
+   * what goes on screen while the request is in flight.
    *
-   * - `first` is the mount load. Nothing is on screen, so it may show a wait and
-   *   the answer becomes the whole list.
-   * - `older` asks for what precedes the oldest message held and puts the answer
-   *   in front of it.
-   * - `replace` asks for the newest page again and swaps the list for it. What is
-   *   already loaded stays visible until the answer arrives: history can change
-   *   underneath a reader -- a compaction folds messages and the engine pushes no
-   *   frame at all -- and emptying the page for the length of the request is a
-   *   worse answer than showing the stale list one moment longer.
+   * - `first` is the mount load. Nothing is on screen, so it may show a wait.
+   * - `older` asks for what precedes the oldest block held and puts the answer in
+   *   front of it.
+   * - `replace` asks for the newest page again. What is already loaded stays
+   *   visible until the answer arrives: history can change underneath a reader --
+   *   a compaction folds messages and the engine pushes no frame at all -- and
+   *   emptying the page for the length of the request is a worse answer than
+   *   showing the stale list one moment longer.
+   *
+   * All three merge their answer into the held list; what the mode changes is the
+   * wait on screen, not what an answer is allowed to delete.
    */
   type LoadMode = "first" | "older" | "replace";
 
@@ -266,16 +428,17 @@ export function ConversationFeedHost({
 
       pending.current = true;
       const run = generation.current;
+      const kept = mode === "first" ? [] : held.current;
 
+      held.current = kept;
       setState((current) => ({
         // A first page has nothing to keep on screen, so it may show the wait.
-        // An older page, a retry or a replacement over loaded blocks stays as it
-        // is: replacing the conversation with skeletons would take away the very
-        // control the user just pressed, and the page disables that control
-        // itself.
+        // An older page or a refresh over loaded blocks stays as it is: replacing
+        // the conversation with skeletons would take away the very control the
+        // user just pressed, and the page disables that control itself.
         status:
           mode === "first" ? "loading" : current.status === "loading" ? "ready" : current.status,
-        blocks: mode === "first" ? [] : current.blocks,
+        blocks: kept,
         hasMore: current.hasMore,
         error: null,
       }));
@@ -290,35 +453,54 @@ export function ConversationFeedHost({
         if (page.error !== null) {
           setState((current) => ({
             status: "error",
-            blocks: current.blocks,
+            blocks: held.current,
             hasMore: current.hasMore,
             error: page.error,
           }));
           return;
         }
 
+        const merged = mergeHistoryPage(
+          held.current,
+          page.blocks,
+          mode === "older" ? "older" : "newest",
+        );
+        const oldest = merged[0];
+        // The page's paging facts describe the boundary at the oldest block it
+        // returned. When the page is empty, or still reaches the oldest block
+        // held, that boundary is ours and its answer is the truth. When it
+        // returned blocks but no longer reaches that far -- a compaction folded
+        // away the rows above its oldest -- the answer describes a boundary
+        // inside the list the reader is looking at, so the control stays and its
+        // cursor is the oldest block held. An empty answer therefore ends the
+        // walk: the list is unchanged and the control goes away, once.
+        const answeredAtOurOldest =
+          page.blocks.length === 0 ||
+          oldest === undefined ||
+          page.blocks.some((block) => block.id === oldest.id);
         // A `has_more` without a cursor cannot be followed; treating the end as
         // reached is the one answer that does not leave a control that does
         // nothing.
-        const hasMore = page.hasMore && page.cursor !== null;
-        nextBefore.current = page.cursor;
+        const nextCursor = answeredAtOurOldest ? page.cursor : messageIdOf(oldest);
+        const hasMore = answeredAtOurOldest
+          ? page.hasMore && page.cursor !== null
+          : nextCursor !== null;
 
-        setState((current) => {
-          const blocks = mode === "older" ? [...page.blocks, ...current.blocks] : page.blocks;
+        held.current = merged;
+        nextBefore.current = nextCursor;
 
-          return {
-            status: blocks.length === 0 && !hasMore ? "empty" : "ready",
-            blocks,
-            hasMore,
-            error: null,
-          };
+        setState({
+          status: merged.length === 0 && !hasMore ? "empty" : "ready",
+          blocks: merged,
+          hasMore,
+          error: null,
         });
       } catch (error) {
         if (run !== generation.current) return;
 
         setState((current) => ({
           status: "error",
-          blocks: current.blocks,
+          blocks: held.current,
           hasMore: current.hasMore,
           error: error instanceof Error ? error.message : "the history request failed",
         }));
@@ -335,6 +517,9 @@ export function ConversationFeedHost({
     generation.current += 1;
     pending.current = false;
     nextBefore.current = null;
+    // A different conversation is a different list: nothing of the previous one
+    // may survive into a merge with its first page.
+    held.current = [];
 
     if (bridge === null) {
       setState(UNAVAILABLE);
@@ -375,8 +560,8 @@ export function ConversationFeedHost({
     //
     // Which of the two it is follows the cursor, not the status. A failed older
     // page leaves a cursor behind and its retry must still prepend; only a
-    // failure with no cursor asks for the newest page, and that one replaces a
-    // list which is empty anyway.
+    // failure with no cursor asks for the newest page, and that one starts from an
+    // empty list anyway.
     if (state.status === "error" || (state.status === "ready" && state.hasMore)) {
       const cursor = nextBefore.current;
 
@@ -386,8 +571,9 @@ export function ConversationFeedHost({
 
   const reload = useCallback(async (): Promise<void> => {
     // Always the newest page, and never through `nextBefore`: a refresh is not a
-    // page walk, and carrying a cursor here would ask for history the reader has
-    // already read on top of a list that is about to be replaced.
+    // page walk, so it carries no cursor. The answer is merged into the list
+    // rather than swapped for it, because the newest page is shorter than what the
+    // reader holds as soon as a compaction has folded anything.
     await load(null, "replace");
   }, [load]);
 

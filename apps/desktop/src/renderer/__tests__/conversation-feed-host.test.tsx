@@ -48,10 +48,10 @@ const PAGE_PROPS = {
 };
 
 /** One complete user text block, as the main process's parse emits it. */
-function textBlock(id: string, text: string): Block {
+function textBlock(id: string, text: string, messageId: string = id): Block {
   return {
     id,
-    messageId: id,
+    messageId,
     runId: null,
     role: "user",
     type: "text",
@@ -59,6 +59,24 @@ function textBlock(id: string, text: string): Block {
     flavor: "markdown",
     status: "complete",
   };
+}
+
+/** The summary a compaction writes where it folded history away. */
+function summaryBlock(id: string, messageId: string, summary: string): Block {
+  return {
+    id,
+    messageId,
+    runId: null,
+    role: "assistant",
+    type: "summary",
+    summary,
+    raw: { id: messageId, message_type: "compaction" },
+  };
+}
+
+/** The message texts on screen, in reading order. */
+function drawnTexts(): (string | null)[] {
+  return screen.getAllByTestId("message-block-text").map((node) => node.textContent);
 }
 
 /** One parsed page in the shape the main process replies with. */
@@ -305,38 +323,159 @@ describe("the desktop conversation feed host", () => {
     expect(bridge.invoke).not.toHaveBeenCalled();
   });
 
-  it("re-reads the newest page on a reload and replaces the list", async () => {
+  it("keeps the blocks a reload no longer returns", async () => {
     const bridge = bridgeAnswering(
-      page([textBlock("m1", "Before the fold"), textBlock("m2", "Folded too")], "m2", true),
-      page([textBlock("m3", "After the fold")], null, false),
+      page(
+        [textBlock("m1", "Folded away"), textBlock("m2", "Folded too"), textBlock("m3", "Kept")],
+        "m1",
+        true,
+      ),
+      page([textBlock("m2", "Folded too"), textBlock("m3", "Kept")], "m2", false),
     );
 
     const { reload } = renderFeedWithVerbs(bridge);
 
-    await waitFor(() =>
-      expect(screen.getAllByTestId("message-block-text").map((node) => node.textContent)).toEqual([
-        "Before the fold",
-        "Folded too",
-      ]),
-    );
+    await waitFor(() => expect(drawnTexts()).toEqual(["Folded away", "Folded too", "Kept"]));
 
     await act(async () => {
       await reload();
     });
 
-    await waitFor(() =>
-      expect(screen.getAllByTestId("message-block-text").map((node) => node.textContent)).toEqual([
-        "After the fold",
-      ]),
-    );
+    // The page the reload answers with is shorter than the list on screen: the
+    // fold removed the first message from what the engine serves. The reader was
+    // reading it a moment ago, so it stays, and the order is still the order.
+    await waitFor(() => expect(drawnTexts()).toEqual(["Folded away", "Folded too", "Kept"]));
 
     // A refresh asks for the newest page with no cursor: carrying the oldest id
-    // held would ask for history the reader has already read on top of the list
-    // that is about to be replaced.
+    // held would ask for history the reader has already read.
     expect(bridge.invoke.mock.calls[1]?.[1]).toEqual({
       agentId: "agent-1",
       conversationId: "conversation-1",
     });
+  });
+
+  it("offers the page before the oldest held block after a reload", async () => {
+    const bridge = bridgeAnswering(
+      page([textBlock("bf1", "Folded away", "m1"), textBlock("bf2", "Kept", "m2")], "m1", true),
+      page([textBlock("bf2", "Kept", "m2"), textBlock("bf3", "Newest", "m3")], "m2", false),
+      page([], null, false),
+    );
+
+    const { reload } = renderFeedWithVerbs(bridge);
+
+    await waitFor(() => expect(drawnTexts()).toEqual(["Folded away", "Kept"]));
+
+    await act(async () => {
+      await reload();
+    });
+
+    await waitFor(() => expect(drawnTexts()).toEqual(["Folded away", "Kept", "Newest"]));
+
+    // The reloaded page starts at m2, but the list starts at m1. The control is
+    // anchored at the list, not at the page: m1 is what the reader would page past.
+    fireEvent.click(screen.getByRole("button", { name: "Load older messages" }));
+
+    await waitFor(() => expect(bridge.invoke).toHaveBeenCalledTimes(3));
+
+    expect(bridge.invoke.mock.calls[2]?.[1]).toEqual({
+      agentId: "agent-1",
+      conversationId: "conversation-1",
+      before: "m1",
+    });
+  });
+
+  it("does not duplicate a block the reload also returns", async () => {
+    const bridge = bridgeAnswering(
+      page([textBlock("m1", "Earlier"), textBlock("m2", "Shared")], "m1", true),
+      page([textBlock("m2", "Shared"), textBlock("m3", "Later")], "m2", false),
+    );
+
+    const { reload } = renderFeedWithVerbs(bridge);
+
+    await waitFor(() => expect(drawnTexts()).toEqual(["Earlier", "Shared"]));
+
+    await act(async () => {
+      await reload();
+    });
+
+    // The answer repeats one message the reader already has. It is drawn once, at
+    // the position it already had, and the new one follows it.
+    await waitFor(() => expect(drawnTexts()).toEqual(["Earlier", "Shared", "Later"]));
+    expect(screen.getAllByTestId("message-block-text")).toHaveLength(3);
+  });
+
+  it("keeps the summary a reload introduces above the messages the fold kept", async () => {
+    const bridge = bridgeAnswering(
+      page([textBlock("bf1", "Folded away", "m1"), textBlock("bf2", "Kept", "m2")], "m1", true),
+      page(
+        [summaryBlock("bfs", "ms", "What the reader had so far"), textBlock("bf2", "Kept", "m2")],
+        "m2",
+        false,
+      ),
+    );
+
+    const { reload } = renderFeedWithVerbs(bridge);
+
+    await waitFor(() => expect(drawnTexts()).toEqual(["Folded away", "Kept"]));
+
+    await act(async () => {
+      await reload();
+    });
+
+    // The summary is what the reload exists to show, so it must survive the merge,
+    // and the fold divider must still be read as standing above it.
+    await screen.findByTestId("message-block-summary");
+    expect(screen.getAllByTestId("compaction-boundary")).toHaveLength(1);
+    expect(drawnTexts()).toEqual(["Folded away", "Kept"]);
+
+    const scroller = screen.getByTestId("conversation-scroller");
+    const order = Array.from(
+      scroller.querySelectorAll(
+        [
+          "[data-testid='compaction-boundary']",
+          "[data-testid='message-block-summary']",
+          "[data-testid='message-block-text']",
+        ].join(", "),
+      ),
+    ).map((node) => node.getAttribute("data-testid"));
+
+    // Reading order: the messages the fold removed from the served page, then the
+    // mark, then the summary, then the messages the fold kept.
+    expect(order).toEqual([
+      "message-block-text",
+      "compaction-boundary",
+      "message-block-summary",
+      "message-block-text",
+    ]);
+  });
+
+  it("stops offering older history when the page beforehand comes back empty", async () => {
+    const bridge = bridgeAnswering(
+      page([textBlock("m1", "First"), textBlock("m2", "Second")], "m1", true),
+      page([textBlock("m2", "Second")], "m2", false),
+      page([], null, false),
+    );
+
+    const { reload } = renderFeedWithVerbs(bridge);
+
+    await waitFor(() => expect(drawnTexts()).toEqual(["First", "Second"]));
+
+    await act(async () => {
+      await reload();
+    });
+
+    // The fold took the first message off the served page, so the control exists:
+    // without it the reader cannot even ask whether it is still there.
+    fireEvent.click(await screen.findByRole("button", { name: "Load older messages" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Load older messages" })).toBeNull(),
+    );
+
+    // An empty page is an answer, not a failure: the list is untouched and the
+    // control goes away rather than asking again for the same nothing.
+    expect(drawnTexts()).toEqual(["First", "Second"]);
+    expect(bridge.invoke).toHaveBeenCalledTimes(3);
   });
 
   it("keeps the loaded page on screen while a reload is in flight", async () => {
@@ -371,8 +510,10 @@ describe("the desktop conversation feed host", () => {
       await settled;
     });
 
-    expect(screen.queryByText("Still readable")).toBeNull();
-    expect(screen.getByText("Fresher")).toBeDefined();
+    // The refresh adds the newer message and leaves the one that was already read
+    // where it was: the answer no longer contains it, which is not a reason to
+    // take it off the screen.
+    expect(drawnTexts()).toEqual(["Still readable", "Fresher"]);
   });
 
   it("shows a reload the main process refused without dropping the page", async () => {

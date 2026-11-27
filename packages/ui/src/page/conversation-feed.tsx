@@ -19,18 +19,31 @@
  * Why there are two fetch verbs and not one
  *   Paging and refreshing are different requests, and the difference is the whole
  *   reason this seam has two verbs. `loadOlder` asks for what precedes the oldest
- *   message held and appends the answer above it; its retry path, with no cursor,
- *   asks for the newest page and *replaces* the list -- which is the right answer
- *   for a first load that failed and the wrong one for a reader who is already
- *   reading, because it empties the page while the request is in flight.
+ *   block held and puts the answer above it; its retry path, with no cursor, asks
+ *   for the newest page, which is all it can do when the list is empty.
  *
- *   `reload` is the other request: ask for the newest page again and replace the
- *   list with it, keeping what is on screen until the answer arrives. The page
- *   needs it because history can change underneath it without anything being
- *   pushed. Compaction is the case that forced this: a commit folds messages on
- *   disk and the engine emits no frame at all afterwards, so a page that only
- *   paged would keep drawing a stream that no longer exists until the reader
- *   reloaded the whole window.
+ *   `reload` is the other request: ask for the newest page again, with no cursor,
+ *   and merge it into the list. The page needs it because history can change
+ *   underneath it without anything being pushed. Compaction is the case that forced
+ *   this: a commit folds messages on disk and the engine emits no frame at all
+ *   afterwards, so a page that only paged would keep drawing a stream that no longer
+ *   exists until the reader reloaded the whole window.
+ *
+ * What a host promises about the list it publishes
+ *   A request never takes away a block the reader already has. A host merges the
+ *   page it read into the held list, matched by block id and kept in reading order
+ *   from oldest to newest, so a block both sides carry is drawn once, where it
+ *   already was. This matters because the newest page is *shorter* than the held
+ *   list as soon as a compaction has folded anything: replacing the list with that
+ *   page deleted messages that were on screen a moment earlier, and a short page
+ *   that reports the end of history left no control to ask for them back.
+ *
+ *   Paging stays anchored at the oldest block actually held, not at the oldest block
+ *   of the page just read. After a fold the engine's page no longer reaches that
+ *   far, so its `has_more` describes a boundary inside the list on screen and cannot
+ *   decide whether anything older can be fetched; the host keeps the control and
+ *   asks for what precedes the held block. An answer of nothing is an answer: the
+ *   list stays as it is and the control goes away.
  *
  * Why both verbs return a promise
  *   The affordance must be disabled while a load is in flight. A void verb would
@@ -59,17 +72,26 @@ export interface ConversationFeedValue {
   readonly status: ConversationFeedStatus;
   /** The blocks parsed from every page loaded so far, oldest first. */
   readonly blocks: readonly Block[];
-  /** Whether the engine reported another, older page when it answered. */
+  /**
+   * Whether asking for older history is still possible.
+   *
+   * Anchored at the oldest block held, not at the page the host last read: a
+   * reload answers with the newest page, which after a fold no longer reaches that
+   * block, so its own `has_more` says nothing about the list on screen.
+   */
   readonly hasMore: boolean;
   /** Ask for the next older page, or retry the page that failed. Never rejects. */
   readonly loadOlder: () => Promise<void>;
   /**
-   * Ask for the newest page again, replacing the list when the answer arrives.
+   * Ask for the newest page again, merging it into the list when the answer
+   * arrives.
    *
-   * What is on screen stays until then: a reader who is mid-conversation must not
-   * watch the page empty itself because something asked for a refresh. A failure
-   * surfaces through `status`/`error` like any other request, and the blocks that
-   * were already drawn are kept beside it.
+   * What is on screen stays, before and after the answer: a reader who is
+   * mid-conversation must not watch the page empty itself because something asked
+   * for a refresh, and must not lose the messages such a page no longer returns.
+   * Blocks the answer repeats are drawn once, in the order they were already read.
+   * A failure surfaces through `status`/`error` like any other request, and the
+   * blocks that were already drawn are kept beside it.
    *
    * Never rejects, for the same reason `loadOlder` does not.
    */

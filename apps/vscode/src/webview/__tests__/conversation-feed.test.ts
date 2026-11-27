@@ -21,6 +21,8 @@
 
 import { describe, expect, it } from "vitest";
 
+import type { Block } from "@haruyuki/protocol";
+
 import { resetWebviewApi, type VsCodeApi } from "../bridge.js";
 import { createTransport, type WebviewTransport } from "../transport.js";
 
@@ -112,6 +114,39 @@ const BLOCK = {
 
 /** An older page's block. */
 const OLDER_BLOCK = { ...BLOCK, id: "block-0", messageId: "m-0", text: "the older page" };
+
+/** A block from the message that arrived after the first page. */
+const NEWER_BLOCK = { ...BLOCK, id: "block-2", messageId: "m-2", text: "a newer page" };
+
+/** The summary a compaction writes where it folded history away. */
+const SUMMARY_BLOCK = {
+  id: "block-s",
+  messageId: "m-s",
+  runId: null,
+  role: "assistant",
+  type: "summary",
+  summary: "what the reader had so far",
+  raw: { id: "m-s", message_type: "compaction" },
+} as const;
+
+/** One prose block, with a block id and a message id that are not the same. */
+function prose(id: string, messageId: string, text: string): Record<string, unknown> {
+  return {
+    id,
+    messageId,
+    runId: null,
+    role: "user",
+    type: "text",
+    text,
+    flavor: "markdown",
+    status: "complete",
+  };
+}
+
+/** What the store holds, by text, in reading order. */
+function held(blocks: readonly Block[]): string[] {
+  return blocks.map((block) => (block.type === "text" ? block.text : block.type));
+}
 
 describe("the conversation feed store", () => {
   it("starts waiting and asks nothing before an identity arrives", async () => {
@@ -300,7 +335,7 @@ describe("the conversation feed store", () => {
     session.transport.dispose();
   });
 
-  it("asks for the newest page again on a reload and replaces the list", async () => {
+  it("asks for the newest page again on a reload and merges the answer", async () => {
     const session = createSession();
 
     session.deliver(IDENTITY);
@@ -314,7 +349,7 @@ describe("the conversation feed store", () => {
 
     // A refresh is not a page walk: it carries no cursor, because asking for what
     // precedes the oldest message held would fetch history the reader has already
-    // read on top of a list that is about to be replaced.
+    // read instead of the newest page.
     expect(requests(session)).toHaveLength(2);
     expect(requests(session)[1]?.["before"]).toBeUndefined();
 
@@ -322,7 +357,7 @@ describe("the conversation feed store", () => {
     expect(session.transport.conversation.getSnapshot().blocks).toHaveLength(1);
 
     answerPage(session, requests(session)[1]?.["requestId"], {
-      blocks: [OLDER_BLOCK],
+      blocks: [NEWER_BLOCK],
       hasMore: false,
       cursor: null,
     });
@@ -331,11 +366,186 @@ describe("the conversation feed store", () => {
 
     const state = session.transport.conversation.getSnapshot();
 
-    // Replaced, not prepended: the answer is the whole list.
-    expect(state.blocks.map((block) => (block.type === "text" ? block.text : block.type))).toEqual([
-      "the older page",
+    // Merged, not replaced: the answer carries the newest message and the block
+    // already on screen is still there, above it.
+    expect(held(state.blocks)).toEqual(["the first page", "a newer page"]);
+
+    // The answer's own `has_more` is about a boundary inside the list, not about
+    // the list's oldest block, so it cannot end the walk.
+    expect(state.hasMore).toBe(true);
+
+    session.transport.dispose();
+  });
+
+  it("keeps the blocks a reload no longer returns", async () => {
+    const session = createSession();
+
+    session.deliver(IDENTITY);
+    answerPage(session, requests(session)[0]?.["requestId"], {
+      blocks: [prose("b-1", "m-1", "folded away"), prose("b-2", "m-2", "folded too"), BLOCK],
+      hasMore: true,
+      cursor: "m-1",
+    });
+
+    const reloaded = session.transport.conversation.reload();
+
+    answerPage(session, requests(session)[1]?.["requestId"], {
+      blocks: [prose("b-2", "m-2", "folded too"), BLOCK],
+      hasMore: false,
+      cursor: "m-2",
+    });
+
+    await reloaded;
+
+    // The fold removed the first message from what the engine serves. The reader
+    // was reading it a moment ago, so it stays, and the order is still the order.
+    expect(held(session.transport.conversation.getSnapshot().blocks)).toEqual([
+      "folded away",
+      "folded too",
+      "the first page",
     ]);
+
+    session.transport.dispose();
+  });
+
+  it("offers the page before the oldest held block after a reload", async () => {
+    const session = createSession();
+
+    session.deliver(IDENTITY);
+    answerPage(session, requests(session)[0]?.["requestId"], {
+      blocks: [prose("b-1", "m-1", "folded away"), prose("b-2", "m-2", "kept")],
+      hasMore: true,
+      cursor: "m-1",
+    });
+
+    const reloaded = session.transport.conversation.reload();
+
+    answerPage(session, requests(session)[1]?.["requestId"], {
+      blocks: [prose("b-2", "m-2", "kept"), prose("b-3", "m-3", "newest")],
+      hasMore: false,
+      cursor: "m-2",
+    });
+
+    await reloaded;
+
+    const state = session.transport.conversation.getSnapshot();
+
+    expect(held(state.blocks)).toEqual(["folded away", "kept", "newest"]);
+    expect(state.hasMore).toBe(true);
+
+    // The reloaded page starts at m-2, but the list starts at m-1. The walk is
+    // anchored at the list, so it asks for what precedes m-1.
+    const older = session.transport.conversation.loadOlder();
+
+    expect(requests(session)).toHaveLength(3);
+    expect(requests(session)[2]?.["before"]).toBe("m-1");
+
+    answerPage(session, requests(session)[2]?.["requestId"], {});
+
+    await older;
+
+    session.transport.dispose();
+  });
+
+  it("does not duplicate a block the reload also returns", async () => {
+    const session = createSession();
+
+    session.deliver(IDENTITY);
+    answerPage(session, requests(session)[0]?.["requestId"], {
+      blocks: [prose("b-1", "m-1", "earlier"), prose("b-2", "m-2", "shared")],
+      hasMore: true,
+      cursor: "m-1",
+    });
+
+    const reloaded = session.transport.conversation.reload();
+
+    answerPage(session, requests(session)[1]?.["requestId"], {
+      blocks: [prose("b-2", "m-2", "shared"), prose("b-3", "m-3", "later")],
+      hasMore: false,
+      cursor: "m-2",
+    });
+
+    await reloaded;
+
+    const state = session.transport.conversation.getSnapshot();
+
+    // The answer repeats one message the reader already has. It is drawn once, at
+    // the position it already had, and the new one follows it.
+    expect(held(state.blocks)).toEqual(["earlier", "shared", "later"]);
+    expect(state.blocks).toHaveLength(3);
+
+    session.transport.dispose();
+  });
+
+  it("keeps the summary a reload introduces above the messages the fold kept", async () => {
+    const session = createSession();
+
+    session.deliver(IDENTITY);
+    answerPage(session, requests(session)[0]?.["requestId"], {
+      blocks: [prose("b-1", "m-1", "folded away"), prose("b-2", "m-2", "kept")],
+      hasMore: true,
+      cursor: "m-1",
+    });
+
+    const reloaded = session.transport.conversation.reload();
+
+    answerPage(session, requests(session)[1]?.["requestId"], {
+      blocks: [SUMMARY_BLOCK, prose("b-2", "m-2", "kept")],
+      hasMore: false,
+      cursor: "m-2",
+    });
+
+    await reloaded;
+
+    // The summary is what the reload exists to show, so it survives the merge and
+    // lands at the fold: after the messages the fold removed from the served page,
+    // before the messages it kept.
+    expect(held(session.transport.conversation.getSnapshot().blocks)).toEqual([
+      "folded away",
+      "summary",
+      "kept",
+    ]);
+
+    session.transport.dispose();
+  });
+
+  it("stops offering older history when the page beforehand comes back empty", async () => {
+    const session = createSession();
+
+    session.deliver(IDENTITY);
+    answerPage(session, requests(session)[0]?.["requestId"], {
+      blocks: [prose("b-1", "m-1", "first"), prose("b-2", "m-2", "second")],
+      hasMore: true,
+      cursor: "m-1",
+    });
+
+    const reloaded = session.transport.conversation.reload();
+
+    answerPage(session, requests(session)[1]?.["requestId"], {
+      blocks: [prose("b-2", "m-2", "second")],
+      hasMore: false,
+      cursor: "m-2",
+    });
+
+    await reloaded;
+
+    // The fold took the first message off the served page, so the control exists:
+    // without it the reader cannot even ask whether it is still there.
+    expect(session.transport.conversation.getSnapshot().hasMore).toBe(true);
+
+    const older = session.transport.conversation.loadOlder();
+
+    answerPage(session, requests(session)[2]?.["requestId"], {});
+
+    await older;
+
+    const state = session.transport.conversation.getSnapshot();
+
+    // An empty page is an answer, not a failure: the list is untouched and the
+    // control goes away rather than asking again for the same nothing.
+    expect(held(state.blocks)).toEqual(["first", "second"]);
     expect(state.hasMore).toBe(false);
+    expect(requests(session)).toHaveLength(3);
 
     session.transport.dispose();
   });
