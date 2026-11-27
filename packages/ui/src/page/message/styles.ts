@@ -240,13 +240,17 @@ export const MESSAGE_CSS = `
 /* A compaction's summary: the heading, the counts the engine recorded, and the
    disclosure holding the text. It is drawn as a quiet card rather than an alert,
    because it is not a failure -- it is what the reader has instead of the
-   history above it. */
+   history above it. The fill is a surface step and the words take the text
+   steps: the neutral family is solved as text on a surface, so a fill taken from
+   it would be a dark slab behind dim text in the light theme, while this card
+   has to read as a light card where the page is light and a dark one where it is
+   dark. The border is the one place the non-text step belongs. */
 .hz-message-summary {
   padding: var(--ui-space-3) var(--ui-space-4);
   border: 1px solid var(--ui-color-neutral-3);
   border-radius: var(--ui-radius-2);
-  background-color: var(--ui-color-neutral-1);
-  color: var(--ui-color-neutral-2);
+  background-color: var(--ui-color-surface-2);
+  color: var(--ui-color-neutral-1);
   font-size: var(--ui-font-size-2);
   line-height: var(--ui-font-lineHeight-2);
 }
@@ -259,7 +263,7 @@ export const MESSAGE_CSS = `
 
 .hz-message-summary__counts {
   margin: var(--ui-space-1) var(--ui-space-0) var(--ui-space-0);
-  color: var(--ui-color-neutral-3);
+  color: var(--ui-color-neutral-2);
 }
 
 .hz-message-summary__toggle {
