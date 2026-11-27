@@ -301,6 +301,54 @@ describe("CompactionPanel overview", () => {
     expect(toggle.textContent).toBe("Show more");
   });
 
+  it("keeps the collapse control outside the scrolling body for a long overview", async () => {
+    const user = userEvent.setup();
+    // Longer than any window could show whole: the fix has to hold for the length
+    // of the engine's text, not for one convenient summary.
+    const overview = overviewWithLines(200);
+
+    draw({ kind: "preview", preview: preview({ overview }) });
+
+    await user.click(screen.getByTestId("compaction-overview-toggle"));
+
+    const text = screen.getByTestId("compaction-overview-text");
+    const toggle = screen.getByTestId("compaction-overview-toggle");
+
+    // Expanded, the body is the box that scrolls: the panel gives it a height
+    // budget instead of letting it grow with its text. jsdom lays nothing out, so
+    // the structure and the rule that produce it are what is checked here.
+    expect(text.className).toContain("hz-compaction-panel__overview-text--expanded");
+
+    const bodyRule =
+      /\.hz-compaction-panel__overview-text--expanded\s*\{([^}]*)\}/.exec(
+        COMPACTION_PANEL_CSS,
+      )?.[1] ?? "";
+
+    expect(bodyRule).toContain("overflow-y: auto");
+    // A flex child cannot go below its content height without this, so the body
+    // would keep its full height and push the rest of the panel off the edge.
+    expect(bodyRule).toContain("min-height");
+
+    // The budget the body shrinks into comes from the panel's own ceiling, and
+    // the region keeps a floor of its two text rows: squeezed past that, the
+    // heading and the toggle would spill over the table instead of the panel
+    // taking the overflow.
+    const panelRule = /\.hz-compaction-panel\s*\{([^}]*)\}/.exec(COMPACTION_PANEL_CSS)?.[1] ?? "";
+    const regionRule =
+      /\.hz-compaction-panel > \.hz-compaction-panel__overview\s*\{([^}]*)\}/.exec(
+        COMPACTION_PANEL_CSS,
+      )?.[1] ?? "";
+
+    expect(panelRule).toContain("max-height");
+    expect(regionRule).toContain("min-height");
+
+    // The way back is a sibling of the scrolling body, not a descendant: a control
+    // inside a scroller is reachable only by scrolling to it, and the reader who
+    // needs this one is the reader who cannot see it.
+    expect(text.contains(toggle)).toBe(false);
+    expect(toggle.parentElement).toBe(text.parentElement);
+  });
+
   it("offers no toggle when the overview fits in the fold", () => {
     draw({
       kind: "preview",

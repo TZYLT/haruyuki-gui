@@ -243,6 +243,14 @@ interface PreviewOverviewProps {
  * unbreakable token only at a character boundary, so that it wraps instead of
  * being clipped at the edge.
  *
+ * Expanded, the body is the panel's only scrolling box: the panel is capped
+ * against the viewport, the rows below the overview keep their height, and the
+ * body takes what is left and scrolls its own text inside it. So the overview can
+ * run to any length without moving the table or the actions out of reach. The
+ * toggle is a sibling of that box, never a part of it, because a control inside a
+ * scroller is reachable only while it happens to be scrolled into view -- and the
+ * reader who needs the toggle is the one who cannot see it.
+ *
  * A stated-empty overview draws nothing. That is the engine saying there is
  * nothing to summarise yet, and an empty frame would be a claim it did not make.
  *
@@ -276,7 +284,9 @@ function PreviewOverview({ text }: PreviewOverviewProps): ReactElement | null {
         className={
           folded
             ? "hz-compaction-panel__overview-text hz-compaction-panel__overview-text--folded"
-            : "hz-compaction-panel__overview-text"
+            : expanded
+              ? "hz-compaction-panel__overview-text hz-compaction-panel__overview-text--expanded"
+              : "hz-compaction-panel__overview-text"
         }
         id={textId}
         data-testid="compaction-overview-text"

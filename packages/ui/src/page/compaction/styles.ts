@@ -10,12 +10,16 @@
  *
  * Three decisions are worth reading before changing a rule:
  *
- * - **The panel is in normal flow.** It is a footer strip, not an overlay: it
- *   has no `position`, no `z-index` and no fixed height, so it takes its place in
- *   the footer's flex column and shortens the conversation above it. A panel that
- *   floated over the messages would cover the text the reader is choosing a cut
- *   point in, and the page would lose the scroll anchor the specification says
- *   must not jump.
+ * - **The panel is in normal flow, but it is not unbounded.** It is a footer
+ *   strip, not an overlay: it has no `position` and no `z-index`, so it takes its
+ *   place in the footer's flex column and shortens the conversation above it. A
+ *   panel that floated over the messages would cover the text the reader is
+ *   choosing a cut point in, and the page would lose the scroll anchor the
+ *   specification says must not jump. It does carry a ceiling, measured from the
+ *   viewport and never from a literal: the composer sits below this strip, and a
+ *   summary the reader expanded must not be able to grow the footer until the
+ *   strip's own confirm row -- or the box the answer is typed in -- is past the
+ *   bottom edge with nothing to scroll back to it.
  * - **The border carries the tone, and only two tones have one.** A real fault
  *   gets the danger edge, a transient refusal gets the warning edge, and a normal
  *   outcome -- nothing to compact, a cancelled run, an expired preview -- keeps
@@ -26,8 +30,12 @@
  *   the rows a cut is picked from -- and neither gets a border, a minimum height
  *   or padding of its own: a second edge inside the panel would read as a nested
  *   alert, and a reserved box would read as a loading state the panel never
- *   claims. The overview is folded by one class whose line count is pinned to the
- *   constant that decides whether the toggle is offered.
+ *   claims. The one box that scrolls is the overview's text, and only after the
+ *   reader asked for the rest; the control that folds it back is a sibling of that
+ *   box rather than a part of it, because a control inside a scroller is only
+ *   reachable while it happens to be scrolled into view. The overview is folded by
+ *   one class whose line count is pinned to the constant that decides whether the
+ *   toggle is offered.
  *
  * The classes are prefixed `hz-compaction-panel` so the page layer cannot collide
  * with the component layer's `ui-` namespace.
@@ -52,6 +60,18 @@ export const COMPACTION_PANEL_CSS = `
   gap: var(--ui-space-3);
   box-sizing: border-box;
   min-width: var(--ui-space-0);
+  /* The ceiling is the smaller of the room left after the composer and a share of
+     the viewport: the composer sits below this strip and must keep its place, and
+     the conversation the reader is choosing a cut point in must not disappear
+     behind the summary either. Both halves are read from the viewport, never from
+     a literal, so a short window gets a shorter overview rather than a strip that
+     runs off the bottom. */
+  max-height: min(calc(100vh - var(--ui-space-12) * 4), 60vh);
+  /* The last resort, for a window so short that even the rows which must keep
+     their height do not fit. It is not a second scrollbar in ordinary use: the
+     rows below hold their size and the overview gives up the difference, so this
+     only ever scrolls when the panel cannot be made to fit at all. */
+  overflow-y: auto;
   padding: var(--ui-space-4);
   border: 1px solid var(--ui-color-neutral-3);
   border-radius: var(--ui-radius-2);
@@ -60,6 +80,23 @@ export const COMPACTION_PANEL_CSS = `
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-3);
   line-height: var(--ui-font-lineHeight-2);
+}
+
+/* Every row but the overview keeps its natural height. A row allowed to shrink
+   would clip a table cell or the confirm button, and neither can scroll itself
+   back into view; the overview is therefore the one child that gives up height
+   when the panel reaches its ceiling. */
+.hz-compaction-panel > * {
+  flex: 0 0 auto;
+}
+
+.hz-compaction-panel > .hz-compaction-panel__overview {
+  flex: 0 1 auto;
+  /* The region never shrinks past its own two text rows and the gaps between
+     them. Squeezed further, the heading and the toggle would spill onto the table
+     below and take the way back with them; the panel's own scrollbar is the seam
+     for a window too short even for this. */
+  min-height: calc(var(--ui-font-size-2) * var(--ui-font-lineHeight-2) * 2 + var(--ui-space-2) * 2);
 }
 
 /* A fault and a transient refusal are told apart by the edge alone. The body
@@ -139,12 +176,28 @@ export const COMPACTION_PANEL_CSS = `
 
 /* The fold. A line clamp clips along complete rendered lines, which is the only
    way to hide the tail of a paragraph without measuring the layout in script;
-   the count is pinned to the panel's fold constant by a test. */
+   the count is pinned to the panel's fold constant by a test. The folded box is
+   fixed at that count: if it were allowed to shrink, a short panel would show
+   fewer lines than the constant promises while the toggle claimed there was
+   more, and the fold would hide text the reader was never offered. */
 .hz-compaction-panel__overview-text--folded {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 6;
+  flex: 0 0 auto;
   overflow: hidden;
+}
+
+/* Expanded, the body is the one thing that scrolls. It takes the height the panel
+   has left and scrolls its own text inside that box, so the toggle, the table and
+   the action row below keep their size and stay on screen however long the
+   overview is. The zero min-height is what lets a flex child go below its content
+   height at all: without it the body keeps its full height and pushes the control
+   that folds it back out of the panel, which is the state the reader could not
+   leave. */
+.hz-compaction-panel__overview-text--expanded {
+  min-height: var(--ui-space-0);
+  overflow-y: auto;
 }
 
 .hz-compaction-panel__overview-toggle {
