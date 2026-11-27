@@ -230,4 +230,19 @@ describe("Composer", () => {
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(onChange).toHaveBeenCalledWith("你好");
   });
+
+  it("hands the page its own textarea, already focused-able", () => {
+    const ref: { current: HTMLTextAreaElement | null } = { current: null };
+
+    show({ inputRef: ref });
+
+    // The page reaches the box through this ref rather than by querying for a
+    // test id, so it must be the live element and not a copy of one.
+    expect(ref.current).toBe(input());
+    expect(ref.current?.isConnected).toBe(true);
+
+    ref.current?.focus();
+
+    expect(document.activeElement).toBe(input());
+  });
 });

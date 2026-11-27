@@ -48,9 +48,17 @@
  *   therefore in every other panel, which then flashes a word that was never
  *   written. Only committed text is handed on; the candidate stays in this box,
  *   which is where the IME is drawing it anyway.
+ *
+ * Why the box takes a ref
+ *   A surface drawn above the composer can be dismissed, and dismissing it
+ *   unmounts the control that held the focus. The document is then left with no
+ *   focused element, so the reader's next keystroke goes to the body: the box
+ *   looks unresponsive until they click it, which reads as an intermittent
+ *   fault rather than as a lost focus. The page hands the keyboard back through
+ *   {@link returnFocusToComposer} using this ref.
  */
 
-import { useCallback, useEffect, useRef, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, type ReactElement, type Ref } from "react";
 
 import { useT } from "../../i18n/index.js";
 import type { DraftValue } from "../drafts/index.js";
@@ -109,6 +117,15 @@ export interface ComposerProps {
    * than as a toast that they may miss.
    */
   readonly notice?: string | null;
+  /**
+   * The box itself, so the page can give it the focus back.
+   *
+   * A page cannot reach into this component, and the one act it has to perform
+   * on the box -- handing the keyboard back after a surface above it is
+   * dismissed -- needs the element. A prop rather than a look-up by test id,
+   * because a query would make the page depend on how the box is marked up.
+   */
+  readonly inputRef?: Ref<HTMLTextAreaElement | null>;
 }
 
 /** How a draft looks at this moment, for the markup and for a test. */
@@ -136,7 +153,21 @@ export function Composer(props: ComposerProps): ReactElement {
   ensureComposerStyles();
 
   const t = useT();
-  const input = useRef<HTMLTextAreaElement>(null);
+  const input = useRef<HTMLTextAreaElement | null>(null);
+  const inputRef = props.inputRef;
+
+  // Two owners, one node: this component needs the element to set its row count,
+  // and the page needs it to hand the keyboard back. A merging callback ref keeps
+  // both current without a second copy of the element anywhere.
+  const setInput = useCallback(
+    (node: HTMLTextAreaElement | null): void => {
+      input.current = node;
+
+      if (typeof inputRef === "function") inputRef(node);
+      else if (inputRef !== null && inputRef !== undefined) inputRef.current = node;
+    },
+    [inputRef],
+  );
 
   // Composition is tracked in a ref as well as in state: the keydown handler
   // reads it in the same tick the IME commits, and a state update would not have
@@ -242,7 +273,7 @@ export function Composer(props: ComposerProps): ReactElement {
       )}
       <div className="hz-composer__field">
         <textarea
-          ref={input}
+          ref={setInput}
           className="hz-composer__input"
           value={text}
           rows={rowsFor(text)}

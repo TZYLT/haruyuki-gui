@@ -35,7 +35,7 @@ import { Button, EmptyState, ErrorState, Skeleton } from "../../components/index
 import { useT } from "../../i18n/index.js";
 import { useConversationCompaction } from "./conversation-compaction.js";
 import { PageSurface } from "../PageSurface.js";
-import { Composer } from "../composer/index.js";
+import { Composer, returnFocusToComposer } from "../composer/index.js";
 import { CompactionPanel } from "../compaction/index.js";
 import { useConversationTransport } from "../conversation-transport.js";
 import { useConversationFeed } from "../conversation-feed.js";
@@ -361,6 +361,15 @@ function ConversationPage(props: ConversationPageProps) {
   /** The element the conversation scrolls in, so the follow logic can watch it. */
   const scroller = useRef<HTMLElement | null>(null);
 
+  /**
+   * The box, so the page can hand the keyboard back.
+   *
+   * A ref rather than a query: the page must not depend on how the composer
+   * marks its textarea up, and it must work for a composer that is drawn by a
+   * host without any test hooks at all.
+   */
+  const composerInput = useRef<HTMLTextAreaElement | null>(null);
+
   /*
    * The long answers this pane has opened.
    *
@@ -448,6 +457,44 @@ function ConversationPage(props: ConversationPageProps) {
     // beside it.
     void feed.reload();
   }, [compaction.phase, feed.reload]);
+
+  /*
+   * Give the keyboard back when the compaction surface leaves.
+   *
+   * The panel is drawn above the box and every way out of it -- cancel, closing
+   * a receipt, closing a failure -- unmounts the control the reader just used.
+   * The browser then has nothing focused and drops the focus to the body, so the
+   * next keystroke lands there and the box in front of the reader appears not to
+   * accept input until they click it. Because clicking cures it, the fault reads
+   * as intermittent rather than as a lost focus, which is what made it hard to
+   * name.
+   *
+   * "The surface left" is read from the phase rather than from a callback on the
+   * three ways out: the store publishes `idle` for all of them, and a second
+   * signal would be a second place to keep in step. Nothing else may move the
+   * focus -- not a turn that starts or ends, not a re-render -- so the effect
+   * acts only on the transition into `idle` and never on `busy` or on the
+   * guards' own changes.
+   *
+   * The guards themselves live with the box, because they are about the box:
+   * a running turn or a pane another instance owns refuses the keyboard, and a
+   * reader with text selected is reading, not typing.
+   */
+  const wasCompacting = useRef(false);
+
+  useEffect(() => {
+    const showing = compaction.phase.kind !== "idle";
+    const left = wasCompacting.current && !showing;
+
+    wasCompacting.current = showing;
+
+    if (!left) return;
+
+    returnFocusToComposer(composerInput.current, {
+      streaming: live.streaming,
+      locked: live.locked,
+    });
+  }, [compaction.phase, live.locked, live.streaming]);
 
   // Only a request the engine is still listening for is a bar. Filtering here
   // rather than relying on the bar's own early return keeps this list -- and the
@@ -725,6 +772,7 @@ function ConversationPage(props: ConversationPageProps) {
             locked={props.active === false}
           />
           <Composer
+            inputRef={composerInput}
             value={live.draft}
             onChange={live.setDraft}
             onSend={live.submit}
