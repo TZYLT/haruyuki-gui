@@ -55,6 +55,13 @@ exists for it yet.
 - **The editor extension can open a second panel** for the same conversation,
   instead of revealing the one it already had.
 
+- **Conversation selection in both shells.** Open a conversation from the
+  desktop tab menu or the VS Code sidebar, then choose its column. The previous
+  tab stays open. History and conversation actions stay with their own session.
+- **Live drafts across VS Code panels.** Two panels showing the same
+  conversation mirror the focused panel's draft. An accepted send clears the
+  draft, and a refused send preserves the text.
+
 ### Fixed
 
 - **A window that sent the first message in a fresh home** kept reporting its
