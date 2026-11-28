@@ -1,39 +1,44 @@
 /**
- * The conversation boundaries around the frame.
- *
- * Why this is a module rather than part of the entry point
- *   These components are the things whose nesting order is a decision: the feed
- *   wraps the frame, the draft store wraps it too, and the scoped hosts wrap the
- *   pages inside it so one conversation reads history, approvals, queue counts
- *   and live frames from the same pair. Keeping that order in one file is what
- *   makes it reviewable; `main.tsx` only places the result.
+ * The window shares its draft store. Each conversation tab gets its own
+ * history, transport, approvals and session facts.
  */
 
-import { useMemo, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
+import {
+  Fragment,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
 import type { ContentUpdateBody } from "@haruyuki/protocol";
 import {
   createDraftShare,
   DraftShareProvider,
   LiveFeedProvider,
+  type FramePageScopeProps,
   type LiveFeedValue,
 } from "@haruyuki/ui";
 
 import { ApprovalsHost } from "./approvals-host.js";
+import { createApprovalsStore } from "./approvals.js";
 import { ConversationFeedHost } from "./conversation-feed-host.js";
 import { ConversationTransportHost } from "./conversation-transport-host.js";
 import { boot, shellBridge } from "./boot.js";
+import { reportDiagnostic } from "./diagnostics.js";
 import type { createLiveFeedStore } from "./live-feed-store.js";
 import { QueueCountHost } from "./queue-count-host.js";
+import { createQueueCountStore } from "./queue-count.js";
 import { SessionFactsHost } from "./session-facts-host.js";
+import { createSubagentsStore } from "./subagents.js";
+import { createTopicBoundariesStore } from "./topics.js";
 import {
-  approvals,
   liveFeed,
-  queueCount,
   runtimeConversationIdentity,
-  subagents,
+  subscribeConversationFrames,
   subscribeRuntimeConversation,
-  topics,
 } from "./stores.js";
 
 /** Validate a pushed failure instead of trusting a channel payload. */
@@ -49,13 +54,57 @@ import {
  * @param props the subtree that may read history
  * @returns the feed provider
  */
-export function ConversationFeedBoundary({ children }: { children: ReactNode }): ReactElement {
+export function DesktopPageScope(props: FramePageScopeProps): ReactElement {
+  if (props.pageId !== "conversation") return <Fragment>{props.children}</Fragment>;
+
+  return <ConversationFeedBoundary {...props} />;
+}
+
+function ConversationFeedBoundary({
+  children,
+  instanceId,
+  params,
+}: FramePageScopeProps): ReactElement {
   const live = useSyncExternalStore(
     subscribeRuntimeConversation,
     () => runtimeConversationIdentity,
   );
 
-  const resolved = live === undefined ? boot.identity : live;
+  const fallback = live === undefined ? boot.identity : live;
+  const { agentId, conversationId, followsWindow } = params;
+  const selected = followsWindow === false;
+  const resolved = !selected
+    ? fallback
+    : typeof agentId === "string" &&
+        agentId !== "" &&
+        typeof conversationId === "string" &&
+        conversationId !== ""
+      ? { agentId, conversationId }
+      : null;
+  const [{ approvals, queueCount, subagents, topics }] = useState(() => {
+    const bridge = shellBridge ?? null;
+
+    return {
+      approvals: createApprovalsStore({ bridge, instanceId: `${instanceId}:approvals` }),
+      queueCount: createQueueCountStore({ bridge, instanceId: `${instanceId}:queue` }),
+      subagents: createSubagentsStore({
+        bridge,
+        instanceId: `${instanceId}:subagents`,
+        log: reportDiagnostic,
+      }),
+      topics: createTopicBoundariesStore({ bridge }),
+    };
+  });
+
+  useLayoutEffect(
+    () =>
+      subscribeConversationFrames((payload) => {
+        approvals.receive(payload);
+        queueCount.receive(payload);
+        subagents.receive(payload);
+      }),
+    [approvals, queueCount, subagents],
+  );
 
   return (
     <ConversationFeedHost bridge={shellBridge ?? null} identity={resolved}>
@@ -63,10 +112,15 @@ export function ConversationFeedBoundary({ children }: { children: ReactNode }):
           history shows one conversation and whose sends go to another would be
           reading its own answer. The approval set is scoped by the agent, and
           the queue count by the conversation. */}
-      <ApprovalsHost store={approvals} agentId={resolved?.agentId ?? null}>
+      <ApprovalsHost
+        store={approvals}
+        agentId={resolved?.agentId ?? null}
+        conversationId={resolved?.conversationId ?? null}
+      >
         <QueueCountHost store={queueCount} conversationId={resolved?.conversationId ?? null}>
           <ConversationTransportHost
             bridge={shellBridge ?? null}
+            selected={selected}
             conversationId={resolved?.conversationId ?? null}
             agentId={resolved?.agentId ?? null}
           >
@@ -74,7 +128,7 @@ export function ConversationFeedBoundary({ children }: { children: ReactNode }):
                 which conversation the page is showing. The session facts sit
                 inside it for the same reason and one of their own: the turn-end
                 edge they re-read on is the live feed's own `streaming` flag. */}
-            <LiveFeedBoundary live={liveFeed}>
+            <LiveFeedBoundary live={liveFeed} conversationId={resolved?.conversationId ?? null}>
               <SessionFactsHost
                 bridge={shellBridge ?? null}
                 subagents={subagents}
@@ -155,12 +209,14 @@ export function DraftShareBoundary({ children }: { children: ReactNode }): React
  */
 function LiveFeedBoundary({
   live,
+  conversationId,
   children,
 }: {
   readonly live: ReturnType<typeof createLiveFeedStore>;
+  readonly conversationId: string | null;
   readonly children: ReactNode;
 }): ReactElement {
-  const snapshot = useSyncExternalStore(live.subscribe, live.getSnapshot);
+  const snapshot = useSyncExternalStore(live.subscribe, () => live.getSnapshot(conversationId));
 
   const value = useMemo<LiveFeedValue>(
     () => ({
@@ -176,9 +232,9 @@ function LiveFeedBoundary({
       subscribe: live.subscribe,
       apply: (body: ContentUpdateBody) => live.apply(body),
       // Naming the conversation keeps one pane's reset from wiping the other's.
-      reset: () => live.reset(),
+      reset: () => live.reset(conversationId),
     }),
-    [live, snapshot],
+    [conversationId, live, snapshot],
   );
 
   return <LiveFeedProvider value={value}>{children}</LiveFeedProvider>;

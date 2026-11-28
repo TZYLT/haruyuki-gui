@@ -65,7 +65,7 @@ export interface ApprovalsStore extends FrameApprovals {
   /** Apply one `session.view` payload; anything else is ignored. */
   receive(payload: string): void;
   /** Follow one agent; a different agent replaces the current subscription. */
-  watch(agentId: string): void;
+  watch(agentId: string, conversationId?: string): void;
   /** Release the current subscription. */
   unwatch(): void;
 }
@@ -106,6 +106,7 @@ function frameOf(
   instanceId: string,
   selector: string,
   agentId: string | null,
+  conversationId?: string,
 ): string {
   return JSON.stringify({
     v: 1,
@@ -115,7 +116,13 @@ function frameOf(
     body: {
       instanceId,
       selector,
-      params: agentId === null ? {} : { agentId },
+      params:
+        agentId === null
+          ? {}
+          : {
+              agentId,
+              ...(conversationId === undefined ? {} : { conversationId }),
+            },
     },
     reqId: nextRequestId(),
   });
@@ -132,6 +139,7 @@ export function createApprovalsStore(options: ApprovalsStoreOptions): ApprovalsS
 
   let held: readonly ApprovalEntity[] = EMPTY_APPROVALS;
   let watched: string | null = null;
+  let watchedConversation: string | undefined;
   /** The highest revision applied, so a late frame cannot go back. */
   let seen = -1;
 
@@ -197,6 +205,7 @@ export function createApprovalsStore(options: ApprovalsStoreOptions): ApprovalsS
       const view = body as SessionViewBody;
 
       if (view.selector !== PENDING_APPROVALS_SELECTOR) return;
+      if (watchedConversation !== undefined && view.instanceId !== options.instanceId) return;
       if (typeof view.revision !== "number") return;
 
       // A frame older than one already applied is a reordering, not news: the
@@ -220,8 +229,8 @@ export function createApprovalsStore(options: ApprovalsStoreOptions): ApprovalsS
       commit(next);
     },
 
-    watch(agentId: string): void {
-      if (watched === agentId) return;
+    watch(agentId: string, conversationId?: string): void {
+      if (watched === agentId && watchedConversation === conversationId) return;
 
       if (watched !== null) {
         submit(
@@ -230,19 +239,30 @@ export function createApprovalsStore(options: ApprovalsStoreOptions): ApprovalsS
       }
 
       watched = agentId;
+      watchedConversation = conversationId;
 
       // A different agent's answers start at the beginning: a revision is only
       // comparable within one subscription, and reusing the old watermark would
       // drop every frame the new one sends until it caught up.
       seen = -1;
 
-      submit(frameOf("session.subscribe", options.instanceId, PENDING_APPROVALS_SELECTOR, agentId));
+      submit(
+        frameOf(
+          "session.subscribe",
+          options.instanceId,
+          PENDING_APPROVALS_SELECTOR,
+          agentId,
+          conversationId,
+        ),
+      );
     },
 
     unwatch(): void {
       if (watched === null) return;
 
       watched = null;
+      if (watchedConversation !== undefined) commit(EMPTY_APPROVALS);
+      watchedConversation = undefined;
       seen = -1;
 
       submit(frameOf("session.unsubscribe", options.instanceId, PENDING_APPROVALS_SELECTOR, null));

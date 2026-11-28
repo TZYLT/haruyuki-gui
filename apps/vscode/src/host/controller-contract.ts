@@ -7,6 +7,7 @@
  * pulling in the other.
  */
 
+import type { ConversationListPage } from "@haruyuki/core";
 import type { PageId } from "@haruyuki/ui";
 
 import type { CoreHost } from "./core-host.js";
@@ -158,7 +159,13 @@ export interface Controller {
    *   is the only place that turns params into "which document" and a second
    *   reading of that rule here would be a second answer to the same question.
    */
-  open(pageId?: PageId, params?: Readonly<Record<string, unknown>>): void;
+  open(pageId?: PageId, params?: Readonly<Record<string, unknown>>, column?: number): void;
+  /** The selected conversation in the front panel, when there is one. */
+  activeConversation(): Readonly<Record<string, unknown>> | undefined;
+  /** Start on demand and load the current agent's conversations for the sidebar. */
+  listConversations(after: string | null, retry?: boolean): Promise<ConversationListPage>;
+  /** Refresh an empty sidebar after the first send creates the primary conversation. */
+  onConversationChanged(listener: () => void): () => void;
   /** Release the panel and both directions through it. Idempotent. */
   close(): Promise<void>;
 }

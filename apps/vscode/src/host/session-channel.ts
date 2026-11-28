@@ -39,6 +39,8 @@ export interface PanelSessionChannel {
    * @returns whether this family owned the message
    */
   receive(raw: unknown): boolean;
+  /** Release only subscriptions opened by this document. */
+  dispose(): void;
 }
 
 /** What {@link createPanelSessionChannel} is built from. */
@@ -86,6 +88,31 @@ export function readSessionRequest(raw: unknown): SessionRequestMessage | null {
 export function createPanelSessionChannel(
   options: PanelSessionChannelOptions,
 ): PanelSessionChannel {
+  const subscriptions = new Map<string, { instanceId: string; selector: string }>();
+
+  function observe(payload: string): void {
+    try {
+      const frame = JSON.parse(payload) as {
+        t?: string;
+        reqId?: string;
+        body?: { instanceId?: string; selector?: string };
+      };
+      const instanceId = frame.body?.instanceId;
+      const selector = frame.body?.selector;
+
+      if (frame.t === "session.select") {
+        options.log.event("PANEL_SESSION_SELECT", { reqId: frame.reqId, selector });
+      } else if (typeof instanceId === "string" && typeof selector === "string") {
+        const key = JSON.stringify([instanceId, selector]);
+
+        if (frame.t === "session.subscribe") subscriptions.set(key, { instanceId, selector });
+        if (frame.t === "session.unsubscribe") subscriptions.delete(key);
+      }
+    } catch {
+      // The core still owns request validation.
+    }
+  }
+
   return {
     receive(raw: unknown): boolean {
       const request = readSessionRequest(raw);
@@ -98,9 +125,27 @@ export function createPanelSessionChannel(
         // The child is gone. The page asked for state and nothing will answer,
         // which is a fact about the session rather than about this message.
         options.log.event("SESSION_REQUEST_NOT_SENT", {});
+      } else {
+        observe(request.payload);
       }
 
       return true;
+    },
+
+    dispose(): void {
+      for (const body of subscriptions.values()) {
+        options.send(
+          JSON.stringify({
+            v: 1,
+            ch: "control",
+            seq: 0,
+            t: "session.unsubscribe",
+            body,
+          }),
+        );
+      }
+
+      subscriptions.clear();
     },
   };
 }

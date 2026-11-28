@@ -216,6 +216,7 @@ describe("allowlist", () => {
       // page types into. Added with the conversation page's composer, and listed
       // here because this assertion is where a channel addition is declared.
       "bridge:control.conversation.send",
+      "bridge:control.conversation.list",
       // One answered approval: the page holds the decision the engine is
       // waiting for, and this is where it travels back.
       "bridge:control.approval.answer",

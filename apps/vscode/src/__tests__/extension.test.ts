@@ -98,6 +98,11 @@ vi.mock("vscode", () => {
 
   return {
     TreeItem,
+    EventEmitter: class {
+      readonly event = () => ({ dispose: () => undefined });
+      fire(): void {}
+      dispose(): void {}
+    },
     TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
     StatusBarAlignment: { Left: 1, Right: 2 },
     ViewColumn: { Active: -1, One: 1 },
@@ -172,7 +177,11 @@ vi.mock("vscode", () => {
         editor.calls.push({ member: "createTreeView", args: [viewId, options] });
         editor.treeView = options;
 
-        return { dispose: () => undefined };
+        return {
+          visible: false,
+          onDidChangeVisibility: () => ({ dispose: () => undefined }),
+          dispose: () => undefined,
+        };
       },
       createWebviewPanel(viewType: string, title: string, showOptions: unknown, options: unknown) {
         editor.calls.push({
@@ -327,10 +336,8 @@ describe("extension entry: activation", () => {
 
     extension.activate(ctx as never);
 
-    // Channel, status item, both commands and the tree view: five handles, no
-    // more. A command left out of the list is one the editor keeps after
-    // deactivation, which is a palette entry that runs against a torn-down host.
-    expect(ctx.subscriptions).toHaveLength(5);
+    // The sidebar owns both commands, its view, emitter, and both subscriptions.
+    expect(ctx.subscriptions).toHaveLength(10);
     expect(editor.channels).toHaveLength(1);
   });
 

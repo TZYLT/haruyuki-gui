@@ -1,19 +1,9 @@
 /**
- * The extension host entry: what VS Code loads, and the only place this shell
- * binds the editor's API.
+ * The extension host entry that VS Code loads.
  *
- * Activation is registration and nothing else
- *   `activate` creates the two surfaces a user can see (an output channel and a
- *   status-bar item), registers the command and the tree view, and returns. It
- *   starts no core child, spawns no engine and reads no engine directory: those
- *   cost a process and a port, and an editor that pays them on every window
- *   start for a panel nobody opened is the exact cost the lazy activation
- *   design exists to avoid. The start happens inside {@link openPanel}, which
- *   only a command or a tree item can reach.
- *
- *   That rule is asserted, not just documented: the test installs a spy opener,
- *   activates, and expects zero calls, then invokes the registered command and
- *   expects the first one.
+ * `activate` registers the output channel, status item, commands and tree.
+ * The controller starts the core and engine when the conversation tree becomes
+ * visible or a panel is opened. A window with neither surface stays idle.
  *
  * The panel is installed here, built elsewhere
  *   Opening the panel is a `WebviewPanel`, a document and a CSP, and those live
@@ -24,11 +14,8 @@
  *   item asks for it. A build that installs no opener would say so in the log
  *   and open nothing, which is why the seam stays optional.
  *
- * The activity bar cannot carry a command
- *   `contributes.viewsContainers.activitybar` declares a container; the
- *   container itself has no click handler. The command therefore sits on the
- *   single {@link vscode.TreeItem} the view shows, which is what makes the
- *   icon an entry point at all.
+ * The activity bar opens the native conversation tree. Its launcher opens the
+ * primary conversation, and its conversation rows ask for a target column.
  */
 
 import { mkdirSync } from "node:fs";
@@ -39,6 +26,7 @@ import * as vscode from "vscode";
 import type { PageId } from "@haruyuki/ui";
 
 import { createController, type Controller, type ControllerEditor } from "./host/controller.js";
+import { createConversationTree } from "./host/conversation-tree.js";
 import { createVSCodeEngineSettings } from "./host/engine-source.js";
 import { createLifecycle, type Lifecycle, type LifecycleCoreHost } from "./host/lifecycle.js";
 import { createShellLog, type ShellLog } from "./host/log.js";
@@ -80,7 +68,8 @@ export interface PanelOpener {
    * @param pageId the page to show
    * @param params the instance to show, in the page's own vocabulary
    */
-  openInstance?(pageId: PageId, params: Readonly<Record<string, unknown>>): void;
+  openInstance?(pageId: PageId, params: Readonly<Record<string, unknown>>, column?: number): void;
+  activeConversation?(): Readonly<Record<string, unknown>> | undefined;
   /** Release the panel and everything it owns. Called once, from `deactivate`. */
   close?(): Promise<void>;
 }
@@ -298,9 +287,19 @@ export async function openPanelBeside(): Promise<void> {
   }
 
   try {
-    await vscode.commands.executeCommand("workbench.action.splitEditorRight");
+    const selected = panelOpener.activeConversation?.();
 
-    panelOpener.openInstance(BESIDE_PAGE_ID, besideParams(BESIDE_PAGE_ID));
+    if (selected === undefined) {
+      await vscode.commands.executeCommand("workbench.action.splitEditorRight");
+      panelOpener.openInstance(BESIDE_PAGE_ID, besideParams(BESIDE_PAGE_ID));
+    } else {
+      await vscode.commands.executeCommand("workbench.action.newGroupRight");
+      panelOpener.openInstance(
+        BESIDE_PAGE_ID,
+        { ...selected, ...BESIDE_SPLIT },
+        vscode.window.tabGroups.activeTabGroup.viewColumn,
+      );
+    }
   } catch (error) {
     shellLog?.failure("PANEL_BESIDE_FAILED", error);
   }
@@ -324,19 +323,6 @@ function createLauncherItem(): vscode.TreeItem {
 
   return item;
 }
-
-/** The launcher view's content: one item, and it opens the panel. */
-const launcherProvider: vscode.TreeDataProvider<vscode.TreeItem> = {
-  getTreeItem(element: vscode.TreeItem): vscode.TreeItem {
-    return element;
-  },
-
-  getChildren(element: vscode.TreeItem | undefined): vscode.TreeItem[] {
-    // A container with children would be a menu to maintain; the launcher is
-    // one entry point, so the root is the whole tree.
-    return element === undefined ? [createLauncherItem()] : [];
-  },
-};
 
 /**
  * Activate the extension.
@@ -374,10 +360,6 @@ export function activate(context: vscode.ExtensionContext): void {
   // second time.
   const besideCommand = vscode.commands.registerCommand(COMMAND_OPEN_PANEL_BESIDE, () => {
     void openPanelBeside();
-  });
-
-  const treeView = vscode.window.createTreeView(VIEW_LAUNCHER, {
-    treeDataProvider: launcherProvider,
   });
 
   // The assembly itself. Built here but started later: constructing it builds a
@@ -430,15 +412,22 @@ export function activate(context: vscode.ExtensionContext): void {
     open: () => {
       controller.open();
     },
-    openInstance: (pageId, params) => {
-      controller.open(pageId, params);
+    openInstance: (pageId, params, column) => {
+      controller.open(pageId, params, column);
     },
+    activeConversation: controller.activeConversation,
     close: async () => {
       await controller.close();
     },
   });
 
-  context.subscriptions.push(channel, item, command, besideCommand, treeView);
+  context.subscriptions.push(
+    channel,
+    item,
+    command,
+    besideCommand,
+    ...createConversationTree(controller, createLauncherItem),
+  );
 }
 
 /**

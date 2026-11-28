@@ -222,6 +222,15 @@ describe("the conversation the page shows", () => {
     await waitFor(() => expect(readDraft).toHaveBeenCalledWith(WINDOW_ID));
   });
 
+  it("preserves the full title of a selected conversation", () => {
+    const { setTitle } = renderPage(
+      { conversationId: PARAMS_ID, title: "Closure test conversation" },
+      transport({ conversationId: WINDOW_ID }),
+    );
+
+    expect(setTitle).toHaveBeenCalledWith("Conversation · Closure test conversation");
+  });
+
   it("marks a split view in its title so two tabs of one conversation differ", () => {
     const { setTitle } = renderPage(
       { conversationId: PARAMS_ID, split: true },

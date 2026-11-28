@@ -114,6 +114,7 @@ export interface ConversationLiveOptions {
   readonly readDraft: (conversationId: string) => Promise<string | null>;
   /** Write one conversation's draft; the caller debounces. */
   readonly writeDraft: (conversationId: string, text: string) => Promise<void>;
+  readonly liveDrafts?: boolean;
   /**
    * Whether this instance is the focused one, from the page's `active` prop.
    *
@@ -339,6 +340,8 @@ export function useConversationLive(
    */
   const writeNow = useCallback(
     (id: string, text: string): void => {
+      if (share.get(id) !== text) return;
+
       const previous = lastWritten.current;
 
       if (previous !== null && previous.conversationId === id && previous.text === text) return;
@@ -357,7 +360,7 @@ export function useConversationLive(
         // conversation switch that is already under way.
       }
     },
-    [writeDraft],
+    [share, writeDraft],
   );
 
   /**
@@ -422,9 +425,12 @@ export function useConversationLive(
 
       share.set(draftKey, next);
 
-      if (conversationId !== null) scheduleWrite(conversationId, next);
+      if (conversationId === null) return;
+
+      if (options.liveDrafts === true) void writeDraft(conversationId, next).catch(() => undefined);
+      else scheduleWrite(conversationId, next);
     },
-    [conversationId, draftKey, locked, scheduleWrite, share],
+    [conversationId, draftKey, locked, options.liveDrafts, scheduleWrite, share, writeDraft],
   );
 
   /**
@@ -469,12 +475,18 @@ export function useConversationLive(
 
   const composer = useComposerState({
     send: async (text) => {
+      const submitted = share.get(draftKey);
       const outcome = await options.send(text);
 
       // The draft is cleared here rather than by the caller: this is the one
       // place that knows the message actually left, and clearing earlier would
       // destroy the text of a send that failed.
-      if (outcome.kind !== "failed") clearDraft();
+      if (
+        outcome.kind !== "failed" &&
+        options.liveDrafts !== true &&
+        share.get(draftKey) === submitted
+      )
+        clearDraft();
 
       return outcome;
     },

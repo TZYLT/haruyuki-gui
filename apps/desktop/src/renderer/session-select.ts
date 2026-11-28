@@ -150,6 +150,7 @@ export function createSelectReader(options: SelectReaderOptions): SelectReader {
       const reqId = `${options.tag}-${String(nextRequest)}`;
 
       pending.set(reqId, handler);
+      log("SESSION_SELECT_REQUEST", { reqId, selector });
 
       if (options.bridge === null) {
         pending.delete(reqId);
@@ -204,6 +205,7 @@ export function createSelectReader(options: SelectReaderOptions): SelectReader {
       }
 
       pending.delete(reqId);
+      log("SESSION_SELECT_RESULT", { reqId, ok: answer.ok });
       handler(answer);
     },
 

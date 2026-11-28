@@ -207,7 +207,12 @@ export function createPanelSender(options: PanelSendOptions): PanelSender {
    * @returns the bound pair, or the refusal
    */
   function ensure(known: PanelConversation | null): Promise<PanelStartResult> {
-    if (bound !== null && (known === null || known.agentId === bound.pair.agentId)) {
+    if (
+      bound !== null &&
+      (known === null ||
+        (known.agentId === bound.pair.agentId &&
+          known.conversationId === bound.pair.conversationId))
+    ) {
       return Promise.resolve(bound);
     }
 

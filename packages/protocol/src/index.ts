@@ -62,6 +62,11 @@ export * from "./content/index.js";
  *
  * Types only. The store that produces them lives in @haruyuki/core.
  */
+export type {
+  ConversationListPage,
+  ConversationListRow,
+  ConversationTarget,
+} from "./session/conversation-list.js";
 export * from "./session/types.js";
 export * from "./session/select.js";
 

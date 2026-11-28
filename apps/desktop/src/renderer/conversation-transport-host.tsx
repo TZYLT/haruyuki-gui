@@ -54,6 +54,8 @@ export interface ConversationTransportHostProps {
    * supplies it rather than asking the page to learn it.
    */
   readonly agentId: string | null;
+  /** An explicitly chosen conversation must carry its identity on writes. */
+  readonly selected?: boolean;
   /** The page subtree. */
   readonly children: ReactNode;
 }
@@ -193,11 +195,19 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
         return { kind: "failed", reason: "this window has no bridge to send on" };
       }
 
+      if (props.selected === true && (agentId === null || conversationId === null)) {
+        return { kind: "failed", reason: "The selected conversation has no runtime identity." };
+      }
+
       try {
-        // The channel takes only the text: the shell knows which conversation it
-        // bound, and a page that named one could address a conversation that is
-        // not the one it is showing.
-        const reply = await bridge.invoke(BRIDGE_CHANNEL_NAMES.conversationSend, { text });
+        const target =
+          props.selected === true && agentId !== null && conversationId !== null
+            ? { agentId, conversationId }
+            : undefined;
+        const reply = await bridge.invoke(BRIDGE_CHANNEL_NAMES.conversationSend, {
+          text,
+          ...(target === undefined ? {} : { target }),
+        });
 
         // The question is not drawn here. The engine echoes every user message
         // on the stream as a `user_message` frame, so a page that also drew what
@@ -210,11 +220,11 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
         };
       }
     },
-    [bridge],
+    [agentId, bridge, conversationId, props.selected],
   );
 
   const stop = useCallback((): void => {
-    if (bridge === null || conversationId === null) return;
+    if (bridge === null || conversationId === null || agentId === null) return;
 
     // Through the abort module rather than a channel of its own: stopping a turn
     // is a capability call, and that module is the one place allowed to name it.
@@ -222,11 +232,15 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
     void abortTurn(
       {
         invoke: (capability, body) =>
-          bridge.invoke(BRIDGE_CHANNEL_NAMES.commandInvoke, { capability, body }),
+          bridge.invoke(BRIDGE_CHANNEL_NAMES.commandInvoke, {
+            capability,
+            body: { run_id: body["run_id"] },
+            runtime: { agent_id: agentId, conversation_id: conversationId },
+          }),
       },
       conversationId,
     );
-  }, [bridge, conversationId]);
+  }, [agentId, bridge, conversationId]);
 
   const readDraft = useCallback(
     async (id: string): Promise<string | null> => {

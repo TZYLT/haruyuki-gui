@@ -164,11 +164,12 @@ export interface ConversationFeed {
 export function createConversationFeed(options: {
   readonly invoke: ConversationInvoker;
   readonly log?: ConversationLog;
+  readonly target?: ConversationIdentity;
 }): ConversationFeed {
   const log = options.log ?? ((): void => undefined);
 
-  let identity: ConversationIdentity | null = null;
-  let settled = false;
+  let identity: ConversationIdentity | null = options.target ?? null;
+  let settled = options.target !== undefined;
 
   const listeners = new Set<ConversationListener>();
 

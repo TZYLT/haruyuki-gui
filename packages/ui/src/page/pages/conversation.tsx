@@ -171,18 +171,16 @@ function shortConversationId(conversationId: string): string {
 /**
  * Build the title one instance shows in its tab.
  *
- * The page has no conversation title of its own -- the engine's name for a
- * conversation is not on this surface -- so the default title plus enough of the
- * id to tell two conversations apart is what it can say honestly. The split mark
- * is what tells two views of the same conversation apart.
+ * A selected conversation can supply its title. Other views use the tail of
+ * their conversation id. The split mark distinguishes two views of one conversation.
  *
  * @param title the localized page title
- * @param conversationId the conversation this instance shows
+ * @param label the conversation title or abbreviated id
  * @param split whether this instance is the split view
  * @returns the tab title
  */
-function conversationTabTitle(title: string, conversationId: string, split: boolean): string {
-  const base = `${title} · ${shortConversationId(conversationId)}`;
+function conversationTabTitle(title: string, label: string, split: boolean): string {
+  const base = `${title} · ${label}`;
 
   return split ? `${base} ${SPLIT_MARK}` : base;
 }
@@ -213,6 +211,7 @@ export type ConversationPageParams = {
    * different instances, and the request would open a duplicate.
    */
   readonly followsWindow?: boolean;
+  readonly title?: string;
   /** This instance is the split view of its conversation. */
   readonly split?: boolean;
   /**
@@ -355,8 +354,9 @@ function ConversationPage(props: ConversationPageProps) {
     // always supplies one, and it is what makes two instances distinguishable.
     if (conversationId === null || typeof props.setTitle !== "function") return;
 
-    props.setTitle(conversationTabTitle(t("page.conversation.title"), conversationId, split));
-  }, [conversationId, split, t]);
+    const label = props.params?.title ?? shortConversationId(conversationId);
+    props.setTitle(conversationTabTitle(t("page.conversation.title"), label, split));
+  }, [conversationId, props.params?.title, split, t]);
 
   /** The element the conversation scrolls in, so the follow logic can watch it. */
   const scroller = useRef<HTMLElement | null>(null);
@@ -408,6 +408,7 @@ function ConversationPage(props: ConversationPageProps) {
       stop: transport.stop,
       readDraft: transport.readDraft,
       writeDraft: transport.writeDraft,
+      ...(transport.liveDrafts === undefined ? {} : { liveDrafts: transport.liveDrafts }),
       active: props.active,
       scrollRef: scroller,
       // The word asks for a preview. The compaction surface is created above this

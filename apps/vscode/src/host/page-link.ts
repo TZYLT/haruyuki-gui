@@ -37,6 +37,7 @@ import { createCompactionChannel } from "./compaction-channel.js";
 import { createTopicChannel } from "./topic-channel.js";
 import { createPanelSessionChannel } from "./session-channel.js";
 import type { CoreHost } from "./core-host.js";
+import type { PanelDraftSync } from "./draft-sync.js";
 import type { PanelLink } from "./panel.js";
 import type { PagePosters } from "./page-posters.js";
 import { instanceSlot } from "./page-posters.js";
@@ -77,6 +78,8 @@ export interface PageLinkDeps {
    * Absent means this build has no engine to talk to, and the page's own verbs
    * refuse; every branch above still posts an answer, so the reader sees why.
    */
+  readonly draftSync?: PanelDraftSync;
+  readonly writable?: () => boolean;
   readonly chat?: {
     send(text: string): Promise<SendOutcome>;
     stop(): void;
@@ -126,6 +129,10 @@ export function createPageLink(
   const post = (message: unknown): void => {
     concrete.webview.postMessage(message);
   };
+
+  const draftReader = { target: () => deps.conversation.identity, post };
+  const undraft = deps.draftSync?.connect(draftReader);
+  let closed = false;
 
   const pathLog = (code: string, detail?: Record<string, unknown>): void => {
     deps.log.event(code, detail);
@@ -209,9 +216,40 @@ export function createPageLink(
     const send = deps.chat === undefined ? null : readSendRequest(raw);
 
     if (send !== null && deps.chat !== undefined) {
-      void deps.chat?.send(send.text).then((outcome: SendOutcome) => {
-        post({ kind: "conversation.send.result", outcome });
-      });
+      if (deps.writable?.() === false) {
+        post({
+          kind: "conversation.send.result",
+          outcome: {
+            kind: "failed",
+            reason: "Focus this conversation to send its draft.",
+          },
+        });
+        return;
+      }
+
+      const target = deps.conversation.identity;
+      const finish = deps.draftSync?.beginSend(target);
+
+      void deps.chat
+        .send(send.text)
+        .then((outcome: SendOutcome) => {
+          const pair = target ?? deps.conversation.identity;
+
+          finish?.(outcome.kind === "failed" ? null : pair);
+
+          if (!closed) post({ kind: "conversation.send.result", outcome });
+        })
+        .catch(() => {
+          finish?.(null);
+          if (!closed)
+            post({
+              kind: "conversation.send.result",
+              outcome: {
+                kind: "failed",
+                reason: "The message could not be sent.",
+              },
+            });
+        });
 
       return;
     }
@@ -223,13 +261,15 @@ export function createPageLink(
     }
 
     if (isKind(raw, "draft.read")) {
-      void deps.chat
-        ?.readDraft()
-        .then((text) => {
-          post({ kind: "draft.read.result", text });
+      const target = deps.conversation.identity;
+      const reading =
+        deps.draftSync === undefined ? deps.chat?.readDraft() : deps.draftSync.read(target);
+      void reading
+        ?.then((text) => {
+          if (!closed) post({ kind: "draft.read.result", text });
         })
         .catch(() => {
-          post({ kind: "draft.read.result", text: null });
+          if (!closed) post({ kind: "draft.read.result", text: null });
         });
 
       return;
@@ -237,7 +277,13 @@ export function createPageLink(
 
     const draft = readDraftWrite(raw);
 
-    if (draft !== null) {
+    if (draft !== null && deps.writable?.() !== false) {
+      if (deps.draftSync !== undefined) {
+        const target = deps.conversation.identity;
+        if (target !== null) deps.draftSync.update(target, draft.text, draftReader);
+        return;
+      }
+
       void deps.chat?.writeDraft(draft.text).catch(() => {
         // A draft that cannot be written is a lost draft, not a lost message: the
         // reader still has it on screen, and a second failure notice would bury
@@ -305,6 +351,9 @@ export function createPageLink(
       if (action !== null) deps.handleAction(action);
     },
     dispose(): void {
+      closed = true;
+      undraft?.();
+
       // This document's own entry, and only while it is still the one holding
       // the slot: a replace installs the successor before the predecessor lets
       // go, and a stale handle must not unregister the live one.
@@ -324,6 +373,7 @@ export function createPageLink(
       forwarder.dispose();
       commandPath.dispose();
       conversationChannel.dispose();
+      sessionChannel.dispose();
       compactionChannel.dispose();
     },
   };

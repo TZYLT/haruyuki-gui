@@ -29,7 +29,12 @@ import {
 import type { ApprovalEntity, SubagentEntity } from "@haruyuki/protocol";
 import type { QueuedCountReading } from "@haruyuki/ui";
 
-import { SESSION_REQUEST_TYPES, postSessionRequest } from "./session-requests.js";
+import {
+  SESSION_REQUEST_TYPES,
+  postSessionRequest,
+  type SessionRequest,
+  type SessionRequestType,
+} from "./session-requests.js";
 
 /** One `session.view` body, as the core sends it. */
 interface SessionViewBody {
@@ -109,7 +114,7 @@ export interface SessionViewsStore {
    * asked for. The caller therefore passes an id of its own here, and the two
    * subscriptions live side by side.
    */
-  watchApprovals(instanceId: string, agentId: string): void;
+  watchApprovals(instanceId: string, agentId: string, conversationId?: string): void;
   /** Release the approval subscription, by the id it was opened with. */
   unwatchApprovals(instanceId: string): void;
   /**
@@ -292,7 +297,21 @@ export function createSessionViews(
       return `panel-${String(next)}`;
     };
   })(),
+  namespace?: string,
 ): SessionViewsStore {
+  const scoped = (id: string): string => (namespace === undefined ? id : `${namespace}:${id}`);
+
+  function post(type: SessionRequestType, request: SessionRequest): void {
+    const instanceId = scoped(request.instanceId);
+    const params = request.params;
+
+    postSessionRequest(type, {
+      ...request,
+      instanceId,
+      reqId: scoped(request.reqId),
+      ...(params?.["instanceId"] === undefined ? {} : { params: { ...params, instanceId } }),
+    });
+  }
   let snapshot: SessionViewsSnapshot = EMPTY;
   const listeners = new Set<() => void>();
   const revisions: Revisions = new Map();
@@ -443,6 +462,17 @@ export function createSessionViews(
       if (typeof view.selector !== "string") return;
       if (typeof view.revision !== "number") return;
 
+      if (namespace !== undefined) {
+        const owner =
+          view.selector === "view.tabActivity"
+            ? watched
+            : view.selector === PENDING_APPROVALS_SELECTOR
+              ? watchedApprovals
+              : watchedQueue;
+
+        if (owner === null || view.instanceId !== scoped(owner)) return;
+      }
+
       // A frame older than one already applied is a reordering, not news. The
       // core numbers its frames, but a withheld push and a later one can arrive
       // out of order across a rebuild, and applying the older value would show
@@ -495,7 +525,7 @@ export function createSessionViews(
     watch(instanceId: string, conversationId: string, active: boolean): void {
       watched = instanceId;
 
-      postSessionRequest("session.subscribe", {
+      post("session.subscribe", {
         instanceId,
         selector: "view.tabActivity",
         params: { instanceId, conversationId },
@@ -504,13 +534,13 @@ export function createSessionViews(
       });
     },
 
-    watchApprovals(instanceId: string, agentId: string): void {
+    watchApprovals(instanceId: string, agentId: string, conversationId?: string): void {
       watchedApprovals = instanceId;
 
-      postSessionRequest("session.subscribe", {
+      post("session.subscribe", {
         instanceId,
         selector: PENDING_APPROVALS_SELECTOR,
-        params: { agentId },
+        params: { agentId, ...(conversationId === undefined ? {} : { conversationId }) },
         active: true,
         reqId: newRequestId(),
       });
@@ -519,7 +549,7 @@ export function createSessionViews(
     unwatch(instanceId: string): void {
       if (watched === instanceId) watched = null;
 
-      postSessionRequest("session.unsubscribe", {
+      post("session.unsubscribe", {
         instanceId,
         selector: "view.tabActivity",
         reqId: newRequestId(),
@@ -529,7 +559,7 @@ export function createSessionViews(
     unwatchApprovals(instanceId: string): void {
       if (watchedApprovals === instanceId) watchedApprovals = null;
 
-      postSessionRequest("session.unsubscribe", {
+      post("session.unsubscribe", {
         instanceId,
         selector: PENDING_APPROVALS_SELECTOR,
         reqId: newRequestId(),
@@ -557,7 +587,7 @@ export function createSessionViews(
       watchedQueue = instanceId;
       shownConversation = conversationId;
 
-      postSessionRequest("session.subscribe", {
+      post("session.subscribe", {
         instanceId,
         selector: QUEUED_COUNT_SELECTOR,
         params: { conversationId },
@@ -581,7 +611,7 @@ export function createSessionViews(
         commit({ ...snapshot, queuedCount: null, subagents: null });
       }
 
-      postSessionRequest("session.unsubscribe", {
+      post("session.unsubscribe", {
         instanceId,
         selector: QUEUED_COUNT_SELECTOR,
         reqId: newRequestId(),
@@ -589,7 +619,7 @@ export function createSessionViews(
     },
 
     select(instanceId: string, selector: string, params: Record<string, unknown>): void {
-      postSessionRequest("session.select", {
+      post("session.select", {
         instanceId,
         selector,
         params,
@@ -613,9 +643,9 @@ export function createSessionViews(
       // Registered before the request is posted: an answer can arrive before the
       // post returns when the host answers from a settled channel, and an answer
       // this side had not recorded would be dropped as unknown.
-      pendingReads.set(reqId, { conversationId });
+      pendingReads.set(scoped(reqId), { conversationId });
 
-      postSessionRequest("session.select", {
+      post("session.select", {
         instanceId,
         selector: SUBAGENTS_SELECTOR,
         params: { conversationId },

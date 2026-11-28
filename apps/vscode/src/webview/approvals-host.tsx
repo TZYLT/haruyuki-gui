@@ -54,6 +54,7 @@ export interface PanelApprovalsHostProps {
    * has named one.
    */
   readonly agentId: string | null;
+  readonly conversationId?: string | null;
   /**
    * The page's blocks, so an answered call can leave the approval gate at once.
    *
@@ -89,12 +90,12 @@ function postAnswer(answer: ApprovalAnswer, scope: ApprovalScope): void {
  * @returns the provider element
  */
 export function PanelApprovalsHost(props: PanelApprovalsHostProps): ReactElement {
-  const { views, agentId, liveFeed } = props;
+  const { views, agentId, conversationId, liveFeed } = props;
 
   useEffect(() => {
     if (agentId === null) return;
 
-    views.watchApprovals(APPROVALS_INSTANCE_ID, agentId);
+    views.watchApprovals(APPROVALS_INSTANCE_ID, agentId, conversationId ?? undefined);
 
     // Released on unmount and on an agent change: the core replaces an
     // instance's entry only when it is re-subscribed, so a subscription left open
@@ -102,7 +103,7 @@ export function PanelApprovalsHost(props: PanelApprovalsHostProps): ReactElement
     return () => {
       views.unwatchApprovals(APPROVALS_INSTANCE_ID);
     };
-  }, [agentId, views]);
+  }, [agentId, conversationId, views]);
 
   const value = useMemo<FrameApprovals>(
     () => ({

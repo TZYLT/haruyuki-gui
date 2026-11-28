@@ -11,11 +11,12 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from "react";
 
+import type { ConversationListPage } from "@haruyuki/core";
 import type { LayoutDoc, LayoutState } from "@haruyuki/protocol";
 import { AppFrame, LocaleProvider, TopBar } from "@haruyuki/ui";
 
 import { BRIDGE_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS } from "../shared/bridge.js";
-import { ConversationFeedBoundary, DraftShareBoundary } from "./boundaries.js";
+import { DesktopPageScope, DraftShareBoundary } from "./boundaries.js";
 import { boot, shellBridge } from "./boot.js";
 import { CommandSample } from "./CommandSample.js";
 import { CrashPage } from "./crash-page.js";
@@ -33,6 +34,15 @@ import {
   subscribeRuntimeConversation,
 } from "./stores.js";
 import { RuntimeGate } from "./runtime-gate-view.js";
+
+async function loadConversations(after: string | null): Promise<ConversationListPage> {
+  if (shellBridge === undefined) return { ok: false, reason: "The engine is unavailable." };
+
+  return (await shellBridge.invoke(
+    BRIDGE_CHANNEL_NAMES.conversationList,
+    after,
+  )) as ConversationListPage;
+}
 
 /**
  * The mounted shell.
@@ -149,45 +159,37 @@ export function Shell(): ReactElement {
                * there is none the publisher says `unavailable` and the page says so
                * instead of asking about a conversation nobody named.
                */}
-              <ConversationFeedBoundary>
-                <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
-                  <TopBar
-                    hasSettings={frameRegistry.get("settings") !== undefined}
-                    hasUpdates={false}
-                    onExportDiagnostics={() => {
-                      if (shellBridge === undefined) return;
+              <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
+                <TopBar
+                  hasSettings={frameRegistry.get("settings") !== undefined}
+                  hasUpdates={false}
+                  onExportDiagnostics={() => {
+                    if (shellBridge === undefined) return;
 
-                      void shellBridge
-                        .invoke(DIAGNOSTICS_CHANNELS.export, {
-                          kind: "open",
-                          sessionAvailable: false,
-                        })
-                        .catch((error: unknown) => console.error("diagnostics open failed", error));
-                    }}
-                    onResetLayout={() => {
-                      publishLayout(DEFAULT_LAYOUT, layoutView.revision);
-                      saveLayout(DEFAULT_LAYOUT);
-                    }}
+                    void shellBridge
+                      .invoke(DIAGNOSTICS_CHANNELS.export, {
+                        kind: "open",
+                        sessionAvailable: false,
+                      })
+                      .catch((error: unknown) => console.error("diagnostics open failed", error));
+                  }}
+                  onResetLayout={() => {
+                    publishLayout(DEFAULT_LAYOUT, layoutView.revision);
+                    saveLayout(DEFAULT_LAYOUT);
+                  }}
+                />
+                {/* Same-conversation tabs share drafts within this window. */}
+                <DraftShareBoundary>
+                  <AppFrame
+                    registry={frameRegistry}
+                    doc={doc}
+                    revision={layout.revision}
+                    onLayoutChange={saveLayout}
+                    pageScope={DesktopPageScope}
+                    loadConversations={loadConversations}
                   />
-                  {/*
-                   * The draft store wraps the frame and nothing else: every page
-                   * instance the dock mounts is a descendant, including the
-                   * second pane of a split, while the crash and diagnostics
-                   * routes never see it. The frame is the only page host on this
-                   * route, and its props have no slot to put a provider between
-                   * itself and its pages, so this is the closest enclosing
-                   * position the shell can choose.
-                   */}
-                  <DraftShareBoundary>
-                    <AppFrame
-                      registry={frameRegistry}
-                      doc={doc}
-                      revision={layout.revision}
-                      onLayoutChange={saveLayout}
-                    />
-                  </DraftShareBoundary>
-                </div>
-              </ConversationFeedBoundary>
+                </DraftShareBoundary>
+              </div>
               {/*
                * Mounted hidden on the default route so the menu's `open` message has a
                * listener without reloading the page. The panel renders nothing until

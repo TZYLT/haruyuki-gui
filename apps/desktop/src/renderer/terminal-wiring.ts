@@ -24,7 +24,7 @@ import { createRendererBridge } from "./bridge.js";
 import { createCommandClient } from "./command.js";
 import { frameRegistry } from "./frame-registry.js";
 import { engineReady } from "./runtime-wiring.js";
-import { approvals, liveFeed, publishLayout, queueCount, subagents } from "./stores.js";
+import { deliverConversationFrame, liveFeed, publishLayout } from "./stores.js";
 import { createTerminalCommandSender } from "./terminal-command.js";
 import { createBridgeFrameSource } from "./terminal-frame-source.js";
 import { terminalNotices } from "./terminal-notices.js";
@@ -152,13 +152,7 @@ if (bridge !== undefined && terminalRouter !== null) {
     // tells one selector's frames from another's, and reading it here is what
     // keeps the page from having to know the frame vocabulary. Two selectors
     // arrive here, so each store keeps the frames it asked for.
-    onSessionView: (payload) => {
-      approvals.receive(payload);
-      queueCount.receive(payload);
-      // A `session.result` rather than a `session.view`: the subagent reading is
-      // pulled (see `subagents.ts`), and this is the arm its answers arrive on.
-      subagents.receive(payload);
-    },
+    onSessionView: deliverConversationFrame,
     onLayoutSnapshot: (body: LayoutSnapshotBody) => {
       const doc = body.items[0];
 

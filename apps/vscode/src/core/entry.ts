@@ -360,7 +360,13 @@ function createWiring(): {
    * nothing that could have subscribed.
    */
   const session: SessionChannel = createSessionChannel({
-    emit: (channel, frame) => current?.outlet.emit(channel, frame),
+    emit: (channel, frame) => {
+      if (frame.t === "session.result" && "reqId" in frame && typeof frame.reqId === "string") {
+        process.stderr.write(`session.result ${frame.reqId}\n`);
+      }
+
+      current?.outlet.emit(channel, frame);
+    },
   });
 
   /** @returns the proxy, once `init` has named the host's roots */

@@ -16,17 +16,10 @@
 
 import type { LayoutDoc, LayoutNode, LayoutTab } from "@haruyuki/protocol";
 
-import { APPROVALS_INSTANCE_ID } from "./approvals-host.js";
-import { createApprovalsStore } from "./approvals.js";
-import { shellBridge } from "./boot.js";
 import type { ConversationIdentity } from "./conversation-feed-host.js";
 import { DEFAULT_LAYOUT } from "./default-layout.js";
 import { reportDiagnostic } from "./diagnostics.js";
 import { createLiveFeedStore } from "./live-feed-store.js";
-import { QUEUE_COUNT_INSTANCE_ID } from "./queue-count-host.js";
-import { createQueueCountStore } from "./queue-count.js";
-import { createSubagentsStore, SUBAGENTS_INSTANCE_ID } from "./subagents.js";
-import { createTopicBoundariesStore } from "./topics.js";
 
 /**
  * The latest layout the frame should show.
@@ -206,7 +199,12 @@ const DERIVED_TAB_PROPS: readonly string[] = ["conversationId", "agentId", "foll
  */
 export function stripDerivedConversationParams(doc: LayoutDoc): LayoutDoc {
   const stripTab = (tab: LayoutTab): LayoutTab => {
-    if (tab.pageId !== CONVERSATION_PAGE_ID || tab.props === undefined) return tab;
+    if (
+      tab.pageId !== CONVERSATION_PAGE_ID ||
+      tab.props === undefined ||
+      tab.props["followsWindow"] === false
+    )
+      return tab;
 
     let derived = false;
     const props: Record<string, unknown> = {};
@@ -265,44 +263,18 @@ export const liveFeed = createLiveFeedStore(
 );
 
 /**
- * The requests the engine is holding a turn for.
- *
- * Built once per document, beside the live feed and for the same reason: the
- * bridge writes `session.view` frames into it before any component has mounted,
- * and a store the frame built for itself would never see a subscription's first
- * answer. The set is scoped by agent, so this holds the frames and the boundary
- * decides which agent they are for.
+ * Each mounted conversation owns its frame readers. The window bridge forwards
+ * control replies to them, and each reader applies only its own scope.
  */
-export const approvals = createApprovalsStore({
-  bridge: shellBridge ?? null,
-  instanceId: APPROVALS_INSTANCE_ID,
-  log: (code) => console.debug("approvals", code),
-});
+const conversationFrames = new Set<(payload: string) => void>();
 
-/** The queued turns the window is showing, built once; see `queue-count.ts`. */
-export const queueCount = createQueueCountStore({
-  bridge: shellBridge ?? null,
-  instanceId: QUEUE_COUNT_INSTANCE_ID,
-  log: (code) => console.debug("queuedCount", code),
-});
+export function subscribeConversationFrames(receive: (payload: string) => void): () => void {
+  conversationFrames.add(receive);
+  return () => {
+    conversationFrames.delete(receive);
+  };
+}
 
-/**
- * The subagent runs of the conversation on screen, built once; see
- * `subagents.ts`.
- *
- * Built here rather than inside the frame because its answers are `session.result`
- * frames the bridge hands to `onSessionView` in the terminal wiring, which runs
- * before any component exists: a store the boundary built for itself would never
- * see the answer to its own question.
- */
-export const subagents = createSubagentsStore({
-  bridge: shellBridge ?? null,
-  instanceId: SUBAGENTS_INSTANCE_ID,
-  log: (code) => console.debug("subagents", code),
-});
-
-/** The topic boundaries of the conversation on screen, built once; see `topics.ts`. */
-export const topics = createTopicBoundariesStore({
-  bridge: shellBridge ?? null,
-  log: (code) => console.debug("topics", code),
-});
+export function deliverConversationFrame(payload: string): void {
+  for (const receive of conversationFrames) receive(payload);
+}

@@ -295,7 +295,7 @@ export function createControllerStart(deps: ControllerStartDeps): ControllerStar
     options.onStarted?.(deps.core, deps.paths.temp);
 
     // The child can answer commands now; the conversation is resolved once.
-    void deps.conversation.resolve();
+    await deps.conversation.resolve();
   }
 
   /**

@@ -140,6 +140,58 @@ describe("the pending-approvals view is answered from the store", () => {
     expect(runs).toBe(1);
   });
 
+  it("publishes live delegated approvals to the root conversation only", () => {
+    const store = withApproval();
+    const frames: SelectResult[] = [];
+    store.subscribe(
+      {
+        instanceId: "tab-1",
+        selector: "view.pendingApprovals",
+        params: { agentId: "agent-a", conversationId: "c-1" },
+      },
+      (result) => frames.push(result),
+    );
+    store.ingest({
+      conversationId: "c-1",
+      at: 2,
+      subagentId: null,
+      kind: "state.subagents",
+      value: {
+        subagents: [
+          {
+            subagent_id: "child",
+            parent_agent_id: "agent-a",
+            conversation_id: "c-child",
+            status: "running",
+          },
+        ],
+      },
+      authorAgentId: "agent-a",
+      runtimeAgentId: "agent-a",
+    } as never);
+
+    for (const [conversationId, agentId] of [
+      ["c-other", "agent-a"],
+      ["c-child", "agent-child"],
+    ]) {
+      store.ingest({
+        conversationId,
+        at: 3,
+        subagentId: null,
+        kind: "approval.requested",
+        requestId: `req-${conversationId}`,
+        body: { request: { tool_name: "bash", input: {} } },
+        authorAgentId: agentId,
+        runtimeAgentId: agentId,
+      } as never);
+    }
+
+    expect(frames.at(-1)?.value).toMatchObject([
+      { requestId: "req-1" },
+      { requestId: "req-c-child" },
+    ]);
+  });
+
   it("is not woken by another agent's request, which is none of this agent's business", () => {
     // The affinity entry scopes this view to one agent's approvals. That scope is
     // only worth having if the publisher can tell one agent's bucket from

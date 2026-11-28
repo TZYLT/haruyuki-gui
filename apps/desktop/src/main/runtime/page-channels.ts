@@ -16,6 +16,9 @@
  */
 
 import type { IpcMain } from "electron";
+import { listConversationPage, type ConversationTarget } from "@haruyuki/core";
+
+import { currentShellConversation, type ConversationCommandInvoker } from "./conversation.js";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
 
@@ -23,7 +26,7 @@ import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
 export interface ConversationSendDeps {
   readonly ipc: IpcMain;
   /** The controller's own send, or `null` while the runtime is not started. */
-  readonly send: (text: string) => Promise<unknown>;
+  readonly send: (text: string, target?: ConversationTarget) => Promise<unknown>;
 }
 
 /**
@@ -91,7 +94,22 @@ export function registerConversationSendIpc(deps: ConversationSendDeps): () => v
     }
 
     try {
-      return await deps.send(text);
+      const target = (raw as Record<string, unknown>)["target"];
+
+      if (target === undefined) return await deps.send(text);
+
+      if (typeof target !== "object" || target === null) {
+        return { ok: false, code: "COMMAND_BAD_PAYLOAD" };
+      }
+
+      const agentId = (target as Record<string, unknown>)["agentId"];
+      const conversationId = conversationIdOf(target);
+
+      if (typeof agentId !== "string" || agentId === "" || conversationId === null) {
+        return { ok: false, code: "COMMAND_BAD_PAYLOAD" };
+      }
+
+      return await deps.send(text, { agentId, conversationId });
     } catch (thrown: unknown) {
       return {
         ok: false,
@@ -109,6 +127,22 @@ export function registerConversationSendIpc(deps: ConversationSendDeps): () => v
     disposed = true;
     deps.ipc.removeHandler(BRIDGE_CHANNEL_NAMES.conversationSend);
   };
+}
+
+/** Read the active agent's conversations through the same command client as history. */
+export function registerConversationListIpc(
+  ipc: IpcMain,
+  invoke: ConversationCommandInvoker | undefined,
+): void {
+  ipc.handle(BRIDGE_CHANNEL_NAMES.conversationList, async (_event, after: unknown) => {
+    if (after !== null && (typeof after !== "string" || after === "")) {
+      return { ok: false, reason: "Invalid conversation list cursor." };
+    }
+
+    if (invoke === undefined) return { ok: false, reason: "The engine is unavailable." };
+
+    return listConversationPage(invoke, currentShellConversation(), after);
+  });
 }
 
 /**

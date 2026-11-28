@@ -178,6 +178,18 @@ describe("stripDerivedConversationParams", () => {
     });
   });
 
+  it("preserves a selected conversation when another primary conversation settles", () => {
+    const selected = layout([
+      tab("conversation", {
+        agentId: "agent-picked",
+        conversationId: "conv-picked",
+        followsWindow: false,
+      }),
+    ]);
+
+    expect(fillConversationParams(stripDerivedConversationParams(selected), PAIR)).toBe(selected);
+  });
+
   it("ignores a pair a previous window left in the file", () => {
     const persisted = layout([
       tab("conversation", { conversationId: "conv-old", agentId: "agent-old" }),

@@ -311,13 +311,35 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
   const pendingApprovalsOf = (
     agentId: string,
     snapshot: SessionSnapshot,
+    conversationId: string | null,
   ): readonly ApprovalEntity[] => {
-    const held = snapshot.approvals.get(agentId) ?? [];
     const pending: ApprovalEntity[] = [];
+    const own = snapshot.approvals.get(agentId) ?? [];
 
-    for (const row of held) {
-      if (attempt(() => row.state, null) === "pending") {
+    for (const row of own) {
+      if (
+        row.state === "pending" &&
+        (conversationId === null || row.conversationId === conversationId)
+      ) {
         pending.push(row);
+      }
+    }
+
+    if (conversationId !== null) {
+      const delegated = new Set(
+        (snapshot.subagents.get(conversationId) ?? [])
+          .filter((run) => run.parentAgentId === agentId)
+          .map((run) => run.conversationId),
+      );
+      delegated.delete(conversationId);
+      delegated.delete(null);
+
+      if (delegated.size > 0) {
+        for (const rows of snapshot.approvals.values()) {
+          for (const row of rows) {
+            if (row.state === "pending" && delegated.has(row.conversationId)) pending.push(row);
+          }
+        }
       }
     }
 
@@ -759,7 +781,10 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
       // An agent nothing has been heard of is an ordinary empty answer, like a
       // conversation with no subagent runs: "nothing is waiting" is a state a
       // page draws, not a caller mistake.
-      return { ok: true, value: pendingApprovalsOf(agentId, snapshot) };
+      return {
+        ok: true,
+        value: pendingApprovalsOf(agentId, snapshot, readId(bag?.["conversationId"])),
+      };
     },
 
     "view.queuedCount": (params): SelectorOutcome => {

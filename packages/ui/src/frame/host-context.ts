@@ -8,17 +8,26 @@
  */
 
 import { createContext, createElement, useContext } from "react";
-import type { ReactNode, ReactElement } from "react";
+import type { ComponentType, ReactNode, ReactElement } from "react";
 
 import type { PageRegistry } from "../page/index.js";
 
 import type { BadgeStore } from "./badge.js";
 import type { DockPlacement, OpenTarget } from "./types.js";
 
+/** A shell supplies its data providers before the frame reads page-scoped facts. */
+export interface FramePageScopeProps {
+  readonly pageId: string;
+  readonly instanceId: string;
+  readonly params: Readonly<Record<string, unknown>>;
+  readonly children: ReactNode;
+}
+
 /** What `PageHost` and `PageTab` need from the frame. */
 export interface FrameHost {
   readonly registry: PageRegistry<DockPlacement>;
   readonly badges: BadgeStore;
+  readonly pageScope?: ComponentType<FramePageScopeProps>;
   /**
    * Open a page and focus it when an instance already exists.
    *

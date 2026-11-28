@@ -47,6 +47,7 @@ export interface ApprovalsHostProps {
    * a subscription with no agent id is refused by the core as bad params.
    */
   readonly agentId: string | null;
+  readonly conversationId?: string | null;
   /** The subtree that draws the bars. */
   readonly children: ReactNode;
 }
@@ -57,7 +58,12 @@ export interface ApprovalsHostProps {
  * @param props the store, the agent and the subtree
  * @returns the provider element
  */
-export function ApprovalsHost({ store, agentId, children }: ApprovalsHostProps): ReactElement {
+export function ApprovalsHost({
+  store,
+  agentId,
+  conversationId,
+  children,
+}: ApprovalsHostProps): ReactElement {
   useEffect(() => {
     if (agentId === null) {
       store.unwatch();
@@ -65,7 +71,7 @@ export function ApprovalsHost({ store, agentId, children }: ApprovalsHostProps):
       return;
     }
 
-    store.watch(agentId);
+    store.watch(agentId, conversationId ?? undefined);
 
     // Releasing on unmount stops the core from pushing frames at a window that is
     // gone. An agent change is the store's own business: `watch` cancels the
@@ -73,7 +79,7 @@ export function ApprovalsHost({ store, agentId, children }: ApprovalsHostProps):
     return () => {
       store.unwatch();
     };
-  }, [agentId, store]);
+  }, [agentId, conversationId, store]);
 
   const value = useMemo<FrameApprovals>(
     () => ({

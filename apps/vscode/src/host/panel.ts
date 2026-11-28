@@ -288,7 +288,9 @@ export interface PanelHost {
    * @param params the instance the caller means; empty means the page's own
    *   default instance
    */
-  open(pageId?: PageId, params?: Readonly<Record<string, unknown>>): void;
+  open(pageId?: PageId, params?: Readonly<Record<string, unknown>>, column?: number): void;
+  /** The selected conversation in the front panel, when there is one. */
+  activeConversation?(): Readonly<Record<string, unknown>> | undefined;
   /** Dispose every panel and everything they own. Idempotent. */
   close(): Promise<void>;
 }
@@ -322,6 +324,7 @@ export type PanelLinkFactory = (
   panel: vscode.WebviewPanel,
   pageId: PageId,
   instanceKey: string | null,
+  params?: Readonly<Record<string, unknown>>,
 ) => PanelLink;
 
 /**
@@ -351,6 +354,7 @@ type Live = {
   /** The instance this panel holds, or `null` for the page's only one. */
   readonly instanceKey: string | null;
   readonly panel: vscode.WebviewPanel;
+  readonly params: Readonly<Record<string, unknown>>;
   readonly framePath: FramePath;
   readonly link: PanelLink | null;
   readonly inbound: { dispose(): void } | null;
@@ -410,6 +414,7 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
    * lookup.
    */
   const panels = new Map<PageId, Map<string, Live>>();
+  let nextSelected = 0;
 
   /** The two roots, resolved on first use so activation joins nothing. */
   let roots: { readonly webview: vscode.Uri; readonly media: vscode.Uri } | null = null;
@@ -522,10 +527,38 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
   }
 
   return {
-    open(pageId: PageId = DEFAULT_PAGE_ID, params: Readonly<Record<string, unknown>> = {}): void {
-      const instanceKey = instanceKeyOf(pageId, params);
+    activeConversation() {
+      const active = [...(panels.get(DEFAULT_PAGE_ID)?.values() ?? [])].find(
+        (live) => live.panel.active,
+      );
+      return active?.params["conversationId"] === undefined ? undefined : active.params;
+    },
+
+    open(
+      pageId: PageId = DEFAULT_PAGE_ID,
+      params: Readonly<Record<string, unknown>> = {},
+      column?: number,
+    ): void {
+      const selection =
+        column !== undefined &&
+        pageId === DEFAULT_PAGE_ID &&
+        typeof params["agentId"] === "string" &&
+        typeof params["conversationId"] === "string";
+      const byPage = panels.get(pageId);
+      const instanceKey = selection
+        ? `${instanceKeyOf(pageId, params) ?? ""}:selected:${String(++nextSelected)}`
+        : instanceKeyOf(pageId, params);
       const slot = instanceKey ?? SINGLE_INSTANCE;
-      const existing = panels.get(pageId)?.get(slot);
+      const existing = selection
+        ? [...(byPage?.values() ?? [])].find(
+            (live) =>
+              live.panel.viewColumn === column &&
+              ((live.params["conversationId"] === params["conversationId"] &&
+                live.params["agentId"] === params["agentId"]) ||
+                (live.params["conversationId"] === undefined &&
+                  params["conversationId"] === "default")),
+          )
+        : byPage?.get(slot);
 
       if (existing !== undefined) {
         // Revealing is the whole of a second open of one instance: the document,
@@ -542,8 +575,12 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
 
       const panel = vscode.window.createWebviewPanel(
         PANEL_VIEW_TYPE,
-        titleFor(pageId),
-        vscode.ViewColumn.Active,
+        typeof params["title"] === "string"
+          ? params["title"]
+          : selection && typeof params["conversationId"] === "string"
+            ? `${titleFor(pageId)} · ${params["conversationId"]}`
+            : titleFor(pageId),
+        column ?? vscode.ViewColumn.Active,
         {
           // The document must be allowed to run its own bundle; without this the
           // panel renders an empty frame and no error.
@@ -568,7 +605,9 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
       let link: PanelLink | null = null;
 
       try {
-        link = options.createLink?.(panel, pageId, instanceKey) ?? null;
+        link = selection
+          ? (options.createLink?.(panel, pageId, instanceKey, params) ?? null)
+          : (options.createLink?.(panel, pageId, instanceKey) ?? null);
       } catch (error) {
         // A link that cannot be built is the same state as a build that ships no
         // core: the panel still opens, and the log says what is missing. Throwing
@@ -650,7 +689,16 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
 
       const byInstance = panels.get(pageId) ?? new Map<string, Live>();
 
-      byInstance.set(slot, { pageId, instanceKey, panel, framePath, link, inbound, viewState });
+      byInstance.set(slot, {
+        pageId,
+        instanceKey,
+        panel,
+        params,
+        framePath,
+        link,
+        inbound,
+        viewState,
+      });
       panels.set(pageId, byInstance);
 
       // One subscription, and it removes this instance's entry rather than only

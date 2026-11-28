@@ -322,7 +322,10 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
   // One subscription per panel, for the same reason the live feed is one: the
   // store it writes into is what every frame from the core is applied to, and a
   // second instance would fold the same frames twice.
-  const sessionViews = useMemo(() => createSessionViews(), []);
+  const sessionViews = useMemo(() => {
+    const panelId = new URLSearchParams(globalThis.location?.search ?? "").get("id");
+    return createSessionViews(undefined, panelId ?? globalThis.crypto?.randomUUID?.());
+  }, []);
 
   session.current = transport;
 
@@ -332,7 +335,9 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
     () =>
       transport.onFrame((frame) => {
         if (frame.type === "content.update") liveFeed.receive(frame.payload);
-        if (frame.type === "session.view") sessionViews.receive(frame.payload);
+        if (frame.type === "session.view" || frame.type === "session.result") {
+          sessionViews.receive(frame.payload);
+        }
       }),
     [liveFeed, transport, sessionViews],
   );
@@ -418,7 +423,12 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
               {/* Outside the page box, because the set is the agent's rather
                   than one instance's: the same requests are waiting whichever
                   page of that agent is on screen. */}
-              <PanelApprovalsHost views={sessionViews} agentId={agentId} liveFeed={liveFeed}>
+              <PanelApprovalsHost
+                views={sessionViews}
+                agentId={agentId}
+                conversationId={conversationId}
+                liveFeed={liveFeed}
+              >
                 {/* Inside it and outside the page, because the count is the
                     conversation's: the line reports the queue this panel is
                     showing, whichever instance draws it. */}

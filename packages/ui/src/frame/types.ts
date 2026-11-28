@@ -49,22 +49,15 @@ export type DockPageDefinition<P extends object = Record<string, unknown>> = Pag
   DockPlacement;
 
 /**
- * A placement beside one existing group.
+ * A placement in a named group or in a new group to its right.
  *
- * A group id rather than a panel id: "open it next to the tab I right-clicked"
- * and "open it next to that tab's group" are the same request, and dockview
- * splits a group, not a tab.
- *
- * The direction is the literal `right` on purpose. A split's identity in the
- * layout is the side its pane was opened on (`splitOf`), so a target that could
- * name other sides without a matching identity would let the two disagree about
- * which pane this is.
+ * Dockview adds tabs to groups, and splits groups to create another column.
  */
 export type OpenBeside = {
-  /** The group the new pane is placed beside; the clicked tab's own group. */
+  /** The destination group, or the group the new column splits from. */
   readonly referenceGroup: string;
-  /** The side of that group the new pane takes. */
-  readonly direction: "right";
+  /** Add a tab within the group or split a new group to its right. */
+  readonly direction: "right" | "within";
 };
 
 /**

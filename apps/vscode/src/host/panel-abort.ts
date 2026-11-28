@@ -29,12 +29,13 @@ export async function abortPanelTurn(
   invoke: PanelCommandInvoker,
   conversationId: string,
   log: (code: string, detail?: Record<string, unknown>) => void,
+  agentId: string | null = null,
 ): Promise<void> {
   try {
     await invoke({
       capability: "message.abort",
       body: { run_id: null },
-      runtime: { agent_id: null, conversation_id: conversationId },
+      runtime: { agent_id: agentId, conversation_id: conversationId },
     });
   } catch {
     // A closed panel, a stopped child, a turn that ended a moment ago: all three

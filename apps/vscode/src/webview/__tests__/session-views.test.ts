@@ -218,6 +218,44 @@ describe("session views arriving at the panel", () => {
 
     expect(sent.map((frame) => frame.t)).toEqual(["session.subscribe", "session.unsubscribe"]);
   });
+
+  it("keeps the remaining panel watching when a neighboring panel releases its view", () => {
+    const posted = installApi();
+    const first = createSessionViews(() => "req-1", "first");
+    const neighbor = createSessionViews(() => "req-1", "neighbor");
+
+    first.watch("conversation", "c1", true);
+    neighbor.watch("conversation", "c1", false);
+    first.unwatch("conversation");
+
+    const sent = posted.map(
+      (message) => JSON.parse((message as { payload: string }).payload) as unknown,
+    );
+    expect(sent).toMatchObject([
+      { t: "session.subscribe", reqId: "first:req-1", body: { instanceId: "first:conversation" } },
+      {
+        t: "session.subscribe",
+        reqId: "neighbor:req-1",
+        body: { instanceId: "neighbor:conversation" },
+      },
+      {
+        t: "session.unsubscribe",
+        reqId: "first:req-1",
+        body: { instanceId: "first:conversation" },
+      },
+    ]);
+
+    const body = {
+      selector: "view.tabActivity",
+      params: {},
+      epoch: 1,
+      value: { streaming: true, approvals: 1, unread: 0 },
+    };
+    neighbor.receive(viewFrame({ ...body, instanceId: "first:conversation", revision: 5 }));
+    neighbor.receive(viewFrame({ ...body, instanceId: "neighbor:conversation", revision: 4 }));
+
+    expect(neighbor.getSnapshot().tabActivity).toEqual(body.value);
+  });
 });
 
 /** One approval entity, as the core's selector pushes it. */

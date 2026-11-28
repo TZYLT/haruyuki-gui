@@ -440,7 +440,15 @@ export function createSubscriptionTable(options: SubscriptionTableOptions): Subs
   };
 
   /** The affinity a selector reads, derived once per subscription. */
-  const affinityOf = (selector: string | null): SelectorAffinity => {
+  const affinityOf = (
+    selector: string | null,
+    params: Readonly<Record<string, unknown>>,
+  ): SelectorAffinity => {
+    if (selector === "view.pendingApprovals" && readString(params["conversationId"]) !== null) {
+      // A delegated approval may live in another agent's bucket.
+      return { kinds: ["approvals", "subagents"], scope: { subagents: "conversationId" } };
+    }
+
     if (selector === null) {
       return { kinds: ALL_KINDS, scope: {} };
     }
@@ -761,7 +769,7 @@ export function createSubscriptionTable(options: SubscriptionTableOptions): Subs
       }
 
       const params = readRecord(request.params);
-      const affinity = affinityOf(selector);
+      const affinity = affinityOf(selector, params);
       const nextConversation = watchedConversationOf(request);
       const previous = entries.get(seen);
       const previousConversation = previous?.watchedConversation ?? null;

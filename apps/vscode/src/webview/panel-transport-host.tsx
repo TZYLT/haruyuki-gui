@@ -20,9 +20,22 @@
  *   question: did the request leave.
  */
 
-import { useCallback, useEffect, useMemo, useRef, type ReactElement, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
-import { ConversationTransportProvider, type ConversationTransport } from "@haruyuki/ui";
+import {
+  ConversationTransportProvider,
+  createDraftShare,
+  DraftShareProvider,
+  type ConversationTransport,
+} from "@haruyuki/ui";
 import type { CompactionTransport } from "@haruyuki/ui";
 import type { SendOutcome } from "@haruyuki/ui";
 
@@ -63,6 +76,8 @@ function post(message: ChatMessage): void {
  * @returns the provider element
  */
 export function PanelTransportHost(props: PanelTransportHostProps): ReactElement {
+  const [share] = useState(createDraftShare);
+  const latestRevision = useRef(0);
   /**
    * The sends waiting for the host's word, oldest first.
    *
@@ -133,6 +148,22 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
         return;
       }
 
+      if (kind === "draft.snapshot") {
+        const { conversationId, revision, text } = data as Record<string, unknown>;
+
+        if (
+          typeof conversationId === "string" &&
+          conversationId !== "" &&
+          typeof revision === "number" &&
+          revision > latestRevision.current &&
+          typeof text === "string"
+        ) {
+          latestRevision.current = revision;
+          share.set(conversationId, text);
+        }
+        return;
+      }
+
       if (kind === "draft.read.result") {
         const text = (data as { text?: unknown }).text;
         const resolved = typeof text === "string" ? text : null;
@@ -150,7 +181,7 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
     return () => {
       globalThis.removeEventListener?.("message", onMessage);
     };
-  }, [compaction]);
+  }, [compaction, share]);
 
   useEffect(() => () => compaction.dispose(), [compaction]);
 
@@ -222,12 +253,22 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
   );
 
   const value = useMemo<ConversationTransport>(
-    () => ({ conversationId: props.conversationId, send, stop, readDraft, writeDraft, compact }),
+    () => ({
+      conversationId: props.conversationId,
+      send,
+      stop,
+      readDraft,
+      writeDraft,
+      compact,
+      liveDrafts: true,
+    }),
     [props.conversationId, send, stop, readDraft, writeDraft, compact],
   );
 
   return (
-    <ConversationTransportProvider value={value}>{props.children}</ConversationTransportProvider>
+    <DraftShareProvider share={share}>
+      <ConversationTransportProvider value={value}>{props.children}</ConversationTransportProvider>
+    </DraftShareProvider>
   );
 }
 

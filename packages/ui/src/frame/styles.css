@@ -21,6 +21,13 @@
 
 /* The picker is an in-frame overlay rather than a modal: it has to sit inside
    the frame host's provider, which is what gives it `openPage`. */
+.hz-conversation-picker__list {
+  max-block-size: 45vh;
+  overflow: auto;
+  padding-inline-start: 0;
+  list-style: none;
+}
+
 .hz-frame__picker {
   position: absolute;
   z-index: 20;

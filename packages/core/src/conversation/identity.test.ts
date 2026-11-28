@@ -9,10 +9,10 @@
  * not answer" are different facts.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { CommandReply } from "../command/types.js";
-import { firstListedAgent, listedConversations } from "./identity.js";
+import { firstListedAgent, listConversationPage, listedConversations } from "./identity.js";
 
 /** An `answered` reply carrying one payload. */
 function answered(data: unknown): CommandReply {
@@ -48,6 +48,83 @@ describe("firstListedAgent", () => {
   it("answers null for a reply that did not answer", () => {
     expect(firstListedAgent(FAILED)).toBeNull();
     expect(firstListedAgent({ ok: true, completion: "accepted" })).toBeNull();
+  });
+});
+
+describe("listConversationPage", () => {
+  const primary = { agentId: "agent-a", conversationId: "default" };
+
+  it("keeps the primary within the page limit and uses the last visible conversation as the cursor", async () => {
+    const rows = Array.from({ length: 51 }, (_, index) => ({
+      id: `conversation-${String(index + 1)}`,
+      summary: `Conversation ${String(index + 1)}`,
+    }));
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce(answered({ conversations: rows }))
+      .mockResolvedValueOnce(answered({ conversations: rows.slice(49) }));
+
+    const first = await listConversationPage(invoke, primary, null);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(first.rows).toHaveLength(50);
+    expect(first.rows[0]).toEqual({ ...primary, title: null });
+    expect(first.rows[1]).toEqual({
+      agentId: "agent-a",
+      conversationId: "conversation-1",
+      title: "Conversation 1",
+    });
+
+    const second = await listConversationPage(invoke, primary, first.next);
+    expect(second).toEqual({
+      ok: true,
+      rows: [
+        { agentId: "agent-a", conversationId: "conversation-50", title: "Conversation 50" },
+        { agentId: "agent-a", conversationId: "conversation-51", title: "Conversation 51" },
+      ],
+      next: null,
+    });
+    expect(invoke).toHaveBeenLastCalledWith({
+      capability: "conversation.list",
+      body: {
+        query: {
+          agent_id: "agent-a",
+          include_hidden: false,
+          limit: 51,
+          order: "desc",
+          after: "conversation-49",
+        },
+      },
+    });
+  });
+
+  it("recovers the current agent after the initial identity probe failed", async () => {
+    const invoke = vi
+      .fn()
+      .mockResolvedValueOnce(answered({ agents: [{ id: "agent-a" }] }))
+      .mockResolvedValueOnce(answered({ conversations: [{ id: "named" }] }));
+
+    await expect(listConversationPage(invoke, null, null)).resolves.toEqual({
+      ok: true,
+      rows: [
+        { ...primary, title: null },
+        { agentId: "agent-a", conversationId: "named", title: null },
+      ],
+      next: null,
+    });
+  });
+
+  it("returns the engine's refusal instead of a successful empty page", async () => {
+    const invoke = vi.fn().mockResolvedValue({
+      ok: false,
+      code: "REJECTED",
+      engineText: "List refused.",
+    });
+
+    await expect(listConversationPage(invoke, primary, null)).resolves.toEqual({
+      ok: false,
+      reason: "List refused.",
+    });
   });
 });
 

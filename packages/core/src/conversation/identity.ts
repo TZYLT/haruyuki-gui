@@ -23,7 +23,18 @@
  *   as the first.
  */
 
-import type { CommandReply } from "../command/types.js";
+import type {
+  ConversationListPage,
+  ConversationListRow,
+  ConversationTarget,
+} from "@haruyuki/protocol";
+export type {
+  ConversationListPage,
+  ConversationListRow,
+  ConversationTarget,
+} from "@haruyuki/protocol";
+
+import type { CommandCall, CommandReply } from "../command/types.js";
 
 /** @param value any value @returns whether it is a non-array object */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -78,4 +89,96 @@ export function listedConversations(reply: CommandReply): readonly unknown[] | n
   const conversations = data?.["conversations"];
 
   return Array.isArray(conversations) ? conversations : null;
+}
+
+const CONVERSATION_LIST_PAGE_SIZE = 50;
+
+/**
+ * Read one page from the engine. The extra row is the lookahead; the last
+ * displayed row is the cursor, so the lookahead also appears on the next page.
+ */
+export async function listConversationPage(
+  invoke: (call: CommandCall) => Promise<CommandReply>,
+  primary: ConversationTarget | null,
+  after: string | null,
+): Promise<ConversationListPage> {
+  const pageSize = after === null ? CONVERSATION_LIST_PAGE_SIZE - 1 : CONVERSATION_LIST_PAGE_SIZE;
+
+  try {
+    let target = primary;
+
+    if (target === null) {
+      const reply = await invoke({ capability: "agent.list", body: {} });
+
+      if (!reply.ok) return { ok: false, reason: reply.engineText ?? reply.detail ?? reply.code };
+
+      const rows = answeredData(reply)?.["agents"];
+
+      if (Array.isArray(rows) && rows.length === 0) return { ok: true, rows: [], next: null };
+
+      const agentId = firstListedAgent(reply);
+
+      if (agentId === null) return { ok: false, reason: "The engine returned no usable agent." };
+      target = { agentId, conversationId: "default" };
+    }
+
+    const { agentId } = target;
+    const reply = await invoke({
+      capability: "conversation.list",
+      body: {
+        query: {
+          agent_id: agentId,
+          include_hidden: false,
+          limit: CONVERSATION_LIST_PAGE_SIZE + 1,
+          order: "desc",
+          ...(after === null ? {} : { after }),
+        },
+      },
+    });
+
+    if (!reply.ok) {
+      return { ok: false, reason: reply.engineText ?? reply.detail ?? reply.code };
+    }
+
+    const listed = listedConversations(reply);
+    const page = listed?.slice(0, pageSize);
+
+    if (page === undefined)
+      return { ok: false, reason: "The engine returned no conversation list." };
+
+    const rows: ConversationListRow[] = [];
+    let lastId: string | null = null;
+
+    for (const value of page) {
+      if (!isRecord(value) || typeof value["id"] !== "string" || value["id"] === "") {
+        return { ok: false, reason: "The engine returned a conversation without an id." };
+      }
+
+      const id = value["id"];
+      lastId = id;
+
+      if (id === target.conversationId) continue;
+
+      const title = [value["title"], value["summary"]].find(
+        (candidate): candidate is string =>
+          typeof candidate === "string" && candidate.trim() !== "",
+      );
+
+      rows.push({ agentId, conversationId: id, title: title ?? null });
+    }
+
+    // Agent-direct mode is addressable even though the engine omits it from the listing.
+    if (after === null) rows.unshift({ ...target, title: null });
+
+    return {
+      ok: true,
+      rows,
+      next: listed !== null && listed.length > pageSize && lastId !== after ? lastId : null,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      reason: error instanceof Error ? error.message : "The conversation list could not be loaded.",
+    };
+  }
 }

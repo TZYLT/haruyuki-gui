@@ -88,6 +88,22 @@ class PageBoundary extends Component<
 
 /** Render one registered page, or the unknown-page placeholder. */
 export function PageHost(props: IDockviewPanelProps<PagePanelParams>): ReactElement {
+  const Scope = useFrameHost().pageScope;
+
+  if (Scope === undefined) return <ScopedPageHost {...props} />;
+
+  return (
+    <Scope
+      pageId={pageIdOfPanel(props)}
+      instanceId={props.api.id}
+      params={pageParamsOf(props.params)}
+    >
+      <ScopedPageHost {...props} />
+    </Scope>
+  );
+}
+
+function ScopedPageHost(props: IDockviewPanelProps<PagePanelParams>): ReactElement {
   const host = useFrameHost();
   const t = useT();
   const pageId = pageIdOfPanel(props);

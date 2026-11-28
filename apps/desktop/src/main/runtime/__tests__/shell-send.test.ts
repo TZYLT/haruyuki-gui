@@ -149,6 +149,46 @@ describe("RuntimeController.send", () => {
     expect(published).toEqual([{ agentId: "agent-new", conversationId: "default" }]);
   });
 
+  it("binds selected conversations independently and leaves the primary unchanged", async () => {
+    const invoke = vi.fn(async (call: CommandCall): Promise<CommandReply> => {
+      if (call.capability === "agent.list") return answered({ agents: [{ id: "agent-a" }] });
+      if (call.capability === "conversation.list") return answered({ conversations: [] });
+      if (call.capability === "conversation.switch") return answered({ runtime: call.runtime });
+      return answered({ accepted: true, disposition: "started" });
+    });
+    const controller = new RuntimeController(LAYOUT, depsFor(invoke));
+    controller.ready(asHost());
+    await controller.status();
+
+    const first = { agentId: "agent-a", conversationId: "first" };
+    const second = { agentId: "agent-a", conversationId: "second" };
+    await expect(controller.send("Both panels", first)).resolves.toMatchObject({ ok: true });
+    await expect(controller.send("A different conversation", second)).resolves.toMatchObject({
+      ok: true,
+    });
+    await expect(controller.send("Reuse the first bind", first)).resolves.toMatchObject({
+      ok: true,
+    });
+
+    const calls = invoke.mock.calls.map(([call]) => call);
+    expect(
+      calls.filter((call) => call.capability === "conversation.switch").map((call) => call.runtime),
+    ).toEqual([
+      { agent_id: "agent-a", conversation_id: "first" },
+      { agent_id: "agent-a", conversation_id: "second" },
+    ]);
+    expect(
+      calls.filter((call) => call.capability === "message.send").map((call) => call.runtime),
+    ).toEqual([
+      { agent_id: "agent-a", conversation_id: "first" },
+      { agent_id: "agent-a", conversation_id: "second" },
+      { agent_id: "agent-a", conversation_id: "first" },
+    ]);
+    await expect(controller.status()).resolves.toMatchObject({
+      conversation: { agentId: "agent-a", conversationId: "default" },
+    });
+  });
+
   it("binds once for a second send in the same session", async () => {
     const invoke = vi.fn(commands());
     const controller = new RuntimeController(LAYOUT, depsFor(invoke));

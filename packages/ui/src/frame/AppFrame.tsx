@@ -44,7 +44,7 @@ import {
   type GetTabContextMenuItemsParams,
   type IDockviewPanel,
 } from "dockview-react";
-import type { LayoutDoc } from "@haruyuki/protocol";
+import type { ConversationListPage, ConversationListRow, LayoutDoc } from "@haruyuki/protocol";
 
 import { readTheme } from "../tokens/index.js";
 
@@ -59,6 +59,7 @@ import type { PageRegistry } from "../page/index.js";
 
 import { createBadgeStore } from "./badge.js";
 import { Banner, type BannerProps } from "./Banner.js";
+import { ConversationPicker, type ConversationColumn } from "./ConversationPicker.js";
 import { FallbackFrame } from "./FallbackFrame.js";
 import { FrameHostProvider, type FrameHost } from "./host-context.js";
 import { firstInstanceOf, instanceOf, pageIdOfPanel, pageParamsOf } from "./instance.js";
@@ -81,6 +82,8 @@ export interface AppFrameProps {
   readonly doc: LayoutDoc;
   readonly revision: number;
   readonly onLayoutChange: (doc: LayoutDoc) => void;
+  readonly pageScope?: FrameHost["pageScope"];
+  readonly loadConversations?: (after: string | null) => Promise<ConversationListPage>;
   /**
    * A notice pushed by the shell, for a layout that could not be read or came
    * from a newer version, and for a disconnected engine. The frame does not read
@@ -184,6 +187,10 @@ export function AppFrame(props: AppFrameProps): ReactElement {
   };
   const [menuOpen, setMenuOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [conversationPicker, setConversationPicker] = useState<{
+    readonly columns: readonly ConversationColumn[];
+    readonly origin: string;
+  } | null>(null);
   const [dismissed, setDismissed] = useState<readonly string[]>([]);
   const [activePageId, setActivePageId] = useState("");
 
@@ -285,20 +292,24 @@ export function AppFrame(props: AppFrameProps): ReactElement {
     pageId: string,
     params?: Record<string, unknown>,
     target: OpenTarget = "focused",
+    findExisting = true,
   ): string => {
     const api = apiRef.current;
 
     if (api === null) return `${pageId}-${String(++nextTab)}`;
 
     const definition = props.registry.get(pageId);
-    const existing = instanceOf(api.panels, definition, params ?? {});
+    const existing = findExisting ? instanceOf(api.panels, definition, params ?? {}) : undefined;
 
     if (existing !== undefined) {
       existing.api.setActive();
       return existing.id;
     }
 
-    const id = `${pageId}-${String(++nextTab)}`;
+    let id: string;
+    do {
+      id = `${pageId}-${String(++nextTab)}`;
+    } while (api.getPanel(id) !== undefined);
     const side: SideRailSide | null =
       target === "side-left" ? "left" : target === "side-right" ? "right" : null;
     const base: Omit<AddPanelOptions, "position" | "floating"> = {
@@ -416,7 +427,41 @@ export function AppFrame(props: AppFrameProps): ReactElement {
     saveRef.current(next);
   };
 
+  function openSelectedConversation(row: ConversationListRow, column: ConversationColumn): void {
+    const group = apiRef.current?.getGroup(column.groupId);
+
+    if (group === undefined) return;
+
+    const existing = column.newColumn
+      ? undefined
+      : group.panels.find((panel) => {
+          if (pageIdOfPanel(panel) !== "conversation") return false;
+          const params = pageParamsOf(panel.params);
+
+          return (
+            params["conversationId"] === row.conversationId && params["agentId"] === row.agentId
+          );
+        });
+
+    if (existing === undefined) {
+      openPage(
+        "conversation",
+        { ...row, followsWindow: false },
+        {
+          referenceGroup: column.groupId,
+          direction: column.newColumn ? "right" : "within",
+        },
+        false,
+      );
+    } else {
+      existing.api.setActive();
+    }
+
+    setConversationPicker(null);
+  }
+
   const host: FrameHost = {
+    ...(props.pageScope === undefined ? {} : { pageScope: props.pageScope }),
     registry: props.registry,
     badges,
     openPage,
@@ -650,6 +695,24 @@ export function AppFrame(props: AppFrameProps): ReactElement {
 
     return [
       ...closeItems,
+      ...(pageId === "conversation" && props.loadConversations !== undefined
+        ? [
+            {
+              label: t("page.frame.conversations.title"),
+              action: () => {
+                const columns: ConversationColumn[] = params.api.groups
+                  .filter((group) =>
+                    group.panels.some((panel) => pageIdOfPanel(panel) === "conversation"),
+                  )
+                  .map((group) => ({ groupId: group.id, newColumn: false }));
+                setConversationPicker({
+                  columns: [...columns, { groupId: params.group.id, newColumn: true }],
+                  origin: params.group.id,
+                });
+              },
+            },
+          ]
+        : []),
       {
         label: t("page.frame.tab.splitRight"),
         action: () => {
@@ -778,6 +841,14 @@ export function AppFrame(props: AppFrameProps): ReactElement {
         </div>
       ) : null}
       <FrameHostProvider value={host}>
+        {conversationPicker === null || props.loadConversations === undefined ? null : (
+          <ConversationPicker
+            {...conversationPicker}
+            load={props.loadConversations}
+            onOpen={openSelectedConversation}
+            onClose={() => setConversationPicker(null)}
+          />
+        )}
         <div className={compact ? "hz-frame hz-frame--compact" : "hz-frame"}>
           {pickerOpen ? (
             <div className="hz-frame__picker">

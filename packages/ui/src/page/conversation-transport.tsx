@@ -86,6 +86,8 @@ export interface ConversationTransport {
   readonly readDraft: (conversationId: string) => Promise<string | null>;
   /** Write one conversation's draft back. The page debounces. */
   readonly writeDraft: (conversationId: string, text: string) => Promise<void>;
+  /** The host receives each committed edit and publishes clears after sends. */
+  readonly liveDrafts?: boolean;
   /**
    * The three compaction steps, each answering with the phase it produced.
    *

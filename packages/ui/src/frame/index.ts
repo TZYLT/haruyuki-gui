@@ -22,6 +22,7 @@ export const FRAME_LAYER = "frame" as const;
 
 export { AppFrame, COMPACT_WIDTH } from "./AppFrame.js";
 export type { AppFrameProps } from "./AppFrame.js";
+export type { FramePageScopeProps } from "./host-context.js";
 export {
   EMPTY_APPROVALS,
   FrameApprovalsProvider,

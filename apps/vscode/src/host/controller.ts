@@ -53,13 +53,14 @@
  */
 
 import { join } from "node:path";
+import { listConversationPage, type ConversationTarget } from "@haruyuki/core";
 
 import { createPageLink } from "./page-link.js";
 import { createPagePosters } from "./page-posters.js";
 import { createConversationChannel } from "./conversation-channel.js";
 import { createConversationFeed } from "./conversation-feed.js";
 import { abortPanelTurn } from "./panel-abort.js";
-import { createPanelChat } from "./panel-chat.js";
+import { createPanelChat, type PanelChat } from "./panel-chat.js";
 import { createPanelDrafts } from "./panel-drafts.js";
 import { createPanelSender, type PanelCommandInvoker } from "./conversation-send.js";
 import {
@@ -68,6 +69,7 @@ import {
   type LogListener,
   type StatusListener,
 } from "./core-host.js";
+import { createPanelDraftSync } from "./draft-sync.js";
 import { homeRefusalOf } from "./engine-failure.js";
 import { isHomeClaimed } from "./home-claim.js";
 import { createVSCodeHostPort } from "./host-port.js";
@@ -160,31 +162,45 @@ export function createController(options: ControllerOptions): Controller {
     log: (code, detail) => log.event(code, detail),
   });
 
-  // The chat half, built once per activation: it remembers the runtime it bound,
-  // and a second instance would bind a second one.
-  const chat = createPanelChat({
-    sender: createPanelSender({ invoke: (call) => core.invoke(call) }),
-    knownPair: () => {
-      const identity = conversation.identity;
+  const draftSync = createPanelDraftSync(drafts, (code) => log.event(code, {}));
 
-      // The feed resolves a pair or nothing; a conversation id without its agent
-      // is not a runtime the engine can bind.
-      return identity === null
-        ? null
-        : { agentId: identity.agentId, conversationId: identity.conversationId };
-    },
-    adopt: (pair) => conversation.adopt(pair),
-    abort: (conversationId) =>
-      abortPanelTurn(
-        (call: Parameters<PanelCommandInvoker>[0]) => core.invoke(call),
-        conversationId,
-        (code, detail) => log.event(code, detail),
-      ),
-    drafts: drafts,
-    log: (code, detail) => log.event(code, detail),
-  });
+  function makeChat(target: ConversationTarget | null): PanelChat {
+    return createPanelChat({
+      sender: createPanelSender({ invoke: (call) => core.invoke(call) }),
+      knownPair: () => target ?? conversation.identity,
+      ...(target !== null ? {} : { adopt: conversation.adopt }),
+      abort: (conversationId, agentId) =>
+        abortPanelTurn(
+          (call: Parameters<PanelCommandInvoker>[0]) => core.invoke(call),
+          conversationId,
+          (code, detail) => log.event(code, detail),
+          agentId,
+        ),
+      drafts,
+      log: (code, detail) => log.event(code, detail),
+    });
+  }
+
+  let primaryChat = makeChat(null);
+  const selectedChats = new Map<string, PanelChat>();
+
+  function chatFor(target: ConversationTarget | null): PanelChat {
+    const primary = conversation.identity;
+    if (
+      target === null ||
+      (target.agentId === primary?.agentId && target.conversationId === primary.conversationId)
+    ) {
+      return primaryChat;
+    }
+
+    const key = JSON.stringify([target.agentId, target.conversationId]);
+    const chat = selectedChats.get(key) ?? makeChat(target);
+    selectedChats.set(key, chat);
+    return chat;
+  }
 
   let phase: Phase = "idle";
+  let starting: Promise<void> | null = null;
 
   /**
    * Whether teardown has run.
@@ -217,6 +233,7 @@ export function createController(options: ControllerOptions): Controller {
 
   /** Tell every open page's document; nothing happens while none is open. */
   const postStatus = (message: StatusMessage): void => {
+    lastStatus = message;
     statusPosters.post(message);
   };
 
@@ -272,12 +289,44 @@ export function createController(options: ControllerOptions): Controller {
     lastStatus: () => lastStatus,
   });
 
+  function startForEntry(retry = false): Promise<void> {
+    if (phase === "closed") return Promise.resolve();
+    if (starting !== null) return starting;
+    if (phase === "started" && (!retry || options.status.state !== "failed")) {
+      return Promise.resolve();
+    }
+
+    phase = "started";
+    log.event("HOST_START_BEGIN", {});
+    starting = start.startOnce().finally(() => {
+      starting = null;
+    });
+    return starting;
+  }
+
   /** The two directions for one page's panel, installed the moment it exists. */
-  const link: PanelLinkFactory = (concrete, pageId, instanceKey): PanelLink => {
+  const link: PanelLinkFactory = (concrete, pageId, instanceKey, params): PanelLink => {
+    const agentId = params?.["agentId"];
+    const conversationId = params?.["conversationId"];
+    const target =
+      typeof agentId === "string" &&
+      agentId !== "" &&
+      typeof conversationId === "string" &&
+      conversationId !== ""
+        ? { agentId, conversationId }
+        : null;
+    const feed =
+      target === null
+        ? conversation
+        : createConversationFeed({
+            target,
+            invoke: (call) => core.invoke(call),
+            log: (code, detail) => log.event(code, detail),
+          });
     return createPageLink(
       {
         core,
-        conversation,
+        conversation: feed,
         prefs,
         log,
         statusPosters,
@@ -292,7 +341,18 @@ export function createController(options: ControllerOptions): Controller {
           lastStatus = message;
         },
         handleAction: start.handleAction,
-        chat,
+        ...(pageId !== "conversation"
+          ? {}
+          : {
+              draftSync,
+              writable: () => concrete.active !== false,
+            }),
+        chat: {
+          send: (text) => chatFor(target).send(text),
+          stop: () => chatFor(target).stop(),
+          readDraft: () => chatFor(target).readDraft(),
+          writeDraft: (text) => chatFor(target).writeDraft(text),
+        },
       },
       { announcementOf: bridgeAnnouncementOf, applyDisplayPrefsChange, actionOf },
       concrete as never,
@@ -303,6 +363,11 @@ export function createController(options: ControllerOptions): Controller {
 
   /** One status snapshot from the child, to both sinks. */
   const onStatus: StatusListener = (snapshot) => {
+    if (snapshot.phase === "failed") {
+      primaryChat = makeChat(null);
+      selectedChats.clear();
+    }
+
     // The status bar owns the phase-to-word mapping, so nothing here repeats it.
     options.status.apply(snapshot);
 
@@ -351,8 +416,14 @@ export function createController(options: ControllerOptions): Controller {
 
   return {
     prefs,
+    onConversationChanged: conversation.subscribe,
+    activeConversation: () => panel?.activeConversation?.(),
 
-    open(pageId: PageId = "conversation", params: Readonly<Record<string, unknown>> = {}): void {
+    open(
+      pageId: PageId = "conversation",
+      params: Readonly<Record<string, unknown>> = {},
+      column?: number,
+    ): void {
       if (phase === "closed") return;
 
       // The panel first, always: the outbox is bound to its `postMessage`, and
@@ -363,14 +434,31 @@ export function createController(options: ControllerOptions): Controller {
       // The params travel through untouched: they are what the panel host reads
       // its instance key out of, and a caller that named a second view of a page
       // must reach the host as that view rather than as the page's default one.
-      panel.open(pageId, params);
+      if (column === undefined) panel.open(pageId, params);
+      else panel.open(pageId, params, column);
 
-      if (phase !== "idle") return;
+      void startForEntry();
+    },
 
-      phase = "started";
-      log.event("HOST_START_BEGIN", {});
+    async listConversations(after, retry) {
+      await startForEntry(retry);
 
-      void start.startOnce();
+      if (options.status.state !== "connected") {
+        return { ok: false, reason: lastStatus?.failure?.detail ?? "The engine is unavailable." };
+      }
+
+      const result = await listConversationPage(
+        (call) => core.invoke(call),
+        conversation.identity,
+        after,
+      );
+      const primary = after === null && result.ok ? result.rows[0] : undefined;
+
+      if (primary?.conversationId === "default" && conversation.identity === null) {
+        conversation.adopt(primary);
+      }
+
+      return result;
     },
 
     async close(): Promise<void> {
@@ -402,7 +490,7 @@ export function createController(options: ControllerOptions): Controller {
       // the write window has to reach the disk. The store refuses mutations from
       // here on, which is its documented closed state rather than a timer left
       // behind a host that is going away.
-      await prefs.close();
+      await Promise.all([prefs.close(), draftSync.close()]);
 
       await panel?.close();
     },

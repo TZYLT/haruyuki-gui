@@ -45,7 +45,12 @@ import { registerConversationHistoryIpc } from "./conversation-history.js";
 import { registerCompactionIpc } from "./compaction-ipc.js";
 import { registerTopicIpc } from "./topics.js";
 import { registerApprovalAnswerIpc } from "./approval-answer.js";
-import { registerConversationSendIpc, registerDiagIpc, registerDraftIpc } from "./page-channels.js";
+import {
+  registerConversationListIpc,
+  registerConversationSendIpc,
+  registerDiagIpc,
+  registerDraftIpc,
+} from "./page-channels.js";
 import { sendMessage, type SendResult } from "./conversation-send.js";
 import {
   createConversationStarter,
@@ -202,6 +207,7 @@ export class RuntimeController implements RuntimeChannelHost {
    * starter carried across a restart would skip the switch the new process needs.
    */
   private starter: ConversationStarter | null = null;
+  private readonly selectedStarters = new Map<string, ConversationStarter>();
   private readonly layout: RuntimeLayout;
   private readonly deps: RuntimeShellDeps;
 
@@ -262,7 +268,7 @@ export class RuntimeController implements RuntimeChannelHost {
    * @param text the reader's text, verbatim
    * @returns the acknowledgement, or the refusal
    */
-  async send(text: string): Promise<SendResult> {
+  async send(text: string, target?: ConversationPair): Promise<SendResult> {
     const invoke = this.deps.commands;
 
     if (invoke === undefined) {
@@ -274,11 +280,25 @@ export class RuntimeController implements RuntimeChannelHost {
       };
     }
 
-    if (this.starter === null) this.starter = createConversationStarter({ invoke });
+    const primary = currentShellConversation();
+    const known = target ?? primary;
+    let starter: ConversationStarter;
 
-    const starter = this.starter;
+    if (
+      target === undefined ||
+      (target.agentId === primary?.agentId && target.conversationId === primary.conversationId)
+    ) {
+      this.starter ??= createConversationStarter({ invoke });
+      starter = this.starter;
+    } else {
+      const key = JSON.stringify([target.agentId, target.conversationId]);
+      starter =
+        this.selectedStarters.get(key) ??
+        createConversationStarter({ invoke, conversationId: target.conversationId });
+      this.selectedStarters.set(key, starter);
+    }
 
-    let started = await starter.ensure(currentShellConversation());
+    let started = await starter.ensure(known);
 
     // The command channel dials a freshly published host asynchronously, so the
     // first send of a session can arrive before it opens. One more attempt is what
@@ -286,12 +306,12 @@ export class RuntimeController implements RuntimeChannelHost {
     // refusal is reported, since a retry loop here would turn a broken engine into
     // a busy button.
     if (!started.ok && started.code === "NOT_CONNECTED") {
-      started = await starter.ensure(currentShellConversation());
+      started = await starter.ensure(known);
     }
 
     if (!started.ok) return started;
 
-    this.publishConversation(started.pair);
+    if (target === undefined) this.publishConversation(started.pair);
 
     return sendMessage(invoke, {
       agentId: started.pair.agentId,
@@ -544,6 +564,7 @@ export class RuntimeController implements RuntimeChannelHost {
     // The bind belonged to the engine that is gone; the next send has to start a
     // runtime in the new one.
     this.starter = null;
+    this.selectedStarters.clear();
     this.pairFromSend = false;
     rememberShellConversation(null);
 
@@ -561,6 +582,7 @@ export class RuntimeController implements RuntimeChannelHost {
     // A new engine means a new runtime: the starter's remembered bind belongs to
     // the previous process, and reusing it would skip the switch this one needs.
     this.starter = null;
+    this.selectedStarters.clear();
     this.pairFromSend = false;
 
     // The new engine's answer is not the previous one's, so the remembered pair is
@@ -879,7 +901,11 @@ export async function startRuntimeShell(deps: RuntimeShellDeps): Promise<void> {
   // The two channels a page uses itself. Answerable before the engine is ready,
   // because the page mounts before the child is up: a draft it reads then is the
   // one from last time, and a send it makes comes back as a refusal it can show.
-  registerConversationSendIpc({ ipc: deps.ipcMain, send: (text) => controller.send(text) });
+  registerConversationSendIpc({
+    ipc: deps.ipcMain,
+    send: (text, target) => controller.send(text, target),
+  });
+  registerConversationListIpc(deps.ipcMain, deps.commands);
 
   // The renderer's only way to reach this log. A page that cannot say anything
   // leaves a defect invisible in the file a support bundle collects.
