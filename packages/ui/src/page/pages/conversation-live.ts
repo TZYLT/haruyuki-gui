@@ -56,6 +56,13 @@ import {
 import type { Block } from "@haruyuki/protocol";
 
 import {
+  availabilityFromSupport,
+  parseComposerInput,
+  resolveComposerInput,
+  type CommandSupport,
+} from "../conversation-commands.js";
+import type { ReloadTransport } from "../conversation-transport.js";
+import {
   createDraftShare,
   useDraft,
   useOptionalDraftShare,
@@ -65,8 +72,17 @@ import {
 import { createScrollFollower, type ScrollFollower } from "../scroll-follow.js";
 import { useComposerState, type ComposerController, type SendOutcome } from "../use-composer.js";
 import { useLiveFeed, type LiveFeedReading } from "../live-feed.js";
+import {
+  holdRetired,
+  NO_BLOCK_IDS,
+  pruneRetired,
+  publishRetired,
+  retiredFor,
+  subscribeRetired,
+  unionOf,
+} from "../live-commit-boundary.js";
 
-import { parseCompactionEntry } from "./compaction-entry.js";
+import { useConversationReload } from "./conversation-command-run.js";
 
 /** How long a keystroke waits before the draft is written, in milliseconds. */
 export const DRAFT_WRITE_DELAY_MS = 500;
@@ -144,6 +160,32 @@ export interface ConversationLiveOptions {
    */
   readonly onCompaction?: () => void;
   /**
+   * The phase of a commit that is being written, or `undefined`.
+   *
+   * A commit rewrites the conversation on disk and hands the engine's ids to the
+   * messages it kept, so the reader's own send keeps a *local* id (`user-msg-...`)
+   * that no read will ever serve. A page that merges by id alone therefore draws
+   * the sentence twice -- once from history, once from the live store -- and
+   * brings back messages the fold removed.
+   *
+   * The snapshot is taken when the commit *starts*, not when its receipt arrives:
+   * a message that finished while the engine was writing is new content, and a
+   * snapshot taken at the receipt would retire it. The value is the phase object,
+   * whose identity the store changes once per transition.
+   */
+  readonly compactionCommitting?: unknown;
+  /**
+   * One per authoritative compaction read that landed, or `undefined`.
+   *
+   * The page bumps this only after the `reload()` a commit's receipt asked for
+   * has settled with a page that differs from what was on screen. It is the read's
+   * completion, not a history array identity: a paging request, a loading state or
+   * a reload the feed short-circuited all change `history` without being the read
+   * a commit is waiting for.
+   */
+  readonly compactionRead?: number;
+  readonly reload?: ReloadTransport;
+  /**
    * The renderer's one draft share, when the caller wants to pass it directly.
    *
    * Normally the share arrives through {@link useOptionalDraftShare} -- the
@@ -194,9 +236,16 @@ export interface ConversationLive {
   readonly jumpToLatest: () => void;
   /** Send what is in the box, or run the one command it holds. */
   readonly submit: () => void;
+  readonly sendAsMessage: () => void;
+  readonly commandIssue: CommandIssue | null;
+  readonly reloadState: ReturnType<typeof useConversationReload>["state"];
+  readonly reloadSupport: CommandSupport;
+  readonly openCommandMenuSignal: number;
   /** Whether the page has a conversation to send into at all. */
   readonly ready: boolean;
 }
+
+type CommandIssue = "unknown-command" | "invalid-params" | "unsupported" | "unconfirmed";
 
 /**
  * Merge the history and the live turn into one list.
@@ -207,11 +256,36 @@ export interface ConversationLive {
  *
  * @param history the blocks read from the engine
  * @param live the blocks of the turn in flight
+ * @param superseded the live ids a committed compaction's own read replaced; a
+ *   block whose id is here and absent from `history` is dropped instead of
+ *   appended. Blocks outside this set are always kept, so an answer that is still
+ *   arriving, or one a second pane sent after the commit, survives the merge.
  * @returns one list in reading order
  */
-export function mergeBlocks(history: readonly Block[], live: readonly Block[]): readonly Block[] {
+/**
+ * Whether a block has stopped growing.
+ *
+ * Not every block carries a status -- an image is finished the moment it exists --
+ * so a missing one means settled, and only an explicit `streaming` is unfinished.
+ *
+ * @param block one block of the live turn
+ * @returns true when no further frame can change it
+ */
+function isSettled(block: Block): boolean {
+  return !("status" in block) || block.status === "complete";
+}
+
+export function mergeBlocks(
+  history: readonly Block[],
+  live: readonly Block[],
+  superseded: ReadonlySet<string> = NO_BLOCK_IDS,
+): readonly Block[] {
   if (live.length === 0) return history;
-  if (history.length === 0) return live;
+  // Nothing read yet: the live turn is the whole list, but a block a commit's
+  // read has replaced is still gone -- the reader sent it, the fold rewrote it.
+  if (history.length === 0) {
+    return superseded.size === 0 ? live : live.filter((block) => !superseded.has(block.id));
+  }
 
   const byId = new Map(live.map((block) => [block.id, block] as const));
   const merged: Block[] = [];
@@ -221,7 +295,13 @@ export function mergeBlocks(history: readonly Block[], live: readonly Block[]): 
   const seen = new Set(history.map((block) => block.id));
 
   for (const block of live) {
-    if (!seen.has(block.id)) merged.push(block);
+    if (seen.has(block.id)) continue;
+    // A block the authoritative history has since replaced: it is not in the
+    // list, but keeping the live copy would draw the same sentence again or
+    // resurrect a message the fold removed.
+    if (superseded.has(block.id)) continue;
+
+    merged.push(block);
   }
 
   return merged;
@@ -254,6 +334,99 @@ export function useConversationLive(
     () => feed.read?.(conversationId) ?? feed,
   );
   const live: LiveFeedReading = feed.read === undefined ? feed : bucket;
+
+  /**
+   * The live ids a commit's authoritative read has replaced.
+   *
+   * The snapshot is taken when the commit starts and applied only when the read
+   * it asks for has landed. Everything settled and on screen at that start belongs
+   * to the history about to be read; a block that finishes afterwards is new
+   * content and was never in the snapshot, so it survives.
+   *
+   * The snapshot is never taken from a clock: the store publishes one phase object
+   * per transition and the page bumps one read generation per landed reload, so
+   * both ends are identities rather than times.
+   */
+  const commitSnapshot = useRef<ReadonlySet<string> | null>(null);
+  const snapshotFrom = useRef<unknown>(null);
+  const appliedRead = useRef<unknown>(null);
+  const [superseded, setSuperseded] = useState<ReadonlySet<string>>(NO_BLOCK_IDS);
+
+  // A page can be switched from one conversation to another; a snapshot and the
+  // ids it retired describe the previous one and must not leak into this one.
+  useEffect(() => {
+    commitSnapshot.current = null;
+    snapshotFrom.current = null;
+    appliedRead.current = null;
+    setSuperseded(NO_BLOCK_IDS);
+  }, [conversationId]);
+
+  useEffect(() => {
+    const committing = options.compactionCommitting;
+
+    if (committing === undefined || committing === null || snapshotFrom.current === committing) {
+      return;
+    }
+
+    snapshotFrom.current = committing;
+    // Only what has finished: an answer still growing was not part of the fold,
+    // and anything that finishes after this point is newer than it.
+    commitSnapshot.current = new Set(live.blocks.filter(isSettled).map((block) => block.id));
+  }, [live.blocks, options.compactionCommitting]);
+
+  useEffect(() => {
+    const read = options.compactionRead;
+
+    if (read === undefined || appliedRead.current === read) return;
+
+    appliedRead.current = read;
+
+    const snapshot = commitSnapshot.current;
+
+    // Nothing was armed, or a commit was cancelled before it wrote anything.
+    if (snapshot === null) return;
+
+    commitSnapshot.current = null;
+
+    const present = new Set(history.map((block) => block.id));
+    const next = new Set([...superseded].filter((id) => !present.has(id)));
+
+    for (const id of snapshot) {
+      // A folded-away id is retired; one the read kept is replaced by history
+      // under its own id, which the merge already prefers.
+      if (!present.has(id)) next.add(id);
+    }
+
+    if (next.size !== superseded.size || [...next].some((id) => !superseded.has(id))) {
+      setSuperseded(next);
+      // A second page on this conversation reads the same live store and needs
+      // the same verdict; publishing it here is what keeps two panes agreeing
+      // without either of them guessing from the history alone.
+      publishRetired(conversationId, next);
+    }
+  }, [conversationId, history, options.compactionRead, superseded]);
+
+  /*
+   * One page drawing the conversation, for as long as it is mounted: the verdict
+   * belongs to the conversation while somebody is looking at it, and the last
+   * page to leave drops it.
+   */
+  useEffect(() => holdRetired(conversationId), [conversationId]);
+
+  /* Keep the verdict inside the live store: an id it dropped draws nothing. */
+  useEffect(() => {
+    pruneRetired(conversationId, new Set(live.blocks.map((block) => block.id)));
+  }, [conversationId, live.blocks]);
+
+  /**
+   * What another page on this conversation already retired.
+   *
+   * Only a page that ran the commit knows the boundary. A mirror page never sees
+   * the phase, so it reads the verdict from here instead of inferring one from
+   * the history: a message that arrived while the other page was writing is not
+   * in that verdict and therefore survives.
+   */
+  const retiredElsewhere = useSyncExternalStore(subscribeRetired, () => retiredFor(conversationId));
 
   // Following, until the reader scrolls away: a page that opens at the newest
   // message should not offer to go there.
@@ -298,6 +471,13 @@ export function useConversationLive(
   // The subscription is this page's read of the shared draft. It re-renders the
   // page when any panel writes, which is the whole of the cross-panel sync.
   const draft = useDraft(share, draftKey);
+  const [issue, setIssue] = useState<{
+    readonly draftKey: string;
+    readonly text: string;
+    readonly kind: CommandIssue;
+  } | null>(null);
+  const [openCommandMenuSignal, setOpenCommandMenuSignal] = useState(0);
+  const commandIssue = issue?.draftKey === draftKey && issue.text === draft ? issue.kind : null;
 
   /**
    * The last text written, together with the conversation it belongs to.
@@ -451,7 +631,7 @@ export function useConversationLive(
   const clearDraft = useCallback((): void => {
     const outstanding = pending.current;
 
-    if (outstanding !== null) {
+    if (outstanding?.conversationId === conversationId) {
       // Cancelled, not flushed: the sentence is being cleared because it was sent,
       // and writing it a moment before the clear would only put it on disk twice.
       pending.current = null;
@@ -472,6 +652,9 @@ export function useConversationLive(
       // over the send that already succeeded.
     });
   }, [conversationId, draftKey, share, writeDraft]);
+
+  const reload = useConversationReload(share, draftKey, options.reload, clearDraft);
+  const reloadSupport = options.reload?.availability ?? "unknown";
 
   const composer = useComposerState({
     send: async (text) => {
@@ -614,29 +797,68 @@ export function useConversationLive(
   }, [options.scrollRef]);
 
   const submit = useCallback((): void => {
-    const text = (draft ?? "").trim();
-
     // Nothing to send while the draft is unread or absent, and an unfocused or
     // compacting panel must not send at all: its box is the reader's mirror, not
     // a second writer racing the focused one.
-    if (text === "" || locked) return;
+    const raw = share.get(draftKey);
+    if (!raw?.trim() || locked) return;
+    if (composer.state === "sending" || composer.state === "streaming") return;
 
-    // The one input that is a command rather than a message. It never reaches the
-    // transport. It is consumed only when this page can actually act on it: a
-    // page whose conversation is not bound yet has nothing to compact, so the
-    // word stays in the box instead of being cleared for a request that was
-    // never made. The same rule covers a host that wired no handler at all.
-    if (parseCompactionEntry(text) === "prepare") {
-      if (onCompaction === undefined || conversationId === null) return;
-
-      onCompaction();
-      clearDraft();
-
-      return;
+    const input = resolveComposerInput(raw, availabilityFromSupport({ reload: reloadSupport }));
+    setIssue(null);
+    switch (input.kind) {
+      case "message":
+        void composer.send(raw.trim());
+        break;
+      case "incomplete":
+        setOpenCommandMenuSignal((count) => count + 1);
+        break;
+      case "unknown":
+        setIssue({ draftKey, text: raw, kind: "unknown-command" });
+        break;
+      case "invalid-params":
+        setIssue({ draftKey, text: raw, kind: "invalid-params" });
+        break;
+      case "unavailable":
+        setIssue({
+          draftKey,
+          text: raw,
+          kind: reloadSupport === "unsupported" ? "unsupported" : "unconfirmed",
+        });
+        break;
+      case "command":
+        if (input.definition.action.kind === "engine") {
+          reload.run();
+        } else if (input.definition.action.localAction === "command-list") {
+          clearDraft();
+          setOpenCommandMenuSignal((count) => count + 1);
+        } else if (onCompaction !== undefined && conversationId !== null) {
+          onCompaction();
+          clearDraft();
+        }
+        break;
     }
+  }, [
+    clearDraft,
+    composer,
+    conversationId,
+    draftKey,
+    locked,
+    onCompaction,
+    reload.run,
+    reloadSupport,
+    share,
+  ]);
 
-    void composer.send(text);
-  }, [clearDraft, composer, conversationId, draft, locked, onCompaction]);
+  const sendAsMessage = useCallback((): void => {
+    const raw = share.get(draftKey);
+    if (locked || commandIssue !== "unknown-command" || raw === undefined || raw === null) return;
+    if (issue?.text !== raw || parseComposerInput(raw).kind !== "unknown") return;
+    if (composer.state === "sending" || composer.state === "streaming") return;
+
+    setIssue(null);
+    void composer.send(raw.trim());
+  }, [commandIssue, composer, draftKey, issue, locked, share]);
 
   const jumpToLatest = useCallback((): void => {
     follower.current?.jumpToLatest();
@@ -694,11 +916,16 @@ export function useConversationLive(
     setDraft,
     locked,
     composer,
-    blocks: mergeBlocks(history, live.blocks),
+    blocks: mergeBlocks(history, live.blocks, unionOf(superseded, retiredElsewhere)),
     streaming: live.streaming,
     following,
     jumpToLatest,
     submit,
+    sendAsMessage,
+    commandIssue,
+    reloadState: reload.state,
+    reloadSupport,
+    openCommandMenuSignal,
     ready: options.conversationId !== null,
   };
 }

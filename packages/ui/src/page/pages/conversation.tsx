@@ -401,6 +401,28 @@ function ConversationPage(props: ConversationPageProps) {
   // already publishes.
   const compaction = useConversationCompaction(transport.compact, conversationId, paramsAgentId);
 
+  /**
+   * The newest authoritative read a commit asked for, or 0 before any landed.
+   *
+   * The number is the request's own sequence, not a count: a second read that
+   * starts before the first one settles makes the first stale, and a value the
+   * live merge has not seen yet is the only thing that can apply a snapshot.
+   */
+  const readSeq = useRef(0);
+  const [authoritativeRead, setAuthoritativeRead] = useState(0);
+
+  /** The feed as of this render, so a promise can compare against what is new. */
+  const feedNow = useRef(feed);
+
+  feedNow.current = feed;
+
+  // A page can be switched to another conversation; the sequence and the
+  // generation describe the previous one and are reset with it.
+  useEffect(() => {
+    readSeq.current = 0;
+    setAuthoritativeRead(0);
+  }, [conversationId]);
+
   const live = useConversationLive(
     {
       conversationId,
@@ -416,6 +438,11 @@ function ConversationPage(props: ConversationPageProps) {
       // page is, because a preview belongs to the reader looking at it.
       onCompaction: compaction.prepare,
       compactionBusy: compaction.busy,
+      // The commit's own start arms the snapshot: a message that finishes while
+      // the engine is writing is newer than the fold and must survive it. Only an
+      // executed commit publishes a read generation, below.
+      ...(compaction.phase.kind === "committing" ? { compactionCommitting: compaction.phase } : {}),
+      ...(authoritativeRead === 0 ? {} : { compactionRead: authoritativeRead }),
     },
     feed.blocks,
   );
@@ -456,7 +483,28 @@ function ConversationPage(props: ConversationPageProps) {
     // The feed owns the failure: it never rejects, and a refusal arrives as the
     // error state the page already draws, with the blocks that were read kept
     // beside it.
-    void feed.reload();
+    const read = feedNow.current;
+    const before = read.blocks.map((block) => block.id).join("\u0000");
+    const seq = readSeq.current + 1;
+
+    readSeq.current = seq;
+
+    void feed.reload().then(() => {
+      // A newer read started while this one was in flight: it owns the answer.
+      if (seq !== readSeq.current) return;
+
+      const now = feedNow.current;
+
+      // A failed read left the list as it was; the snapshot stays armed so the
+      // retry's answer is the one that applies it.
+      if (now.status === "error") return;
+
+      // The feed can answer without asking -- one request at a time -- and a
+      // fresh array of the same blocks is not a new page.
+      if (now.blocks.map((block) => block.id).join("\u0000") === before) return;
+
+      setAuthoritativeRead(seq);
+    });
   }, [compaction.phase, feed.reload]);
 
   /*
