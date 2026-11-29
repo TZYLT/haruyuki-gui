@@ -28,6 +28,11 @@ exists for it yet.
 
 ### Added
 
+- **Conversation slash commands.** Type `/` or submit `/help` to find commands in
+  the composer. `/compact` opens the existing compaction preview. When the engine
+  advertises `/reload`, its reply appears in the conversation that started the
+  request. Unknown commands stay in the draft and can be sent as messages.
+
 - **Context compaction.** A conversation can be folded in place. A preview lists
   the points a compaction could start from — how many messages and tokens each
   one covers, who marked it, and which one the engine suggests — together with
@@ -64,6 +69,11 @@ exists for it yet.
 
 ### Fixed
 
+- **Composer keyboard input.** Submitting a command with invalid arguments
+  keeps the draft intact and explains the error. Chinese input method
+  candidates stay in the focused composer until the reader chooses one.
+- **Windows engine restarts** recover profiles left with a read-only engine
+  token. The token remains accessible only to its owner.
 - **A window that sent the first message in a fresh home** kept reporting its
   conversation as unavailable until it was reloaded.
 - **A compaction answer whose verdict was not a real boolean** was read as
