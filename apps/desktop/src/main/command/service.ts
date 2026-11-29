@@ -299,6 +299,29 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
 
     const merger = mergerFor(agentId);
 
+    // A replaced channel is a new connection, and a new connection numbers its
+    // frames from the start again. The merger cannot tell that from the same
+    // frame arriving twice - both present a number it has already delivered - so
+    // without this the whole replay after a drop is answered as a repeat and the
+    // session keeps the state the end of the old connection left: a device
+    // advertisement withdrawn on the close would never come back, because the
+    // frame carrying it is refused before any fold sees it.
+    //
+    // Two conditions, both load-bearing. A subscription must have existed, so a
+    // first attach resets nothing: there is no numbering to abandon. And the new
+    // channel must be one the pool holds, because a stand-in for an unreachable
+    // endpoint is built on demand and never stored - resetting on that would turn
+    // a few hundred milliseconds of "not connected yet" into a stream restart the
+    // engine never performed.
+    //
+    // The reset runs after the old subscription is gone, so no frame from the
+    // ended connection can arrive after it and be read as the new numbering, and
+    // before the new one is installed, so the replay is the first thing the armed
+    // gate sees.
+    if (current !== undefined && (pool === null || pool.channels().includes(channel))) {
+      merger.reset("reconnect-reset");
+    }
+
     /**
      * Whether this channel's changes may reach the conversation content model.
      *
