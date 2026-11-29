@@ -288,9 +288,21 @@ export interface PanelHost {
    * @param params the instance the caller means; empty means the page's own
    *   default instance
    */
-  open(pageId?: PageId, params?: Readonly<Record<string, unknown>>, column?: number): void;
+  open(
+    pageId?: PageId,
+    params?: Readonly<Record<string, unknown>>,
+    column?: number,
+    home?: string,
+  ): void;
   /** The selected conversation in the front panel, when there is one. */
   activeConversation?(): Readonly<Record<string, unknown>> | undefined;
+  /**
+   * Dispose every open panel of one page, leaving the other pages alone.
+   *
+   * Used before a home trial starts: a conversation tab from the old home must
+   * not receive the candidate child's frames.
+   */
+  closePage?(pageId: PageId): void;
   /** Dispose every panel and everything they own. Idempotent. */
   close(): Promise<void>;
 }
@@ -353,6 +365,10 @@ type Live = {
   readonly pageId: PageId;
   /** The instance this panel holds, or `null` for the page's only one. */
   readonly instanceKey: string | null;
+  /** The engine home this panel was opened against, when it names one. */
+  readonly home: string | null;
+  /** The page's own instance identity, without the selected-tab suffix. */
+  readonly targetKey: string | null;
   readonly panel: vscode.WebviewPanel;
   readonly params: Readonly<Record<string, unknown>>;
   readonly framePath: FramePath;
@@ -507,12 +523,14 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
    * Fill one panel's document.
    *
    * @param panel the panel to fill
+   * @param pageId the page this document must draw
    */
-  function showDocument(panel: vscode.WebviewPanel): void {
+  function showDocument(panel: vscode.WebviewPanel, pageId: PageId): void {
     const { webview } = resolveRoots();
 
     panel.webview.html = createWebviewHtml({
       template: loadTemplate(),
+      pageId,
       cspSource: panel.webview.cspSource,
       // Bound to this panel: a URI resolved against another instance's origin
       // would be refused by this one's policy.
@@ -538,25 +556,30 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
       pageId: PageId = DEFAULT_PAGE_ID,
       params: Readonly<Record<string, unknown>> = {},
       column?: number,
+      home?: string,
     ): void {
-      const selection =
-        column !== undefined &&
+      const homeKey = home ?? null;
+      const explicitTarget =
         pageId === DEFAULT_PAGE_ID &&
         typeof params["agentId"] === "string" &&
-        typeof params["conversationId"] === "string";
+        params["agentId"] !== "" &&
+        typeof params["conversationId"] === "string" &&
+        params["conversationId"] !== "";
+      const selection = explicitTarget;
       const byPage = panels.get(pageId);
+      const targetKey = instanceKeyOf(pageId, params);
       const instanceKey = selection
-        ? `${instanceKeyOf(pageId, params) ?? ""}:selected:${String(++nextSelected)}`
-        : instanceKeyOf(pageId, params);
+        ? `${targetKey ?? ""}:selected:${String(++nextSelected)}`
+        : targetKey;
       const slot = instanceKey ?? SINGLE_INSTANCE;
       const existing = selection
         ? [...(byPage?.values() ?? [])].find(
             (live) =>
-              live.panel.viewColumn === column &&
-              ((live.params["conversationId"] === params["conversationId"] &&
-                live.params["agentId"] === params["agentId"]) ||
-                (live.params["conversationId"] === undefined &&
-                  params["conversationId"] === "default")),
+              live.home === homeKey &&
+              live.targetKey === targetKey &&
+              (column === undefined || live.panel.viewColumn === column) &&
+              live.params["agentId"] === params["agentId"] &&
+              live.params["conversationId"] === params["conversationId"],
           )
         : byPage?.get(slot);
 
@@ -577,7 +600,7 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
         PANEL_VIEW_TYPE,
         typeof params["title"] === "string"
           ? params["title"]
-          : selection && typeof params["conversationId"] === "string"
+          : selection && column !== undefined && typeof params["conversationId"] === "string"
             ? `${titleFor(pageId)} · ${params["conversationId"]}`
             : titleFor(pageId),
         column ?? vscode.ViewColumn.Active,
@@ -597,7 +620,7 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
 
       // The document first: a message posted to a panel with no document has
       // nothing listening for it, and the announcement below is a message.
-      showDocument(panel);
+      showDocument(panel, pageId);
 
       // Then the two directions, before anything can be posted: a frame that
       // arrives while no outbox exists is a frame the document cannot receive,
@@ -605,9 +628,9 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
       let link: PanelLink | null = null;
 
       try {
-        link = selection
-          ? (options.createLink?.(panel, pageId, instanceKey, params) ?? null)
-          : (options.createLink?.(panel, pageId, instanceKey) ?? null);
+        // The params are how an explicit target reaches the link; dropping them
+        // on a plain open is what left the conversation page with no feed.
+        link = options.createLink?.(panel, pageId, instanceKey, params) ?? null;
       } catch (error) {
         // A link that cannot be built is the same state as a build that ships no
         // core: the panel still opens, and the log says what is missing. Throwing
@@ -692,6 +715,8 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
       byInstance.set(slot, {
         pageId,
         instanceKey,
+        home: homeKey,
+        targetKey,
         panel,
         params,
         framePath,
@@ -729,6 +754,21 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
       tellVisibility();
 
       log("PANEL_OPENED", { page: pageId });
+    },
+
+    closePage(pageId: PageId): void {
+      const byInstance = panels.get(pageId);
+
+      if (byInstance === undefined) return;
+
+      for (const live of [...byInstance.values()]) {
+        byInstance.delete(live.instanceKey ?? SINGLE_INSTANCE);
+        releasePanel(live);
+        live.panel.dispose();
+        log("PANEL_CLOSED", { page: pageId });
+      }
+
+      panels.delete(pageId);
     },
 
     async close(): Promise<void> {

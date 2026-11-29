@@ -578,6 +578,190 @@ export const en = {
 
   // ------------------------------------------------------------------ a11y
   "a11y.action.delete": "Delete",
+  // -------------------------------------------------------------- settings
+  // The settings page's wording. It composes three bodies: the settings and
+  // first-run body, the recall index and the hidden-record reader. The first
+  // takes its sentences as an injected object rather than reading keys (a host
+  // may replace the pack), so the catalogue is its source and the page's pack is
+  // built from these entries. The other two declare their own key set, and their
+  // keys are copied here so a translation can reach them at all.
+  "page.settings.title": "Settings",
+  "page.settings.firstRunTitle": "Set up Haruyuki",
+  "page.settings.provider.title": "Provider",
+  "page.settings.provider.hint":
+    "A provider connection is stored by the engine. This page shows the stored row and the host's own check, never a live connection it cannot prove.",
+  "page.settings.provider.credentials": "Credentials",
+  "page.settings.provider.secretField": "API key",
+  "page.settings.provider.baseUrlField": "Base URL",
+  "page.settings.provider.connect": "Connect",
+  "page.settings.provider.connecting": "Connecting…",
+  "page.settings.provider.disconnect": "Disconnect",
+  "page.settings.provider.disconnecting": "Disconnecting…",
+  "page.settings.provider.disconnectWarning":
+    "This removes the stored credentials for this provider. Conversations that already happened are not deleted.",
+  "page.settings.provider.disconnectConfirm": "Disconnect this provider",
+  "page.settings.provider.cancel": "Keep it",
+  "page.settings.provider.configuredStored": "Stored configuration",
+  "page.settings.provider.verifiedLive": "Checked by the host",
+  "page.settings.provider.verificationFailed": "The host's check failed",
+  "page.settings.provider.verificationUnchecked": "Not checked by the host",
+  "page.settings.provider.empty": "The engine listed no providers",
+  "page.settings.model.title": "Model",
+  "page.settings.model.empty": "The engine listed no models",
+  "page.settings.agent.title": "Agent",
+  "page.settings.agent.empty": "No agents exist yet",
+  "page.settings.agent.chosen": "chosen",
+  "page.settings.agent.personalityLabel": "Preset",
+  "page.settings.personality.memo": "Memo",
+  "page.settings.personality.tutorial": "Tutorial",
+  "page.settings.personality.blank": "Blank",
+  "page.settings.personality.linus": "Linus",
+  "page.settings.personality.kawaii": "Kawaii",
+  "page.settings.agent.create": "Create agent",
+  "page.settings.agent.creating": "Creating…",
+  "page.settings.agent.useAgent": "Continue with this agent",
+  "page.settings.agent.openConversation": "Open the conversation",
+  "page.settings.failure.read": "The settings could not be read.",
+  "page.settings.failure.save": "The engine refused the change.",
+  "page.settings.failure.effectUnconfirmed": "Sent, but a later read has not confirmed it.",
+  "page.settings.failure.applyKept": "The engine kept the previous value.",
+  "page.settings.failure.retry": "Try again",
+  "page.settings.session.title": "Session settings",
+  "page.settings.session.scopeLabel": "Session",
+  "page.settings.session.staleDiscarded": "A late answer for another session was dropped",
+  "page.settings.session.cwdLabel": "Working directory",
+  "page.settings.session.cwdApply": "Use this directory",
+  "page.settings.session.cwdApplying": "Applying…",
+  "page.settings.session.toolsetLabel": "Toolset",
+  "page.settings.session.toolsetApply": "Use this toolset",
+  "page.settings.session.toolsetApplying": "Applying…",
+  "page.settings.session.toolsetAbsent": "The engine reported no toolset catalogue",
+  "page.settings.session.toolsetUnreadable": "The toolset catalogue could not be read",
+  "page.settings.permission.label": "Permission level",
+  "page.settings.permission.unknown": "The session reported no level",
+  "page.settings.permission.readOnly": "This view does not change the level.",
+  "page.settings.permission.scopeNote":
+    "A terminal session carries its own level; changing it there does not move this session.",
+  "page.settings.permission.rulesLabel": "Permission rules",
+  "page.settings.permission.rulesNone": "No rules are in effect",
+  "page.settings.permission.rulesUnreadable": "The rules could not be read",
+  "page.settings.permission.allowAllTitle": "Every tool request is allowed without asking",
+  "page.settings.permission.allowAllBody":
+    "The session reported the level that answers every tool request without asking, so no approval prompt appears for this agent.",
+  "page.settings.permission.allowAllOnce": "Shown once per agent",
+  "page.settings.permission.allowAllDismiss": "Got it",
+  "page.settings.permission.allowAllDismissing": "Closing…",
+  "page.settings.permission.allowAllDismissFailed":
+    "The dismissal could not be recorded, so this notice stays.",
+  // The tier editor is opt-in: a host that supplies this pack gets the control
+  // on an engine that reports the session unlocked, and the warning is the only
+  // sentence between a reader and the tier that removes every later prompt.
+  "page.settings.tier.apply": "Change the level",
+  "page.settings.tier.applying": "Changing…",
+  "page.settings.tier.allowAllWarning":
+    "Every tool request would run without asking, and this session has no control that unsays it.",
+  "page.settings.tier.allowAllConfirm": "Allow every request",
+  "page.settings.tier.strict": "Ask about everything",
+  "page.settings.tier.standard": "Ask about changes",
+  "page.settings.tier.acceptEdits": "Allow file edits",
+  "page.settings.tier.unrestricted": "Allow everything",
+
+  // ---------------------------------------------------------------- recall
+  // The recall index body's keys. The module ships English defaults; these
+  // entries are what a locale provider resolves them to.
+  "page.recall.title": "Recall index",
+  "page.recall.description":
+    "Status, enablement and builds the engine reports for this agent's vector recall index.",
+  "page.recall.agentLabel": "Agent",
+  "page.recall.conversationLabel": "Conversation",
+  "page.recall.refresh": "Refresh status",
+  "page.recall.loading": "Reading the index status…",
+  "page.recall.loadFailed": "The index status could not be read.",
+  "page.recall.retry": "Try again",
+  "page.recall.toggle": "Vector recall",
+  "page.recall.enabled": "Vector recall is on",
+  "page.recall.disabled": "Vector recall is off",
+  "page.recall.ready": "Ready for queries",
+  "page.recall.notReady": "Queries fall back to lexical recall",
+  "page.recall.backendLabel": "Backend",
+  "page.recall.working": "Working…",
+  "page.recall.unknownValue": "Not reported",
+  "page.recall.spaceTitle": "Index space",
+  "page.recall.spaceEmpty": "The engine reports no index space for this agent yet.",
+  "page.recall.spaceModel": "Model",
+  "page.recall.spaceDimensions": "Dimensions",
+  "page.recall.spaceChunks": "Chunks",
+  "page.recall.spaceConversations": "Conversations",
+  "page.recall.spaceMemoryFiles": "Memory files",
+  "page.recall.spaceCoverage": "Coverage",
+  "page.recall.spaceBuiltAt": "Built",
+  "page.recall.emptyTitle": "No index has been built",
+  "page.recall.emptyDescription": "The engine has no index space for this agent yet.",
+  "page.recall.buildTitle": "Build",
+  "page.recall.buildNone": "No build has run for this agent yet.",
+  "page.recall.buildRunning": "Running",
+  "page.recall.buildCompleted": "Completed",
+  "page.recall.buildCancelled": "Cancelled",
+  "page.recall.buildFailed": "Failed",
+  "page.recall.buildProgress": "Processed chunks",
+  "page.recall.buildReportedOnly":
+    "This is the engine's report and its observable chunk counts. The engine does not expose per-conversation failures here, so completion is not a claim that every conversation was indexed.",
+  "page.recall.buildEngineFailure": "Engine failure",
+  "page.recall.build": "Build index",
+  "page.recall.rebuild": "Rebuild index",
+  "page.recall.cancel": "Cancel build",
+  "page.recall.cancelConfirmTitle": "Cancel this build?",
+  "page.recall.cancelConfirmBody":
+    "The build stops at its next checkpoint. Committed chunks are kept and the next run resumes from them.",
+  "page.recall.cancelKeep": "Keep building",
+  "page.recall.cancelConfirm": "Stop the build",
+  "page.recall.notice.enabled": "The engine accepted the change: vector recall is on.",
+  "page.recall.notice.disabled":
+    "The engine accepted the change: vector recall is off. Chunks already on disk are kept.",
+  "page.recall.notice.enableStartedBuild":
+    "The engine accepted the change and reported that it also started a build.",
+  "page.recall.notice.buildStarted":
+    "The engine accepted the build request. Progress below comes from the status read.",
+  "page.recall.notice.buildNotStarted": "The engine did not start a build.",
+  "page.recall.notice.cancelCancelled":
+    "The status read reports the build as cancelled. Committed chunks are kept.",
+  "page.recall.notice.cancelRunning":
+    "The status read still reports the build as running. Try the cancel again, or wait for the next status read.",
+  "page.recall.notice.cancelCompleted":
+    "The status read reports the build as completed, so the cancel arrived after the build finished.",
+  "page.recall.notice.cancelFailed": "The status read reports the build as failed.",
+  "page.recall.notice.cancelNone":
+    "The status read no longer reports a build for this agent, so there is nothing to cancel.",
+  "page.recall.notice.cancelReadFailed":
+    "The cancel was requested, but the status could not be re-read, so the outcome is unconfirmed.",
+  "page.recall.notice.actionFailed": "The engine refused the request.",
+  "page.recall.notice.actionFailedFallback": "The engine did not report a reason.",
+  "page.recall.notice.dismiss": "Dismiss",
+
+  // ---------------------------------------------------------------- hidden
+  "page.hidden.title": "Hidden conversations",
+  "page.hidden.description":
+    "Read-only records for one agent. Hidden conversations stay out of the normal list.",
+  "page.hidden.agentLabel": "Agent",
+  "page.hidden.refresh": "Refresh records",
+  "page.hidden.readOnly": "Read-only",
+  "page.hidden.working": "Working…",
+  "page.hidden.noAgent": "Select an agent to read hidden conversations.",
+  "page.hidden.loading": "Reading hidden conversations…",
+  "page.hidden.loadFailed": "The hidden records could not be read.",
+  "page.hidden.retry": "Try again",
+  "page.hidden.emptyTitle": "No hidden conversations",
+  "page.hidden.emptyDescription": "This agent has no hidden records.",
+  "page.hidden.listLabel": "Hidden records",
+  "page.hidden.selectPrompt": "Choose a hidden conversation to read its record.",
+  "page.hidden.transcriptLoading": "Reading the record…",
+  "page.hidden.transcriptEmpty": "This record has no messages.",
+  "page.hidden.transcriptFailed": "The record could not be read.",
+  "page.hidden.isolationRefused":
+    "The engine returned data outside the requested scope, so nothing is shown.",
+  "page.hidden.updatedLabel": "Updated",
+  "page.hidden.messagesLabel": "Messages",
+
   // -------------------------------------------------------- command surface
   "page.command.agentCreate.label": "Create agent",
   "page.command.agentCreate.desc": "Create an agent from a request body",
@@ -675,8 +859,23 @@ export const en = {
   "page.command.queueResume.desc": "Release the queue items waiting on an interruption",
   "page.command.queueStopMonitor.label": "Stop monitor",
   "page.command.queueStopMonitor.desc": "Stop a background monitor process",
+  "page.command.settingsBuildRecall.label": "Build recall index",
+  "page.command.settingsBuildRecall.desc":
+    "Rebuild the vector recall index, incrementally or in full",
+  "page.command.settingsCancelRecall.label": "Cancel recall build",
+  "page.command.settingsCancelRecall.desc":
+    "Ask the running recall build to stop at its next checkpoint",
+  "page.command.settingsDisableRecall.label": "Turn recall off",
+  "page.command.settingsDisableRecall.desc":
+    "Stop using the vector recall index without deleting it",
+  "page.command.settingsEnableRecall.label": "Turn recall on",
+  "page.command.settingsEnableRecall.desc":
+    "Use the vector recall index, building it first when none exists",
   "page.command.settingsGetExperiments.label": "Get experiments",
   "page.command.settingsGetExperiments.desc": "Read the experiment flags",
+  "page.command.settingsGetRecallStatus.label": "Recall status",
+  "page.command.settingsGetRecallStatus.desc":
+    "Read the recall index state, settings, space and last build",
   "page.command.settingsGetReflection.label": "Get reflection",
   "page.command.settingsGetReflection.desc": "Read the reflection switches",
   "page.command.settingsSetExperiment.label": "Set experiment",

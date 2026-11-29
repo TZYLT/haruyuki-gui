@@ -1,0 +1,363 @@
+/**
+ * The settings IPC boundary: who may call, which pair they may name, and which
+ * connection generation their request belongs to.
+ *
+ * The fake actions record every call, so a refusal is proven by both the reply
+ * and the absence of an engine-facing call. That distinction is the point of
+ * this module: a page must not be able to read or write another session merely
+ * by restating its ids.
+ */
+
+import { describe, expect, it, vi } from "vitest";
+
+import type { SettingsActions } from "../settings-actions.js";
+import {
+  bumpSettingsGeneration,
+  currentSettingsGeneration,
+  registerSettingsActionsIpc,
+  setSettingsGenerationSink,
+} from "../settings-actions-ipc.js";
+
+/** One registered handler, with the two methods the registrar uses. */
+class FakeIpc {
+  readonly handlers = new Map<string, (event: unknown, payload?: unknown) => unknown>();
+
+  handle(channel: string, listener: (event: unknown, payload?: unknown) => unknown): void {
+    this.handlers.set(channel, listener);
+  }
+
+  removeHandler(channel: string): void {
+    this.handlers.delete(channel);
+  }
+
+  async invoke(payload: unknown, sender: unknown = { id: 1 }): Promise<unknown> {
+    const handler = this.handlers.get("bridge:control.settings.invoke");
+
+    if (handler === undefined) throw new Error("settings handler is not registered");
+
+    return await handler({ sender }, payload);
+  }
+}
+
+/** The pair every allowed test request names. */
+const SCOPE = { agentId: "agent-1", conversationId: "default" } as const;
+
+/** A full action set whose engine-facing verbs are spies. */
+function fakeActions(): SettingsActions {
+  const settled = { ok: true, value: [] } as const;
+
+  return {
+    context: () => ({ scope: SCOPE, generation: 3 }),
+    readProviders: vi.fn(async () => settled),
+    connectProvider: vi.fn(async () => settled),
+    disconnectProvider: vi.fn(async () => settled),
+    readModels: vi.fn(async () => settled),
+    readAgents: vi.fn(async () => settled),
+    createAgent: vi.fn(async () => ({ ok: true, value: { agentId: "agent-1", name: "N" } })),
+    readAllowAllNotice: vi.fn(async () => ({ ok: true, value: "open" })),
+    dismissAllowAllNotice: vi.fn(async () => ({ ok: true, value: "dismissed" })),
+    readSession: vi.fn(async () => ({
+      ok: false,
+      failure: { phase: "read", detail: "unused" },
+    })),
+    writeCwd: vi.fn(async () => ({
+      ok: false,
+      failure: { phase: "save", detail: "unused" },
+    })),
+    writeToolset: vi.fn(async () => ({
+      ok: false,
+      failure: { phase: "save", detail: "unused" },
+    })),
+    writePermissionMode: vi.fn(async () => ({
+      ok: false,
+      failure: { phase: "save", detail: "unused" },
+    })),
+    recallRead: vi.fn(async () => ({
+      ok: false as const,
+      error: { code: "unused", message: "unused" },
+    })),
+    recallSetEnabled: vi.fn(async () => ({
+      ok: false,
+      error: { code: "unused", message: "unused" },
+    })),
+    recallBuild: vi.fn(async () => ({ ok: false, error: { code: "unused", message: "unused" } })),
+    recallCancel: vi.fn(async () => ({ ok: false, error: { code: "unused", message: "unused" } })),
+    hiddenList: vi.fn(async () => ({
+      ok: false as const,
+      error: { code: "unused", message: "unused" },
+    })),
+    hiddenRead: vi.fn(async () => ({
+      ok: false as const,
+      error: { code: "unused", message: "unused" },
+    })),
+    bindAgent: vi.fn(async () => ({ ok: true as const, pair: SCOPE })),
+  } as unknown as SettingsActions;
+}
+
+/** Mount the registrar over one fake IPC and action set. */
+function mount(
+  actions: SettingsActions = fakeActions(),
+  serving = 3,
+): {
+  readonly ipc: FakeIpc;
+  readonly actions: SettingsActions;
+  readonly dispose: () => void;
+} {
+  const ipc = new FakeIpc();
+  const dispose = registerSettingsActionsIpc({
+    ipc,
+    actions,
+    ledger: { keyOf: (sender) => (sender === null ? null : "window-1") },
+    currentScope: () => SCOPE,
+    generation: () => serving,
+  });
+
+  return { ipc, actions, dispose };
+}
+
+describe("sender and action authorisation", () => {
+  it("refuses a sender this process does not track", async () => {
+    const { ipc, actions } = mount();
+
+    const reply = await ipc.invoke({ action: "readProviders" }, null);
+
+    expect(reply).toMatchObject({ ok: false });
+    expect(actions.readProviders).not.toHaveBeenCalled();
+  });
+
+  it("refuses an action outside the closed set", async () => {
+    const { ipc, actions } = mount();
+
+    const reply = await ipc.invoke({ action: "provider.connect" });
+
+    expect(reply).toMatchObject({ ok: false });
+    expect(actions.readProviders).not.toHaveBeenCalled();
+  });
+
+  it("answers the context with the pair and generation it serves", async () => {
+    const { ipc } = mount();
+
+    expect(await ipc.invoke({ action: "context" })).toEqual({ scope: SCOPE, generation: 3 });
+  });
+});
+
+describe("scoped session requests", () => {
+  it("refuses a pair this window is not showing before the action runs", async () => {
+    const { ipc, actions } = mount();
+
+    const reply = await ipc.invoke({
+      action: "readSession",
+      request: {
+        scope: { agentId: "agent-other", conversationId: "default" },
+        generation: 3,
+      },
+    });
+
+    expect(reply).toMatchObject({ ok: false, failure: { phase: "read" } });
+    expect(actions.readSession).not.toHaveBeenCalled();
+  });
+
+  it("refuses a request stamped with the previous connection generation", async () => {
+    const { ipc, actions } = mount();
+
+    const reply = await ipc.invoke({
+      action: "writeCwd",
+      request: { scope: SCOPE, generation: 2, cwd: "C:\\work" },
+    });
+
+    expect(reply).toMatchObject({ ok: false, failure: { phase: "save" } });
+    expect(actions.writeCwd).not.toHaveBeenCalled();
+  });
+
+  it("passes an authorised write through with the same pair and generation", async () => {
+    const { ipc, actions } = mount();
+
+    await ipc.invoke({
+      action: "writePermissionMode",
+      request: { scope: SCOPE, generation: 3, mode: "strict" },
+    });
+
+    expect(actions.writePermissionMode).toHaveBeenCalledWith({
+      scope: SCOPE,
+      generation: 3,
+      mode: "strict",
+    });
+  });
+
+  it("refuses a tier outside the engine's four without calling the action", async () => {
+    const { ipc, actions } = mount();
+
+    const reply = await ipc.invoke({
+      action: "writePermissionMode",
+      request: { scope: SCOPE, generation: 3, mode: "everything" },
+    });
+
+    expect(reply).toMatchObject({ ok: false, failure: { phase: "save" } });
+    expect(actions.writePermissionMode).not.toHaveBeenCalled();
+  });
+});
+
+describe("provider and agent payloads", () => {
+  it("refuses a credential map with a non-string value before the action runs", async () => {
+    const { ipc, actions } = mount();
+
+    const reply = await ipc.invoke({
+      action: "connectProvider",
+      request: { providerId: "deepseek", fields: { apiKey: 7 } },
+    });
+
+    expect(reply).toMatchObject({ ok: false, failure: { phase: "save" } });
+    expect(actions.connectProvider).not.toHaveBeenCalled();
+  });
+
+  it("refuses a credential field that names a prototype hook", async () => {
+    const { ipc, actions } = mount();
+
+    const reply = await ipc.invoke({
+      action: "connectProvider",
+      request: {
+        providerId: "deepseek",
+        fields: { apiKey: "key", ["__proto__"]: "polluted" },
+      },
+    });
+
+    expect(reply).toMatchObject({ ok: false, failure: { phase: "save" } });
+    expect(actions.connectProvider).not.toHaveBeenCalled();
+  });
+
+  it("refuses a personality outside the engine's set", async () => {
+    const { ipc, actions } = mount();
+
+    const reply = await ipc.invoke({
+      action: "createAgent",
+      request: { personality: "invented", modelHandle: "h" },
+    });
+
+    expect(reply).toMatchObject({ ok: false, failure: { phase: "save" } });
+    expect(actions.createAgent).not.toHaveBeenCalled();
+  });
+
+  it("binds only an explicit non-empty agent id", async () => {
+    const { ipc, actions } = mount();
+
+    const refused = await ipc.invoke({ action: "bindAgent", request: { agentId: "  " } });
+
+    expect(refused).toMatchObject({ ok: false });
+    expect(actions.bindAgent).not.toHaveBeenCalled();
+
+    const bound = await ipc.invoke({
+      action: "bindAgent",
+      request: { agentId: "agent-1" },
+    });
+
+    expect(bound).toMatchObject({ ok: true, pair: SCOPE });
+    expect(actions.bindAgent).toHaveBeenCalledWith("agent-1");
+  });
+
+  it("returns a bind failure as the detail the Composer seam reads", async () => {
+    const actions = {
+      ...fakeActions(),
+      bindAgent: vi.fn(async () => ({ ok: false as const, detail: "the tier was not verified" })),
+    } as unknown as SettingsActions;
+    const { ipc } = mount(actions);
+
+    await expect(
+      ipc.invoke({ action: "bindAgent", request: { agentId: "agent-1" } }),
+    ).resolves.toEqual({ ok: false, detail: "the tier was not verified" });
+  });
+});
+
+describe("recall and hidden-record scope", () => {
+  it("refuses a recall scope for another conversation", async () => {
+    const { ipc, actions } = mount();
+
+    const reply = await ipc.invoke({
+      action: "recallRead",
+      request: {
+        scope: { agentId: "agent-1", conversationId: "other" },
+        generation: 3,
+      },
+    });
+
+    expect(reply).toMatchObject({ ok: false, error: { code: "invalid-scope" } });
+    expect(actions.recallRead).not.toHaveBeenCalled();
+  });
+
+  it("refuses hidden records that belong to another agent", async () => {
+    const { ipc, actions } = mount();
+
+    const reply = await ipc.invoke({
+      action: "hiddenList",
+      request: { agentId: "agent-other", generation: 3 },
+    });
+
+    expect(reply).toMatchObject({ ok: false, error: { code: "invalid-scope" } });
+    expect(actions.hiddenList).not.toHaveBeenCalled();
+  });
+
+  it("passes a hidden conversation id that is not the live one through the agent guard", async () => {
+    const { ipc, actions } = mount();
+
+    await ipc.invoke({
+      action: "hiddenRead",
+      request: { agentId: "agent-1", conversationId: "hidden-1", generation: 3 },
+    });
+
+    expect(actions.hiddenRead).toHaveBeenCalledWith("agent-1", "hidden-1", 3);
+  });
+
+  it("refuses a recall request stamped for the previous connection", async () => {
+    const { ipc, actions } = mount(fakeActions(), 4);
+
+    const reply = await ipc.invoke({
+      action: "recallRead",
+      request: {
+        scope: { agentId: "agent-1", conversationId: "default" },
+        generation: 3,
+      },
+    });
+
+    expect(reply).toMatchObject({ ok: false, error: { code: "invalid-scope" } });
+    expect(actions.recallRead).not.toHaveBeenCalled();
+  });
+
+  it("refuses a hidden read stamped for the previous connection", async () => {
+    const { ipc, actions } = mount(fakeActions(), 4);
+
+    const reply = await ipc.invoke({
+      action: "hiddenList",
+      request: { agentId: "agent-1", generation: 3 },
+    });
+
+    expect(reply).toMatchObject({ ok: false, error: { code: "invalid-scope" } });
+    expect(actions.hiddenList).not.toHaveBeenCalled();
+  });
+
+  it("refuses a notice dismissal for another agent", async () => {
+    const { ipc, actions } = mount();
+
+    const reply = await ipc.invoke({
+      action: "dismissAllowAllNotice",
+      request: { agentId: "agent-other" },
+    });
+
+    expect(reply).toMatchObject({ ok: false });
+    expect(actions.dismissAllowAllNotice).not.toHaveBeenCalled();
+  });
+});
+
+describe("connection generation push", () => {
+  it("moves the generation forward and wakes the installed sink", () => {
+    const seen: number[] = [];
+
+    setSettingsGenerationSink((generation) => seen.push(generation));
+
+    const before = currentSettingsGeneration();
+    const after = bumpSettingsGeneration();
+
+    expect(after).toBe(before + 1);
+    expect(seen).toEqual([after]);
+
+    setSettingsGenerationSink(null);
+  });
+});

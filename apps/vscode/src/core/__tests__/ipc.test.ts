@@ -161,6 +161,15 @@ describe("narrowHostToCore", () => {
     expect(isHostToCore(INIT)).toBe(true);
   });
 
+  it("carries a host-issued settings generation and refuses a negative one", () => {
+    expect(narrowHostToCore({ ...INIT, settingsGeneration: 4 })).toEqual({
+      ok: true,
+      message: { ...INIT, settingsGeneration: 4 },
+    });
+    expect(narrowHostToCore({ ...INIT, settingsGeneration: -1 }).ok).toBe(false);
+    expect(narrowHostToCore({ ...INIT, settingsGeneration: 1.5 }).ok).toBe(false);
+  });
+
   it("drops an absent engine version instead of forwarding undefined", () => {
     const narrowed = narrowHostToCore({
       ...INIT,
@@ -224,6 +233,34 @@ describe("narrowHostToCore", () => {
     ).toBe(false);
     expect(
       narrowHostToCore({ kind: "secure.request", requestId: "r", op: "list", key: "k" }).ok,
+    ).toBe(false);
+  });
+
+  it("accepts a complete verified scope and refuses a one-sided pair", () => {
+    expect(
+      narrowHostToCore({
+        kind: "session.scope",
+        agentId: "agent-a",
+        conversationId: "conversation-a",
+      }),
+    ).toEqual({
+      ok: true,
+      message: { kind: "session.scope", agentId: "agent-a", conversationId: "conversation-a" },
+    });
+    expect(
+      narrowHostToCore({ kind: "session.scope", agentId: null, conversationId: null }),
+    ).toEqual({
+      ok: true,
+      message: { kind: "session.scope", agentId: null, conversationId: null },
+    });
+
+    // Half a pair is not a scope: the child must not keep an old agent with a
+    // new conversation or the reverse.
+    expect(
+      narrowHostToCore({ kind: "session.scope", agentId: "agent-a", conversationId: null }).ok,
+    ).toBe(false);
+    expect(
+      narrowHostToCore({ kind: "session.scope", agentId: "", conversationId: "conversation-a" }).ok,
     ).toBe(false);
   });
 

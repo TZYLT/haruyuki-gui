@@ -9,9 +9,11 @@
  * it publishes, not how Electron launches a process.
  */
 
-import { describe, expect, it, vi } from "vitest";
+import path from "node:path";
 
-import type { CommandCall, CommandReply } from "@haruyuki/core";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { CommandCall, CommandReply, EngineSpawnSpec } from "@haruyuki/core";
 
 import {
   RUNTIME_CHANGED_CHANNEL,
@@ -36,7 +38,19 @@ import { RuntimeController, type RuntimeShellDeps } from "../shell.js";
 const fakes = vi.hoisted(() => ({
   /** The directory the picker reports as chosen. */
   picked: { canceled: false as boolean, filePaths: ["D:/engine-b"] as string[] },
+  /** Set by a case that needs the state write to fail. */
+  writeFails: false,
+  /** Set by a case that needs the candidate's spec build to fail. */
+  specFails: false,
+  /** Set by a case that needs the spec build for one home to fail. */
+  specFailHome: "",
 }));
+
+beforeEach(() => {
+  fakes.writeFails = false;
+  fakes.specFails = false;
+  fakes.specFailHome = "";
+});
 
 // The picker and the restart's spec build are this path's only Electron and
 // filesystem touchpoints; the sequence under test is what the controller
@@ -61,12 +75,23 @@ vi.mock("../selection.js", () => ({
 vi.mock("../../host-port.js", () => ({
   desktopPaths: () => ({}),
   ensurePaths: async () => undefined,
-  buildSpawnSpec: async () => ({ ok: true, spec: {} }),
+  buildSpawnSpec: async (
+    _options: unknown,
+    _paths: unknown,
+    _exists: unknown,
+    _appPath: unknown,
+    home?: string,
+  ) =>
+    fakes.specFails || (home !== undefined && home === fakes.specFailHome)
+      ? { ok: false, reason: "the watchdog is missing" }
+      : { ok: true, spec: { env: home === undefined ? {} : { HARUYUKI_HOME: home } } },
 }));
 
 vi.mock("../state.js", () => ({
   readRuntimeState: async () => ({ state: { stateVersion: 1 }, recovered: false }),
-  writeRuntimeState: async () => undefined,
+  writeRuntimeState: async () => {
+    if (fakes.writeFails) throw new Error("the state write was refused");
+  },
 }));
 
 /** The layout the controller reads; nothing it publishes depends on these paths. */
@@ -285,6 +310,34 @@ function restartableHost(next: EngineHost): EngineHost {
   } as unknown as EngineHost;
 }
 
+/**
+ * A restartable host that records every home it is asked to start.
+ *
+ * `refusedHome` is the one candidate whose trial fails; every other home
+ * succeeds, which is what a restore after the failure needs.
+ */
+function switchHost(attempts: string[], refusedHome: string | null = null): EngineHost {
+  const host: EngineHost = {
+    restartWithSpec: async (spec: EngineSpawnSpec) => {
+      const home = spec.env["HARUYUKI_HOME"] ?? "";
+      attempts.push(home);
+
+      if (home === refusedHome) {
+        return {
+          ok: false as const,
+          reason: "start-failed" as const,
+          detail: "the candidate home refused to start",
+          engineHome: home,
+        };
+      }
+
+      return { ok: true as const, host: switchHost(attempts, refusedHome) };
+    },
+  } as unknown as EngineHost;
+
+  return host;
+}
+
 describe("a restart from a settled window", () => {
   it("pushes pair A, then starting, then pair B, without a reload", async () => {
     const window = new FakeWindow();
@@ -324,5 +377,209 @@ describe("a restart from a settled window", () => {
       { agentId: "agent-a", conversationId: "default" },
       { agentId: "agent-b", conversationId: "default" },
     ]);
+  });
+
+  it("restores the previous runtime when a home candidate fails to start", async () => {
+    const window = new FakeWindow();
+    const candidate = path.resolve(fakes.picked.filePaths[0]!);
+    const previousHome = path.join("D:/user-data", "engine-home");
+    const attempts: string[] = [];
+
+    // The restart seam stops the old engine first, exactly as `restartHost`
+    // does. A failed candidate must therefore be followed by a second attempt
+    // in the previous home, or the user is left with no runtime at all.
+    const host = switchHost(attempts, candidate);
+    const controller = new RuntimeController(LAYOUT, depsFor(window));
+
+    controller.applyPlan({
+      ok: true,
+      source: "bundled",
+      bundlePath: "D:/app/engine/haruyuki.js",
+      watchdogPath: "D:/app/runtime/watchdog.cjs",
+      state: {
+        stateVersion: 1,
+        lastAppVersion: "",
+        lastVerifiedAt: "",
+        lastResult: "missing",
+      },
+      treeChecked: false,
+    });
+    controller.ready(host);
+    await controller.status();
+
+    const result = await controller.pick({ target: "home" });
+
+    expect(result).toMatchObject({ ok: false, failureKind: "start-failed" });
+    expect(result.ok === false ? result.detail : "").toContain("candidate home refused to start");
+    expect(result.ok === false ? result.detail : "").toContain("previous engine was restored");
+    expect(attempts).toEqual([candidate, previousHome]);
+    // A failure push would unmount the settings page that owns the refusal and
+    // its Retry action, even though this trial was undone.
+    expect(window.sent.filter((message) => message.channel === RUNTIME_FAILED_CHANNEL)).toEqual([]);
+
+    await expect(controller.status()).resolves.toMatchObject({
+      phase: "ready",
+      conversation: { agentId: "agent-a", conversationId: "default" },
+    });
+  });
+
+  it("publishes the terminal failure when the old runtime cannot be restored", async () => {
+    const window = new FakeWindow();
+    const candidate = path.resolve(fakes.picked.filePaths[0]!);
+    const previousHome = path.join("D:/user-data", "engine-home");
+    const attempts: string[] = [];
+
+    // Every attempt fails: the trial and the restore. With no runtime left, the
+    // failure page is the only honest answer.
+    const host = {
+      restartWithSpec: async (spec: EngineSpawnSpec) => {
+        const home = spec.env["HARUYUKI_HOME"] ?? "";
+        attempts.push(home);
+
+        return {
+          ok: false as const,
+          reason: "start-failed" as const,
+          detail: "the engine would not start",
+          engineHome: home,
+        };
+      },
+    } as unknown as EngineHost;
+    const controller = new RuntimeController(LAYOUT, depsFor(window));
+
+    controller.applyPlan({
+      ok: true,
+      source: "bundled",
+      bundlePath: "D:/app/engine/haruyuki.js",
+      watchdogPath: "D:/app/runtime/watchdog.cjs",
+      state: {
+        stateVersion: 1,
+        lastAppVersion: "",
+        lastVerifiedAt: "",
+        lastResult: "missing",
+      },
+      treeChecked: false,
+    });
+    controller.ready(host);
+    await controller.status();
+
+    const result = await controller.pick({ target: "home" });
+
+    expect(result).toMatchObject({ ok: false, failureKind: "start-failed" });
+    expect(result.ok === false ? result.detail : "").toContain("could not be restored");
+    expect(attempts).toEqual([candidate, previousHome]);
+    expect(
+      window.sent.filter((message) => message.channel === RUNTIME_FAILED_CHANNEL),
+    ).toHaveLength(1);
+    await expect(controller.status()).resolves.toMatchObject({ phase: "failed" });
+  });
+
+  it("keeps the previous ready status when the candidate spec cannot be built", async () => {
+    const window = new FakeWindow();
+    const attempts: string[] = [];
+    const controller = new RuntimeController(LAYOUT, depsFor(window));
+
+    controller.applyPlan({
+      ok: true,
+      source: "bundled",
+      bundlePath: "D:/app/engine/haruyuki.js",
+      watchdogPath: "D:/app/runtime/watchdog.cjs",
+      state: {
+        stateVersion: 1,
+        lastAppVersion: "",
+        lastVerifiedAt: "",
+        lastResult: "missing",
+      },
+      treeChecked: false,
+    });
+    controller.ready(switchHost(attempts));
+    await controller.status();
+
+    fakes.specFails = true;
+
+    const result = await controller.pick({ target: "home" });
+
+    expect(result).toMatchObject({ ok: false, failureKind: "start-failed" });
+    expect(result.ok === false ? result.detail : "").toContain("the watchdog is missing");
+    // The old runtime was never stopped, so no restart was attempted and no
+    // starting notice may replace its ready status.
+    expect(attempts).toEqual([]);
+    expect(pushedStatuses(window).filter((status) => status.phase === "starting")).toEqual([]);
+    expect(window.sent.filter((message) => message.channel === RUNTIME_FAILED_CHANNEL)).toEqual([]);
+    await expect(controller.status()).resolves.toMatchObject({
+      phase: "ready",
+      conversation: { agentId: "agent-a", conversationId: "default" },
+    });
+  });
+
+  it("publishes a terminal failure when the restore spec cannot be built", async () => {
+    const window = new FakeWindow();
+    const candidate = path.resolve(fakes.picked.filePaths[0]!);
+    const previousHome = path.join("D:/user-data", "engine-home");
+    const attempts: string[] = [];
+    const controller = new RuntimeController(LAYOUT, depsFor(window));
+
+    controller.applyPlan({
+      ok: true,
+      source: "bundled",
+      bundlePath: "D:/app/engine/haruyuki.js",
+      watchdogPath: "D:/app/runtime/watchdog.cjs",
+      state: {
+        stateVersion: 1,
+        lastAppVersion: "",
+        lastVerifiedAt: "",
+        lastResult: "missing",
+      },
+      treeChecked: false,
+    });
+    controller.ready(switchHost(attempts, candidate));
+    await controller.status();
+
+    // The candidate spec builds and its start fails; the restore's own spec then
+    // fails. There is no runtime left, so the failure page is required.
+    fakes.specFailHome = previousHome;
+
+    const result = await controller.pick({ target: "home" });
+
+    expect(result).toMatchObject({ ok: false, failureKind: "start-failed" });
+    expect(result.ok === false ? result.detail : "").toContain("could not be restored");
+    expect(attempts).toEqual([candidate]);
+    expect(
+      window.sent.filter((message) => message.channel === RUNTIME_FAILED_CHANNEL),
+    ).toHaveLength(1);
+    await expect(controller.status()).resolves.toMatchObject({ phase: "failed" });
+  });
+
+  it("restores the previous runtime when the chosen home cannot be saved", async () => {
+    const window = new FakeWindow();
+    const candidate = path.resolve(fakes.picked.filePaths[0]!);
+    const previousHome = path.join("D:/user-data", "engine-home");
+    const attempts: string[] = [];
+    const controller = new RuntimeController(LAYOUT, depsFor(window));
+
+    controller.applyPlan({
+      ok: true,
+      source: "bundled",
+      bundlePath: "D:/app/engine/haruyuki.js",
+      watchdogPath: "D:/app/runtime/watchdog.cjs",
+      state: {
+        stateVersion: 1,
+        lastAppVersion: "",
+        lastVerifiedAt: "",
+        lastResult: "missing",
+      },
+      treeChecked: false,
+    });
+    controller.ready(switchHost(attempts));
+    await controller.status();
+
+    fakes.writeFails = true;
+
+    const result = await controller.pick({ target: "home" });
+
+    expect(result).toMatchObject({ ok: false, failureKind: "start-failed" });
+    expect(result.ok === false ? result.detail : "").toContain("could not be saved");
+    expect(result.ok === false ? result.detail : "").toContain("previous engine was restored");
+    expect(attempts).toEqual([candidate, previousHome]);
+    await expect(controller.status()).resolves.toMatchObject({ phase: "ready" });
   });
 });

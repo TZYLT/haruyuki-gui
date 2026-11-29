@@ -35,6 +35,16 @@ const REPO_ROOT = path.resolve(path.dirname(SCRIPT_PATH), "..", "..");
 export const LOCK_VERSION = 1;
 
 /**
+ * The source kinds the runtime verifier accepts.
+ *
+ * `file` is a build from a checkout: it came from a directory rather than an npm
+ * release, so it records the commit instead of an integrity string. Both are
+ * accepted by `apps/desktop/src/main/runtime/lock.ts`, which ignores fields it
+ * does not know.
+ */
+export const SOURCE_KINDS = Object.freeze(["npm", "file"]);
+
+/**
  * Generate the lock for a staged runtime.
  *
  * @param {object} options
@@ -42,6 +52,8 @@ export const LOCK_VERSION = 1;
  * @param {string} options.outFile destination `runtime-lock.json`
  * @param {string} [options.sourceSpec] e.g. `haruyuki@0.6.0`
  * @param {string} [options.sourceIntegrity] optional npm integrity string
+ * @param {"npm" | "file"} [options.sourceKind] defaults to `npm`
+ * @param {string} [options.sourceCommit] the commit a `file` source was built from
  * @param {{ electron: string, node: string, modules: string }} [options.runtime]
  * @param {string} [options.builtAt]
  * @returns {Promise<object>} the lock that was written
@@ -56,6 +68,8 @@ export async function generateLock(options) {
     throw new Error(`engine package.json lacks name/version: ${engineDir}`);
   }
 
+  const sourceKind = resolveSourceKind(options.sourceKind);
+  const sourceCommit = resolveSourceCommit(sourceKind, options);
   const entry = await hashFile(bundlePath);
   const tree = await hashTree(engineDir);
   const runtime = options.runtime ?? detectRuntime();
@@ -69,8 +83,9 @@ export async function generateLock(options) {
     },
     sha256: entry.sha256,
     source: {
-      kind: "npm",
+      kind: sourceKind,
       spec: options.sourceSpec ?? `${packageJson.name}@${packageJson.version}`,
+      ...(sourceCommit === null ? {} : { commit: sourceCommit }),
       ...(options.sourceIntegrity === undefined ? {} : { integrity: options.sourceIntegrity }),
     },
     builtAt: options.builtAt ?? new Date().toISOString(),
@@ -84,6 +99,68 @@ export async function generateLock(options) {
   await rename(temporary, path.resolve(options.outFile));
 
   return lock;
+}
+
+/**
+ * Resolve and validate the recorded source kind.
+ *
+ * Defaults to `npm` so every existing caller keeps its answer, but an unknown
+ * value fails rather than falling back: a kind the runtime verifier does not know
+ * would make the packaged app refuse its own lock.
+ *
+ * @param {unknown} value
+ * @returns {"npm" | "file"}
+ */
+function resolveSourceKind(value) {
+  const kind = value ?? "npm";
+
+  if (kind !== "npm" && kind !== "file") {
+    throw new Error(
+      `unknown source kind: ${String(kind)}; expected one of ${SOURCE_KINDS.join(", ")}`,
+    );
+  }
+
+  return kind;
+}
+
+/**
+ * Resolve the commit a `file` source was built from.
+ *
+ * A build from a checkout is identified by its commit, because the version alone
+ * cannot tell it apart from an older build of the same version. An npm source has
+ * no commit to record -- its identity is the spec plus the optional integrity --
+ * so supplying one is a contradiction rather than something to ignore.
+ *
+ * @param {"npm" | "file"} kind
+ * @param {{ sourceCommit?: string, sourceIntegrity?: string }} options
+ * @returns {string | null}
+ */
+function resolveSourceCommit(kind, options) {
+  const commit = options.sourceCommit;
+
+  if (kind === "npm") {
+    if (commit !== undefined) {
+      throw new Error(
+        "an npm source carries no commit; pass --source-kind file for a build from a checkout",
+      );
+    }
+
+    return null;
+  }
+
+  if (typeof commit !== "string" || !/^[0-9a-f]{7,40}$/i.test(commit.trim())) {
+    throw new Error(
+      "a file source needs the commit it was built from: pass --source-commit <7-40 hex>",
+    );
+  }
+
+  if (options.sourceIntegrity !== undefined) {
+    throw new Error(
+      "an integrity string belongs to an npm source; a file source records its commit instead",
+    );
+  }
+
+  return commit.trim().toLowerCase();
 }
 
 /**
@@ -203,6 +280,8 @@ function parseArgs(argv) {
     outFile: path.join(REPO_ROOT, "apps", "desktop", "runtime-lock.json"),
     sourceSpec: undefined,
     sourceIntegrity: undefined,
+    sourceKind: undefined,
+    sourceCommit: undefined,
   };
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -216,10 +295,15 @@ function parseArgs(argv) {
       options.sourceSpec = nextValue(argv, (index += 1), "--source-spec");
     } else if (arg === "--source-integrity") {
       options.sourceIntegrity = nextValue(argv, (index += 1), "--source-integrity");
+    } else if (arg === "--source-kind") {
+      options.sourceKind = nextValue(argv, (index += 1), "--source-kind");
+    } else if (arg === "--source-commit") {
+      options.sourceCommit = nextValue(argv, (index += 1), "--source-commit");
     } else if (arg === "--help" || arg === "-h") {
       console.log(
         "usage: node scripts/engine/lock.mjs [--stage <dir>] [--out <file>] " +
-          "[--source-spec <spec>] [--source-integrity <sri>]",
+          "[--source-spec <spec>] [--source-integrity <sri>] " +
+          "[--source-kind npm|file] [--source-commit <sha>]",
       );
       process.exit(0);
     } else {

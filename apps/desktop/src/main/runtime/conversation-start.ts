@@ -109,11 +109,16 @@ export interface ConversationStarterOptions {
   /** The model a bootstrapped agent uses; the default is the recorded one. */
   readonly model?: string;
   /**
-   * What the engine may do without asking, for the runtime this starts.
+   * The permission tier a newly created agent starts at.
    *
    * Defaults to the shared constant rather than to the engine's own default: an
-   * omitted field means `unrestricted`, and reaching that state should take an
-   * explicit request rather than an omission.
+   * omitted field means `unrestricted` when the engine creates the agent, and
+   * reaching that state should take an explicit request rather than an omission.
+   *
+   * For an existing pair this option is used only when the caller names it. An
+   * omitted mode on a rebind sends no mode field, which is what preserves the
+   * tier already stored for the session. Sending the default on every rebind
+   * would silently undo a reader's choice after a reconnect.
    */
   readonly permissionMode?: PermissionMode;
   /** The conversation to bind; the default is the engine's agent-direct one. */
@@ -188,12 +193,21 @@ export function createConversationStarter(
           }
         : {};
 
-    // The engine's own default is `unrestricted`, in which it never asks before
-    // acting. Leaving the field out is therefore a decision to let the agent do
-    // anything without a prompt - and it is the decision that was being made by
-    // omission, which is why an approval surface had nothing to show for itself.
-    // The mode is a top-level field beside the scope ids, not part of the body.
-    body[PERMISSION_MODE_FIELD] = options.permissionMode ?? DEFAULT_PERMISSION_MODE;
+    // A newly created agent has no stored tier yet, so the safe starting value
+    // has to be sent with the creation. The engine's own default is
+    // `unrestricted`; leaving the field out there would let the agent act without
+    // a prompt, which is not what a first run should inherit by omission.
+    //
+    // An existing pair already has a stored tier (the engine loads its persisted
+    // map when the listener starts and applies `mode` only when the field is
+    // present). It is therefore left off unless this caller explicitly names one:
+    // re-sending the default on every rebind is exactly how a reader's chosen
+    // tier would be reset after a reconnect or a reopen.
+    if (known === null) {
+      body[PERMISSION_MODE_FIELD] = options.permissionMode ?? DEFAULT_PERMISSION_MODE;
+    } else if (options.permissionMode !== undefined) {
+      body[PERMISSION_MODE_FIELD] = options.permissionMode;
+    }
 
     // The engine holds a turn's pending approvals across a reconnect but answers a
     // bind that does not ask for them with an empty set, so a restarted shell drew

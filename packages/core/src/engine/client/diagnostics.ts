@@ -244,49 +244,45 @@ export type RedactionRule = {
 };
 
 /**
- * The substitutions that implement "no token, no absolute path".
+ * One credential rule, parameterised by the marker it writes.
  *
- * Order is load-bearing and is tested, in three bands:
+ * The pattern is shared verbatim between the diagnostic fence
+ * (`<redacted-token>`) and a diagnostic bundle (`[redacted]`): only the marker
+ * differs, so the shapes must not fork into two tables.
  *
- * 1. **Context-keeping credential rules first** (`Bearer`, a query value).
- *    These have to see the value while its surroundings are still intact: the
- *    `Bearer` rule keeps the header, the query rule keeps the parameter NAME,
- *    and both would lose that context if a path or opaque-run rule had already
- *    rewritten the neighbourhood.
- * 2. **Path rules next**, `file://` before the POSIX rule. An absolute path has
- *    to be replaced as ONE path: if a bare-shape token rule ran first and fired
- *    on a long random directory name, the path rule could no longer match the
- *    whole string and its tail would survive as a fragment. Replacing the path
- *    first also keeps `<path>` meaning "one path was here" instead of
- *    "a path, minus one segment that looked like a key".
- * 3. **Bare-shape token rules last** (JWT, provider key, 64-hex, opaque run).
- *    By the time they run, every absolute path is already `<path>`, so what
- *    remains is a credential standing on its own - which is exactly the shape
- *    these rules recognize.
- *
- * The `file://` rule needs its own place in band 2 because the POSIX rule's
- * lookbehind deliberately refuses a path that starts right after `/` (that
- * refusal is what keeps `https://host/a/b` and `ws://127.0.0.1:1/x` readable).
- * A `file://` URL carries a real absolute path, so it gets an explicit rule.
- *
- * The generic opaque-run rule is the safety net for "any credential that looks
- * like a long random string": 32+ characters drawn from the base64/base64url
- * alphabet, replaced only when the run contains at least one digit. The digit
- * guard keeps ordinary long identifiers (`unmodelled_stream_chunk`) and long
- * lowercase path segments from being mistaken for secrets, while a random key
- * of that length contains a digit with overwhelming probability. Leaving a
- * 32-character all-letter run alone is the deliberate residual gap: it is far
- * more likely to be an identifier a reader needs than a credential, and the
- * documented credential shapes (bearer, JWT, provider key, 32+ hex) are covered
- * by their own rules.
+ * Every run in these patterns is unbounded on purpose. A counted quantifier
+ * (`{32,}`) makes V8's regexp engine overflow its stack on a multi-megabyte
+ * single-line run - a crash record's stack can be that large - so the length
+ * that turns a match into a credential is checked in the replacement instead.
  */
-export const REDACTION_RULES: readonly RedactionRule[] = [
+interface CredentialRule {
+  /** Stable id, kept from the table this replaced. */
+  readonly id: string;
+  /** Global pattern with an unbounded run. */
+  readonly pattern: RegExp;
+  /** The replacement for one marker: a string, or a function of the matched text. */
+  readonly replacement: (marker: string) => string | ((match: string) => string);
+}
+
+/**
+ * Credential rules that keep their context: the `Bearer` header and the query
+ * parameter name stay legible.
+ *
+ * These run before the path band: they need the value while its surroundings are
+ * still intact, and a path or opaque-run rule that ran first would rewrite the
+ * neighbourhood they key on.
+ */
+const CREDENTIAL_CONTEXT_RULES: readonly CredentialRule[] = [
   {
     // The header stays, the secret goes: "Authorization: Bearer <...>" still
     // tells a reader what failed, and the value is what must not survive.
     id: "bearer-credential",
-    pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi,
-    replacement: `Bearer ${TOKEN_PLACEHOLDER}`,
+    pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi,
+    replacement: (marker) => (match: string) => {
+      const credential = match.replace(/^Bearer\s+/i, "");
+
+      return credential.length >= 8 ? `Bearer ${marker}` : match;
+    },
   },
   {
     // An endpoint may carry its token in a query string. The parameter name is
@@ -295,8 +291,28 @@ export const REDACTION_RULES: readonly RedactionRule[] = [
     id: "credential-query",
     pattern:
       /([?&](?:token|access_token|accessToken|api_key|apiKey|apikey|key|secret|password|sig|signature)=)[^&\s"'<>]*/gi,
-    replacement: `$1${TOKEN_PLACEHOLDER}`,
+    replacement: (marker) => `$1${marker}`,
   },
+];
+
+/**
+ * The path band: absolute locations, replaced whole.
+ *
+ * A path is replaced as ONE path: if a bare-shape rule ran first and fired on a
+ * long random directory name, the path rule could no longer match the whole
+ * string and its tail would survive as a fragment. Replacing the path first also
+ * keeps `<path>` meaning "one path was here" instead of "a path, minus one
+ * segment that looked like a key".
+ *
+ * These rules are deliberately not part of the credential shapes: a diagnostic
+ * bundle keeps paths home-relative (`~`) and must not have them collapsed.
+ *
+ * `file://` needs its own entry because the POSIX rule's lookbehind deliberately
+ * refuses a path that starts right after `/` (that refusal is what keeps
+ * `https://host/a/b` and `ws://127.0.0.1:1/x` readable). A `file://` URL carries
+ * a real absolute path, so it gets an explicit rule.
+ */
+const PATH_RULES: readonly RedactionRule[] = [
   {
     // An absolute path inside a file URL: the whole URL becomes a placeholder
     // only for the path part, so "file:/<path>" still says a file was involved.
@@ -328,36 +344,105 @@ export const REDACTION_RULES: readonly RedactionRule[] = [
     pattern: /(?<![\w:/\\])\/(?:[\w.@+-]+\/)+[\w.@+-]*/g,
     replacement: PATH_PLACEHOLDER,
   },
-  {
-    // A JWT: three dot-separated base64url segments. The `eyJ` prefix is the
-    // base64url encoding of `{"`, so requiring it keeps a dotted host name
-    // (`api.example.com`) from being mistaken for a credential.
-    id: "jwt",
-    pattern: /\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g,
-    replacement: TOKEN_PLACEHOLDER,
+];
+
+const JWT_RULE: CredentialRule = {
+  // A JWT: three dot-separated base64url segments. The `eyJ` prefix is the
+  // base64url encoding of `{"`, so requiring it keeps a dotted host name
+  // (`api.example.com`) from being mistaken for a credential.
+  id: "jwt",
+  pattern: /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
+  replacement: (marker) => (match: string) => {
+    const [header = "", payload = "", signature = ""] = match.slice("eyJ".length).split(".");
+
+    return header.length >= 4 && payload.length >= 8 && signature.length >= 8 ? marker : match;
   },
-  {
-    // Provider-style keys: a fixed, recognizable prefix plus a long body.
-    id: "provider-key",
-    pattern: /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]{16,}/g,
-    replacement: TOKEN_PLACEHOLDER,
-  },
-  {
-    // The engine capability token's own shape: 32 random bytes written as 64
-    // hex characters (`generateToken`). The lookarounds stop a longer hex run
-    // from being cut in half.
-    id: "hex-credential",
-    pattern: /(?<![0-9A-Za-z])[0-9a-fA-F]{32,}(?![0-9A-Za-z])/g,
-    replacement: TOKEN_PLACEHOLDER,
-  },
-  {
-    // Safety net: a long run from the base64/base64url alphabet that contains a
-    // digit. See the note above on why the digit guard exists and what it
-    // deliberately leaves alone.
+};
+
+const PROVIDER_KEY_RULE: CredentialRule = {
+  // Provider-style keys: a fixed, recognizable prefix plus a long body.
+  id: "provider-key",
+  pattern: /(?<![A-Za-z0-9])sk-[A-Za-z0-9_-]+/g,
+  replacement: (marker) => (match: string) => (match.length >= 3 + 16 ? marker : match),
+};
+
+const HEX_RULE: CredentialRule = {
+  // The engine capability token's own shape: 32 random bytes written as 64 hex
+  // characters (`generateToken`). The lookarounds stop a longer hex run from
+  // being cut in half.
+  id: "hex-credential",
+  pattern: /(?<![0-9A-Za-z])[0-9a-fA-F]+(?![0-9A-Za-z])/g,
+  replacement: (marker) => (match: string) => (match.length >= 32 ? marker : match),
+};
+
+/**
+ * Build the opaque-run safety net for one alphabet.
+ *
+ * A run is a credential only when it is long enough AND contains a digit: an
+ * all-letter run of that length is far more likely to be an identifier a reader
+ * needs, and a random key contains a digit with overwhelming probability.
+ *
+ * The alphabet is a parameter for one reason: the diagnostic fence runs this
+ * after the path band, so a `/` in a run can only belong to a credential, while
+ * a caller that keeps paths (`~`-relative) must not let a relative path be eaten
+ * as one run.
+ */
+function opaqueRunRule(alphabet: string): CredentialRule {
+  return {
     id: "opaque-credential",
-    pattern: /[A-Za-z0-9+/_-]{32,}={0,2}/g,
-    replacement: (match) => (/[0-9]/.test(match) ? TOKEN_PLACEHOLDER : match),
-  },
+    pattern: new RegExp(`[${alphabet}]+={0,2}`, "g"),
+    replacement: (marker) => (match: string) => {
+      const run = match.replace(/=+$/, "");
+
+      return run.length >= 32 && /[0-9]/.test(run) ? marker : match;
+    },
+  };
+}
+
+/** The opaque run over the full base64 alphabet, for text whose paths are gone. */
+const OPAQUE_RUN_RULE = opaqueRunRule("A-Za-z0-9+/_-");
+
+/** The same rule minus `/`, for text whose relative paths must survive. */
+const OPAQUE_RUN_PATH_SAFE_RULE = opaqueRunRule("A-Za-z0-9+_-");
+
+/** Bare-shape rules, in the order they must run. */
+const CREDENTIAL_SHAPE_RULES: readonly CredentialRule[] = [
+  JWT_RULE,
+  PROVIDER_KEY_RULE,
+  HEX_RULE,
+  OPAQUE_RUN_RULE,
+];
+
+/** The same shapes for text whose relative paths must survive. */
+const CREDENTIAL_SHAPE_RULES_PATH_SAFE: readonly CredentialRule[] = [
+  JWT_RULE,
+  PROVIDER_KEY_RULE,
+  HEX_RULE,
+  OPAQUE_RUN_PATH_SAFE_RULE,
+];
+
+/** Bind one credential rule to a marker, in the shape {@link REDACTION_RULES} needs. */
+function bindCredentialRule(rule: CredentialRule, marker: string): RedactionRule {
+  return { id: rule.id, pattern: rule.pattern, replacement: rule.replacement(marker) };
+}
+
+/**
+ * The substitutions that implement "no token, no absolute path".
+ *
+ * Order is load-bearing and is tested, in three bands:
+ *
+ * 1. **Context-keeping credential rules first** (`Bearer`, a query value).
+ * 2. **Path rules next**, `file://` before the POSIX rule.
+ * 3. **Bare-shape token rules last** (JWT, provider key, 64-hex, opaque run).
+ *
+ * The credential rules themselves are defined once, above, and are shared with
+ * {@link redactCredentialShapes}: only the marker differs between a diagnostic
+ * record and a diagnostic bundle.
+ */
+export const REDACTION_RULES: readonly RedactionRule[] = [
+  ...CREDENTIAL_CONTEXT_RULES.map((rule) => bindCredentialRule(rule, TOKEN_PLACEHOLDER)),
+  ...PATH_RULES,
+  ...CREDENTIAL_SHAPE_RULES.map((rule) => bindCredentialRule(rule, TOKEN_PLACEHOLDER)),
 ];
 
 /** One encoder for the module; `TextEncoder` is stateless, so sharing is safe. */
@@ -428,6 +513,59 @@ export function redactDiagnosticText(text: string): string {
 
     // `String.replace` with a global pattern starts at 0 and resets `lastIndex`,
     // so the shared compiled patterns are safe to reuse across calls.
+    redacted =
+      typeof replacement === "string"
+        ? redacted.replace(rule.pattern, replacement)
+        : redacted.replace(rule.pattern, (match: string) => replacement(match));
+  }
+
+  return redacted;
+}
+
+/** Options of {@link redactCredentialShapes}. */
+export interface CredentialShapesOptions {
+  /** What a removed credential becomes; defaults to {@link TOKEN_PLACEHOLDER}. */
+  readonly placeholder?: string;
+}
+
+/**
+ * Remove credentials from text that must keep its paths.
+ *
+ * This is the credential half of the fence, exported so a second consumer (the
+ * Desktop diagnostic bundle) states the same shapes instead of copying them.
+ * Two differences from {@link redactDiagnosticText} are the point:
+ *
+ * - the path band is not applied, because a bundle keeps the home directory
+ *   relative (`~`) and a collapsed `<path>` would destroy that structure;
+ * - the marker is the caller's, because a bundle already documents `[redacted]`
+ *   while a diagnostic record documents `<redacted-token>`.
+ *
+ * The shapes come from the same definitions `redactDiagnosticText` uses. That
+ * function keeps its own order (context rules, then the path band, then the bare
+ * shapes) so a path is replaced as one path before a credential rule can
+ * fragment it.
+ *
+ * Pure and total: any string in, a string at most as long out.
+ *
+ * @param text the text to clean
+ * @param options the marker to write
+ * @returns the same text with credentials replaced, and every path untouched
+ */
+export function redactCredentialShapes(
+  text: string,
+  options: CredentialShapesOptions = {},
+): string {
+  const marker = options.placeholder ?? TOKEN_PLACEHOLDER;
+  const rules: readonly CredentialRule[] = [
+    ...CREDENTIAL_CONTEXT_RULES,
+    ...CREDENTIAL_SHAPE_RULES_PATH_SAFE,
+  ];
+
+  let redacted = text;
+
+  for (const rule of rules) {
+    const replacement = rule.replacement(marker);
+
     redacted =
       typeof replacement === "string"
         ? redacted.replace(rule.pattern, replacement)

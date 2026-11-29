@@ -573,12 +573,12 @@ describe("the acknowledgement frame name (trap 1)", () => {
 /* ------------------------------------------------------------------------- */
 
 describe("scope travels in the carrier its wire uses (trap 4)", () => {
-  it("uses a nested runtime object for the thirteen runtime-carrier capabilities", () => {
+  it("uses a nested runtime object for the eighteen runtime-carrier capabilities", () => {
     // Red when: the scope is written at the top level for these. Their wires
     // declare `runtime` and not `agent_id`, so the ids would arrive in fields the
     // engine does not read.
     const carriers = CAPABILITY_NAMES.filter((name) => scopeCarrierOf(name) === "runtime");
-    expect(carriers).toHaveLength(13);
+    expect(carriers).toHaveLength(18);
 
     for (const name of carriers) {
       const frame = parseFrame(frameOf(requestFor(name), "minted-1"));

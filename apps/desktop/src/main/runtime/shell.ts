@@ -17,12 +17,12 @@ import type { CommandErrorCode } from "@haruyuki/core";
 import type { CrashRecord } from "../crash/records.js";
 import { classifyStartFailure, type EngineStartFailureFacts } from "../home-conflict.js";
 import { desktopPaths, buildSpawnSpec, ensurePaths } from "../host-port.js";
-import { startEngineHost, type EngineHost } from "../supervision/engine-host.js";
+import { startEngineHost, stopEngineHost, type EngineHost } from "../supervision/engine-host.js";
 import { startShellEngine, type ShellEngineDeps } from "../supervision/engine-lifecycle.js";
 import type { SupervisionLog } from "../supervision/errors.js";
 import type { QuitSupervisor } from "../supervision/quit.js";
+import { ENGINE_HOME_DIR } from "../supervision/spawn-spec.js";
 import {
-  registerRuntimeChannels,
   type RuntimeChannelHost,
   type RuntimePickRequest,
   type RuntimePickResult,
@@ -41,16 +41,6 @@ import {
   resolveShellConversation,
   type ConversationCommandInvoker,
 } from "./conversation.js";
-import { registerConversationHistoryIpc } from "./conversation-history.js";
-import { registerCompactionIpc } from "./compaction-ipc.js";
-import { registerTopicIpc } from "./topics.js";
-import { registerApprovalAnswerIpc } from "./approval-answer.js";
-import {
-  registerConversationListIpc,
-  registerConversationSendIpc,
-  registerDiagIpc,
-  registerDraftIpc,
-} from "./page-channels.js";
 import { sendMessage, type SendResult } from "./conversation-send.js";
 import {
   createConversationStarter,
@@ -58,7 +48,16 @@ import {
   type ConversationStarter,
 } from "./conversation-start.js";
 import { openLogsDirectory } from "./log.js";
+import {
+  HomeSettings,
+  homeSwitchDetail,
+  homeSwitchFailureKind,
+  type HomeRestoreOutcome,
+  type HomeStartOutcome,
+} from "./home-settings.js";
 import { computeRuntimeLayout, type RuntimeLayout } from "./layout.js";
+import { registerPageIpc } from "./page-ipc.js";
+import { showHomeDirectoryDialog } from "./settings-home-ipc.js";
 import { selectBundle } from "./selection.js";
 import { readRuntimeState, writeRuntimeState } from "./state.js";
 import { pushFailure, pushStatus } from "./status-push.js";
@@ -124,6 +123,8 @@ export interface RuntimeShellDeps {
    * sent, and only the local bookkeeping is skipped.
    */
   readonly resolveApproval?: (requestId: string, approved: boolean) => boolean;
+  /** Whether an agent still needs its first verified settings bind. */
+  readonly isAgentPending?: (agentId: string) => Promise<boolean>;
   /**
    * Told the moment a send has bound a runtime.
    *
@@ -185,6 +186,10 @@ export class RuntimeController implements RuntimeChannelHost {
   private engineDir: string | undefined;
   /** The home a previous pick chose; `undefined` means the documented default. */
   private homeDir: string | undefined;
+  /** Whether a trial restart stopped the engine this controller held. */
+  private trialStopped = false;
+  /** The home transaction; the channel layer reuses this instance rather than a second one. */
+  readonly homes: HomeSettings;
   /** The pair resolution this readiness started, so `status` can answer after it. */
   private settling: Promise<void> | null = null;
   /** Which ready transition the in-flight resolution belongs to. */
@@ -216,6 +221,18 @@ export class RuntimeController implements RuntimeChannelHost {
     this.layout = layout;
     this.deps = deps;
     this.statusValue = { phase: "starting", appVersion: deps.appVersion };
+    this.homes = new HomeSettings({
+      statePath: layout.statePath,
+      defaultHome: path.join(deps.userData, ENGINE_HOME_DIR),
+      explicit: () => this.homeDir,
+      remember: (home) => {
+        this.homeDir = home;
+      },
+      start: (home) => this.startAt(home),
+      restore: (home) => this.restoreAt(home),
+      closed: () => deps.quitSupervisor?.isQuitting() ?? false,
+      onLog: deps.onLog,
+    });
   }
 
   /**
@@ -282,6 +299,18 @@ export class RuntimeController implements RuntimeChannelHost {
 
     const primary = currentShellConversation();
     const known = target ?? primary;
+
+    // Binding a pending agent here would omit `mode` and adopt the engine
+    // default; only the settings handoff initializes it.
+    if (known !== null && (await this.deps.isAgentPending?.(known.agentId)) === true) {
+      return {
+        ok: false,
+        code: "COMMAND_CAPABILITY_UNAVAILABLE",
+        engineText: null,
+        detail: "this agent's first conversation must be opened from Settings before sending",
+      };
+    }
+
     let starter: ConversationStarter;
 
     if (
@@ -425,6 +454,7 @@ export class RuntimeController implements RuntimeChannelHost {
       location.engineDir,
       "external",
       location.version,
+      this.homes.current(),
     );
 
     if (!result.ok) {
@@ -439,24 +469,13 @@ export class RuntimeController implements RuntimeChannelHost {
   }
 
   /**
-   * Ask for another directory to hold the engine's state and restart there.
-   *
-   * This is the answer to a home another process owns: the bundle is still the
-   * one that was verified, only the directory the engine writes into changes.
-   * The choice is persisted before the restart so a later launch keeps it, and
-   * the restart goes through `startWith`, which is the one seam that publishes
-   * a start's outcome.
-   *
-   * @returns what the page should show; a dismissed dialog changes nothing
+   * Ask for another directory and restart there; `recover` keeps the old empty
+   * directory path available, which discovery adoption alone would refuse.
    */
   private async pickHome(): Promise<RuntimePickResult> {
-    const picked = await dialog.showOpenDialog(this.deps.window, {
-      title: "Choose a directory for the engine's data",
-      buttonLabel: "Use this directory",
-      properties: ["openDirectory", "createDirectory"],
-    });
+    const chosen = await showHomeDirectoryDialog(this.deps.window);
 
-    if (picked.canceled || picked.filePaths.length === 0) {
+    if (chosen === null) {
       return {
         ok: false,
         failureKind: "home-in-use",
@@ -466,34 +485,35 @@ export class RuntimeController implements RuntimeChannelHost {
       };
     }
 
-    const chosen = path.resolve(picked.filePaths[0]!);
+    const result = await this.homes.recover(path.resolve(chosen));
 
-    // Choosing the directory that is already in use is not an answer to the
-    // conflict; reporting it as one would restart into the same refusal.
-    if (chosen === this.homeDir) {
+    if (!result.ok) {
       return {
         ok: false,
-        failureKind: "home-in-use",
-        detail: "The chosen directory is the one already in use.",
-        homeDir: chosen,
+        failureKind: homeSwitchFailureKind(result),
+        detail: homeSwitchDetail(result),
+        homeDir: result.home,
       };
     }
 
-    const read = await readRuntimeState(this.layout.statePath);
-    const state = { ...read.state, engineHomeDir: chosen };
+    return {
+      ok: true,
+      engineDir: this.engineDir ?? path.dirname(this.bundlePath!),
+      homeDir: result.home,
+    };
+  }
 
-    await writeRuntimeState(this.layout.statePath, state).catch(() => undefined);
-
-    this.homeDir = chosen;
-
+  /** Start the verified bundle with one home; `HomeSettings` owns the transaction. */
+  private async startAt(home: string): Promise<HomeStartOutcome> {
     const bundlePath = this.bundlePath;
 
     if (bundlePath === undefined) {
       return {
         ok: false,
-        failureKind: "start-failed",
-        detail: "No engine bundle has been chosen yet; pick an engine folder first.",
-        homeDir: chosen,
+        failure: {
+          kind: "start-failed",
+          detail: "No engine bundle has been chosen yet; pick an engine folder first.",
+        },
       };
     }
 
@@ -502,22 +522,35 @@ export class RuntimeController implements RuntimeChannelHost {
       this.engineDir ?? path.dirname(bundlePath),
       this.source,
       this.engineVersion,
+      home,
+      { deferFailure: true },
     );
 
-    if (!result.ok) {
-      return {
-        ok: false,
-        failureKind: result.failure.kind,
-        ...(result.failure.detail === undefined ? {} : { detail: result.failure.detail }),
-        ...(result.failure.homeDir === undefined ? {} : { homeDir: result.failure.homeDir }),
-      };
-    }
+    return result.ok ? { ok: true } : { ok: false, failure: result.failure };
+  }
 
-    return {
-      ok: true,
-      engineDir: this.engineDir ?? path.dirname(bundlePath),
-      homeDir: chosen,
-    };
+  /** Put the previous runtime back after a trial start or a failed save. */
+  private async restoreAt(home: string): Promise<HomeRestoreOutcome> {
+    if (this.host === null || !this.trialStopped) return { ok: true, state: "not-needed" };
+    if (this.deps.quitSupervisor?.isQuitting() === true)
+      return { ok: false, detail: "the application is quitting" };
+
+    const bundlePath = this.bundlePath;
+    if (bundlePath === undefined)
+      return { ok: false, detail: "no engine bundle has been chosen yet" };
+
+    const result = await this.startWith(
+      bundlePath,
+      this.engineDir ?? path.dirname(bundlePath),
+      this.source,
+      this.engineVersion,
+      home,
+      { publishPreflightFailure: true },
+    );
+
+    return result.ok
+      ? { ok: true, state: "restored" }
+      : { ok: false, detail: result.failure.detail };
   }
 
   /**
@@ -536,6 +569,7 @@ export class RuntimeController implements RuntimeChannelHost {
       this.layout.engineDir,
       "bundled",
       undefined,
+      this.homes.current(),
     );
 
     return result.ok ? { ok: true } : { ok: false, detail: result.failure.detail };
@@ -740,6 +774,8 @@ export class RuntimeController implements RuntimeChannelHost {
     engineDir: string,
     source: RuntimeSource,
     version: string | undefined,
+    home: string | undefined,
+    options: { readonly deferFailure?: boolean; readonly publishPreflightFailure?: boolean } = {},
   ): Promise<{ ok: true } | { ok: false; failure: RuntimeFailure }> {
     this.source = source;
     this.bundlePath = bundlePath;
@@ -750,25 +786,32 @@ export class RuntimeController implements RuntimeChannelHost {
       this.engineVersion = version;
     }
 
-    // Before the first await: a window whose watch has stopped, or is stopped by
-    // the ready answer it already has, learns from this push that the runtime it
-    // was reading is gone. `publishReady` stays silent on purpose -- the pair it
-    // would carry is the cleared one, and pushing that would wipe the pair a
-    // window got from its boot URL.
-    this.publishStarting();
-
     if (this.host !== null) {
-      const spec = await this.buildSpec(bundlePath);
+      const spec = await this.buildSpec(bundlePath, home);
+      if (!spec.ok) {
+        this.trialStopped = false;
+        if (options.publishPreflightFailure === true) this.fail(spec.failure);
+        return { ok: false, failure: spec.failure };
+      }
 
-      if (!spec.ok) return { ok: false, failure: spec.failure };
-
+      this.publishStarting();
+      this.trialStopped = true;
       const result = await this.host.restartWithSpec(spec.spec);
 
       if (!result.ok) {
         const failure = await this.failureOfStart(result, engineDir);
-        this.fail(failure);
+
+        // A home trial restores the runtime; a terminal push here would unmount the
+        // settings page that owns the refusal. A failed restore still publishes.
+        if (options.deferFailure !== true) this.fail(failure);
+
         return { ok: false, failure };
       }
+
+      const accepted = this.deps.quitSupervisor?.setHost(result.host) ?? true;
+
+      if (!accepted)
+        return { ok: false, failure: await this.stopAfterQuit(result.host, engineDir) };
 
       // The composition root owns the command path, and the pair is resolved
       // through it, so the new host has to be published to it first: asked before
@@ -779,13 +822,15 @@ export class RuntimeController implements RuntimeChannelHost {
       return { ok: true };
     }
 
+    // Before the first await: tell a stopped watch the runtime it read is gone.
+    this.publishStarting();
     const result = await startEngineHost({
       userData: this.deps.userData,
       appVersion: this.deps.appVersion,
       appPath: this.deps.appPath,
       bundlePath,
       resolveWatchdog: () => this.layout.watchdogPath,
-      ...(this.homeDir === undefined ? {} : { engineHomeDir: this.homeDir }),
+      ...(home === undefined ? {} : { engineHomeDir: home }),
       onLog: this.deps.onLog,
       onCrash: this.deps.onCrash,
     });
@@ -798,20 +843,26 @@ export class RuntimeController implements RuntimeChannelHost {
 
     const accepted = this.deps.quitSupervisor?.setHost(result.host) ?? true;
 
-    if (!accepted) {
-      const failure: RuntimeFailure = {
-        kind: "start-failed",
-        detail: "The engine was stopped because the app is quitting.",
-        engineDir: engineDir,
-        logPath: this.layout.logsDir,
-      };
-      this.fail(failure);
-      return { ok: false, failure };
-    }
+    if (!accepted) return { ok: false, failure: await this.stopAfterQuit(result.host, engineDir) };
 
     this.deps.onHost(result.host);
     this.ready(result.host);
     return { ok: true };
+  }
+
+  /** Stop a child that started after the quit already ran, and publish why. */
+  private async stopAfterQuit(host: EngineHost, engineDir: string): Promise<RuntimeFailure> {
+    await stopEngineHost(host).catch(() => undefined);
+    const failure: RuntimeFailure = {
+      kind: "start-failed",
+      detail: "The engine was stopped because the app is quitting.",
+      engineDir,
+      logPath: this.layout.logsDir,
+    };
+
+    this.fail(failure);
+
+    return failure;
   }
 
   /**
@@ -834,6 +885,7 @@ export class RuntimeController implements RuntimeChannelHost {
   /** Build a spec against the real layout; `buildSpawnSpec` owns the shape. */
   private async buildSpec(
     bundlePath: string,
+    home: string | undefined,
   ): Promise<
     | { ok: true; spec: import("@haruyuki/core").EngineSpawnSpec }
     | { ok: false; failure: RuntimeFailure }
@@ -847,7 +899,7 @@ export class RuntimeController implements RuntimeChannelHost {
       paths,
       existsSync,
       this.deps.appPath,
-      this.homeDir,
+      home,
     );
 
     if (!built.ok) {
@@ -881,50 +933,17 @@ export async function startRuntimeShell(deps: RuntimeShellDeps): Promise<void> {
     logsDir: deps.logsDir,
   });
   const controller = new RuntimeController(layout, deps);
-  registerRuntimeChannels(deps.ipcMain, controller);
-  // The history page's provider is the command client in `deps`, which exists
-  // before the engine does, so the channel is answerable while the runtime is
-  // still starting: a request then comes back as a refusal the page can show,
-  // not as a missing handler.
-  registerConversationHistoryIpc({ ipc: deps.ipcMain, invoke: deps.commands });
-  // The topic index, for the same provider and the same reason: the parse lives in
-  // the main process because the renderer may not value-import the Node packages,
-  // and the handler is registered here so a request arriving before the engine is
-  // ready is refused rather than missing.
-  registerTopicIpc({ ipc: deps.ipcMain, invoke: deps.commands });
-
-  // Compaction shares the command client with the two above, and for the same
-  // reason: the client outlives any one page, so the channel is registered where
-  // the runtime is assembled rather than where a page opens.
-  registerCompactionIpc({ ipc: deps.ipcMain, invoke: deps.commands });
-
-  // The two channels a page uses itself. Answerable before the engine is ready,
-  // because the page mounts before the child is up: a draft it reads then is the
-  // one from last time, and a send it makes comes back as a refusal it can show.
-  registerConversationSendIpc({
+  registerPageIpc({
     ipc: deps.ipcMain,
+    window: deps.window,
+    runtime: controller,
+    homes: controller.homes,
+    commands: deps.commands,
     send: (text, target) => controller.send(text, target),
+    log: deps.onLog,
+    ...(deps.resolveApproval === undefined ? {} : { resolveApproval: deps.resolveApproval }),
+    ...(deps.drafts === undefined ? {} : { drafts: deps.drafts }),
   });
-  registerConversationListIpc(deps.ipcMain, deps.commands);
-
-  // The renderer's only way to reach this log. A page that cannot say anything
-  // leaves a defect invisible in the file a support bundle collects.
-  registerDiagIpc({ ipc: deps.ipcMain, log: (code, detail) => deps.onLog(code, detail) });
-  // The answer to a waiting approval, on the same routing rule as a send: the
-  // page holds the decision, and the main process has the command path. The
-  // answer names its own agent and conversation because the request may belong
-  // to a subagent, and the reader's current conversation is not that agent.
-  registerApprovalAnswerIpc({
-    ipc: deps.ipcMain,
-    invoke: deps.commands,
-    // Told only after a send that succeeded, so the waiting row leaves the live
-    // set the moment it is answered instead of waiting for the engine to stop
-    // listing it. Without this the bar stays up and can be pressed twice.
-    onDelivered: deps.resolveApproval ?? (() => undefined),
-  });
-  if (deps.drafts !== undefined) {
-    registerDraftIpc({ ipc: deps.ipcMain, channel: deps.drafts });
-  }
 
   const plan = await prepareRuntime({ layout, appVersion: deps.appVersion });
 

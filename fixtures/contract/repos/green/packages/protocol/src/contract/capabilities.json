@@ -170,7 +170,7 @@
       "scope": "conversation",
       "shape": "request-response",
       "detail": true,
-      "notes": "wire sync replays runtime state; sync_response returns only when request_id is set and the replay itself arrives as state frames"
+      "notes": "wire sync replays runtime state; sync_response returns only when request_id is set and the replay itself arrives as state frames; force_device_status replays a scope-matched device status ahead of the reply, which is how an untracked change_device_state is confirmed"
     },
     {
       "name": "conversation.update",
@@ -443,6 +443,42 @@
       "notes": "wire monitor_stop kills a running background monitor process owned by one runtime scope; grouped with the queue domain as background task control"
     },
     {
+      "name": "settings.buildRecall",
+      "wire": "embedding_build",
+      "since": "0.6.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire embedding_build launches an index build for one agent runtime scope and answers started with the build_id to cancel; a build already owned by this process is refused with started:false and a reason, and per-unit failures never reach the reply"
+    },
+    {
+      "name": "settings.cancelRecall",
+      "wire": "embedding_cancel",
+      "since": "0.6.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire embedding_cancel asks the live build, or the one named by build_id, to stop at its next checkpoint and answers cancelled; committed chunks are kept, and the terminal state must be re-read because a request made before the build directory exists is refused"
+    },
+    {
+      "name": "settings.disableRecall",
+      "wire": "embedding_disable",
+      "since": "0.6.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire embedding_disable writes only the enabled flag and answers enabled; a build already running keeps going to completion, so stopping it is a separate command"
+    },
+    {
+      "name": "settings.enableRecall",
+      "wire": "embedding_enable",
+      "since": "0.6.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire embedding_enable turns the index on and answers enabled with build_started; enabling while no space exists also starts the first build, and a reason explains why none started"
+    },
+    {
       "name": "settings.getExperiments",
       "wire": "get_experiments",
       "since": "0.6.0",
@@ -450,6 +486,15 @@
       "shape": "request-response",
       "detail": true,
       "notes": "wire get_experiments reads the feature-flag snapshot; the command carries no runtime scope because experiments are device-wide"
+    },
+    {
+      "name": "settings.getRecallStatus",
+      "wire": "embedding_status",
+      "since": "0.6.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire embedding_status reads the index for one agent runtime scope in one round-trip: enabled and ready flags, resolved settings, the active space, the last build and the last failure; an engine with nothing configured still answers success with a null space"
     },
     {
       "name": "settings.getReflection",
@@ -539,7 +584,7 @@
       "scope": "conversation",
       "shape": "request-response",
       "detail": true,
-      "notes": "wire update_toolset sets the toolset preference (auto, default, codex, gemini) for one conversation runtime"
+      "notes": "wire update_toolset sets the toolset preference (auto, default, codex, letta, none) for one conversation runtime; the reply carries the concrete current_toolset and the preference that produced it"
     },
     {
       "name": "topic.list",

@@ -203,6 +203,50 @@ export const CAPABILITY_NAMES: readonly CapabilityName[] = Object.freeze(
 const CAPABILITY_NAME_SET: ReadonlySet<string> = new Set<string>(CAPABILITY_NAMES);
 
 /**
+ * Capabilities whose only renderer-facing owner is a narrow action module.
+ *
+ * The generic command channel is deliberately a passthrough, and the Composer,
+ * history and terminal pages need that. These capabilities do not: provider
+ * credentials, explicit agent creation, the recall switch, the session settings
+ * read/writes and the explicit conversation bind all have a narrow route that
+ * checks the sender, the pair and the connection generation first. A renderer
+ * that could name them on the generic channel would skip those checks, so the
+ * desktop command authorisation refuses them before dispatch.
+ *
+ * This is a route classification, not a shape or a scope. It lives with the
+ * capability vocabulary because that is the one table a shell may read without
+ * writing a wire id down; the shell's guard compares names, never wire strings.
+ */
+export const SETTINGS_ROUTE_CAPABILITIES: ReadonlySet<CapabilityName> = new Set<CapabilityName>([
+  "agent.create",
+  "agent.createPreset",
+  // Mutating another agent is an explicit settings action. These are blocked on
+  // the generic channel; the main process keeps its own compensating delete,
+  // which goes through the dispatcher rather than this renderer-facing gate.
+  "agent.delete",
+  "agent.secretApply",
+  "agent.update",
+  // The hidden-record identity proof. Normal history reads `message.list` and
+  // `conversation.list` directly; only the hidden transcript needs this
+  // unscoped row read, and it belongs with the settings surface that owns the
+  // hidden-record action.
+  "conversation.get",
+  "conversation.switch",
+  "conversation.sync",
+  "device.setState",
+  "model.list",
+  "provider.connect",
+  "provider.disconnect",
+  "provider.listConnected",
+  "settings.buildRecall",
+  "settings.cancelRecall",
+  "settings.disableRecall",
+  "settings.enableRecall",
+  "settings.getRecallStatus",
+  "toolset.update",
+]);
+
+/**
  * Decide the completion mode for one capability.
  *
  * `shape` decides the duplex edge first: both directions on one wire means no

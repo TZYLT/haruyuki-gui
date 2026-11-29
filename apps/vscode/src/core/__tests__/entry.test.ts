@@ -170,10 +170,10 @@ beforeAll(() => {
   cpSync(wsDir, path.join(root, "node_modules", "ws"), { recursive: true, dereference: true });
 
   const { buildSync } = requireFromCore("esbuild") as {
-    buildSync: (options: Record<string, unknown>) => void;
+    buildSync: (options: Record<string, unknown>) => { outputFiles: { contents: Uint8Array }[] };
   };
 
-  buildSync({
+  const built = buildSync({
     entryPoints: [path.join(APP_ROOT, "src", "core", "entry.ts")],
     bundle: true,
     format: "esm",
@@ -183,7 +183,17 @@ beforeAll(() => {
     // `ws` stays external, exactly as the build script keeps it.
     external: ["ws"],
     logLevel: "silent",
+    // The native esbuild binary is refused write access outside the workspace on
+    // this host, while this test process may write anywhere. Ask esbuild for the
+    // bytes and write the artifact here instead of depending on %TEMP% being
+    // writable for the bundler.
+    write: false,
   });
+  const bundle = built.outputFiles[0];
+
+  if (bundle === undefined) throw new Error("esbuild produced no bundle for the core entry");
+
+  writeFileSync(entry, bundle.contents);
 
   writeFileSync(engineFile, engineDouble(), "utf8");
 
@@ -464,10 +474,10 @@ describe("the core child entry", () => {
     const onlyExports = path.join(root, "exports-only.mjs");
 
     const { buildSync } = requireFromCore("esbuild") as {
-      buildSync: (options: Record<string, unknown>) => void;
+      buildSync: (options: Record<string, unknown>) => { outputFiles: { contents: Uint8Array }[] };
     };
 
-    buildSync({
+    const built = buildSync({
       entryPoints: [path.join(APP_ROOT, "src", "core", "main.ts")],
       bundle: true,
       format: "esm",
@@ -475,7 +485,15 @@ describe("the core child entry", () => {
       target: "node24",
       outfile: onlyExports,
       logLevel: "silent",
+      // Written below with `writeFileSync`: the esbuild binary cannot create
+      // files under this host's default %TEMP% (see the beforeAll bundle).
+      write: false,
     });
+    const bundle = built.outputFiles[0];
+
+    if (bundle === undefined) throw new Error("esbuild produced no exports-only bundle");
+
+    writeFileSync(onlyExports, bundle.contents);
 
     const child = fork(onlyExports, { stdio: ["ignore", "pipe", "pipe", "ipc"], cwd: root });
 

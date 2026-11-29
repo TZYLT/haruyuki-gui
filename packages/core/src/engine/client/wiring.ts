@@ -41,6 +41,12 @@ import { duplicateIdError } from "./channel-errors";
 import { OutboundDedupe } from "./dedupe";
 import type { ChannelFactory, ChannelOpenContext } from "./pool";
 import { createChannelPool as createPool } from "./pool";
+import {
+  createSubmittedCredentialRegistry,
+  redactProviderErrorFrame,
+  submittedProviderCredentials,
+} from "./provider-error-redaction";
+import type { SubmittedCredentialRegistry } from "./provider-error-redaction";
 import { buildFrame } from "./send";
 import { openTransport } from "./transport";
 import type { EngineTransport, TransportOptions } from "./transport";
@@ -315,6 +321,7 @@ function correlationIdOf(request: CommandRequest, mint: () => string): string | 
 export function createWiredChannelFactory(
   source: { readonly endpoint: Endpoint | null },
   options: WiringOptions = {},
+  submittedCredentials: SubmittedCredentialRegistry = createSubmittedCredentialRegistry(),
 ): ChannelFactory {
   const open = options.open ?? openTransport;
 
@@ -426,9 +433,22 @@ export function createWiredChannelFactory(
       transport.isOpen &&
       currentConnections.get(context.agentId) === connectionId;
 
+    // One list for both fences. The channel erases these values from a stored
+    // diagnostic, and the ingress below erases them from a provider error the
+    // engine echoed back inside a frame. Two lists would be two chances for one
+    // of them to fall behind, so the token is read once here.
+    const secrets: readonly string[] = [endpoint.token];
+
     const engine: EngineChannel = createChannel({
       agentId: context.agentId,
       write: (request, requestId) => {
+        // The one production place the submitted provider key passes through:
+        // the connect command is written here by both shells' settings actions.
+        // Remembering the exact value is what lets the frame ingress below mask
+        // a key no shape rule recognizes. The list lives in this client's memory
+        // only - no diagnostic, no log, no file.
+        submittedCredentials.remember(submittedProviderCredentials(request));
+
         const frame = buildFrame(request, {}, requestId);
         const live = transport;
         if (live === null) {
@@ -445,7 +465,7 @@ export function createWiredChannelFactory(
       },
       // The token, and only the token: the channel never holds the endpoint, it
       // only knows what to erase from a diagnostic.
-      secrets: [endpoint.token],
+      secrets,
       reader: options.reader ?? createFrameReader(),
       ...(options.probe === undefined ? {} : { probe: options.probe }),
       ...(options.knownEventTypes === undefined
@@ -504,7 +524,16 @@ export function createWiredChannelFactory(
             return;
           }
 
-          engine.ingest(frame.raw);
+          // Last step before the kernel: a provider's own failure text can quote
+          // the credential it rejected, and this is the only place in production
+          // where that text is still a whole frame. Redacting here is what makes
+          // the fence hold for every consumer at once - the merge, the content
+          // model, both shells, the renderer - instead of asking each of them to
+          // remember it. The function returns the same string for a frame with
+          // nothing to hide, so normal text and the envelope are untouched.
+          engine.ingest(
+            redactProviderErrorFrame(frame.raw, [...secrets, ...submittedCredentials.values()]),
+          );
         });
         opened.onClose((reason) => {
           if (closed) {
@@ -639,7 +668,8 @@ export function createWiredChannelPool(
   source: { readonly endpoint: Endpoint | null },
   options: WiringOptions & { readonly clock?: ChannelOpenContext["clock"] } = {},
 ): ChannelPool {
-  const createChannelFor = createWiredChannelFactory(source, options);
+  const submittedCredentials = createSubmittedCredentialRegistry();
+  const createChannelFor = createWiredChannelFactory(source, options, submittedCredentials);
 
   // The concrete class is returned as the frozen interface: callers must not be
   // able to reach `open`, `unconnected` or the entries map through the type.

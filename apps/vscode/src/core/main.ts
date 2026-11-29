@@ -141,6 +141,8 @@ export type CoreMainOptions = {
    * they are frames like any other.
    */
   readonly onSessionRequest?: SessionRequestConsumer;
+  /** The host-confirmed active pair, when this build carries settings writes. */
+  readonly onSessionScope?: (agentId: string | null, conversationId: string | null) => void;
   /** Override for the parent-pid cadence. */
   readonly watchdogIntervalMs?: number;
   /** Override for the process boundary; used by tests. */
@@ -564,6 +566,9 @@ export function runCoreMain(options: CoreMainOptions): CoreRunner {
         return;
       case "session.request":
         onSessionRequest(message.payload);
+        return;
+      case "session.scope":
+        options.onSessionScope?.(message.agentId, message.conversationId);
     }
   }
 

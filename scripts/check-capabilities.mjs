@@ -66,6 +66,10 @@ const ALLOWLIST = new Map([
   // sending happens once per message.
   ["apps/desktop/src/main/runtime/conversation-start.ts", ["conversation.switch"]],
   ["apps/desktop/src/main/runtime/conversation-send.ts", ["message.send"]],
+  // The settings create path's one compensation: an agent created at the engine
+  // whose durable marker could not be written is deleted before its id is
+  // exposed, so a local failure does not leave an agent no route can initialize.
+  ["apps/desktop/src/main/command/settings-cleanup.ts", ["agent.delete"]],
   ["apps/vscode/src/host/conversation-send.ts", ["conversation.switch", "message.send"]],
   ["apps/vscode/src/host/panel-abort.ts", ["message.abort"]],
   // The panel reaches the same three calls through one module, so the names stay

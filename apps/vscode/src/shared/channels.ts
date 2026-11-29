@@ -29,6 +29,9 @@ export const COMMAND_OPEN_PANEL = "haruyuki.openPanel";
  */
 export const COMMAND_OPEN_PANEL_BESIDE = "haruyuki.openPanelBeside";
 
+/** Command that opens the settings page in a panel. Declared in `package.json`. */
+export const COMMAND_OPEN_SETTINGS = "haruyuki.openSettings";
+
 /**
  * The activity-bar view. The activity-bar container itself cannot carry a
  * command, so this id is what the tree view is created with and the click

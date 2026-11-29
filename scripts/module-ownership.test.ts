@@ -86,6 +86,23 @@ function makeTree(files: Record<string, string>): string {
 }
 
 /**
+ * A synthetic scan root with the given sources and a policy that only checks
+ * barrels and unresolved imports.
+ *
+ * @param files repo-relative path to file contents
+ * @returns absolute temp tree root
+ */
+function gateTree(files: Record<string, string>): string {
+  return makeTree({
+    ...files,
+    "scripts/module-ownership.json": JSON.stringify({
+      modules: [],
+      barrels: { forbid: true, allow: [] },
+    }),
+  });
+}
+
+/**
  * Remove a temp tree bottom-up. Junctions and symbolic links are unlinked, never
  * followed, so the target tree is left untouched.
  *
@@ -116,11 +133,37 @@ function removeTree(root: string): void {
 }
 
 /**
+ * Environment for a gate run against a synthetic tree.
+ *
+ * `makeTree` builds a standalone tree, but a temporary directory is not always
+ * outside this repository: on a Windows host where a native tool may only write
+ * inside the workspace, `TMP` has to point at a workspace directory, and then
+ * `git check-ignore` discovers the enclosing repository and its ignore rules mark
+ * every synthetic file as ignored. The gate would correctly refuse to report PASS
+ * on an empty source set, which reads as a gate failure instead of a test that put
+ * its tree in the wrong place. Stopping discovery at the tree's parent keeps the
+ * synthetic tree standalone wherever `TMP` points.
+ *
+ * The committed fixtures under `fixtures/ownership` deliberately rely on the
+ * enclosing repository (the `.gitignore` case), so only this helper adds the
+ * ceiling; runGateAt does not.
+ *
+ * @param root absolute tree root
+ * @returns the child environment for a gate run
+ */
+function gateEnvFor(root: string): NodeJS.ProcessEnv {
+  return { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(root) };
+}
+
+/**
  * @param root absolute tree root
  * @returns exit code plus combined stdout/stderr
  */
 function runOwnershipGateAt(root: string): GateRun {
-  const result = spawnSync(process.execPath, [GATE, "--root", root], { encoding: "utf8" });
+  const result = spawnSync(process.execPath, [GATE, "--root", root], {
+    encoding: "utf8",
+    env: gateEnvFor(root),
+  });
 
   return {
     status: result.status,
@@ -249,11 +292,127 @@ describe("check-module-ownership: subpath exports (D1)", () => {
         barrels: { forbid: true, allow: [] },
       }),
     });
-    const result = spawnSync(process.execPath, [GATE, "--root", tree], { encoding: "utf8" });
-    const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+    const result = runOwnershipGateAt(tree);
 
-    expect(result.status, output).toBe(1);
-    expect(output).toContain("@haruyuki/ui/not-exported");
+    expect(result.status, result.output).toBe(1);
+    expect(result.output).toContain("@haruyuki/ui/not-exported");
+  });
+});
+
+/**
+ * `vscode` is injected by the VS Code extension host, not installed under
+ * node_modules, so the resolver alone reports it unresolved. These cases pin the
+ * allowance to the extension host entry's own bundle: the entry and the modules
+ * it imports may use it, and every other location still refuses.
+ */
+describe("check-module-ownership: the VS Code host module (vscode)", () => {
+  it("passes when the extension host entry and the modules it bundles import vscode", () => {
+    const root = gateTree({
+      "apps/vscode/package.json": JSON.stringify({
+        name: "@haruyuki/vscode",
+        engines: { vscode: "^1.144.0" },
+      }),
+      "apps/vscode/src/extension.ts":
+        'import * as vscode from "vscode";\n' +
+        'import { tree } from "./host/tree.js";\n' +
+        "export const entry = [vscode, tree] as const;\n",
+      "apps/vscode/src/host/tree.ts":
+        'import * as vscode from "vscode";\nexport const tree = vscode.window;\n',
+    });
+
+    const run = runOwnershipGateAt(root);
+
+    expect(run.status, run.output).toBe(0);
+    expect(run.output).toContain("PASS");
+  });
+
+  it("still refuses vscode outside apps/vscode", () => {
+    const root = gateTree({
+      "packages/core/src/rogue.ts":
+        'import * as vscode from "vscode";\nexport const rogue = vscode;\n',
+    });
+
+    const run = runOwnershipGateAt(root);
+
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toMatch(/ unresolved /);
+    expect(run.output).toContain('"vscode" in packages/core/src/rogue.ts:1');
+  });
+
+  it("still refuses vscode in the webview document, which is not the host bundle", () => {
+    const root = gateTree({
+      "apps/vscode/src/extension.ts": "export const entry = 1;\n",
+      "apps/vscode/src/webview/main.ts":
+        'import * as vscode from "vscode";\nexport const page = vscode;\n',
+    });
+
+    const run = runOwnershipGateAt(root);
+
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toMatch(/ unresolved /);
+    expect(run.output).toContain('"vscode" in apps/vscode/src/webview/main.ts:1');
+  });
+
+  it("still refuses vscode in the core child entry, which is its own bundle", () => {
+    const root = gateTree({
+      "apps/vscode/src/extension.ts": "export const entry = 1;\n",
+      "apps/vscode/src/core/entry.ts":
+        'import * as vscode from "vscode";\nexport const child = vscode;\n',
+    });
+
+    const run = runOwnershipGateAt(root);
+
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toMatch(/ unresolved /);
+    expect(run.output).toContain('"vscode" in apps/vscode/src/core/entry.ts:1');
+  });
+
+  it("still refuses vscode in a module both apps/vscode bundles reach", () => {
+    // host/core-host.ts and the core child both import core/ipc.ts, so the module
+    // is in two bundles. The child is a plain Node process: the host API is not
+    // there, so a shared module cannot rely on it.
+    const root = gateTree({
+      "apps/vscode/src/extension.ts":
+        'import { channel } from "./core/ipc.js";\nexport const entry = channel;\n',
+      "apps/vscode/src/core/entry.ts":
+        'import { channel } from "./ipc.js";\nexport const child = channel;\n',
+      "apps/vscode/src/core/ipc.ts":
+        'import * as vscode from "vscode";\nexport const channel = vscode.window;\n',
+    });
+
+    const run = runOwnershipGateAt(root);
+
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toMatch(/ unresolved /);
+    expect(run.output).toContain('"vscode" in apps/vscode/src/core/ipc.ts:1');
+  });
+
+  it("still refuses vscode when the tree has no extension host entry", () => {
+    // No entry means no bundle means nothing the host could inject.
+    const root = gateTree({
+      "apps/vscode/src/host/tree.ts":
+        'import * as vscode from "vscode";\nexport const tree = vscode.window;\n',
+    });
+
+    const run = runOwnershipGateAt(root);
+
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toMatch(/ unresolved /);
+    expect(run.output).toContain('"vscode" in apps/vscode/src/host/tree.ts:1');
+  });
+
+  it("still refuses a vscode subpath imported by the host entry", () => {
+    // Only the bare module is injected; a subpath is a real missing dependency.
+    const root = gateTree({
+      "apps/vscode/src/extension.ts":
+        'import * as api from "vscode/extensions";\nexport const entry = api;\n',
+    });
+
+    const run = runOwnershipGateAt(root);
+
+    expect(run.status, run.output).toBe(1);
+    expect(run.output).toMatch(/ unresolved /);
+    expect(run.output).toContain('"vscode/extensions" in apps/vscode/src/extension.ts:1');
   });
 });
 

@@ -28,6 +28,16 @@ exists for it yet.
 
 ### Added
 
+- **Settings in Desktop and VS Code.** Connect DeepSeek with an API key,
+  pick an engine-listed model and select or create an agent before opening the
+  conversation composer. The settings page also lets you choose an engine home
+  and saves the choice after a successful start.
+- **Settings for the selected conversation.** View permission rules, change the
+  working directory or toolset, and change the permission level when the engine
+  reports that it is unlocked. The level that bypasses approvals requires
+  separate confirmation. Where supported, manage the recall index and view
+  hidden conversations for the selected agent in a read-only transcript.
+
 - **Conversation slash commands.** Type `/` or submit `/help` to find commands in
   the composer. `/compact` opens the existing compaction preview. When the engine
   advertises `/reload`, its reply appears in the conversation that started the

@@ -157,6 +157,22 @@ describe("readRuntimeLock", () => {
       problem: "invalid",
     });
   });
+
+  it("accepts the commit a build-from-checkout source records", async () => {
+    // The generator records `kind: "file"` plus the commit for an artifact built
+    // from a checkout, so the shipped lock must stay readable here: a packaged
+    // start that rejected its own lock would fail on every launch.
+    const { root, lock } = await fixture();
+    const file = path.join(root, "runtime-lock.json");
+    const fromCheckout = {
+      ...lock,
+      source: { kind: "file", spec: "haruyuki@0.6.0", commit: "e89ca6491635" },
+    };
+
+    await writeFile(file, JSON.stringify(fromCheckout), "utf8");
+
+    await expect(readRuntimeLock(file)).resolves.toEqual({ ok: true, lock: fromCheckout });
+  });
 });
 
 describe("verifyRuntime", () => {

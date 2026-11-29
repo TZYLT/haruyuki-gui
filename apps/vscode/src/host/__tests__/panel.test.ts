@@ -112,9 +112,7 @@ vi.mock("vscode", () => {
         const viewStateListeners = new Set<
           (event: { webviewPanel: { visible: boolean } }) => void
         >();
-        // The document's own messages: `ready`, `command.invoke`, `terminal.ack`
-        // and `action`. A panel with no listener here is a panel that opens and
-        // then answers nothing, which looks exactly like a blank document.
+        // The document's own messages: a panel with no listener answers nothing.
         const messageListeners = new Set<(raw: unknown) => void>();
         const index = editor.panels.length + 1;
 
@@ -127,8 +125,7 @@ vi.mock("vscode", () => {
         const panel: FakePanel = {
           options,
           webview: {
-            // A per-instance origin, which is the reason this cannot be a
-            // constant: another panel's origin would be refused by this policy.
+            // A per-instance origin: another panel's would be refused.
             cspSource: `https://panel${String(index)}.vscode-cdn.net`,
             get html(): string {
               return html;
@@ -287,8 +284,7 @@ function createHost(
     extensionUri: { fsPath: EXTENSION_ROOT } as never,
     language,
     log: (code) => lines.push(code),
-    // The real template is read from the installed extension; a test supplies
-    // the shape the bundler writes so it needs no build of its own.
+    // The real template is read from the installed extension.
     readTemplate: () =>
       '<html><head></head><body><div id="root"></div>' +
       '<script type="module" src="./assets/index-x.js"></script></body></html>',
@@ -361,11 +357,76 @@ describe("panel host", () => {
     host.open();
     host.open();
 
-    // One creation and two reveals: the second and third opens name the same
-    // instance -- no params means the page's own default -- so they reach the tab
-    // that is already showing it rather than building a second document.
+    // Two reveals: no params names the page's existing default instance.
     expect(editor.panels).toHaveLength(1);
     expect(editor.panels[0]?.revealed).toBe(2);
+  });
+
+  it("passes the page params to the link on a plain open", () => {
+    const link = vi.fn(() => ({ receive: () => undefined, dispose: () => undefined }));
+    const { host } = createHost("zh-cn", link as never);
+
+    host.open("conversation", { agentId: "agent-a", conversationId: "default" });
+
+    expect(link).toHaveBeenCalledWith(
+      expect.anything(),
+      "conversation",
+      expect.stringMatching(/^default:selected:\d+$/),
+      { agentId: "agent-a", conversationId: "default" },
+    );
+  });
+
+  it("closes only the conversation page's panels", () => {
+    const { host } = createHost();
+
+    host.open("conversation", { agentId: "agent-a", conversationId: "default" });
+    host.open("settings");
+    host.closePage?.("conversation");
+
+    expect(editor.panels.map((panel) => panel.disposeCalls)).toEqual([1, 0]);
+  });
+
+  it("keeps the same target in a different engine home in its own panel", () => {
+    const { host } = createHost();
+    host.open(
+      "conversation",
+      { agentId: "agent-a", conversationId: "default" },
+      undefined,
+      "home-a",
+    );
+    host.open(
+      "conversation",
+      { agentId: "agent-a", conversationId: "default" },
+      undefined,
+      "home-b",
+    );
+
+    expect(editor.panels).toHaveLength(2);
+
+    host.open(
+      "conversation",
+      { agentId: "agent-a", conversationId: "default" },
+      undefined,
+      "home-b",
+    );
+
+    expect(editor.panels).toHaveLength(2);
+    expect(editor.panels[0]?.revealed).toBe(0);
+    expect(editor.panels[1]?.revealed).toBe(1);
+  });
+
+  it("keeps a different agent's same conversation in its own panel", () => {
+    const { host } = createHost();
+    host.open("conversation", { agentId: "agent-a", conversationId: "default" });
+    host.open("conversation", { agentId: "agent-b", conversationId: "default" });
+
+    expect(editor.panels).toHaveLength(2);
+
+    host.open("conversation", { agentId: "agent-a", conversationId: "default" });
+
+    expect(editor.panels).toHaveLength(2);
+    expect(editor.panels[0]?.revealed).toBe(1);
+    expect(editor.panels[1]?.revealed).toBe(0);
   });
 
   it("opens a second panel for a second instance of one page", () => {
@@ -374,9 +435,7 @@ describe("panel host", () => {
     host.open("conversation", { conversationId: "conv-a" });
     host.open("conversation", { conversationId: "conv-b" });
 
-    // Two conversations are two instances, so they are two tabs. This is the
-    // rule the page contract states and this host now mirrors: the page id alone
-    // is not the identity, its instance key is.
+    // Two conversations are two tabs; the page id alone is not the identity.
     expect(editor.panels).toHaveLength(2);
     expect(editor.panels.map((panel) => panel.revealed)).toEqual([0, 0]);
   });
@@ -396,12 +455,13 @@ describe("panel host", () => {
 
   it("treats a named split view as an instance of its own", () => {
     const { host } = createHost();
-
-    host.open("conversation", { conversationId: "conv-a" });
-    host.open("conversation", { conversationId: "conv-a", split: true, splitOf: "right" });
-
-    // The page's own key for the second view is the conversation plus the split's
-    // name, so opening the same conversation beside itself is a second tab.
+    host.open("conversation", { agentId: "agent-a", conversationId: "conv-a" });
+    host.open("conversation", {
+      agentId: "agent-a",
+      conversationId: "conv-a",
+      split: true,
+      splitOf: "right",
+    });
     expect(editor.panels).toHaveLength(2);
   });
 
@@ -411,8 +471,7 @@ describe("panel host", () => {
     host.open("patterns", { section: "components" });
     host.open("patterns", { section: "layout" });
 
-    // A page with no instance rule has no way to tell two tabs apart, so params
-    // never turn it into a second one; the reveal is the answer, not a copy.
+    // A page with no instance rule keeps one tab; the reveal is the answer.
     expect(editor.panels).toHaveLength(1);
     expect(editor.panels[0]?.revealed).toBe(1);
   });
@@ -430,8 +489,7 @@ describe("panel host", () => {
     host.open("tree", { path: "/a" });
     host.open("tree", { path: "/b" });
 
-    // A rule the caller supplies is the whole identity: two paths are two tabs,
-    // and each is revealed by the open that names it again.
+    // An injected rule is the whole identity: two paths are two tabs.
     expect(editor.panels).toHaveLength(2);
     expect(editor.panels.map((panel) => panel.revealed)).toEqual([1, 1]);
   });
@@ -444,9 +502,7 @@ describe("panel host", () => {
     host.open("tree", { path: "/a" });
     host.open("tree", { path: "/b" });
 
-    // A null key means "these params name no instance"; treating each set as its
-    // own instance would open tabs nothing could tell apart, so the second open
-    // reveals the page's one tab.
+    // A null key names no instance, so the second open reveals the one tab.
     expect(editor.panels).toHaveLength(1);
     expect(editor.panels[0]?.revealed).toBe(1);
   });
@@ -463,11 +519,7 @@ describe("panel host", () => {
   it("opens the conversation page when the caller names none", () => {
     const { host } = createHost();
 
-    // Every entry point in this shell -- the command, the tree item, the status
-    // bar -- calls `open` with no argument and means the page that talks to the
-    // engine. Which page that is has to be observable through the public surface,
-    // so the proof is a reveal: naming the same page afterwards must find the
-    // panel this call created rather than building a second one.
+    // Every entry point calls `open` with no argument and means the engine page.
     host.open();
     host.open("conversation");
 
@@ -481,8 +533,7 @@ describe("panel host", () => {
     host.open("conversation");
     host.open("tree");
 
-    // Two pages are two documents: each shows its own page, so neither can be
-    // the other's tab.
+    // Two pages are two documents, not each other's tab.
     expect(editor.panels).toHaveLength(2);
     expect(editor.panels[0]?.revealed).toBe(0);
     expect(editor.panels[1]?.revealed).toBe(0);
@@ -497,8 +548,7 @@ describe("panel host", () => {
     host.open("tree");
     host.open("conversation");
 
-    // The failure this prevents is two tabs of one page, which is two drafts of
-    // one reply and no way to tell which one the core is answering.
+    // Two tabs of one page would be two drafts of one reply.
     expect(editor.panels).toHaveLength(2);
     expect(editor.panels[0]?.revealed).toBe(2);
     expect(editor.panels[1]?.revealed).toBe(1);
@@ -519,9 +569,7 @@ describe("panel host", () => {
   it("falls back to the product name for a page with no title", () => {
     const { host } = createHost("zh-cn", undefined, { conversation: "Conversation" });
 
-    // A page added ahead of its name still opens: a tab called "Haruyuki" is
-    // wrong in a way the user can read and report, a tab that does not open is
-    // not.
+    // An unregistered page still opens under the product name.
     host.open("tree");
 
     expect(created()[0]?.title).toBe(PANEL_TITLE);
@@ -530,8 +578,7 @@ describe("panel host", () => {
   it("retains the webview context at the creation site", () => {
     createHost().host.open();
 
-    // The editor reads this once, when it creates the panel; there is no later
-    // call that could turn it on, so the assertion has to be about that object.
+    // The editor reads this once, at panel creation.
     expect(createdOptions()[0]?.["retainContextWhenHidden"]).toBe(true);
     expect(createdOptions()[0]?.["enableScripts"]).toBe(true);
   });
@@ -581,6 +628,19 @@ describe("panel host", () => {
     expect(editor.panels[0]?.webview.html).toContain('data-locale="ja"');
   });
 
+  it("labels each document with the page the host opened", () => {
+    const { host } = createHost();
+
+    host.open("settings");
+    host.open("patterns", { section: "components" });
+
+    // The page identity is written before the bundle runs, so a settings tab
+    // cannot mount the conversation page and then be revealed as itself on a
+    // second command.
+    expect(editor.panels[0]?.webview.html).toContain('data-page-id="settings"');
+    expect(editor.panels[1]?.webview.html).toContain('data-page-id="patterns"');
+  });
+
   it("replaces the panel after it has been closed", () => {
     const { host } = createHost();
 
@@ -606,12 +666,7 @@ describe("panel host", () => {
 
     editor.panels[0]?.fireDispose();
 
-    // The surviving page keeps its document, its replay point, its visibility
-    // subscription and its document subscription, and its entry is still in the
-    // map: the one that closed is dropped by key, not by "some panel closed".
-    // Clearing the map here is the shape a single handle produces, and it makes
-    // the next open of the page the user is still looking at build a second
-    // document behind its back.
+    // Only the closed page is dropped; the survivor keeps its entry and streams.
     expect(editor.panels[0]?.messageListeners).toBe(0);
     expect(editor.panels[0]?.viewStateListeners).toBe(0);
     expect(editor.panels[1]?.messageListeners).toBe(1);
@@ -665,9 +720,7 @@ describe("panel host", () => {
     host.open("conversation", { conversationId: "conv-b" });
     host.open("tree");
 
-    // The key is what lets the composition root keep one link per panel: two
-    // documents of one page are two links, and a link keyed by page alone would
-    // let the second tab's link dispose the first's.
+    // One link per panel, not per page.
     expect(built).toEqual([
       { pageId: "conversation", instanceKey: "conv-a" },
       { pageId: "conversation", instanceKey: "conv-b" },
@@ -703,8 +756,6 @@ describe("panel host", () => {
     host.open("conversation");
     host.open("tree");
 
-    // The map has to be empty after `close`, not merely holding disposed panels:
-    // a stale entry would answer the next open with a reveal into a dead tab.
     expect(created()).toHaveLength(2);
     expect(editor.calls.filter((call) => call.member === "reveal")).toHaveLength(0);
   });
@@ -760,9 +811,7 @@ describe("panel host", () => {
 
     const panel = editor.panels[0];
 
-    // Two subscriptions and not one: the replay edge is what puts the panel back
-    // in sync after a return to the tab, and the flags are what the page reads to
-    // know it is on screen and in front. Both must be gone afterwards.
+    // The replay edge and the flags are separate subscriptions, both released.
     expect(panel?.viewStateListeners).toBe(2);
 
     await host.close();
@@ -883,9 +932,6 @@ describe("panel host: the document's messages", () => {
 
     createHost("zh-cn", sink.factory).host.open();
 
-    // Without this subscription the editor has nowhere to deliver `ready`,
-    // `command.invoke`, `terminal.ack` or `action`, and the panel opens and then
-    // answers nothing -- which is exactly a blank document with no error.
     expect(editor.panels[0]?.messageListeners).toBe(1);
     expect(editor.calls.some((call) => call.member === "onDidReceiveMessage")).toBe(true);
   });

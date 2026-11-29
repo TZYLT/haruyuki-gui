@@ -17,8 +17,10 @@
  * does not add members.
  */
 
+import type { HomeDiscovery } from "@haruyuki/core";
 import type { Block } from "@haruyuki/protocol";
 
+import type { RuntimeFailureKind } from "./runtime.js";
 import { RUNTIME_CHANNELS } from "./runtime-channels.js";
 
 /**
@@ -131,6 +133,167 @@ export const DROPPED_FILES_CHANNEL = "bridge:control.resource.dropped" as const;
 export interface DroppedFileReport {
   readonly entries: readonly { name: string; path?: string }[];
 }
+
+/**
+ * The three channels behind the settings page's engine-home section.
+ *
+ * They are split into three because they answer three different questions and
+ * have three different effects: discovery reads the filesystem and changes
+ * nothing, the picker opens the platform's directory chooser and changes
+ * nothing, and only confirmation restarts the engine and writes the choice.
+ * One "home" channel with a verb field would make it possible to send the
+ * writing verb by accident from a path whose job was to look.
+ *
+ * The picked candidate travels from the picker to discovery in the main
+ * process, not through the renderer: a payload naming an arbitrary directory
+ * would let a compromised renderer offer a folder the user never chose. The
+ * renderer only names a candidate when it confirms one the discovery returned.
+ *
+ * The names follow the bridge grammar exactly (`<channel>.<domain>.<action>`,
+ * three segments after the prefix); a fourth segment would be refused by the
+ * preload's shape check before the handler ran.
+ */
+export const HOME_SETTINGS_CHANNELS = {
+  discover: "bridge:control.home.discover",
+  pick: "bridge:control.home.pick",
+  confirm: "bridge:control.home.confirm",
+} as const;
+
+/**
+ * The settings page's production-action pair.
+ *
+ * One request channel carries the narrow verbs the shared page injects; the
+ * reply is that action's own result, not a second envelope. The push channel is
+ * the host's connection generation: the page must discard readings from before a
+ * reconnect, and only this process knows when that boundary was crossed.
+ *
+ * The verbs are named by the page's own action set rather than by capability:
+ * a renderer that sent a capability name could address the engine directly, and
+ * the authorisation this process performs is about the page's session, not about
+ * a wire id.
+ */
+export const SETTINGS_CHANNELS = {
+  invoke: "bridge:control.settings.invoke",
+  changed: "bridge:control.settings.changed",
+} as const;
+
+/**
+ * Every verb the settings channel accepts.
+ *
+ * Closed on purpose: an unknown action is refused before any engine call, so a
+ * typo cannot become a second, undocumented route.
+ */
+export const SETTINGS_ACTION_NAMES = [
+  "context",
+  "readProviders",
+  "connectProvider",
+  "disconnectProvider",
+  "readModels",
+  "readAgents",
+  "createAgent",
+  "readAllowAllNotice",
+  "dismissAllowAllNotice",
+  "readSession",
+  "writeCwd",
+  "writeToolset",
+  "writePermissionMode",
+  "recallRead",
+  "recallSetEnabled",
+  "recallBuild",
+  "recallCancel",
+  "hiddenList",
+  "hiddenRead",
+  "bindAgent",
+] as const;
+
+/** One accepted action name. */
+export type SettingsActionName = (typeof SETTINGS_ACTION_NAMES)[number];
+
+/** One settings request: the verb and its unread payload. */
+export interface SettingsInvokeRequest {
+  readonly action: SettingsActionName;
+  readonly request?: unknown;
+}
+
+/** The pair a settings reading belongs to, in the page's spelling. */
+export interface SettingsScope {
+  readonly agentId: string;
+  readonly conversationId: string;
+}
+
+/**
+ * What the renderer needs before it can stamp a request.
+ *
+ * `scope === null` means the host has not bound a session; `generation` is the
+ * host's reconnect boundary and changes whenever the connection behind the page
+ * is replaced or re-established.
+ */
+export interface SettingsContext {
+  readonly scope: SettingsScope | null;
+  readonly generation: number;
+}
+
+/** Why a discovery request produced no view. */
+export type HomeDiscoverFailure = "bad-request" | "read-failed";
+
+/**
+ * The current home and the candidates, or why they could not be read.
+ *
+ * `discovery` is the shared model both shells render, not a desktop-specific
+ * projection: the standard terminal home, the picked folder and the active one
+ * are classified by the same rules the editor shell uses. Nothing in this
+ * payload is active; a reader must call `confirm` with one candidate path.
+ */
+export type HomeDiscoverReply =
+  | { readonly ok: true; readonly discovery: HomeDiscovery }
+  | { readonly ok: false; readonly reason: HomeDiscoverFailure; readonly detail: string };
+
+/**
+ * The native chooser's answer.
+ *
+ * A cancellation is a normal result rather than a failure: the user dismissed a
+ * dialog, and a page that drew an error for that would be telling them they did
+ * something wrong.
+ */
+export type HomePickReply =
+  | { readonly ok: true; readonly path: string }
+  | { readonly ok: false; readonly canceled: true }
+  | { readonly ok: false; readonly canceled: false; readonly detail: string };
+
+/** A confirmation: the exact candidate path the page rendered. */
+export interface HomeConfirmRequest {
+  /**
+   * One of the `path` values discovery returned.
+   *
+   * The main process never resolves this against another directory and never
+   * trims it: the transaction compares the string with the candidates it
+   * offered, so a path typed by hand is refused as not offered.
+   */
+  readonly path: string;
+}
+
+/**
+ * What happened to a confirmed home.
+ *
+ * On failure `home` is the selection that remains in force when the transaction
+ * knows it, and `null` when the request failed before one was read. `restored`
+ * is reported separately because "the choice was refused" and "the previous
+ * engine came back" are different facts: a failed trial that could not restore
+ * leaves the user with no engine, and the page has to be able to say so.
+ */
+export type HomeConfirmReply =
+  | { readonly ok: true; readonly home: string }
+  | {
+      readonly ok: false;
+      readonly reason:
+        "refused" | "start-failed" | "save-failed" | "closed" | "bad-request" | "request-failed";
+      readonly home: string | null;
+      readonly detail: string;
+      readonly failureKind?: RuntimeFailureKind;
+      readonly refusal?: string;
+      readonly restored?: "restored" | "not-needed" | "failed";
+      readonly restoreDetail?: string;
+    };
 
 /**
  * The per-machine display preferences the renderer may change: density, theme mode
@@ -493,6 +656,15 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // survive the window closing.
   BRIDGE_CHANNEL_NAMES.draftRead,
   BRIDGE_CHANNEL_NAMES.draftWrite,
+  // The settings page's engine-home section. Three channels, not one verb
+  // channel: discovery and the native picker never change the active home, and
+  // the separate confirmation names exactly the candidate path the page drew.
+  ...Object.values(HOME_SETTINGS_CHANNELS),
+  // The shared settings page's verbs and its connection-generation push. The
+  // page is mounted above the frame, so both routes are window-wide rather than
+  // one per pane; authorisation is performed in the main process against the
+  // session this window currently shows.
+  ...Object.values(SETTINGS_CHANNELS),
   BRIDGE_CHANNEL_NAMES.commandInvoke,
   // The pane-binding claim. Listed for the same reason every other channel here
   // is: the preload refuses a name it cannot find, so a route that works in the

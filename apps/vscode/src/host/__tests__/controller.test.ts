@@ -57,6 +57,7 @@ const core = {
   stopCalls: 0,
   announcements: [] as { appVersion: string; bridgeVersion: string }[],
   sessionRequests: [] as string[],
+  scopes: [] as (string | null)[][],
   frameListeners: new Set<(frame: CoreFrame) => void>(),
   statusListeners: new Set<(status: CoreStatusSnapshot) => void>(),
   logListeners: new Set<(entry: { kind: "log"; line: string }) => void>(),
@@ -68,6 +69,7 @@ const core = {
     core.started.length = 0;
     core.stopCalls = 0;
     core.announcements.length = 0;
+    core.scopes.length = 0;
     core.frameListeners.clear();
     core.statusListeners.clear();
     core.logListeners.clear();
@@ -104,6 +106,10 @@ const core = {
       announce(appVersion: string, bridgeVersion: string): boolean {
         core.announcements.push({ appVersion, bridgeVersion });
 
+        return true;
+      },
+      bindScope(agentId: string | null, conversationId: string | null): boolean {
+        core.scopes.push([agentId, conversationId]);
         return true;
       },
       sessionRequest(payload: string): boolean {
@@ -193,6 +199,7 @@ const panel = {
               { webview: webviewFor(slot) } as never,
               pageId as never,
               instanceKeyFor(pageId, params),
+              params,
             ),
           );
         }
@@ -418,16 +425,7 @@ function makeRoot(): string {
   return root;
 }
 
-/**
- * Wait for the assembly's own promise chain to run out.
- *
- * The start path awaits the engine search, which awaits a settings read and a
- * couple of directory inspections; counting turns by hand would be a guess about
- * another module's internals, so this yields macrotasks until the predicate holds
- * or a real budget expires.
- *
- * @param done the condition to wait for
- */
+/** Yield macrotasks until the assembly's own promise chain settles. */
 async function until(done: () => boolean): Promise<void> {
   for (let attempt = 0; attempt < 200; attempt += 1) {
     if (done()) return;
@@ -559,6 +557,26 @@ describe("controller: the assembly", () => {
     expect(panel.openCalls).toBe(2);
     expect(core.startCalls).toBe(1);
     expect(core.started).toHaveLength(1);
+    expect((core.started[0] as { settingsGeneration?: number }).settingsGeneration).toBe(1);
+  });
+
+  it("issues a new generation for a retry, never the previous stamp", async () => {
+    const engine = makeEngine(makeRoot());
+    const controller = createController(options(withEngine(engine)));
+
+    controller.open();
+    await until(() => core.started.length === 1);
+
+    core.emitStatus({
+      phase: "failed",
+      failure: { kind: "start-failed", detail: "spawn failed" },
+    });
+
+    await controller.listConversations(null, true);
+    await until(() => core.started.length === 2);
+
+    expect((core.started[0] as { settingsGeneration?: number }).settingsGeneration).toBe(1);
+    expect((core.started[1] as { settingsGeneration?: number }).settingsGeneration).toBe(2);
   });
 
   it("opens the panel even when there is no engine to offer", async () => {
@@ -659,6 +677,36 @@ describe("controller: the child's phases", () => {
 
     expect(status?.kind).toBe("status");
     expect(status?.phase).toBe("ready");
+  });
+
+  it("re-sends the verified scope after a child restart", async () => {
+    const controller = createController(options());
+
+    // A row the reader explicitly opened is the pair settings hands off from,
+    // not the feed's primary pair (which is unknown in this fake).
+    controller.open("conversation", {
+      agentId: "agent-a",
+      conversationId: "conversation-a",
+    });
+    await until(() => core.scopes.length >= 1);
+
+    expect(core.scopes.at(-1)).toEqual(["agent-a", "conversation-a"]);
+
+    controller.open("settings");
+    await until(() => core.scopes.length >= 2);
+
+    core.emitStatus({ phase: "ready", engineVersion: "0.6.0", source: "external" });
+    core.emitStatus({ phase: "stopped" });
+    core.emitStatus({ phase: "ready", engineVersion: "0.6.0", source: "external" });
+
+    await until(() => core.scopes.length >= 5);
+
+    // A new child starts with no confirmed pair. The host repeats the selected
+    // verdict rather than letting the old child's scope authorize a write.
+    expect(core.scopes.slice(-2)).toEqual([
+      ["agent-a", "conversation-a"],
+      ["agent-a", "conversation-a"],
+    ]);
   });
 
   it("keeps both open pages reachable when a second one opens", async () => {
@@ -772,6 +820,70 @@ describe("controller: the child's phases", () => {
     // over untouched because the instance rule lives in the panel host, and a
     // copy of it here would be a second answer to "which document".
     expect(panel.params).toBe(params);
+  });
+
+  it("opens the ordinary composer for a chosen agent without creating another", async () => {
+    const engine = makeEngine(makeRoot());
+    const settingsOptions = options(withEngine(engine));
+    const controller = createController(settingsOptions);
+
+    controller.open("settings");
+
+    await vi.waitFor(() => {
+      expect(core.startCalls).toBe(1);
+    });
+    core.emitStatus({ phase: "ready", engineVersion: "0.6.0", source: "external" });
+    settingsOptions.status.set("connected" as never);
+
+    const settings = panel.link;
+
+    expect(settings).not.toBeNull();
+
+    settings?.receive({
+      kind: "settings.action",
+      requestId: "list-1",
+      action: "readAgents",
+      params: {},
+    });
+
+    await vi.waitFor(() => {
+      expect(
+        core.sessionRequests.some(
+          (payload) => (JSON.parse(payload) as { requestId?: string }).requestId === "list-1",
+        ),
+      ).toBe(true);
+    });
+
+    core.emitFrame({
+      payload: JSON.stringify({
+        t: "session.result",
+        body: {
+          kind: "settings.action.result",
+          requestId: "list-1",
+          value: { ok: true, value: [{ id: "agent-ready", name: null }] },
+        },
+      }),
+    } as CoreFrame);
+
+    settings?.receive({
+      kind: "settings.action",
+      requestId: "compose-1",
+      action: "openComposer",
+      params: { agentId: "agent-ready" },
+    });
+
+    expect(panel.page).toBe("conversation");
+    expect(panel.params).toEqual({ agentId: "agent-ready", conversationId: "default" });
+    // The live hand-off path: the announcement must publish the chosen pair.
+    panel.link?.receive({ kind: "ready", appVersion: "0.1.0", bridgeVersion: "1" });
+    expect(panel.posted).toContainEqual({
+      kind: "conversation.identity",
+      agentId: "agent-ready",
+      conversationId: "default",
+    });
+
+    // The hand-off must reuse the listed agent, not create a second one.
+    expect(core.sessionRequests.some((payload) => payload.includes("create_agent"))).toBe(false);
   });
 
   it("writes the child's log lines to the shell log", () => {

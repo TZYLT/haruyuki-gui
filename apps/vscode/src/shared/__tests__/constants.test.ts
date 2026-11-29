@@ -27,6 +27,7 @@ import { describe, expect, it } from "vitest";
 import {
   COMMAND_OPEN_PANEL,
   COMMAND_OPEN_PANEL_BESIDE,
+  COMMAND_OPEN_SETTINGS,
   OUTPUT_CHANNEL_NAME,
   VIEW_LAUNCHER,
 } from "../channels.js";
@@ -93,6 +94,13 @@ describe("shared constants: the manifest contract", () => {
     // on the id, and nothing but this comparison checks that they do.
     expect(declared).toContain(COMMAND_OPEN_PANEL_BESIDE);
     expect(COMMAND_OPEN_PANEL_BESIDE).not.toBe(COMMAND_OPEN_PANEL);
+  });
+
+  it("registers the settings command it declares", () => {
+    const declared = contributes.commands.map((entry) => entry.command);
+
+    expect(declared).toContain(COMMAND_OPEN_SETTINGS);
+    expect(activationEvents).toContain(`onCommand:${COMMAND_OPEN_SETTINGS}`);
   });
 
   it("declares an activation event for the command and the view", () => {

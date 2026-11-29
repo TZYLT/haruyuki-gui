@@ -7,8 +7,9 @@
  * needs the cause, not the sentence, so this asks the one structural question
  * the engine itself acted on: is the claim still there?
  *
- * The home is the core child's own `paths.userData`, which is the value it writes
- * into `HARUYUKI_HOME`. This module never derives a home of its own.
+ * The home is the active engine home: the shell default unless the user adopted
+ * another one. It is the value the core child writes into `HARUYUKI_HOME`. This
+ * module never derives a home of its own.
  *
  * The claim name is duplicated from `packages/core/src/engine/home-lock.ts`: the
  * engine facade does not export that module through its package entry points,

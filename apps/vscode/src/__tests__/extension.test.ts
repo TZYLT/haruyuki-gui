@@ -1,5 +1,5 @@
 /**
- * The extension entry: lazy activation, the two registrations, and the seam.
+ * The extension entry: lazy activation, the command registrations, and the seam.
  *
  * The editor is mocked, not launched. Everything `activate` can observe is one
  * of the twelve API members below, so a recording double is the whole fixture.
@@ -285,10 +285,25 @@ describe("extension entry: activation", () => {
     // created a webview, or the cost it exists to avoid is paid on every start.
     expect(editor.panels).toHaveLength(0);
 
-    // Positive half: it did register the two entry points, so "nothing" is not
-    // the vacuous reading of an empty call log.
+    // Positive half: it did register the entry points, so "nothing" is not the
+    // vacuous reading of an empty call log.
     expect(editor.commands.has("haruyuki.openPanel")).toBe(true);
+    expect(editor.commands.has("haruyuki.openSettings")).toBe(true);
     expect(called(["createTreeView"])).toHaveLength(1);
+  });
+
+  it("routes the settings command to the settings page", () => {
+    extension.activate(context() as never);
+
+    const open = vi.fn();
+    const openInstance = vi.fn();
+
+    extension.setPanelOpener({ open, openInstance });
+
+    editor.commands.get("haruyuki.openSettings")?.();
+
+    expect(openInstance).toHaveBeenCalledWith("settings", {});
+    expect(open).not.toHaveBeenCalled();
   });
 
   it("does not open the panel until the command is invoked", () => {
@@ -336,8 +351,8 @@ describe("extension entry: activation", () => {
 
     extension.activate(ctx as never);
 
-    // The sidebar owns both commands, its view, emitter, and both subscriptions.
-    expect(ctx.subscriptions).toHaveLength(10);
+    // Two panel commands, settings, the tree's own pieces, and subscriptions.
+    expect(ctx.subscriptions).toHaveLength(11);
     expect(editor.channels).toHaveLength(1);
   });
 

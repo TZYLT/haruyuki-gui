@@ -20,7 +20,11 @@ describe("createRegistry", () => {
   it("registers the pages this panel can draw, in reading order", () => {
     const registry = createRegistry();
 
-    expect(registry.list().map((page) => page.id)).toEqual(["conversation", "patterns"]);
+    expect(registry.list().map((page) => page.id)).toEqual([
+      "conversation",
+      "patterns",
+      "settings",
+    ]);
     expect(PANEL_PAGES.map((page) => page.id)).toEqual(["conversation", "patterns"]);
   });
 
@@ -29,7 +33,7 @@ describe("createRegistry", () => {
     const second = createRegistry();
 
     expect(second).toBe(first);
-    expect(second.list()).toHaveLength(2);
+    expect(second.list()).toHaveLength(3);
   });
 
   it("stays inside the frozen page catalogue", () => {
@@ -43,9 +47,11 @@ describe("createRegistry", () => {
     // page with no body here would be an entry that draws the placeholder.
     const registry = createRegistry();
 
-    for (const id of ["nav", "tree", "memory", "viewer", "terminal", "settings"]) {
+    for (const id of ["nav", "tree", "memory", "viewer", "terminal"]) {
       expect(registry.has(id), id).toBe(false);
     }
+
+    expect(registry.has("settings")).toBe(true);
   });
 
   it("hands out a registry whose entries the caller cannot reorder", () => {
@@ -55,6 +61,6 @@ describe("createRegistry", () => {
 
     // A copy per call: the order the page picker reads is the registry's, not a
     // caller's array.
-    expect(createRegistry().list()).toHaveLength(2);
+    expect(createRegistry().list()).toHaveLength(3);
   });
 });

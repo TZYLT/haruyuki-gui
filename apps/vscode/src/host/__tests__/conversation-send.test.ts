@@ -182,7 +182,10 @@ describe("createPanelSender", () => {
   it("binds a runtime before the message, with the ids as the call's scope", async () => {
     const invoke = vi.fn(async (call: CommandCall) => {
       if (call.capability === "conversation.switch") {
-        return answered({ runtime: { agent_id: "agent-new", conversation_id: "default" } });
+        return answered({
+          runtime: { agent_id: "agent-new", conversation_id: "default" },
+          mode_applied: true,
+        });
       }
 
       return answered(payloadOf(ACCEPTED));
@@ -207,7 +210,9 @@ describe("createPanelSender", () => {
   });
 
   it("bootstraps one agent for a fresh home", async () => {
-    const invoke = vi.fn(async () => answered({ runtime: { agent_id: "agent-new" } }));
+    const invoke = vi.fn(async () =>
+      answered({ runtime: { agent_id: "agent-new" }, mode_applied: true }),
+    );
     const sender = createPanelSender({ invoke: invoke as never });
 
     const started = await sender.start(null);
@@ -229,10 +234,245 @@ describe("createPanelSender", () => {
     expect(scopeOf(invoke)).toEqual({ agent_id: "agent-known", conversation_id: "default" });
   });
 
+  it("sets one explicit tier for a fresh agent, and leaves it out of a rebind", async () => {
+    const invoke = vi.fn(async () => answered({ runtime: { agent_id: "agent-known" } }));
+    const sender = createPanelSender({ invoke: invoke as never });
+
+    await sender.start(null);
+    expect(bodyOf(invoke)).toMatchObject({ mode: "standard" });
+    expect(bodyOf(invoke)).toHaveProperty("recover_approvals", true);
+
+    // A separate sender: the first one has bound this pair and would answer
+    // from its cache without issuing the rebind this case is about.
+    const rebinding = createPanelSender({ invoke: invoke as never });
+    invoke.mockClear();
+    await rebinding.start({ agentId: "agent-known", conversationId: "default" });
+
+    // The rebind path must not overwrite the reader's saved tier. Omitting the
+    // field is the engine's "keep what is stored" instruction; sending the
+    // build's default here would silently reset it on every panel open.
+    expect(bodyOf(invoke)).not.toHaveProperty("mode");
+    expect(bodyOf(invoke)).toHaveProperty("recover_approvals", true);
+  });
+
+  it("binds a newly created known pair with standard and leaves an existing one alone", async () => {
+    const invoke = vi.fn(async () => answered({ runtime: { agent_id: "agent-new" } }));
+
+    // The settings page created this agent just now: there is no saved tier to
+    // preserve, so the first Composer bind must name the safe starting tier.
+    const created = createPanelSender({ invoke: invoke as never });
+    await created.start({
+      agentId: "agent-new",
+      conversationId: "default",
+      permissionMode: "standard",
+    });
+
+    expect(bodyOf(invoke)).toHaveProperty("mode", "standard");
+
+    // A pair restored from history carries no `permissionMode`; omitting the
+    // field is the engine's "keep what is stored" instruction.
+    const existing = createPanelSender({ invoke: invoke as never });
+    invoke.mockClear();
+    await existing.start({ agentId: "agent-old", conversationId: "default" });
+
+    expect(bodyOf(invoke)).not.toHaveProperty("mode");
+  });
+
+  it("asks the marker at bind time, then leaves the tier alone", async () => {
+    const invoke = vi.fn(async () =>
+      answered({ runtime: { agent_id: "agent-new" }, mode_applied: true }),
+    );
+    const finish = vi.fn(async () => true);
+    const begin = vi
+      .fn()
+      .mockResolvedValueOnce({ mode: "standard" as const, finish })
+      .mockResolvedValueOnce({ mode: undefined, finish });
+    const firstTier = { add: async () => true, begin };
+
+    const sender = createPanelSender({
+      invoke: invoke as never,
+      firstTier,
+    });
+
+    await sender.start({ agentId: "agent-new", conversationId: "default" });
+    expect(bodyOf(invoke)).toHaveProperty("mode", "standard");
+    expect(finish).toHaveBeenCalledWith(true);
+
+    // The second bind is a different panel after the first verified. Its
+    // marker is gone, so no mode is sent and a chosen tier survives.
+    const later = createPanelSender({
+      invoke: invoke as never,
+      firstTier,
+    });
+    invoke.mockClear();
+    await later.start({ agentId: "agent-new", conversationId: "default" });
+    expect(bodyOf(invoke)).not.toHaveProperty("mode");
+  });
+
+  it("fails the bind when the safe-tier marker cannot be cleared", async () => {
+    const invoke = vi.fn(async () =>
+      answered({ runtime: { agent_id: "agent-new" }, mode_applied: true }),
+    );
+    const finish = vi.fn(async () => false);
+    const sender = createPanelSender({
+      invoke: invoke as never,
+      firstTier: {
+        add: async () => true,
+        begin: async () => ({ mode: "standard" as const, finish }),
+      },
+    });
+
+    const started = await sender.start({ agentId: "agent-new", conversationId: "default" });
+
+    // The runtime exists, but no pair is exposed: a restart must not apply the
+    // still-present marker over a tier the reader changes later.
+    expect(started).toMatchObject({ ok: false });
+    expect(finish).toHaveBeenCalledWith(true);
+  });
+
+  it("rejects a positive envelope that reports the mode write did not land", async () => {
+    const invoke = vi.fn(async () =>
+      answered({
+        runtime: { agent_id: "agent-new", conversation_id: "default" },
+        mode_applied: false,
+      }),
+    );
+    const finish = vi.fn(async () => true);
+    const add = vi.fn(async () => true);
+    const sender = createPanelSender({
+      invoke: invoke as never,
+      firstTier: {
+        add,
+        begin: async () => ({ mode: "standard" as const, finish }),
+      },
+    });
+
+    const started = await sender.start({ agentId: "agent-new", conversationId: "default" });
+
+    expect(started).toMatchObject({ ok: false, code: "REJECTED" });
+    expect(finish).toHaveBeenCalledWith(false);
+    expect(finish).not.toHaveBeenCalledWith(true);
+    expect(add).not.toHaveBeenCalled();
+  });
+
+  it("uses a scoped readback when the envelope omits mode proof", async () => {
+    const invoke = vi.fn(async () =>
+      answered({ runtime: { agent_id: "agent-new", conversation_id: "default" } }),
+    );
+    const finish = vi.fn(async () => true);
+    const verifyMode = vi.fn(async () => "standard" as const);
+    const sender = createPanelSender({
+      invoke: invoke as never,
+      verifyMode,
+      firstTier: {
+        add: async () => true,
+        begin: async () => ({ mode: "standard" as const, finish }),
+      },
+    });
+
+    const started = await sender.start({ agentId: "agent-new", conversationId: "default" });
+
+    expect(started).toMatchObject({ ok: true });
+    expect(verifyMode).toHaveBeenCalledWith({
+      agentId: "agent-new",
+      conversationId: "default",
+    });
+    expect(finish).toHaveBeenCalledWith(true);
+  });
+
+  it("refuses a positive envelope with no mode proof", async () => {
+    const invoke = vi.fn(async () =>
+      answered({ runtime: { agent_id: "agent-new", conversation_id: "default" } }),
+    );
+    const finish = vi.fn(async () => true);
+    const sender = createPanelSender({
+      invoke: invoke as never,
+      firstTier: {
+        add: async () => true,
+        begin: async () => ({ mode: "standard" as const, finish }),
+      },
+    });
+
+    const started = await sender.start({ agentId: "agent-new", conversationId: "default" });
+
+    expect(started).toMatchObject({ ok: false, code: "REJECTED" });
+    expect(finish).toHaveBeenCalledWith(false);
+  });
+
+  it("fences the bind before the engine call when the home changes", async () => {
+    const invoke = vi.fn(async () =>
+      answered({ runtime: { agent_id: "agent-new" }, mode_applied: true }),
+    );
+    const finish = vi.fn(async () => true);
+    const sender = createPanelSender({
+      invoke: invoke as never,
+      fence: { capture: () => "old", current: () => false },
+      firstTier: {
+        add: async () => true,
+        begin: async () => ({ mode: "standard" as const, finish }),
+      },
+    });
+
+    const started = await sender.start({ agentId: "agent-new", conversationId: "default" });
+
+    expect(started).toMatchObject({ ok: false, code: "REJECTED" });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(finish).toHaveBeenCalledWith(false);
+  });
+
+  it("does not clear the marker when the home changes before the reply is verified", async () => {
+    const invoke = vi.fn(async () =>
+      answered({ runtime: { agent_id: "agent-new" }, mode_applied: true }),
+    );
+    const finish = vi.fn(async () => true);
+    let checks = 0;
+    const sender = createPanelSender({
+      invoke: invoke as never,
+      fence: {
+        capture: () => "token",
+        current: () => {
+          checks += 1;
+          return checks === 1;
+        },
+      },
+      firstTier: {
+        add: async () => true,
+        begin: async () => ({ mode: "standard" as const, finish }),
+      },
+    });
+
+    const started = await sender.start({ agentId: "agent-new", conversationId: "default" });
+
+    expect(started).toMatchObject({ ok: false, code: "REJECTED" });
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(finish).toHaveBeenCalledWith(false);
+    expect(finish).not.toHaveBeenCalledWith(true);
+  });
+
+  it("refuses the bind before the engine call when the marker is unreadable", async () => {
+    const invoke = vi.fn(async () => answered({ runtime: { agent_id: "agent-new" } }));
+    const sender = createPanelSender({
+      invoke: invoke as never,
+      firstTier: {
+        add: async () => true,
+        begin: async () => ({
+          mode: undefined,
+          refusal: "the created-agent marker file is unreadable",
+          finish: async () => true,
+        }),
+      },
+    });
+
+    const started = await sender.start({ agentId: "agent-new", conversationId: "default" });
+
+    expect(started).toMatchObject({ ok: false, code: "REJECTED" });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it("binds once for repeated sends", async () => {
     const invoke = vi.fn(async (call: CommandCall) =>
       call.capability === "conversation.switch"
-        ? answered({ runtime: { agent_id: "agent-new" } })
+        ? answered({ runtime: { agent_id: "agent-new" }, mode_applied: true })
         : answered({ disposition: "started" }),
     );
     const sender = createPanelSender({ invoke: invoke as never });
@@ -248,7 +488,7 @@ describe("createPanelSender", () => {
   it("shares one in-flight bind between two racing sends", async () => {
     const invoke = vi.fn(async (call: CommandCall) =>
       call.capability === "conversation.switch"
-        ? answered({ runtime: { agent_id: "agent-new" } })
+        ? answered({ runtime: { agent_id: "agent-new" }, mode_applied: true })
         : answered({ disposition: "started" }),
     );
     const sender = createPanelSender({ invoke: invoke as never });

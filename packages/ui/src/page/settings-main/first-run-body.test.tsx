@@ -1,0 +1,367 @@
+/**
+ * Focused tests for the first-run body.
+ *
+ * What these protect is the part a reader could get hurt by: the secret field is
+ * a password box that is never pre-filled and never survives the section that
+ * owns it, a failed connect keeps the typed value while a successful one clears
+ * it, and the continue control opens the ordinary composer with the agent this
+ * body created rather than sending anything itself.
+ */
+
+// @vitest-environment jsdom
+
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import { LocaleProvider } from "../../i18n/index.js";
+
+import type {
+  AgentCreateReply,
+  AllowAllNoticeState,
+  AgentRow,
+  ModelEntry,
+  ProviderRow,
+  SettingsFailurePhase,
+  SettingsMainActions,
+  SettingsMainCopy,
+  Settled,
+} from "./contract.js";
+import { FirstRunBody } from "./first-run-body.js";
+
+const copy: SettingsMainCopy = {
+  settingsTitle: "Settings",
+  firstRunTitle: "Set up",
+  providerTitle: "Provider",
+  modelTitle: "Model",
+  agentTitle: "Agent",
+  sessionTitle: "Session",
+  providerHint: "Connect one provider.",
+  credentialsTitle: "Credentials",
+  secretFieldLabel: "API key",
+  baseUrlFieldLabel: "Base URL",
+  connect: "Connect",
+  connecting: "Connecting",
+  disconnect: "Disconnect",
+  disconnecting: "Disconnecting",
+  disconnectWarning: "This removes the stored credentials.",
+  disconnectConfirm: "Disconnect now",
+  cancel: "Keep",
+  configuredStored: "Stored",
+  verifiedLive: "Checked",
+  verificationFailed: "Check failed",
+  verificationUnchecked: "Not checked",
+  providersEmpty: "No providers listed",
+  modelsEmpty: "No models listed",
+  agentsEmpty: "No agents yet",
+  chosen: "chosen",
+  personalityLabel: "Preset",
+  personalityLabels: {
+    memo: "Memo",
+    tutorial: "Tutorial",
+    blank: "Blank",
+    linus: "Linus",
+    kawaii: "Kawaii",
+  },
+  createAgent: "Create",
+  creatingAgent: "Creating",
+  useAgent: "Continue with this agent",
+  openConversation: "Open conversation",
+  readFailed: "Could not read",
+  saveFailed: "Could not save",
+  effectUnconfirmed: "Sent, not confirmed",
+  applyKept: "The engine kept the previous value",
+  retry: "Try again",
+  permissionModeLabel: "Permission mode",
+  permissionModeUnknown: "Not reported",
+  permissionReadOnly: "This view does not change the level.",
+  permissionScopeNote: "A terminal session's own switch applies to that session only.",
+  allowAllTitle: "Everything is allowed for this agent",
+  allowAllBody: "This session answers every tool request without asking.",
+  allowAllOnce: "Shown once per agent",
+  allowAllDismiss: "Got it",
+  allowAllDismissing: "Closing",
+  allowAllDismissFailed: "The acknowledgement was not recorded",
+  rulesLabel: "Rules",
+  rulesNone: "No rules",
+  rulesUnreadable: "Rules unreadable",
+  cwdLabel: "Working directory",
+  cwdApply: "Use this directory",
+  cwdApplying: "Applying",
+  toolsetLabel: "Toolset",
+  toolsetApply: "Use this toolset",
+  toolsetApplying: "Applying",
+  toolsetAbsent: "No toolset catalogue",
+  toolsetUnreadable: "Toolset catalogue unreadable",
+  scopeLabel: "Session",
+  staleDiscarded: "A late answer was dropped",
+};
+
+const deepseek: ProviderRow = {
+  id: "deepseek",
+  displayName: "DeepSeek",
+  fields: [{ key: "apiKey", secret: true, required: true }],
+  configured: false,
+  verification: "unchecked",
+};
+
+const model: ModelEntry = {
+  handle: "openai-compatible/mock-echo-1",
+  label: "Mock Echo",
+  description: null,
+};
+
+const created: AgentCreateReply = { agentId: "agent-local-abc", name: "Memo" };
+
+/** A settled success, spelled once so every stub is the same shape. */
+const ok = <T,>(value: T): Settled<T> => ({ ok: true, value });
+
+/** A settled failure with the phase under test. */
+const failed = <T,>(phase: SettingsFailurePhase, detail: string | null): Settled<T> => ({
+  ok: false,
+  failure: { phase, detail },
+});
+
+function baseActions(overrides: Partial<SettingsMainActions> = {}): SettingsMainActions {
+  return {
+    readProviders: vi.fn(async () => ok([deepseek] as readonly ProviderRow[])),
+    connectProvider: vi.fn(async () =>
+      ok([{ ...deepseek, configured: true }] as readonly ProviderRow[]),
+    ),
+    disconnectProvider: vi.fn(async () => ok([deepseek] as readonly ProviderRow[])),
+    readModels: vi.fn(async () => ok([model] as readonly ModelEntry[])),
+    readAgents: vi.fn(async () => ok([] as readonly AgentRow[])),
+    readAllowAllNotice: vi.fn(async () => ok<AllowAllNoticeState>("dismissed")),
+    dismissAllowAllNotice: vi.fn(async () => ok<AllowAllNoticeState>("dismissed")),
+    createAgent: vi.fn(async () => ok(created)),
+    readSession: vi.fn(async () => {
+      throw new Error("not used by the first-run body");
+    }),
+    writeCwd: vi.fn(async () => {
+      throw new Error("not used by the first-run body");
+    }),
+    writeToolset: vi.fn(async () => {
+      throw new Error("not used by the first-run body");
+    }),
+    writePermissionMode: vi.fn(async () => {
+      throw new Error("not used by the first-run body");
+    }),
+    openComposer: vi.fn(),
+    ...overrides,
+  };
+}
+
+function renderBody(actions: SettingsMainActions) {
+  return render(
+    <LocaleProvider locale="en">
+      <FirstRunBody actions={actions} copy={copy} />
+    </LocaleProvider>,
+  );
+}
+
+describe("the provider step", () => {
+  it("puts the secret in a password box that starts empty and is never pre-filled", async () => {
+    renderBody(baseActions());
+
+    const field = await screen.findByLabelText("API key");
+
+    expect(field).toHaveProperty("type", "password");
+    expect(field).toHaveProperty("value", "");
+  });
+
+  it("sends the typed values on the one connect action", async () => {
+    const user = userEvent.setup();
+    const actions = baseActions();
+    renderBody(actions);
+
+    await user.type(await screen.findByLabelText("API key"), "typed-key");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    await waitFor(() => {
+      expect(actions.connectProvider).toHaveBeenCalledWith({
+        providerId: "deepseek",
+        fields: { apiKey: "typed-key" },
+      });
+    });
+  });
+
+  it("clears the secret after a successful connect", async () => {
+    const user = userEvent.setup();
+    renderBody(baseActions());
+
+    await user.type(await screen.findByLabelText("API key"), "typed-key");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Stored")).toBeDefined();
+    });
+  });
+
+  it("keeps the typed value after a refused connect, and says what failed", async () => {
+    const user = userEvent.setup();
+    const actions = baseActions({
+      connectProvider: vi.fn(async () => failed<readonly ProviderRow[]>("save", "refused")),
+    });
+    renderBody(actions);
+
+    await user.type(await screen.findByLabelText("API key"), "typed-key");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByRole("alert")).toBeDefined();
+    expect(screen.getByLabelText("API key")).toHaveProperty("value", "typed-key");
+  });
+
+  it("does not offer a connect form for a provider that is already configured", async () => {
+    renderBody(
+      baseActions({
+        readProviders: vi.fn(async () =>
+          ok([{ ...deepseek, configured: true }] as readonly ProviderRow[]),
+        ),
+      }),
+    );
+
+    expect(await screen.findByText("Stored")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+  });
+
+  it("asks before disconnecting, and says what it would change", async () => {
+    const user = userEvent.setup();
+    renderBody(
+      baseActions({
+        readProviders: vi.fn(async () =>
+          ok([{ ...deepseek, configured: true }] as readonly ProviderRow[]),
+        ),
+      }),
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Disconnect" }));
+
+    expect(screen.getByText("This removes the stored credentials.")).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Keep" }));
+
+    expect(screen.queryByText("This removes the stored credentials.")).toBeNull();
+  });
+});
+
+describe("telling several connect forms apart", () => {
+  const compatible: ProviderRow = {
+    id: "openai-compatible",
+    displayName: "OpenAI compatible",
+    fields: [{ key: "baseUrl", secret: false, required: true }],
+    configured: false,
+    verification: "unchecked",
+  };
+
+  function twoUnconfigured(): SettingsMainActions {
+    return baseActions({
+      readProviders: vi.fn(async () => ok([deepseek, compatible] as readonly ProviderRow[])),
+    });
+  }
+
+  it("names each form with its provider, so two identical field sets are distinguishable", async () => {
+    renderBody(twoUnconfigured());
+
+    // The measured first-run drew several identical "API key" boxes with a Connect
+    // button each. The name is what makes the difference visible.
+    expect(await screen.findByRole("form", { name: "DeepSeek" })).toBeDefined();
+    expect(screen.getByRole("form", { name: "OpenAI compatible" })).toBeDefined();
+  });
+
+  it("keeps each provider's field inside its own form", async () => {
+    const { container } = renderBody(twoUnconfigured());
+
+    const deepseekForm = await screen.findByTestId("settings-main-connect-form-deepseek");
+    const compatibleForm = screen.getByTestId("settings-main-connect-form-openai-compatible");
+
+    const apiKey = container.querySelector("#deepseek-apiKey");
+    const baseUrl = container.querySelector("#openai-compatible-baseUrl");
+
+    expect(apiKey).not.toBeNull();
+    expect(deepseekForm.contains(apiKey)).toBe(true);
+    expect(deepseekForm.contains(baseUrl)).toBe(false);
+
+    expect(baseUrl).not.toBeNull();
+    expect(compatibleForm.contains(baseUrl)).toBe(true);
+    expect(compatibleForm.contains(apiKey)).toBe(false);
+  });
+
+  it("labels each field by the engine's own key inside that provider's form", async () => {
+    renderBody(twoUnconfigured());
+
+    const deepseekForm = await screen.findByTestId("settings-main-connect-form-deepseek");
+    const compatibleForm = screen.getByTestId("settings-main-connect-form-openai-compatible");
+
+    expect(within(deepseekForm).getByLabelText("API key")).toBeDefined();
+    expect(within(compatibleForm).getByLabelText("Base URL")).toBeDefined();
+    expect(within(compatibleForm).queryByLabelText("API key")).toBeNull();
+  });
+});
+
+describe("the model step", () => {
+  it("offers the engine's explicit handles and chooses one", async () => {
+    const user = userEvent.setup();
+    renderBody(
+      baseActions({
+        readProviders: vi.fn(async () =>
+          ok([{ ...deepseek, configured: true }] as readonly ProviderRow[]),
+        ),
+      }),
+    );
+
+    const option = await screen.findByRole("radio", { name: /Mock Echo/ });
+    await user.click(option);
+
+    expect(screen.getByRole("radio", { name: /Mock Echo/ })).toHaveProperty("checked", true);
+  });
+
+  it("shows the handle beside the label so two similar models are distinguishable", async () => {
+    renderBody(
+      baseActions({
+        readProviders: vi.fn(async () =>
+          ok([{ ...deepseek, configured: true }] as readonly ProviderRow[]),
+        ),
+      }),
+    );
+
+    expect(await screen.findByText("openai-compatible/mock-echo-1")).toBeDefined();
+  });
+});
+
+describe("the agent step", () => {
+  it("creates explicitly and hands that id to the ordinary composer", async () => {
+    const user = userEvent.setup();
+    const actions = baseActions({
+      readProviders: vi.fn(async () =>
+        ok([{ ...deepseek, configured: true }] as readonly ProviderRow[]),
+      ),
+    });
+    renderBody(actions);
+
+    await user.click(await screen.findByRole("radio", { name: /Mock Echo/ }));
+    await user.click(screen.getByRole("radio", { name: /Memo/ }));
+    await user.click(screen.getByRole("button", { name: "Create" }));
+
+    await waitFor(() => {
+      expect(actions.createAgent).toHaveBeenCalledWith({
+        personality: "memo",
+        modelHandle: model.handle,
+      });
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Open conversation" }));
+
+    expect(actions.openComposer).toHaveBeenCalledWith({ agentId: "agent-local-abc" });
+  });
+
+  it("does not claim the conversation started", async () => {
+    const actions = baseActions({
+      readProviders: vi.fn(async () =>
+        ok([{ ...deepseek, configured: true }] as readonly ProviderRow[]),
+      ),
+    });
+    renderBody(actions);
+
+    expect(screen.queryByText(/started|connected/i)).toBeNull();
+  });
+});

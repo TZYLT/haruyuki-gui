@@ -103,18 +103,30 @@ runCoreMain({
 `;
 
   const { buildSync } = requireFromHere("esbuild") as {
-    buildSync: (options: Record<string, unknown>) => void;
+    buildSync: (options: Record<string, unknown>) => { outputFiles: { contents: Uint8Array }[] };
   };
 
-  buildSync({
+  const mainBundle = path.join(root, "main.mjs");
+
+  const built = buildSync({
     entryPoints: [path.join(APP_ROOT, "src/core/main.ts")],
     bundle: true,
     format: "esm",
     platform: "node",
     target: "node24",
-    outfile: path.join(root, "main.mjs"),
+    outfile: mainBundle,
     logLevel: "silent",
+    // The native esbuild binary is refused write access outside the workspace on
+    // this host, while this test process may write anywhere. Ask esbuild for the
+    // bytes and write the artifact here instead of depending on %TEMP% being
+    // writable for the bundler.
+    write: false,
   });
+  const bundle = built.outputFiles[0];
+
+  if (bundle === undefined) throw new Error("esbuild produced no bundle for the command path");
+
+  writeFileSync(mainBundle, bundle.contents);
 
   writeFileSync(path.join(root, "entry.mjs"), launcher, "utf8");
 

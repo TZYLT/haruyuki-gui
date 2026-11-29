@@ -47,6 +47,7 @@ import {
   RECOVER_APPROVALS_ON_BIND,
   mapRuntimeStart,
   type CommandReply,
+  type PermissionMode,
   type RuntimeStartResult,
   type SendDisposition,
   type SendResult,
@@ -85,6 +86,14 @@ export interface PanelConversation {
   readonly agentId: string;
   /** The engine's id for that agent's conversation. */
   readonly conversationId: string;
+  /**
+   * One explicit starting tier for this bind, when the caller knows the pair
+   * was just created and has no saved tier to keep.
+   *
+   * An ordinary reopen leaves this out: `runtime_start` is also the rebind
+   * path, and a tier sent there would overwrite the reader's saved choice.
+   */
+  readonly permissionMode?: PermissionMode;
 }
 
 /**
@@ -104,8 +113,48 @@ export type PanelSendDisposition = SendDisposition;
 export type PanelSendResult = SendResult;
 
 /** What the send path needs to run. */
+/** The first-tier hand-off consulted at the actual bind, not at panel open. */
+export interface PanelFirstTier {
+  /** Record a newly created id whose tier the bind could not prove. */
+  add(agentId: string): Promise<boolean>;
+  begin(agentId: string): Promise<{
+    readonly mode: PermissionMode | undefined;
+    readonly refusal?: string;
+    finish(verified: boolean): Promise<boolean>;
+  }>;
+}
+
 export interface PanelSendOptions {
   readonly invoke: PanelCommandInvoker;
+  /**
+   * The created-agent marker.
+   *
+   * Consulted here rather than by the panel factory: a marker read before the
+   * user clicks is stale, and two panels racing one created agent must queue
+   * behind a single decision.
+   */
+  readonly firstTier?: PanelFirstTier;
+  /**
+   * Read the engine's stored tier for one bound pair.
+   *
+   * Used only when the start answer carries no explicit `mode_applied`; a
+   * positive readback of `standard` is the proof that lets the marker clear.
+   */
+  readonly verifyMode?: (pair: {
+    readonly agentId: string;
+    readonly conversationId: string;
+  }) => Promise<"standard" | "not-standard" | "unknown">;
+  /**
+   * The home and generation this bind belongs to.
+   *
+   * Captured before the claim and checked again before the engine call and
+   * before the reply may clear a marker. A home adoption or child restart
+   * between those points makes the target stale.
+   */
+  readonly fence?: {
+    capture(): string;
+    current(token: string): boolean;
+  };
   /** Optional diagnostic sink, so a failure leaves a line like every other one. */
   readonly log?: (code: string, detail?: Record<string, unknown>) => void;
 }
@@ -146,6 +195,42 @@ export function createPanelSender(options: PanelSendOptions): PanelSender {
   async function start(known: PanelConversation | null): Promise<PanelStartResult> {
     const conversationId = known?.conversationId ?? DEFAULT_CONVERSATION_ID;
 
+    // A created agent is claimed only at this bind. The claim serializes panels
+    // that open the same agent at once; the first verifies the safe tier, and a
+    // second sees the cleared marker instead of overwriting a chosen tier.
+    const fenceToken = options.fence?.capture();
+    const claim =
+      known !== null && options.firstTier !== undefined
+        ? await options.firstTier.begin(known.agentId)
+        : null;
+
+    if (fenceToken !== undefined && options.fence?.current(fenceToken) !== true) {
+      await claim?.finish(false);
+      log("CONVERSATION_BIND_STALE", {});
+
+      return {
+        ok: false,
+        code: "REJECTED",
+        engineText: null,
+        detail: "the home or connection changed before this conversation opened",
+      };
+    }
+
+    if (claim?.refusal !== undefined) {
+      log("CONVERSATION_SAFE_TIER_UNREADABLE", {});
+      await claim.finish(false);
+
+      return {
+        ok: false,
+        code: "REJECTED",
+        engineText: null,
+        detail: claim.refusal,
+      };
+    }
+
+    const mode = claim?.mode ?? known?.permissionMode;
+    const requestedMode = known === null ? DEFAULT_PERMISSION_MODE : mode;
+
     // No known agent is the only reason to create one: an engine that listed an
     // agent has one, and creating a second would leave the first as a row nothing
     // shows.
@@ -162,18 +247,29 @@ export function createPanelSender(options: PanelSendOptions): PanelSender {
           }
         : {};
 
-    // The engine's default is `unrestricted`, in which it never asks before
-    // acting; an omitted field is therefore a decision to let the agent do
-    // anything unprompted. The mode is a top-level field beside the scope ids,
-    // not part of the body - sent in the body the engine ignores it silently.
-    body[PERMISSION_MODE_FIELD] = DEFAULT_PERMISSION_MODE;
+    // A fresh agent gets one explicit starting tier. An existing conversation
+    // must not: `runtime_start` is also the rebind path, and sending a tier there
+    // overwrites the reader's saved choice with this build's default every time a
+    // panel is reopened. The omission is the point - the engine keeps the stored
+    // tier when the field is absent. The mode is a top-level field beside the
+    // scope ids, not part of the body; sent in the body the engine ignores it
+    // silently.
+    if (known === null) {
+      body[PERMISSION_MODE_FIELD] = DEFAULT_PERMISSION_MODE;
+    } else if (mode !== undefined) {
+      // A named pair may still be brand new: the settings page just created this
+      // agent, so there is no stored tier to preserve and the first composer
+      // must bind it explicitly. A pair restored from history has no marker and
+      // keeps the engine's saved tier.
+      body[PERMISSION_MODE_FIELD] = mode;
+    }
 
     // The engine keeps a turn's pending approvals across a reconnect but answers a
     // bind that does not ask for them with an empty set, so a restored panel drew a
-    // waiting turn with nothing to answer. It travels with the mode above, on the
-    // same payload object, and the command layer decides where those keys land on
-    // the frame; `runtime` below carries only the ids. Re-deciding that position
-    // here is how this field and the mode would come to disagree.
+    // waiting turn with nothing to answer. Unlike the tier, this is about the
+    // pending work rather than a saved setting, so it belongs on both the create
+    // and the rebind payload. The command layer decides where those keys land on
+    // the frame; `runtime` below carries only the ids.
     body["recover_approvals"] = RECOVER_APPROVALS_ON_BIND;
 
     let reply: CommandReply;
@@ -189,6 +285,8 @@ export function createPanelSender(options: PanelSendOptions): PanelSender {
       // is still one more way the question went unanswered.
       log("CONVERSATION_START_FAILED", { reason: "the call threw" });
 
+      await claim?.finish(false);
+
       return {
         ok: false,
         code: "COMMAND_CHANNEL_UNAVAILABLE",
@@ -197,7 +295,101 @@ export function createPanelSender(options: PanelSendOptions): PanelSender {
       };
     }
 
-    return mapRuntimeStart(reply, { known, conversationId });
+    // The engine reports a positive envelope with a negative mode write as a
+    // top-level boolean. Read it here, beside the answer, rather than widening
+    // the shared start result for one host-side safety check.
+    const rawData = reply.ok && reply.completion === "answered" ? reply.data : undefined;
+    const replyData =
+      typeof rawData === "object" && rawData !== null ? (rawData as Record<string, unknown>) : null;
+    const reportedMode = replyData?.["mode_applied"];
+    const modeApplied = typeof reportedMode === "boolean" ? reportedMode : undefined;
+    let started: PanelStartResult;
+
+    try {
+      started = mapRuntimeStart(reply, { known, conversationId });
+    } catch {
+      // The mapper is meant to be total; if it is not, the claim still has to
+      // be released or every later panel for this agent would wait forever.
+      log("CONVERSATION_START_MALFORMED", {});
+      await claim?.finish(false);
+
+      return {
+        ok: false,
+        code: "MALFORMED_RESPONSE",
+        engineText: null,
+        detail: "the start answer could not be read",
+      };
+    }
+
+    if (fenceToken !== undefined && options.fence?.current(fenceToken) !== true) {
+      // The engine may have bound in the old home. Keep its marker: clearing it
+      // here would retire an initialization this page can no longer verify.
+      await claim?.finish(false);
+      log("CONVERSATION_BIND_STALE", { afterReply: true });
+
+      return {
+        ok: false,
+        code: "REJECTED",
+        engineText: null,
+        detail: "the home or connection changed before the tier could be verified",
+      };
+    }
+
+    // A positive envelope is not proof that the requested tier landed. When the
+    // engine says it did not (`mode_applied:false`, e.g. a scheduled lock) or
+    // does not report at all, keep the marker and refuse the pair. Clearing on
+    // an unproven write would let a restart's marker overwrite a chosen tier.
+    if (started.ok && requestedMode !== undefined) {
+      // `true` is proof. `false` is an explicit refusal. An omitted flag is not
+      // proof, so ask the scoped settings reader before letting the marker go.
+      const verified =
+        modeApplied === true
+          ? "standard"
+          : modeApplied === false
+            ? "not-standard"
+            : await options.verifyMode?.(started.pair);
+
+      if (verified !== "standard") {
+        if (started.createdAgent) {
+          await options.firstTier?.add(started.pair.agentId);
+        }
+
+        await claim?.finish(false);
+        log("CONVERSATION_SAFE_TIER_NOT_APPLIED", {
+          reported: modeApplied === undefined ? (verified ?? "unverified") : "false",
+        });
+
+        return {
+          ok: false,
+          code: "REJECTED",
+          engineText: null,
+          detail:
+            modeApplied === false
+              ? "the engine did not apply the requested safe tier"
+              : "the engine did not prove the requested safe tier",
+        };
+      }
+    }
+
+    // Only a bind the engine accepted clears the marker. A refusal leaves it
+    // for the next attempt instead of letting the agent reopen unrestricted.
+    const settled = await claim?.finish(started.ok);
+
+    if (started.ok && settled === false) {
+      // The runtime is bound but the marker could not be removed durably. Do
+      // not expose the pair: a restart would otherwise reapply standard over a
+      // tier the reader changed after this bind.
+      log("CONVERSATION_SAFE_TIER_NOT_RECORDED", {});
+
+      return {
+        ok: false,
+        code: "REJECTED",
+        engineText: null,
+        detail: "the safe tier was applied but its marker could not be cleared",
+      };
+    }
+
+    return started;
   }
 
   /**

@@ -25,6 +25,8 @@
  * can state the corpus and the bundle writer can call it on any file.
  */
 
+import { redactCredentialShapes } from "@haruyuki/core";
+
 /** What a stripped secret looks like. Stable, so a `summary.txt` can explain it. */
 export const REDACTED = "[redacted]";
 
@@ -184,6 +186,13 @@ function redactTokenFileFlags(text: string): string {
  * Key names are checked with `isSecretKey`, so `tokenizer=fast` is left alone.
  * `[redacted]` contains no quote or separator, so a second pass is harmless and
  * the text stays JSON-parseable.
+ *
+ * A final pass removes the bare credential shapes (JWT, provider key, hex token,
+ * opaque run), which have no label for the first three to key on. That pass comes
+ * from the engine client's fence - `redactCredentialShapes` - so the bundle and a
+ * diagnostic record cannot drift apart about what a credential looks like. It is
+ * the path-free half of that fence on purpose: this module keeps the home
+ * directory relative (`~`), and collapsing paths would destroy that structure.
  */
 function redactStructuredSecrets(text: string): string {
   const quoted = text.replace(
@@ -222,7 +231,7 @@ function redactStructuredSecrets(text: string): string {
     },
   );
 
-  return headed.replace(/(\bBearer[ \t]+)[A-Za-z0-9._~+/=-]+/gi, `$1${REDACTED}`);
+  return redactCredentialShapes(headed, { placeholder: REDACTED });
 }
 
 /** Redact one string: home first (paths), then secrets (values). */

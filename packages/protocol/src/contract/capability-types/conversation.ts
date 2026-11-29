@@ -91,8 +91,21 @@ export interface ConversationSwitchInput {
   readonly client_info?: RuntimeStartClientInfo;
 }
 
-/** `conversation.sync` carries only the scope (envelope), so its body is empty. */
-export type ConversationSyncInput = Record<never, never>;
+/**
+ * `conversation.sync` carries the scope (envelope) plus the one replay switch a
+ * caller needs to confirm an untracked write.
+ *
+ * `device.setState` answers nothing, so the deterministic confirmation is: set,
+ * then sync with `force_device_status`, consume the scope-matched device status,
+ * and treat the following `sync_response` as the request-level acknowledgement.
+ * The other optional replay switches on the wire (`recover_approvals`,
+ * `resume_interrupted_turn`) belong to recovery paths this row does not serve,
+ * so they stay off the typed body.
+ */
+export interface ConversationSyncInput {
+  /** Replay a scope-matched device status before the reply. */
+  readonly force_device_status?: boolean;
+}
 
 export interface ConversationUpdateInput {
   readonly conversation_id: string;

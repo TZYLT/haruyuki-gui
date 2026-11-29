@@ -30,6 +30,8 @@
  * neither an editor nor a build tree.
  */
 
+import { PAGE_ID_ATTRIBUTE } from "../shared/page-id.js";
+
 /**
  * The frozen policy.
  *
@@ -100,6 +102,14 @@ export interface WebviewHtmlOptions {
   /** The frame envelope version the panel builds its receiver against. */
   readonly frameProtocolVersion: number;
   /**
+   * The page this document draws.
+   *
+   * Written before the bundle runs because the page must not flash the
+   * conversation and then swap: the document attribute is the only channel the
+   * host fills before the renderer starts.
+   */
+  readonly pageId: string;
+  /**
    * `vscode.env.language`, exactly as the editor spells it (`zh-cn`, `en`, `ja`).
    *
    * Written verbatim on purpose: which locales this shell supports is answered in
@@ -127,6 +137,15 @@ export function createWebviewHtml(options: WebviewHtmlOptions): string {
   );
   requirePart(options.template, DOCUMENT_HEAD, "<head>", "the policy would have nowhere to go");
   requirePart(options.template, DOCUMENT_OPEN, "<html>", "there would be no root element to label");
+
+  // A document with no page id would mount the fallback conversation page in a
+  // panel that asked for another one. The host always has an id; refusing here
+  // keeps a future caller from shipping the mismatch this writer exists to stop.
+  if (options.pageId.trim() === "") {
+    throw new Error(
+      "the webview document has no page id, so the panel would draw the default page",
+    );
+  }
 
   // The two references are rewritten first, so a relative path can never survive
   // into the document a webview loads.
@@ -181,6 +200,7 @@ function documentAttributes(options: WebviewHtmlOptions): string[] {
   }
 
   attributes.push(
+    `${PAGE_ID_ATTRIBUTE}="${escapeAttribute(options.pageId)}"`,
     `data-app-version="${escapeAttribute(options.appVersion)}"`,
     `data-bridge-version="${escapeAttribute(options.bridgeVersion)}"`,
     `data-frame-protocol-version="${String(options.frameProtocolVersion)}"`,

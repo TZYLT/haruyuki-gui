@@ -1,0 +1,190 @@
+/**
+ * What the settings page is handed, and what it may ask a host to do.
+ *
+ * ## Why the page takes an injection at all
+ *
+ * The page contract gives a page `PageProps` and nothing else, and that shape is
+ * signed: adding a field for "the host's settings verbs" would widen every page
+ * in both shells for the benefit of one. The verbs therefore arrive through a
+ * React context provider mounted by the host above the frame, exactly as the
+ * conversation feed and the draft share already do. The page then owns no
+ * transport, no bridge and no command id, which is what lets the same page run
+ * under the desktop renderer, the editor webview and a test.
+ *
+ * ## Why there is one injection and not one per body
+ *
+ * The three delivered bodies read the same session facts from different angles:
+ * the session section shows the permission level and the working directory, the
+ * recall panel shows the index for the same pair, and the hidden-record reader
+ * lists the same agent's records. A host that supplied three separate objects
+ * could bind them to three different pairs, and the page would draw one
+ * conversation's index beside another conversation's directory while both
+ * looked correct. One object, one pair, and the bodies cannot disagree.
+ *
+ * ## Why the pair is live and not a page parameter
+ *
+ * A parameter is persisted in the layout document, so a restored settings tab
+ * would pin itself to a conversation that may no longer exist and would keep
+ * drawing that stale pair as if it were current. The pair is a fact the host
+ * owns and can change at any moment (the reader switches conversation, or the
+ * connection is rebound), so it arrives in the injection and the bodies follow
+ * it. The generation beside it is the host's own reconnect boundary; a page that
+ * counted its own would disagree with the host after a reconnect.
+ *
+ * ## Why a group can be absent
+ *
+ * `recall` and `hidden` are optional on purpose. The product's rule is that an
+ * entry point does not appear when the capability behind it is missing, rather
+ * than appearing disabled or announcing itself as coming soon. A host that
+ * cannot reach the recall capability omits the group and the page draws no
+ * recall section at all. The main group is required: a settings page with no
+ * settings verbs would be a page of dead controls.
+ *
+ * ## Why the injection makes no permission decision
+ *
+ * The permission level is the delivered settings body's contract, not this
+ * page's: the body reads the engine's own lock (`permissionModeLock`), offers a
+ * control only for `unlocked`, asks for its explicit second step on the tier that
+ * removes every later prompt, and hands the write to `writePermissionMode`. This
+ * page carries `actions.main` and the copy through unchanged, so the capability
+ * check and the safety check stay in one place and cannot disagree with the
+ * control that draws them.
+ *
+ * What follows is what the page must not do: restate either check as its own,
+ * add a second control, or describe the presentation it happens to draw as the
+ * finished permission surface. A host that supplies the editor wording and the
+ * write verb gets the delivered control; one that does not gets the read-only
+ * row. Both are the delivered body's decision.
+ */
+
+import type { ReactNode } from "react";
+
+import type {
+  SessionScope,
+  SettingsMainActions,
+  SettingsMainCopy,
+} from "../settings-main/index.js";
+import type {
+  HiddenRecordsActions,
+  RecallActions,
+  RecallCopyOverrides,
+} from "../settings-recall/index.js";
+
+/**
+ * The verbs a host injects, one group per delivered body.
+ *
+ * The groups are not flattened: each one is the surface its module already
+ * published, so a host implements three documented interfaces rather than a
+ * fourth one invented here.
+ */
+export interface SettingsPageActions {
+  /** Provider, model, agent and session verbs; always required. */
+  readonly main: SettingsMainActions;
+  /** Recall-index verbs; omit when the host cannot reach the capability. */
+  readonly recall?: RecallActions;
+  /** The two read-only hidden-record verbs; omit when the capability is absent. */
+  readonly hidden?: HiddenRecordsActions;
+}
+
+/**
+ * Everything the settings page reads from its host.
+ *
+ * The host owns this value and re-renders the provider when any part of it
+ * changes; the page copies none of it into state, so there is no second copy to
+ * go stale.
+ */
+export interface SettingsPageInjection {
+  /** The verbs, grouped by the body that calls them. */
+  readonly actions: SettingsPageActions;
+  /**
+   * The wording for the settings body.
+   *
+   * Optional because the page can build a pack for the active locale from the
+   * shared catalogue, so both shells can mount the same page without each
+   * authoring the same sentences. A host with its own translated pack passes the
+   * resolved object and replaces the shared pack wholesale; there is no per-field
+   * merge, because a half-translated page is harder to notice than an
+   * untranslated one. Omitting it and having no catalogue either is not a case:
+   * the packs are built from the catalogue the page already links against.
+   */
+  readonly copy?: SettingsMainCopy;
+  /**
+   * Copy overrides for the recall and hidden-record bodies.
+   *
+   * Unsupplied keys keep the recall module's own English defaults, so a host
+   * that has no catalogue for them yet passes nothing and does not repeat the
+   * module's wording in a second place. The page's own pack resolves the
+   * delivered key list for the active locale instead.
+   */
+  readonly recallCopy?: RecallCopyOverrides;
+  /**
+   * The agent and conversation the settings are shown for.
+   *
+   * `null` means the host has not bound a session yet. The session section then
+   * says nothing has been read, and the two recall sections are not drawn: an
+   * index status and a record list both belong to a pair, and drawing either
+   * without one would be asking the engine a question with no subject.
+   */
+  readonly scope: SessionScope | null;
+  /**
+   * The host's connection generation, when it tracks one.
+   *
+   * A higher number than the page has seen tells it that a boundary was
+   * crossed and every confirmed reading must be re-read. Omitted (or `0`) means
+   * the host does not track reconnects; a pair change still invalidates the
+   * page's readings on its own.
+   */
+  readonly generation?: number;
+  /**
+   * Host-owned content drawn after the delivered sections.
+   *
+   * One host has a surface that belongs beside the shared settings rather than
+   * inside any delivered body (the desktop's engine-home picker). It cannot be
+   * appended outside the page without a second scroll region beside the page's
+   * own, and it must not force a `PageProps` field onto every page, so the page
+   * accepts one node and draws it at the end of its own column, inside the same
+   * scroll and with the same section spacing as the delivered sections.
+   *
+   * The page draws no heading, no wording and no conclusion for it: whatever the
+   * reader is told about that content is the host's sentence. Absent draws
+   * nothing at all. The first-run surface does not draw it, because the guide's
+   * own steps are what come before a pair exists.
+   */
+  readonly extraSection?: ReactNode;
+}
+
+/**
+ * The page's own params.
+ *
+ * Deliberately empty. The pair the page draws comes from the live injection, so
+ * a persisted layout cannot pin settings to a conversation that no longer
+ * exists. The type is named anyway because a page definition is the place a
+ * reader looks for "what can I pass to this page", and the honest answer is
+ * "nothing".
+ */
+export type SettingsPageParams = Record<string, never>;
+
+/**
+ * Normalize the host's generation to a non-negative integer.
+ *
+ * A value that is missing, not finite or negative is treated as "the host does
+ * not track reconnects" and reported as `0`, which is also what a host that
+ * starts its counter at zero reports. `0` is a real generation: the session
+ * machine stamps it verbatim, because both shells refuse a request tagged with a
+ * generation they did not issue. A page that needs to invalidate locally after
+ * a pair change does so with its own epoch, never by inventing a generation.
+ *
+ * Absence is normalized rather than given a third state because a host without a
+ * counter is not a state either shell can be in: the desktop counts from zero and
+ * the editor reads the pair from its own channel. A host that genuinely had no
+ * counter would need its own explicit field instead of an overload of `0`, which
+ * every consumer would otherwise have to re-derive.
+ *
+ * @param value the host's value, when it supplied one
+ * @returns a non-negative integer
+ */
+export function normalizeGeneration(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value) || value < 0) return 0;
+
+  return Math.trunc(value);
+}

@@ -24,6 +24,15 @@ import {
 const created: string[] = [];
 const supervisors: QuitSupervisor[] = [];
 
+/**
+ * A pid that cannot name a live process on the platforms this app runs on:
+ * above Linux's pid_max, odd (Windows pids are multiples of four). The
+ * production liveness check treats EPERM as alive, so a fixed low pid can
+ * collide with an unrelated process on a developer's machine and keep the
+ * marker from being cleared.
+ */
+const DEAD_PID = 2_147_483_647;
+
 async function tempDir(): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), "d4-supervision-quit-"));
 
@@ -49,7 +58,7 @@ async function settle(): Promise<void> {
 /** A scripted engine; `stopGraceful` is the only member the quit path uses. */
 class FakeEngine {
   state = "ready";
-  pid: number | null = 4242;
+  pid: number | null = DEAD_PID;
   stopTimeouts: number[] = [];
   stopError: Error | null = null;
   stopFinalState = "closed";
@@ -68,7 +77,7 @@ class FakeEngine {
 function hostFor(engine: FakeEngine, userData: string): EngineHost {
   return {
     engine: engine as unknown as Engine,
-    pid: engine.pid ?? 4242,
+    pid: engine.pid ?? DEAD_PID,
     bundlePath: "/repo/engine/haruyuki.js",
     watchdog: "unknown",
     markerPath: runtimeMarkerPath(userData),

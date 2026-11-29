@@ -218,6 +218,15 @@ export interface CoreHost {
    * @returns whether the child was there to receive it
    */
   sessionRequest(payload: string): boolean;
+  /**
+   * Tell the child which pair this host has verified as active.
+   *
+   * Settings writes are checked against this, not against whichever agent
+   * emitted the latest background frame; a child restart must be told again.
+   *
+   * @returns whether the child was there to receive it
+   */
+  bindScope?(agentId: string | null, conversationId: string | null): boolean;
   /** @returns an unsubscribe function */
   onFrame(callback: FrameListener): () => void;
   /** @returns an unsubscribe function */
@@ -473,6 +482,10 @@ export class CoreProcessHost implements CoreHost {
    */
   sessionRequest(payload: string): boolean {
     return this.send({ kind: "session.request", payload });
+  }
+
+  bindScope(agentId: string | null, conversationId: string | null): boolean {
+    return this.send({ kind: "session.scope", agentId, conversationId });
   }
 
   /**

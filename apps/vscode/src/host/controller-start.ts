@@ -17,6 +17,15 @@
  * the home directory, or pick one. Actions the entry owns are handed back.
  */
 
+import { isAbsolute } from "node:path";
+
+import {
+  discoverHomes,
+  inspectEngineHome,
+  resolveTuiHomeDir,
+  type HomeDiscovery,
+} from "@haruyuki/core/engine";
+
 import { TESTED_ENGINE_VERSION } from "../shared/version.js";
 import type { EngineSource } from "../core/ipc.js";
 import type { ControllerOptions, FoundEngine } from "./controller-contract.js";
@@ -38,26 +47,48 @@ export interface ControllerStartDeps {
   readonly core: CoreHost;
   /** The conversation feed, asked once per ready child. */
   readonly conversation: Pick<ConversationFeed, "resolve">;
-  /** The four roots the child reads. */
+  /** The four roots the child reads. `userData` is the default home. */
   readonly paths: VSCodeHostPaths;
+  /** The active engine home; asked at each start, never captured. */
+  readonly home: () => string;
+  /** The environment the user's terminal runtime would see. */
+  readonly env: Readonly<Record<string, string | undefined>>;
+  /** `os.homedir()`, the last input of the standard-home rule. */
+  readonly osHomeDir: string;
   /** The host's own capability table, carried into the child. */
   readonly capabilities: VSCodeHostCapabilities;
   /** The diagnostic sink. */
   readonly log: ShellLog;
   /** Whether teardown has run, asked on each side of a fork. */
   readonly isClosed: () => boolean;
+  /**
+   * The one monotonic settings generation, issued immediately before each
+   * actual child start.
+   *
+   * Called here rather than on `ready`: a home trial, a rollback and a retry
+   * all fork a child, and each one must receive a number no earlier child used.
+   */
+  readonly nextGeneration: () => number;
   /** Tell every open page's document. */
   readonly postStatus: (message: StatusMessage) => void;
   /** The last status any panel was told, re-posted when a picker is dismissed. */
   readonly lastStatus: () => StatusMessage | null;
 }
 
-/** The two entry points the assembly uses. */
+/** The entry points the assembly uses. */
 export interface ControllerStart {
-  /** Resolve, then start: joins a start that is already running. */
-  startOnce(): Promise<void>;
+  /**
+   * Resolve, then start: joins a start that is already running.
+   *
+   * @param home start in this home instead of the active one, for a trial start
+   *   before the choice is persisted
+   * @returns whether a child reached `ready`
+   */
+  startOnce(home?: string): Promise<boolean>;
   /** Handle one action the panel sent, when this module is the one that moves it. */
   handleAction(action: string): void;
+  /** Inspect the active home and its candidates. Starts nothing, writes nothing. */
+  inspectHomes(pickedHome?: string): Promise<HomeDiscovery>;
 }
 
 /**
@@ -224,8 +255,15 @@ export function createControllerStart(deps: ControllerStartDeps): ControllerStar
    * @param engine the accepted engine
    * @param cwd the working directory the child and its engine run in
    * @param origin where the engine was found, for the status tooltip
+   * @param home the engine home this child should use
+   * @returns whether the child reached `ready`
    */
-  async function startCore(engine: EngineSource, cwd: string, origin: string): Promise<void> {
+  async function startCore(
+    engine: EngineSource,
+    cwd: string,
+    origin: string,
+    home: string,
+  ): Promise<boolean> {
     // The one gate a fork passes through, guarded rather than each caller: the
     // engine search reads a setting, so every path here has an await before it,
     // and a window that closes during one of them used to leave a start in
@@ -234,16 +272,21 @@ export function createControllerStart(deps: ControllerStartDeps): ControllerStar
     if (deps.isClosed()) {
       log.event("HOST_START_AFTER_CLOSE", {});
 
-      return;
+      return false;
     }
 
     const init: CoreHostInit = {
-      paths: deps.paths,
+      // Only the engine home moves: logs, cache and the token directory stay
+      // under this extension's own storage root. The child turns `userData` into
+      // the engine's `HARUYUKI_HOME`, so this is the single value that decides
+      // which sessions and settings the engine sees.
+      paths: { ...deps.paths, userData: home },
       cwd,
       locale: options.locale,
       engine,
       expectedVersion: TESTED_ENGINE_VERSION,
       engineOrigin: origin,
+      settingsGeneration: deps.nextGeneration(),
       // The host's own table, carried rather than restated: the child used to
       // hold a hardcoded copy, so the two could disagree without either failing.
       capabilities: deps.capabilities,
@@ -268,7 +311,7 @@ export function createControllerStart(deps: ControllerStartDeps): ControllerStar
       log.failure("CORE_START_FAILED", error);
       report("failed", { kind: "start-failed", detail });
 
-      return;
+      return false;
     }
 
     // The gate at the top of this function is checked before the fork, and the
@@ -285,7 +328,7 @@ export function createControllerStart(deps: ControllerStartDeps): ControllerStar
         // The child is asked to go either way; the log above records why.
       });
 
-      return;
+      return false;
     }
 
     log.event("CORE_STARTED", { cwd });
@@ -296,6 +339,8 @@ export function createControllerStart(deps: ControllerStartDeps): ControllerStar
 
     // The child can answer commands now; the conversation is resolved once.
     await deps.conversation.resolve();
+
+    return true;
   }
 
   /**
@@ -306,53 +351,85 @@ export function createControllerStart(deps: ControllerStartDeps): ControllerStar
    * the engine behind it is another, so two forks for one click is two engines
    * and two sockets, and only one of them is reachable to stop.
    */
-  let starting: Promise<void> | null = null;
+  let starting: Promise<boolean> | null = null;
 
-  /** Resolve, then start: the whole of a first start and of every plain retry. */
-  async function startOnce(): Promise<void> {
+  /**
+   * Resolve, then start: the whole of a first start and of every plain retry.
+   *
+   * @param home trial home; omitted means the active home
+   * @returns whether a child reached `ready`
+   */
+  async function startOnce(home?: string): Promise<boolean> {
     // Joined, not dropped: a caller that asked for a start is answered by the
     // one already running, which is the same outcome it asked for.
-    if (starting !== null) {
-      await starting;
+    if (starting !== null) return starting;
 
-      return;
-    }
-
-    starting = resolveAndStart();
+    starting = resolveAndStart(home);
 
     try {
-      await starting;
+      return await starting;
     } finally {
       starting = null;
     }
   }
 
   /** The start itself: resolve the engine, then fork it once. */
-  async function resolveAndStart(): Promise<void> {
+  async function resolveAndStart(home?: string): Promise<boolean> {
     const engine = await pickEngine();
 
-    if (engine === null) return;
+    if (engine === null) return false;
 
     const cwd = pickWorkspace();
 
-    if (cwd === null) return;
+    if (cwd === null) return false;
 
-    await startCore(engine.source, cwd, engine.origin);
+    return startCore(engine.source, cwd, engine.origin, home ?? deps.home());
   }
 
   /**
    * Start a specific engine, bypassing the version verdict the user overrode.
    *
    * @param engine the engine the user chose to connect to
+   * @param home trial home; omitted means the active home
+   * @returns whether a child reached `ready`
    */
-  async function startAccepted(engine: FoundEngine): Promise<void> {
+  async function startAccepted(engine: FoundEngine, home?: string): Promise<boolean> {
     const cwd = pickWorkspace();
 
-    if (cwd === null) return;
+    if (cwd === null) return false;
 
     log.event("HOST_ENGINE_CONNECT_ANYWAY", { version: engine.version });
 
-    await startCore(engine.source, cwd, engine.origin);
+    return startCore(engine.source, cwd, engine.origin, home ?? deps.home());
+  }
+
+  /**
+   * Inspect the active home and its candidates.
+   *
+   * Two facts are deliberately not derived here: whether a candidate is an
+   * engine home (the shared marker rule) and whether it is usable (the shared
+   * filesystem probe). The standard home is resolved with the engine's own rule
+   * from the *user's* environment, because this shell writes its own
+   * `HARUYUKI_HOME` into the child and feeding that back would answer with the
+   * shell's home instead of the terminal runtime's.
+   *
+   * @param pickedHome the absolute directory a native picker returned
+   * @returns the read-only discovery
+   */
+  async function inspectHomes(pickedHome?: string): Promise<HomeDiscovery> {
+    const resolvedStandard = resolveTuiHomeDir({ env: deps.env, osHomeDir: deps.osHomeDir });
+
+    // A relative `HARUYUKI_HOME` in the user's environment is not something the
+    // engine can use reproducibly either. Offer no standard candidate rather
+    // than let the model throw on a path that would mean two directories.
+    const standardHome = isAbsolute(resolvedStandard) ? resolvedStandard : null;
+
+    if (standardHome === null) log.event("HOST_STANDARD_HOME_IGNORED", {});
+
+    return discoverHomes(
+      { currentHome: deps.home(), standardHome, pickedHome: pickedHome ?? null },
+      inspectEngineHome,
+    );
   }
 
   /**
@@ -531,5 +608,5 @@ export function createControllerStart(deps: ControllerStartDeps): ControllerStar
     }
   }
 
-  return { startOnce, handleAction };
+  return { startOnce, handleAction, inspectHomes };
 }

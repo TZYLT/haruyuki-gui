@@ -30,7 +30,11 @@
  */
 
 import { createReloadAvailabilitySync, Engine } from "@haruyuki/core";
-import type { CommandReply, EngineSpawnSpec } from "@haruyuki/core";
+import type { CommandReply, EngineSpawnSpec, MergerChange } from "@haruyuki/core";
+import { FRAME_PROTOCOL_VERSION } from "@haruyuki/protocol";
+
+import { createCoreSettingsHost, type CoreSettingsHost } from "./settings-actions.js";
+import { createSettingsRequestBuffer } from "./settings-request-buffer.js";
 
 import { createSessionChannel } from "./session-channel.js";
 import type { ReloadInterest, SessionChannel } from "./session-channel.js";
@@ -236,6 +240,8 @@ type EngineWiring = {
   readonly engine: Engine;
   readonly service: CommandService;
   readonly outlet: ServiceFrameOutlet;
+  /** The settings page's engine actions, bound to this engine lifetime. */
+  readonly settings: CoreSettingsHost;
   /** The live conversation's assembly, kept so its counters reach a diagnostic. */
   readonly content: PanelContent;
   /** Release the outlet, close the pool and stop the engine. Idempotent. */
@@ -253,6 +259,8 @@ async function startEngineWiring(
   init: CoreInit,
   port: VSCodeHostPortProxy,
   session: SessionChannel,
+  generation: () => number,
+  scope: () => { readonly agentId: string; readonly conversationId: string } | null,
   onAgentSocketClosed: (agentId: string) => void = () => undefined,
 ): Promise<EngineWiring> {
   const spawnSpec = await resolveSpawnSpec(init, port);
@@ -283,6 +291,9 @@ async function startEngineWiring(
    */
   let live: PanelContent | null = null;
 
+  /** The settings actions' view of the merger, fed from the same arrival. */
+  const settingsChanges = new Set<(change: MergerChange) => void>();
+
   const service = createCommandService({
     engine,
     // The live path is built below, because it sends through the outlet and the
@@ -311,6 +322,15 @@ async function startEngineWiring(
     onMergerChange: (change) => {
       session.onMergerChange(change);
 
+      for (const listener of [...settingsChanges]) {
+        try {
+          listener(change);
+        } catch {
+          // One settings read failing must not stop the session store or the
+          // next listener; the action's own timeout is its answer.
+        }
+      }
+
       // Which calls are really waiting. Every tool call is projected as an approval
       // request whether or not anybody will be asked, so the message type cannot
       // say it; the engine's pending list can, and it changes on these same frames.
@@ -332,6 +352,46 @@ async function startEngineWiring(
 
   const outlet = createFrameOutlet(service);
 
+  /**
+   * The settings action host for this engine lifetime.
+   *
+   * Its answers leave as one control frame so the settings document's own
+   * listener can match the id it minted. Every other panel forwards the frame
+   * and ignores a type it does not draw; no conversation state is involved.
+   */
+  const settings = createCoreSettingsHost({
+    invoke: (call) => service.invoke(call),
+    changes: {
+      subscribe: (callback) => {
+        settingsChanges.add(callback);
+
+        return () => {
+          settingsChanges.delete(callback);
+        };
+      },
+    },
+    generation,
+    // The host-confirmed active pair. A merger frame from another agent cannot
+    // replace it, so a background child cannot make its own conversation the
+    // one a settings write is checked against.
+    scope,
+    reply: (message) => {
+      // The answer travels on the existing on-demand answer frame rather than
+      // adding a settings-only type to the public frame table. `session.result`
+      // is the control channel's correlated answer to one request; the settings
+      // answer keeps its own `kind` in the body, and the settings link accepts
+      // only that body. A renderer that does not know the body ignores it, which
+      // is the same contract every other control frame has.
+      outlet.emit("control", {
+        v: FRAME_PROTOCOL_VERSION,
+        ch: "control",
+        seq: 0,
+        t: "session.result",
+        body: message,
+      });
+    },
+  });
+
   /** The panel's live path, once the outlet exists to send through. */
   live = createPanelContent({
     emit: (channel, frame) => outlet.emit(channel, frame),
@@ -342,6 +402,7 @@ async function startEngineWiring(
 
   const stop = (): Promise<void> => {
     stopping ??= (async () => {
+      settings.dispose();
       outlet.dispose();
       await service.detach();
       // Never rejects by contract, and it is the only path that removes the
@@ -352,7 +413,7 @@ async function startEngineWiring(
     return stopping;
   };
 
-  return { engine, service, outlet, content: live, stop };
+  return { engine, service, outlet, settings, content: live, stop };
 }
 
 /**
@@ -369,6 +430,7 @@ function createWiring(): {
   readonly invokeCommand: CommandInvoker;
   readonly secureStore: SecureStore;
   readonly onSessionRequest: SessionRequestConsumer;
+  readonly onSessionScope: (agentId: string | null, conversationId: string | null) => void;
 } {
   let port: VSCodeHostPortProxy | null = null;
   let current: EngineWiring | null = null;
@@ -653,10 +715,47 @@ function createWiring(): {
     return port;
   }
 
+  /** Requests that arrived while this start was still wiring the action host. */
+  const settingsRequests = createSettingsRequestBuffer();
+
+  /**
+   * The host-issued settings generation for the running child.
+   *
+   * The host owns the one monotonic counter and sends it on `init`; the child
+   * only checks requests against that number. No child-local counter can drift
+   * from the host's after a restart, and no stamp is ever reused.
+   */
+  let settingsGeneration = 0;
+
+  /**
+   * The pair the host verified as active.
+   *
+   * Kept across an engine restart until the host sends the new pair; a restart
+   * clears it, so an action cannot be checked against a conversation the host
+   * has not vouched for in this generation.
+   */
+  let confirmedScope: { readonly agentId: string; readonly conversationId: string } | null = null;
+
   const startEngine: EngineStarter = async (init: CoreInit): Promise<CoreEngine> => {
     port ??= createPort(init);
+    // A failed previous start may have left requests nobody could answer. They
+    // belong to that generation, not this one.
+    settingsRequests.clear();
+    confirmedScope = null;
 
-    const wiring = await startEngineWiring(init, requirePort(), session, reloadSocketClosed);
+    // The host chose this number before it sent `init`; this child never
+    // increments it. A restarted child that minted its own counter would accept
+    // a stamp the previous child had already used.
+    settingsGeneration = init.settingsGeneration ?? 0;
+
+    const wiring = await startEngineWiring(
+      init,
+      requirePort(),
+      session,
+      () => settingsGeneration,
+      () => confirmedScope,
+      reloadSocketClosed,
+    );
     current = wiring;
 
     // A new engine is a new generation of every interest: what the previous one
@@ -664,6 +763,12 @@ function createWiring(): {
     // before the replay, or the records of the previous generation would answer
     // for this one and the panel would keep the old engine's silence.
     reloadRound += 1;
+
+    // The host can begin asking as soon as its document boots, while this start
+    // was still building the wiring. Replay those requests only after the new
+    // generation is set: a request stamped with the host's generation must agree
+    // with the one this action host will check it against.
+    settingsRequests.flush(wiring.settings);
     clearReloadSyncTimers();
     reloadSyncSent.clear();
     reloadSyncInFlight.clear();
@@ -692,6 +797,7 @@ function createWiring(): {
       stop: async (): Promise<void> => {
         await wiring.stop();
         current = null;
+        settingsRequests.clear();
         reloadRound += 1;
         clearReloadSyncTimers();
         reloadSyncSent.clear();
@@ -737,7 +843,23 @@ function createWiring(): {
     // The inbound half of the panel's session channel. The wiring decides
     // ownership and the message loop only forwards, so a frame this build does
     // not answer stays on whatever path already carried it.
-    onSessionRequest: session.onControlFrame,
+    onSessionScope: (agentId, conversationId) => {
+      confirmedScope =
+        agentId === null || conversationId === null ? null : { agentId, conversationId };
+    },
+    onSessionRequest: (payload) => {
+      // The settings family is carried on this path because it is already the
+      // document-to-child text channel. A payload this host does not own falls
+      // through to the session store exactly as before.
+      if (current?.settings.handle(payload) === true) return true;
+
+      // No wiring yet: hold a settings action until the host exists. The host
+      // waits for `ready`, but a document can still win the race by a few
+      // milliseconds, and the session store must not see a frame it cannot own.
+      if (current === null && settingsRequests.defer(payload)) return true;
+
+      return session.onControlFrame(payload);
+    },
   };
 }
 

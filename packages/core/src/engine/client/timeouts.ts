@@ -5,7 +5,7 @@
  * This file documents the four families and their default ceilings, how a ceiling
  * is re-measured, and the `timeoutMs` override with its 10x cap. The rule it
  * implements: **one exhaustive `Record<CapabilityName, TimeoutFamily>` aligned
- * with all 68 capability rows**, because a family table spread across `if`/`else`
+ * with all 74 capability rows**, because a family table spread across `if`/`else`
  * branches always ends up missing a capability, and a missing capability is not
  * a compile error there.
  * Here it is: {@link CAPABILITY_TIMEOUT_FAMILY} is written with `satisfies`, so
@@ -59,7 +59,7 @@
  * ## Why `dream` and `reflect` are not rows here
  *
  * `dream` and `reflect` belong to the slow family. **Neither is a
- * capability of the 68-row contract.** They are remote *slash command ids*
+ * capability of the 74-row contract.** They are remote *slash command ids*
  * (`snapshot.json` -> `special.remoteCommands.advertised`), dispatched through
  * the single capability this package names `slash.exec` (its wire id is not
  * written down here - see the wire-vocabulary note below). A slash command like
@@ -138,7 +138,7 @@ export const FAMILY_TIMEOUT_MS = {
 export const TIMEOUT_CAP_MULTIPLIER = 10;
 
 /**
- * The capability -> family table. **Every one of the 68 capabilities, or this
+ * The capability -> family table. **Every one of the 74 capabilities, or this
  * file does not compile.**
  *
  * `satisfies Record<CapabilityName, TimeoutFamily>` is the whole point of the
@@ -295,10 +295,27 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
   "queue.stopMonitor": "normal",
 
   /* Settings ----------------------------------------------------------------
-   * Four flag reads and writes against local state. None of them starts work, so
-   * none needs more than `fast`.
+   * Flag reads and writes against local state, plus the vector recall index.
+   * None of the flag rows starts work, so none needs more than `fast`. The
+   * recall rows answer by reading or writing the engine's own index directory:
+   * `settings.getRecallStatus` reads the saved build and space records and
+   * `settings.disableRecall` writes the enabled flag without stopping a running
+   * build, so both are `fast`. `settings.enableRecall` is `normal` for the same
+   * reason as `memory.enable`: when no space exists yet it may create one and
+   * start the first build, and it has no sample. `settings.buildRecall` is
+   * `normal` too - it launches a background build (creating the space directory
+   * and taking its lock) and answers `started` immediately, so the command does
+   * not wait for the build itself. `settings.cancelRecall` only records a
+   * cancellation the running build reads at its next checkpoint, so it is
+   * `fast`; the build's stop is observed through a later status read, not
+   * through this reply.
    */
+  "settings.buildRecall": "normal",
+  "settings.cancelRecall": "fast",
+  "settings.disableRecall": "fast",
+  "settings.enableRecall": "normal",
   "settings.getExperiments": "fast",
+  "settings.getRecallStatus": "fast",
   "settings.getReflection": "fast",
   "settings.setExperiment": "fast",
   "settings.setReflection": "fast",
@@ -422,7 +439,7 @@ export interface TimeoutFamilySummary {
  * {@link TIMEOUT_FAMILIES} order.
  *
  * This is the grouped answer the table exists to provide: iterating it answers "how
- * many capabilities per family", "what is each ceiling" and "does it cover 68" in
+ * many capabilities per family", "what is each ceiling" and "does it cover 74" in
  * one pass, without a second table to keep in sync.
  */
 export const TIMEOUT_FAMILY_SUMMARIES: readonly TimeoutFamilySummary[] = Object.freeze(
@@ -559,7 +576,7 @@ export function familyCapabilityCount(family: TimeoutFamily): number {
 /**
  * How many capabilities exist in total: the sum over the four families.
  *
- * Derived, and equal to 68 while the contract holds. Exported because "are all 68
+ * Derived, and equal to 74 while the contract holds. Exported because "are all 74
  * assigned?" is a question a reviewer asks, and the honest answer is a number
  * computed from the table rather than a literal someone typed.
  *

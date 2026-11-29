@@ -40,7 +40,15 @@ import path from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-import { ENGINE_DIR } from "../../../scripts/engine/engine-artifact.mjs";
+import {
+  ENGINE_COMMIT,
+  ENGINE_DIR,
+  ENGINE_IS_PUBLISHED,
+  ENGINE_PROVENANCE_FILE,
+  ENGINE_VERSION,
+  dereferenceArtifact,
+  verifyEngineArtifact,
+} from "../../../scripts/engine/engine-artifact.mjs";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const DESKTOP_DIR = path.resolve(path.dirname(SCRIPT_PATH), "..");
@@ -420,43 +428,17 @@ function run(command, args, cwd, env) {
 }
 
 /**
- * Replace symlinks in the engine tree with the files they point at.
+ * Replace symlinks in the engine tree with the content they point at.
  *
- * npm creates `node_modules/.bin/*` as symlinks on POSIX and as `.cmd`/`.ps1`
- * shims on Windows, so a tree installed on one platform has entries the other
- * never sees. The lock hashes content, and a symlink is another way of reaching
- * that content - so the content is what gets hashed, and the link is replaced
- * instead of being skipped (skipping would leave the lock describing a tree
- * with fewer files than the one on disk).
+ * Kept here as the name the pipeline uses, and implemented beside the artifact
+ * resolver: a link points into somebody's working directory, so "is this a usable
+ * candidate" is the same question the resolver answers.
  *
  * @param {string} root
  * @returns {Promise<{ replaced: number, links: string[] }>}
  */
 export async function dereferenceTree(root) {
-  const { lstat, readlink, unlink, copyFile, stat } = await import("node:fs/promises");
-  const entries = await readdir(root, { recursive: true, withFileTypes: true });
-  const links = [];
-
-  for (const entry of entries) {
-    if (!entry.isSymbolicLink()) continue;
-    links.push(path.join(entry.parentPath ?? root, entry.name));
-  }
-
-  for (const link of links) {
-    const target = await readlink(link);
-    const absolute = path.resolve(path.dirname(link), target);
-    const info = await stat(absolute).catch(() => null);
-    if (info === null) {
-      throw new Error(`dangling symlink in engine tree: ${link} -> ${target}`);
-    }
-    if (!info.isFile()) {
-      throw new Error(`symlink in engine tree points at a non-file: ${link} -> ${target}`);
-    }
-    await unlink(link);
-    await copyFile(absolute, link);
-  }
-
-  return { replaced: links.length, links };
+  return dereferenceArtifact(root);
 }
 
 /** Keep node_modules/.bin from being walked into the lock. */
@@ -475,7 +457,7 @@ async function pruneBinDirectories(root) {
 /**
  * Round 1: everything up to and including the runtime lock.
  *
- * @param {{ skipInstall: boolean, skipFetch: boolean }} options
+ * @param {{ skipInstall: boolean, skipFetch: boolean, artifactDir?: string }} options
  * @returns {Promise<number>} exit code
  */
 /**
@@ -497,7 +479,7 @@ function fail(prefix, message) {
  * that tells "install failed" from "the version is taken", and a branch nobody
  * can reach in a test is a branch nobody would notice going quiet.
  *
- * @param {{ skipInstall: boolean, skipFetch: boolean }} options
+ * @param {{ skipInstall: boolean, skipFetch: boolean, artifactDir?: string }} options
  * @param {(command: string, args: string[], cwd: string) => {status: number|null}} [spawn]
  * @returns {Promise<number>} exit code
  */
@@ -510,27 +492,64 @@ export async function roundOne(options, spawn = run) {
     }
   }
 
+  // `artifactDir` is an option so the candidate check can be exercised on a
+  // fixture; production runs leave it unset and get the pinned directory.
+  const artifactDir = path.resolve(options.artifactDir ?? ENGINE_ARTIFACT);
+  const bundlePath = path.join(artifactDir, "package", "haruyuki.js");
   const lockFile = path.join(DESKTOP_DIR, "runtime-lock.json");
   const engineDir = path.join(DESKTOP_DIR, "runtime", "engine");
 
-  if (!options.skipFetch) {
+  // An npm pin is fetched; a clone pin cannot be, because npm never published
+  // that commit. Downloading anyway would put a published build of the same
+  // version into the clone pin's directory, which is the mix-up this pipeline is
+  // supposed to make impossible.
+  if (!options.skipFetch && ENGINE_IS_PUBLISHED) {
     const ok = step("fetch engine", () =>
-      spawn(
-        process.execPath,
-        ["scripts/engine/fetch-engine.mjs", "--out", ENGINE_ARTIFACT],
-        REPO_ROOT,
-      ),
+      spawn(process.execPath, ["scripts/engine/fetch-engine.mjs", "--out", artifactDir], REPO_ROOT),
     );
     if (!ok) {
-      fail(ERROR_PREFIX.prerequisite, `could not fetch the engine into ${ENGINE_ARTIFACT}.`);
+      fail(ERROR_PREFIX.prerequisite, `could not fetch the engine into ${artifactDir}.`);
       return 2;
     }
-  } else if (!existsSync(path.join(ENGINE_ARTIFACT, "package", "haruyuki.js"))) {
+  } else if (!existsSync(bundlePath)) {
     fail(
       ERROR_PREFIX.prerequisite,
-      `--skip-fetch was given but ${ENGINE_ARTIFACT} has no package to reuse.`,
+      ENGINE_IS_PUBLISHED
+        ? `--skip-fetch was given but ${artifactDir} has no package to reuse.`
+        : `the pin is a clone at ${ENGINE_COMMIT || "an unrecorded commit"}, which npm cannot ` +
+            `produce; unpack the reviewed build of ${ENGINE_VERSION} into ${artifactDir} ` +
+            `(package/ plus ${ENGINE_PROVENANCE_FILE}) and run again.`,
     );
     return 2;
+  } else if (!options.skipFetch) {
+    process.stdout.write(
+      `\n==> fetch engine\n<== fetch engine skipped: the pin is a clone at ${ENGINE_COMMIT}, ` +
+        "which npm never published\n",
+    );
+  }
+
+  // Which build is in the directory, before any of it is staged. A version
+  // string cannot answer that question, so a clone pin is refused unless the
+  // artifact attests the commit the contract pins and its own bundle digest.
+  let attestedCommit = null;
+
+  if (!ENGINE_IS_PUBLISHED) {
+    const candidate = await verifyEngineArtifact({
+      artifactDir,
+      expectedVersion: ENGINE_VERSION,
+      expectedCommit: ENGINE_COMMIT,
+    });
+
+    if (!candidate.ok) {
+      fail(
+        ERROR_PREFIX.prerequisite,
+        `the engine at ${artifactDir} is not the pinned candidate:\n- ` +
+          candidate.problems.join("\n- "),
+      );
+      return 2;
+    }
+
+    attestedCommit = candidate.provenance?.commit ?? null;
   }
 
   // electron@45 has no postinstall; the binary downloads on first require().
@@ -551,7 +570,7 @@ export async function roundOne(options, spawn = run) {
     }
   }
 
-  const deref = await dereferenceTree(path.join(ENGINE_ARTIFACT, "package"));
+  const deref = await dereferenceTree(path.join(artifactDir, "package"));
   process.stdout.write(`\n==> dereference\n<== dereference ok (${deref.replaced} symlinks)\n`);
 
   const ok = step("stage runtime", () =>
@@ -559,7 +578,13 @@ export async function roundOne(options, spawn = run) {
   );
   if (!ok) return 1;
 
-  const okLock = step("lock", () => run(process.execPath, ["scripts/engine/lock.mjs"], REPO_ROOT));
+  const lockArgs = ["scripts/engine/lock.mjs"];
+
+  if (attestedCommit !== null) {
+    lockArgs.push("--source-kind", "file", "--source-commit", attestedCommit);
+  }
+
+  const okLock = step("lock", () => run(process.execPath, lockArgs, REPO_ROOT));
   if (!okLock) return 1;
 
   if (!existsSync(lockFile)) {

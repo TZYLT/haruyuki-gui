@@ -1,0 +1,67 @@
+/**
+ * The settings link's engine port, assembled from the controller's seams.
+ *
+ * The link needs one text request in, one correlated answer out, the current
+ * context, and the composer's host action. None of that is controller state;
+ * keeping it here leaves the controller to wire the collaborators and keeps the
+ * frame filter beside the message shape it understands.
+ */
+
+import type { SettingsPanelBackend } from "./settings-panel.js";
+
+/** The narrow parts of the child pipe this port uses. */
+export interface SettingsBackendSource {
+  readonly request: (payload: string) => boolean;
+  readonly onFrame: (listener: (frame: { readonly payload: string }) => void) => () => void;
+  readonly ready: () => Promise<boolean>;
+}
+
+/**
+ * Build the port.
+ *
+ * @param source the child pipe plus the controller's ready and context answers
+ * @param context the pair and generation an open document draws
+ * @param onContextChange the controller's subscription for context pushes
+ * @param openComposer the host-owned conversation hand-off
+ */
+export function createSettingsBackend(
+  source: SettingsBackendSource,
+  context: SettingsPanelBackend["context"],
+  onContextChange: NonNullable<SettingsPanelBackend["onContextChange"]>,
+  openComposer: SettingsPanelBackend["openComposer"],
+): SettingsPanelBackend {
+  return {
+    request: source.request,
+    onReply: (listener) =>
+      source.onFrame((frame) => {
+        let parsed: unknown;
+
+        try {
+          parsed = JSON.parse(frame.payload);
+        } catch {
+          return;
+        }
+
+        if (typeof parsed !== "object" || parsed === null) return;
+
+        const message = parsed as { t?: unknown; body?: unknown };
+
+        // `session.result` is the existing correlated answer frame. This link
+        // takes only the settings body out of it; a selector answer that also
+        // uses the frame is left for its own reader.
+        if (message.t !== "session.result") return;
+
+        const body = message.body as { kind?: unknown } | null;
+
+        if (body?.kind !== "settings.action.result" && body?.kind !== "settings.action.failed") {
+          return;
+        }
+
+        listener(body as never);
+      }),
+    ready: source.ready,
+    context,
+    onContextChange,
+    openComposer,
+  };
+}

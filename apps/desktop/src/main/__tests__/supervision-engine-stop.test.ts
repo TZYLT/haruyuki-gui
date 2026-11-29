@@ -10,6 +10,15 @@ import { stopEngineHost, type EngineHost } from "../supervision/engine-host.js";
 
 const created: string[] = [];
 
+/**
+ * A pid that cannot name a live process on the platforms this app runs on:
+ * above Linux's pid_max, odd (Windows pids are multiples of four). The
+ * production liveness check treats EPERM as alive, so a fixed low pid can
+ * collide with an unrelated process on a developer's machine and make stop
+ * report an orphan that is not there.
+ */
+const DEAD_PID = 2_147_483_647;
+
 async function tempDir(): Promise<string> {
   const dir = await mkdtemp(path.join(tmpdir(), "d4-engine-stop-"));
 
@@ -29,7 +38,7 @@ afterEach(async () => {
 /** The only facade member `stopEngineHost` reads. */
 class FakeEngine {
   state = "ready";
-  pid: number | null = 4242;
+  pid: number | null = DEAD_PID;
   stopTimeouts: number[] = [];
   stopError: Error | null = null;
   stopFinalState = "closed";
@@ -48,7 +57,7 @@ class FakeEngine {
 function hostFor(engine: FakeEngine, userData: string): EngineHost {
   return {
     engine: engine as unknown as Engine,
-    pid: engine.pid ?? 4242,
+    pid: engine.pid ?? DEAD_PID,
     bundlePath: "/repo/engine/haruyuki.js",
     watchdog: "unknown",
     markerPath: runtimeMarkerPath(userData),
@@ -64,7 +73,7 @@ describe("stopEngineHost", () => {
     const engine = new FakeEngine();
 
     engine.state = "ready";
-    engine.pid = 4242;
+    engine.pid = DEAD_PID;
 
     const result = await stopEngineHost(hostFor(engine, dir));
 

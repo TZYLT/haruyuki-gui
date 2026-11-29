@@ -18,15 +18,17 @@
  * `main.ts` keeps owning the window and nothing else.
  */
 
-import type { IpcMain } from "electron";
+import { BrowserWindow, type IpcMain } from "electron";
 
 import { createBurstScheduler, createSessionStore } from "@haruyuki/core";
-import type { RuntimeScope } from "@haruyuki/core";
+import type { MergerChange, RuntimeScope } from "@haruyuki/core";
+import type { SessionSettingsChanges } from "@haruyuki/core";
 
 import { createLayoutWiring, type LayoutWiring } from "./layout/wiring.js";
 import { DEFAULT_LAYOUT, PAGE_IDS } from "./layout/catalog.js";
 import { createCommandLifecycle, type CommandLifecycle } from "./command/lifecycle.js";
 import { COMMAND_UNAVAILABLE } from "./command/lifecycle.js";
+import { createSettingsCapabilityGuard } from "./command/settings-capabilities.js";
 import type { CommandAuthorizeRequest } from "./command/register.js";
 import { createSessionWiring, type DesktopSessionWiring } from "./session/wiring.js";
 import type { ReloadAvailability } from "./session/wiring.js";
@@ -40,10 +42,25 @@ import {
   createPaneReloadPolicy,
   createSenderLedger,
   currentShellConversation,
+  rememberShellConversation,
   type ConversationCommandInvoker,
   type PaneBindingRegistry,
   type SenderLedger,
 } from "./runtime/conversation.js";
+import {
+  createSettingsActions,
+  noticePathFor,
+  pendingAgentsPathFor,
+  type SettingsActions,
+} from "./runtime/settings-actions.js";
+import { createAgentPendingProbe, createPendingAgents } from "./runtime/settings-pending.js";
+import {
+  bumpSettingsGeneration,
+  currentSettingsGeneration,
+  registerSettingsActionsIpc,
+  setSettingsGenerationSink,
+} from "./runtime/settings-actions-ipc.js";
+import { SETTINGS_CHANNELS } from "../shared/bridge.js";
 import type { BridgeWiring } from "./bridge/wire.js";
 import type { CommandReply } from "@haruyuki/core";
 import { registerConversationBindIpc } from "./runtime/page-channels.js";
@@ -66,6 +83,10 @@ export interface ShellServices {
   readonly conversation: CurrentConversation;
   /** The claims that say which conversation each pane of the window shows. */
   readonly bindings: PaneBindingRegistry;
+  /** The production verbs the shared settings page is injected with. */
+  readonly settings: SettingsActions;
+  /** Whether an agent was created but has not completed its first verified bind. */
+  readonly isAgentPending: (agentId: string) => Promise<boolean>;
 }
 
 /**
@@ -114,6 +135,7 @@ export function noteConversation(conversationId: string): void {
 export function serviceDeps(): {
   readonly onConversation: (pair: { readonly conversationId: string }) => void;
   readonly resolveApproval?: (requestId: string, approved: boolean) => boolean;
+  readonly isAgentPending?: (agentId: string) => Promise<boolean>;
   readonly drafts?: {
     handleDraftGet(conversationId: string): Promise<{ text: string | null }>;
     handleDraftSet(conversationId: string, text: string): Promise<unknown>;
@@ -130,6 +152,8 @@ export function serviceDeps(): {
     ...(built.current === null
       ? {}
       : {
+          isAgentPending: (agentId: string): Promise<boolean> =>
+            built.current?.isAgentPending(agentId) ?? Promise.resolve(false),
           resolveApproval: (requestId: string, approved: boolean): boolean => {
             const held = built.current;
 
@@ -177,6 +201,18 @@ export async function createShellServices(options: {
   readonly log: (code: string, detail?: Record<string, unknown>) => void;
 }): Promise<ShellServices> {
   sink.log = options.log;
+
+  // The settings page lives above the frame, so its generation push is
+  // window-wide rather than tied to one pane. Sending to every open window is
+  // harmless -- only the main window mounts the page -- and it means a window
+  // created after a boundary still asks for the current value on mount.
+  setSettingsGenerationSink((generation) => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed()) continue;
+
+      window.webContents.send(SETTINGS_CHANNELS.changed, generation);
+    }
+  });
 
   let layout: LayoutWiring | null = null;
 
@@ -259,6 +295,15 @@ export async function createShellServices(options: {
   /** The claim channel's disposer, filled once the lifecycle above it exists. */
   const claimChannel: { current: (() => void) | null } = { current: null };
 
+  /**
+   * The settings channel's disposer.
+   *
+   * A cell for the same reason as the claim channel: the teardown hook is built
+   * with the lifecycle, while the registrar needs the command client that
+   * lifecycle creates.
+   */
+  const settingsChannel: { current: (() => void) | null } = { current: null };
+
   const bindings = createPaneBindingRegistry({
     invoke: (call) => commandCell.invoke?.(call) ?? Promise.resolve(COMMAND_UNAVAILABLE),
     log: options.log,
@@ -274,6 +319,26 @@ export async function createShellServices(options: {
     log: options.log,
   });
 
+  // The settings page's window onto merged changes. It is one hub rather than a
+  // second subscription to the command service because the command lifecycle
+  // already owns the stream: every consumer is fed from the same callback, so
+  // two pages cannot see two different orders of the same frames.
+  const settingsListeners = new Set<(change: MergerChange) => void>();
+  const settingsChanges: SessionSettingsChanges = {
+    subscribe(callback) {
+      settingsListeners.add(callback);
+
+      let subscribed = true;
+
+      return () => {
+        if (!subscribed) return;
+
+        subscribed = false;
+        settingsListeners.delete(callback);
+      };
+    },
+  };
+
   const command = createCommandLifecycle({
     ipc: options.ipc,
     send: options.host.send,
@@ -282,14 +347,28 @@ export async function createShellServices(options: {
     // layer because the rule needs two things this module owns: the pane claims,
     // and the runtime's own pair. The command layer keeps its envelope; this
     // module is the one place that knows what a pane is.
-    authorize: createPaneReloadPolicy({
-      bindings,
-      ledger,
-      availabilityOf: (agentId) => session.availabilityOf(agentId),
-      log: options.log,
-    }),
+    authorize: createSettingsCapabilityGuard(
+      createPaneReloadPolicy({
+        bindings,
+        ledger,
+        availabilityOf: (agentId) => session.availabilityOf(agentId),
+        log: options.log,
+      }),
+    ),
     onMergerChange: (change) => {
       session.onMergerChange(change);
+
+      for (const listener of settingsListeners) {
+        try {
+          listener(change);
+        } catch (error: unknown) {
+          // A settings consumer that throws is one page's bug; the live session
+          // still has to receive the frame and the stream must keep flowing.
+          options.log("settings.change-consumer.failed", {
+            detail: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
 
       // The one place that knows which calls are really waiting. Every tool call is
       // projected as an approval request whether or not anybody will be asked, so
@@ -307,6 +386,10 @@ export async function createShellServices(options: {
     // A new engine is taking over: the previous round's advertisement is invalid
     // from this point, even if the previous engine died without saying so.
     onHostBegin: () => {
+      // A settings reading from the previous engine is not a fact about this one.
+      // Bump before the new service exists so an in-flight page request cannot
+      // confirm a write against the engine that just ended.
+      bumpSettingsGeneration();
       session.beginEngineRound();
 
       // A pane that is still open is still a pane this shell serves: the new engine
@@ -320,12 +403,20 @@ export async function createShellServices(options: {
     // are asked for again, which is how a reading that was given up on after a long
     // outage becomes available without a new window or a new engine host.
     onEngineReady: () => {
+      // Coming back from an outage is a new connection boundary even though the
+      // host object is the same. The page has to re-read rather than confirm a
+      // write from the connection that was lost.
+      bumpSettingsGeneration();
       session.reprime(bindings.pairs());
     },
     // The engine stopped being usable. Both reports land on the same idempotent
     // gate in the session adapter, so an engine that closes and is then replaced
     // costs one withdrawal rather than two.
     onEngineGone: (reason) => {
+      // The connection behind every settings reading just ended. Refusing a
+      // request stamped with the previous generation is the only way a write is
+      // not confirmed against an engine that can no longer answer.
+      bumpSettingsGeneration();
       session.withdrawReload(reason);
       // A pair verified against the engine that just ended is not a fact about
       // the next one: the claim would let a pane address a conversation the new
@@ -361,6 +452,8 @@ export async function createShellServices(options: {
       ledger.dispose();
       claimChannel.current?.();
       claimChannel.current = null;
+      settingsChannel.current?.();
+      settingsChannel.current = null;
     },
   });
 
@@ -384,7 +477,41 @@ export async function createShellServices(options: {
     },
   });
 
-  const services: ShellServices = { layout, command, session, content, conversation, bindings };
+  // The production verbs the shared settings page injects. Built after the
+  // command cell is filled so every verb goes through the same dispatcher as the
+  // rest of the shell; the wire capability names stay inside the shared actions,
+  // never in the renderer.
+  const pending = createPendingAgents(pendingAgentsPathFor(options.userData));
+  const settings = createSettingsActions({
+    invoke: (call) => command.invoke(call),
+    changes: settingsChanges,
+    currentScope: currentShellConversation,
+    generation: currentSettingsGeneration,
+    rememberConversation: rememberShellConversation,
+    noticePath: noticePathFor(options.userData),
+    pending,
+    log: options.log,
+  });
+
+  settingsChannel.current = registerSettingsActionsIpc({
+    ipc: options.ipc,
+    actions: settings,
+    ledger,
+    currentScope: currentShellConversation,
+    generation: currentSettingsGeneration,
+    log: options.log,
+  });
+
+  const services: ShellServices = {
+    layout,
+    command,
+    session,
+    content,
+    conversation,
+    bindings,
+    settings,
+    isAgentPending: createAgentPendingProbe(pending),
+  };
 
   built.current = services;
 

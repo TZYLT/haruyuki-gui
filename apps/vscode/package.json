@@ -16,6 +16,7 @@
   "activationEvents": [
     "onCommand:haruyuki.openPanel",
     "onCommand:haruyuki.openPanelBeside",
+    "onCommand:haruyuki.openSettings",
     "onView:haruyuki.launcher"
   ],
   "contributes": {
@@ -27,6 +28,10 @@
       {
         "command": "haruyuki.openPanelBeside",
         "title": "Open Haruyuki Panel in a New Column"
+      },
+      {
+        "command": "haruyuki.openSettings",
+        "title": "Open Haruyuki Settings"
       }
     ],
     "viewsContainers": {
@@ -55,6 +60,12 @@
           "default": "",
           "scope": "machine",
           "description": "Path to a Haruyuki engine directory, or empty to discover one on PATH"
+        },
+        "haruyuki.home": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "Absolute directory to use as the Haruyuki engine home, or empty to use this extension's own storage. A home is local to this machine, so the setting is not synchronized."
         }
       }
     }

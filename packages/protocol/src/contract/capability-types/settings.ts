@@ -4,6 +4,16 @@
  * Two switches live here: experiment flags and the reflection switches. Both
  * answer with the full snapshot after the write, so the UI never guesses what
  * the engine accepted.
+ *
+ * The vector recall index lives here as well, under the settings surface that
+ * manages it. Its rows use the product's word ("recall") while the capability
+ * table's right column keeps the engine's ("embedding"). Every one of them is
+ * addressed by an agent runtime scope: the space, its build and its status are
+ * per agent, even though the enabled switch itself is a global setting. Each
+ * call is request/response, and the reply is the only receipt: `success` says
+ * the command ran, the payload says what the engine now believes, and `error`
+ * carries a refusal. Nothing here is confirmed by a pushed frame except the
+ * progress summary, which a caller reads through a forced device status.
  */
 
 import type {
@@ -28,15 +38,15 @@ export interface SettingsSetExperimentInput {
 export interface ReflectionSettingsPatch {
   readonly trigger: ReflectionTriggerMode;
   readonly step_count: number;
-  /** F-03 switch; omitted keeps the current value. */
+  /** Run reflection after compaction. Omission keeps the current value. */
   readonly on_compaction?: boolean;
-  /** F-03 switch; omitted keeps the current value. */
+  /** Set the reflection interval in user messages. Omission keeps the current value. */
   readonly every_user_messages?: number;
   readonly delete_session_on_success?: boolean;
   readonly timeout_minutes?: number;
-  /** @deprecated Retired by F-03; accepted and ignored. */
+  /** @deprecated The engine accepts this field for compatibility and ignores it. */
   readonly merge?: ReflectionMergeMode;
-  /** @deprecated Retired by F-03; accepted and ignored. */
+  /** @deprecated The engine accepts this field for compatibility and ignores it. */
   readonly merge_instructions?: string;
 }
 
@@ -62,10 +72,224 @@ export interface SettingsSetReflectionOutput {
   readonly scope: ReflectionSettingsScope;
 }
 
+/** Build trigger accepted by `settings.buildRecall` (`embedding-protocol.ts`). */
+export type RecallBuildMode = "incremental" | "full";
+
+/** Lifecycle phase the index reports for its last or live build. */
+export type RecallBuildState =
+  "idle" | "running" | "cancelling" | "completed" | "cancelled" | "failed";
+
+/** Which implementation computes vectors. */
+export type RecallBackendKind = "builtin" | "endpoint";
+
+/** HTTP dialect of a remote embedding endpoint. */
+export type RecallEndpointKind = "openai" | "ollama";
+
+/** Where a build may run its acceleration. */
+export type RecallGpuRole = "auto" | "off" | "index-only";
+
+/** Storage precision of the vector file. */
+export type RecallQuantization = "float32" | "int8";
+
+/**
+ * One external endpoint, as a resolved setting renders it.
+ *
+ * The credential is write-only on the connect command and is never part of this
+ * shape, so a read-back can be shown without redaction.
+ */
+export interface RecallEndpointConfig {
+  readonly kind: RecallEndpointKind;
+  readonly base_url: string;
+  readonly model: string;
+  readonly dimensions: number;
+  readonly timeout_ms?: number;
+}
+
+/** Resolved settings the engine is running with. */
+export interface RecallSettingsSnapshot {
+  readonly enabled: boolean;
+  readonly backend: RecallBackendKind;
+  readonly model: string;
+  readonly endpoint: RecallEndpointConfig | null;
+  /** Vector-arm weight in [0, 1]; `0` means lexical only. */
+  readonly weight: number;
+  /** Per-arm candidate depth; the two arms are always equal. */
+  readonly candidate_depth: number;
+  readonly chunk_target: number;
+  readonly chunk_max: number;
+  readonly chunk_overlap: number;
+  readonly max_chunks_per_message: number;
+  readonly threads: number;
+  readonly gpu: RecallGpuRole;
+  readonly quantization: RecallQuantization;
+  readonly keep_spaces: number;
+}
+
+/** One model space on disk, as the status read reports it. */
+export interface RecallSpaceSnapshot {
+  readonly space_id: string;
+  readonly model: string;
+  readonly dimensions: number;
+  readonly quantization: RecallQuantization;
+  /** Embeddable text that made it into the index, 0..1. */
+  readonly coverage: number;
+  readonly conversations: number;
+  readonly chunks: number;
+  readonly bytes: number;
+  readonly built_at: string | null;
+}
+
+/** Result of the bounded calibration pass the last build recorded. */
+export interface RecallCalibrationSnapshot {
+  /** Hardware/runtime fingerprint; a change re-runs calibration. */
+  readonly fingerprint: string;
+  readonly measured_at: string;
+  readonly query_latency_p50_ms: number;
+  readonly query_latency_p90_ms: number;
+  readonly batch_throughput_per_s: number;
+  readonly gpu_role: RecallGpuRole;
+  readonly threads: number;
+  readonly quantization: RecallQuantization;
+  /** Why a probed GPU was not used; already redacted by the engine. */
+  readonly gpu_reason?: string;
+}
+
+/**
+ * The live or last-finished build.
+ *
+ * There is deliberately no failure list. A run whose units fail finishes as
+ * `completed`, and those failures stay in the on-disk checkpoint: they never
+ * reach this reply. `error` appears only for a build whose phase is `failed`,
+ * and a build interrupted by a lost lock can repeat the previous reason. So the
+ * honest progress facts are `state` and the chunk counts, and "did anything
+ * land" is answered by the space, not by this row.
+ */
+export interface RecallBuildSnapshot {
+  readonly build_id: string;
+  readonly mode: RecallBuildMode;
+  readonly state: RecallBuildState;
+  readonly started_at: string;
+  readonly updated_at: string;
+  /** 0..1. */
+  readonly progress: number;
+  readonly processed_chunks: number;
+  readonly total_chunks: number;
+  /** Wall-clock estimate in ms; `null` until the runner has a rate. */
+  readonly eta_ms: number | null;
+  /** Present only when `state` is `failed`; the engine redacts credentials. */
+  readonly error?: string;
+}
+
+/** Everything the status row answers, in one round-trip. */
+export interface RecallStatusSnapshot {
+  readonly enabled: boolean;
+  /** A configured space matches the current model and can answer queries. */
+  readonly ready: boolean;
+  readonly settings: RecallSettingsSnapshot;
+  readonly space: RecallSpaceSnapshot | null;
+  readonly calibration: RecallCalibrationSnapshot | null;
+  readonly build: RecallBuildSnapshot | null;
+  /** Endpoint backend on a non-loopback URL: query text leaves the machine. */
+  readonly egress: boolean;
+  /** Last enable/build failure, actionable and redacted; `null` when healthy. */
+  readonly failure: string | null;
+}
+
+/** The status read sends nothing but the scope (envelope). */
+export type SettingsGetRecallStatusInput = Record<never, never>;
+
+/** Enabling and disabling send nothing but the scope (envelope). */
+export type SettingsEnableRecallInput = Record<never, never>;
+
+export type SettingsDisableRecallInput = Record<never, never>;
+
+export interface SettingsBuildRecallInput {
+  /** `full` rebuilds every space; omitted means incremental. */
+  readonly mode?: RecallBuildMode;
+}
+
+export interface SettingsCancelRecallInput {
+  /**
+   * The build to stop. Omitted means whichever build is live for this agent;
+   * pass the `build_id` a build reply returned to make the association
+   * explicit, because the reply only says whether a live build matched.
+   */
+  readonly build_id?: string;
+}
+
+export interface SettingsGetRecallStatusOutput {
+  readonly success: boolean;
+  /**
+   * `null` when the listener has no runtime port for this scope. That is a
+   * broken link, not an unconfigured user: an engine with nothing configured
+   * still answers a snapshot whose `space` is `null`.
+   */
+  readonly status: RecallStatusSnapshot | null;
+  readonly error?: string;
+}
+
+export interface SettingsEnableRecallOutput {
+  readonly success: boolean;
+  readonly enabled: boolean;
+  /** True when enabling started the first build because no space existed. */
+  readonly build_started: boolean;
+  /** Why no first build started, when enabling tried one and it declined. */
+  readonly reason?: string;
+  readonly error?: string;
+}
+
+export interface SettingsDisableRecallOutput {
+  readonly success: boolean;
+  readonly enabled: boolean;
+  readonly error?: string;
+}
+
+export interface SettingsBuildRecallOutput {
+  readonly success: boolean;
+  /** `false` with a `reason` when the launcher declined (disabled, lock, ...). */
+  readonly started: boolean;
+  /** Identity of the build; the value the cancel row takes. */
+  readonly build_id?: string;
+  readonly reason?: string;
+  readonly error?: string;
+}
+
+export interface SettingsCancelRecallOutput {
+  readonly success: boolean;
+  /**
+   * `false` when no live build matched. This reply is not the terminal state:
+   * re-read the status row after the build stops, because a cancel issued while
+   * the build directory is still being created is refused even though a build
+   * is running.
+   */
+  readonly cancelled: boolean;
+  readonly error?: string;
+}
+
 export interface SettingsIo {
+  readonly "settings.buildRecall": {
+    readonly input: SettingsBuildRecallInput;
+    readonly output: SettingsBuildRecallOutput;
+  };
+  readonly "settings.cancelRecall": {
+    readonly input: SettingsCancelRecallInput;
+    readonly output: SettingsCancelRecallOutput;
+  };
+  readonly "settings.disableRecall": {
+    readonly input: SettingsDisableRecallInput;
+    readonly output: SettingsDisableRecallOutput;
+  };
+  readonly "settings.enableRecall": {
+    readonly input: SettingsEnableRecallInput;
+    readonly output: SettingsEnableRecallOutput;
+  };
   readonly "settings.getExperiments": {
     readonly input: SettingsGetExperimentsInput;
     readonly output: SettingsGetExperimentsOutput;
+  };
+  readonly "settings.getRecallStatus": {
+    readonly input: SettingsGetRecallStatusInput;
+    readonly output: SettingsGetRecallStatusOutput;
   };
   readonly "settings.getReflection": {
     readonly input: SettingsGetReflectionInput;

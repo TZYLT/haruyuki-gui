@@ -8,10 +8,12 @@
  */
 
 import type { ConversationListPage } from "@haruyuki/core";
+import type { HomeDiscovery, HomeRefusal } from "@haruyuki/core/engine";
 import type { PageId } from "@haruyuki/ui";
 
 import type { CoreHost } from "./core-host.js";
 import type { EngineResolution } from "./engine-source.js";
+import type { HomeSettingsPort } from "./home-settings.js";
 import type { ShellLog } from "./log.js";
 import type { PanelHost, PanelLinkFactory } from "./panel.js";
 import type { PanelPrefsStore } from "./prefs.js";
@@ -40,6 +42,22 @@ export interface ControllerEditor {
   openSettings?(): void;
   /** Ask the editor to open a folder, so the run has a working directory. */
   openFolder?(): void;
+  /**
+   * Ask the user for an engine home directory.
+   *
+   * The editor's native folder picker; `undefined` means the dialog was
+   * dismissed and nothing changed. Bound here rather than in the controller
+   * because only the entry may call `showOpenDialog`.
+   */
+  pickHomeDirectory?(): Promise<string | undefined>;
+  /**
+   * Ask the user to confirm changing the engine home.
+   *
+   * A modal question owned by the entry: the path it names is a directory whose
+   * sessions replace the current ones on screen. A `false` answer is a refusal,
+   * not an error, and no home action may proceed without a `true`.
+   */
+  confirmHome?(home: string): Promise<boolean>;
 }
 
 /** Everything the assembly needs, all of it injected. */
@@ -79,8 +97,24 @@ export interface ControllerOptions {
     | (() => readonly { readonly uri: { readonly fsPath: string } }[] | undefined)
     | readonly { readonly uri: { readonly fsPath: string } }[]
     | undefined;
-  /** `os.homedir()`, offered as the no-workspace degradation. */
+  /** `os.homedir()`, offered as the no-workspace degradation and as the standard home's parent. */
   readonly homeDir?: string;
+  /**
+   * The persisted engine home choice, when this build offers one.
+   *
+   * Optional so a test or a simpler build can run with the shell default only;
+   * without it the read-only inspection still works and `selectHome` reports
+   * `not-configured` rather than starting a child it could not remember.
+   */
+  readonly homeSettings?: HomeSettingsPort;
+  /**
+   * The environment the user's terminal runtime would see.
+   *
+   * Defaults to `process.env`. Injected so a test can describe a standard TUI
+   * home without changing the runner's own environment, and so the shell never
+   * feeds back the `HARUYUKI_HOME` it writes into its child.
+   */
+  readonly env?: Readonly<Record<string, string | undefined>>;
   /** The engine setting, bound to `vscode.workspace.getConfiguration` by the entry. */
   readonly settings: {
     read(): Promise<string | undefined>;
@@ -129,11 +163,35 @@ export interface ControllerOptions {
 }
 
 /**
+ * Why a confirmed home did not become the active one.
+ *
+ * The first five are the shared discovery's refusals; the last four belong to
+ * this shell's start path. Kept together so an entry point can branch on one
+ * value instead of translating two vocabularies itself.
+ */
+export type HomeSelectionRefusal =
+  HomeRefusal | "closed" | "cancelled" | "not-configured" | "start-failed" | "save-failed" | "busy";
+
+/** What one explicit home selection did. */
+export type HomeSelectionOutcome =
+  | { readonly kind: "adopted"; readonly home: string }
+  | {
+      readonly kind: "kept";
+      readonly reason: HomeSelectionRefusal;
+      /** The home still active after the attempt. */
+      readonly home: string;
+      /** The child's sentence when the reason is `start-failed`. */
+      readonly detail?: string;
+    };
+
+/**
  * The handle the entry keeps.
  *
- * Three members on purpose: one opens, because that is the whole of what a user
- * can do here; one holds the preferences a display choice lives in; and the
- * teardown is `close`, which the lifecycle calls.
+ * It opens the panel, owns the display preferences, exposes the two read-only
+ * home queries an entry point needs before it offers a choice, and tears the
+ * assembly down. The home methods are narrow host actions, not UI: registering
+ * the command, drawing the picker and deciding when to ask belong to the entry
+ * that binds them.
  */
 export interface Controller {
   /**
@@ -166,6 +224,40 @@ export interface Controller {
   listConversations(after: string | null, retry?: boolean): Promise<ConversationListPage>;
   /** Refresh an empty sidebar after the first send creates the primary conversation. */
   onConversationChanged(listener: () => void): () => void;
+  /**
+   * The engine home the running child uses, or the one the next start would use.
+   *
+   * Before the first start this is synchronous and may still answer the default:
+   * the persisted choice is read asynchronously, and {@link inspectHomes} is the
+   * call that waits for it.
+   */
+  homePath(): string;
+  /**
+   * Observe the active home, the terminal runtime's standard home and an
+   * optional directory the user just picked.
+   *
+   * Read-only on purpose: no child is started and no setting is written. Calling
+   * this repeatedly is how a page re-reads a candidate whose directory changed
+   * under it, and it is also what makes "browsing is not adoption" true rather
+   * than a promise.
+   *
+   * @param pickedHome the absolute directory the native picker returned
+   * @returns the discovery the entry renders
+   */
+  inspectHomes(pickedHome?: string): Promise<HomeDiscovery>;
+  /**
+   * Try one explicitly confirmed home, and persist it only after the child that
+   * started in it reached `ready`.
+   *
+   * An already running child is stopped first. A refused candidate, a failed
+   * start or a failed write restores the previous home (and, when there was a
+   * running child, restarts it there); a successful write leaves the new home
+   * active. Cancelling is the caller simply not calling this method.
+   *
+   * @param home the absolute candidate path the user confirmed
+   * @returns which home is active and why a candidate was not adopted
+   */
+  selectHome(home: string): Promise<HomeSelectionOutcome>;
   /** Release the panel and both directions through it. Idempotent. */
   close(): Promise<void>;
 }

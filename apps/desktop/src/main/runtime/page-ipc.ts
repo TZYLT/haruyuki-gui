@@ -1,0 +1,85 @@
+/**
+ * The IPC registrations the runtime shell performs before it starts an engine.
+ *
+ * They are one helper rather than a block in `shell.ts` because that file is at
+ * its size limit, and because these channels share one ordering rule: each has
+ * to exist before the engine does. A renderer that mounts while the child is
+ * still starting then gets the channel's own refusal, not a missing handler.
+ *
+ * The runtime controller is passed as the two facts this helper needs -- its
+ * channel host and its home transaction -- so this module does not depend on the
+ * class that owns process lifetime.
+ */
+
+import type { BrowserWindow, IpcMain } from "electron";
+import type { ConversationTarget } from "@haruyuki/core";
+
+import type { RuntimeChannelHost } from "../../shared/runtime-channels.js";
+import { registerRuntimeChannels } from "../../shared/runtime-channels.js";
+import type { ConversationCommandInvoker } from "./conversation.js";
+import { registerConversationHistoryIpc } from "./conversation-history.js";
+import { registerCompactionIpc } from "./compaction-ipc.js";
+import { registerTopicIpc } from "./topics.js";
+import { registerApprovalAnswerIpc } from "./approval-answer.js";
+import {
+  registerConversationListIpc,
+  registerConversationSendIpc,
+  registerDiagIpc,
+  registerDraftIpc,
+} from "./page-channels.js";
+import type { HomeSettings } from "./home-settings.js";
+import { registerHomeSettingsIpc, showHomeDirectoryDialog } from "./settings-home-ipc.js";
+
+/** What the runtime shell supplies to its page-facing channels. */
+export interface PageIpcDeps {
+  readonly ipc: IpcMain;
+  /** The one window these channels serve; home settings compares its sender. */
+  readonly window: BrowserWindow;
+  /** The runtime's own channel surface, registered before the engine exists. */
+  readonly runtime: RuntimeChannelHost;
+  /** The home transaction, owned by the runtime controller. */
+  readonly homes: HomeSettings;
+  readonly commands: ConversationCommandInvoker | undefined;
+  readonly send: (text: string, target?: ConversationTarget) => Promise<unknown>;
+  readonly log: (code: string, detail?: Record<string, unknown>) => void;
+  readonly resolveApproval?: (requestId: string, approved: boolean) => boolean;
+  readonly drafts?: {
+    handleDraftGet(conversationId: string): Promise<{ text: string | null }>;
+    handleDraftSet(conversationId: string, text: string): Promise<unknown>;
+  };
+}
+
+/**
+ * Register every channel a page can reach before the engine is ready.
+ *
+ * @param deps the IPC surface, the runtime and the page providers
+ */
+export function registerPageIpc(deps: PageIpcDeps): void {
+  registerHomeSettingsIpc({
+    ipc: deps.ipc,
+    homes: deps.homes,
+    chooseDirectory: () => showHomeDirectoryDialog(deps.window),
+    isTrustedSender: (sender) => sender === deps.window.webContents,
+  });
+
+  registerConversationHistoryIpc({ ipc: deps.ipc, invoke: deps.commands });
+  registerTopicIpc({ ipc: deps.ipc, invoke: deps.commands });
+  registerCompactionIpc({ ipc: deps.ipc, invoke: deps.commands });
+
+  registerConversationSendIpc({
+    ipc: deps.ipc,
+    send: (text, target) => deps.send(text, target),
+  });
+  registerConversationListIpc(deps.ipc, deps.commands);
+
+  registerDiagIpc({ ipc: deps.ipc, log: deps.log });
+  registerApprovalAnswerIpc({
+    ipc: deps.ipc,
+    invoke: deps.commands,
+    onDelivered: deps.resolveApproval ?? (() => undefined),
+  });
+
+  if (deps.drafts !== undefined) registerDraftIpc({ ipc: deps.ipc, channel: deps.drafts });
+
+  registerRuntimeChannels(deps.ipc, deps.runtime);
+}

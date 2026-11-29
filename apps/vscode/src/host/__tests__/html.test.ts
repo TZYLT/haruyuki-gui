@@ -59,6 +59,7 @@ const OPTIONS: WebviewHtmlOptions = {
   appVersion: "0.1.0",
   bridgeVersion: "1",
   frameProtocolVersion: 1,
+  pageId: "settings",
   language: "zh-cn",
 };
 
@@ -122,6 +123,25 @@ describe("panel document", () => {
     expect(html).not.toContain("file://");
     expect(html).not.toContain('src="./');
     expect(html).not.toContain('href="./');
+  });
+
+  it("labels the document with the page the panel asked for", () => {
+    const html = createWebviewHtml({ ...OPTIONS, pageId: "settings" });
+
+    // The renderer reads this before its bundle runs; without it every panel
+    // starts as the conversation, whatever the host opened.
+    expect(html).toContain('data-page-id="settings"');
+  });
+
+  it("escapes the page id rather than letting it end the attribute", () => {
+    const html = createWebviewHtml({ ...OPTIONS, pageId: 'settings" data-injected="x' });
+
+    expect(html).toContain('data-page-id="settings&quot; data-injected=&quot;x"');
+    expect(html).not.toContain('data-page-id="settings" data-injected=');
+  });
+
+  it("refuses a document with no page id instead of shipping the fallback", () => {
+    expect(() => createWebviewHtml({ ...OPTIONS, pageId: " " })).toThrow(/page id/);
   });
 
   it("carries the version facts as attributes, not as a script", () => {

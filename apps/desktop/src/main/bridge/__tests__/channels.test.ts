@@ -8,6 +8,8 @@ import {
   BRIDGE_VERSION as SHARED_VERSION,
   DIAGNOSTICS_CHANNELS,
   DROPPED_FILES_CHANNEL,
+  HOME_SETTINGS_CHANNELS,
+  SETTINGS_CHANNELS,
   UPDATE_CHECK_CHANNEL,
   validateChannelName,
 } from "../../../shared/bridge.js";
@@ -88,6 +90,13 @@ describe("bridge channel names", () => {
         BRIDGE_CHANNEL_NAMES.approvalAnswer,
         BRIDGE_CHANNEL_NAMES.draftRead,
         BRIDGE_CHANNEL_NAMES.draftWrite,
+        // The settings page's engine-home section. Discovery and the native
+        // chooser only inspect a directory; the third channel is the
+        // confirmation that restarts the engine and persists the choice.
+        ...Object.values(HOME_SETTINGS_CHANNELS),
+        // The shared settings page's verbs and its connection-generation push.
+        // The page is mounted above the frame, so both routes are window-wide.
+        ...Object.values(SETTINGS_CHANNELS),
         BRIDGE_CHANNEL_NAMES.commandInvoke,
         // One pane's claim on the conversation it shows. The main process verifies
         // the pair and answers a token, so the renderer never restates a target

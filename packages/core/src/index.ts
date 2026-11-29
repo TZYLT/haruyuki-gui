@@ -44,6 +44,60 @@ export * from "./command/index.js";
 export * from "./content/index.js";
 export * from "./engine";
 export * from "./engine/client/index.js";
+
+/**
+ * Session settings and hidden records: the two action sets whose modules read
+ * the merge layer.
+ *
+ * They are published from the package root rather than through
+ * `./engine/client/index.js` on purpose. The merge layer type-imports
+ * `EngineEventFrame` from that barrel, so routing these modules through it would
+ * close the cycle `client/index -> module -> merge -> client/index`. The
+ * direction here stays one-way: this entry imports the modules, the modules
+ * import the merge layer, and the merge layer imports the client barrel - which
+ * no longer re-exports them.
+ */
+export { createSessionSettings } from "./engine/client/conversation-settings.js";
+export type {
+  SessionCwdWriteRequest,
+  SessionReadRequest,
+  SessionRuleList,
+  SessionSettingsActions,
+  SessionSettingsChanges,
+  SessionSettingsFailure,
+  SessionSettingsFailureCode,
+  SessionSettingsPhase,
+  SessionSettingsPorts,
+  SessionSettingsReading,
+  SessionSettingsScope,
+  SessionSettingsSettled,
+  SessionSettingsTimers,
+  SessionToolsetChoice,
+  SessionToolsetList,
+  SessionToolsetWriteRequest,
+} from "./engine/client/conversation-settings.js";
+
+/**
+ * Hidden conversations: read-only listing and transcripts, each bound to one
+ * agent.
+ *
+ * There is no write verb and no transcript mutation in this surface: the module
+ * carries the engine's hidden filter and refuses a record that is not hidden or
+ * not the agent's own.
+ */
+export { createHiddenTranscripts } from "./engine/client/hidden-transcript.js";
+export type {
+  HiddenConversationView,
+  HiddenFailure,
+  HiddenFailureCode,
+  HiddenListRequest,
+  HiddenListSettled,
+  HiddenReadRequest,
+  HiddenTranscriptActions,
+  HiddenTranscriptPorts,
+  HiddenTranscriptSettled,
+} from "./engine/client/hidden-transcript.js";
+
 export * from "./layout/index.js";
 export * from "./merge/index.js";
 export * from "./port/host-port";

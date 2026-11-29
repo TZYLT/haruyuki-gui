@@ -10,7 +10,10 @@
 
 import { createDockPageRegistry, registerSamplePages } from "@haruyuki/ui";
 
+import { settingsPage } from "./settings-page-host.js";
+
 /** The dock registry is fixed for the app's lifetime; samples stand in for real pages. */
 export const frameRegistry = createDockPageRegistry();
 
 registerSamplePages(frameRegistry);
+frameRegistry.register(settingsPage);

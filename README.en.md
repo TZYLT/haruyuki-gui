@@ -32,7 +32,7 @@ This version is **a foundation that installs and starts**, not a finished applic
 
 **Available**
 
-- **One command produces the packages**: `node apps/desktop/scripts/release.mjs` chains dependency install, engine fetch, the build, the Windows directory package and zip, and the release manifest with checksums.
+- **One command produces the packages**: `node apps/desktop/scripts/release.mjs` chains dependency install, engine staging, the build, the Windows directory package and zip, and the release manifest with checksums. When the contract pins an engine source commit, provide the reviewed local build and its matching `PROVENANCE.json` before packaging.
 - **The Linux single-file package is produced inside a container**: `bash apps/desktop/scripts/verify-linux-package.sh` enters the image, runs the same pipeline and produces the `AppImage`, plus the survival and paint probes. **Without Docker there is no Linux artifact**; the manifest then says `not-built` with a reason instead of pretending.
 - **A window that opens**: the artifact is a zip; unzip it into any empty directory and double-click `Haruyuki.exe`. It verifies the bundled engine at start-up and the interface becomes usable once that passes.
 - **An about window**: menu "Help → About Haruyuki". It shows the application version, the engine version and where it came from, the result of the last start-up verification, the runtime environment, local entry points to the three licence documents, the repository URL and a feedback link. Everything comes from the package and from this machine's own records, so **it works offline**.
@@ -49,6 +49,9 @@ This version is **a foundation that installs and starts**, not a finished applic
 - **A directory in use is explained**: starting a second Haruyuki on the home another instance holds shows that instance, the directory, and two ways out — choose another directory or quit. The first instance is unaffected. The panel shell reports the same cause in its existing fault surface.
 - **Choose a conversation and column**: in the desktop conversation tab menu, choose "Open conversation…". In VS Code, open the Haruyuki sidebar and select a conversation. Choose an existing column or open a new one. The previous tab stays open. Two views of the same conversation mirror the draft while the focused view can edit and send.
 - **The panel reads the same history**: the editor shell's panel shows the same conversation page with the same real history, the same gallery, and the same three axes. Reach it from the command palette ("Open Haruyuki Panel") or the activity-bar view; the panel takes its engine directory from the `haruyuki.enginePath` setting.
+- **Settings and first chat**: open Settings from the Desktop top bar or use **Open Haruyuki Settings** in the VS Code Command Palette. Connect DeepSeek with an API key, choose an engine-listed model, then select or create an agent before opening the composer. The provider row shows stored configuration. A reply in the composer is the live check.
+- **Engine home and session settings**: choose a home explicitly to open its history. The shell saves the choice after the engine starts. For a selected conversation, Settings shows the working directory, toolset and permission rules. Permission rules are read-only. Permission level changes require an engine that reports the session is unlocked. Choosing the level that bypasses all approval prompts requires a separate confirmation.
+- **Recall and hidden conversations**: where the engine offers them, use Settings to manage the recall index and read hidden conversations for the selected agent. The index status describes the build the engine reported. Hidden conversations are read-only here.
 - **Screenshot comparison**: `pnpm ui:shots` captures the gallery in a real browser and `pnpm ui:shots:compare` compares the result byte-for-byte with the committed baseline, refusing to call the result a regression when the browser version moved.
 
 **Shell only, not wired**
@@ -59,7 +62,7 @@ This version is **a foundation that installs and starts**, not a finished applic
 
 **Not started**
 
-- The file tree and the editor, the settings page — none of them. **Being able to package is not the same as being able to chat**, and one turn is not the whole conversation surface.
+- The file tree and the editor are still pending.
 - No automatic updates, no automatic downloads, no automatic restarts, and none will be added: the update check runs once, when you click it.
 
 **Unverified items** (not "not built", but "not verified") are collected in section 7, including the Linux hands-on experience and the first launch on a clean Windows machine.
@@ -81,7 +84,7 @@ This version is **a foundation that installs and starts**, not a finished applic
    pnpm install --frozen-lockfile
    ```
 
-3. **Run one command** (it fills in the remaining prerequisite steps itself, including downloading the Electron binary)
+3. **Run one command** (it prepares the runtime and downloads Electron if needed)
 
    ```bash
    node apps/desktop/scripts/release.mjs --win-only        # Windows: artifacts + manifest + checksums
@@ -249,7 +252,7 @@ A hash proves "these two things have the same bytes"; it does **not** prove "who
 
 In addition, **the first launch on another clean Windows machine** is also unverified — start-up has only been checked from another directory on the packaging machine.
 
-**Conversation slash commands are still in acceptance testing.** Hands-on testing has exercised `/reload` in Desktop and VS Code. Type `/` or submit `/help` in the composer to see the current commands. `/compact` opens the compaction preview. `/reload` appears when the current engine confirms support and shows its result in the composer of the conversation that started it.
+**Conversation slash commands are available.** Hands-on testing has exercised `/reload` in Desktop and VS Code. Type `/` or submit `/help` in the composer to see the current commands. `/compact` opens the compaction preview. `/reload` appears when the current engine confirms support and shows its result in the composer of the conversation that started it.
 
 ## 8. This Project's Documentation Policy
 

@@ -278,6 +278,70 @@ describe("collectDiagnostics: default bundle", () => {
   });
 });
 
+describe("collectDiagnostics: provider errors", () => {
+  it("strips a provider's 401 echo from a log line and the stderr tail", async () => {
+    const dirs = await fixture();
+    // Assembled, not written out: a tracked file must not carry a
+    // credential-shaped literal, and a scanner cannot tell a fixture from a leak.
+    const providerKey = ["sk", "fixture", "placeholder", "not", "a", "real", "key", "0000"].join(
+      "-",
+    );
+    const sentence = `Incorrect API key provided: ${providerKey}. Check your key.`;
+    const body = `401: ${JSON.stringify({ message: sentence, type: "invalid_request_error" })}`;
+    // The engine's own log line: the provider body arrives as a JSON document
+    // inside a JSON string, which is how the recorded error payload travels.
+    const nested = JSON.stringify({ error: { error: { type: "llm_error", message: body } } });
+    const bearerBody = `401: ${JSON.stringify({
+      message: `Incorrect API key provided: Bearer ${providerKey}. Check your key.`,
+      type: "invalid_request_error",
+    })}`;
+    // The other credential shapes the shared pass owns, assembled so this file
+    // carries no credential-shaped literal.
+    const jwt = ["eyJfixture", "placeholder0", "signature0"].join(".");
+    const hexToken = "0123456789abcdef".repeat(4);
+
+    await writeFile(
+      path.join(dirs.logsDir, logName(0)),
+      `${JSON.stringify({ level: "error", message: nested })}\n`,
+      "utf8",
+    );
+
+    const bundle = await collectDiagnostics(
+      collectOptions(dirs, {
+        engine: {
+          ...ENGINE,
+          stderrTail: [
+            // The spelling a provider uses when it echoes the request header.
+            `provider failure: ${bearerBody}`,
+            // A context line: the path is the diagnosis, the credentials are not.
+            `context ~/proj/main.ts provider ${providerKey} session ${jwt} digest ${hexToken}`,
+          ],
+        },
+      }),
+    );
+    const log = textOf(bundle, `logs/${logName(0)}`);
+    const stderr = textOf(bundle, "engine/stderr-tail.txt");
+
+    for (const text of [log, stderr]) {
+      expect(text).not.toContain(providerKey);
+      // The sentence a maintainer needs is still there; only the credential goes.
+      expect(text).toContain("Incorrect API key provided");
+      expect(text).toContain("401");
+      expect(text).toContain("[redacted]");
+    }
+
+    // The header wording survives, so a reader still knows what was rejected.
+    expect(stderr).toContain("Bearer [redacted]");
+
+    // The shared credential pass owns the shapes, not the paths: the bundle's
+    // own policy keeps the home directory relative, so `~/` must survive while
+    // every credential on the same line is gone.
+    expect(stderr).toContain("~/proj/main.ts");
+    expect(stderr).not.toContain(jwt);
+    expect(stderr).not.toContain(hexToken);
+  });
+});
+
 describe("collectDiagnostics: files and budgets", () => {
   it("keeps seven UTC days of logs newest first and omits the rest by retention", async () => {
     const dirs = await fixture();

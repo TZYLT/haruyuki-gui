@@ -9,6 +9,7 @@ import {
   createBridge,
   guardChannel,
   type HaruyukiBridge,
+  SETTINGS_CHANNELS,
   validateChannelName,
 } from "../bridge.js";
 
@@ -222,6 +223,15 @@ describe("allowlist", () => {
       "bridge:control.approval.answer",
       "bridge:control.draft.read",
       "bridge:control.draft.write",
+      // The settings page's engine-home section: discover, native chooser, and
+      // the confirmation that runs the start-then-persist transaction.
+      "bridge:control.home.discover",
+      "bridge:control.home.pick",
+      "bridge:control.home.confirm",
+      // The shared settings page's narrow verbs and the generation push. Listed
+      // explicitly because this assertion is where a channel addition is
+      // declared, and because the preload accepts no name this table omits.
+      ...Object.values(SETTINGS_CHANNELS),
       "bridge:control.command.invoke",
       // One pane's claim on the conversation it shows. Every pane in a window
       // arrives over the same sender, so this channel is what a request can name

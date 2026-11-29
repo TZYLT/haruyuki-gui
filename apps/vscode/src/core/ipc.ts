@@ -172,6 +172,15 @@ export type CoreInit = {
    */
   readonly engineOrigin?: string;
   /**
+   * The host-issued settings generation this child must use.
+   *
+   * One monotonic number across every child, home trial and retry: a child that
+   * minted its own would reuse a stamp after a restart, and a stale settings
+   * page could then write against the new engine. Optional only for a caller
+   * that does not carry the settings family; the VS Code host always sends it.
+   */
+  readonly settingsGeneration?: number;
+  /**
    * What the host can actually do.
    *
    * Carried on `init` rather than restated in the child: a second copy of a
@@ -246,7 +255,19 @@ export type HostToCore =
    * ownership and reports it by returning `false`, which is what lets a frame
    * this shell does not answer stay on its existing path.
    */
-  | { readonly kind: "session.request"; readonly payload: string };
+  | { readonly kind: "session.request"; readonly payload: string }
+  /**
+   * The pair the host has verified as the active conversation.
+   *
+   * The host, not a merger frame, is the authority: a background agent's frame
+   * can arrive at any time and must not replace the conversation the settings
+   * page is actually bound to. `null`/`null` means no verified pair.
+   */
+  | {
+      readonly kind: "session.scope";
+      readonly agentId: string | null;
+      readonly conversationId: string | null;
+    };
 
 /** The three operations the shell may perform on the core's secret store. */
 export const SECURE_OPS = ["get", "set", "delete"] as const;
@@ -313,6 +334,7 @@ const HOST_TO_CORE_KINDS = [
   "shutdown",
   "bridge.ready",
   "session.request",
+  "session.scope",
 ] as const;
 
 const CORE_TO_HOST_KINDS = [
@@ -536,6 +558,8 @@ export function narrowHostToCore(raw: unknown): NarrowResult<HostToCore> {
       return narrowBridgeReady(raw);
     case "session.request":
       return narrowSessionRequest(raw);
+    case "session.scope":
+      return narrowSessionScope(raw);
     default:
       return refuse(`unknown host-to-core kind ${describeKind(raw.kind)}`);
   }
@@ -632,6 +656,17 @@ function narrowInit(raw: Record<string, unknown>): NarrowResult<CoreInit> {
 
   if (!isOptionalString(engineOrigin)) return refuse("init.engineOrigin is not a name");
 
+  const settingsGeneration = raw.settingsGeneration;
+
+  if (
+    settingsGeneration !== undefined &&
+    (typeof settingsGeneration !== "number" ||
+      !Number.isSafeInteger(settingsGeneration) ||
+      settingsGeneration < 0)
+  ) {
+    return refuse("init.settingsGeneration is not a non-negative integer");
+  }
+
   const capabilities = narrowCapabilities(raw.capabilities);
 
   if (!capabilities.ok) return refuse(capabilities.reason);
@@ -647,6 +682,7 @@ function narrowInit(raw: Record<string, unknown>): NarrowResult<CoreInit> {
         version === undefined ? { kind, dir, bundlePath } : { kind, dir, bundlePath, version },
       expectedVersion,
       ...(engineOrigin === undefined ? {} : { engineOrigin }),
+      ...(settingsGeneration === undefined ? {} : { settingsGeneration }),
       capabilities: capabilities.message,
     },
   };
@@ -726,6 +762,23 @@ function narrowSessionRequest(raw: Record<string, unknown>): NarrowResult<HostTo
   if (payload.length === 0) return refuse("session.request.payload is empty");
 
   return { ok: true, message: { kind: "session.request", payload } };
+}
+
+/** Narrow the host's verified active pair. */
+function narrowSessionScope(raw: Record<string, unknown>): NarrowResult<HostToCore> {
+  const agentId = raw.agentId;
+  const conversationId = raw.conversationId;
+
+  if (agentId === null && conversationId === null) {
+    return { ok: true, message: { kind: "session.scope", agentId: null, conversationId: null } };
+  }
+
+  if (!isNonEmptyString(agentId)) return refuse("session.scope.agentId is not an id");
+  if (!isNonEmptyString(conversationId)) {
+    return refuse("session.scope.conversationId is not an id");
+  }
+
+  return { ok: true, message: { kind: "session.scope", agentId, conversationId } };
 }
 
 /**

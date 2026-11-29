@@ -77,6 +77,7 @@ export type { EngineClientError, EngineClientErrorCode } from "./errors";
 export {
   CAPABILITIES,
   CAPABILITY_NAMES,
+  SETTINGS_ROUTE_CAPABILITIES,
   capabilityEntry,
   completionOf,
   findCapability,
@@ -143,9 +144,11 @@ export { ENVELOPE_KEYS, envelopeOf } from "./envelope";
 export {
   DiagnosticLog,
   describeEndpoint,
+  redactCredentialShapes,
   redactDiagnosticText,
   sanitizeDiagnosticRecord,
 } from "./diagnostics";
+export type { CredentialShapesOptions } from "./diagnostics";
 
 export { DEDUPE_LIMIT, OutboundDedupe } from "./dedupe";
 export type { DedupeVerdict } from "./dedupe";
@@ -175,3 +178,92 @@ export type {
   WiringOptions,
   WiringState,
 } from "./wiring";
+
+/* ------------------------------------------------------------------------- */
+/* Settings actions: the shared surface both shells call                     */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * First-run provider, model and agent binding.
+ *
+ * The first-run guide and the settings page share these; a shell supplies one
+ * command port and receives the seven actions.
+ */
+export {
+  AGENT_PRESET_PERSONALITIES,
+  FIRST_RUN_CONVERSATION_ID,
+  FIRST_RUN_MODEL_ID,
+  FIRST_RUN_PROVIDER_ID,
+  LOCAL_PROVIDER_TARGET,
+  agentsUsingModel,
+  createProviderSettingsActions,
+  decodeAgentList,
+  decodeModelCatalog,
+  decodeProviderCatalog,
+  redactCredentialText,
+  selectModel,
+} from "./provider-settings";
+export type {
+  AgentBinding,
+  AgentPresetCoverage,
+  AgentPresetPersonality,
+  AgentSummary,
+  BindAgentRequest,
+  BindPermissionMode,
+  ConnectProviderRequest,
+  CreatePresetRequest,
+  CreatedAgent,
+  Decoded,
+  DecodeProblem,
+  DisconnectProviderRequest,
+  ListModelsRequest,
+  ModelCatalog,
+  ModelSelection,
+  ModelSelectionFailure,
+  ModelSummary,
+  ProviderCatalog,
+  ProviderCommandPort,
+  ProviderFieldSummary,
+  ProviderMutation,
+  ProviderSettingsActions,
+  ProviderSettingsFailure,
+  ProviderSettingsFailureReason,
+  ProviderSettingsResult,
+  ProviderSummary,
+  ProviderTarget,
+} from "./provider-settings";
+
+/**
+ * The vector recall index.
+ *
+ * Four actions cover the five registered capabilities: reading the status,
+ * switching the index on or off, starting a build, and asking one to stop.
+ */
+export {
+  RECALL_NO_RUNTIME_PORT,
+  RECALL_SCOPE_ID_MAX_LENGTH,
+  createRecallSettingsActions,
+  decodeRecallStatus,
+  recallCountEvidenceOf,
+} from "./recall-settings";
+export type {
+  RecallBuildAck,
+  RecallBuildRequest,
+  RecallBuildState,
+  RecallCancelAck,
+  RecallCancelRequest,
+  RecallCommandPort,
+  RecallCountEvidence,
+  RecallDecodeProblem,
+  RecallDecoded,
+  RecallIndexBuild,
+  RecallIndexSpace,
+  RecallIndexStatus,
+  RecallReceipt,
+  RecallScope,
+  RecallSettingsActions,
+  RecallSettingsFailure,
+  RecallSettingsFailureReason,
+  RecallSettingsResult,
+  RecallSwitchAck,
+} from "./recall-settings";

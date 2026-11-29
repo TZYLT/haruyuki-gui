@@ -92,6 +92,7 @@ function depsFor(
   options: {
     readonly window?: FakeWindow;
     readonly onConversation?: (pair: RuntimeConversation) => void;
+    readonly isAgentPending?: (agentId: string) => Promise<boolean>;
   } = {},
 ): RuntimeShellDeps {
   return {
@@ -108,6 +109,7 @@ function depsFor(
     onHost: () => undefined,
     commands: invoke,
     ...(options.onConversation === undefined ? {} : { onConversation: options.onConversation }),
+    ...(options.isAgentPending === undefined ? {} : { isAgentPending: options.isAgentPending }),
   };
 }
 
@@ -122,6 +124,27 @@ function asked(invoke: ReturnType<typeof vi.fn>): string[] {
 }
 
 describe("RuntimeController.send", () => {
+  it("refuses to bind a created agent before its settings handoff completes", async () => {
+    const invoke = vi.fn(commands());
+    const controller = new RuntimeController(
+      LAYOUT,
+      depsFor(invoke, {
+        isAgentPending: async (agentId) => agentId === "agent-new",
+      }),
+    );
+
+    controller.ready(asHost());
+
+    const result = await controller.send("hello", {
+      agentId: "agent-new",
+      conversationId: "default",
+    });
+
+    expect(result).toMatchObject({ ok: false, detail: expect.stringContaining("Settings") });
+    expect(asked(invoke)).not.toContain("conversation.switch");
+    expect(asked(invoke)).not.toContain("message.send");
+  });
+
   it("binds a runtime before the message goes out, and publishes the pair", async () => {
     const published: RuntimeConversation[] = [];
     const invoke = vi.fn(commands());

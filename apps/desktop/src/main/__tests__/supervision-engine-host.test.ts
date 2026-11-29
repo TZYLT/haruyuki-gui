@@ -57,6 +57,18 @@ afterAll(() => {
 
 const NOW = new Date("2026-11-16T12:00:00.000Z");
 
+/**
+ * A pid that cannot name a live process on the platforms this app runs on:
+ * above Linux's pid_max, odd (Windows pids are multiples of four), and not a
+ * value a test process would be assigned. A fixed low pid is not safe here: the
+ * production liveness check treats EPERM as alive, so any real process that
+ * happens to hold the number would make stop report an orphan.
+ */
+const DEAD_PID = 2_147_483_647;
+
+/** A second fake pid, distinct from {@link DEAD_PID} and equally unused. */
+const SECOND_PID = DEAD_PID - 1;
+
 type StartArgs = {
   spawnSpec: EngineSpawnSpec;
   tokenDir: string;
@@ -82,7 +94,7 @@ class FakeEngine {
   stopFinalState = "closed";
   stopClearsPid = true;
   stderr = ["WATCHDOG_OK=4242"];
-  /** The pid the next `start` should report; null keeps the 4242 default. */
+  /** The pid the next `start` should report; null keeps the DEAD_PID default. */
   nextPid: number | null = null;
 
   private readonly listeners = new Set<(state: string) => void>();
@@ -97,7 +109,7 @@ class FakeEngine {
       throw this.startError;
     }
 
-    this.pid = this.nextPid ?? 4242;
+    this.pid = this.nextPid ?? DEAD_PID;
     this.nextPid = null;
     this.state = "ready";
     this.appServerInfo = { engineVersion: "0.6.0", protocolVersion: 1 };
@@ -164,7 +176,7 @@ describe("restartWithSpec", () => {
     const engines = [first, second];
     let index = 0;
 
-    second.nextPid = 5252;
+    second.nextPid = SECOND_PID;
 
     const started = await startEngineHost({
       userData: dir,
@@ -193,7 +205,7 @@ describe("restartWithSpec", () => {
     hosts.push(restarted.host);
 
     expect(restarted.host.engine).toBe(second);
-    expect(restarted.host.pid).toBe(5252);
+    expect(restarted.host.pid).toBe(SECOND_PID);
     expect(second.startCalls).toBe(1);
     expect(second.lastStart?.spawnSpec).toBe(spec);
 
@@ -202,7 +214,7 @@ describe("restartWithSpec", () => {
     expect(read.ok).toBe(true);
     if (!read.ok) return;
 
-    expect(read.marker.engine?.pid).toBe(5252);
+    expect(read.marker.engine?.pid).toBe(SECOND_PID);
   });
 
   it("still restarts when the old engine is already failed", async () => {
@@ -336,7 +348,7 @@ describe("startEngineHost", () => {
 
     expect(result.host.engine).toBe(engine);
     expect(engine.listenerCountAtStart).toBe(1);
-    expect(result.host.pid).toBe(4242);
+    expect(result.host.pid).toBe(DEAD_PID);
     expect(result.host.bundlePath).toBe(bundle);
     expect(result.host.watchdog).toBe("unknown");
 
@@ -372,7 +384,7 @@ describe("startEngineHost", () => {
     expect(read.marker.instanceId).toBe("live-run");
     expect(read.marker.appVersion).toBe("0.1.0");
     expect(read.marker.engine).not.toBeNull();
-    expect(read.marker.engine?.pid).toBe(4242);
+    expect(read.marker.engine?.pid).toBe(DEAD_PID);
     expect(read.marker.engine?.bundlePath).toBe(bundle);
     expect(read.marker.engine?.exePath).toBe(process.execPath);
     expect(read.marker.engine?.tokenFile).toBe(path.join(dir, "engine-token", "engine-token"));

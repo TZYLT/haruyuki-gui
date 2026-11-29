@@ -199,6 +199,11 @@ export const COMMAND_PARAMS = {
   "provider.listConnected": [{ name: "target", kind: "value", required: true }],
   "queue.remove": [{ name: "item_id", kind: "string", required: true }],
   "queue.stopMonitor": [{ name: "process_id", kind: "string", required: true }],
+  "settings.buildRecall": [
+    { name: "keep_after_exit", kind: "boolean", required: false },
+    { name: "mode", kind: "value", required: false },
+  ],
+  "settings.cancelRecall": [{ name: "build_id", kind: "string", required: false }],
   "settings.setExperiment": [
     { name: "enabled", kind: "boolean", required: true },
     { name: "experiment_id", kind: "value", required: true },

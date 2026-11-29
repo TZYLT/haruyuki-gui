@@ -1,0 +1,677 @@
+/**
+ * The settings page's webview half: the home strip and the page wrapper.
+ *
+ * Why the home strip lives here and not in the shared settings body
+ *   The home is a host configuration fact. Desktop and VS Code resolve it from
+ *   different roots, VS Code owns a native folder picker, and the confirmation
+ *   wording belongs to the editor's own surface. The shared body draws what the
+ *   engine reports; this wrapper draws the one thing only this shell can do, and
+ *   leaves every other settings section to the page it wraps.
+ *
+ * Why this wraps a definition instead of defining one
+ *   The page's id, title, body and actions are assembled by the shared page
+ *   layer (`packages/ui/src/page/settings`). This shell contributes a wrapper,
+ *   not a second page: when the shared definition is present, the registry adds
+ *   it with this strip above the body; when it is absent, no settings page is
+ *   registered and no entry is exposed. That is what keeps an empty page from
+ *   shipping while the shared body is still being assembled.
+ *
+ * Why the messages are validated here too
+ *   The extension host is another process boundary. A message that reaches this
+ *   document is untrusted input, so every answer goes through the shared reader;
+ *   an id this page did not mint is ignored rather than painted. The host does
+ *   the same for requests, so neither side repairs a broken message.
+ */
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactElement,
+} from "react";
+
+import {
+  Button,
+  SettingsFirstRunSurface,
+  SettingsPageProvider,
+  useT,
+  type AgentCreateReply,
+  type AgentCreateRequest,
+  type AgentRow,
+  type AllowAllNoticeState,
+  type HiddenListResult,
+  type HiddenReadResult,
+  type ModelEntry,
+  type PageDefinition,
+  type PageProps,
+  type ProviderRow,
+  type RecallAck,
+  type RecallReadResult,
+  type SessionCwdWriteRequest,
+  type SessionReadRequest,
+  type SessionReading,
+  type SessionScope,
+  type SessionToolsetWriteRequest,
+  type Settled,
+  type SettingsMainActions,
+  type SettingsPageActions,
+  type SettingsPageInjection,
+} from "@haruyuki/ui";
+
+import { webviewApi } from "./bridge.js";
+import {
+  readSettingsPanelMessage,
+  SETTINGS_HOME_COPY,
+  type SettingsActionName,
+  type SettingsHomeSelectionOutcome,
+  type SettingsHomeState,
+  type SettingsPanelRequest,
+} from "../shared/settings-panel.js";
+
+/** The three phases the home strip can be in. */
+type HomeBusy = "read" | "choose" | null;
+
+/** The hook's answer, kept narrow so the strip owns no protocol. */
+export interface SettingsHomeModel {
+  /** The last authoritative view, or `null` before the first answer. */
+  readonly state: SettingsHomeState | null;
+  /** Which request is travelling, if any. */
+  readonly busy: HomeBusy;
+  /** The last selection answer, for the sentence under the controls. */
+  readonly outcome: SettingsHomeSelectionOutcome | null;
+  /** A bounded host sentence when the action could not be attempted. */
+  readonly failure: string | null;
+  /** Ask the host to observe the current home again. */
+  refresh(): void;
+  /** Open the native picker, confirm, and try the chosen directory. */
+  choose(): void;
+  /** Confirm and adopt a candidate the host already reported. */
+  adopt(home: string): void;
+}
+
+/** Request ids only need to be unique inside one document's lifetime. */
+let requestSequence = 0;
+
+/** @returns one id this page can match a later answer against */
+function mintRequestId(kind: string): string {
+  requestSequence += 1;
+
+  return `${kind}-${Date.now().toString(36)}-${String(requestSequence)}`;
+}
+
+/** One request currently waiting for its answer. */
+type Pending = { readonly id: string; readonly kind: "read" | "choose" | "adopt" };
+
+/**
+ * The home strip's state machine.
+ *
+ * @returns the model the strip draws
+ */
+export function useSettingsHome(): SettingsHomeModel {
+  const [state, setState] = useState<SettingsHomeState | null>(null);
+  const [busy, setBusy] = useState<HomeBusy>("read");
+  const [outcome, setOutcome] = useState<SettingsHomeSelectionOutcome | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const pending = useRef<Pending | null>(null);
+
+  /** Send one request through the one API handle this document owns. */
+  const send = useCallback((request: SettingsPanelRequest): boolean => {
+    const api = webviewApi();
+
+    if (api === null) {
+      setFailure(SETTINGS_HOME_COPY.notConnected);
+      setBusy(null);
+
+      return false;
+    }
+
+    try {
+      api.postMessage(request);
+
+      return true;
+    } catch {
+      setFailure(SETTINGS_HOME_COPY.unreachable);
+      setBusy(null);
+
+      return false;
+    }
+  }, []);
+
+  const refresh = useCallback((): void => {
+    const requestId = mintRequestId("read");
+    pending.current = { id: requestId, kind: "read" };
+    setBusy("read");
+    setFailure(null);
+
+    if (!send({ kind: "settings.home.read", requestId })) pending.current = null;
+  }, [send]);
+
+  const choose = useCallback((): void => {
+    const requestId = mintRequestId("choose");
+    pending.current = { id: requestId, kind: "choose" };
+    setBusy("choose");
+    setFailure(null);
+    setOutcome(null);
+
+    if (!send({ kind: "settings.home.choose", requestId })) pending.current = null;
+  }, [send]);
+
+  const adopt = useCallback(
+    (home: string): void => {
+      const requestId = mintRequestId("adopt");
+      pending.current = { id: requestId, kind: "adopt" };
+      setBusy("choose");
+      setFailure(null);
+      setOutcome(null);
+
+      if (!send({ kind: "settings.home.adopt", requestId, home })) pending.current = null;
+    },
+    [send],
+  );
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent): void => {
+      const message = readSettingsPanelMessage(event.data);
+
+      if (message === null) return;
+
+      // This hook owns the home strip, not the whole settings family. An action
+      // or context answer is the bridge's, and stopping it here would leave the
+      // page waiting for an answer it never sees.
+      if (
+        message.kind !== "settings.home.state" &&
+        message.kind !== "settings.home.result" &&
+        message.kind !== "settings.home.failed"
+      ) {
+        return;
+      }
+
+      // This family is not part of the conversation bridge's vocabulary. Stop
+      // the event in the capture phase so the shared listener does not count a
+      // valid settings answer as an unknown host message; only a message this
+      // reader accepted is stopped.
+      event.stopImmediatePropagation();
+
+      if (pending.current?.id !== message.requestId) return;
+
+      pending.current = null;
+      setBusy(null);
+
+      switch (message.kind) {
+        case "settings.home.state":
+          setState(message.state);
+          return;
+
+        case "settings.home.result":
+          setOutcome(message.outcome);
+
+          // A successful adoption changed the current home; re-read rather than
+          // deriving it from the outcome, so the path and status are the host's
+          // authoritative answer and not an echo of the request.
+          if (message.outcome.kind === "adopted") refresh();
+          return;
+
+        case "settings.home.failed":
+          setFailure(message.message);
+          return;
+      }
+    };
+
+    globalThis.addEventListener?.("message", onMessage, true);
+    refresh();
+
+    return () => {
+      globalThis.removeEventListener?.("message", onMessage, true);
+    };
+  }, [refresh]);
+
+  return { state, busy, outcome, failure, refresh, choose, adopt };
+}
+
+/** The page's engine actions and the pair they are scoped to. */
+export interface SettingsBridge {
+  /** The injection the shared page reads, once the host has answered. */
+  readonly injection: SettingsPageInjection;
+}
+
+/** One request waiting for the host's answer. */
+type ActionWaiter = {
+  readonly resolve: (value: unknown) => void;
+  readonly reject: (error: Error) => void;
+  readonly timer: ReturnType<typeof setTimeout>;
+};
+
+/** How long one action may wait before the page gives up. */
+const ACTION_TIMEOUT_MS = 60_000;
+
+/** The fixed sentence a failed action returns. */
+const ACTION_FAILED = "The settings action failed.";
+
+/**
+ * Build the page's action object over the narrow message family.
+ *
+ * The page never sees a transport: each method posts one action name, waits for
+ * the correlated value, and returns the shape the shared body already expects.
+ * A refused action becomes the body's ordinary failure shape, never a rejected
+ * promise, because every shared action documents that it resolves.
+ *
+ * @returns the action groups and the current scope/generation
+ */
+export function useSettingsBridge(): SettingsBridge {
+  const [context, setContext] = useState<{
+    readonly scope: SessionScope | null;
+    readonly generation: number;
+  } | null>(null);
+  const pending = useRef(new Map<string, ActionWaiter>());
+  /**
+   * The generation this document currently draws.
+   *
+   * Recall and hidden reads are answered against it before they leave: an old
+   * page can keep its callback alive for a moment after a restart, and its
+   * answer must be a refusal rather than state from a boundary it no longer has.
+   */
+  const generationRef = useRef(0);
+
+  generationRef.current = context?.generation ?? 0;
+
+  const call = useCallback((action: SettingsActionName, params: unknown): Promise<unknown> => {
+    const api = webviewApi();
+
+    if (api === null) return Promise.reject(new Error("the settings host is unavailable"));
+
+    const requestId = mintRequestId("action");
+
+    return new Promise<unknown>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.current.delete(requestId);
+        reject(new Error("the settings action did not answer in time"));
+      }, ACTION_TIMEOUT_MS);
+
+      pending.current.set(requestId, { resolve, reject, timer });
+
+      try {
+        api.postMessage({ kind: "settings.action", requestId, action, params });
+      } catch (error) {
+        clearTimeout(timer);
+        pending.current.delete(requestId);
+        reject(error instanceof Error ? error : new Error(ACTION_FAILED));
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent): void => {
+      const message = readSettingsPanelMessage(event.data);
+
+      if (message === null) return;
+
+      if (
+        message.kind !== "settings.action.result" &&
+        message.kind !== "settings.action.failed" &&
+        message.kind !== "settings.context"
+      ) {
+        return;
+      }
+
+      // This family is not part of the conversation bridge's vocabulary; stop it
+      // before the shared listener can count a valid answer as unknown.
+      event.stopImmediatePropagation();
+
+      if (message.kind === "settings.context") {
+        setContext({ scope: message.scope, generation: message.generation });
+        return;
+      }
+
+      const waiter = pending.current.get(message.requestId);
+
+      if (waiter === undefined) return;
+
+      clearTimeout(waiter.timer);
+      pending.current.delete(message.requestId);
+
+      if (message.kind === "settings.action.result") waiter.resolve(message.value);
+      else waiter.reject(new Error(message.message));
+    };
+
+    globalThis.addEventListener?.("message", onMessage, true);
+
+    const api = webviewApi();
+    const requestId = mintRequestId("context");
+
+    try {
+      api?.postMessage({ kind: "settings.context.read", requestId });
+    } catch {
+      // The host reads the failure when an action is attempted; there is no
+      // second channel on which to report a context read that never left.
+    }
+
+    return () => {
+      globalThis.removeEventListener?.("message", onMessage, true);
+
+      for (const waiter of pending.current.values()) clearTimeout(waiter.timer);
+
+      pending.current.clear();
+    };
+  }, []);
+
+  const actions = useMemo<SettingsPageActions>(() => {
+    /** Read one action and fold a rejection into the body's failure shape. */
+    async function settled<T>(action: SettingsActionName, params: unknown): Promise<Settled<T>> {
+      try {
+        return (await call(action, params)) as Settled<T>;
+      } catch {
+        return { ok: false, failure: { phase: "read", detail: ACTION_FAILED } };
+      }
+    }
+
+    const main: SettingsMainActions = {
+      readProviders: () => settled<readonly ProviderRow[]>("readProviders", null),
+      connectProvider: (request) => settled<readonly ProviderRow[]>("connectProvider", request),
+      disconnectProvider: (request) =>
+        settled<readonly ProviderRow[]>("disconnectProvider", request),
+      readModels: () => settled<readonly ModelEntry[]>("readModels", null),
+      readAgents: () => settled<readonly AgentRow[]>("readAgents", null),
+      createAgent: (request: AgentCreateRequest) =>
+        settled<AgentCreateReply>("createAgent", request),
+      readAllowAllNotice: (request) => settled<AllowAllNoticeState>("readAllowAllNotice", request),
+      dismissAllowAllNotice: (request) =>
+        settled<AllowAllNoticeState>("dismissAllowAllNotice", request),
+      readSession: (request: SessionReadRequest) => settled<SessionReading>("readSession", request),
+      writeCwd: (request: SessionCwdWriteRequest) => settled<SessionReading>("writeCwd", request),
+      writeToolset: (request: SessionToolsetWriteRequest) =>
+        settled<SessionReading>("writeToolset", request),
+      writePermissionMode: (request: {
+        readonly scope: SessionScope;
+        readonly generation: number;
+        readonly mode: string;
+      }) => settled<SessionReading>("writePermissionMode", request),
+      openComposer: (request) => {
+        void call("openComposer", request).catch(() => undefined);
+      },
+    };
+
+    return {
+      main,
+      recall: {
+        read: async (scope, generation) => {
+          if (generation !== generationRef.current) {
+            return { ok: false, error: { code: "READ_FAILED", message: ACTION_FAILED } };
+          }
+
+          try {
+            return (await call("recallRead", { ...scope, generation })) as RecallReadResult;
+          } catch {
+            return { ok: false, error: { code: "READ_FAILED", message: ACTION_FAILED } };
+          }
+        },
+        setEnabled: async (scope, enabled, generation) => {
+          if (generation !== generationRef.current) {
+            return { ok: false, error: { code: "SAVE_FAILED", message: ACTION_FAILED } };
+          }
+
+          try {
+            return (await call("recallSetEnabled", {
+              ...scope,
+              enabled,
+              generation,
+            })) as RecallAck;
+          } catch {
+            return { ok: false, error: { code: "SAVE_FAILED", message: ACTION_FAILED } };
+          }
+        },
+        build: async (scope, options, generation) => {
+          if (generation !== generationRef.current) {
+            return { ok: false, error: { code: "SAVE_FAILED", message: ACTION_FAILED } };
+          }
+
+          try {
+            return (await call("recallBuild", {
+              ...scope,
+              full: options.full,
+              generation,
+            })) as RecallAck;
+          } catch {
+            return { ok: false, error: { code: "SAVE_FAILED", message: ACTION_FAILED } };
+          }
+        },
+        cancel: async (scope, generation) => {
+          if (generation !== generationRef.current) {
+            return { ok: false, error: { code: "SAVE_FAILED", message: ACTION_FAILED } };
+          }
+
+          try {
+            return (await call("recallCancel", { ...scope, generation })) as RecallAck;
+          } catch {
+            return { ok: false, error: { code: "SAVE_FAILED", message: ACTION_FAILED } };
+          }
+        },
+      },
+      hidden: {
+        list: async (agentId, generation) => {
+          if (generation !== generationRef.current) {
+            return { ok: false, error: { code: "READ_FAILED", message: ACTION_FAILED } };
+          }
+
+          try {
+            return (await call("hiddenList", { agentId, generation })) as HiddenListResult;
+          } catch {
+            return { ok: false, error: { code: "READ_FAILED", message: ACTION_FAILED } };
+          }
+        },
+        read: async (agentId, conversationId, generation) => {
+          if (generation !== generationRef.current) {
+            return { ok: false, error: { code: "READ_FAILED", message: ACTION_FAILED } };
+          }
+
+          try {
+            return (await call("hiddenRead", {
+              agentId,
+              conversationId,
+              generation,
+            })) as HiddenReadResult;
+          } catch {
+            return { ok: false, error: { code: "READ_FAILED", message: ACTION_FAILED } };
+          }
+        },
+      },
+    };
+  }, [call]);
+
+  return {
+    injection: {
+      actions,
+      scope: context?.scope ?? null,
+      generation: context?.generation ?? 0,
+    },
+  };
+}
+
+/** The strip's layout: a section above the shared body, not a second page. */
+const STRIP_STYLE = {
+  display: "flex",
+  flexDirection: "column" as const,
+  gap: "var(--ui-space-3)",
+  padding: "var(--ui-space-4)",
+  borderBottom: "1px solid var(--ui-border-subtle)",
+};
+
+/** One line of controls, wrapping on a narrow panel. */
+const ROW_STYLE = {
+  display: "flex",
+  flexWrap: "wrap" as const,
+  alignItems: "center",
+  gap: "var(--ui-space-3)",
+};
+
+/**
+ * The host-owned home section.
+ *
+ * @returns the section drawn above the shared settings body
+ */
+export function SettingsHomeSection(): ReactElement {
+  const t = useT();
+  const home = useSettingsHome();
+  const state = home.state;
+  const standard = state?.standard ?? null;
+
+  return (
+    <section style={STRIP_STYLE} data-testid="settings-home" aria-label={SETTINGS_HOME_COPY.title}>
+      <h2 style={{ margin: 0, fontSize: "var(--ui-font-size-lg)" }}>
+        {`${t("page.topbar.settings")} — ${SETTINGS_HOME_COPY.title}`}
+      </h2>
+
+      {state === null ? (
+        <p style={{ margin: 0 }}>{SETTINGS_HOME_COPY.reading}</p>
+      ) : (
+        <p style={{ margin: 0 }} data-testid="settings-home-current">
+          {`${SETTINGS_HOME_COPY.current}: ${state.current.path} (${state.current.status})`}
+        </p>
+      )}
+
+      <div style={ROW_STYLE}>
+        {standard !== null ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={home.busy !== null || !standard.adoptable}
+            onClick={() => {
+              home.adopt(standard.path);
+            }}
+            data-testid="settings-home-adopt-standard"
+          >
+            {SETTINGS_HOME_COPY.useStandard}
+          </Button>
+        ) : null}
+
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={home.busy === "choose"}
+          disabled={home.busy !== null}
+          onClick={home.choose}
+          data-testid="settings-home-choose"
+        >
+          {SETTINGS_HOME_COPY.change}
+        </Button>
+      </div>
+
+      {home.failure === null ? null : (
+        <p style={{ margin: 0 }} role="alert" data-testid="settings-home-failure">
+          {home.failure}
+        </p>
+      )}
+
+      {home.outcome === null ? null : home.outcome.kind === "adopted" ? (
+        <p style={{ margin: 0 }} data-testid="settings-home-adopted">
+          {`${SETTINGS_HOME_COPY.adopted} ${home.outcome.home}.`}
+        </p>
+      ) : home.outcome.kind === "cancelled" ? null : (
+        <p style={{ margin: 0 }} role="status" data-testid="settings-home-kept">
+          {home.outcome.detail === undefined
+            ? `${SETTINGS_HOME_COPY.kept}.`
+            : `${SETTINGS_HOME_COPY.kept}: ${home.outcome.detail}`}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Which body the settings route draws. */
+type SettingsRoute = "checking" | "first-run" | "settings";
+
+/**
+ * Choose the first-run guide while the engine has no agent.
+ *
+ * The guide is not a page: it is the setup route a shell shows before the
+ * ordinary settings body has an agent to describe. The shared page's docs put
+ * that choice on the host, so this is the host asking the engine's own agent
+ * list rather than remembering an onboarding flag. A failed read keeps the
+ * ordinary settings body, which is the pre-existing behavior and still shows
+ * the failure its own sections report.
+ *
+ * @param readAgents the injected read, stable for the life of the panel
+ * @returns `checking` until the answer arrives; never a guess
+ */
+function useSettingsRoute(
+  readAgents: SettingsMainActions["readAgents"],
+  generation: number,
+): SettingsRoute {
+  const [route, setRoute] = useState<SettingsRoute>("checking");
+
+  useEffect(() => {
+    let live = true;
+
+    // A home trial or child restart opens a different engine. The guide is a
+    // property of that engine's agent list, so it is re-read on every generation
+    // rather than being frozen at the document's first mount.
+    setRoute("checking");
+
+    void readAgents()
+      .then((settled) => {
+        if (!live) return;
+
+        setRoute(settled.ok && settled.value.length === 0 ? "first-run" : "settings");
+      })
+      .catch(() => {
+        if (live) setRoute("settings");
+      });
+
+    return () => {
+      live = false;
+    };
+  }, [readAgents, generation]);
+
+  return route;
+}
+
+/**
+ * Wrap a shared settings definition with the host-owned strip.
+ *
+ * The wrapper keeps the page contract: the shared component still receives the
+ * same `PageProps`, and this shell adds no page id, title or icon of its own.
+ *
+ * @param shared the shared settings page definition
+ * @returns the definition this shell registers
+ */
+export function withSettingsHome(shared: PageDefinition): PageDefinition {
+  const SharedPage: ComponentType<PageProps> = shared.component;
+
+  function SettingsPage(props: PageProps): ReactElement {
+    const { injection } = useSettingsBridge();
+    const route = useSettingsRoute(injection.actions.main.readAgents, injection.generation ?? 0);
+    const t = useT();
+
+    return (
+      <SettingsPageProvider value={injection}>
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            height: "100%",
+            minHeight: 0,
+          }}
+        >
+          <SettingsHomeSection />
+          {/* The shared body keeps its own scroll policy; this box only gives it
+              the height the panel has left after the host-owned strip. */}
+          <div style={{ flex: "1 1 auto", minHeight: 0 }}>
+            {route === "checking" ? (
+              <p role="status" style={{ margin: 0, padding: "16px" }}>
+                {t("common.state.loading")}
+              </p>
+            ) : route === "first-run" ? (
+              <SettingsFirstRunSurface />
+            ) : (
+              <SharedPage {...props} />
+            )}
+          </div>
+        </div>
+      </SettingsPageProvider>
+    );
+  }
+
+  return { ...shared, component: SettingsPage };
+}

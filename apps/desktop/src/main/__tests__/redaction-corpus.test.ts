@@ -112,6 +112,11 @@ describe("secret shapes", () => {
     readonly secret: string;
     /** Defaults to {@link REDACTED}; a token-file path gets its own marker. */
     readonly marker?: string;
+    /**
+     * Set `false` to prove a SHAPE removes the value, not the caller-supplied
+     * value list: without this, a row would pass even with the shape rule gone.
+     */
+    readonly knownSecret?: boolean;
   }
 
   const CASES: readonly SecretCase[] = [
@@ -200,6 +205,35 @@ describe("secret shapes", () => {
       input: "engine runToken 9f8e7d6c5b4a",
       secret: "9f8e7d6c5b4a",
     },
+    // The four rows below are the bare shapes the shared core pass owns. They
+    // deliberately withhold the value list (`knownSecret: false`), because a row
+    // that also names the secret proves nothing about the shape rule.
+    {
+      name: "bare provider key in a rejection sentence",
+      input: "Incorrect API key provided: sk-live-bare-8f2c14ab77de. Check your key.",
+      secret: "sk-live-bare-8f2c14ab77de",
+      knownSecret: false,
+    },
+    {
+      name: "JWT with no header in front of it",
+      input:
+        "handshake refused for eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+      secret:
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U",
+      knownSecret: false,
+    },
+    {
+      name: "64-hex token with no label",
+      input: "engine token 9f2c4b8e1a7d3056c9be42f81d6a7053e0c9d8174b2a6f35e8d1c07b49a2e6f3",
+      secret: "9f2c4b8e1a7d3056c9be42f81d6a7053e0c9d8174b2a6f35e8d1c07b49a2e6f3",
+      knownSecret: false,
+    },
+    {
+      name: "opaque run with a digit and no label",
+      input: "value A1b2C3d4E5f6G7h8J9k0L1m2N3p4Q5r6S7t8",
+      secret: "A1b2C3d4E5f6G7h8J9k0L1m2N3p4Q5r6S7t8",
+      knownSecret: false,
+    },
   ];
 
   for (const testCase of CASES) {
@@ -207,7 +241,7 @@ describe("secret shapes", () => {
       const homeDir = HOME_WIN;
       const out = redactDiagnosticText(testCase.input, {
         homeDir,
-        secrets: [testCase.secret],
+        ...(testCase.knownSecret === false ? {} : { secrets: [testCase.secret] }),
       });
 
       expect(out).not.toContain(testCase.secret);
@@ -249,6 +283,9 @@ describe("benign text survives", () => {
     "the API returned 200",
     "GET /api/v1/health 200 3ms",
     "settings version 1, theme light, contrast normal",
+    // A relative path with a digit-bearing segment: the shared pass keeps paths,
+    // so this must not be swallowed as one opaque credential run.
+    "~/projects/haruyuki-desktop-2026/packages/core",
   ];
 
   for (const text of CASES) {

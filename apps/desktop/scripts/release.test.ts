@@ -10,12 +10,19 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import {
+  ENGINE_COMMIT,
+  ENGINE_IS_PUBLISHED,
+  ENGINE_PROVENANCE_FILE,
+  ENGINE_VERSION,
+} from "../../../scripts/engine/engine-artifact.mjs";
 import { platformStates } from "./manifest.mjs";
 import {
   containerAvailable,
@@ -125,6 +132,32 @@ describe("dereferenceTree", () => {
     expect(await readFile(path.join(work, "link.js"), "utf8")).toBe("console.log(1);\n");
   });
 
+  it("materialises a directory link, which a clone build uses for node_modules", async () => {
+    if (work === null) throw new Error("no work directory");
+
+    const target = path.join(work, "checkout", "node_modules");
+    const root = path.join(work, "artifact", "package");
+
+    await mkdir(path.join(target, "dep"), { recursive: true });
+    await writeFile(path.join(target, "dep", "index.js"), "dep", "utf8");
+    await mkdir(root, { recursive: true });
+
+    const link = path.join(root, "node_modules");
+
+    try {
+      await symlink(target, link, process.platform === "win32" ? "junction" : "dir");
+    } catch {
+      // No privilege to create the link, so the rule cannot be exercised here.
+      return;
+    }
+
+    expect((await dereferenceTree(root)).replaced).toBe(1);
+    // The lock hashes a tree of real files, and a packaged start cannot follow a
+    // path into a checkout; both need the content in place.
+    expect(await readFile(path.join(link, "dep", "index.js"), "utf8")).toBe("dep");
+    expect(await readFile(path.join(target, "dep", "index.js"), "utf8")).toBe("dep");
+  });
+
   it("refuses a dangling link instead of dropping it", async () => {
     if (work === null) throw new Error("no work directory");
     await symlink(path.join(work, "gone.js"), path.join(work, "link.js"));
@@ -132,6 +165,117 @@ describe("dereferenceTree", () => {
     // Dropping it would leave the lock describing a tree with one file fewer
     // than the one on disk, and that mismatch surfaces at start-up, not here.
     await expect(dereferenceTree(work)).rejects.toThrow(/dangling symlink/);
+  });
+});
+
+describe("roundOne's candidate check", () => {
+  /**
+   * A candidate artifact for the pinned version that attests `commit`.
+   *
+   * The digest is the bundle's real one, so the only thing wrong with a refused
+   * fixture is what the test wants to be wrong.
+   *
+   * @param commit the commit the artifact claims
+   * @returns the artifact directory
+   */
+  async function candidate(commit: string): Promise<string> {
+    if (work === null) throw new Error("no work directory");
+
+    const artifactDir = path.join(work, "engine");
+    const packageDir = path.join(artifactDir, "package");
+    const bundle = "entry";
+
+    await mkdir(path.join(packageDir, "node_modules"), { recursive: true });
+    await writeFile(path.join(packageDir, "haruyuki.js"), bundle, "utf8");
+    await writeFile(
+      path.join(packageDir, "package.json"),
+      JSON.stringify({ name: "haruyuki", version: ENGINE_VERSION }),
+      "utf8",
+    );
+    await writeFile(
+      path.join(artifactDir, ENGINE_PROVENANCE_FILE),
+      JSON.stringify({
+        schemaVersion: 1,
+        package: "haruyuki",
+        version: ENGINE_VERSION,
+        commit,
+        entry: {
+          file: "haruyuki.js",
+          sha256: createHash("sha256").update(bundle, "utf8").digest("hex"),
+          bytes: Buffer.byteLength(bundle),
+        },
+      }),
+      "utf8",
+    );
+
+    return artifactDir;
+  }
+
+  /** Run `produce` while collecting what it writes to stderr. */
+  async function capture(produce: () => Promise<number>): Promise<{
+    code: number;
+    lines: string[];
+  }> {
+    const lines: string[] = [];
+    const original = process.stderr.write.bind(process.stderr) as typeof process.stderr.write;
+
+    process.stderr.write = (chunk: string | Uint8Array) => {
+      lines.push(String(chunk));
+      return true;
+    };
+
+    try {
+      return { code: await produce(), lines };
+    } finally {
+      process.stderr.write = original;
+    }
+  }
+
+  it.runIf(!ENGINE_IS_PUBLISHED)(
+    "refuses a same-version artifact built from another commit, before staging anything",
+    async () => {
+      // The version matches the pin and nothing else; a release that only looked
+      // at the version would package a build nobody reviewed.
+      const artifactDir = await candidate("fedcba9876543210fedcba9876543210fedcba98");
+      const { code, lines } = await capture(() =>
+        roundOne({ skipInstall: true, skipFetch: true, artifactDir }, () => ({ status: 0 })),
+      );
+
+      expect(code).toBe(2);
+      expect(lines.join("")).toContain(ERROR_PREFIX.prerequisite);
+      expect(lines.join("")).toContain("not the pinned candidate");
+    },
+  );
+
+  it.runIf(!ENGINE_IS_PUBLISHED)(
+    "never downloads a published build into a clone pin's directory",
+    async () => {
+      // The defect this branch exists for: fetching from npm writes a release of
+      // some version into the clone pin's directory, and only the version string
+      // would ever have said otherwise.
+      const artifactDir = path.join(work!, "not-built-yet");
+      const calls: string[] = [];
+      const { code, lines } = await capture(() =>
+        roundOne({ skipInstall: true, skipFetch: false, artifactDir }, (command, args) => {
+          calls.push([command, ...args].join(" "));
+          return { status: 0 };
+        }),
+      );
+
+      expect(code).toBe(2);
+      expect(calls).toEqual([]);
+      expect(lines.join("")).toContain("npm cannot");
+    },
+  );
+
+  it.runIf(!ENGINE_IS_PUBLISHED)("names the pin it is checking against", async () => {
+    const artifactDir = path.join(work!, "not-built-yet");
+    const { lines } = await capture(() =>
+      roundOne({ skipInstall: true, skipFetch: false, artifactDir }, () => ({ status: 0 })),
+    );
+
+    expect(lines.join("")).toContain(ENGINE_COMMIT);
+    expect(lines.join("")).toContain(ENGINE_VERSION);
   });
 });
 

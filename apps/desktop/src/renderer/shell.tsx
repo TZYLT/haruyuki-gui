@@ -13,7 +13,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore, type ReactElement }
 
 import type { ConversationListPage } from "@haruyuki/core";
 import type { LayoutDoc, LayoutState } from "@haruyuki/protocol";
-import { AppFrame, LocaleProvider, TopBar } from "@haruyuki/ui";
+import { AppFrame, LocaleProvider, SettingsFirstRunSurface, TopBar } from "@haruyuki/ui";
 
 import { BRIDGE_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS } from "../shared/bridge.js";
 import { DesktopPageScope, DraftShareBoundary } from "./boundaries.js";
@@ -24,6 +24,12 @@ import { DEFAULT_LAYOUT } from "./default-layout.js";
 import { DiagnosticsPanel } from "./diagnostics-panel.js";
 import { ErrorBoundary, RendererErrorPage } from "./error-page.js";
 import { frameRegistry } from "./frame-registry.js";
+import {
+  openConversationPage,
+  openSettingsPage,
+  SettingsPageHost,
+  settingsIsActive,
+} from "./settings-page-host.js";
 import {
   fillConversationParams,
   layoutView,
@@ -159,37 +165,50 @@ export function Shell(): ReactElement {
                * there is none the publisher says `unavailable` and the page says so
                * instead of asking about a conversation nobody named.
                */}
-              <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
-                <TopBar
-                  hasSettings={frameRegistry.get("settings") !== undefined}
-                  hasUpdates={false}
-                  onExportDiagnostics={() => {
-                    if (shellBridge === undefined) return;
+              <SettingsPageHost
+                locale={locale}
+                scope={conversation ?? null}
+                onOpenConversation={(pair) => openConversationPage(saveLayout, pair)}
+              >
+                <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
+                  <TopBar
+                    hasSettings={frameRegistry.get("settings") !== undefined}
+                    hasUpdates={false}
+                    onOpenSettings={() => openSettingsPage(saveLayout)}
+                    onExportDiagnostics={() => {
+                      if (shellBridge === undefined) return;
 
-                    void shellBridge
-                      .invoke(DIAGNOSTICS_CHANNELS.export, {
-                        kind: "open",
-                        sessionAvailable: false,
-                      })
-                      .catch((error: unknown) => console.error("diagnostics open failed", error));
-                  }}
-                  onResetLayout={() => {
-                    publishLayout(DEFAULT_LAYOUT, layoutView.revision);
-                    saveLayout(DEFAULT_LAYOUT);
-                  }}
-                />
-                {/* Same-conversation tabs share drafts within this window. */}
-                <DraftShareBoundary>
-                  <AppFrame
-                    registry={frameRegistry}
-                    doc={doc}
-                    revision={layout.revision}
-                    onLayoutChange={saveLayout}
-                    pageScope={DesktopPageScope}
-                    loadConversations={loadConversations}
+                      void shellBridge
+                        .invoke(DIAGNOSTICS_CHANNELS.export, {
+                          kind: "open",
+                          sessionAvailable: false,
+                        })
+                        .catch((error: unknown) => console.error("diagnostics open failed", error));
+                    }}
+                    onResetLayout={() => {
+                      publishLayout(DEFAULT_LAYOUT, layoutView.revision);
+                      saveLayout(DEFAULT_LAYOUT);
+                    }}
                   />
-                </DraftShareBoundary>
-              </div>
+                  {/* Same-conversation tabs share drafts within this window. */}
+                  {liveConversation === null && !settingsIsActive(layout.doc) ? (
+                    <div style={{ flex: "1 1 auto", minHeight: 0 }}>
+                      <SettingsFirstRunSurface />
+                    </div>
+                  ) : (
+                    <DraftShareBoundary>
+                      <AppFrame
+                        registry={frameRegistry}
+                        doc={doc}
+                        revision={layout.revision}
+                        onLayoutChange={saveLayout}
+                        pageScope={DesktopPageScope}
+                        loadConversations={loadConversations}
+                      />
+                    </DraftShareBoundary>
+                  )}
+                </div>
+              </SettingsPageHost>
               {/*
                * Mounted hidden on the default route so the menu's `open` message has a
                * listener without reloading the page. The panel renders nothing until

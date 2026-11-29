@@ -26,6 +26,10 @@
  * 4. `getRuntimeSpawnSpec` describes a process, it does not start one. Starting
  *    the engine is the core's job; a host that spawned here would race the
  *    child that is supposed to own the engine's lifetime.
+ * 5. The engine home is asked for at spawn time, not captured here. The default
+ *    is `storageRoot/userData`; a home the user explicitly adopted replaces it
+ *    for the child's `HARUYUKI_HOME`, and the settings and state under the
+ *    storage root (logs, cache, temp) stay where they were.
  *
  * Everything the platform provides is injected (the secret storage, the storage
  * root, the file-URI factory, the process environment), so this module runs in a
@@ -45,6 +49,19 @@ export const ENGINE_HOME_ENV = "HARUYUKI_HOME";
 
 /** Subdirectory of the storage root that holds engine settings and state. */
 const USER_DATA_DIR = "userData";
+
+/**
+ * The engine home this shell uses when the user has not adopted another.
+ *
+ * Composed rather than stored: `globalStorageUri` is the only input, and a path
+ * persisted in a file would go stale when the editor profile moved.
+ *
+ * @param storageRoot `context.globalStorageUri.fsPath`
+ * @returns the absolute default home
+ */
+export function defaultEngineHome(storageRoot: string): string {
+  return join(storageRoot, USER_DATA_DIR);
+}
 
 /** Subdirectory of the storage root where the host expects engine logs. */
 const LOGS_DIR = "logs";
@@ -201,6 +218,15 @@ export type VSCodeHostPortOptions = {
   readonly execPath?: string;
   /** The environment to copy for the engine child. Defaults to `process.env`. */
   readonly env?: Readonly<Record<string, string | undefined>>;
+  /**
+   * The engine home the next spawn should use.
+   *
+   * A function rather than a string because the user can adopt a home after this
+   * port was built: the start path reads the current choice at spawn time, and a
+   * captured string would keep spawning the old directory while the panel
+   * reported the new one. Defaults to the port's own `paths.userData`.
+   */
+  readonly engineHome?: () => string;
   /** Diagnostic sink. Lines never carry a secret. */
   readonly log?: (line: string) => void;
 };
@@ -215,7 +241,7 @@ export function createVSCodeHostPort(options: VSCodeHostPortOptions): VSCodeHost
   const { toFileUri, log } = options;
 
   const paths: VSCodeHostPaths = {
-    userData: join(options.storageRoot, USER_DATA_DIR),
+    userData: defaultEngineHome(options.storageRoot),
     logs: join(options.storageRoot, LOGS_DIR),
     // VS Code has no "cache" root, so it is composed under the storage root:
     // that keeps it disposable alongside the rest of this extension's data.
@@ -242,6 +268,8 @@ export function createVSCodeHostPort(options: VSCodeHostPortOptions): VSCodeHost
 
   const env = options.env ?? process.env;
   const execPath = options.execPath ?? process.execPath;
+  // Asked at spawn time; see `VSCodeHostPortOptions.engineHome`.
+  const engineHome = options.engineHome ?? (() => paths.userData);
 
   return {
     capabilities: VSCODE_HOST_CAPABILITIES,
@@ -255,7 +283,7 @@ export function createVSCodeHostPort(options: VSCodeHostPortOptions): VSCodeHost
         // separate interpreter is searched for: a mismatch between the two
         // would be a second, disagreeing answer to the same question.
         exePath: execPath,
-        env: engineEnvironment(env, paths.userData),
+        env: engineEnvironment(env, engineHome()),
         argvPrefix: [...ENGINE_ARGV_PREFIX],
         bundlePath: source.bundlePath,
         // The engine writes its default file tree under cwd, and `source.dir` is

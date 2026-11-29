@@ -124,9 +124,9 @@ const COVERAGE_REPORT_PATTERN = /% Coverage report/;
  * made `pnpm verify` wait forever instead of failing. A limit turns that into a
  * reported failure, which is the only outcome a CI box can act on.
  *
- * The default is generous against the measured run (the whole thing is ~60 s) so
- * a slow machine does not produce a spurious red; the point is to bound a hang,
- * not to police a second.
+ * The default is generous for a gate segment (most finish in a couple of seconds)
+ * so a slow machine does not produce a spurious red; the point is to bound a
+ * hang, not to police a second.
  */
 const SEGMENT_TIMEOUT_MS = 180_000;
 
@@ -188,6 +188,7 @@ const GATE_SELF_TEST_WARNING =
  * @property {(run: RunResult) => boolean} [evaluate] Defaults to status === 0.
  * @property {string} [warning] Extra line printed when the segment fails.
  * @property {string[]} [notes] Informational lines after the conclusion.
+ * @property {number} [timeoutMs] Per-segment cap in ms; defaults to SEGMENT_TIMEOUT_MS.
  */
 
 /**
@@ -466,6 +467,8 @@ function buildSegments(options) {
           ? "no test files outside the gate self-test set; nothing to run"
           : undefined,
       command: () => vitest(unitTestFiles, ["--coverage", "--coverage.reporter=text"]),
+      // Unit tests measured 130-141 s; 300 s bounds a hang under load.
+      timeoutMs: 300_000,
       // The exit code decides this segment. Full stop.
       //
       // It used to be `run.status === 0 || COVERAGE_REPORT_PATTERN.test(...)`,
@@ -708,7 +711,7 @@ function runSegment(segment, index, total, options) {
   }
 
   const started = performance.now();
-  const run = runSegmentCommand(segment.command(), options);
+  const run = runSegmentCommand(segment.command(), options, segment.timeoutMs);
   const seconds = (performance.now() - started) / 1000;
   const passed = segment.evaluate === undefined ? run.status === 0 : segment.evaluate(run);
 
@@ -771,10 +774,10 @@ function runSegment(segment, index, total, options) {
  * @param {VerifyOptions} options
  * @returns {RunResult}
  */
-function runSegmentCommand(command, options) {
+function runSegmentCommand(command, options, timeoutMs = SEGMENT_TIMEOUT_MS) {
   return runCommand(command, {
     cwd: options.root,
-    timeoutMs: SEGMENT_TIMEOUT_MS,
+    timeoutMs,
     maxBuffer: MAX_BUFFER_BYTES,
     normalize: normalizeOutput,
   });

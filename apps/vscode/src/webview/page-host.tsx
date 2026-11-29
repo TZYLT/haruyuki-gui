@@ -67,6 +67,7 @@ import {
 
 import { createRegistry } from "./registry.js";
 import { readPanelVisibility, type PanelVisibility } from "./panel-visibility.js";
+import { DEFAULT_PAGE_ID, PAGE_ID_ATTRIBUTE } from "../shared/page-id.js";
 import { usePanelSubagents } from "./subagents-host.js";
 import { usePanelTopics } from "./topics-host.js";
 import { usePanelTranscript } from "./transcript-host.js";
@@ -74,15 +75,14 @@ import type { SessionViewsStore } from "./session-views.js";
 import type { ConversationFeedStore } from "./transport.js";
 
 /**
- * The page a panel shows when nothing tells it otherwise.
+ * The page a panel shows when nothing tells it otherwise, and the document
+ * attribute a host writes to choose another.
  *
- * The conversation is the page the panel exists for: a user who opens the panel
- * without naming a page wants their conversation, not a gallery.
+ * Shared with the host's document writer rather than declared twice: the writer
+ * and this reader have to spell the attribute the same way, and the regression
+ * that caught a missing label runs against the writer's real output.
  */
-export const DEFAULT_PAGE_ID = "conversation";
-
-/** The document attribute a host may use to choose the page. */
-export const PAGE_ID_ATTRIBUTE = "data-page-id";
+export { DEFAULT_PAGE_ID, PAGE_ID_ATTRIBUTE } from "../shared/page-id.js";
 
 /**
  * Decide which page this document shows.

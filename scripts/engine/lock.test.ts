@@ -125,3 +125,87 @@ describe("hashFile", () => {
     });
   });
 });
+
+describe("the recorded source", () => {
+  /** The runtime block these tests hand in, so no Electron binary is needed. */
+  const runtime = { electron: "45.3.2", node: "24.22.2", modules: "150" };
+
+  it("records a build from a checkout as a file source with its commit", async () => {
+    // An artifact built from a clone is not an npm release, and the version alone
+    // cannot tell it apart from an older build of the same version.
+    const { stageDir } = await stageFixture();
+    const lock = await generateLock({
+      stageDir,
+      outFile: path.join(work!, "file.json"),
+      sourceKind: "file",
+      sourceCommit: "ABCDEF0123",
+      runtime,
+    });
+
+    expect(lock.source).toEqual({ kind: "file", spec: "haruyuki@0.6.0", commit: "abcdef0123" });
+  });
+
+  it("stays npm by default and records no commit for it", async () => {
+    const { stageDir } = await stageFixture();
+    const lock = await generateLock({
+      stageDir,
+      outFile: path.join(work!, "npm.json"),
+      runtime,
+    });
+
+    expect(lock.source).toEqual({ kind: "npm", spec: "haruyuki@0.6.0" });
+  });
+
+  it("refuses a file source that does not say which commit it came from", async () => {
+    const { stageDir } = await stageFixture();
+
+    await expect(
+      generateLock({ stageDir, outFile: path.join(work!, "x.json"), sourceKind: "file", runtime }),
+    ).rejects.toThrow(/needs the commit/);
+  });
+
+  it("refuses a commit on an npm source, which has none to record", async () => {
+    const { stageDir } = await stageFixture();
+
+    await expect(
+      generateLock({
+        stageDir,
+        outFile: path.join(work!, "x.json"),
+        sourceCommit: "abcdef0123",
+        runtime,
+      }),
+    ).rejects.toThrow(/carries no commit/);
+  });
+
+  it("refuses an integrity string on a file source", async () => {
+    const { stageDir } = await stageFixture();
+
+    await expect(
+      generateLock({
+        stageDir,
+        outFile: path.join(work!, "x.json"),
+        sourceKind: "file",
+        sourceCommit: "abcdef0123",
+        sourceIntegrity: "sha512-abc",
+        runtime,
+      }),
+    ).rejects.toThrow(/integrity/);
+  });
+
+  it("refuses a kind the runtime verifier does not know", async () => {
+    const { stageDir } = await stageFixture();
+    // The option is typed `npm | file`, which is the contract; a typo can still
+    // arrive at runtime, and a lock the verifier cannot read would fail on the
+    // user's machine instead of here.
+    const unknownKind = "clone" as unknown as "file";
+
+    await expect(
+      generateLock({
+        stageDir,
+        outFile: path.join(work!, "x.json"),
+        sourceKind: unknownKind,
+        runtime,
+      }),
+    ).rejects.toThrow(/unknown source kind/);
+  });
+});

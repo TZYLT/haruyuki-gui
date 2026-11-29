@@ -22,6 +22,11 @@
  *   anything else (an in-repo specifier matching nothing, a path escaping the root,
  *             a bare name that is neither workspace, builtin nor installed) is
  *             unresolved.
+ *   A host injects one module that is not installed and has no file, so this
+ *   resolver reports it unresolved like any other unknown name. Recognising it is
+ *   policy, and policy lives in scripts/check-module-ownership.mjs: only the bare
+ *   `vscode` specifier, and only for a file the VS Code extension host entry
+ *   bundles, is reclassified there as host-provided. Nothing is guessed here.
  *   Probing order for a relative specifier: the exact path, the path plus
  *   .ts/.tsx/.mts/.cts/.js/.mjs/.cjs/.jsx, then the same extensions on <path>/index.
  *   A ".js"/".mjs"/".cjs" specifier also probes its TypeScript counterpart because

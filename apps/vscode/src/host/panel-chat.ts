@@ -23,6 +23,17 @@ export interface PanelChatDeps {
   readonly sender: PanelSender;
   /** The pair the feed resolved, or `null` before one exists. */
   readonly knownPair: () => PanelConversation | null;
+  /**
+   * The engine home this panel bound in.
+   *
+   * Compared again before every send. A same-home reconnect legitimately changes
+   * the child's generation, so this guard is deliberately about the home: the
+   * pair is only meaningful inside the engine that produced it.
+   */
+  readonly boundHome?: {
+    capture(): string;
+    current(token: string): boolean;
+  };
   /** Stop the running turn. Never throws. */
   readonly abort: (conversationId: string, agentId?: string) => Promise<void>;
   /** The draft store, shared with the desktop shell's file format. */
@@ -38,6 +49,14 @@ export interface PanelChatDeps {
    * it or it stays in its starting state and shows nothing.
    */
   readonly adopt?: (pair: PanelConversation) => void;
+  /**
+   * Called after the engine accepted this pair, on every bind, including a
+   * selected conversation that is not the primary one.
+   *
+   * The host uses this as the proof that a created agent's first tier really
+   * landed; until then the marker must keep applying.
+   */
+  readonly onBound?: (pair: PanelConversation) => void;
   /** Diagnostic sink: codes only, never draft or message text. */
   readonly log: (code: string, detail?: Record<string, unknown>) => void;
 }
@@ -58,10 +77,26 @@ const RETRY_AFTER_BIND_MS = 250;
 export function createPanelChat(deps: PanelChatDeps): PanelChat {
   /** The conversation this panel last bound, so a second send does not rebind. */
   let bound: PanelConversation | null = null;
+  /** The home `bound` belongs to; `null` until a bind succeeds. */
+  let boundHome: string | null = null;
+
+  /** Whether this panel's pair belongs to a home the shell has left. */
+  const homeStale = (): boolean =>
+    bound !== null &&
+    boundHome !== null &&
+    deps.boundHome !== undefined &&
+    !deps.boundHome.current(boundHome);
 
   return {
     async send(text: string): Promise<SendOutcome> {
       if (text.trim() === "") return { kind: "failed", reason: "the message is empty" };
+
+      if (homeStale()) {
+        return {
+          kind: "failed",
+          reason: "The engine home changed; reopen this conversation.",
+        };
+      }
 
       // Bind once per panel rather than once per message: binding is a round trip
       // and an agent creation on a fresh home, which is not something a reader
@@ -76,6 +111,9 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
           // Read once: the feed can settle between two reads, and a pair used
           // for the decision has to be the pair that was sent.
           const known = deps.knownPair();
+          const startingHome = deps.boundHome?.capture() ?? null;
+          const startingHomeIsStale = () =>
+            startingHome !== null && deps.boundHome?.current(startingHome) === false;
           let started = await deps.sender.start(known);
 
           // The bind needs the agent's channel too, and that channel is handed out
@@ -89,7 +127,7 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
               setTimeout(resolve, RETRY_AFTER_BIND_MS);
             });
 
-            started = await deps.sender.start(known);
+            if (!startingHomeIsStale()) started = await deps.sender.start(known);
           }
 
           if (!started.ok) {
@@ -97,16 +135,25 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
 
             return {
               kind: "failed",
-              reason: started.engineText ?? started.code,
+              reason: started.engineText ?? started.detail ?? started.code,
+            };
+          }
+
+          if (startingHomeIsStale()) {
+            return {
+              kind: "failed",
+              reason: "The engine home changed; reopen this conversation.",
             };
           }
 
           bound = started.pair;
+          boundHome = startingHome;
 
           // The one fact a support report cannot do without: whether this panel
           // created an agent or adopted one. Without it, "the first send did
           // nothing" cannot be told apart from "the send never arrived".
           deps.adopt?.(started.pair);
+          deps.onBound?.(started.pair);
 
           deps.log("PANEL_CHAT_BOUND", {
             created: known === null,
@@ -128,6 +175,13 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
       // as "not connected" while the channel is in fact connecting. One short
       // retry is what tells the two cases apart -- a channel that never comes up
       // still fails, and the word the reader sees is the engine's own.
+      if (homeStale()) {
+        return {
+          kind: "failed",
+          reason: "The engine home changed; reopen this conversation.",
+        };
+      }
+
       let result = await deps.sender.send(text);
 
       if (!result.ok && result.code === "NOT_CONNECTED" && justBound) {
@@ -140,7 +194,7 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
           setTimeout(resolve, RETRY_AFTER_BIND_MS);
         });
 
-        result = await deps.sender.send(text);
+        if (!homeStale()) result = await deps.sender.send(text);
       }
 
       if (!result.ok) {
@@ -153,6 +207,8 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
     },
 
     stop(): void {
+      if (homeStale()) return;
+
       const pair = bound ?? deps.knownPair();
 
       if (pair === null) return;
@@ -164,6 +220,8 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
     },
 
     async readDraft(): Promise<string | null> {
+      if (homeStale()) return null;
+
       const conversationId = bound?.conversationId ?? deps.knownPair()?.conversationId ?? null;
 
       if (conversationId === null) return null;
@@ -177,6 +235,8 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
     },
 
     async writeDraft(text: string): Promise<void> {
+      if (homeStale()) return;
+
       const conversationId = bound?.conversationId ?? deps.knownPair()?.conversationId ?? null;
 
       if (conversationId === null) return;

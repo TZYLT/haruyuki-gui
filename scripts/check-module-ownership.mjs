@@ -50,10 +50,40 @@
  *   in-repo   Relative specifiers and workspace package specifiers. They must
  *             resolve; a failure becomes an "unresolved" violation.
  *   external  Node builtins and bare names installed in a node_modules directory.
+ *   host      The bare specifier "vscode" imported from a module that the VS Code
+ *             extension host entry bundles. The host injects that module, so no
+ *             file exists to resolve; see "Host-provided modules" below. Every
+ *             other name, every "vscode/..." subpath and every "vscode" import
+ *             outside that graph stays unresolved.
  *   else      Unresolved: an in-repo specifier matching nothing, a path escaping the
- *             root, or a bare name that is neither workspace, builtin nor installed.
- *             --verbose lists each one, and a non-empty config adds one `unresolved`
- *             violation, because a blind resolver disables check A without saying so.
+ *             root, or a bare name that is neither workspace, builtin, installed nor
+ *             host-provided. --verbose lists each one, and a non-empty config adds one
+ *             `unresolved` violation, because a blind resolver disables check A without
+ *             saying so.
+ *
+ * Host-provided modules
+ *   `vscode` is injected by the VS Code extension host; it is not installed under
+ *   node_modules (only its types are), so the resolver alone reports it unresolved.
+ *   Recognising it as external is deliberately narrower than "every bare name in
+ *   apps/vscode":
+ *     - only the exact specifier "vscode": the host injects no subpaths, so
+ *       `vscode/foo` and a typo remain unresolved imports that a reader must fix;
+ *     - only a file under apps/vscode/src/ that the extension host entry
+ *       (apps/vscode/src/extension.ts) bundles and the core child entry
+ *       (apps/vscode/src/core/entry.ts) does not, both computed by following the
+ *       resolved import edges, so the allowance tracks the bundles instead of a
+ *       hand-copied directory list;
+ *     - never apps/vscode/src/webview/**, the panel document: it is built by Vite
+ *       and loaded in an iframe, where no host module exists;
+ *     - never apps/vscode/src/core/** (the child's own Node entry, forked as a
+ *       separate bundle) and never a module the child bundle also reaches: no
+ *       host module exists in either place;
+ *     - never another app or an internal package, even one the extension bundle
+ *       also inlines: the same file loads in the Electron shell or the core child,
+ *       where the host API is absent.
+ *   A `vscode` import anywhere else, and any other unknown bare name, still
+ *   produces the unresolved violation. Refusing is the safe direction: the gate
+ *   goes red instead of silently going blind.
  *
  * Scope
  *   Directories: packages, apps, scripts.
@@ -92,6 +122,27 @@ import {
 /** Repo-relative location of the policy file. */
 const CONFIG_PATH = "scripts/module-ownership.json";
 
+/**
+ * The VS Code extension host entry. `apps/vscode/package.json` names the built
+ * artifact; this is the source the apps/vscode build bundles into it.
+ */
+const VSCODE_HOST_ENTRY = "apps/vscode/src/extension.ts";
+
+/**
+ * The core child's own entry, forked by the extension host as a separate Node
+ * process. It is a second bundle: the host API is absent there.
+ */
+const VSCODE_CHILD_ENTRY = "apps/vscode/src/core/entry.ts";
+
+/** Directory a host-provided allowance is confined to. */
+const VSCODE_HOST_ROOT = "apps/vscode/src/";
+
+/**
+ * Bare specifiers the shell host injects instead of installing them. The value
+ * is documentation only; membership is the whole allowance.
+ */
+const HOST_PROVIDED_MODULES = new Set(["vscode"]);
+
 /** Top-level directories that belong to this gate. */
 const SCAN_DIRS = ["packages", "apps", "scripts"];
 
@@ -121,6 +172,15 @@ function collectViolations({ root, flags }) {
   const files = scanSourceFiles(root);
   const workspace = loadWorkspacePackages(root);
 
+  // Read, parse and resolve once. The two checks and the host-entry graph below
+  // all consume the same answers, and resolving twice would repeat every probe.
+  const sources = files.map((file) => ({
+    file,
+    analysis: analyzeSource(parseSource(file, readFileSync(path.posix.join(root, file), "utf8"))),
+  }));
+  const edges = resolveEdges(root, sources, workspace);
+  const hostEntries = hostEntryFiles(edges);
+
   if (verbose) {
     console.error(
       `config: ${CONFIG_PATH} (${config.modules.length} module rule(s), ` +
@@ -133,6 +193,8 @@ function collectViolations({ root, flags }) {
   const violations = [];
   /** @type {{ file: string, line: number, specifier: string, form: string }[]} */
   const unresolved = [];
+  /** @type {{ file: string, line: number, specifier: string, form: string }[]} */
+  const hostProvided = [];
   /** @type {number[]} */
   const matchedByRule = config.modules.map(() => 0);
   /** @type {string[]} */
@@ -140,10 +202,7 @@ function collectViolations({ root, flags }) {
   let repoEdges = 0;
   let externalEdges = 0;
 
-  for (const file of files) {
-    const text = readFileSync(path.posix.join(root, file), "utf8");
-    const analysis = analyzeSource(parseSource(file, text));
-
+  for (const { file, analysis } of sources) {
     // Check B: a pure forwarding module hides ownership.
     if (
       config.barrels.forbid &&
@@ -164,15 +223,26 @@ function collectViolations({ root, flags }) {
     }
 
     // Check A: a protected module may only be imported by its allow list.
-    for (const dependency of analysis.dependencies) {
-      const resolution = resolveDependency(root, file, dependency.specifier, workspace);
-
+    for (const { dependency, resolution } of edges.get(file) ?? []) {
       if (resolution.kind === "external") {
         externalEdges += 1;
         continue;
       }
 
       if (resolution.kind === "unresolved") {
+        // A host-injected module has no file by design. It is external only for
+        // the bundle that the host loads; see "Host-provided modules" above.
+        if (isHostProvided(dependency.specifier, file, hostEntries)) {
+          hostProvided.push({
+            file,
+            line: dependency.line,
+            specifier: dependency.specifier,
+            form: dependency.form,
+          });
+          externalEdges += 1;
+          continue;
+        }
+
         unresolved.push({
           file,
           line: dependency.line,
@@ -213,6 +283,10 @@ function collectViolations({ root, flags }) {
   }
 
   if (verbose) {
+    for (const item of hostProvided) {
+      console.error(`host-provided: ${item.file}:${item.line} "${item.specifier}" (${item.form})`);
+    }
+
     for (const item of unresolved) {
       console.error(`unresolved: ${item.file}:${item.line} "${item.specifier}" (${item.form})`);
     }
@@ -227,7 +301,8 @@ function collectViolations({ root, flags }) {
     }
 
     console.error(
-      `edges: ${repoEdges} in-repo, ${externalEdges} external, ${unresolved.length} unresolved; ` +
+      `edges: ${repoEdges} in-repo, ${externalEdges} external ` +
+        `(${hostProvided.length} host-provided), ${unresolved.length} unresolved; ` +
         `barrels: ${barrels.length === 0 ? "none" : barrels.join(", ")}`,
     );
   }
@@ -266,6 +341,112 @@ function collectViolations({ root, flags }) {
   }
 
   return violations;
+}
+
+/**
+ * Resolve every dependency of every scanned file exactly once.
+ *
+ * @param {string} root absolute scan root
+ * @param {{ file: string, analysis: ReturnType<typeof analyzeSource> }[]} sources
+ * @param {Map<string, import("./lib/module-ownership-sources.mjs").WorkspacePackage>} workspace
+ * @returns {Map<string, { dependency: import("./lib/module-ownership-sources.mjs").Dependency, resolution: import("./lib/module-ownership-sources.mjs").Resolution }[]>}
+ */
+function resolveEdges(root, sources, workspace) {
+  /** @type {Map<string, { dependency: import("./lib/module-ownership-sources.mjs").Dependency, resolution: import("./lib/module-ownership-sources.mjs").Resolution }[]>} */
+  const edges = new Map();
+
+  for (const { file, analysis } of sources) {
+    edges.set(
+      file,
+      analysis.dependencies.map((dependency) => ({
+        dependency,
+        resolution: resolveDependency(root, file, dependency.specifier, workspace),
+      })),
+    );
+  }
+
+  return edges;
+}
+
+/**
+ * Files the VS Code extension host entry bundles, as repo-relative paths.
+ *
+ * The host provides `vscode` to the modules inside its own bundle, so the set is
+ * what only the extension host entry's resolved module graph contains: the graph
+ * from apps/vscode/src/extension.ts, cut to apps/vscode/src, minus every file the
+ * core child entry also reaches. Following the edges the resolver already
+ * produced ties the allowance to the bundles the build actually makes, instead
+ * of a hand-maintained directory list that can drift. A tree without the host
+ * entry yields an empty set: the allowance does not exist there, so its imports
+ * stay unresolved.
+ *
+ * @param {Map<string, { resolution: import("./lib/module-ownership-sources.mjs").Resolution }[]>} edges
+ * @returns {Set<string>}
+ */
+function hostEntryFiles(edges) {
+  const hostBundle = reachableFrom(edges, VSCODE_HOST_ENTRY);
+  const childBundle = reachableFrom(edges, VSCODE_CHILD_ENTRY);
+
+  for (const file of [...hostBundle]) {
+    // The extension bundle inlines internal packages too, but the same files
+    // load in the Electron shell and the core child, where no host module
+    // exists. A file in both apps/vscode bundles is just as unsafe.
+    if (!file.startsWith(VSCODE_HOST_ROOT) || childBundle.has(file)) {
+      hostBundle.delete(file);
+    }
+  }
+
+  return hostBundle;
+}
+
+/**
+ * Every file reachable from an entry through resolved in-repo edges, the entry
+ * included. Edges are followed across packages on purpose: reachability is a
+ * property of the bundle, and callers decide which paths they may keep.
+ *
+ * @param {Map<string, { resolution: import("./lib/module-ownership-sources.mjs").Resolution }[]>} edges
+ * @param {string} entry repo-relative entry path
+ * @returns {Set<string>}
+ */
+function reachableFrom(edges, entry) {
+  const reachable = new Set();
+
+  if (!edges.has(entry)) {
+    return reachable;
+  }
+
+  /** @type {string[]} */
+  const pending = [entry];
+
+  while (pending.length > 0) {
+    const file = pending.pop();
+
+    if (file === undefined || reachable.has(file)) {
+      continue;
+    }
+
+    reachable.add(file);
+
+    for (const { resolution } of edges.get(file) ?? []) {
+      if (resolution.kind === "resolved" && !reachable.has(resolution.file)) {
+        pending.push(resolution.file);
+      }
+    }
+  }
+
+  return reachable;
+}
+
+/**
+ * True when a bare specifier is injected by a shell host for this importer.
+ *
+ * @param {string} specifier
+ * @param {string} file repo-relative importer path
+ * @param {Set<string>} hostEntries
+ * @returns {boolean}
+ */
+function isHostProvided(specifier, file, hostEntries) {
+  return HOST_PROVIDED_MODULES.has(specifier) && hostEntries.has(file);
 }
 
 /**

@@ -28,6 +28,7 @@ import type { PageId } from "@haruyuki/ui";
 import { createController, type Controller, type ControllerEditor } from "./host/controller.js";
 import { createConversationTree } from "./host/conversation-tree.js";
 import { createVSCodeEngineSettings } from "./host/engine-source.js";
+import { createVSCodeHomeSettings } from "./host/home-settings.js";
 import { createLifecycle, type Lifecycle, type LifecycleCoreHost } from "./host/lifecycle.js";
 import { createShellLog, type ShellLog } from "./host/log.js";
 import { createPanelHost, type PanelLinkFactory } from "./host/panel.js";
@@ -35,6 +36,7 @@ import { createStatusBar, type StatusBar } from "./host/status.js";
 import {
   COMMAND_OPEN_PANEL,
   COMMAND_OPEN_PANEL_BESIDE,
+  COMMAND_OPEN_SETTINGS,
   OUTPUT_CHANNEL_NAME,
   VIEW_LAUNCHER,
 } from "./shared/channels.js";
@@ -176,6 +178,33 @@ const panelActionEditor: ControllerEditor = {
     // then reports and the run that follows reads it back from there.
     void vscode.commands.executeCommand("vscode.openFolder");
   },
+
+  async pickHomeDirectory(): Promise<string | undefined> {
+    const picked = await vscode.window.showOpenDialog({
+      canSelectFiles: false,
+      canSelectFolders: true,
+      canSelectMany: false,
+    });
+
+    return picked?.[0]?.fsPath;
+  },
+
+  async confirmHome(home: string): Promise<boolean> {
+    // A modal question, not a notification: the answer decides which sessions
+    // the next engine start will show, so dismissing it must not be possible by
+    // clicking elsewhere. The button text is the only affirmative answer.
+    const answer = await vscode.window.showWarningMessage(
+      `Use ${home} as the Haruyuki engine home?`,
+      {
+        modal: true,
+        detail:
+          "The engine will restart in this directory. Sessions and settings from the current home will no longer be shown until you switch back.",
+      },
+      "Use This Home",
+    );
+
+    return answer === "Use This Home";
+  },
 };
 
 /**
@@ -218,6 +247,31 @@ export function openPanel(): void {
     // summary drops the stack and the redaction still runs before the append.
     shellLog?.failure("PANEL_OPEN_FAILED", error);
 
+    statusBar?.set("failed");
+  }
+}
+
+/**
+ * Open the settings page through the installed panel opener.
+ *
+ * The opener's instance verb reaches the controller's `open("settings")`, so
+ * this command starts nothing at activation and creates only the one page.
+ */
+export function openSettingsPanel(): void {
+  shellLog?.event("PANEL_SETTINGS_REQUESTED", { appVersion: APP_VERSION });
+
+  if (panelOpener?.openInstance === undefined) {
+    shellLog?.write(
+      "the settings panel is not wired in this build: no panel opener is installed, so the command did nothing",
+    );
+
+    return;
+  }
+
+  try {
+    panelOpener.openInstance("settings", {});
+  } catch (error) {
+    shellLog?.failure("PANEL_OPEN_FAILED", error);
     statusBar?.set("failed");
   }
 }
@@ -362,6 +416,10 @@ export function activate(context: vscode.ExtensionContext): void {
     void openPanelBeside();
   });
 
+  const settingsCommand = vscode.commands.registerCommand(COMMAND_OPEN_SETTINGS, () => {
+    openSettingsPanel();
+  });
+
   // The assembly itself. Built here but started later: constructing it builds a
   // host port, a secret store and two subscriptions, and starts no process, so
   // activation still costs nothing and the seam is filled by the time any entry
@@ -387,6 +445,10 @@ export function activate(context: vscode.ExtensionContext): void {
     folders: () => vscode.workspace.workspaceFolders,
     homeDir: homedir(),
     settings: createVSCodeEngineSettings((section) => vscode.workspace.getConfiguration(section)),
+    // The other machine-scoped setting: an explicitly adopted engine home. It is
+    // read by the start path and written only by `selectHome` after a child
+    // started in the candidate, so browsing candidates persists nothing.
+    homeSettings: createVSCodeHomeSettings((section) => vscode.workspace.getConfiguration(section)),
     ...(process.env["PATH"] === undefined ? {} : { pathEnv: process.env["PATH"] }),
     log,
     status,
@@ -426,6 +488,7 @@ export function activate(context: vscode.ExtensionContext): void {
     item,
     command,
     besideCommand,
+    settingsCommand,
     ...createConversationTree(controller, createLauncherItem),
   );
 }
