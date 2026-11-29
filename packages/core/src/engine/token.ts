@@ -14,6 +14,17 @@
  *   works, only its on-disk protection is weaker, so the call succeeds and
  *   reports `acl: "degraded"` with a raw diagnostic for the host to register.
  *   The case this covers is a Windows ACL failure on localized or spaced paths.
+ *
+ * ## Why the owner keeps DELETE
+ *
+ * Replacing a file on Windows is a rename whose target already exists, and that
+ * needs DELETE on the target. An ACL that grants the owner only read therefore
+ * makes the SECOND run of one profile fail with EPERM while the first succeeds --
+ * which is exactly what a restart is. The owner is granted `(R,D)`: still only
+ * the owner, still no inherited ACEs, plus the right that makes an atomic replace
+ * and an honest cleanup possible. A file an older build hardened to read-only is
+ * repaired in place before the replace, so an existing installation heals on its
+ * next start instead of needing a manual delete.
  */
 
 import { execFile } from "node:child_process";
@@ -30,8 +41,14 @@ import { resolve } from "node:path";
  */
 export const TOKEN_FILE_NAME = "engine-token";
 
-/** Temporary sibling used to make the write atomic; renamed onto the final name. */
-const TOKEN_TEMP_FILE_NAME = `${TOKEN_FILE_NAME}.tmp`;
+/**
+ * Temporary sibling prefix used to make the write atomic.
+ *
+ * The full name carries the process id and a random suffix: two hosts that write
+ * into the same directory at the same time must not share one temporary file,
+ * because the loser of that race would delete the winner's half-written secret.
+ */
+const TOKEN_TEMP_FILE_PREFIX = `${TOKEN_FILE_NAME}.`;
 
 /** 32 random bytes rendered as hex: 64 characters, 256 bits of entropy. */
 const TOKEN_BYTE_LENGTH = 32;
@@ -67,6 +84,18 @@ export type TokenFileOptions = {
   applyAcl?: (filePath: string) => Promise<void>;
 };
 
+/**
+ * Optional dependency overrides for {@link removeTokenFile}.
+ *
+ * `repair` exists for the same reason as `TokenFileOptions.applyAcl`: the
+ * interesting Windows case is a file that a concurrent cleaner removes while the
+ * ACL is being repaired, and a test can produce that deterministically by
+ * removing it inside this hook. Production callers pass nothing.
+ */
+export type TokenRemovalOptions = {
+  repair?: (filePath: string) => Promise<void>;
+};
+
 /** Error shape surfaced by the platform permission command. */
 type AclCommandFailure = Error & {
   code?: number | string;
@@ -85,9 +114,10 @@ export function generateToken(): string {
 /**
  * Write `token` to `<dir>/engine-token` and apply the exact platform ACL.
  *
- * The file is first written as `engine-token.tmp` with mode 0o600 and then
- * renamed, so a concurrent reader sees either no file or the complete secret,
- * never a partially written one. The content is `token + "\n"` because the
+ * The file is first written beside it under a name unique to this process and
+ * attempt, with mode 0o600, and then renamed, so a concurrent reader sees either
+ * no file or the complete secret, never a partially written one, and two hosts
+ * writing at once cannot delete each other's temporary file. The content is `token + "\n"` because the
  * engine reads it with `readTrimmedSecret`, which trims before comparing.
  *
  * On POSIX the file is chmodded to 0o600. On Windows the inherited ACEs are
@@ -104,27 +134,92 @@ export async function writeTokenFile(
   options: TokenFileOptions = {},
 ): Promise<TokenFile> {
   const filePath = resolve(dir, TOKEN_FILE_NAME);
-  const tempPath = resolve(dir, TOKEN_TEMP_FILE_NAME);
+  const tempPath = resolve(
+    dir,
+    `${TOKEN_TEMP_FILE_PREFIX}${String(process.pid)}.${randomBytes(6).toString("hex")}.tmp`,
+  );
+
+  let acl: TokenFile["acl"] = "exact";
+  let reason: string | undefined;
 
   try {
     // Mode is set at creation so the visible file never spends time with the
     // directory's default (inherited) permissions on POSIX; chmod below makes
     // the mode exact even when the process umask would have masked it.
     await writeFile(tempPath, `${token}\n`, { encoding: "utf8", mode: POSIX_TOKEN_MODE });
-    await rename(tempPath, filePath);
+
+    // The ACL is applied to the temporary file, before it has a final name. A
+    // rename keeps the file's ACL, so the name `engine-token` never exists with
+    // weaker permissions than the result reports -- and the window between the
+    // rename and a later hardening call is gone.
+    try {
+      await (options.applyAcl ?? applyPlatformAcl)(tempPath);
+    } catch (error) {
+      // Hardening is best effort by contract: the token works, the protection is
+      // weaker, and the caller is told so.
+      acl = "degraded";
+      reason = summarizeAclFailure(error);
+    }
+
+    await replaceExisting(tempPath, filePath, options.applyAcl ?? applyPlatformAcl);
   } catch (error) {
     // Best effort: a failed write or rename must not leave a stray temp file.
     await unlink(tempPath).catch(() => undefined);
     throw error;
   }
 
-  const applyAcl = options.applyAcl ?? applyPlatformAcl;
+  return reason === undefined ? { path: filePath, acl } : { path: filePath, acl, reason };
+}
+
+/**
+ * Rename the temporary file onto the final name, repairing a read-only target.
+ *
+ * A file written by an older build carries `(R)` without DELETE, and Windows
+ * refuses to replace such a target with EPERM. The repair grants the owner the
+ * delete right on THAT FILE only -- never on its directory -- and retries the
+ * rename once. A target the process cannot repair is reported as the rename's own
+ * failure, so the caller sees one error rather than two.
+ *
+ * @param tempPath the complete, hardened secret waiting for its name
+ * @param filePath the final path inside the caller's directory
+ */
+async function replaceExisting(
+  tempPath: string,
+  filePath: string,
+  harden: (target: string) => Promise<void>,
+): Promise<void> {
+  try {
+    await rename(tempPath, filePath);
+
+    return;
+  } catch (error) {
+    if (!isReplaceBlockedError(error)) throw error;
+
+    await repairDeleteRight(filePath, harden);
+    await rename(tempPath, filePath);
+  }
+}
+
+/**
+ * Add the owner's delete right to one existing token file.
+ *
+ * Best effort: a file that is already gone, or one whose ACL cannot be changed,
+ * leaves the caller's next step to report the truth. Only `filePath` is named.
+ *
+ * @param filePath the token file to repair
+ */
+async function repairDeleteRight(
+  filePath: string,
+  harden: (target: string) => Promise<void> = applyPlatformAcl,
+): Promise<void> {
+  // POSIX has no ACL to repair: the error is the caller's to see, not a command
+  // to run. The retried operation reports it again.
+  if (process.platform !== "win32") return;
 
   try {
-    await applyAcl(filePath);
-    return { path: filePath, acl: "exact" };
-  } catch (error) {
-    return { path: filePath, acl: "degraded", reason: summarizeAclFailure(error) };
+    await harden(filePath);
+  } catch {
+    // The retried rename reports the real failure.
   }
 }
 
@@ -135,13 +230,35 @@ export async function writeTokenFile(
  * previous cleanup attempt may have won the race. This intentionally does not
  * recurse, so a wrong path can never delete a directory tree.
  */
-export async function removeTokenFile(filePath: string): Promise<void> {
+export async function removeTokenFile(
+  filePath: string,
+  options: TokenRemovalOptions = {},
+): Promise<void> {
   try {
     await unlink(filePath);
+
+    return;
   } catch (error) {
     if (isMissingFileError(error)) {
       return;
     }
+
+    // Windows is the only platform with a repair for this: a token file hardened
+    // by an older build is read-only for its owner and cannot be unlinked. POSIX
+    // has no ACL to repair, so the permission error is the answer -- retrying the
+    // same call there would only add a second syscall and hide nothing.
+    if (!isReplaceBlockedError(error) || process.platform !== "win32") throw error;
+  }
+
+  await (options.repair ?? repairDeleteRight)(filePath);
+
+  try {
+    await unlink(filePath);
+  } catch (error) {
+    // The repair also lets another cleaner win: a file that is gone by the time
+    // this call retries is removed, which is what the caller asked for. Only a
+    // real failure is reported.
+    if (isMissingFileError(error)) return;
 
     throw error;
   }
@@ -191,7 +308,10 @@ async function applyPlatformAcl(filePath: string): Promise<void> {
 async function applyWindowsAcl(filePath: string): Promise<void> {
   const user = userInfo().username;
 
-  await runCommand("icacls", [filePath, "/inheritance:r", "/grant:r", `${user}:R`]);
+  // `(R,D)`: the owner reads the secret and may replace or remove it. Inheritance
+  // is still cut, so no group and no `Everyone` ACE can read the file, and the
+  // file's directory is never named.
+  await runCommand("icacls", [filePath, "/inheritance:r", "/grant:r", `${user}:(R,D)`]);
 }
 
 /**
@@ -245,6 +365,19 @@ function summarizeAclFailure(error: unknown): string {
   const summary = `${prefix}${compact === "" ? "acl command failed" : compact}`;
 
   return summary.length > ACL_REASON_LIMIT ? `${summary.slice(0, ACL_REASON_LIMIT)}...` : summary;
+}
+
+/**
+ * True when the platform refused to replace or remove a file it cannot delete.
+ *
+ * Windows reports the missing DELETE right as EPERM; some filesystems report it
+ * as EACCES. Both are the read-only legacy case this module repairs.
+ */
+function isReplaceBlockedError(error: unknown): boolean {
+  const code =
+    typeof error === "object" && error !== null ? (error as { code?: unknown }).code : undefined;
+
+  return code === "EPERM" || code === "EACCES";
 }
 
 /** True when the error is the platform's "file does not exist" signal. */

@@ -13,12 +13,23 @@
  */
 
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, readdir, rmdir, stat, unlink } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rmdir,
+  stat,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   generateToken,
@@ -56,6 +67,17 @@ afterEach(async () => {
     }
 
     await rmdir(dir);
+  }
+
+  for (const dir of evidenceDirs.splice(0).reverse()) {
+    try {
+      for (const name of await readdir(dir)) await unlink(join(dir, name));
+      await rmdir(dir);
+    } catch (error) {
+      // Not a test failure: the tree may inherit a delete denial on this machine.
+      // The path is printed so a run that leaves something behind says where.
+      console.warn(`token evidence left at ${dir}: ${String(error)}`);
+    }
   }
 });
 
@@ -169,7 +191,9 @@ describe("platform ACL", () => {
       expect(result.acl).toBe("exact");
 
       const { stdout } = await runCommand("icacls", [result.path], { windowsHide: true });
-      const acl = stdout.toLowerCase();
+      // Access entries only: the mandatory-integrity label is an inherited label
+      // ACE, present even on a hardened file, and it is not a reader.
+      const acl = aclOf(stdout);
 
       // icacls normalizes a bare account name to "MACHINE\\user", so a substring
       // match on the current user is the stable assertion.
@@ -183,6 +207,9 @@ describe("platform ACL", () => {
       // /inheritance:r must remove the directory's inherited groups.
       expect(acl).not.toContain("everyone");
       expect(acl).not.toContain("builtin\\users");
+      // The owner keeps DELETE beside READ: without it a second start cannot
+      // replace this file, which is the restart this lifecycle has to survive.
+      expect(acl).toMatch(/\(r,d\)|\(d,r\)/);
     },
   );
 
@@ -200,11 +227,12 @@ describe("platform ACL", () => {
       expect((await readFile(result.path, "utf8")).trim()).toBe(token);
 
       const { stdout } = await runCommand("icacls", [result.path], { windowsHide: true });
-      const acl = stdout.toLowerCase();
+      const acl = aclOf(stdout);
 
       // Group names stay readable ASCII even when the console encoding mangles
       // the localized path portion of the output.
-      expect(acl).toContain("(r)");
+      // Read is still granted, now beside delete; icacls renders the pair.
+      expect(acl).toMatch(/\(r,d\)|\(d,r\)|\(r\)/);
       expect(acl).not.toContain("(i)");
       expect(acl).not.toContain("everyone");
       expect(acl).not.toContain("builtin\\users");
@@ -254,5 +282,209 @@ describe("degraded ACL", () => {
     expect(result.reason).toBeDefined();
     expect(result.reason).not.toContain("\n");
     expect(result.reason?.length ?? 0).toBeLessThanOrEqual(303);
+  });
+});
+
+/** Evidence directories created by this run; cleaned best effort afterwards. */
+const evidenceDirs: string[] = [];
+
+/**
+ * A directory of this run's own, under the repository-local ignored tree.
+ *
+ * The name is unique per run on purpose: a previous run's directory can be
+ * undeletable on this machine (the tree inherits a delete-child denial), and a
+ * fixed name would make the next run fail for a reason that has nothing to do
+ * with the code under test. Keeping the path also keeps the two real writes of a
+ * restart available for inspection instead of existing only for one assertion.
+ *
+ * @param name a short case label, used as the name's prefix
+ * @returns the new directory, which `afterEach` tries to remove
+ */
+async function evidenceDir(name: string): Promise<string> {
+  const base = resolve("_research", "a2-token-live");
+
+  await mkdir(base, { recursive: true });
+
+  const dir = await mkdtemp(join(base, `${name}-`));
+  evidenceDirs.push(dir);
+
+  return dir;
+}
+
+/**
+ * Deny this account the right to delete any child of `dir`.
+ *
+ * This is the condition the real profile directory has. With it in place a
+ * replace only succeeds when the target file itself grants DELETE, which is the
+ * fact these cases grade; without it the parent's delete-child right would hide
+ * a missing DELETE on the file.
+ *
+ * @param dir the directory to constrain
+ */
+async function denyChildDelete(dir: string): Promise<void> {
+  await runCommand("icacls", [dir, "/deny", `${userInfo().username}:(DC)`]);
+}
+
+/** @param stdout raw icacls output @returns the ACE lines, without the label line */
+function aceLines(stdout: string): string[] {
+  return stdout
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== "" && !/mandatory label/i.test(line));
+}
+
+/** @param stdout raw icacls output @returns the lowercased ACE lines */
+function aclOf(stdout: string): string {
+  return aceLines(stdout).join("\n").toLowerCase();
+}
+
+/** Rewrite one existing file's ACL to the legacy owner-read-only shape. */
+async function makeLegacyReadOnly(filePath: string): Promise<void> {
+  await runCommand("icacls", [filePath, "/inheritance:r", "/grant:r", `${userInfo().username}:R`]);
+}
+
+describe.skipIf(process.platform !== "win32")("windows restart lifecycle", () => {
+  it("writes, removes, writes and removes again in the same directory", async () => {
+    const dir = await evidenceDir("cycle");
+
+    await unlink(tokenPath(dir)).catch(() => undefined);
+
+    const first = await writeTokenFile(dir, generateToken());
+
+    expect(first.acl).toBe("exact");
+    expect((await readFile(first.path, "utf8")).trim()).toHaveLength(64);
+    await removeTokenFile(first.path);
+    await expect(isTokenFilePresent(first.path)).resolves.toBe(false);
+
+    // The second run is the restart: same path, same directory, no manual step.
+    const second = await writeTokenFile(dir, generateToken());
+
+    expect(second.acl).toBe("exact");
+    expect((await readFile(second.path, "utf8")).trim()).toHaveLength(64);
+    await removeTokenFile(second.path);
+    await expect(isTokenFilePresent(second.path)).resolves.toBe(false);
+
+    // No temp file survives either write.
+    expect((await readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("replaces a token an older build hardened to read-only", async () => {
+    const dir = await evidenceDir("legacy-replace");
+
+    await denyChildDelete(dir);
+
+    const target = tokenPath(dir);
+    await unlink(target).catch(() => undefined);
+    await writeFile(target, "legacy\n", "utf8");
+    await makeLegacyReadOnly(target);
+
+    // Control: the old shape really is the restart blocker in this directory.
+    const probe = join(dir, "probe.tmp");
+    await writeFile(probe, "probe\n", "utf8");
+    await expect(rename(probe, target)).rejects.toMatchObject({ code: "EPERM" });
+
+    // The probe was only there to prove the blocker; it is not the unit's job.
+    await unlink(probe).catch(() => undefined);
+
+    // The unit under test repairs that one file and completes the replace.
+    const token = generateToken();
+    const result = await writeTokenFile(dir, token);
+
+    expect(result.acl).toBe("exact");
+    expect((await readFile(result.path, "utf8")).trim()).toBe(token);
+
+    const { stdout } = await runCommand("icacls", [result.path]);
+    const acl = aclOf(stdout);
+
+    expect(acl).toContain(userInfo().username.toLowerCase());
+    expect(acl).toMatch(/\(r,d\)|\(d,r\)/);
+    expect(acl).not.toContain("(i)");
+    expect(acl).not.toContain("everyone");
+  });
+
+  it("removes a token an older build hardened to read-only", async () => {
+    const dir = await evidenceDir("legacy-remove");
+
+    await denyChildDelete(dir);
+
+    const target = tokenPath(dir);
+    await unlink(target).catch(() => undefined);
+    await writeFile(target, "legacy\n", "utf8");
+    await makeLegacyReadOnly(target);
+
+    await removeTokenFile(target);
+
+    await expect(isTokenFilePresent(target)).resolves.toBe(false);
+  });
+
+  it("treats a removal that wins during the repair as success", async () => {
+    const dir = await evidenceDir("raced-removal");
+
+    await denyChildDelete(dir);
+
+    const target = tokenPath(dir);
+    await writeFile(target, "legacy\n", "utf8");
+    await makeLegacyReadOnly(target);
+
+    // The first unlink really is blocked, so the repair path is the one under
+    // test rather than an unlink that quietly succeeded.
+    await expect(unlink(target)).rejects.toMatchObject({ code: "EPERM" });
+
+    // Another cleaner repairs and removes the file between the failed unlink and
+    // the retry. The retry then sees ENOENT, and a missing file is success by
+    // contract -- the engine may already be gone.
+    const repair = async (path: string): Promise<void> => {
+      await runCommand("icacls", [path, "/grant:r", `${userInfo().username}:(R,D)`]);
+      await unlink(path);
+    };
+
+    await expect(removeTokenFile(target, { repair })).resolves.toBeUndefined();
+    await expect(isTokenFilePresent(target)).resolves.toBe(false);
+  });
+
+  it("lets two writers in one directory finish without losing either secret", async () => {
+    const dir = await evidenceDir("race");
+
+    await unlink(tokenPath(dir)).catch(() => undefined);
+
+    const first = generateToken();
+    const second = generateToken();
+    const settled = await Promise.allSettled([
+      writeTokenFile(dir, first),
+      writeTokenFile(dir, second),
+    ]);
+
+    // Both writes are complete on their own: a rename is atomic, so the file is
+    // never a mixture and the loser of the race is not an error.
+    expect(settled.map((outcome) => outcome.status)).toEqual(["fulfilled", "fulfilled"]);
+
+    const winner = (await readFile(tokenPath(dir), "utf8")).trim();
+
+    expect([first, second]).toContain(winner);
+    expect((await readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+  });
+});
+
+describe.skipIf(process.platform === "win32")("posix permission failures", () => {
+  it("reports the error once, without a repair attempt", async () => {
+    const dir = await createTempDir();
+    const target = tokenPath(dir);
+
+    await writeFile(target, "legacy\n", "utf8");
+    await chmod(target, 0o400);
+    // Removing the file needs write permission on its directory on POSIX.
+    await chmod(dir, 0o500);
+
+    const repair = vi.fn(async () => undefined);
+
+    try {
+      // The original error is what the caller sees; there is no ACL to repair, so
+      // a second attempt would only be a second failing syscall.
+      await expect(removeTokenFile(target, { repair })).rejects.toMatchObject({
+        code: expect.stringMatching(/^(EACCES|EPERM)$/),
+      });
+      expect(repair).not.toHaveBeenCalled();
+    } finally {
+      await chmod(dir, 0o700);
+    }
   });
 });
