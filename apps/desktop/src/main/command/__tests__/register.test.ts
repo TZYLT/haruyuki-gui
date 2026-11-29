@@ -97,6 +97,138 @@ describe("registerCommandIpc", () => {
     expect(invoke.mock.calls[0]?.[0]).toBe("not an envelope");
   });
 
+  it("hands an ordinary call to the dispatcher untouched with a hook installed", async () => {
+    const { ipc, handlers } = createFakeIpc();
+    const invoke = vi.fn(async (_call: unknown) => ({
+      ok: true as const,
+      completion: "accepted" as const,
+    }));
+    const authorize = vi.fn(() => null);
+    const payload = { capability: "message.send", body: { text: "hello" } };
+
+    registerCommandIpc({ ipc, invoke, authorize });
+    await commandHandler(handlers)({ sender: { id: 1 } }, payload);
+
+    // The hook is present, the call is not a reload, and the payload is still the
+    // exact object the renderer sent: installing the check must not put the
+    // generic command path on a different route.
+    expect(invoke.mock.calls[0]?.[0]).toBe(payload);
+    expect(authorize).toHaveBeenCalledTimes(1);
+  });
+
+  it("unwraps the desktop envelope into a call built on this side", async () => {
+    const { ipc, handlers } = createFakeIpc();
+    const invoke = vi.fn(async (_call: unknown) => ({
+      ok: true as const,
+      completion: "answered" as const,
+      data: { output: "reloaded" },
+    }));
+    const seen: Array<{ sender: unknown; call: unknown; binding: unknown }> = [];
+
+    registerCommandIpc({
+      ipc,
+      invoke,
+      authorize: (request) => {
+        seen.push(request);
+
+        return null;
+      },
+    });
+    const sender = { id: 3 };
+
+    await commandHandler(handlers)(
+      { sender },
+      {
+        desktopReload: { token: "token-1", agentId: "agent-a", conversationId: "conv-1" },
+      },
+    );
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.sender).toBe(sender);
+    expect(seen[0]?.binding).toBe("token-1");
+
+    // The call is built here and not restated by the renderer: the panel shell may
+    // value-import nothing from the command layer, so the wire name is written
+    // once, on this side.
+    expect(seen[0]?.call).toMatchObject({
+      capability: "slash.exec",
+      body: { command_id: "reload" },
+      runtime: { agent_id: "agent-a", conversation_id: "conv-1" },
+    });
+    // And the dispatcher sees the call, never the envelope: the binding is this
+    // desktop's fact and the command layer has no vocabulary for a pane.
+    expect(invoke.mock.calls[0]?.[0]).toBe(seen[0]?.call);
+  });
+
+  it("refuses an unreadable envelope rather than guessing a call", async () => {
+    const { ipc, handlers } = createFakeIpc();
+    const invoke = vi.fn(async (_call: unknown) => ({
+      ok: true as const,
+      completion: "accepted" as const,
+    }));
+    const seen: unknown[] = [];
+
+    registerCommandIpc({
+      ipc,
+      invoke,
+      authorize: (request) => {
+        seen.push(request.binding);
+
+        return { ok: false, code: "COMMAND_BAD_PAYLOAD" };
+      },
+    });
+
+    const reply = await commandHandler(handlers)({}, { desktopReload: { token: "" } });
+
+    // No token, no call: the envelope is refused before anything can be built
+    // from a pair it does not have.
+    expect(seen).toEqual([null]);
+    expect(reply).toEqual({ ok: false, code: "COMMAND_BAD_PAYLOAD" });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("treats an envelope with no binding as a call with no claim", async () => {
+    const { ipc, handlers } = createFakeIpc();
+    const invoke = vi.fn(async (_call: unknown) => ({
+      ok: true as const,
+      completion: "accepted" as const,
+    }));
+    let present: unknown = "unread";
+
+    registerCommandIpc({
+      ipc,
+      invoke,
+      authorize: (request) => {
+        present = request.binding;
+
+        return null;
+      },
+    });
+
+    await commandHandler(handlers)({}, { call: { capability: "device.info", body: {} } });
+
+    expect(present).toBeNull();
+  });
+
+  it("returns the hook's refusal without calling the dispatcher", async () => {
+    const { ipc, handlers } = createFakeIpc();
+    const invoke = vi.fn(async (_call: unknown) => ({
+      ok: true as const,
+      completion: "accepted" as const,
+    }));
+
+    registerCommandIpc({
+      ipc,
+      invoke,
+      authorize: () => ({ ok: false, code: "REJECTED", detail: "no claim" }),
+    });
+
+    const reply = await commandHandler(handlers)({}, { capability: "slash.exec", body: {} });
+
+    expect(reply).toEqual({ ok: false, code: "REJECTED", detail: "no claim" });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it("answers COMMAND_CHANNEL_UNAVAILABLE when invoke rejects, instead of rejecting", async () => {
     const { ipc, handlers } = createFakeIpc();
     const invoke = vi.fn(async (_call: unknown) => {

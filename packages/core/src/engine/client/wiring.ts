@@ -106,6 +106,33 @@ export type TransportOpener = (
  */
 export const WIRING_STATE: unique symbol = Symbol("haruyuki.wiring.state");
 
+/**
+ * One connection ending, as the shell learns about it.
+ *
+ * The frozen `Channel` surface has no close event, so this is the narrow moment
+ * the shell needs to invalidate what the connection taught the session - today
+ * the per-agent command advertisement. It is deliberately not a second channel:
+ * the event carries the two facts a listener must compare, and nothing else.
+ */
+export interface ConnectionClosed {
+  /** The agent whose connection ended; the scope a shell withdraws by. */
+  readonly agentId: string;
+  /**
+   * Which connection attempt this event ends.
+   *
+   * The wiring only reports the connection that currently owns the agent, so a
+   * late close from a replaced socket is never reported at all. The field stays
+   * because a shell may hold this event across a replacement (or a whole engine
+   * handover) and needs to tell "the connection I know" from a stale one without
+   * reaching into the client.
+   */
+  readonly connectionId: string;
+  /** Why the connection ended: the peer's reason, or the caller's own close. */
+  readonly reason: string;
+  /** Whether the shell closed the channel itself, rather than the peer. */
+  readonly requested: boolean;
+}
+
 /** What the wiring can report about one channel it built. */
 export interface WiringState {
   /**
@@ -118,6 +145,14 @@ export interface WiringState {
   readonly dedupe: OutboundDedupe;
   /** The transport, or `null` while it is still being opened. */
   readonly transport: () => EngineTransport | null;
+  /**
+   * Identity of the connection this channel owns.
+   *
+   * Stable for the channel's life and distinct from every other attempt, so a
+   * shell that records it can compare a {@link ConnectionClosed} event with the
+   * connection it currently holds.
+   */
+  readonly connectionId: string;
   /** Close reasons the transport reported, in order (peer-initiated closes only). */
   readonly closeReasons: () => readonly string[];
   /** The reason the connection could not be opened, when it could not. */
@@ -199,6 +234,20 @@ export interface WiringOptions {
    * a predictable id; the shape is deliberately not derived from the engine's.
    */
   readonly mintRequestId?: () => string;
+  /**
+   * Called once when a live connection ends, so the shell can invalidate what
+   * that connection taught the session.
+   *
+   * Exactly one call per connection, and only for the connection that currently
+   * owns its agent: a duplicate close, a close that follows the shell's own
+   * `close()`, and a late close from a socket a newer connection already took
+   * over are all silent. The call runs synchronously inside the close path, so a
+   * shell entry point that publishes on it is answered before the next frame can
+   * be written.
+   *
+   * A throwing listener costs that listener, not the connection teardown.
+   */
+  readonly onClosed?: (event: ConnectionClosed) => void;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -269,6 +318,20 @@ export function createWiredChannelFactory(
 ): ChannelFactory {
   const open = options.open ?? openTransport;
 
+  /**
+   * Which connection currently owns each agent.
+   *
+   * A replacement is a new channel for the same agent, so this map is what makes
+   * the takeover visible: the newer channel's open overwrites the entry, and the
+   * older channel's late close no longer matches. One map per factory, never a
+   * module singleton - two engines in one process must not see each other's
+   * connections.
+   */
+  const currentConnections = new Map<string, string>();
+
+  /** How many connections this factory has built, for a stable per-channel id. */
+  let attempts = 0;
+
   return (context: ChannelOpenContext): Channel => {
     const endpoint = context.endpoint;
     if (endpoint === null) {
@@ -295,6 +358,52 @@ export function createWiredChannelFactory(
     // instance would let agent A's `request_id` suppress agent B's.
     const dedupe = new OutboundDedupe();
 
+    /** This connection attempt's identity, distinct from every earlier one. */
+    attempts += 1;
+    const connectionId = `${context.agentId}#${String(attempts)}`;
+
+    /** Whether the channel has closed; set before the transport is torn down. */
+    let closed = false;
+
+    /** Whether the close was already reported; one connection, one report. */
+    let announced = false;
+
+    /**
+     * Report the end of this connection, at most once, and only while it still
+     * owns its agent.
+     *
+     * Both halves are load-bearing. `announced` keeps a duplicate close from
+     * publishing twice. The ownership check keeps a socket that a newer
+     * connection replaced from withdrawing that newer connection's advertisement:
+     * a late close from the old socket is about a connection nobody reads any
+     * more.
+     *
+     * @param reason why the connection ended
+     * @param requested whether the shell closed it, rather than the peer
+     */
+    const announce = (reason: string, requested: boolean): void => {
+      if (announced) {
+        return;
+      }
+
+      if (currentConnections.get(context.agentId) !== connectionId) {
+        // This channel never opened, or a newer connection took the agent over.
+        // Either way its close says nothing about what the session reads now.
+        announced = true;
+
+        return;
+      }
+
+      announced = true;
+      currentConnections.delete(context.agentId);
+
+      try {
+        options.onClosed?.({ agentId: context.agentId, connectionId, reason, requested });
+      } catch {
+        // A shell listener that throws costs that listener, not the teardown.
+      }
+    };
+
     /** The connection, once it exists. `null` until then, by construction. */
     let transport: EngineTransport | null = null;
     let openFailure: string | null = null;
@@ -307,9 +416,15 @@ export function createWiredChannelFactory(
      * Both halves matter: the flag says the dial succeeded (and latches
      * `everReady`), the transport's own `isOpen` says the connection has not gone
      * away since. Reading both is what keeps a close that arrives between the two
-     * from being treated as writable.
+     * from being treated as writable. Ownership is the third half: a connection a
+     * newer one replaced is a zombie whose writes the engine would apply to a
+     * runtime nobody is reading any more.
      */
-    const readyNow = (): boolean => readiness.ready && transport !== null && transport.isOpen;
+    const readyNow = (): boolean =>
+      readiness.ready &&
+      transport !== null &&
+      transport.isOpen &&
+      currentConnections.get(context.agentId) === connectionId;
 
     const engine: EngineChannel = createChannel({
       agentId: context.agentId,
@@ -353,7 +468,18 @@ export function createWiredChannelFactory(
       ...(context.clock === undefined ? {} : { now: () => context.clock?.now() ?? Date.now() }),
     }).then(
       (opened) => {
+        // Race: the dial resolved after the channel was closed (or replaced).
+        // Nothing may attach to it - a frame listener installed now would ingest
+        // into a closed channel, and a close listener would report a connection
+        // that never owned the session. Close the socket that arrived late.
+        if (closed || engine.isClosed()) {
+          opened.close();
+
+          return;
+        }
+
         transport = opened;
+        currentConnections.set(context.agentId, connectionId);
         readiness.ready = true;
         readiness.everReady = true;
 
@@ -361,13 +487,37 @@ export function createWiredChannelFactory(
         // what makes an inbound answer reachable at all; the close half is what
         // makes a dropped connection visible - in-flight requests settle and later
         // sends are refused, instead of waiting for an answer that cannot come.
+        //
+        // Both halves re-check their own currency: a frame that arrives after the
+        // close is dropped rather than ingesting a value the engine already
+        // replaced, and a close already reported is not reported twice.
         opened.onFrame((frame) => {
+          if (closed || announced || transport !== opened) {
+            return;
+          }
+
+          // A newer connection may already own this agent. A frame still arriving
+          // from the older socket describes a runtime nobody is reading any more,
+          // so it must not be folded into the session and revive the value the
+          // newer connection is about to replace.
+          if (currentConnections.get(context.agentId) !== connectionId) {
+            return;
+          }
+
           engine.ingest(frame.raw);
         });
         opened.onClose((reason) => {
+          if (closed) {
+            // The shell closed the channel; `close()` reports that one event
+            // itself, and the transport's own notification is the same ending.
+            return;
+          }
+
+          closed = true;
           closeReasons.push(reason);
           readiness.ready = false;
           engine.close();
+          announce(reason, false);
         });
       },
       (error: unknown) => {
@@ -375,6 +525,7 @@ export function createWiredChannelFactory(
         // One agent's connection failure closes one agent's channel. The pool
         // rebuilds it on the next `getChannel`, so a transient dial failure is not
         // a permanently dead agent (`closeAll` is not a terminal dispose either).
+        // A failed dial never owned the agent, so no close is reported.
         engine.close();
       },
     );
@@ -382,6 +533,7 @@ export function createWiredChannelFactory(
     const state: WiringState = {
       dedupe,
       transport: () => transport,
+      connectionId,
       closeReasons: () => closeReasons,
       openFailure: () => openFailure,
     };
@@ -433,12 +585,27 @@ export function createWiredChannelFactory(
         engine.onDiagnostic(subscriber),
       capabilities: () => engine.capabilities(),
       close: () => {
+        if (closed) {
+          // Idempotent: a second close is the same ending, not a second one.
+          // The report already went out (or was suppressed as a takeover), so
+          // nothing here may publish again.
+          return;
+        }
+
+        // Set before the transport is asked to close: the transport's own close
+        // listener fires on this same path and must not report a second event.
+        closed = true;
+
         // The half the frozen surface cannot express: the kernel first, so no
         // frame is ingested into a closing channel, then the connection. Skipping
         // the second line leaves the socket open - the leak that
         // `multichannel.test.ts` measures.
         engine.close();
         transport?.close();
+
+        // The shell's own close is reported too: the connection is gone either
+        // way, and the session must stop offering what it advertised.
+        announce("closed by the caller", true);
       },
       isClosed: () => engine.isClosed(),
       [WIRING_STATE]: state,

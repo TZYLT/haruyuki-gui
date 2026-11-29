@@ -26,6 +26,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactElement,
   type ReactNode,
 } from "react";
@@ -35,13 +36,63 @@ import {
   createDraftShare,
   DraftShareProvider,
   type ConversationTransport,
+  type ReloadCommandResult,
+  type ReloadCommandState,
+  type ReloadTransport,
 } from "@haruyuki/ui";
 import type { CompactionTransport } from "@haruyuki/ui";
 import type { SendOutcome } from "@haruyuki/ui";
+import type { CommandReply } from "@haruyuki/core";
 
+import { classifyReloadReply } from "../shared/reload-result.js";
 import { webviewApi } from "./bridge.js";
 import { createPanelCompaction } from "./panel-compaction.js";
+import type { SessionViewsSnapshot, SessionViewsStore } from "./session-views.js";
 import { webviewTransport } from "./transport.js";
+
+/**
+ * The three-word answer the action reads.
+ *
+ * Spelled here rather than imported: the page contract types this field with its
+ * own `CommandSupport`, and a value import of the page's command table would
+ * pull the whole completion path into a module that only needs three strings. A
+ * reading this build does not recognise is `unknown`, which is the same answer
+ * as "nobody has said".
+ */
+type CommandSupport = "unknown" | "supported" | "unsupported";
+
+/**
+ * How long the page waits for a reload's reply.
+ *
+ * The legs below this one answer in a fixed order: the pipe arms the engine's
+ * own family ceiling (the slash commands are the slow family, so 180 s is the
+ * real bound, not the pipe's 60 s floor), the host's panel leg waits five
+ * seconds longer than the pipe so the pipe's more precise `TIMEOUT` wins, and
+ * this page waits a little longer again. Any of them expiring means the command
+ * may already have run, which is why the answer is `unknown` rather than a
+ * refusal.
+ */
+const RELOAD_REPLY_WAIT_MS = 190_000;
+
+/**
+ * What a panel with no views store knows.
+ *
+ * A stable object, because it is read through `useSyncExternalStore` and a fresh
+ * literal on every render would make the subscription re-read forever.
+ */
+const NO_VIEWS_SNAPSHOT: SessionViewsSnapshot = Object.freeze({
+  tabActivity: null,
+  pendingApprovals: Object.freeze([]),
+  queuedCount: null,
+  subagents: null,
+  reload: null,
+});
+
+/** The store shape a missing views store answers with: nothing, forever. */
+const NO_VIEWS: Pick<SessionViewsStore, "getSnapshot" | "subscribe"> = {
+  getSnapshot: () => NO_VIEWS_SNAPSHOT,
+  subscribe: () => () => undefined,
+};
 
 /** One message this module posts or hears. */
 type ChatMessage =
@@ -56,6 +107,20 @@ type ChatMessage =
 export interface PanelTransportHostProps {
   /** The conversation the host resolved, or `null` before one exists. */
   readonly conversationId: string | null;
+  /**
+   * The agent whose runtime this page shows, once the host resolved it.
+   *
+   * Half of the binding the reload action is scoped by; a page that does not
+   * know it yet offers no action.
+   */
+  readonly agentId?: string | null;
+  /**
+   * The session views store, when this panel has one.
+   *
+   * The reload advertisement arrives through it, on the same frames everything
+   * else the page reads arrives on.
+   */
+  readonly sessionViews?: SessionViewsStore;
   /** The page subtree. */
   readonly children: ReactNode;
 }
@@ -90,6 +155,31 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
 
   /** The draft read that is waiting, if one is. */
   const pendingDraft = useRef<((text: string | null) => void) | null>(null);
+
+  /** The store the advertisement arrives through; a no-op one when absent. */
+  const views = props.sessionViews ?? NO_VIEWS;
+
+  const viewsSnapshot = useSyncExternalStore(views.subscribe, views.getSnapshot, views.getSnapshot);
+
+  const agentId = props.agentId ?? null;
+
+  /** This document's one bridge; the receipt is already routed into it. */
+  const bridge = webviewTransport().bridge;
+
+  /**
+   * The host's reload receipt, as this document hears it.
+   *
+   * Read through the bridge rather than through a store of its own: the message is
+   * already routed there, and a panel that kept a second copy would have two
+   * answers to "is this conversation reloading" the moment one of them missed a
+   * frame. The bridge hands back the same object until a newer message arrives, so
+   * this subscription re-renders exactly once per receipt.
+   */
+  const hostReloadState = useSyncExternalStore(
+    bridge.subscribe,
+    bridge.lastReloadState,
+    bridge.lastReloadState,
+  );
 
   /**
    * The panel's compaction sender.
@@ -252,6 +342,83 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
     [compaction],
   );
 
+  /**
+   * The reload action for the binding this panel shows.
+   *
+   * The scope key names the pair the action is about (agent plus conversation),
+   * not the document: two mirrors of one conversation share it, and a switch of
+   * either half produces a different one. The `run` closure captures the binding
+   * - agent, conversation and the connection generation the advertisement was
+   * read in - when it is created, so a reply can never be attributed to a
+   * binding that was not the one asking.
+   */
+  const reading = viewsSnapshot.reload;
+  const availability: CommandSupport =
+    agentId !== null && reading !== null && reading.agentId === agentId
+      ? reading.availability
+      : "unknown";
+  const scopeKey = `${agentId ?? "no-agent"}:${props.conversationId ?? "no-conversation"}`;
+
+  const runReload = useCallback(async (): Promise<ReloadCommandResult> => {
+    const capturedAgent = agentId;
+    const capturedConversation = props.conversationId;
+    const captured = views.getSnapshot().reload;
+
+    if (capturedAgent === null || capturedConversation === null) {
+      return { kind: "refused", reason: "this panel has no conversation to reload" };
+    }
+
+    if (captured === null || captured.agentId !== capturedAgent) {
+      return { kind: "refused", reason: "the runtime has not answered for this conversation" };
+    }
+
+    if (captured.availability !== "supported") {
+      return { kind: "refused", reason: "the runtime has not advertised the reload command" };
+    }
+
+    // An intent, not a command: the command envelope belongs to a Node package
+    // this browser bundle cannot import. The host builds the call from these two
+    // ids after checking them against the binding it trusts.
+    const reply = await answerWithin(
+      webviewTransport().bridge.invokeReload({
+        agentId: capturedAgent,
+        conversationId: capturedConversation,
+      }),
+      RELOAD_REPLY_WAIT_MS,
+    );
+
+    // The binding may have moved while the command was in flight: a different
+    // agent, a different conversation, or a new connection generation. The reply
+    // belongs to the binding that asked, so it is dropped rather than written
+    // into whatever the reader is looking at now.
+    const now = views.getSnapshot().reload;
+
+    if (now === null || now.agentId !== capturedAgent || now.epoch !== captured.epoch) {
+      return { kind: "unknown" };
+    }
+
+    return resultOf(reply);
+  }, [agentId, props.conversationId, views]);
+
+  /**
+   * The host's receipt for the binding this panel is showing.
+   *
+   * `null` when the last receipt the document heard was about another binding: a
+   * state for a conversation this panel is not showing is not this panel's state,
+   * and drawing it would tell the reader something happened here that did not.
+   */
+  const receiptState: ReloadCommandState | null =
+    hostReloadState !== null &&
+    hostReloadState.agentId === agentId &&
+    hostReloadState.conversationId === props.conversationId
+      ? hostReloadState.state
+      : null;
+
+  const reload = useMemo<ReloadTransport>(
+    () => ({ scopeKey, availability, receipt: { state: receiptState }, run: runReload }),
+    [scopeKey, availability, receiptState, runReload],
+  );
+
   const value = useMemo<ConversationTransport>(
     () => ({
       conversationId: props.conversationId,
@@ -260,9 +427,10 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
       readDraft,
       writeDraft,
       compact,
+      reload,
       liveDrafts: true,
     }),
-    [props.conversationId, send, stop, readDraft, writeDraft, compact],
+    [props.conversationId, send, stop, readDraft, writeDraft, compact, reload],
   );
 
   return (
@@ -270,6 +438,58 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
       <ConversationTransportProvider value={value}>{props.children}</ConversationTransportProvider>
     </DraftShareProvider>
   );
+}
+
+/**
+ * Wait for a reply, or answer nothing when the budget runs out.
+ *
+ * The host may never answer a command: the panel can be closed, the link
+ * disposed, or the child gone. A promise that waited forever would leave the
+ * caller's button spinning, and a rejection would be a second failure shape for
+ * one condition - so the budget resolves `null`, which the caller reads as
+ * "unknown".
+ *
+ * @param answer the bridge's promise
+ * @param budgetMs how long to wait
+ * @returns the reply, or `null` when none arrived in time
+ */
+function answerWithin(
+  answer: Promise<CommandReply>,
+  budgetMs: number,
+): Promise<CommandReply | null> {
+  return new Promise<CommandReply | null>((resolve) => {
+    const timer = setTimeout(() => {
+      resolve(null);
+    }, budgetMs);
+
+    void answer.then(
+      (reply) => {
+        clearTimeout(timer);
+        resolve(reply);
+      },
+      () => {
+        clearTimeout(timer);
+        resolve(null);
+      },
+    );
+  });
+}
+
+/**
+ * What the engine said, as the action's result.
+ *
+ * A timeout or an unreadable reply is `unknown`, not a failure: the command may
+ * have run, and claiming it did not is the one thing a reader would act on. A
+ * refusal - the shell's, the command layer's or the engine's - is a fact that
+ * nothing ran, so it carries the engine's own words when it has them.
+ *
+ * @param reply the bridge's answer, or `null` when the budget ran out
+ * @returns the result the action resolves with
+ */
+function resultOf(reply: CommandReply | null): ReloadCommandResult {
+  // One table, shared with the host's mirror: the page and the receipt it hears
+  // must not disagree about what a lost link means.
+  return classifyReloadReply(reply);
 }
 
 /**

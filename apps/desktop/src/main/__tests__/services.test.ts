@@ -15,11 +15,13 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { EngineState } from "@haruyuki/core";
 import type { Frame } from "@haruyuki/protocol";
 import type { IpcMain } from "electron";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createShellServices } from "../services.js";
+import type { EngineHost } from "../supervision/engine-host.js";
 import type { BridgeWiring } from "../bridge/wire.js";
 
 const created: string[] = [];
@@ -72,6 +74,40 @@ function createFakeHost(): { host: BridgeWiring; frames: Frame[]; hooks: unknown
   return { host, frames, hooks };
 }
 
+/**
+ * A host shaped like the one the supervision layer hands over.
+ *
+ * The engine is the only member this path reads, and it reads two: the endpoint
+ * (absent, so the pool reports the channel unavailable instead of dialing) and the
+ * lifecycle subscription.
+ */
+function createFakeEngineHost(): EngineHost & { emitState(state: EngineState): void } {
+  const listeners = new Set<(state: EngineState) => void>();
+
+  return {
+    engine: {
+      endpoint: null,
+      onState: (callback: (state: EngineState) => void) => {
+        listeners.add(callback);
+
+        return () => {
+          listeners.delete(callback);
+        };
+      },
+    },
+    emitState(state: EngineState) {
+      for (const listener of [...listeners]) listener(state);
+    },
+    pid: 1,
+    bundlePath: "/bundle",
+    watchdog: "unknown",
+    markerPath: "/marker",
+    tokenFile: "/token",
+    startedAt: "0",
+    restartWithSpec: () => Promise.resolve({ ok: false, reason: "start-failed" }),
+  } as unknown as EngineHost & { emitState(state: EngineState): void };
+}
+
 const SUBSCRIBE = JSON.stringify({
   v: 1,
   ch: "control",
@@ -109,6 +145,85 @@ describe("createShellServices", () => {
 
     expect(services.session.onControlFrame(SUBSCRIBE)).toBe(false);
     expect(frames.filter((frame) => frame.t === "session.view")).toHaveLength(1);
+  });
+
+  it("re-primes the open panes when a new engine host begins", async () => {
+    const userData = await tempDir();
+    const { host } = createFakeHost();
+
+    const services = await createShellServices({
+      userData,
+      ipc: createFakeIpc(),
+      host,
+      log: () => undefined,
+    });
+
+    // A verified claim needs a live engine, which this file does not have: the
+    // registry's verifier asks `conversation.list` through the command service, and
+    // with no endpoint the pool answers `COMMAND_CHANNEL_UNAVAILABLE`. What can be
+    // proven here is the boundary itself -- that the real lifecycle callback crosses
+    // into the registry and then into the session -- so the registry's answer is
+    // supplied and the two calls are observed. Nothing else about `onHostBegin` is
+    // replaced: the body that runs is `services.ts`'s own.
+    const pairs = vi
+      .spyOn(services.bindings, "pairs")
+      .mockReturnValue([{ agentId: "agent-a", conversationId: "conv-1" }]);
+    const primed = vi.spyOn(services.session, "reprime");
+
+    try {
+      services.command.onHost(createFakeEngineHost());
+
+      expect(pairs).toHaveBeenCalledTimes(1);
+      expect(primed).toHaveBeenCalledWith([{ agentId: "agent-a", conversationId: "conv-1" }]);
+
+      // A second host is a second boundary: the next engine has published nothing
+      // yet, so the panes that are still open are asked for again.
+      services.command.onHost(createFakeEngineHost());
+
+      expect(pairs).toHaveBeenCalledTimes(2);
+      expect(primed).toHaveBeenCalledTimes(2);
+    } finally {
+      services.command.dispose();
+    }
+  });
+
+  it("re-primes the open panes when the engine becomes usable again", async () => {
+    const userData = await tempDir();
+    const { host } = createFakeHost();
+
+    const services = await createShellServices({
+      userData,
+      ipc: createFakeIpc(),
+      host,
+      log: () => undefined,
+    });
+
+    // The same two observations as above, for the signal a host handover does not
+    // produce: a runtime that went away and came back inside the same host. The
+    // state is emitted by the engine facade the real service subscribed to, so the
+    // path from here to the composition root's own callback is production code.
+    const pairs = vi
+      .spyOn(services.bindings, "pairs")
+      .mockReturnValue([{ agentId: "agent-a", conversationId: "conv-1" }]);
+    const primed = vi.spyOn(services.session, "reprime");
+    const engine = createFakeEngineHost();
+
+    try {
+      services.command.onHost(engine);
+
+      // The handover itself already asks once.
+      expect(pairs).toHaveBeenCalledTimes(1);
+
+      // Then the runtime comes back inside the same host: no new window, no new
+      // claim, no new host -- only this transition.
+      engine.emitState("ready");
+
+      expect(pairs).toHaveBeenCalledTimes(2);
+      expect(primed).toHaveBeenCalledTimes(2);
+      expect(primed).toHaveBeenLastCalledWith([{ agentId: "agent-a", conversationId: "conv-1" }]);
+    } finally {
+      services.command.dispose();
+    }
   });
 
   it("survives a teardown with nothing subscribed", async () => {

@@ -58,7 +58,12 @@ export {
   type ConversationTransport,
   type ConversationTransportProviderProps,
 } from "./conversation-transport.js";
-export type { CompactionTransport } from "./conversation-transport.js";
+export type {
+  CompactionTransport,
+  ReloadCommandResult,
+  ReloadCommandState,
+  ReloadTransport,
+} from "./conversation-transport.js";
 export {
   DRAFT_WRITE_DELAY_MS,
   mergeBlocks,

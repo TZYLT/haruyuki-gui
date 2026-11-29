@@ -135,6 +135,11 @@ const SELECTOR_AFFINITY: Readonly<Record<string, SelectorAffinity>> = {
     scope: {},
   },
   "view.capabilities": { kinds: ["agents"], scope: { agents: "agentId" } },
+  // The reload advertisement is carried by the device frames and scoped to the
+  // agent they were filed under. It is not a snapshot row, but `devices` is the
+  // kind that moves when it can change, and the scope keeps one agent's device
+  // traffic from re-running another agent's subscription.
+  "view.reloadAvailability": { kinds: ["devices"], scope: { devices: "agentId" } },
   // The queue's own length for one conversation, so the kind is `queues` alone
   // and the scope is the conversation the row is asked about: another
   // conversation's queue arriving is no reason to re-run this line.

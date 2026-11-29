@@ -381,6 +381,22 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
     () => transport.conversation.identity()?.agentId ?? null,
   );
 
+  // The reload action's advertisement, subscribed the moment the agent is known.
+  //
+  // The subscription is also the panel telling the child which runtime it shows:
+  // the child opens that agent's channel on it, and the first advertisement
+  // arrives because of this effect rather than because somebody asked to reload.
+  // The pair (agent, subscribe-owner) is what the reply is later matched against.
+  useEffect(() => {
+    if (agentId === null) return;
+
+    sessionViews.watchReload(page, agentId);
+
+    return () => {
+      sessionViews.unwatchReload(page);
+    };
+  }, [agentId, page, sessionViews]);
+
   return (
     <LocaleProvider locale={locale}>
       <DisplayPrefsShell session={transport}>
@@ -415,7 +431,9 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
             callbacks so the seam is visible where a later change fills it in.
           */}
           <PanelTransportHost
+            agentId={agentId}
             conversationId={transport.conversation.identity()?.conversationId ?? null}
+            sessionViews={sessionViews}
           >
             {/* The live half, inside both, so a frame and a send agree about
                 which conversation the page is showing. */}

@@ -100,6 +100,20 @@ export const ABOUT_INFO_CHANNEL = "bridge:control.about.info" as const;
 export const ABOUT_OPEN_CHANNEL = "bridge:control.about.open" as const;
 
 /**
+ * The envelope field a pane-bound reload travels in.
+ *
+ * Declared here because two processes need the same string: the renderer writes it
+ * and the main process reads it, and a second spelling would be a reload that
+ * never arrives. It is not part of the command call -- the call keeps its public
+ * shape -- so it lives beside the channel names rather than in the command layer.
+ *
+ * The renderer cannot build the call itself: it may value-import nothing from the
+ * command package, so it states the claim it holds and the main process builds the
+ * call from the binding it verified.
+ */
+export const RELOAD_ENVELOPE_FIELD = "desktopReload" as const;
+
+/**
  * The channel a dropped file is reported on.
  *
  * Declared here rather than in `preload/drop.ts` because two sides need the same
@@ -361,6 +375,30 @@ export const BRIDGE_CHANNEL_NAMES = Object.freeze({
   draftRead: "bridge:control.draft.read",
   draftWrite: "bridge:control.draft.write",
   commandInvoke: "bridge:control.command.invoke",
+  /**
+   * Claiming, releasing and checking one pane's conversation binding.
+   *
+   * `event.sender` names a window, not a pane: every tab and every split leaf in
+   * one renderer arrives over the same `WebContents`, so a request that must act
+   * on "the conversation this pane shows" has nothing to name it by. This channel
+   * is that name. A pane claims the pair it is showing, the main process verifies
+   * the pair against what the engine reports and returns an opaque token, and a
+   * later request presents the token instead of the pair.
+   *
+   * Why the pair is not simply echoed back
+   *   A token the renderer must present is a value the renderer cannot forge for
+   *   another pane: it names one claim record, and that record was written when
+   *   this window's generation was current. An echoed pair would be an assertion,
+   *   and the main process would have no way to tell one pane's assertion from
+   *   another's.
+   *
+   * Why it is a channel rather than a field on a command call
+   *   The command envelope is shared with every other caller and with the panel
+   *   shell; a binding field there would be a public protocol change for a
+   *   desktop-only need. This channel carries the binding, and the command call
+   *   keeps its shape.
+   */
+  conversationBind: "bridge:control.conversation.bind",
   terminalAck: "bridge:stream.terminal.ack",
   terminalNotice: "bridge:stream.terminal.notice",
   appPing: "bridge:control.app.ping",
@@ -456,6 +494,11 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   BRIDGE_CHANNEL_NAMES.draftRead,
   BRIDGE_CHANNEL_NAMES.draftWrite,
   BRIDGE_CHANNEL_NAMES.commandInvoke,
+  // The pane-binding claim. Listed for the same reason every other channel here
+  // is: the preload refuses a name it cannot find, so a route that works in the
+  // main process and not from the page is exactly the silent failure this list
+  // exists to prevent.
+  BRIDGE_CHANNEL_NAMES.conversationBind,
   BRIDGE_CHANNEL_NAMES.terminalAck,
   BRIDGE_CHANNEL_NAMES.terminalNotice,
   // The renderer's one-way diagnostic route. It has to be listed here or the

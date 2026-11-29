@@ -89,6 +89,27 @@ export interface SessionViewsSnapshot {
    * must not be drawn as "no runs".
    */
   readonly subagents: readonly SubagentEntity[] | null;
+  /**
+   * What the agent on screen says it offers as the reload action.
+   *
+   * `null` means no answer for the binding on screen: before the identity is
+   * known, after the panel switched, or after a connection boundary withdrew the
+   * last one. That is not the same as `unknown` inside the reading, which is an
+   * answer the core gave about a binding whose runtime has not reported yet --
+   * both leave the action closed, and the difference is what this store can say
+   * about which question was answered.
+   */
+  readonly reload: ReloadReading | null;
+}
+
+/** The reload advertisement for the agent this panel shows. */
+export interface ReloadReading {
+  /** The three-word answer; `unknown` until the runtime advertises. */
+  readonly availability: "unknown" | "supported" | "unsupported";
+  /** The agent this answer is about. */
+  readonly agentId: string;
+  /** The connection generation the answer was read in. */
+  readonly epoch: number;
 }
 
 /** The tab's own figures, as `view.tabActivity` answers them. */
@@ -117,6 +138,20 @@ export interface SessionViewsStore {
   watchApprovals(instanceId: string, agentId: string, conversationId?: string): void;
   /** Release the approval subscription, by the id it was opened with. */
   unwatchApprovals(instanceId: string): void;
+  /**
+   * Follow one agent's reload advertisement.
+   *
+   * The subscription is the panel saying which runtime it is showing, so the
+   * child opens that agent's connection on it. Re-watching the same pair is a
+   * no-op; watching a different agent replaces the subscription and drops the
+   * previous answer, which was about another runtime.
+   *
+   * @param instanceId this panel's subscription instance
+   * @param agentId the agent whose runtime is on screen
+   */
+  watchReload(instanceId: string, agentId: string): void;
+  /** Release the reload subscription, by the id it was opened with. */
+  unwatchReload(instanceId: string): void;
   /**
    * Subscribe the conversation whose queued turns this panel reports.
    *
@@ -157,7 +192,11 @@ const EMPTY: SessionViewsSnapshot = Object.freeze({
   pendingApprovals: EMPTY_APPROVALS,
   queuedCount: null,
   subagents: null,
+  reload: null,
 });
+
+/** The selector the reload advertisement is read with, as the protocol spells it. */
+const RELOAD_SELECTOR = "view.reloadAvailability";
 
 /** The selector the subagent runs are read with, as the protocol spells it. */
 const SUBAGENTS_SELECTOR = "entity.subagents";
@@ -321,6 +360,8 @@ export function createSessionViews(
   let watchedApprovals: string | null = null;
   /** The instance subscribed to the conversation's queue; a third id. */
   let watchedQueue: string | null = null;
+  /** The reload subscription this panel holds, if any. */
+  let watchedReload: { readonly instanceId: string; readonly agentId: string } | null = null;
   /** The conversation whose queue this panel reports, or `null` for none. */
   let shownConversation: string | null = null;
   /**
@@ -391,8 +432,51 @@ export function createSessionViews(
     commit({ ...snapshot, subagents });
   }
 
-  /** Publish a new snapshot, but only when it differs. */
-  function commit(next: SessionViewsSnapshot): void {
+  /**
+   * Apply one reload advertisement, if it answers the question on screen.
+   *
+   * Three things have to line up: the answer is about the agent this panel is
+   * watching, it is one of the three words the protocol defines, and it does not
+   * come from an older connection. A frame that fails any of those is a frame
+   * about a binding the reader is no longer looking at - it would turn the action
+   * on for a runtime nobody is showing, and the wrong answer looks exactly like
+   * a right one.
+   *
+   * @param view the narrowed `session.view` body
+   */
+  function applyReload(view: SessionViewBody): void {
+    const watched = watchedReload;
+
+    if (watched === null) return;
+
+    const agentId = view.params?.["agentId"];
+
+    if (agentId !== watched.agentId) return;
+
+    const availability = view.value;
+
+    if (
+      availability !== "supported" &&
+      availability !== "unsupported" &&
+      availability !== "unknown"
+    ) {
+      return;
+    }
+
+    // A newer generation is a reconnect: its first answer is authoritative even
+    // when it says `unknown`, which is what lets the action close again until a
+    // fresh frame re-confirms it.
+    if (snapshot.reload !== null && view.epoch < snapshot.reload.epoch) return;
+
+    commit({
+      ...snapshot,
+      reload: { availability, agentId: watched.agentId, epoch: view.epoch },
+    });
+  }
+
+  /** Publish a new snapshot, but only when it differs. */ function commit(
+    next: SessionViewsSnapshot,
+  ): void {
     if (next === snapshot) return;
 
     // Every field is compared: the selectors commit independently, so a change
@@ -403,7 +487,8 @@ export function createSessionViews(
       next.tabActivity === snapshot.tabActivity &&
       sameApprovals(next.pendingApprovals, snapshot.pendingApprovals) &&
       next.queuedCount === snapshot.queuedCount &&
-      next.subagents === snapshot.subagents
+      next.subagents === snapshot.subagents &&
+      next.reload === snapshot.reload
     ) {
       return;
     }
@@ -468,7 +553,9 @@ export function createSessionViews(
             ? watched
             : view.selector === PENDING_APPROVALS_SELECTOR
               ? watchedApprovals
-              : watchedQueue;
+              : view.selector === RELOAD_SELECTOR
+                ? (watchedReload?.instanceId ?? null)
+                : watchedQueue;
 
         if (owner === null || view.instanceId !== scoped(owner)) return;
       }
@@ -482,6 +569,12 @@ export function createSessionViews(
       if (view.revision < seen) return;
 
       revisions.set(view.selector, view.revision);
+
+      if (view.selector === RELOAD_SELECTOR) {
+        applyReload(view);
+
+        return;
+      }
 
       const tabActivity = readTabActivity(view);
 
@@ -562,6 +655,44 @@ export function createSessionViews(
       post("session.unsubscribe", {
         instanceId,
         selector: PENDING_APPROVALS_SELECTOR,
+        reqId: newRequestId(),
+      });
+    },
+
+    watchReload(instanceId: string, agentId: string): void {
+      // The same pair again is the same question: re-posting would make the core
+      // replace the entry with itself and cost a frame for nothing.
+      if (watchedReload?.instanceId === instanceId && watchedReload.agentId === agentId) return;
+
+      watchedReload = { instanceId, agentId };
+
+      // A different agent starts from "no answer for this binding". The previous
+      // reading was about another runtime, and keeping it would offer the action
+      // for an agent whose advertisement has not been read.
+      if (snapshot.reload !== null) commit({ ...snapshot, reload: null });
+
+      post("session.subscribe", {
+        instanceId,
+        selector: RELOAD_SELECTOR,
+        params: { agentId },
+        active: true,
+        reqId: newRequestId(),
+      });
+    },
+
+    unwatchReload(instanceId: string): void {
+      if (watchedReload?.instanceId !== instanceId) return;
+
+      watchedReload = null;
+
+      // Nothing is watching this advertisement any more, so nothing is known: a
+      // value left in place would keep the action open on the strength of an
+      // answer nobody is listening for.
+      if (snapshot.reload !== null) commit({ ...snapshot, reload: null });
+
+      post("session.unsubscribe", {
+        instanceId,
+        selector: RELOAD_SELECTOR,
         reqId: newRequestId(),
       });
     },

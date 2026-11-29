@@ -16,7 +16,7 @@ import type { Frame } from "@haruyuki/protocol";
 import type { CommandCall, CommandReply, MergerChange } from "@haruyuki/core";
 
 import { createCommandService, type CommandService } from "./service.js";
-import { registerCommandIpc } from "./register.js";
+import { registerCommandIpc, type CommandAuthorize } from "./register.js";
 import type { EngineHost } from "../supervision/engine-host.js";
 
 /** What the composition root supplies once per app. */
@@ -43,6 +43,54 @@ export interface CommandLifecycleOptions {
    * not.
    */
   readonly onContentChange?: (change: MergerChange) => void;
+  /**
+   * Told when the engine this service was built for stops being usable.
+   *
+   * Forwarded to every service for the same reason the two consumers above are:
+   * the service is rebuilt per engine, and a listener installed on the first one
+   * would go silent when the second engine takes over. The lifecycle keeps the
+   * invariant; the decision about what to invalidate belongs to whoever injected
+   * it.
+   */
+  readonly onEngineGone?: (reason: "closed" | "failed") => void;
+  /**
+   * Told when one agent's socket closes while the engine is still up.
+   *
+   * Forwarded like the report above, and for the same reason: the pool that
+   * reports it is built per engine, so a listener reached only through the first
+   * service would stop hearing about the second engine's sockets.
+   */
+  readonly onAgentClosed?: (event: {
+    readonly agentId: string;
+    readonly reason: string;
+    readonly requested: boolean;
+  }) => void;
+  /**
+   * Consulted before the dispatcher sees an inbound call.
+   *
+   * Built once for the app lifetime, not per engine: the rule it encodes is about
+   * which conversation a pane claims, and that fact is the shell's, not the
+   * service's. Installing it per service would leave the check absent for the
+   * window between one engine's disposal and the next one's build, which is
+   * exactly when a stale claim could be spent.
+   */
+  readonly authorize?: CommandAuthorize;
+  /**
+   * Called at the start of every `onHost`, before the new service is built.
+   *
+   * The engine handover is the moment the previous engine's facts stop being
+   * usable, and it happens here because this is the one call that knows a new
+   * engine is taking over. Exposing it as a callback rather than reading the
+   * session directly keeps this module free of the session's lifetime rules.
+   */
+  readonly onHostBegin?: () => void;
+  /**
+   * The engine became usable again inside the current host.
+   *
+   * Forwarded rather than interpreted: a handover ends a round here, while coming
+   * back from an outage is the shell's business.
+   */
+  readonly onEngineReady?: () => void;
   /** Log every inbound frame before the merger reads it. */
   readonly logRawFrames?: boolean;
   /**
@@ -105,6 +153,7 @@ export function createCommandLifecycle(options: CommandLifecycleOptions): Comman
   const disposeIpc = registerCommandIpc({
     ipc: options.ipc,
     invoke: (call: unknown) => invokeOrRefuse(service, call),
+    ...(options.authorize === undefined ? {} : { authorize: options.authorize }),
   });
 
   let disposed = false;
@@ -112,6 +161,11 @@ export function createCommandLifecycle(options: CommandLifecycleOptions): Comman
   return {
     onHost(host) {
       if (disposed) return;
+
+      // Before the previous service is torn down and before the new one exists:
+      // an engine round ends here, so anything the last round advertised is
+      // invalid from this point on.
+      options.onHostBegin?.();
 
       service?.dispose();
       service = createCommandService({
@@ -122,6 +176,9 @@ export function createCommandLifecycle(options: CommandLifecycleOptions): Comman
         ...(options.onContentChange === undefined
           ? {}
           : { onContentChange: options.onContentChange }),
+        ...(options.onEngineGone === undefined ? {} : { onEngineGone: options.onEngineGone }),
+        ...(options.onEngineReady === undefined ? {} : { onEngineReady: options.onEngineReady }),
+        ...(options.onAgentClosed === undefined ? {} : { onAgentClosed: options.onAgentClosed }),
         ...(options.logRawFrames === undefined ? {} : { logRawFrames: options.logRawFrames }),
       });
     },

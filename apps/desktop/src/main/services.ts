@@ -21,17 +21,32 @@
 import type { IpcMain } from "electron";
 
 import { createBurstScheduler, createSessionStore } from "@haruyuki/core";
+import type { RuntimeScope } from "@haruyuki/core";
 
 import { createLayoutWiring, type LayoutWiring } from "./layout/wiring.js";
 import { DEFAULT_LAYOUT, PAGE_IDS } from "./layout/catalog.js";
 import { createCommandLifecycle, type CommandLifecycle } from "./command/lifecycle.js";
-import { createSessionWiring, type SessionWiring } from "./session/wiring.js";
+import { COMMAND_UNAVAILABLE } from "./command/lifecycle.js";
+import type { CommandAuthorizeRequest } from "./command/register.js";
+import { createSessionWiring, type DesktopSessionWiring } from "./session/wiring.js";
+import type { ReloadAvailability } from "./session/wiring.js";
 import { createContentStream, type ContentStream } from "./runtime/content-stream.js";
 import {
   createCurrentConversation,
   type CurrentConversation,
 } from "./runtime/current-conversation.js";
+import {
+  createPaneBindingRegistry,
+  createPaneReloadPolicy,
+  createSenderLedger,
+  currentShellConversation,
+  type ConversationCommandInvoker,
+  type PaneBindingRegistry,
+  type SenderLedger,
+} from "./runtime/conversation.js";
 import type { BridgeWiring } from "./bridge/wire.js";
+import type { CommandReply } from "@haruyuki/core";
+import { registerConversationBindIpc } from "./runtime/page-channels.js";
 
 /** What the composition root keeps for the app's lifetime. */
 export interface ShellServices {
@@ -39,7 +54,7 @@ export interface ShellServices {
   readonly layout: LayoutWiring | null;
   readonly command: CommandLifecycle;
   /** The selector frames' shell half: control-frame consumer and change sink. */
-  readonly session: SessionWiring;
+  readonly session: DesktopSessionWiring;
   /**
    * The live content path: merged changes in, drawable blocks out.
    *
@@ -49,6 +64,8 @@ export interface ShellServices {
   readonly content: ContentStream;
   /** The one cell naming the conversation the page is showing. */
   readonly conversation: CurrentConversation;
+  /** The claims that say which conversation each pane of the window shows. */
+  readonly bindings: PaneBindingRegistry;
 }
 
 /**
@@ -73,7 +90,9 @@ const sink: { log: (code: string, detail?: Record<string, unknown>) => void } = 
   log: (): void => undefined,
 };
 
-/** The services this app built, or `null` before they exist. */
+/**
+ * The services this app built, or `null` before they exist.
+ */
 export function currentServices(): ShellServices | null {
   return built.current;
 }
@@ -177,6 +196,13 @@ export async function createShellServices(options: {
     });
   }
 
+  // The cell the store hands its advertisement contact into, read lazily by the
+  // session adapter above. Declared before the store because the store's own
+  // construction calls the hook that fills it.
+  const advertisementCell: { current: import("@haruyuki/core").ReloadAdvertisement | null } = {
+    current: null,
+  };
+
   // One store for the app, not one per engine: it outlives the engine that fed
   // it, and the change consumer below is what keeps it fed across a rebuild.
   //
@@ -186,8 +212,24 @@ export async function createShellServices(options: {
   // pushed at event rate. It is passed here rather than defaulted inside the
   // store so the store stays free of host timers and a test can drive the clock.
   const session = createSessionWiring({
-    store: createSessionStore({ ...createBurstScheduler() }),
+    store: createSessionStore({
+      ...createBurstScheduler(),
+      // The contact is kept in a cell rather than captured here because the store
+      // hands it out while it is being built, and the adapter around it does not
+      // exist yet. Reading it lazily also means the adapter cannot hold a copy
+      // that stops being the one the store publishes through.
+      onReloadAdvertisement: (advertisement) => {
+        advertisementCell.current = advertisement;
+      },
+    }),
     send: options.host.send,
+    log: options.log,
+    reloadAdvertisement: () => advertisementCell.current,
+    // The same command client every other page-facing request goes through, so the
+    // device state this asks for arrives on the connection that pane is bound to.
+    // A cell for the same reason the verifier uses one: the lifecycle that owns the
+    // client is built below, and a claim arrives long after both exist.
+    reloadInvoke: (call) => commandCell.invoke?.(call) ?? Promise.resolve(COMMAND_UNAVAILABLE),
   });
 
   // The bridge's consume hook is installed after registration on purpose: the
@@ -204,10 +246,48 @@ export async function createShellServices(options: {
     log: options.log,
   });
 
+  // The pane claims. Built before the command lifecycle because that lifecycle's
+  // authorisation hook is what reads them: a claim verified by one engine is not
+  // a claim about the next one, so the registry is told when the engine changes.
+  //
+  // The verifier is a cell rather than a direct reference because the command
+  // client is built below: a claim arrives over IPC, long after both exist, so
+  // the indirection costs one property read and lets the registry be created in
+  // the order that keeps the authorisation hook's dependencies explicit.
+  const commandCell: { invoke: ConversationCommandInvoker | null } = { invoke: null };
+
+  /** The claim channel's disposer, filled once the lifecycle above it exists. */
+  const claimChannel: { current: (() => void) | null } = { current: null };
+
+  const bindings = createPaneBindingRegistry({
+    invoke: (call) => commandCell.invoke?.(call) ?? Promise.resolve(COMMAND_UNAVAILABLE),
+    log: options.log,
+  });
+
+  // The window each claim belongs to, and the document generation it was made
+  // in. Built beside the registry because the two answer one question together:
+  // a token is never resolved without the sender it was issued to.
+  const ledger = createSenderLedger({
+    onLost: (senderKey) => {
+      bindings.releaseSender(senderKey);
+    },
+    log: options.log,
+  });
+
   const command = createCommandLifecycle({
     ipc: options.ipc,
     send: options.host.send,
     log: options.log,
+    // The reload authorisation. Injected here rather than decided in the command
+    // layer because the rule needs two things this module owns: the pane claims,
+    // and the runtime's own pair. The command layer keeps its envelope; this
+    // module is the one place that knows what a pane is.
+    authorize: createPaneReloadPolicy({
+      bindings,
+      ledger,
+      availabilityOf: (agentId) => session.availabilityOf(agentId),
+      log: options.log,
+    }),
     onMergerChange: (change) => {
       session.onMergerChange(change);
 
@@ -224,16 +304,87 @@ export async function createShellServices(options: {
       content.applyPendingApprovals(waiting);
     },
     onContentChange: content.ingest,
+    // A new engine is taking over: the previous round's advertisement is invalid
+    // from this point, even if the previous engine died without saying so.
+    onHostBegin: () => {
+      session.beginEngineRound();
+
+      // A pane that is still open is still a pane this shell serves: the new engine
+      // has published nothing yet, so the pairs those panes hold are asked for
+      // again. Reading them from the registry is what keeps this to panes that are
+      // actually open -- a closed pane is not interest, and its pair is not asked.
+      session.reprime(bindings.pairs());
+    },
+    // The engine is usable again inside the same host. Nothing about a pane moved,
+    // so no claim will arrive to announce its interest: the pairs those panes hold
+    // are asked for again, which is how a reading that was given up on after a long
+    // outage becomes available without a new window or a new engine host.
+    onEngineReady: () => {
+      session.reprime(bindings.pairs());
+    },
+    // The engine stopped being usable. Both reports land on the same idempotent
+    // gate in the session adapter, so an engine that closes and is then replaced
+    // costs one withdrawal rather than two.
+    onEngineGone: (reason) => {
+      session.withdrawReload(reason);
+      // A pair verified against the engine that just ended is not a fact about
+      // the next one: the claim would let a pane address a conversation the new
+      // engine may not hold at all.
+      bindings.revokeAll(reason);
+    },
+    // One agent's socket ended while the engine is still up. Only that agent's
+    // advertisement is withdrawn: rebasing here would claim every other runtime's
+    // answer is stale too, and a second publication would follow for a value that
+    // had not moved.
+    onAgentClosed: (event) => {
+      // One member rather than two calls, because the order is the rule: the
+      // advertisement is withdrawn before anything asks the runtime again. The panes
+      // are read from the registry -- they are the ones that did not move, which is
+      // exactly why no claim will arrive to ask on their behalf.
+      session.agentLinkClosed(event.agentId, {
+        requested: event.requested,
+        pairs: bindings.pairs(),
+      });
+    },
     // Off unless asked for: the raw stream is thousands of lines, and the only
     // question it answers is whether a message's text was ever sent at all.
     logRawFrames: process.env["HARUYUKI_LOG_RAW_FRAMES"] === "1",
     // The command lifecycle is the shell's only guaranteed teardown call, so the
     // session's subscriptions are released from there. The alternative is another
     // call in the composition root, which is the file this assembly keeps small.
-    onDispose: session.dispose,
+    //
+    // The claim channel and the ledger are released through a cell because they
+    // are built after this lifecycle: they answer IPC, and the lifecycle that
+    // hosts their authorisation hook has to exist first.
+    onDispose: () => {
+      session.dispose();
+      ledger.dispose();
+      claimChannel.current?.();
+      claimChannel.current = null;
+    },
   });
 
-  const services: ShellServices = { layout, command, session, content, conversation };
+  commandCell.invoke = (call) => command.invoke(call);
+
+  // The claim channel outlives engines: a claim is about a pane, and panes do not
+  // go away when the engine does. Registered here rather than in the runtime shell
+  // because the registry it writes into is built here, and two registrations of one
+  // channel would answer differently depending on which ran first.
+  claimChannel.current = registerConversationBindIpc({
+    ipc: options.ipc,
+    bindings,
+    ledger,
+    log: options.log,
+    // The first moment a conversation is a fact rather than a pane's claim: the
+    // pair has just been verified against this engine. Asking here is what makes
+    // the reload action reachable on a pane that has merely been opened, and it
+    // asks for the state instead of assuming it.
+    onClaimed: (binding) => {
+      session.primeReload(binding);
+    },
+  });
+
+  const services: ShellServices = { layout, command, session, content, conversation, bindings };
 
   built.current = services;
 

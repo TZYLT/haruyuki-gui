@@ -13,7 +13,15 @@
  *   would put channel names in the file this shell keeps small on purpose.
  */
 
-import { useCallback, useMemo, type ReactElement, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
 import type { CommandReply } from "@haruyuki/core";
 import {
@@ -27,10 +35,15 @@ import {
   UNAVAILABLE_TRANSPORT,
   type CompactionTransport,
   type ConversationTransport,
+  type ReloadCommandResult,
+  type ReloadTransport,
   type SendOutcome,
 } from "@haruyuki/ui";
 
 import { BRIDGE_CHANNEL_NAMES } from "../shared/bridge.js";
+import { claimPane, releasePane, runReload } from "./reload-command.js";
+import { engineReady } from "./runtime-wiring.js";
+import type { ReloadAvailability, ReloadAvailabilityStore } from "./reload-availability.js";
 import { abortTurn } from "./turn-abort.js";
 
 /** The bridge surface this boundary needs. */
@@ -56,6 +69,21 @@ export interface ConversationTransportHostProps {
   readonly agentId: string | null;
   /** An explicitly chosen conversation must carry its identity on writes. */
   readonly selected?: boolean;
+  /**
+   * This pane's own id.
+   *
+   * Needed because a claim is per pane: every pane of one window arrives over the
+   * same sender, so the id a claim is filed under has to come from the pane.
+   */
+  readonly tabId?: string;
+  /**
+   * The reload advertisement this pane follows, or absent when it follows none.
+   *
+   * Absent is a real state -- a window without a bridge, or a pane this build
+   * does not give the command to -- and it draws no reload action at all rather
+   * than one that refuses when pressed.
+   */
+  readonly reload?: ReloadAvailabilityStore;
   /** The page subtree. */
   readonly children: ReactNode;
 }
@@ -341,11 +369,149 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
     [bridge, agentId],
   );
 
-  const value = useMemo<ConversationTransport>(
-    () => ({ conversationId, send, stop, readDraft, writeDraft, compact }),
-    [conversationId, send, stop, readDraft, writeDraft, compact, agentId],
+  // The claim this pane currently holds, and the pair it was made for.
+  //
+  // A ref rather than state: pressing reload closes over whatever the current
+  // binding is, and a claim that arrives after the component last rendered must
+  // still be the one the press uses. The pair is kept beside the token so an
+  // action captured for one conversation cannot post the scope of another.
+  const claimRef = useRef<{
+    readonly token: string;
+    readonly agentId: string;
+    readonly conversationId: string;
+  } | null>(null);
+
+  /**
+   * Whether an engine is reachable, as the shell's own status watch reports it.
+   *
+   * The claim effect depends on this value, and that is the whole reason it is read
+   * here: a claim is a record in the main process, and that process drops every
+   * record when the engine behind them goes away. A pane does not move when that
+   * happens -- its agent and conversation are the same before and after -- so
+   * without a dependency that *does* change, the effect would never run again and
+   * the pane would keep a null claim forever, refusing a reload it can no longer
+   * bind. The flag moves false and then true across a restart, which is exactly the
+   * pair of moments this pane has to react to.
+   *
+   * It is a signal, not an authorisation: the main process verifies the pair again
+   * on the new claim, so a stale window cannot restore the old record by saying so.
+   */
+  const engineUp = useSyncExternalStore(engineReady.subscribe, engineReady.get, engineReady.get);
+
+  const reloadStore = props.reload;
+
+  // The advertisement is read through the store so a mount that happens after the
+  // frame arrived draws the right menu on its first render.
+  const availability = useSyncExternalStore(
+    useCallback(
+      (listener: () => void) => reloadStore?.subscribe(listener) ?? ((): void => undefined),
+      [reloadStore],
+    ),
+    (): ReloadAvailability => reloadStore?.get().availability ?? "unknown",
+    (): ReloadAvailability => "unknown",
   );
 
+  // Follow this pane's agent. The pair changing means a different runtime, whose
+  // answer to "do you offer reload" is a different fact.
+  useEffect(() => {
+    if (reloadStore === undefined) return;
+
+    reloadStore.watch(agentId);
+
+    return () => {
+      reloadStore.unwatch();
+    };
+  }, [agentId, reloadStore]);
+
+  // Claim the conversation this pane shows, and drop the claim when the pane
+  // leaves or the pair changes.
+  //
+  // Fire-and-forget with a cancellation flag rather than await-then-set: a claim
+  // that answers after the pane moved on must not become the current binding,
+  // which is the same race the release below closes from the other side.
+  useEffect(() => {
+    if (bridge === null) return;
+    if (agentId === null || conversationId === null) return;
+
+    const tabId = props.tabId;
+
+    if (tabId === undefined) return;
+
+    let live = true;
+
+    void claimPane(bridge, { tabId, agentId, conversationId }).then((outcome) => {
+      if (!live) {
+        // The pane moved on while the main process was verifying: release what it
+        // granted instead of leaving a record for a pair this pane no longer shows.
+        if (outcome.kind === "claimed") releasePane(bridge, outcome.token);
+
+        return;
+      }
+
+      claimRef.current =
+        outcome.kind === "claimed"
+          ? { token: outcome.token, agentId, conversationId }
+          : // Not ready, or refused: there is no binding, and the action reports
+            // that rather than falling back to the window's conversation.
+            null;
+    });
+
+    return () => {
+      live = false;
+
+      const held = claimRef.current;
+
+      if (held !== null) {
+        claimRef.current = null;
+        releasePane(bridge, held.token);
+      }
+    };
+    // `engineUp` is in the dependency list for the reason the field above explains:
+    // a restart revokes this pane's claim without moving the pane.
+  }, [agentId, bridge, conversationId, props.tabId, engineUp]);
+
+  // The reload action, as the composer sees it.
+  //
+  // `scopeKey` names the pair and not the token: two panes mirroring the same
+  // conversation share the shared view state the composer keeps about the action,
+  // and a token-keyed scope would make one mirror's progress invisible to the
+  // other.
+  const reload = useMemo<ReloadTransport | undefined>(() => {
+    if (reloadStore === undefined || bridge === null) return undefined;
+
+    return {
+      scopeKey: `${agentId ?? ""}\u0000${conversationId ?? ""}`,
+      availability,
+      run: (): Promise<ReloadCommandResult> => {
+        // Read at press time from the ref, and the pair from the same record: the
+        // scope posted is the claim's, so a focus change after the press cannot
+        // retarget a command that is already under way.
+        const held = claimRef.current;
+
+        if (held === null) {
+          return Promise.resolve({
+            kind: "refused",
+            reason: "This pane has not finished binding to its conversation.",
+          });
+        }
+
+        return runReload(bridge, held);
+      },
+    };
+  }, [agentId, availability, bridge, conversationId, reloadStore]);
+
+  const value = useMemo<ConversationTransport>(
+    () => ({
+      conversationId,
+      send,
+      stop,
+      readDraft,
+      writeDraft,
+      compact,
+      ...(reload === undefined ? {} : { reload }),
+    }),
+    [conversationId, send, stop, readDraft, writeDraft, compact, reload],
+  );
   // A window with no bridge is a page that can read and not write: the refusing
   // value already says so in the shape each verb owns, and it costs no provider.
   if (bridge === null) {

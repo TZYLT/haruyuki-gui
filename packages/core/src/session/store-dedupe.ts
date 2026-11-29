@@ -98,6 +98,12 @@ function fingerprintOf(change: Readonly<Record<string, unknown>>): string | null
 
   const parts: string[] = [kind, readText(change["conversationId"]) ?? "", String(at)];
 
+  if (kind === "state.device") {
+    // A single store reads device snapshots from several agent connections.
+    // Their frames can share a timestamp even when the agents are distinct.
+    parts.push(readText(change["runtimeAgentId"]) ?? "", readText(change["authorAgentId"]) ?? "");
+  }
+
   for (const field of FINGERPRINT_FIELDS) {
     const raw = change[field];
 

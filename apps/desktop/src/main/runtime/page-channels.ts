@@ -15,10 +15,14 @@
  *   the two would disagree about what a corrupted file looks like.
  */
 
-import type { IpcMain } from "electron";
+import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import { listConversationPage, type ConversationTarget } from "@haruyuki/core";
 
-import { currentShellConversation, type ConversationCommandInvoker } from "./conversation.js";
+import {
+  currentShellConversation,
+  type ConversationCommandInvoker,
+  type PaneBindingRegistry,
+} from "./conversation.js";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
 
@@ -126,6 +130,142 @@ export function registerConversationSendIpc(deps: ConversationSendDeps): () => v
 
     disposed = true;
     deps.ipc.removeHandler(BRIDGE_CHANNEL_NAMES.conversationSend);
+  };
+}
+
+/** What the pane-binding channel needs. */
+export interface ConversationBindDeps {
+  readonly ipc: IpcMain;
+  /** The claims, held in the main process only. */
+  readonly bindings: PaneBindingRegistry;
+  /** Which window a request came from, and which document generation it is in. */
+  readonly ledger: {
+    keyOf(sender: unknown): string | null;
+    generationOf(sender: unknown): number;
+  };
+  readonly log?: (code: string, detail?: Record<string, unknown>) => void;
+  /**
+   * Told the binding a pane now holds, once the claim has been verified.
+   *
+   * A callback rather than the work itself because what follows a claim is the
+   * shell's business rather than this channel's: the channel answers one IPC call,
+   * and the shell asks the engine for the device state that pane now needs. It is
+   * reported after the claim is recorded, so a consumer may read the claim back.
+   */
+  readonly onClaimed?: (binding: {
+    readonly agentId: string;
+    readonly conversationId: string;
+  }) => void;
+}
+
+/** The three verbs the claim channel answers. */
+type BindRequest =
+  | {
+      readonly kind: "claim";
+      readonly tabId: string;
+      readonly agentId: string;
+      readonly conversationId: string;
+    }
+  | { readonly kind: "release"; readonly token: string };
+
+/**
+ * Read one bind request, or `null` when it is not one.
+ *
+ * @param raw the untrusted payload
+ * @returns the request, when every field it needs is the right kind
+ */
+function bindRequestOf(raw: unknown): BindRequest | null {
+  if (typeof raw !== "object" || raw === null) return null;
+
+  const record = raw as Record<string, unknown>;
+  const kind = record["kind"];
+
+  if (kind === "release") {
+    const token = record["token"];
+
+    return typeof token === "string" && token !== "" ? { kind, token } : null;
+  }
+
+  if (kind !== "claim") return null;
+
+  const tabId = record["tabId"];
+  const agentId = record["agentId"];
+  const conversationId = record["conversationId"];
+
+  if (typeof tabId !== "string" || tabId === "") return null;
+  if (typeof agentId !== "string" || agentId === "") return null;
+  if (typeof conversationId !== "string" || conversationId === "") return null;
+
+  return { kind, tabId, agentId, conversationId };
+}
+
+/**
+ * Register the pane-binding channel.
+ *
+ * Why the pair is verified here rather than accepted
+ *   A pane's `agentId`/`conversationId` come from the renderer's own state, which
+ *   means they also come from whatever the renderer last wrote to its layout.
+ *   Accepting them would make a layout document an authorisation. They are
+ *   instead checked against what the engine reports, and the answer is a token
+ *   rather than an echo: the token names this process's record, so a later
+ *   request cannot restate the pair and be believed.
+ *
+ * Why `not-ready` is its own answer
+ *   A pane that mounts before the engine answers is a normal moment, not a
+ *   failure. The caller is told the difference so it can show "not ready yet" and
+ *   keep the draft, instead of silently reloading some other conversation.
+ *
+ * @returns an idempotent disposer
+ */
+export function registerConversationBindIpc(deps: ConversationBindDeps): () => void {
+  const log = deps.log ?? ((): void => undefined);
+
+  deps.ipc.handle(BRIDGE_CHANNEL_NAMES.conversationBind, async (event: IpcMainInvokeEvent, raw) => {
+    const request = bindRequestOf(raw);
+
+    // A malformed request is refused in the same shape as the substantive
+    // refusals: the renderer branches on `ok`, and a throw would surface as an
+    // unhandled rejection in a page that is trying to mount.
+    if (request === null) return { ok: false, reason: "malformed-request" };
+
+    if (request.kind === "release") {
+      deps.bindings.release(request.token);
+
+      return { ok: true };
+    }
+
+    const senderKey = deps.ledger.keyOf(event.sender);
+
+    if (senderKey === null) return { ok: false, reason: "unusable-sender" };
+
+    const result = await deps.bindings.claim({
+      senderKey,
+      generation: deps.ledger.generationOf(event.sender),
+      tabId: request.tabId,
+      agentId: request.agentId,
+      conversationId: request.conversationId,
+    });
+
+    if (!result.ok) return { ok: false, reason: result.reason };
+
+    // After the claim is recorded, never before: a consumer that read the claim
+    // back would otherwise find nothing, and a throw from here must not turn a
+    // successful claim into a refusal the pane cannot explain.
+    try {
+      deps.onClaimed?.({ agentId: request.agentId, conversationId: request.conversationId });
+    } catch {
+      log("PANE_BINDING_NOTIFICATION_FAILED", {
+        agentId: request.agentId,
+        conversationId: request.conversationId,
+      });
+    }
+
+    return { ok: true, token: result.token };
+  });
+
+  return () => {
+    log("PANE_BINDING_CHANNEL_CLOSED");
+    deps.ipc.removeHandler(BRIDGE_CHANNEL_NAMES.conversationBind);
   };
 }
 

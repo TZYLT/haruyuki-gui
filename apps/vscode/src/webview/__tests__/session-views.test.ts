@@ -433,3 +433,132 @@ describe("the pending approvals a panel draws bars from", () => {
     expect(sent[0]?.body.params).toEqual({ agentId: "agent-1" });
   });
 });
+
+describe("the reload advertisement a panel reads", () => {
+  /** The body of one `view.reloadAvailability` answer. */
+  function reloadView(agentId: string, value: unknown, epoch = 0, revision = 5): unknown {
+    return {
+      instanceId: "reload",
+      selector: "view.reloadAvailability",
+      params: { agentId },
+      revision,
+      epoch,
+      value,
+    };
+  }
+
+  it("subscribes with the agent it is showing, not with the page id", () => {
+    const posted = installApi();
+    const views = createSessionViews();
+
+    views.watchReload("reload", "agent-a");
+
+    expect(posted).toHaveLength(1);
+
+    const request = posted[0] as { kind?: unknown; payload?: string };
+
+    expect(request.kind).toBe("session.request");
+
+    const frame = JSON.parse(request.payload ?? "{}") as {
+      t?: string;
+      body?: { instanceId?: string; selector?: string; params?: unknown; active?: boolean };
+    };
+
+    expect(frame.t).toBe("session.subscribe");
+    expect(frame.body?.instanceId).toBe("reload");
+    expect(frame.body?.selector).toBe("view.reloadAvailability");
+    expect(frame.body?.params).toEqual({ agentId: "agent-a" });
+    expect(frame.body?.active).toBe(true);
+  });
+
+  it("applies the answer for the agent it is watching", () => {
+    installApi();
+    const views = createSessionViews();
+
+    views.watchReload("reload", "agent-a");
+    views.receive(viewFrame(reloadView("agent-a", "supported")));
+
+    expect(views.getSnapshot().reload).toEqual({
+      availability: "supported",
+      agentId: "agent-a",
+      epoch: 0,
+    });
+  });
+
+  it("drops an answer about another agent", () => {
+    installApi();
+    const views = createSessionViews();
+
+    views.watchReload("reload", "agent-a");
+    views.receive(viewFrame(reloadView("agent-b", "supported")));
+
+    // A page that offered the action on another runtime's advertisement would
+    // run a command this connection never promised.
+    expect(views.getSnapshot().reload).toBeNull();
+  });
+
+  it("refuses a value it cannot read and an answer from an older connection", () => {
+    installApi();
+    const views = createSessionViews();
+
+    views.watchReload("reload", "agent-a");
+    views.receive(viewFrame(reloadView("agent-a", "supported", 2)));
+
+    expect(views.getSnapshot().reload?.availability).toBe("supported");
+
+    // A frame from the generation before the one already applied is a
+    // reordering, not news.
+    views.receive(viewFrame(reloadView("agent-a", "unsupported", 1, 6)));
+
+    expect(views.getSnapshot().reload?.availability).toBe("supported");
+
+    // An unreadable answer is a skew, not a fourth state.
+    views.receive(viewFrame(reloadView("agent-a", "maybe", 2, 7)));
+
+    expect(views.getSnapshot().reload?.availability).toBe("supported");
+
+    // A newer generation's answer is authoritative even when it says unknown:
+    // that is what closes the action until a fresh frame re-confirms it.
+    views.receive(viewFrame(reloadView("agent-a", "unknown", 3, 8)));
+
+    expect(views.getSnapshot().reload).toEqual({
+      availability: "unknown",
+      agentId: "agent-a",
+      epoch: 3,
+    });
+  });
+
+  it("starts from no answer when the panel switches agent, and clears on release", () => {
+    const posted = installApi();
+    const views = createSessionViews();
+
+    views.watchReload("reload", "agent-a");
+    views.receive(viewFrame(reloadView("agent-a", "supported", 1)));
+
+    views.watchReload("reload", "agent-b");
+
+    expect(views.getSnapshot().reload).toBeNull();
+
+    const switchFrame = JSON.parse((posted.at(-1) as { payload?: string }).payload ?? "{}") as {
+      t?: string;
+      body?: { params?: unknown };
+    };
+
+    expect(switchFrame.t).toBe("session.subscribe");
+    expect(switchFrame.body?.params).toEqual({ agentId: "agent-b" });
+
+    views.receive(viewFrame(reloadView("agent-b", "supported", 1, 9)));
+    views.unwatchReload("reload");
+
+    expect(views.getSnapshot().reload).toBeNull();
+
+    const releaseFrame = JSON.parse((posted.at(-1) as { payload?: string }).payload ?? "{}") as {
+      t?: string;
+      body?: { selector?: string };
+    };
+
+    expect(releaseFrame.t).toBe("session.unsubscribe");
+    expect(releaseFrame.body?.selector).toBe("view.reloadAvailability");
+    expect(views.unwatchReload("reload")).toBeUndefined();
+  });
+});

@@ -11,7 +11,7 @@
 import type { SelectResult, SessionSelectCode, SessionViewBody } from "@haruyuki/protocol";
 
 import { asRecord } from "../merge/envelope.js";
-import { readLoop } from "./device.js";
+import { readLoop, type ReloadAdvertisement } from "./device.js";
 
 /**
  * How many processed changes are remembered for duplicate suppression.
@@ -57,6 +57,36 @@ export type SessionStoreDeps = {
    * value in it, so a fast producer cannot cost a frame per change.
    */
   readonly schedule?: (fn: () => void, ms: number) => () => void;
+
+  /**
+   * Receives the reload-availability contact once, when the store is built.
+   *
+   * The answer is a connection fact, not a row: it cannot travel on the signed
+   * renderer wire (the internal `view.reloadAvailability` selector is how a page
+   * reads it), so the shell that owns the menu or the submit check takes this
+   * object and asks it about the binding it is showing. The store keeps it fed
+   * from the same `state.device` changes that produce the device rows.
+   *
+   * The contact is also the invalidation entry point, and the shell should route
+   * its connection endings here rather than building a second publication path:
+   *
+   * - {@link ReloadAdvertisement.withdraw} for one agent whose socket ended - it
+   *   publishes through the store's one publication path before returning, so a
+   *   live subscription is answered immediately and its neighbours are untouched;
+   * - {@link ReloadAdvertisement.rebind} when the whole engine ended and no new
+   *   connection has taken over - one publication for every withdrawn answer, and
+   *   nothing when they were already withdrawn, so a close and a handover in the
+   *   same round cost one answer rather than two.
+   *
+   * The engine client already compares connection identity before it reports a
+   * close, so a late close from a replaced socket never reaches this call.
+   * Given before the store returns, so no frame can be missed and no shell has to
+   * poll.
+   *
+   * Optional: a store built only for its snapshot, as the tests do, has no need
+   * for it.
+   */
+  readonly onReloadAdvertisement?: (advertisement: ReloadAdvertisement) => void;
 };
 
 /**

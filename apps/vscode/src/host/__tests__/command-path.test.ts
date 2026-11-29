@@ -11,18 +11,21 @@
  * forwarding it; the assertion is on the exact string, not on a decoded shape.
  */
 
+import { createReloadCommand, defaultTimeoutMs, isCapabilityName } from "@haruyuki/core";
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 import type { FrameChannel } from "@haruyuki/protocol";
 import { describe, expect, it, vi } from "vitest";
 
 import type { CoreFrame } from "../../core/ipc.js";
 import {
+  authorizeReload,
   createCommandPath,
   createFrameForwarder,
   createOutbox,
   type CommandPort,
   type FramePort,
   type HostToWebview,
+  type TrustedBinding,
 } from "../command-path.js";
 
 /**
@@ -262,7 +265,7 @@ describe("the webview -> host -> core command direction", () => {
     });
   });
 
-  it("turns a port that rejects into a failed reply", async () => {
+  it("answers a command the pipe lost as unreachable rather than refused", async () => {
     const recorder = createRecorder();
     const command = createCommandRig();
     const path = createCommandPath({ host: command.port, outbox: createOutbox(recorder.post) });
@@ -275,7 +278,7 @@ describe("the webview -> host -> core command direction", () => {
         {
           kind: "command.reply",
           callId: "wv-1",
-          reply: { ok: false, code: "REJECTED", detail: "the pipe is closed" },
+          reply: { ok: false, code: "NOT_CONNECTED", detail: "the pipe is closed" },
         },
       ]);
     });
@@ -498,6 +501,299 @@ describe("the two directions together", () => {
         { kind: "frame", channel: "stream", payload: MALFORMED },
         { kind: "command.reply", callId: "wv-1", reply: answered("device.info") },
       ]);
+    });
+  });
+});
+
+describe("the reload action's trusted binding", () => {
+  /** The reload call a panel would send for one binding. */
+  function reloadFor(agentId: string, conversationId: string): CommandCall {
+    return createReloadCommand({ agent_id: agentId, conversation_id: conversationId });
+  }
+
+  /** One reload call, used where the reply only has to name its capability. */
+  const RELOAD = reloadFor("agent-a", "conv-a");
+
+  /** The binding one link is showing. */
+  const SHOWING: TrustedBinding = { agentId: "agent-a", conversationId: "conv-a" };
+
+  /**
+   * One host path built the way a page link builds it.
+   *
+   * The authorizer closure is the production one: the link's own binding, not a
+   * module-level conversation.
+   *
+   * @param binding the binding this link is showing, or `null` before one settles
+   * @returns the recorder, the command rig and the path
+   */
+  function linkShowing(binding: TrustedBinding | null): {
+    readonly recorder: Recorder;
+    readonly command: CommandRig;
+    readonly path: ReturnType<typeof createCommandPath>;
+  } {
+    const recorder = createRecorder();
+    const command = createCommandRig();
+    const path = createCommandPath({
+      host: command.port,
+      outbox: createOutbox(recorder.post),
+      authorize: (call) => authorizeReload(call, binding),
+    });
+
+    return { recorder, command, path };
+  }
+
+  it("forwards a reload whose target is the binding this link is showing", async () => {
+    const link = linkShowing(SHOWING);
+    const call = reloadFor("agent-a", "conv-a");
+
+    expect(link.path.receive({ kind: "command.invoke", callId: "wv-1", call })).toEqual({
+      ok: true,
+      handled: "command",
+    });
+
+    expect(link.command.calls).toEqual([call]);
+
+    link.command.answer(answered(RELOAD.capability));
+
+    await vi.waitFor(() => {
+      expect(link.recorder.sent).toEqual([
+        { kind: "command.reply", callId: "wv-1", reply: answered(RELOAD.capability) },
+      ]);
+    });
+  });
+
+  it("refuses a reload for another conversation without reaching the core", async () => {
+    const link = linkShowing(SHOWING);
+
+    expect(
+      link.path.receive({
+        kind: "command.invoke",
+        callId: "wv-1",
+        call: reloadFor("agent-a", "conv-b"),
+      }),
+    ).toEqual({ ok: true, handled: "command" });
+
+    expect(link.command.calls).toEqual([]);
+    expect(link.recorder.sent).toEqual([
+      {
+        kind: "command.reply",
+        callId: "wv-1",
+        reply: {
+          ok: false,
+          code: "REJECTED",
+          detail: "the reload named a conversation this panel is not showing",
+        },
+      },
+    ]);
+  });
+
+  it("gives each link its own binding rather than one shared conversation", () => {
+    const first = linkShowing({ agentId: "agent-a", conversationId: "conv-a" });
+    const second = linkShowing({ agentId: "agent-b", conversationId: "conv-b" });
+
+    first.path.receive({
+      kind: "command.invoke",
+      callId: "wv-1",
+      call: reloadFor("agent-a", "conv-a"),
+    });
+
+    // The same target is refused by the other link, because that link is showing
+    // something else. A module-level binding would have accepted both.
+    second.path.receive({
+      kind: "command.invoke",
+      callId: "wv-2",
+      call: reloadFor("agent-a", "conv-a"),
+    });
+
+    second.path.receive({
+      kind: "command.invoke",
+      callId: "wv-3",
+      call: reloadFor("agent-b", "conv-b"),
+    });
+
+    expect(first.command.calls).toHaveLength(1);
+    expect(second.command.calls).toHaveLength(1);
+    expect(second.command.calls[0]?.runtime).toEqual({
+      agent_id: "agent-b",
+      conversation_id: "conv-b",
+    });
+  });
+
+  it("refuses a reload while the link has no confirmed binding", () => {
+    const link = linkShowing(null);
+
+    link.path.receive({
+      kind: "command.invoke",
+      callId: "wv-1",
+      call: reloadFor("agent-a", "conv-a"),
+    });
+
+    expect(link.command.calls).toEqual([]);
+    expect(link.recorder.sent[0]).toMatchObject({
+      reply: { ok: false, code: "REJECTED" },
+    });
+  });
+
+  it("refuses a reload after the link was released, and answers nothing", () => {
+    const link = linkShowing(SHOWING);
+
+    link.path.dispose();
+
+    const outcome = link.path.receive({
+      kind: "command.invoke",
+      callId: "wv-1",
+      call: reloadFor("agent-a", "conv-a"),
+    });
+
+    expect(outcome.ok).toBe(false);
+    expect(link.command.calls).toEqual([]);
+    expect(link.recorder.sent).toEqual([]);
+  });
+
+  it("refuses a reload when no authorizer was injected, and keeps other capabilities", () => {
+    const recorder = createRecorder();
+    const command = createCommandRig();
+    const path = createCommandPath({ host: command.port, outbox: createOutbox(recorder.post) });
+
+    path.receive({ kind: "command.invoke", callId: "wv-1", call: reloadFor("agent-a", "conv-a") });
+    path.receive({ kind: "command.invoke", callId: "wv-2", call: DEVICE_INFO });
+
+    // Only the reload is refused: the missing authorizer is a fact about that
+    // one action, not a second gate for the whole command family.
+    expect(command.calls).toEqual([DEVICE_INFO]);
+    expect(recorder.sent[0]).toMatchObject({ callId: "wv-1", reply: { code: "REJECTED" } });
+  });
+
+  it("waits the slash family's ceiling rather than the generic panel budget", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const recorder = createRecorder();
+      const command = createCommandRig();
+      const path = createCommandPath({
+        host: command.port,
+        outbox: createOutbox(recorder.post),
+        authorize: () => null,
+      });
+
+      path.receive({
+        kind: "command.invoke",
+        callId: "wv-1",
+        call: reloadFor("agent-a", "conv-a"),
+      });
+
+      // The pipe arms the engine's family ceiling (the slash commands are the
+      // slow family), and this leg has to wait longer than that. Cutting at the
+      // generic 65 s floor would report TIMEOUT for work the engine is still
+      // doing.
+      await vi.advanceTimersByTimeAsync(66_000);
+
+      expect(recorder.sent).toEqual([]);
+
+      const capability = RELOAD.capability;
+
+      if (!isCapabilityName(capability)) {
+        throw new Error("the reload capability is not in the frozen table");
+      }
+
+      await vi.advanceTimersByTimeAsync(defaultTimeoutMs(capability));
+
+      expect(recorder.sent[0]).toMatchObject({
+        callId: "wv-1",
+        reply: { ok: false, code: "TIMEOUT" },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("the reload intent a browser page can send", () => {
+  /** The capability the built call runs as, used where the reply names it. */
+  const CAPABILITY = createReloadCommand({
+    agent_id: "agent-a",
+    conversation_id: "conv-a",
+  }).capability;
+
+  /** One intent, as the webview posts it. */
+  function intentMessage(
+    conversationId: string,
+    callId = "wv-1",
+  ): { kind: string; callId: string; agentId: string; conversationId: string } {
+    return { kind: "reload.invoke", callId, agentId: "agent-a", conversationId };
+  }
+
+  it("builds the call from the intent and puts it through the same authorization", async () => {
+    const recorder = createRecorder();
+    const command = createCommandRig();
+    const path = createCommandPath({
+      host: command.port,
+      outbox: createOutbox(recorder.post),
+      authorize: (call) => authorizeReload(call, { agentId: "agent-a", conversationId: "conv-a" }),
+    });
+
+    expect(path.receive(intentMessage("conv-a"))).toEqual({ ok: true, handled: "command" });
+
+    // The page never sent a command; the host built one from the ids, which is
+    // the only way a browser bundle avoids importing the Node command layer.
+    expect(command.calls).toEqual([
+      createReloadCommand({ agent_id: "agent-a", conversation_id: "conv-a" }),
+    ]);
+
+    command.answer(answered(CAPABILITY));
+
+    await vi.waitFor(() => {
+      expect(recorder.sent).toHaveLength(1);
+    });
+  });
+
+  it("refuses an intent that names a conversation the link is not showing", () => {
+    const recorder = createRecorder();
+    const command = createCommandRig();
+    const path = createCommandPath({
+      host: command.port,
+      outbox: createOutbox(recorder.post),
+      authorize: (call) => authorizeReload(call, { agentId: "agent-a", conversationId: "conv-a" }),
+    });
+
+    path.receive(intentMessage("conv-b"));
+
+    expect(command.calls).toEqual([]);
+    expect(recorder.sent[0]).toMatchObject({
+      reply: {
+        ok: false,
+        code: "REJECTED",
+        detail: "the reload named a conversation this panel is not showing",
+      },
+    });
+  });
+
+  it("refuses an intent when the link has no authorizer at all", () => {
+    const recorder = createRecorder();
+    const command = createCommandRig();
+    const path = createCommandPath({ host: command.port, outbox: createOutbox(recorder.post) });
+
+    path.receive(intentMessage("conv-a"));
+
+    expect(command.calls).toEqual([]);
+    expect(recorder.sent[0]).toMatchObject({ reply: { ok: false, code: "REJECTED" } });
+  });
+
+  it("refuses a malformed intent on its id instead of leaving it waiting", () => {
+    const recorder = createRecorder();
+    const command = createCommandRig();
+    const path = createCommandPath({
+      host: command.port,
+      outbox: createOutbox(recorder.post),
+      authorize: () => null,
+    });
+
+    path.receive({ kind: "reload.invoke", callId: "wv-9", agentId: "agent-a" });
+
+    expect(command.calls).toEqual([]);
+    expect(recorder.sent[0]).toMatchObject({
+      callId: "wv-9",
+      reply: { ok: false, code: "REJECTED", detail: "the reload intent named no conversation" },
     });
   });
 });

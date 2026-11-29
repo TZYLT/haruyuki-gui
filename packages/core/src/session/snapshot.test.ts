@@ -356,6 +356,41 @@ describe("structural sharing", () => {
   });
 });
 
+describe("a value outside the maps can still be a published change", () => {
+  it("advances the revision while every field keeps its reference", () => {
+    // Red when: the derived reading has no revision to travel on, so a
+    // subscriber's frame is dropped as stale and the value only arrives on the
+    // next unrelated change.
+    const builder = createSnapshotBuilder(populated());
+    const before = builder.get();
+
+    const after = builder.advanceDerived();
+
+    expect(after).not.toBe(before);
+    expect(after.revision).toBe(before.revision + 1);
+    expect(builder.revision).toBe(before.revision + 1);
+    expect(after.epoch).toBe(before.epoch);
+
+    for (const field of SNAPSHOT_MAP_FIELDS) {
+      expect(after[field]).toBe(before[field]);
+    }
+  });
+
+  it("stays the only way to move the revision with nothing republished", () => {
+    // `next` keeps refusing an identical patch; the derived path is explicit so
+    // an idle fold cannot wake the window through it by accident.
+    const builder = createSnapshotBuilder(populated());
+    const before = builder.get();
+
+    expect(builder.next({})).toBe(before);
+    expect(builder.revision).toBe(before.revision);
+
+    builder.advanceDerived();
+
+    expect(builder.revision).toBe(before.revision + 1);
+  });
+});
+
 describe("revision moves forward by one per published change", () => {
   it("advances from the initial revision, never from zero", () => {
     const builder = createSnapshotBuilder(populated());

@@ -29,6 +29,8 @@ import {
   createSessionWiring,
   nextSeq,
   type MergerChange,
+  type ReloadAdvertisement,
+  type ReloadAvailability,
   type SessionFrameSink,
   type SessionWiring,
   type WithheldPush,
@@ -61,6 +63,46 @@ export interface SessionChannel {
    */
   pendingApprovals(): readonly ApprovalEntity[];
   /**
+   * Whether one agent's runtime currently advertises the reload command.
+   *
+   * The command gate reads this at execution time, so a page cannot run a command
+   * the connection has not advertised, and a page that asks after a reconnect is
+   * answered by the current connection rather than by a remembered one.
+   *
+   * @param agentId the agent whose runtime would run it
+   * @returns the three-state answer; `unknown` when nothing was advertised yet
+   */
+  reloadAvailabilityOf(agentId: string): ReloadAvailability;
+  /**
+   * The agent the session files one conversation under, when it knows it.
+   *
+   * `null` means the session has not learned this conversation yet, which is not
+   * the same as "it belongs to nobody": the command gate uses the difference to
+   * refuse a mismatched pair without refusing a conversation it simply has not
+   * seen.
+   *
+   * @param conversationId the conversation to look up
+   * @returns the owner id, or `null` when the conversation is unknown
+   */
+  conversationAgentOf(conversationId: string): string | null;
+  /**
+   * Withdraw one agent's answer: its connection ended.
+   *
+   * The store publishes the movement immediately, through the same publication
+   * path every other change takes; the frame itself leaves on the burst window,
+   * like every other push on this channel.
+   *
+   * @param agentId the agent whose socket ended
+   */
+  withdrawReload(agentId: string): void;
+  /**
+   * Withdraw every answer and start a new generation: the engine is gone.
+   *
+   * Every live subscription is re-answered carrying the new epoch, so a page
+   * drops what it was showing before a fresh frame confirms it.
+   */
+  rebase(): void;
+  /**
    * The pushes withheld for exceeding the control channel's ceiling, by selector.
    *
    * Diagnostic only: nothing draws it, and no counter was added for it. It is
@@ -73,6 +115,29 @@ export interface SessionChannel {
 }
 
 /** What {@link createSessionChannel} is built from. */
+/**
+ * One verified statement of interest: an agent, and the conversation its host
+ * says that agent is showing.
+ *
+ * `conversationId` is `null` when the subscription named none. The interest is
+ * still worth having -- the agent's channel should open so advertisements can
+ * arrive -- but a sync cannot be scoped without a conversation, and this side
+ * never invents one.
+ */
+export interface ReloadInterest {
+  /**
+   * The subscription this interest belongs to.
+   *
+   * The pair alone cannot be released: two documents of one conversation are two
+   * subscriptions of one pair, and closing one must not stop the other. This is
+   * the id the store already uses per subscription, so an unsubscribe names
+   * exactly one of them.
+   */
+  readonly instanceId: string;
+  readonly agentId: string;
+  readonly conversationId: string | null;
+}
+
 export interface SessionChannelOptions {
   /**
    * Send one frame out of this process.
@@ -82,6 +147,31 @@ export interface SessionChannelOptions {
    * business building a second one.
    */
   readonly emit: SessionFrameEmit;
+  /**
+   * Report that a panel asked about one agent's advertisement.
+   *
+   * A subscription is the page saying "this is the runtime I am showing", and the
+   * agent's channel has to be open for the engine to advertise anything at all on
+   * it. The composition root opens it here, so the first advertisement arrives
+   * because the page subscribed - never because somebody clicked reload.
+   *
+   * The pair, not just the agent: the sync that asks the engine for its first
+   * device status is scoped to one conversation, and a scope assembled here from
+   * anything but the subscription the host vouched for would be a target the page
+   * could choose.
+   */
+  readonly onAgentInterest?: (interest: ReloadInterest) => void;
+
+  /**
+   * Tell the composition root that one subscription is gone.
+   *
+   * Called for the same selector and the same instance id an interest was
+   * reported under. Releasing an interest stops the background work it caused --
+   * opening a channel, asking for a device status, retrying -- and does nothing
+   * to what a live socket already reported: the last document leaving a
+   * conversation must not turn its advertisement back into `unknown`.
+   */
+  readonly onAgentUninterest?: (instanceId: string) => void;
 }
 
 /**
@@ -97,7 +187,21 @@ export interface SessionChannelOptions {
  * @returns the channel the message loop and the merger feed
  */
 export function createSessionChannel(options: SessionChannelOptions): SessionChannel {
-  const store = createSessionStore({ ...createBurstScheduler() });
+  /**
+   * The advertisement contact, handed out once when the store is built.
+   *
+   * A cell rather than a value: the store constructs the contact and hands it to
+   * this option during construction, so there is no moment at which a caller
+   * could read the field before it is filled.
+   */
+  let advert: ReloadAdvertisement | null = null;
+
+  const store = createSessionStore({
+    ...createBurstScheduler(),
+    onReloadAdvertisement: (contact) => {
+      advert = contact;
+    },
+  });
 
   /**
    * The wiring's sink: number the frame, then send it the way every frame goes.
@@ -112,11 +216,88 @@ export function createSessionChannel(options: SessionChannelOptions): SessionCha
 
   const wiring: SessionWiring = createSessionWiring({ store, send });
 
+  /**
+   * Tell the composition root which agent a panel says it is showing.
+   *
+   * A subscription to the reload advertisement is that statement: the page has a
+   * binding and wants to know what its runtime offers. No frame can advertise
+   * until that agent's channel is open, so this is the moment to open it - and
+   * the reason a page never has to call reload to make the advertisement appear.
+   *
+   * @param payload one request the wiring just answered
+   */
+  function noteAgentInterest(payload: string): void {
+    try {
+      const frame = JSON.parse(payload) as {
+        t?: unknown;
+        body?: {
+          instanceId?: unknown;
+          selector?: unknown;
+          params?: { agentId?: unknown; conversationId?: unknown };
+        };
+      };
+
+      if (frame.body?.selector !== "view.reloadAvailability") return;
+
+      const instanceId = frame.body.instanceId;
+
+      // Without the id there is nothing to release later, so the subscription is
+      // not reported: an interest nobody can withdraw is the leak this selector
+      // has to avoid.
+      if (typeof instanceId !== "string" || instanceId === "") return;
+
+      if (frame.t === "session.unsubscribe") {
+        options.onAgentUninterest?.(instanceId);
+
+        return;
+      }
+
+      if (frame.t !== "session.subscribe") return;
+      if (options.onAgentInterest === undefined) return;
+
+      const agentId = frame.body.params?.agentId;
+      const conversationId = frame.body.params?.conversationId;
+
+      if (typeof agentId !== "string" || agentId === "") return;
+      // The host rewrites the pair from its trusted binding before this reaches
+      // the child; a subscription that names no conversation is one this child
+      // cannot scope a sync for, so it opens the agent and stops there.
+      if (typeof conversationId !== "string" || conversationId === "") {
+        options.onAgentInterest({ instanceId, agentId, conversationId: null });
+
+        return;
+      }
+
+      options.onAgentInterest({ instanceId, agentId, conversationId });
+    } catch {
+      // The wiring still owns validation; a payload this side cannot read is
+      // simply not an interest statement.
+    }
+  }
+
   return {
-    onControlFrame: wiring.onControlFrame,
+    onControlFrame(payload: string): boolean {
+      const owned = wiring.onControlFrame(payload);
+
+      if (owned) noteAgentInterest(payload);
+
+      return owned;
+    },
     onMergerChange: wiring.onMergerChange,
     pendingApprovals: wiring.pendingApprovals,
     withheldPushes: wiring.withheldPushes,
+    reloadAvailabilityOf(agentId: string): ReloadAvailability {
+      return advert === null ? "unknown" : advert.availabilityOf(agentId);
+    },
+    conversationAgentOf(conversationId: string): string | null {
+      return store.getSnapshot().conversations.get(conversationId)?.agentId ?? null;
+    },
+    withdrawReload(agentId: string): void {
+      advert?.withdraw(agentId);
+    },
+    rebase(): void {
+      store.rebase();
+    },
     dispose: wiring.dispose,
   };
 }

@@ -223,6 +223,11 @@ describe("allowlist", () => {
       "bridge:control.draft.read",
       "bridge:control.draft.write",
       "bridge:control.command.invoke",
+      // One pane's claim on the conversation it shows. Every pane in a window
+      // arrives over the same sender, so this channel is what a request can name
+      // its pane by; the main process answers a token rather than echoing the
+      // pair it verified.
+      "bridge:control.conversation.bind",
       "bridge:stream.terminal.ack",
       "bridge:stream.terminal.notice",
       // The renderer's one-way diagnostic route. It is here because a channel the

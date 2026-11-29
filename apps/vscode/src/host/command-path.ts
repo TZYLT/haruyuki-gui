@@ -36,6 +36,12 @@
 
 import { randomUUID } from "node:crypto";
 
+import {
+  createReloadCommand,
+  defaultTimeoutMs,
+  isCapabilityName,
+  isReloadCommand,
+} from "@haruyuki/core";
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 import type { FrameChannel } from "@haruyuki/protocol";
 
@@ -52,6 +58,67 @@ const CALL_ID_LIMIT = 128;
  * one. This budget exists for the case where the port itself goes silent.
  */
 const DEFAULT_REPLY_TIMEOUT_MS = 65_000;
+
+/**
+ * How much longer than the pipe's own ceiling this leg waits.
+ *
+ * The two legs answer the same call, and the pipe's `TIMEOUT` is the more precise
+ * one because it was armed against the same budget the engine's family table
+ * chose. This margin is what keeps the host from answering first: five seconds is
+ * enough for the pipe to settle, and small next to the family ceilings it is added
+ * to, so the panel still gets the pipe's answer rather than this leg's guess.
+ */
+const HOST_REPLY_MARGIN_MS = 5_000;
+
+/**
+ * The binding a page claims when it asks for a reload.
+ *
+ * Two strings and a call id: the page does not send a command, because the
+ * command envelope belongs to a Node package the page cannot import. The host
+ * builds the call from these ids, then checks them against the binding it trusts
+ * before anything leaves this process.
+ */
+export interface ReloadIntent {
+  readonly callId: string;
+  readonly agentId: string;
+  readonly conversationId: string;
+}
+
+/** The outcome of narrowing one reload intent. */
+type NarrowedIntent =
+  | { readonly ok: true; readonly intent: ReloadIntent }
+  | { readonly ok: false; readonly callId: string | null; readonly reason: string };
+
+/**
+ * Narrow one `reload.invoke` message.
+ *
+ * A malformed intent keeps its id when it has a usable one, so the page hears a
+ * refusal instead of waiting for an answer the host never sends.
+ *
+ * @param raw the message, unvalidated
+ * @returns the intent, or the id and the reason it was refused
+ */
+function narrowReloadIntent(raw: Record<string, unknown>): NarrowedIntent {
+  const rawId = raw["callId"];
+  const callId = typeof rawId === "string" && rawId.length > 0 ? rawId : null;
+
+  if (callId === null || callId.length > CALL_ID_LIMIT) {
+    return { ok: false, callId: null, reason: "the reload intent has no usable call id" };
+  }
+
+  const agentId = raw["agentId"];
+  const conversationId = raw["conversationId"];
+
+  if (typeof agentId !== "string" || agentId === "") {
+    return { ok: false, callId, reason: "the reload intent named no agent" };
+  }
+
+  if (typeof conversationId !== "string" || conversationId === "") {
+    return { ok: false, callId, reason: "the reload intent named no conversation" };
+  }
+
+  return { ok: true, intent: { callId, agentId, conversationId } };
+}
 
 /** One message this host hands to the panel. The panel bridge owns the rest. */
 export type HostToWebview =
@@ -83,6 +150,53 @@ export interface FramePort {
 
 /** Both legs, so a composition root can pass one object. */
 export type HostPorts = CommandPort & FramePort;
+
+/**
+ * The conversation a panel is showing, as the host resolved it.
+ *
+ * Structural rather than the feed's own type: this module needs two strings, and
+ * importing the feed here would put an assembly-layer type in the message path.
+ */
+export interface TrustedBinding {
+  readonly agentId: string;
+  readonly conversationId: string;
+}
+
+/**
+ * Refuse a reload whose target the shell cannot vouch for.
+ *
+ * Fail-closed, and only for the reload action: every other capability keeps the
+ * policy it had, because "the panel may not name its own target" is a rule about
+ * this one action rather than a second gate for the whole command family.
+ *
+ * The target is refused when the host has no confirmed binding (the conversation
+ * has not been resolved yet), when the panel names no target, or when the target
+ * is not the binding the host believes the panel is showing. The engine is never
+ * asked in any of those cases: a refusal is not an engine answer.
+ *
+ * @param call the validated call
+ * @param binding the host's trusted binding, or `null` before one is confirmed
+ * @returns `null` to allow, or the reason to refuse
+ */
+export function authorizeReload(call: CommandCall, binding: TrustedBinding | null): string | null {
+  if (!isReloadCommand(call)) return null;
+
+  if (binding === null) {
+    return "the panel's conversation has not been confirmed, so its reload target cannot be checked";
+  }
+
+  const runtime = call.runtime;
+
+  if (runtime === undefined || runtime.agent_id === null || runtime.conversation_id === "") {
+    return "the reload named no conversation to reload";
+  }
+
+  if (runtime.agent_id !== binding.agentId || runtime.conversation_id !== binding.conversationId) {
+    return "the reload named a conversation this panel is not showing";
+  }
+
+  return null;
+}
 
 /** Diagnostic sink: codes and ids, never frame bodies or secrets. */
 export type HostPathLog = (code: string, detail?: Record<string, unknown>) => void;
@@ -217,9 +331,44 @@ export function createCommandPath(options: {
   readonly log?: HostPathLog;
   /** Override for the panel-leg budget. */
   readonly replyTimeoutMs?: number;
+  /**
+   * Decide whether one validated call may run, before it reaches the core.
+   *
+   * A panel is a browser context, so the `runtime` fields it puts on a call are a
+   * claim rather than an identity: a call that names a conversation the panel is
+   * not showing has to be refused here, because the core cannot tell which panel
+   * sent it. The composition root injects this from the one place that knows the
+   * panel's trusted binding.
+   *
+   * Return `null` to allow the call, or a short English reason to refuse it. A
+   * refusal is answered on the call's own id with `REJECTED` and the engine is
+   * never asked, so nothing is dressed up as an engine answer.
+   */
+  readonly authorize?: (call: CommandCall) => string | null;
 }): CommandPath {
   const log = options.log ?? ((): void => undefined);
   const replyTimeoutMs = options.replyTimeoutMs ?? DEFAULT_REPLY_TIMEOUT_MS;
+  const authorize = options.authorize;
+
+  /**
+   * The budget one call gets on this leg.
+   *
+   * The floor covers an unanswered port. A call whose capability has a longer
+   * family ceiling (the slash commands are the slow family) gets that ceiling plus
+   * the margin above, because cutting it here would report `TIMEOUT` for work the
+   * engine is still doing -- and a `TIMEOUT` for a command that may have run is
+   * the one answer this leg must not invent. An explicitly configured budget is
+   * used as-is: a caller who names a number means it.
+   *
+   * @param call the validated call about to run
+   * @returns the milliseconds to wait for its reply
+   */
+  function budgetFor(call: CommandCall): number {
+    if (options.replyTimeoutMs !== undefined) return replyTimeoutMs;
+    if (!isCapabilityName(call.capability)) return replyTimeoutMs;
+
+    return Math.max(replyTimeoutMs, defaultTimeoutMs(call.capability) + HOST_REPLY_MARGIN_MS);
+  }
 
   const inFlight = new Map<string, PendingCommand>();
   let disposed = false;
@@ -257,6 +406,30 @@ export function createCommandPath(options: {
    * @param call the validated command
    */
   function run(callId: string, call: CommandCall): void {
+    // Reload without an injected authorizer has no trustworthy binding to check
+    // against, so it is refused: a shell that cannot say which conversation its
+    // panel shows must not reload one on the panel's word. Every other
+    // capability keeps the default policy.
+    if (options.authorize === undefined && isReloadCommand(call)) {
+      refuse(callId, "this shell cannot verify the panel's binding, so it cannot reload");
+
+      return;
+    }
+
+    // The panel's binding is checked before anything leaves this process. A call
+    // the shell cannot vouch for is refused on its own id and never reaches the
+    // core, which is the only way "the panel asked for its own conversation" can
+    // be a fact rather than a claim.
+    const refusal = authorize === undefined ? null : authorize(call);
+
+    if (refusal !== null) {
+      refuse(callId, refusal);
+
+      return;
+    }
+
+    const budget = budgetFor(call);
+
     // The budget is this leg's own: the pipe settles its in-flight commands on a
     // shorter budget and on every stop, so this one only fires when the port
     // itself went silent. Leaving the entry in the table would keep the id
@@ -265,9 +438,9 @@ export function createCommandPath(options: {
       settle(callId, {
         ok: false,
         code: "TIMEOUT",
-        detail: `no command reply within ${String(replyTimeoutMs)} ms`,
+        detail: `no command reply within ${String(budget)} ms`,
       });
-    }, replyTimeoutMs);
+    }, budget);
 
     inFlight.set(callId, { timer });
 
@@ -278,7 +451,12 @@ export function createCommandPath(options: {
     } catch (error) {
       // The port promises a failure arm rather than a rejection; if that ever
       // regresses, the panel still gets an answer instead of a hung command.
-      answer = Promise.resolve({ ok: false, code: "REJECTED", detail: describe(error) });
+      //
+      // `NOT_CONNECTED`, not `REJECTED`: the call may already be in a pipe that
+      // died before it answered, and the shared reload table reads that code as
+      // "may have run". Calling a lost link a refusal would let a reader retry a
+      // command that might have replaced the conversation.
+      answer = Promise.resolve({ ok: false, code: "NOT_CONNECTED", detail: describe(error) });
     }
 
     void answer
@@ -286,7 +464,7 @@ export function createCommandPath(options: {
         settle(callId, reply);
       })
       .catch((error: unknown) => {
-        settle(callId, { ok: false, code: "REJECTED", detail: describe(error) });
+        settle(callId, { ok: false, code: "NOT_CONNECTED", detail: describe(error) });
       });
   }
 
@@ -297,6 +475,35 @@ export function createCommandPath(options: {
     // an unrecognised kind here would make this module claim a vocabulary it
     // does not own, so the caller decides instead.
     const kind = isRecord(raw) ? raw.kind : undefined;
+
+    // The reload intent is a browser-side message: the page cannot build a
+    // command, so it names the binding it captured and this process builds the
+    // call. It runs through the same authorization and the same in-flight rule
+    // as any other command, because to the core it *is* one.
+    if (kind === "reload.invoke") {
+      if (!isRecord(raw)) return { ok: true, handled: "ignored" };
+
+      const intent = narrowReloadIntent(raw);
+
+      if (!intent.ok) return refuse(intent.callId, intent.reason);
+
+      if (inFlight.has(intent.intent.callId)) {
+        return refuse(
+          intent.intent.callId,
+          `the callId ${consoleSafe(intent.intent.callId)} is already in flight`,
+        );
+      }
+
+      run(
+        intent.intent.callId,
+        createReloadCommand({
+          agent_id: intent.intent.agentId,
+          conversation_id: intent.intent.conversationId,
+        }),
+      );
+
+      return { ok: true, handled: "command" };
+    }
 
     if (kind !== "command.invoke") return { ok: true, handled: "ignored" };
 

@@ -43,6 +43,7 @@ import {
 } from "@haruyuki/protocol";
 
 import { capabilityTable, type CapabilityTable } from "../capability-gate.js";
+import type { ReloadAvailability } from "../device.js";
 import { ENTITY_ID_CHAR_LIMIT } from "../entities.js";
 import { buildNavView, type NavBadgeReading, type NavRowSource } from "../nav.js";
 import { UNREAD_CAP, type UnreadBadge } from "../unread.js";
@@ -71,8 +72,27 @@ export const VIEW_SELECTOR_NAMES = [
   "view.queuedCount",
 ] as const;
 
+/**
+ * The names this table answers that the renderer contract does not declare.
+ *
+ * `view.reloadAvailability` is delivered to the shell's own composition, not to
+ * the signed selector list: the command advertisement is a connection fact that
+ * lives outside the session snapshot, and adding it to the contract would be a
+ * wire change. Keeping it in its own list means the contract-parity assertion in
+ * this module's test still compares the table with the contract rather than with
+ * itself, and a reader can tell at a glance which names a page is allowed to ask
+ * for.
+ */
+export const INTERNAL_VIEW_SELECTOR_NAMES = ["view.reloadAvailability"] as const;
+
+/** Every name the table answers, contract names first. */
+export const ALL_VIEW_SELECTOR_NAMES = [
+  ...VIEW_SELECTOR_NAMES,
+  ...INTERNAL_VIEW_SELECTOR_NAMES,
+] as const;
+
 /** One of the names above. */
-export type ViewSelectorName = (typeof VIEW_SELECTOR_NAMES)[number];
+export type ViewSelectorName = (typeof ALL_VIEW_SELECTOR_NAMES)[number];
 
 /**
  * What one selector run amounts to.
@@ -127,11 +147,27 @@ export interface ViewSelectorDeps {
   ) => ConversationRowView["state"] | null | undefined;
   /** The engine's reported version, for composing a capability table. */
   readonly engineVersion?: () => string | null;
+  /**
+   * Whether one agent's runtime currently advertises the reload command.
+   *
+   * This is the one view value whose owner lives outside the snapshot: the
+   * advertisement belongs to the connection that sent it, not to a conversation
+   * row, and the device entity has no slot for it. Given, the internal selector
+   * answers with it; absent, the selector answers `unknown`, which is the honest
+   * default for a table run with no device fold behind it.
+   */
+  readonly reloadAvailabilityOf?: (agentId: string) => ReloadAvailability;
 }
 
 /** The selector table. */
 export interface ViewSelectors {
-  /** The names, in contract order. */
+  /**
+   * The names this table answers: contract names first, then the internal ones.
+   *
+   * A consumer that needs the renderer's vocabulary reads
+   * {@link VIEW_SELECTOR_NAMES}; this list is the table's own surface, which is
+   * what "does this name route here" is asked against.
+   */
   readonly names: readonly string[];
   /** Whether this table answers for one name. */
   has(selector: string): boolean;
@@ -249,6 +285,20 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
   /** The snapshot, or `null` when the source itself cannot be read. */
   const snapshotOrNull = (): SessionSnapshot | null => attempt(() => deps.snapshot(), null);
 
+  /** The command advertisement for one agent, or `unknown` with no owner wired. */
+  const reloadAvailabilityOf = (agentId: string): ReloadAvailability => {
+    const read = deps.reloadAvailabilityOf;
+
+    if (read === undefined) {
+      return "unknown";
+    }
+
+    const answer = attempt(() => read(agentId), "unknown");
+
+    return answer === "supported" || answer === "unsupported" || answer === "unknown"
+      ? answer
+      : "unknown";
+  };
   /** The badge figures for one conversation, from the owner or the snapshot. */
   const badgeOf = (conversationId: string, snapshot: SessionSnapshot): BadgeReading => {
     const injected =
@@ -819,10 +869,29 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
 
       return { ok: true, value: queue === null ? 0 : queue.count };
     },
+
+    "view.reloadAvailability": (params): SelectorOutcome => {
+      // Internal: not in the renderer contract, so a page never names it. The
+      // answer is one of three words, and the generation it belongs to is the
+      // envelope's - the table stamps that on every frame, this selector does
+      // not invent one.
+      //
+      // No snapshot is read: the advertisement is a connection fact, and
+      // refusing when the snapshot is unavailable would make one owner's
+      // failure hide another owner's answer.
+      const bag = readParams(params);
+      const agentId = bag === null ? null : readId(bag["agentId"]);
+
+      if (agentId === null) {
+        return BAD_PARAMS;
+      }
+
+      return { ok: true, value: reloadAvailabilityOf(agentId) };
+    },
   };
 
   return {
-    names: VIEW_SELECTOR_NAMES,
+    names: ALL_VIEW_SELECTOR_NAMES,
 
     has(selector) {
       return typeof selector === "string" && Object.hasOwn(handlers, selector);

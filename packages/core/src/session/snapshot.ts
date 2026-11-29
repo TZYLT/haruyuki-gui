@@ -82,6 +82,25 @@ export interface SnapshotBuilder {
    * @returns the new snapshot, which is the current one from now on
    */
   next(patch: SnapshotPatch): SessionSnapshot;
+  /**
+   * Advance the revision for a value that moved outside the nine maps.
+   *
+   * A subscriber can read values no map holds - the command advertisement is
+   * one, because it belongs to the connection rather than to a session row. When
+   * only such a value moved, the revision is still what tells a subscriber that
+   * what it reads has changed: it advances while every map keeps its reference,
+   * so the frame says "re-read your selector" without republishing a row nobody
+   * touched.
+   *
+   * Deliberately separate from {@link next}: a patch that names references
+   * already in place is still not a change, and that guard is what keeps a busy
+   * fold from waking every tab. This method is the one caller that may move the
+   * revision with a snapshot whose content is the one already published, so the
+   * caller must have observed a derived reading move.
+   *
+   * @returns the new snapshot, which is the current one from now on
+   */
+  advanceDerived(): SessionSnapshot;
 }
 
 /** Message every refused write reports, so the stack trace reads as intent. */
@@ -265,6 +284,15 @@ export function createSnapshotBuilder(
       }
 
       current = candidate;
+
+      return current;
+    },
+
+    advanceDerived(): SessionSnapshot {
+      // A derived reading moved while every map kept its reference. The frozen
+      // maps are reused as they are; only the object carrying the new revision is
+      // new, which is what a subscriber compares before re-reading its selector.
+      current = Object.freeze({ ...current, revision: current.revision + 1 });
 
       return current;
     },

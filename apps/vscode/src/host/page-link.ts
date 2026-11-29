@@ -28,10 +28,17 @@
  *   the same slot helper keys every collection that answers "which document".
  */
 
+import type { ConversationTarget } from "@haruyuki/core";
 import type { PageId, SendOutcome } from "@haruyuki/ui";
 
 import { answerPanelApproval } from "./approval-answer.js";
-import { createCommandPath, createFrameForwarder, createOutbox } from "./command-path.js";
+import {
+  authorizeReload,
+  createCommandPath,
+  createFrameForwarder,
+  createOutbox,
+} from "./command-path.js";
+import type { HostOutbox } from "./command-path.js";
 import { createConversationChannel } from "./conversation-channel.js";
 import { createCompactionChannel } from "./compaction-channel.js";
 import { createTopicChannel } from "./topic-channel.js";
@@ -43,6 +50,7 @@ import type { PagePosters } from "./page-posters.js";
 import { instanceSlot } from "./page-posters.js";
 import type { ShellLog } from "./log.js";
 import type { DisplayPrefsPublished, StatusMessage } from "./panel-messages.js";
+import { reloadStateOf, type PanelReloadSync } from "./reload-sync.js";
 import { isKind, readDraftWrite, readSendRequest } from "./chat-messages.js";
 
 /** What the assembly hands over; none of it belongs to one page. */
@@ -79,6 +87,13 @@ export interface PageLinkDeps {
    * refuse; every branch above still posts an answer, so the reader sees why.
    */
   readonly draftSync?: PanelDraftSync;
+  /**
+   * The reload state shared by every document showing one conversation.
+   *
+   * Absent means this build has no shared receipt, and a reload then runs without
+   * one: the page still gets its own reply, and no mirror is told about it.
+   */
+  readonly reloadSync?: PanelReloadSync;
   readonly writable?: () => boolean;
   readonly chat?: {
     send(text: string): Promise<SendOutcome>;
@@ -132,6 +147,25 @@ export function createPageLink(
 
   const draftReader = { target: () => deps.conversation.identity, post };
   const undraft = deps.draftSync?.connect(draftReader);
+
+  // The reload receipt this document listens for. Connected before anything can
+  // post, so a document opened while a reload is running is told so on arrival
+  // rather than drawing an idle command.
+  const unreload = deps.reloadSync?.connect(draftReader);
+
+  /**
+   * The reload attempts this document started, by the call id it will hear about.
+   *
+   * Per link, not per host: an attempt belongs to the document that asked for it,
+   * and this map is what lets that document's replies become the one shared state
+   * -- and what lets its teardown mark its own attempt as having no answer without
+   * touching an attempt the successor started.
+   */
+  const attempts = new Map<
+    string,
+    { readonly target: ConversationTarget; readonly token: string }
+  >();
+
   let closed = false;
 
   const pathLog = (code: string, detail?: Record<string, unknown>): void => {
@@ -139,14 +173,45 @@ export function createPageLink(
   };
 
   // 1. Where frames and replies leave this host.
-  const outbox = createOutbox(post, pathLog);
+  //
+  // Wrapped rather than used directly: the reload receipt has to be updated from
+  // the same reply the page receives, and the reply is the only place the two facts
+  // meet. Every other message goes through untouched, which keeps this wrapper a
+  // single narrow concern instead of a second outbox.
+  const replies = createOutbox(post, pathLog);
+
+  const outbox: HostOutbox = {
+    postFrame: (channel, payload) => {
+      replies.postFrame(channel, payload);
+    },
+    postReply: (callId, reply) => {
+      const attempt = attempts.get(callId);
+
+      if (attempt !== undefined) {
+        attempts.delete(callId);
+        // The receipt is published to every document showing the binding before the
+        // sender's own reply goes out, so a mirror cannot observe the reply first
+        // and the receipt second.
+        deps.reloadSync?.settle(attempt.target, attempt.token, reloadStateOf(reply));
+      }
+
+      // The sender's draft is still settled by this reply, on its own id: the
+      // receipt is a mirror-facing fact and never a substitute for the answer.
+      replies.postReply(callId, reply);
+    },
+  };
 
   // 2. The frames, subscribed before the child is ever started -- the
   //    constraint this whole path exists for.
   const forwarder = createFrameForwarder({ host: deps.core, outbox, log: pathLog });
 
   // 3. The page's own messages, answered over the same core and outbox.
-  const commandPath = createCommandPath({ host: deps.core, outbox, log: pathLog });
+  const commandPath = createCommandPath({
+    host: deps.core,
+    outbox,
+    log: pathLog,
+    authorize: (call) => authorizeReload(call, deps.conversation.identity),
+  });
 
   // 4. The conversation feed: the identity it resolved and one page per request.
   const conversationChannel = createConversationChannel({
@@ -161,6 +226,25 @@ export function createPageLink(
   const sessionChannel = createPanelSessionChannel({
     send: (payload) => deps.core.sessionRequest(payload),
     log: deps.log,
+    // The advertisement is about a runtime, so its subscription is scoped from
+    // this link's confirmed binding rather than from what the page names.
+    identity: () => deps.conversation.identity,
+  });
+
+  // A child that was replaced has an empty store, so every subscription this
+  // document holds has to be said again to the new process. The transition into
+  // `ready` is that moment; a `ready` that does not follow a start (a repeated
+  // report of the same phase) is not a new child and is not replayed.
+  let lastPhase: string | null = null;
+  const unstatus = deps.core.onStatus?.((status) => {
+    const phase = status.phase;
+    const wasReady = lastPhase === "ready";
+
+    lastPhase = phase;
+
+    if (phase !== "ready" || wasReady) return;
+
+    sessionChannel.replay();
   });
 
   // 6. The topic route. A capability rather than a selector, so it cannot ride
@@ -292,8 +376,82 @@ export function createPageLink(
     }
   }
 
+  /**
+   * Decide whether this document sends the reload it just asked for.
+   *
+   * One attempt per conversation, across every document showing it. The decision
+   * has to happen here, before the command path, because passing a losing press on
+   * and refusing it afterwards would have already sent the command -- which is the
+   * duplicate this exists to prevent.
+   *
+   * The binding is the one this link's feed resolved, never the pair the message
+   * carries: a page states what it believes it is showing, and the host replies on
+   * the binding it can vouch for.
+   *
+   * Why there is no second check on the call id
+   *   A repeated id cannot reach the command path. An attempt on the conversation
+   *   is in flight, `begin` answers `busy`, and the press is answered here before
+   *   anything is sent -- which is exactly the "never send it twice" rule. Adding
+   *   an id check would give one fact two refusals, and a reader debugging a
+   *   refused reload would have to find out which of the two said no.
+   *
+   * Why the attempt map is per link
+   *   An attempt belongs to the document that started it: this map is what lets one
+   *   document's teardown mark its own attempt as unanswered without touching the
+   *   attempt a neighbour started. A host-wide map would let either document close
+   *   the other's command.
+   *
+   * @param raw the inbound message
+   * @returns whether this message is finished with (a losing press, answered here)
+   */
+  function claimReload(raw: unknown): boolean {
+    const sync = deps.reloadSync;
+
+    if (sync === undefined) return false;
+    if (typeof raw !== "object" || raw === null) return false;
+
+    const record = raw as Record<string, unknown>;
+
+    if (record["kind"] !== "reload.invoke") return false;
+
+    const callId = record["callId"];
+
+    // A message with no usable id is the command path's to refuse: it has its own
+    // wording for a malformed intent, and answering one here would mean two readers
+    // of the same message disagreeing about which ids are usable.
+    if (typeof callId !== "string" || callId === "") return false;
+
+    const target = deps.conversation.identity;
+
+    // No confirmed binding means no attempt: the command path refuses this on its
+    // own, with the sentence that says the target could not be checked.
+    if (target === null) return false;
+
+    const begun = sync.begin(target);
+
+    if (begun.kind === "busy") {
+      outbox.postReply(callId, {
+        ok: false,
+        code: "REJECTED",
+        detail: "a reload of this conversation is already running",
+      });
+
+      return true;
+    }
+
+    attempts.set(callId, { target, token: begun.token });
+
+    return false;
+  }
+
   const handle: PanelLink = {
     receive(raw: unknown): void {
+      // The reload intent is intercepted before the command path sees it, because
+      // the single-flight rule has to decide whether this document sends at all.
+      // A press that loses that decision must not reach the command path: letting
+      // it through and refusing afterwards would have already sent the command.
+      if (claimReload(raw)) return;
+
       // The command path answers `ignored` for the message families it does not
       // own instead of refusing them, which is what leaves the rest to the
       // dispatch below.
@@ -307,6 +465,13 @@ export function createPageLink(
 
       if (announced !== null) {
         deps.core.announce(announced.appVersion, announced.bridgeVersion);
+
+        // A document that just spoke is showing this link's conversation, so its
+        // runtime is one the host can vouch for. Declared here rather than left
+        // to the page's own subscription: the advertisement has to exist before
+        // the page asks for it, or a second document of the same conversation
+        // would open on "unknown" until something clicked.
+        sessionChannel.declareReloadInterest();
 
         // A document that just spoke is the one thing a publish is sure to
         // reach: first load, reload and reveal all arrive here.
@@ -353,6 +518,16 @@ export function createPageLink(
     dispose(): void {
       closed = true;
       undraft?.();
+      unreload?.();
+
+      // This document's own in-flight attempts, and only those: it is the link that
+      // carried them that is gone, so nothing will ever answer them. A successor's
+      // attempt has a different token and is therefore untouched.
+      for (const attempt of attempts.values()) {
+        deps.reloadSync?.fail(attempt.target, attempt.token);
+      }
+
+      attempts.clear();
 
       // This document's own entry, and only while it is still the one holding
       // the slot: a replace installs the successor before the predecessor lets
@@ -373,6 +548,7 @@ export function createPageLink(
       forwarder.dispose();
       commandPath.dispose();
       conversationChannel.dispose();
+      unstatus?.();
       sessionChannel.dispose();
       compactionChannel.dispose();
     },

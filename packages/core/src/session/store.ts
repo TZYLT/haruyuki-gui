@@ -76,6 +76,15 @@ export {
   type SessionStoreDeps,
 } from "./store-types.js";
 
+// The reload advertisement's vocabulary is named by the construction option
+// below, so it has to be reachable from the same surface. It stays types only:
+// the reading itself is produced by the device projection, never by a caller.
+export type {
+  ReloadAdvertisement,
+  ReloadAvailability,
+  ReloadAvailabilityUpdate,
+} from "./device.js";
+
 /**
  * Build one session store. The returned object satisfies the renderer contract
  * member by member; the folds behind it are the ones this package ships.
@@ -92,7 +101,63 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
   const queues = createQueueTable();
   const subagents = createSubagentTable();
   const approvals = createApprovalTable();
-  const device = createDeviceProjector();
+
+  /**
+   * Rows whose derived reading moved, per kind, for the next publication.
+   *
+   * A derived reading is a value a selector answers that no snapshot map holds;
+   * the command advertisement is the one today. It gets the same treatment as a
+   * moved row so one publication carries both.
+   */
+  const derived = new Map<SnapshotMapField, Set<string>>();
+
+  /**
+   * Whether the store itself is withdrawing every answer.
+   *
+   * `rebase` withdraws the whole batch and then answers every subscription with
+   * the new generation; publishing the batch as well would be a second answer for
+   * one event.
+   */
+  let rebasing = false;
+
+  /**
+   * The publication, installed once the tables exist.
+   *
+   * The projector is built before the publisher - it is one of the publisher's
+   * inputs - but an answer can only be withdrawn after `createSessionStore`
+   * returns, so the indirection is filled in before any caller can reach it.
+   */
+  let publishNow: () => boolean = () => false;
+
+  /** Record that one row's derived reading moved, for the next publication. */
+  function noteDerived(field: SnapshotMapField, id: string): void {
+    const ids = derived.get(field) ?? new Set<string>();
+
+    ids.add(id);
+    derived.set(field, ids);
+  }
+
+  /**
+   * The projector, wired to the one publication path.
+   *
+   * Withdrawal is the only way an advertisement moves without a device frame, so
+   * the projector reports it here and the store carries it through `publish`:
+   * the same revision and the same subscription table as a moved row, not a second
+   * notification route.
+   */
+  const device = createDeviceProjector({
+    onWithdrawn: (agentIds) => {
+      if (rebasing) {
+        return;
+      }
+
+      for (const agentId of agentIds) {
+        noteDerived("devices", agentId);
+      }
+
+      publishNow();
+    },
+  });
 
   const unread: UnreadCounter = createUnreadCounter({
     // The badge's second half belongs to the approval table, which is the only
@@ -236,6 +301,15 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
       markDirty("devices");
     }
 
+    if (reading.advertAgentId !== null) {
+      // The row may have been refused, but the answer the engine stated is a
+      // reading of its own: it is not in the snapshot, so it is reported through
+      // the derived bookkeeping and carried by the same publication a moved row
+      // would get. That is what keeps a menu from waiting for the next unrelated
+      // frame.
+      noteDerived("devices", reading.advertAgentId);
+    }
+
     if (queues.apply(change).effect === "applied") {
       markDirty("queues");
     }
@@ -275,6 +349,9 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
     snapshot: () => builder.get(),
     badgeOf: (conversationId) => unread.badgeOf(conversationId),
     conversationStateOf: (conversationId) => conversations.stateOf(conversationId),
+    // The command advertisement is the one view value whose owner lives outside
+    // the snapshot: it is a connection fact, fed by the device fold above.
+    reloadAvailabilityOf: (agentId) => device.reload.availabilityOf(agentId),
   });
 
   /**
@@ -354,6 +431,7 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
   const { publish } = createPublisher({
     builder,
     dirty,
+    derived,
     turns,
     blocks,
     conversations,
@@ -368,6 +446,23 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
     subscriptions,
     counts,
   });
+
+  // The indirection the withdrawal path needed while the publisher did not exist
+  // yet. From here on a withdrawal publishes synchronously.
+  publishNow = publish;
+
+  // The command advertisement is handed out before a single frame can arrive:
+  // the contact already answers `unknown`, and its own subscribe replays the
+  // current value, so no shell has to poll or reach into the projector. Handed
+  // out after the publisher exists so a shell that withdraws inside this call
+  // still gets one publication, not a movement that waits for the next frame.
+  if (deps.onReloadAdvertisement !== undefined) {
+    try {
+      deps.onReloadAdvertisement(device.reload);
+    } catch {
+      // A shell sink that throws costs that shell's menu, not the session.
+    }
+  }
 
   const store: SessionStore = {
     getSnapshot(): SessionSnapshot {
@@ -599,6 +694,23 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
         // below already carry the revision they would read. The suppression table
         // is deliberately kept - the tail of the stream is about to be re-sent.
         const next = subscriptions.epoch + 1;
+
+        // Withdraw the command advertisement first: it is a statement about the
+        // link that just ended, and a page that re-reads during the re-answer
+        // below must not see the old `supported` beside the new generation.
+        // Until a device frame arrives on the new connection, `unknown` is the
+        // only honest answer.
+        //
+        // The batch withdrawal is not published separately: the re-answer below
+        // is this event's one publication, so a close that already withdrew one
+        // agent must not cost a second frame here.
+        rebasing = true;
+
+        try {
+          device.reload.rebind();
+        } finally {
+          rebasing = false;
+        }
 
         builder.next({ epoch: next });
         subscriptions.rebaseEpoch(next);

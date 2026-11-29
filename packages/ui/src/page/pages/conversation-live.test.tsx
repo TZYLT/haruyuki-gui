@@ -8,7 +8,7 @@
  * and the draft that survives both.
  */
 
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -17,6 +17,7 @@ import type { Block } from "@haruyuki/protocol";
 import {
   ConversationTransportProvider,
   type ConversationTransport,
+  type ReloadCommandResult,
 } from "../conversation-transport.js";
 import { ConversationFeedProvider, type ConversationFeedValue } from "../conversation-feed.js";
 import { LiveFeedProvider, type LiveFeedReading, type LiveFeedValue } from "../live-feed.js";
@@ -26,6 +27,7 @@ import { Composer } from "../composer/index.js";
 import { createDraftShare, type DraftShare } from "../drafts/index.js";
 
 import { conversationPage } from "./conversation.js";
+import { ConversationCommandFeedback } from "./conversation-command-feedback.js";
 import { useConversationLive, type ConversationLiveOptions } from "./conversation-live.js";
 
 /** A text block, which is what an answer is made of. */
@@ -384,14 +386,19 @@ function LiveHarness(props: { readonly options: ConversationLiveOptions }): Reac
   const live = useConversationLive(props.options, []);
 
   return (
-    <Composer
-      value={live.draft}
-      onChange={live.setDraft}
-      onSend={live.submit}
-      onStop={live.composer.stop}
-      state={live.composer.state}
-      locked={live.locked}
-    />
+    <>
+      {/* The same banner the page renders, fed by the same reading: a case that
+          asserts the refusal is visible has to look where the reader does. */}
+      <ConversationCommandFeedback live={live} />
+      <Composer
+        value={live.draft}
+        onChange={live.setDraft}
+        onSend={live.submit}
+        onStop={live.composer.stop}
+        state={live.composer.state}
+        locked={live.locked}
+      />
+    </>
   );
 }
 
@@ -476,7 +483,7 @@ describe("the compaction entry", () => {
     expect(harness.compaction).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["/compact 3", "/compact --force", "/COMPACT", "/compactx", "/help"])(
+  it.each(["/tmp/test", "/compact\nsecond line", " /help"])(
     "sends %s as an ordinary message",
     (text) => {
       const harness = mountLive(text);
@@ -485,7 +492,18 @@ describe("the compaction entry", () => {
         screen.getByTestId("composer-send").click();
       });
 
-      expect(harness.sent).toEqual([text]);
+      expect(harness.sent).toEqual([text.trim()]);
+      expect(harness.compaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["/compact 3", "/compact --force"])(
+    "keeps %s without sending or requesting a compaction",
+    (text) => {
+      const harness = mountLive(text);
+      fireEvent.click(screen.getByTestId("composer-send"));
+      expect(harness.share.get("conv-1")).toBe(text);
+      expect(harness.sent).toEqual([]);
       expect(harness.compaction).not.toHaveBeenCalled();
     },
   );
@@ -515,6 +533,157 @@ describe("the compaction entry", () => {
     expect(harness.compaction).not.toHaveBeenCalled();
     expect(harness.sent).toEqual([]);
     expect(input.value).toBe("/compact");
+  });
+});
+
+function pendingReload(): {
+  readonly promise: Promise<ReloadCommandResult>;
+  readonly resolve: (result: ReloadCommandResult) => void;
+} {
+  let resolve!: (result: ReloadCommandResult) => void;
+  const promise = new Promise<ReloadCommandResult>((settle) => {
+    resolve = settle;
+  });
+  return { promise, resolve };
+}
+
+describe("commands from the conversation page", () => {
+  it("opens the same list through help that typing a slash exposes", async () => {
+    const shell = transport({ readDraft: () => Promise.resolve("/help") });
+    mount({ transport: shell.value });
+    await waitFor(() => expect(screen.getByDisplayValue("/help")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("composer-send"));
+
+    expect(screen.getByRole("listbox", { name: "命令" })).toBeTruthy();
+    expect(screen.getByText("压缩此会话")).toBeTruthy();
+    expect(screen.queryByText("/reload")).toBeNull();
+    expect(shell.sent).toEqual([]);
+  });
+
+  it("offers one explicit message send for an unknown command", async () => {
+    const shell = transport({ readDraft: () => Promise.resolve("/compactx") });
+    mount({ transport: shell.value });
+    await waitFor(() => expect(screen.getByDisplayValue("/compactx")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("composer-send"));
+
+    expect(screen.getByText("未知命令")).toBeTruthy();
+    expect(shell.sent).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "按普通消息发送" }));
+    expect(shell.sent).toEqual(["/compactx"]);
+  });
+
+  it("shows a real reload receipt and preserves edits made after submission", async () => {
+    const job = pendingReload();
+    const run = vi.fn(() => job.promise);
+    const shell = transport({
+      readDraft: () => Promise.resolve("/reload"),
+      reload: { scopeKey: "agent:conv-1", availability: "supported", run },
+    });
+    mount({ transport: shell.value });
+    await waitFor(() => expect(screen.getByDisplayValue("/reload")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("composer-send"));
+    fireEvent.click(screen.getByTestId("composer-send"));
+
+    expect(screen.getByText("正在重载…")).toBeTruthy();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(shell.sent).toEqual([]);
+    fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "new draft" } });
+    await act(async () => job.resolve({ kind: "completed", output: "Engine reload complete" }));
+
+    expect(screen.getByText("Engine reload complete")).toBeTruthy();
+    expect(screen.getByDisplayValue("new draft")).toBeTruthy();
+    expect(shell.draftsWritten).not.toContainEqual(["conv-1", ""]);
+  });
+
+  it("shows a host-owned pending reload and leaves that request with its initiator", async () => {
+    const run = vi.fn(() => Promise.resolve<ReloadCommandResult>({ kind: "unknown" }));
+    const shell = transport({
+      readDraft: () => Promise.resolve("/reload"),
+      reload: {
+        scopeKey: "agent:conv-1",
+        availability: "supported",
+        receipt: { state: { kind: "pending" } },
+        run,
+      },
+    });
+    mount({ transport: shell.value });
+    await waitFor(() => expect(screen.getByDisplayValue("/reload")).toBeTruthy());
+    fireEvent.click(screen.getByTestId("composer-send"));
+
+    expect(screen.getByText("正在重载…")).toBeTruthy();
+    expect(run).not.toHaveBeenCalled();
+    expect(shell.draftsWritten).toEqual([]);
+  });
+});
+
+describe("reload state for two panes", () => {
+  it("shares one pending request within a binding and isolates other conversations", async () => {
+    const share = createDraftShare();
+    const job = pendingReload();
+    const run = vi.fn(() => job.promise);
+    const otherRun = vi.fn(() => Promise.resolve<ReloadCommandResult>({ kind: "unknown" }));
+    share.set("conv-a", "/reload");
+    share.set("conv-b", "draft B");
+
+    function Pane({ id, active }: { id: string; active: boolean }): ReactElement {
+      const shell = transport({ conversationId: id });
+      const live = useConversationLive(
+        {
+          ...shell.value,
+          drafts: share,
+          active,
+          reload: {
+            scopeKey: id,
+            availability: "supported",
+            run: id === "conv-a" ? run : otherRun,
+          },
+        },
+        [],
+      );
+      return (
+        <div data-testid={`${id}:${active}`}>
+          <ConversationCommandFeedback live={live} />
+          <button type="button" onClick={live.submit}>
+            Submit
+          </button>
+        </div>
+      );
+    }
+
+    function panes(writerId: string): ReactElement {
+      return (
+        <LocaleProvider locale="en">
+          <LiveFeedProvider value={liveWith([])}>
+            <Pane id={writerId} active />
+            <Pane id="conv-a" active={false} />
+            <Pane id="conv-b" active={false} />
+          </LiveFeedProvider>
+        </LocaleProvider>
+      );
+    }
+
+    const view = render(panes("conv-a"));
+
+    const writer = within(screen.getByTestId("conv-a:true"));
+    const mirror = within(screen.getByTestId("conv-a:false"));
+    const other = within(screen.getByTestId("conv-b:false"));
+    fireEvent.click(writer.getByRole("button"));
+    fireEvent.click(writer.getByRole("button"));
+
+    expect(writer.getByText("Reloading…")).toBeTruthy();
+    expect(mirror.getByText("Reloading…")).toBeTruthy();
+    expect(other.queryByText("Reloading…")).toBeNull();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(otherRun).not.toHaveBeenCalled();
+
+    view.rerender(panes("conv-b"));
+    await act(async () => job.resolve({ kind: "completed", output: null }));
+
+    expect(mirror.getByText("Reload completed.")).toBeTruthy();
+    expect(other.queryByText("Reload completed.")).toBeNull();
+    expect(within(screen.getByTestId("conv-b:true")).queryByText("Reload completed.")).toBeNull();
+    expect(share.get("conv-a")).toBe("");
+    expect(share.get("conv-b")).toBe("draft B");
   });
 });
 
@@ -675,5 +844,64 @@ describe("the compaction entry on an unbound page", () => {
     });
 
     expect(box.value).toBe("/compact");
+  });
+});
+
+describe("a command typed with arguments", () => {
+  it("refuses the line instead of running or sending it, and keeps it", async () => {
+    const harness = mountLive("");
+
+    const input = screen.getByTestId("composer-input") as HTMLTextAreaElement;
+
+    await act(async () => {
+      input.dispatchEvent(new Event("focus", { bubbles: true }));
+    });
+
+    // Typing, the way the reader does it. The draft is controlled, so the
+    // prototype setter is what makes the element look changed.
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+
+      setter?.call(input, "/compact invalid-arg");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    // No candidate list over a finished command line: a row there would have
+    // been written over the draft on Enter and taken the argument with it.
+    expect(screen.queryByTestId("composer-commands")).toBeNull();
+
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+
+    // The routing the reader needs: neither the compaction nor a message left
+    // the page. Both counters are zero, and this is an actual call count rather
+    // than a rendering fact.
+    expect(harness.compaction).not.toHaveBeenCalled();
+    expect(harness.sent).toEqual([]);
+
+    // The refusal is visible, and the line is still the reader's to fix.
+    await waitFor(() => {
+      expect(screen.getByText("去掉参数后再试。")).toBeTruthy();
+    });
+
+    expect((screen.getByTestId("composer-input") as HTMLTextAreaElement).value).toBe(
+      "/compact invalid-arg",
+    );
+    expect(harness.share.get("conv-1")).toBe("/compact invalid-arg");
+    // And the draft was not cleared on the way out.
+    expect(harness.written).not.toContainEqual(["conv-1", ""]);
+  });
+
+  it("runs a bare command the reader finished with a space", async () => {
+    const harness = mountLive("/compact ");
+
+    await act(async () => {
+      screen.getByTestId("composer-send").click();
+    });
+
+    // The trailing space is not an argument: the command runs as typed.
+    expect(harness.compaction).toHaveBeenCalledTimes(1);
+    expect(harness.sent).toEqual([]);
   });
 });

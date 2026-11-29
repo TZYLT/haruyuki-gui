@@ -26,6 +26,7 @@ export {
 } from "./validate.js";
 
 export { CONTROL_AGENT_ID, createCommandDispatcher } from "./dispatch.js";
+export { createReloadAvailabilitySync, createReloadCommand, isReloadCommand } from "./reload.js";
 export type {
   CommandDispatcher,
   CommandDispatcherOptions,

@@ -19,10 +19,12 @@ import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { CompactionPhase } from "@haruyuki/core/compaction";
-import { useConversationTransport } from "@haruyuki/ui";
+import { useConversationTransport, type ReloadCommandResult } from "@haruyuki/ui";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
 import { ConversationTransportHost, type TransportBridge } from "../conversation-transport-host.js";
+import { createReloadAvailabilityStore } from "../reload-availability.js";
+import { engineReady } from "../runtime-wiring.js";
 
 /** The conversation these cases compact. */
 const CONVERSATION = "conversation-1";
@@ -238,5 +240,172 @@ describe("a compaction reply whose verdict is not a boolean", () => {
     await waitFor(() => expect(onPhase).toHaveBeenCalledTimes(1));
 
     expect(onPhase.mock.calls[0]?.[0]).toEqual(UNREADABLE);
+  });
+});
+
+/**
+ * A pane whose binding was revoked by a restart, without the pane moving.
+ *
+ * The defect this covers: a restart clears every claim in the main process, and a
+ * pane whose agent and conversation did not change has nothing that would make it
+ * ask again -- so it kept no binding and refused an action the user can plainly see.
+ * The signal it follows now is the shell's own engine flag, and what is checked here
+ * is the whole consequence rather than the flag: the pane claims again, and the
+ * reload it then runs carries the token from the *new* claim.
+ */
+describe("a pane that outlives a restart", () => {
+  /** A bridge that grants claims in order and answers a reload. */
+  function createRestartBridge(): {
+    readonly bridge: TransportBridge;
+    readonly invoke: ReturnType<typeof vi.fn>;
+    readonly issued: string[];
+  } {
+    const issued: string[] = [];
+    let claims = 0;
+
+    const invoke = vi.fn(async (channel: string, payload?: unknown) => {
+      if (channel === BRIDGE_CHANNEL_NAMES.conversationBind) {
+        const request = payload as { readonly kind?: string };
+
+        if (request.kind === "release") return { ok: true };
+
+        claims += 1;
+
+        const token = `token-${String(claims)}`;
+
+        issued.push(token);
+
+        return { ok: true, token };
+      }
+
+      if (channel === BRIDGE_CHANNEL_NAMES.commandInvoke) {
+        return { ok: true, completion: "answered", data: { output: "reloaded" } };
+      }
+
+      return { ok: false, code: "REJECTED" };
+    });
+
+    return { bridge: { invoke }, invoke, issued };
+  }
+
+  /** A page stub that runs the reload action and reports what it got. */
+  function ReloadProbe({
+    onResult,
+  }: {
+    readonly onResult: (result: ReloadCommandResult) => void;
+  }): ReactElement {
+    const transport = useConversationTransport();
+
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          const action = transport.reload;
+
+          if (action === undefined) throw new Error("the pane offered no reload action");
+
+          void action.run().then(onResult);
+        }}
+      >
+        reload
+      </button>
+    );
+  }
+
+  /** How many claim requests one bridge recorded. */
+  function claimCount(invoke: ReturnType<typeof vi.fn>): number {
+    return invoke.mock.calls.filter(
+      ([channel, payload]) =>
+        channel === BRIDGE_CHANNEL_NAMES.conversationBind &&
+        (payload as { readonly kind?: string }).kind === "claim",
+    ).length;
+  }
+
+  /** The reload envelopes one bridge recorded, in order. */
+  function reloadsOf(
+    invoke: ReturnType<typeof vi.fn>,
+  ): Array<{ readonly token: string; readonly agentId: string; readonly conversationId: string }> {
+    return invoke.mock.calls
+      .filter(([channel]) => channel === BRIDGE_CHANNEL_NAMES.commandInvoke)
+      .map(
+        ([, payload]) =>
+          (
+            payload as {
+              readonly desktopReload?: {
+                readonly token: string;
+                readonly agentId: string;
+                readonly conversationId: string;
+              };
+            }
+          ).desktopReload,
+      )
+      .filter((envelope): envelope is NonNullable<typeof envelope> => envelope !== undefined);
+  }
+
+  it("claims again after the engine comes back, and runs the reload on the new token", async () => {
+    const { bridge, invoke, issued } = createRestartBridge();
+
+    // The shell's handshake is accepted and an engine was reachable when the pane
+    // mounted; then it went away and came back. This is the sequence the main
+    // process's revocation of every claim follows.
+    engineReady.setBridgeAccepted();
+    engineReady.setRuntimeReady(true);
+
+    const results: ReloadCommandResult[] = [];
+    const reload = createReloadAvailabilityStore({ bridge, instanceId: "reload" });
+
+    render(
+      <ConversationTransportHost
+        bridge={bridge}
+        conversationId={CONVERSATION}
+        agentId={WINDOW_OWNER}
+        tabId="tab-1"
+        reload={reload}
+      >
+        <ReloadProbe onResult={(result) => results.push(result)} />
+      </ConversationTransportHost>,
+    );
+
+    await waitFor(() => {
+      expect(claimCount(invoke)).toBe(1);
+    });
+
+    // The runtime goes away. Nothing about the pane moved, which is the whole
+    // problem: the claim it held is gone in the main process.
+    act(() => {
+      engineReady.setRuntimeReady(false);
+    });
+
+    // And comes back. Now the pane has to ask again -- and the main process verifies
+    // the pair from scratch, which is why the second answer carries a new token.
+    act(() => {
+      engineReady.setRuntimeReady(true);
+    });
+
+    await waitFor(() => {
+      // Mount, then the close, then the return: the pane asked again each time
+      // rather than keeping a claim the main process had already dropped.
+      expect(claimCount(invoke)).toBe(3);
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByText("reload"));
+    });
+
+    await waitFor(() => {
+      expect(results).toHaveLength(1);
+    });
+
+    // The command ran, and it carried the token from the claim that is current --
+    // the one the last answer issued, not the one the restart revoked.
+    expect(reloadsOf(invoke)).toEqual([
+      { token: issued.at(-1), agentId: WINDOW_OWNER, conversationId: CONVERSATION },
+    ]);
+    expect(issued.at(-1)).toBe("token-3");
+    expect(results[0]).toEqual({ kind: "completed", output: "reloaded" });
+
+    act(() => {
+      engineReady.setRuntimeReady(false);
+    });
   });
 });

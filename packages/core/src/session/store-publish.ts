@@ -38,6 +38,16 @@ export type PublisherDeps = {
   readonly builder: SnapshotBuilder;
   /** The fields the next publication carries; this module clears it. */
   readonly dirty: Set<SnapshotMapField>;
+  /**
+   * Rows whose derived reading moved since the last publication, per kind.
+   *
+   * A derived reading is a value a selector answers that no snapshot map holds -
+   * the command advertisement is the one today. It can move while the row's
+   * published entity stays the same, most sharply when the device row itself was
+   * refused, so it has its own bookkeeping. Like {@link dirty} this module
+   * consumes and clears it: one movement is carried by exactly one publication.
+   */
+  readonly derived: Map<SnapshotMapField, Set<string>>;
   readonly turns: TurnTable;
   readonly blocks: BlockTable;
   readonly conversations: ConversationTable;
@@ -76,6 +86,7 @@ export function createPublisher(deps: PublisherDeps): Publisher {
   const {
     builder,
     dirty,
+    derived,
     turns,
     blocks,
     conversations,
@@ -475,9 +486,14 @@ export function createPublisher(deps: PublisherDeps): Publisher {
   /**
    * Republish what moved and tell the subscriptions that read it. A publication
    * with nothing new is not a revision: no subscriber is woken.
+   *
+   * Two kinds of movement count: a row the snapshot holds, and a derived reading
+   * a selector answers from outside the snapshot (the command advertisement).
+   * The second one is why this can advance a revision with no patch at all - the
+   * revision states what a subscriber reads, and a derived reading is read.
    */
   const publish = (): boolean => {
-    if (dirty.size === 0) {
+    if (dirty.size === 0 && derived.size === 0) {
       return false;
     }
 
@@ -487,14 +503,37 @@ export function createPublisher(deps: PublisherDeps): Publisher {
 
     dirty.clear();
 
-    if (fields.length === 0) {
-      return false;
+    // One report for both kinds, so a change that moves a row and a derived
+    // reading of that row is one publication and one wake-up per subscriber.
+    const report = new Map<SnapshotMapField, readonly string[]>(moved);
+
+    for (const [field, ids] of derived) {
+      const known = new Set(report.get(field) ?? []);
+
+      for (const id of ids) {
+        known.add(id);
+      }
+
+      if (known.size > 0) {
+        report.set(field, [...known]);
+      }
     }
 
-    builder.next(patch);
+    derived.clear();
+
+    if (fields.length > 0) {
+      builder.next(patch);
+    }
 
     if (builder.revision === before) {
-      return false;
+      if (report.size === 0) {
+        return false;
+      }
+
+      // Nothing in the snapshot moved, but a derived reading did. The revision
+      // still has to advance: it is the field a subscriber compares before
+      // re-reading, and a frame carrying the old one is dropped.
+      builder.advanceDerived();
     }
 
     // Only the watchers of what moved are told, and only after the revision they
@@ -504,7 +543,7 @@ export function createPublisher(deps: PublisherDeps): Publisher {
     // wake every subscriber of it - a page watching one conversation would be
     // re-run because another conversation's turn arrived - and at a few hundred
     // changes a second that is the whole window re-rendering per change.
-    const sent = subscriptions.notify(Object.fromEntries(moved));
+    const sent = subscriptions.notify(Object.fromEntries(report));
 
     // Every live subscription this publication did not have to answer: nothing it
     // reads moved. A change that touches one conversation must not cost a frame

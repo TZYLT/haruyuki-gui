@@ -5,7 +5,7 @@
  *   `params` is persisted in the host's layout document and handed back on
  *   restore, so anything put there becomes part of what the host writes to disk:
  *   a function would be dropped, and a handle would be a lie about what survives a
- *   reload. The four verbs below are session state, which is exactly what the
+ *   reload. The verbs below are session state, which is exactly what the
  *   feed and display-preference contexts already carry.
  *
  * Why the shell supplies the conversation id
@@ -24,6 +24,7 @@ import { createContext, useContext, type ReactElement, type ReactNode } from "re
 
 import type { CompactionFailure, CompactionPhase } from "@haruyuki/core/compaction";
 
+import type { CommandSupport } from "./conversation-commands.js";
 import type { SendOutcome } from "./use-composer.js";
 
 /**
@@ -69,6 +70,25 @@ function unavailableCompaction(reason: string): CompactionPhase {
   return { kind: "failed", failure };
 }
 
+/** A reply from the host for the conversation that initiated the command. */
+export type ReloadCommandResult =
+  | { readonly kind: "completed"; readonly output: string | null }
+  | { readonly kind: "refused"; readonly reason: string | null }
+  | { readonly kind: "unknown" };
+
+export type ReloadCommandState = { readonly kind: "pending" } | ReloadCommandResult;
+
+/** The reload action and the availability advertised for its current binding. */
+export interface ReloadTransport {
+  /** Identifies the binding in shared view state and is stable across mirrors. */
+  readonly scopeKey: string;
+  readonly availability: CommandSupport;
+  /** The host's shared receipt when each pane runs in its own document. */
+  readonly receipt?: { readonly state: ReloadCommandState | null };
+  /** Capture the host's current binding when creating the action. */
+  readonly run: () => Promise<ReloadCommandResult>;
+}
+
 /** The verbs a conversation page calls. */
 export interface ConversationTransport {
   /**
@@ -104,6 +124,7 @@ export interface ConversationTransport {
    * page that calls it where it is absent gets a refusal rather than a throw.
    */
   readonly compact?: CompactionTransport;
+  readonly reload?: ReloadTransport;
 }
 
 /**

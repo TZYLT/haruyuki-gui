@@ -25,19 +25,24 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { eventFrame, makeReader, responseFrame, SILENT, UNTRACKED } from "./channel-test-support";
-import type { Channel } from "./types";
+import type { Channel, EngineEventFrame } from "./types";
+import type { ChannelOpenContext } from "./pool";
 import type { CommandResult } from "./types";
 import {
   AGENTS,
   answered,
   endpointFor,
+  MODELLED,
   openChannel,
   releaseRigs,
   rigOf,
   stateOf,
   tracked,
 } from "./wiring-rig";
-import type { TransportOpener, WiredChannel } from "./wiring";
+import { makeSocketDouble } from "./scripted-harness";
+import { createTransport } from "./transport";
+import type { EngineTransport } from "./transport";
+import type { ConnectionClosed, TransportOpener, WiredChannel } from "./wiring";
 import {
   CLIENT_MODULE_NAME,
   createWiredChannelFactory,
@@ -474,5 +479,197 @@ describe("endpoint seam, as the wiring observes it", () => {
     expect(JSON.stringify(rig.connection(AGENTS[0]).socket.sent)).not.toContain(
       endpointFor(AGENTS[0]).token,
     );
+  });
+});
+
+/* --- A connection ending ------------------------------------------------- */
+
+/** One connection the close rig dialed, and the socket a scripted case drives. */
+interface Dialed {
+  readonly agentId: string;
+  readonly socket: ReturnType<typeof makeSocketDouble>;
+  readonly transport: EngineTransport;
+}
+
+/**
+ * A factory wired for the close cases: the real transport over a scripted socket,
+ * and the close callback recorded instead of reaching a shell.
+ *
+ * The rig in `wiring-rig.ts` is the production-shape harness for everything else;
+ * it has no place for a callback, so this one builds the factory directly. It
+ * still dials through `createTransport`, the implementation `openTransport` wraps.
+ *
+ * @returns the factory, the recorded events, the dialed connections and helpers
+ */
+function closeRig(): {
+  readonly factory: ReturnType<typeof createWiredChannelFactory>;
+  readonly events: ConnectionClosed[];
+  readonly dialed: Dialed[];
+  open(agentId: string): WiredChannel;
+  settle(): Promise<void>;
+} {
+  const events: ConnectionClosed[] = [];
+  const dialed: Dialed[] = [];
+  let pendingAgent: string | null = null;
+
+  const factory = createWiredChannelFactory(
+    { endpoint: null },
+    {
+      open: (url, token) => {
+        void url;
+        void token;
+        const socket = makeSocketDouble();
+        const transport = createTransport(socket.socket, {});
+        const agentId = pendingAgent ?? "";
+
+        dialed.push({ agentId, socket, transport });
+
+        return Promise.resolve(transport);
+      },
+      reader: makeReader(),
+      knownEventTypes: MODELLED,
+      onClosed: (event) => events.push(event),
+    },
+  );
+
+  const open = (agentId: string): WiredChannel => {
+    pendingAgent = agentId;
+
+    try {
+      const context: ChannelOpenContext = {
+        agentId,
+        conversationId: undefined,
+        endpoint: endpointFor(agentId),
+        clock: undefined,
+      };
+
+      return factory(context) as WiredChannel;
+    } finally {
+      pendingAgent = null;
+    }
+  };
+
+  return {
+    factory,
+    events,
+    dialed,
+    open,
+    settle: async () => {
+      // The injected opener resolves immediately; two microtask turns are what
+      // the factory's `then` needs, the same count `wiring-rig` uses.
+      await Promise.resolve();
+      await Promise.resolve();
+    },
+  };
+}
+
+describe("a connection ending reaches the shell", () => {
+  it("reports the caller's close once, with the agent and the connection identity", async () => {
+    const rig = closeRig();
+    const channel = rig.open("ada");
+    await rig.settle();
+
+    expect(rig.events).toHaveLength(0);
+
+    channel.close();
+
+    expect(rig.events).toHaveLength(1);
+    expect(rig.events[0]?.agentId).toBe("ada");
+    expect(rig.events[0]?.requested).toBe(true);
+    expect(rig.events[0]?.connectionId).toBe(stateOf(channel).connectionId);
+    expect(rig.events[0]?.reason.length).toBeGreaterThan(0);
+
+    // A second close is the same ending, not a second one: a page must not be
+    // told twice, and a publication behind this callback must not run twice.
+    channel.close();
+
+    expect(rig.events).toHaveLength(1);
+  });
+
+  it("reports a peer close once, and the caller's later close says nothing", async () => {
+    const rig = closeRig();
+    const channel = rig.open("ada");
+    await rig.settle();
+
+    rig.dialed[0]?.socket.emitClose("peer went away");
+
+    expect(rig.events).toHaveLength(1);
+    expect(rig.events[0]?.agentId).toBe("ada");
+    expect(rig.events[0]?.requested).toBe(false);
+    expect(rig.events[0]?.reason).toBe("peer went away");
+
+    channel.close();
+
+    expect(rig.events).toHaveLength(1);
+  });
+
+  it("does not let a replaced connection's late close withdraw its taker-over", async () => {
+    const rig = closeRig();
+    const first = rig.open("ada");
+    await rig.settle();
+    const second = rig.open("ada");
+    await rig.settle();
+
+    expect(rig.events).toHaveLength(0);
+    expect(stateOf(first).connectionId).not.toBe(stateOf(second).connectionId);
+
+    // The old socket closes late. It is about a connection nobody reads any more,
+    // so it must not withdraw the answer the newer connection owns.
+    rig.dialed[0]?.socket.emitClose("late close");
+
+    expect(rig.events).toHaveLength(0);
+
+    // The taker-over still reports its own ending, once.
+    second.close();
+
+    expect(rig.events).toHaveLength(1);
+    expect(rig.events[0]?.connectionId).toBe(stateOf(second).connectionId);
+
+    // And the replaced channel's own close is silent too.
+    first.close();
+
+    expect(rig.events).toHaveLength(1);
+  });
+
+  it("closes a socket that arrived after the channel was closed, and reports nothing", async () => {
+    const rig = closeRig();
+    const channel = rig.open("ada");
+
+    channel.close();
+    await rig.settle();
+
+    // The dial resolved after the close: nothing was attached to it and the
+    // socket was closed on arrival.
+    expect(stateOf(channel).transport()).toBeNull();
+    expect(rig.dialed[0]?.transport.isOpen).toBe(false);
+
+    // A channel that never opened never owned the agent, so its close is not a
+    // reason to withdraw an advertisement that may belong to a live connection.
+    expect(rig.events).toHaveLength(0);
+  });
+
+  it("drops a frame from a socket the newer connection has replaced", async () => {
+    const rig = closeRig();
+    const first = rig.open("ada");
+    const firstEvents: EngineEventFrame[] = [];
+
+    first.onEvent((frame) => firstEvents.push(frame));
+    await rig.settle();
+
+    const second = rig.open("ada");
+    const secondEvents: EngineEventFrame[] = [];
+
+    second.onEvent((frame) => secondEvents.push(frame));
+    await rig.settle();
+
+    // The replaced socket still delivers: folding it would revive a value the
+    // newer connection is about to replace.
+    rig.dialed[0]?.socket.emitMessage(eventFrame("test.ping", { seq: 1 }));
+
+    expect(firstEvents).toHaveLength(0);
+
+    rig.dialed[1]?.socket.emitMessage(eventFrame("test.ping", { seq: 2 }));
+
+    expect(secondEvents).toHaveLength(1);
   });
 });

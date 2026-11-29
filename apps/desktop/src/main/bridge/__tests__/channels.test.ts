@@ -89,6 +89,10 @@ describe("bridge channel names", () => {
         BRIDGE_CHANNEL_NAMES.draftRead,
         BRIDGE_CHANNEL_NAMES.draftWrite,
         BRIDGE_CHANNEL_NAMES.commandInvoke,
+        // One pane's claim on the conversation it shows. The main process verifies
+        // the pair and answers a token, so the renderer never restates a target
+        // that the shell would have to take on trust.
+        BRIDGE_CHANNEL_NAMES.conversationBind,
         // The renderer's one-way diagnostic route: a short code and counters, so a
         // fault inside that process leaves a line in the log a support bundle
         // collects instead of only a console message nobody gathers.

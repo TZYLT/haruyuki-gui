@@ -214,4 +214,185 @@ describe("webview bridge", () => {
     await expect(answer).resolves.toEqual({ ok: true, completion: "accepted" });
     expect(bridge.stats().refused).toBe(1);
   });
+
+  it("sends a reload as an intent and settles it on the same call id", async () => {
+    const { api, posted } = createApi();
+    const bridge = createWebviewBridge({ api });
+
+    bridge.receive(BOOT);
+
+    const answer = bridge.invokeReload({ agentId: "agent-a", conversationId: "conv-a" });
+    const intent = posted.at(-1);
+
+    // Two ids the host will check against its own binding, and no command
+    // envelope: that type lives in a Node package this bundle cannot import.
+    expect(intent).toEqual({
+      kind: "reload.invoke",
+      callId: "wv-1",
+      agentId: "agent-a",
+      conversationId: "conv-a",
+    });
+
+    bridge.receive({
+      kind: "command.reply",
+      callId: "wv-1",
+      reply: { ok: true, completion: "answered", data: { output: "reloaded" } },
+    });
+
+    await expect(answer).resolves.toEqual({
+      ok: true,
+      completion: "answered",
+      data: { output: "reloaded" },
+    });
+  });
+
+  it("answers a reload with a failure arm when the page has no host", async () => {
+    const bridge = createWebviewBridge({ api: null });
+
+    await expect(
+      bridge.invokeReload({ agentId: "agent-a", conversationId: "conv-a" }),
+    ).resolves.toMatchObject({ ok: false, code: "SEND_FAILED" });
+  });
+
+  it("refuses a reply that arrives before any reload was sent", async () => {
+    const { api } = createApi();
+    const bridge = createWebviewBridge({ api });
+
+    bridge.receive(BOOT);
+    bridge.receive({
+      kind: "command.reply",
+      callId: "wv-1",
+      reply: { ok: true, completion: "answered", data: { output: "nobody asked" } },
+    });
+
+    expect(bridge.stats().refused).toBe(1);
+  });
+});
+
+/**
+ * The host's shared reload receipt.
+ *
+ * A second document showing the same conversation cannot see a reload it did not
+ * start, so the host keeps the state and pushes it here. What the bridge must do is
+ * narrow it, keep the newest one per binding, and refuse anything it cannot read.
+ */
+describe("the host's reload receipt", () => {
+  /** One receipt message, as the host posts it. */
+  function receipt(options: {
+    agentId?: string;
+    conversationId?: string;
+    seq?: number;
+    state?: unknown;
+  }): unknown {
+    return {
+      kind: "reload.state",
+      agentId: options.agentId ?? "agent-a",
+      conversationId: options.conversationId ?? "conv-a",
+      seq: options.seq ?? 1,
+      // `state` is present in every case, and `null` is one of its values, so a
+      // default here would erase the message that clears a receipt.
+      state: "state" in options ? options.state : { kind: "pending" },
+    };
+  }
+
+  it("keeps the receipt the host posted", () => {
+    const { api } = createApi();
+    const bridge = createWebviewBridge({ api });
+
+    bridge.receive(BOOT);
+    bridge.receive(receipt({ seq: 3, state: { kind: "completed", output: "reloaded" } }));
+
+    expect(bridge.lastReloadState()).toMatchObject({
+      agentId: "agent-a",
+      conversationId: "conv-a",
+      seq: 3,
+      state: { kind: "completed", output: "reloaded" },
+    });
+  });
+
+  it("re-renders a subscriber when a receipt arrives", () => {
+    const { api } = createApi();
+    const bridge = createWebviewBridge({ api });
+    const listener = vi.fn();
+
+    bridge.receive(BOOT);
+
+    const before = bridge.lastReloadState();
+
+    bridge.subscribe(listener);
+    bridge.receive(receipt({ seq: 1 }));
+
+    expect(before).toBeNull();
+    expect(listener).toHaveBeenCalled();
+    expect(bridge.lastReloadState()).not.toBeNull();
+  });
+
+  it("drops a receipt older than the one already held for its binding", () => {
+    const { api } = createApi();
+    const bridge = createWebviewBridge({ api });
+
+    bridge.receive(BOOT);
+    bridge.receive(receipt({ seq: 5, state: { kind: "completed", output: "new" } }));
+    bridge.receive(receipt({ seq: 4, state: { kind: "pending" } }));
+
+    // An older moment must not be drawn as the current one: the document may have
+    // rebound while the frame was in flight.
+    expect(bridge.lastReloadState()).toMatchObject({ seq: 5 });
+  });
+
+  it("accepts the same number for a different binding", () => {
+    const { api } = createApi();
+    const bridge = createWebviewBridge({ api });
+
+    bridge.receive(BOOT);
+    bridge.receive(receipt({ conversationId: "conv-a", seq: 5 }));
+    bridge.receive(receipt({ conversationId: "conv-b", seq: 1 }));
+
+    // Numbering is per binding, so a small number on another conversation is the
+    // newest thing that conversation has, not a stale frame.
+    expect(bridge.lastReloadState()).toMatchObject({ conversationId: "conv-b", seq: 1 });
+  });
+
+  it("refuses a receipt it cannot read in full", () => {
+    const { api } = createApi();
+    const bridge = createWebviewBridge({ api });
+
+    bridge.receive(BOOT);
+
+    for (const bad of [
+      { kind: "reload.state", agentId: "agent-a", conversationId: "conv-a", seq: 1 },
+      { kind: "reload.state", agentId: "", conversationId: "conv-a", seq: 1, state: null },
+      {
+        kind: "reload.state",
+        agentId: "agent-a",
+        conversationId: "conv-a",
+        seq: 1,
+        state: { kind: "half" },
+      },
+      {
+        kind: "reload.state",
+        agentId: "agent-a",
+        conversationId: "conv-a",
+        seq: 1,
+        state: { kind: "refused" },
+      },
+    ]) {
+      bridge.receive(bad);
+    }
+
+    expect(bridge.lastReloadState()).toBeNull();
+    expect(bridge.stats().refused).toBe(4);
+  });
+
+  it("carries a null state, which is how a document is told there is none", () => {
+    const { api } = createApi();
+    const bridge = createWebviewBridge({ api });
+
+    bridge.receive(BOOT);
+    bridge.receive(receipt({ seq: 2, state: null }));
+
+    // `null` is a message, not an absence: a document that rebinds must be able to
+    // clear a receipt it was showing.
+    expect(bridge.lastReloadState()).toMatchObject({ seq: 2, state: null });
+  });
 });

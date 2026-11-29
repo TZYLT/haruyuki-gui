@@ -29,6 +29,14 @@
  * 不认识任何具体命令名。「哪个命令的答复长什么样」不是它的事——载荷原样交给
  * 调用方。
  *
+ * Scope note (added with the command result text): the reader also exposes the
+ * engine's own words for one reply - the command dispatcher's `output` - because
+ * a rejected slash command carries its reason only there. It gains no wire id
+ * for that: the reply's name comes from the capability table (`replyWireOf`), so
+ * the containment rule above still holds, and every other reply keeps its
+ * payload untouched. `output` is read for display (`detail` / `engineText`), not
+ * decoded as a payload.
+ *
  * ## 字段名的依据（不是猜的）
  *
  * 两个字段来自 `fixtures/engine/recordings/*.jsonl` 的**全部**回复帧实测：7 种
@@ -37,6 +45,7 @@
  */
 
 import type { DecodedResponse, EngineFrameReader } from "./channel";
+import { replyWireOf } from "./capability-names";
 import { refusedByEngineError } from "./channel-errors";
 
 /** The correlation field on a reply frame; present on every recorded reply. */
@@ -144,10 +153,18 @@ export function createFrameReader(): EngineFrameReader {
         return { requestId, ok: true, data: payloadOf(record) };
       }
 
+      const type = stringField(record, "type");
+      const base = refusedByEngineError(requestId, detailOf(record, type));
+      const engineText = commandOutputOf(record, type);
+
+      // `detail` keeps its one spelling - "the engine refused request X: ..." -
+      // for every capability. The engine's own words travel beside it on
+      // `engineText`, which already exists for exactly this purpose, so a page
+      // can show the dispatcher's sentence without parsing `detail`.
       return {
         requestId,
         ok: false,
-        error: refusedByEngineError(requestId, detailOf(record)),
+        error: engineText === undefined ? base : { ...base, engineText },
       };
     },
   };
@@ -201,16 +218,67 @@ function payloadOf(record: Record<string, unknown>): unknown {
 }
 
 /**
+ * The one reply whose own result text is a field of its own.
+ *
+ * The command dispatcher answers with `{success, output}`, so a refused command
+ * carries the engine's reason in `output` and nowhere else. Every other reply
+ * has no such field: reading `output` from them would turn an unrelated result
+ * value into an error message the engine never meant as one, which is why this
+ * is a type check rather than another entry in a list.
+ *
+ * The name comes from the capability table instead of being written here: this
+ * directory holds no wire id literals, and that table is the one place that
+ * resolves the slash-command capability to the frame the engine answers it with.
+ * A literal here would trip the vocabulary gate, and adding an exemption would
+ * blur the line between reading protocol fields and assembling wire frames.
+ */
+const COMMAND_RESULT_TYPE = replyWireOf("slash.exec");
+
+/**
+ * The command dispatcher's own result text, when this frame carries it.
+ *
+ * Only the command result type counts, and only a non-empty string: an absent or
+ * empty `output` means "the engine did not say", not "the engine said nothing
+ * useful", and a non-string is not a message.
+ *
+ * @param record the decoded frame
+ * @param type the frame's own type, when it has one
+ * @returns the text, or `undefined`
+ */
+function commandOutputOf(
+  record: Record<string, unknown>,
+  type: string | undefined,
+): string | undefined {
+  if (COMMAND_RESULT_TYPE === undefined || type !== COMMAND_RESULT_TYPE) {
+    return undefined;
+  }
+
+  const value = record["output"];
+
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+/**
  * The engine's own words about a rejection, when it offered any.
  *
  * Several spellings are recorded, so this looks in the places a message has been
- * seen rather than pinning one. It stays a *display* string: the branch key is
- * `success`, and `engineText` is quoted for humans.
+ * seen rather than pinning one. Order is the precedence: a frame that carries
+ * more than one of these is read from the most specific (`error`) to the
+ * command-dispatcher's result text (`output`), and an earlier spelling always
+ * wins.
+ *
+ * `output` is last and is not a general spelling: only the command result type
+ * carries it. A rejection of any other command has no `output` field, and one
+ * that happens to carry a result value must not have it read as the reason.
+ *
+ * It stays a *display* string: the branch key is the verdict field, and
+ * `engineText` is quoted for humans.
  *
  * @param record the decoded frame
+ * @param type the frame's own type, when it has one
  * @returns the message, or `undefined` when the frame said nothing
  */
-function detailOf(record: Record<string, unknown>): string | undefined {
+function detailOf(record: Record<string, unknown>, type: string | undefined): string | undefined {
   for (const key of ["error", "detail", "message", "reason"]) {
     const value = record[key];
     if (typeof value === "string" && value.length > 0) {
@@ -225,5 +293,5 @@ function detailOf(record: Record<string, unknown>): string | undefined {
     }
   }
 
-  return undefined;
+  return commandOutputOf(record, type);
 }

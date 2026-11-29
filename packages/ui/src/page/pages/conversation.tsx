@@ -50,6 +50,7 @@ import { MessageBlockList, withExpanded, type ExpandedMessageIds } from "../mess
 import { SubagentAnchor, TranscriptOverlay } from "../subagent/index.js";
 import { TopicDivider, type TopicDividerProps } from "../topic/index.js";
 import type { PageDefinition, PageProps } from "../types.js";
+import { ConversationCommandFeedback } from "./conversation-command-feedback.js";
 import { useConversationLive } from "./conversation-live.js";
 import { QueuedLine } from "./queued-line.js";
 import { createToolCallLookup, NO_TOOL_CALLS } from "./tool-call-lookup.js";
@@ -431,6 +432,7 @@ function ConversationPage(props: ConversationPageProps) {
       readDraft: transport.readDraft,
       writeDraft: transport.writeDraft,
       ...(transport.liveDrafts === undefined ? {} : { liveDrafts: transport.liveDrafts }),
+      ...(transport.reload === undefined ? {} : { reload: transport.reload }),
       active: props.active,
       scrollRef: scroller,
       // The word asks for a preview. The compaction surface is created above this
@@ -820,6 +822,7 @@ function ConversationPage(props: ConversationPageProps) {
                without being able to type into it. */
             locked={props.active === false}
           />
+          <ConversationCommandFeedback live={live} />
           <Composer
             inputRef={composerInput}
             value={live.draft}
@@ -830,6 +833,14 @@ function ConversationPage(props: ConversationPageProps) {
             error={live.composer.error}
             notice={noticeText(noticeCode, t)}
             locked={live.locked}
+            commandSupport={{ reload: live.reloadSupport }}
+            commandMenuLabel={t("page.composer.commandMenu")}
+            commandDescriptions={{
+              compact: t("page.composer.slashCompactDesc"),
+              help: t("page.composer.slashHelpDesc"),
+              reload: t("page.composer.slashReloadDesc"),
+            }}
+            openCommandMenuSignal={live.openCommandMenuSignal}
           />
         </div>
       }

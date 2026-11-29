@@ -29,11 +29,11 @@
  * does not exist.
  */
 
-import { Engine } from "@haruyuki/core";
+import { createReloadAvailabilitySync, Engine } from "@haruyuki/core";
 import type { CommandReply, EngineSpawnSpec } from "@haruyuki/core";
 
 import { createSessionChannel } from "./session-channel.js";
-import type { SessionChannel } from "./session-channel.js";
+import type { ReloadInterest, SessionChannel } from "./session-channel.js";
 import { createCommandService, type CommandService } from "./command-service.js";
 import { createFrameOutlet, type ServiceFrameOutlet } from "./frame-path.js";
 import { createPanelContent, type PanelContent } from "./panel-content.js";
@@ -253,6 +253,7 @@ async function startEngineWiring(
   init: CoreInit,
   port: VSCodeHostPortProxy,
   session: SessionChannel,
+  onAgentSocketClosed: (agentId: string) => void = () => undefined,
 ): Promise<EngineWiring> {
   const spawnSpec = await resolveSpawnSpec(init, port);
   const engine = new Engine();
@@ -261,6 +262,15 @@ async function startEngineWiring(
     spawnSpec,
     expectedEngineVersion: init.expectedVersion,
     tokenDir: init.paths.temp,
+  });
+
+  // A whole-engine ending withdraws every answer, and it does so whether or not
+  // a new engine takes over: the panel drops what it was showing immediately,
+  // and only a fresh frame on the next connection may turn a value back on. The
+  // subscription is the child's own, so a failure nobody in the host is watching
+  // still reaches the pages that were reading it.
+  engine.onState((state) => {
+    if (state === "closed" || state === "failed") session.rebase();
   });
 
   /**
@@ -279,6 +289,22 @@ async function startEngineWiring(
     // outlet is built from the service. One hop through this cell breaks that cycle
     // without a second frame route.
     onContentChange: (change) => live?.ingest(change),
+    // The reload action's two gates that only the child can answer: which
+    // runtime the session files a conversation under, and whether the current
+    // connection advertised the command at all.
+    reloadAvailabilityOf: (agentId) => session.reloadAvailabilityOf(agentId),
+    conversationAgentOf: (conversationId) => session.conversationAgentOf(conversationId),
+    // One agent's socket ending withdraws that agent's advertisement. The floor
+    // is the child's, so the host does not have to relay a close it never sees.
+    onConnectionClosed: (event) => {
+      session.withdrawReload(event.agentId);
+
+      // The engine's own copy of this event is why the withdrawal above needs no
+      // polling, and the same event is the moment to ask again: the next channel
+      // is a fresh connection, and the first advertisement of a fresh connection
+      // is the one a page that never clicked has to receive.
+      onAgentSocketClosed(event.agentId);
+    },
     // The session store is fed from the same arrival, not a second subscription:
     // one engine event is one change, and a second listener on the channel would
     // apply it twice.
@@ -348,6 +374,250 @@ function createWiring(): {
   let current: EngineWiring | null = null;
 
   /**
+   * The bindings a panel has said it is showing, as the host vouched for them.
+   *
+   * Remembered here, not only in the service: a panel can ask before the engine
+   * has started, and that question must survive until there is a service to
+   * answer it - otherwise the selected conversation's runtime is never opened,
+   * never advertises, and the action stays closed for a reason nobody can see.
+   *
+   * Keyed by subscription id rather than by the pair: two documents of one
+   * conversation are two subscriptions, and the one that goes away must be the
+   * one released. The pair is still what the ask below is scoped by -- "open this
+   * agent" is not enough to make an engine report one conversation's device
+   * status -- so the pairs are derived from these values, deduplicated.
+   */
+  const reloadInterests = new Map<string, ReloadInterest>();
+
+  /**
+   * The engine generation the sync bookkeeping belongs to.
+   *
+   * A replaced engine advertised from scratch, so a record that this binding was
+   * already asked must not survive it: the new engine would never be asked, and
+   * the panel would keep the previous generation's silence.
+   */
+  let reloadRound = 0;
+
+  /** Which binding generations were answered with a successful sync. */
+  const reloadSyncSent = new Set<string>();
+
+  /** Which binding generations have a request on the wire right now. */
+  const reloadSyncInFlight = new Set<string>();
+
+  /** The retries waiting for their moment, by binding generation. */
+  const reloadSyncTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+  /** How many times one saw fit to ask again; bounded so a dead engine is not retried forever. */
+  const RELOAD_SYNC_MAX_ATTEMPTS = 4;
+
+  /**
+   * The waits between attempts, in order.
+   *
+   * Short first, because the common case is a channel that is still opening and
+   * will be ready in a moment. Long later, because a channel that is not opening
+   * will not open because this process asked more often.
+   */
+  const RELOAD_SYNC_BACKOFF_MS = [0, 250, 750, 2000] as const;
+
+  /**
+   * The failures worth asking again for.
+   *
+   * Only "the channel was not there": a refusal, an unknown capability or a
+   * timeout is an answer, and repeating the question would cost the engine work
+   * without changing it.
+   */
+  const RETRYABLE_SYNC_CODES: ReadonlySet<string> = new Set([
+    "NOT_CONNECTED",
+    "COMMAND_CHANNEL_UNAVAILABLE",
+  ]);
+
+  /** @param interest one verified binding @returns its pair key in both collections above */
+  function reloadInterestKeyOf(interest: ReloadInterest): string {
+    return JSON.stringify([interest.agentId, interest.conversationId]);
+  }
+
+  /** @returns the distinct pairs some live subscription is still watching */
+  function reloadPairs(): ReloadInterest[] {
+    const pairs = new Map<string, ReloadInterest>();
+
+    for (const interest of reloadInterests.values()) {
+      pairs.set(reloadInterestKeyOf(interest), interest);
+    }
+
+    return [...pairs.values()];
+  }
+
+  /** @param key one pair key @returns whether any live subscription still wants it */
+  function hasReloadPair(key: string): boolean {
+    for (const interest of reloadInterests.values()) {
+      if (reloadInterestKeyOf(interest) === key) return true;
+    }
+
+    return false;
+  }
+
+  /** Stop every scheduled retry; a closed generation has no work left. */
+  function clearReloadSyncTimers(): void {
+    for (const timer of reloadSyncTimers.values()) clearTimeout(timer);
+
+    reloadSyncTimers.clear();
+  }
+
+  /**
+   * Ask the engine to report the device status of one verified binding.
+   *
+   * The call is the core's: this file never spells its capability or its body.
+   * Only the answer's success matters, and even that is used for bookkeeping --
+   * the advertisement itself is the device frame the engine pushes afterwards,
+   * which the session store folds and the selector publishes. Nothing here
+   * fabricates a `supported` value: a reply proves the *question* was accepted,
+   * never that the runtime advertises the command.
+   *
+   * @param interest the verified binding
+   * @param attempt which attempt this is, counting from zero
+   */
+  function sendReloadSync(interest: ReloadInterest, attempt: number): void {
+    const wiring = current;
+
+    if (wiring === null) return;
+    if (interest.conversationId === null) return;
+
+    const generation = `${String(reloadRound)}|${reloadInterestKeyOf(interest)}`;
+
+    if (reloadSyncSent.has(generation)) return;
+    if (reloadSyncInFlight.has(generation)) return;
+    if (reloadSyncTimers.has(generation)) return;
+
+    reloadSyncInFlight.add(generation);
+    wiring.service.ensureAgent(interest.agentId);
+
+    const call = createReloadAvailabilitySync({
+      agent_id: interest.agentId,
+      conversation_id: interest.conversationId,
+    });
+
+    void wiring.service
+      .invoke(call)
+      .then((reply) => {
+        reloadSyncInFlight.delete(generation);
+
+        if (reply.ok) {
+          reloadSyncSent.add(generation);
+
+          return;
+        }
+
+        if (!RETRYABLE_SYNC_CODES.has(reply.code)) return;
+
+        const next = attempt + 1;
+
+        if (next >= RELOAD_SYNC_MAX_ATTEMPTS) return;
+        // The document may have closed while this answer was in flight. A retry
+        // for an interest nobody holds any more is exactly the background work a
+        // released subscription has to stop.
+        if (!hasReloadPair(reloadInterestKeyOf(interest))) return;
+
+        const delay =
+          RELOAD_SYNC_BACKOFF_MS[Math.min(attempt, RELOAD_SYNC_BACKOFF_MS.length - 1)] ?? 0;
+        const timer = setTimeout(() => {
+          reloadSyncTimers.delete(generation);
+
+          if (!hasReloadPair(reloadInterestKeyOf(interest))) return;
+
+          sendReloadSync(interest, next);
+        }, delay);
+
+        reloadSyncTimers.set(generation, timer);
+      })
+      .catch(() => {
+        // The service promises an answer arm. A throw is a service bug, and one
+        // bug must not become a retry storm; the next interest asks again.
+        reloadSyncInFlight.delete(generation);
+      });
+  }
+
+  /**
+   * One agent's socket ended: forget that it was asked and ask again.
+   *
+   * The withdrawal that runs beside this leaves the panel on `unknown`; asking
+   * again on the next channel is what turns the advertisement back on without
+   * anybody clicking. Only the entries for that agent are cleared, and the retry
+   * budget starts fresh, because a new socket is a new chance rather than a
+   * continuation of the old one's failures.
+   *
+   * @param agentId the agent whose channel closed
+   */
+  function reloadSocketClosed(agentId: string): void {
+    for (const interest of reloadPairs()) {
+      if (interest.agentId !== agentId) continue;
+
+      const generation = `${String(reloadRound)}|${reloadInterestKeyOf(interest)}`;
+
+      reloadSyncSent.delete(generation);
+      sendReloadSync(interest, 0);
+    }
+  }
+
+  /**
+   * Record one interest and, when there is an engine, ask it now.
+   *
+   * Called after the subscription was registered in the store, which is the
+   * order this whole path exists for: a question asked before anybody listens
+   * would be answered into an empty room.
+   *
+   * @param interest the verified binding
+   */
+  function noteReloadInterest(interest: ReloadInterest): void {
+    // One subscription, one entry: a document that rebinds replaces its own
+    // interest instead of adding a second one for the conversation it left.
+    reloadInterests.set(interest.instanceId, interest);
+
+    const wiring = current;
+
+    if (wiring === null) return;
+
+    wiring.service.ensureAgent(interest.agentId);
+    sendReloadSync(interest, 0);
+  }
+
+  /**
+   * Release one subscription's interest.
+   *
+   * Only the background work stops: the request that opened the channel, the
+   * question about the device status and any retry waiting for its moment. What
+   * the live socket already reported is not touched -- a document closing is not
+   * an engine ending, and turning a `supported` back into `unknown` here would
+   * make the last reader of a conversation see a runtime forget itself.
+   *
+   * A pair another document is still watching keeps its interest, and so keeps
+   * its channel and its advertisement.
+   *
+   * @param instanceId the subscription being released
+   */
+  function releaseReloadInterest(instanceId: string): void {
+    const released = reloadInterests.get(instanceId);
+
+    if (released === undefined) {
+      reloadInterests.delete(instanceId);
+
+      return;
+    }
+
+    reloadInterests.delete(instanceId);
+
+    const key = reloadInterestKeyOf(released);
+
+    if (hasReloadPair(key)) return;
+
+    // Nobody wants this pair any more: a retry still waiting must not fire for a
+    // conversation no document shows.
+    const generation = `${String(reloadRound)}|${key}`;
+
+    clearTimeout(reloadSyncTimers.get(generation));
+    reloadSyncTimers.delete(generation);
+  }
+
+  /**
    * One session store for this process, built before any engine exists.
    *
    * It outlives the engine on purpose: a rebuilt engine is a new source of the
@@ -360,11 +630,16 @@ function createWiring(): {
    * nothing that could have subscribed.
    */
   const session: SessionChannel = createSessionChannel({
+    // A page that subscribes to the reload advertisement is showing an agent,
+    // and an agent's runtime advertises nothing until its channel is open. The
+    // interest opens it, so the first advertisement arrives before any click.
+    onAgentInterest: (interest) => {
+      noteReloadInterest(interest);
+    },
+    onAgentUninterest: (instanceId) => {
+      releaseReloadInterest(instanceId);
+    },
     emit: (channel, frame) => {
-      if (frame.t === "session.result" && "reqId" in frame && typeof frame.reqId === "string") {
-        process.stderr.write(`session.result ${frame.reqId}\n`);
-      }
-
       current?.outlet.emit(channel, frame);
     },
   });
@@ -381,13 +656,46 @@ function createWiring(): {
   const startEngine: EngineStarter = async (init: CoreInit): Promise<CoreEngine> => {
     port ??= createPort(init);
 
-    const wiring = await startEngineWiring(init, requirePort(), session);
+    const wiring = await startEngineWiring(init, requirePort(), session, reloadSocketClosed);
     current = wiring;
+
+    // A new engine is a new generation of every interest: what the previous one
+    // advertised is gone, so each binding has to be asked for again. Reset
+    // before the replay, or the records of the previous generation would answer
+    // for this one and the panel would keep the old engine's silence.
+    reloadRound += 1;
+    clearReloadSyncTimers();
+    reloadSyncSent.clear();
+    reloadSyncInFlight.clear();
+
+    // The facade reports its own ending before the host learns of it. Bumping
+    // the generation here means a late answer from the dead engine cannot mark
+    // the next one as already asked.
+    wiring.engine.onState((state) => {
+      if (state !== "closed" && state !== "failed") return;
+
+      reloadRound += 1;
+      clearReloadSyncTimers();
+      reloadSyncSent.clear();
+      reloadSyncInFlight.clear();
+    });
+
+    // Every panel that asked before this engine existed now has a service to
+    // open its binding on, in the order the engine needs: the service is built
+    // and attached above, and this only replays the interest it never heard.
+    for (const interest of reloadPairs()) {
+      wiring.service.ensureAgent(interest.agentId);
+      sendReloadSync(interest, 0);
+    }
 
     return {
       stop: async (): Promise<void> => {
         await wiring.stop();
         current = null;
+        reloadRound += 1;
+        clearReloadSyncTimers();
+        reloadSyncSent.clear();
+        reloadSyncInFlight.clear();
       },
       // The outlet already has the engine handle's signature, so no adapter is
       // needed and no frame can be re-encoded on the way out.

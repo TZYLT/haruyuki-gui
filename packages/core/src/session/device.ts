@@ -69,6 +69,25 @@ export type DeviceReading = {
   readonly problem: DeviceProblem | null;
 };
 
+/**
+ * One applied change: the row reading, plus the agent whose advertisement moved.
+ *
+ * The id exists for the store, which has to know whether a change it folded also
+ * moved a value that is not in the snapshot. The publication rule is "publish
+ * once, from `ingest`", and this is the one fact that lets `ingest` report the
+ * movement without reading the frame a second time.
+ */
+export type DeviceApplyReading = DeviceReading & {
+  /**
+   * The agent whose answer changed, or `null` when it did not.
+   *
+   * The agent is named because the publication has to reach that agent's
+   * subscribers and no one else's; the change's own envelope already names it,
+   * and this is where that fact survives the projection.
+   */
+  readonly advertAgentId: string | null;
+};
+
 /** A value read off the payload, with the reason when it is not usable. */
 type Read<T> =
   | { readonly ok: true; readonly value: T }
@@ -236,6 +255,323 @@ export function readLoop(loop: unknown): string | null {
 }
 
 /**
+ * The one fact of the engine's command advertisement a session page may draw.
+ *
+ * The device payload lists every command the runtime offers, a list that grows
+ * with the engine's own settings and mods and that belongs to the connection
+ * which sent it, not to the conversation a page is showing. What a page needs to
+ * decide "may I offer reload?" is one normalized answer, so that is the only
+ * thing projected:
+ *
+ * - `unknown` - no usable advertisement has been read on the current
+ *   connection: before the first device frame, and after a connection boundary
+ *   withdrew the last one. A page hides reload rather than guessing.
+ * - `supported` - the runtime listed `reload` in `supported_commands`.
+ * - `unsupported` - the runtime listed its commands explicitly and `reload` was
+ *   not one of them; the empty list is the clearest case, not the only one.
+ */
+export type ReloadAvailability = "unknown" | "supported" | "unsupported";
+
+/** One normalized reading, scoped to the agent whose device row carried it. */
+export type ReloadAvailabilityUpdate = {
+  /** The agent the device row was filed under. */
+  readonly agentId: string;
+  /** The normalized answer; never carries the engine's list. */
+  readonly availability: ReloadAvailability;
+  /**
+   * Which connection generation the reading belongs to.
+   *
+   * A listener compares it with {@link ReloadAdvertisement.generation} to tell a
+   * reading taken before a connection boundary from one taken after it.
+   */
+  readonly generation: number;
+};
+
+/**
+ * The subscribable contact for reload availability.
+ *
+ * It exists for the shell side of the answer: the menu that decides whether to
+ * offer reload, and the check before a submit, each need one question per agent.
+ * The session snapshot has no slot for the fact - putting it on
+ * {@link DeviceEntity} would have put the engine's advertisement into the
+ * session contract - so the core also exposes it as the internal selector
+ * `view.reloadAvailability`, which is what a subscription uses to hear about a
+ * change. This contact stays the direct, synchronous read; the store feeds both
+ * from the same `state.device` change every other device fact comes from.
+ *
+ * Nothing here throws: a listener that fails is one listener's problem, and the
+ * store is a socket callback path.
+ */
+export interface ReloadAdvertisement {
+  /**
+   * The current answer for one agent.
+   *
+   * @param agentId the agent whose runtime was asked
+   * @returns `unknown` until a usable frame for that agent has been read
+   */
+  availabilityOf(agentId: string): ReloadAvailability;
+
+  /**
+   * Watch one agent's answer; the current value is delivered immediately.
+   *
+   * The immediate call is what lets a page that mounts after the advertisement
+   * arrived draw the right menu on its first render, instead of waiting for the
+   * next device frame.
+   *
+   * @param agentId the agent to watch
+   * @param listener called with the current value now, then on every change
+   * @returns an idempotent unsubscribe
+   */
+  subscribe(agentId: string, listener: (update: ReloadAvailabilityUpdate) => void): () => void;
+
+  /**
+   * Withdraw one agent's advertisement: its connection ended.
+   *
+   * The narrow half of {@link rebind}: one agent socket closing says nothing
+   * about the other runtimes in the session, so only that agent's answer is
+   * withdrawn and the generation does not move. A caller that cannot name the
+   * closed agent, or that saw the whole engine go away, uses `rebind` instead.
+   *
+   * The call is synchronous and publishes through the owner's one publication
+   * path: a live subscription is answered before this returns, so a page cannot
+   * keep offering a command whose connection just went away. Withdrawing an
+   * answer that is already `unknown` is a no-op - no value moved, so nothing is
+   * published and a repeated close costs no frame.
+   *
+   * @param agentId the agent whose link ended
+   */
+  withdraw(agentId: string): void;
+
+  /**
+   * Withdraw every advertisement: a connection boundary has been crossed.
+   *
+   * The next device frame on the new connection re-confirms the answer. Nothing
+   * observed before the boundary is allowed to keep a command visible after it,
+   * because the engine that advertised it is not the engine now being asked.
+   */
+  rebind(): void;
+
+  /** How many connection boundaries this projection has crossed. */
+  readonly generation: number;
+}
+
+/** One advertisement read off a device change, before it is folded. */
+export type ReloadAdvertReading = {
+  readonly agentId: string;
+  readonly availability: ReloadAvailability;
+};
+
+/**
+ * The command id whose availability is projected.
+ *
+ * The engine spells command ids itself, and this one is the recorded spelling of
+ * the reload command. A near miss (`Reload`, `reload `) is not that id, so the
+ * match is exact: a page that offered it on a guess would send a command the
+ * runtime never listed.
+ */
+const RELOAD_COMMAND = "reload";
+
+/**
+ * Read the advertisement out of one device change.
+ *
+ * Independent of the row: a frame whose unrelated status fields are unusable
+ * still carries a usable command list, and a frame without the list still folds
+ * into a row. The two readings answer different questions and neither is
+ * invented from the other.
+ *
+ * A missing or malformed list is not an advertisement, so the caller keeps the
+ * last good answer: "the engine did not say this time" is not "the engine said
+ * it offers nothing". A list that names any non-string is refused whole, because
+ * a mixed list means this frame is not the shape the recorder shows and picking
+ * the strings out of it would be guessing which half to trust.
+ *
+ * @param change the change being read
+ * @returns the reading, or `null` when the change carries no usable list
+ */
+export function readReloadAdvert(change: MergerChange): ReloadAdvertReading | null {
+  if (change.kind !== "state.device") {
+    return null;
+  }
+
+  try {
+    const agentId = agentIdOf(change);
+
+    if (agentId === null) {
+      return null;
+    }
+
+    const payload = payloadOf(change.value);
+
+    if (payload === null) {
+      return null;
+    }
+
+    const commands = payload["supported_commands"];
+
+    if (!Array.isArray(commands)) {
+      return null;
+    }
+
+    for (const command of commands) {
+      if (typeof command !== "string") {
+        return null;
+      }
+    }
+
+    return {
+      agentId,
+      availability: commands.includes(RELOAD_COMMAND) ? "supported" : "unsupported",
+    };
+  } catch {
+    // Same standing as the row projection: a proxy or a throwing getter costs
+    // one advertisement, never the socket callback.
+    return null;
+  }
+}
+
+/**
+ * Build the contact the store hands out, plus the fold's private write path.
+ *
+ * @param onWithdrawn called synchronously after one or more answers were
+ *   withdrawn; the owner uses it to publish the movement through its one
+ *   publication path, so a withdrawal needs no second notification route.
+ */
+function createReloadAdvertisement(onWithdrawn?: (agentIds: readonly string[]) => void): {
+  readonly advert: ReloadAdvertisement;
+  /** Record one reading; answers whether it changed the held answer. */
+  observe(agentId: string, availability: ReloadAvailability): boolean;
+} {
+  const held = new Map<string, ReloadAvailability>();
+  const listeners = new Map<string, Set<(update: ReloadAvailabilityUpdate) => void>>();
+  let generation = 0;
+
+  /** Tell one agent's listeners; each call is isolated from the others. */
+  const emit = (agentId: string): void => {
+    const watchers = listeners.get(agentId);
+
+    if (watchers === undefined || watchers.size === 0) {
+      return;
+    }
+
+    const update: ReloadAvailabilityUpdate = Object.freeze({
+      agentId,
+      availability: held.get(agentId) ?? "unknown",
+      generation,
+    });
+
+    for (const listener of watchers) {
+      try {
+        listener(update);
+      } catch {
+        // A listener that fails must not take the store's ingest path with it.
+      }
+    }
+  };
+
+  return {
+    observe(agentId, availability) {
+      if (held.get(agentId) === availability) {
+        // The engine repeats its whole snapshot on every status frame; a list
+        // that says the same thing is not a change, and a menu that re-rendered
+        // on it would flicker at frame rate.
+        return false;
+      }
+
+      held.set(agentId, availability);
+      emit(agentId);
+
+      return true;
+    },
+
+    advert: {
+      get generation(): number {
+        return generation;
+      },
+
+      availabilityOf(agentId: string): ReloadAvailability {
+        return held.get(agentId) ?? "unknown";
+      },
+
+      subscribe(agentId, listener) {
+        let watchers = listeners.get(agentId);
+
+        if (watchers === undefined) {
+          watchers = new Set();
+          listeners.set(agentId, watchers);
+        }
+
+        watchers.add(listener);
+
+        // Answer immediately, like the subscription table does: a page that
+        // mounts after the frame must not start blank.
+        const current: ReloadAvailabilityUpdate = Object.freeze({
+          agentId,
+          availability: held.get(agentId) ?? "unknown",
+          generation,
+        });
+
+        try {
+          listener(current);
+        } catch {
+          // The subscription is still registered; the caller's error is its own.
+        }
+
+        return () => {
+          const currentWatchers = listeners.get(agentId);
+
+          if (currentWatchers === undefined) {
+            return;
+          }
+
+          currentWatchers.delete(listener);
+
+          if (currentWatchers.size === 0) {
+            listeners.delete(agentId);
+          }
+        };
+      },
+
+      withdraw(agentId: string): void {
+        if (!held.has(agentId)) {
+          // Already unknown: there is no answer to withdraw and no reason to
+          // wake a listener that would be told the value it already has.
+          return;
+        }
+
+        held.delete(agentId);
+        emit(agentId);
+
+        // The owner publishes from here, synchronously: the answer a selector
+        // reads moved, and a live subscription has to hear it before this
+        // returns. Nothing is published when the value was already unknown.
+        onWithdrawn?.([agentId]);
+      },
+
+      rebind(): void {
+        generation += 1;
+
+        // Only the agents holding an answer see a change; an agent that was
+        // already `unknown` stays `unknown`, which is the value a listener of it
+        // already has.
+        const stale = [...held.keys()];
+        held.clear();
+
+        for (const agentId of stale) {
+          emit(agentId);
+        }
+
+        if (stale.length > 0) {
+          // One call for the whole batch: the owner carries every withdrawal in
+          // one publication, so a connection boundary costs one revision rather
+          // than one per agent. A repeated call has nothing left to report.
+          onWithdrawn?.(stale);
+        }
+      },
+    },
+  };
+}
+
+/**
  * Project one change onto a device entity.
  *
  * Total: every input answers, nothing throws, and a non-device change is refused
@@ -305,6 +641,14 @@ export interface DeviceProjector {
   readonly latest: DeviceEntity | null;
   readonly stats: DeviceProjectionStats;
   /**
+   * The command availability the same frames advertise.
+   *
+   * Kept beside the row rather than inside it: the row is the contract's eight
+   * fields, and the advertisement is a connection fact the contract has no slot
+   * for. It is fed from the same change, so nothing has to be subscribed twice.
+   */
+  readonly reload: ReloadAdvertisement;
+  /**
    * Record the agent's loop state.
    *
    * The loop state is observed on its own change kind, by the assembly layer
@@ -318,9 +662,23 @@ export interface DeviceProjector {
    * Project one change and record its outcome.
    *
    * @param change the change to project
-   * @returns the same reading {@link projectDevice} would give
+   * @returns the reading {@link projectDevice} would give, plus the agent whose
+   *   command advertisement moved (`null` when it did not)
    */
-  apply(change: MergerChange): DeviceReading;
+  apply(change: MergerChange): DeviceApplyReading;
+}
+
+/** What a projector is configured with. */
+export interface DeviceProjectorOptions {
+  /**
+   * Called after one or more answers were withdrawn, so the owner can publish
+   * the movement through its one publication path.
+   *
+   * Withdrawal is the only way an answer moves without a device frame, and the
+   * owner cannot learn about it from the stream; reporting it here is what keeps
+   * one publication route instead of a second notification channel.
+   */
+  readonly onWithdrawn?: (agentIds: readonly string[]) => void;
 }
 
 /**
@@ -339,9 +697,10 @@ export interface DeviceProjector {
  *
  * @returns a projector over consecutive device changes
  */
-export function createDeviceProjector(): DeviceProjector {
+export function createDeviceProjector(options: DeviceProjectorOptions = {}): DeviceProjector {
   let latest: DeviceEntity | null = null;
   let loop: string | null = null;
+  const { advert: reload, observe: observeReload } = createReloadAdvertisement(options.onWithdrawn);
   let readable = 0;
   let missingFields = 0;
   let wrongType = 0;
@@ -355,17 +714,29 @@ export function createDeviceProjector(): DeviceProjector {
     get stats(): DeviceProjectionStats {
       return { readable, missingFields, wrongType, oversized, unreadable };
     },
+    reload,
     setLoop(next: string | null): void {
       loop = readLoop(next);
     },
-    apply(change: MergerChange): DeviceReading {
+    apply(change: MergerChange): DeviceApplyReading {
+      // The advertisement is read before the row because the two outcomes are
+      // independent: a row refused for an unrelated field must not throw away a
+      // command list the engine did state, and a row that lands does not make a
+      // missing list mean "nothing is offered".
+      const advert = readReloadAdvert(change);
+      let advertAgentId: string | null = null;
+
+      if (advert !== null && observeReload(advert.agentId, advert.availability)) {
+        advertAgentId = advert.agentId;
+      }
+
       const reading = projectDevice(change, loop);
 
       if (reading.entity !== null) {
         latest = reading.entity;
         readable += 1;
 
-        return reading;
+        return { ...reading, advertAgentId };
       }
 
       switch (reading.problem) {
@@ -383,7 +754,7 @@ export function createDeviceProjector(): DeviceProjector {
           break;
       }
 
-      return reading;
+      return { ...reading, advertAgentId };
     },
   };
 }

@@ -21,15 +21,18 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { createReloadCommand } from "@haruyuki/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { CoreHostInit } from "../core-host.js";
 import { CoreProcessHost } from "../core-host.js";
 import {
+  authorizeReload,
   createCommandPath,
   createFrameForwarder,
   createOutbox,
   type HostToWebview,
+  type TrustedBinding,
 } from "../command-path.js";
 
 const requireFromHere = createRequire(import.meta.url);
@@ -364,5 +367,138 @@ describe("a core that dies mid-command", () => {
     });
     expect(path.pending).toBe(0);
     expect(failures).toEqual(["crash"]);
+  });
+});
+
+describe("the reload action across a real child", () => {
+  /** The binding the panel under test is showing. */
+  const BINDING: TrustedBinding = { agentId: "agent-a", conversationId: "conv-a" };
+
+  /**
+   * One link built the way a page link builds it.
+   *
+   * @param host the started child
+   * @param sent where the panel's messages go
+   * @param binding the binding this link is showing
+   * @returns the command path
+   */
+  function link(
+    host: CoreProcessHost,
+    sent: HostToWebview[],
+    binding: TrustedBinding | null,
+  ): ReturnType<typeof createCommandPath> {
+    return createCommandPath({
+      host,
+      outbox: createOutbox((message) => {
+        sent.push(message);
+      }),
+      authorize: (call) => authorizeReload(call, binding),
+    });
+  }
+
+  it("carries a reload for the link's own binding to the child and back", async () => {
+    const host = await startHost();
+    const sent: HostToWebview[] = [];
+    const path = link(host, sent, BINDING);
+
+    path.receive({
+      kind: "command.invoke",
+      callId: "wv-1",
+      call: createReloadCommand({ agent_id: "agent-a", conversation_id: "conv-a" }),
+    });
+
+    // The child's launcher answers whatever it is asked, so reaching it and
+    // coming back is the whole assertion: the path did not refuse its own
+    // binding, and the reply crossed the pipe on the same call id.
+    await vi.waitFor(() => {
+      expect(replies(sent)).toHaveLength(1);
+    });
+
+    expect(replies(sent)[0]).toEqual({
+      kind: "command.reply",
+      callId: "wv-1",
+      reply: {
+        ok: true,
+        completion: "answered",
+        data: {
+          capability: createReloadCommand({ agent_id: "agent-a", conversation_id: "conv-a" })
+            .capability,
+        },
+      },
+    });
+
+    await host.stop();
+  });
+
+  it("refuses a reload for another conversation before the pipe", async () => {
+    const host = await startHost();
+    const sent: HostToWebview[] = [];
+    const path = link(host, sent, BINDING);
+
+    path.receive({
+      kind: "command.invoke",
+      callId: "wv-1",
+      call: createReloadCommand({ agent_id: "agent-a", conversation_id: "conv-b" }),
+    });
+
+    expect(replies(sent)).toEqual([
+      {
+        kind: "command.reply",
+        callId: "wv-1",
+        reply: {
+          ok: false,
+          code: "REJECTED",
+          detail: "the reload named a conversation this panel is not showing",
+        },
+      },
+    ]);
+
+    await host.stop();
+  });
+
+  it("carries a reload intent from the page through the real child and answers on its id", async () => {
+    const host = await startHost();
+    const sent: HostToWebview[] = [];
+    const path = link(host, sent, BINDING);
+
+    // What the webview sends: two ids and no command. The host builds the call
+    // and the child's own command layer answers it across the pipe.
+    path.receive({
+      kind: "reload.invoke",
+      callId: "wv-9",
+      agentId: "agent-a",
+      conversationId: "conv-a",
+    });
+
+    await vi.waitFor(() => {
+      expect(replies(sent)).toHaveLength(1);
+    });
+
+    expect(replies(sent)[0]).toEqual({
+      kind: "command.reply",
+      callId: "wv-9",
+      reply: { ok: true, completion: "answered", data: { capability: "slash.exec" } },
+    });
+
+    await host.stop();
+  });
+
+  it("refuses a reload once the link was released, and answers nothing", async () => {
+    const host = await startHost();
+    const sent: HostToWebview[] = [];
+    const path = link(host, sent, BINDING);
+
+    path.dispose();
+
+    const outcome = path.receive({
+      kind: "command.invoke",
+      callId: "wv-1",
+      call: createReloadCommand({ agent_id: "agent-a", conversation_id: "conv-a" }),
+    });
+
+    expect(outcome.ok).toBe(false);
+    expect(replies(sent)).toEqual([]);
+
+    await host.stop();
   });
 });

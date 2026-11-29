@@ -31,6 +31,7 @@ import { reportDiagnostic } from "./diagnostics.js";
 import type { createLiveFeedStore } from "./live-feed-store.js";
 import { QueueCountHost } from "./queue-count-host.js";
 import { createQueueCountStore } from "./queue-count.js";
+import { createReloadAvailabilityStore } from "./reload-availability.js";
 import { SessionFactsHost } from "./session-facts-host.js";
 import { createSubagentsStore } from "./subagents.js";
 import { createTopicBoundariesStore } from "./topics.js";
@@ -81,7 +82,7 @@ function ConversationFeedBoundary({
         conversationId !== ""
       ? { agentId, conversationId }
       : null;
-  const [{ approvals, queueCount, subagents, topics }] = useState(() => {
+  const [{ approvals, queueCount, subagents, topics, reload }] = useState(() => {
     const bridge = shellBridge ?? null;
 
     return {
@@ -93,6 +94,15 @@ function ConversationFeedBoundary({
         log: reportDiagnostic,
       }),
       topics: createTopicBoundariesStore({ bridge }),
+      // One subscription for this pane's reload advertisement. The instance id is
+      // the pane's own, not the window's: two panes follow two agents, and one
+      // instance answering for both would leave one frame overwriting the other's
+      // reading.
+      reload: createReloadAvailabilityStore({
+        bridge,
+        instanceId: `${instanceId}:reload`,
+        log: reportDiagnostic,
+      }),
     };
   });
 
@@ -102,8 +112,9 @@ function ConversationFeedBoundary({
         approvals.receive(payload);
         queueCount.receive(payload);
         subagents.receive(payload);
+        reload.receive(payload);
       }),
-    [approvals, queueCount, subagents],
+    [approvals, queueCount, subagents, reload],
   );
 
   return (
@@ -123,6 +134,8 @@ function ConversationFeedBoundary({
             selected={selected}
             conversationId={resolved?.conversationId ?? null}
             agentId={resolved?.agentId ?? null}
+            tabId={instanceId}
+            reload={reload}
           >
             {/* The live half, inside both, so a frame and a send agree about
                 which conversation the page is showing. The session facts sit

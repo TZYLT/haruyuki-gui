@@ -153,6 +153,49 @@ export interface CommandServiceOptions {
   readonly send: (frame: Frame) => void;
   /** Diagnostic sink: codes and agent ids, never frame bodies. */
   readonly log?: (code: string, detail?: Record<string, unknown>) => void;
+  /**
+   * Told when this engine stops being usable, before the pool is closed.
+   *
+   * The one thing a caller can do with this that it cannot do afterwards is
+   * speak about the engine: once `detach` has run, the process this service was
+   * built for is gone and anything the shell still holds about it -- the reload
+   * advertisement above all -- is a statement about a link that no longer
+   * exists. The call is a notification, not a request: a listener that throws
+   * must not keep the pool open, so it is guarded.
+   *
+   * `dispose` does not report here. A shell tearing this service down during a
+   * quit has nothing left to invalidate for, and a listener would then run once
+   * per shutdown for no reader.
+   */
+  readonly onEngineGone?: (reason: "closed" | "failed") => void;
+  /**
+   * Told when one agent's socket closes while the engine itself is still up.
+   *
+   * The narrow counterpart of {@link onEngineGone}: another agent's runtime says
+   * nothing about this one, so what this connection taught the session (today the
+   * reload advertisement) has to be withdrawn for this agent alone. The engine
+   * client reports it at most once per connection and never for a socket a newer
+   * connection has taken over, so a listener here may withdraw without deciding
+   * whether the report is stale.
+   *
+   * `requested` says whether this shell closed the socket itself. It is passed
+   * through rather than filtered: a shell-initiated close is still a close, and
+   * the shell that injects this decides what that means for it.
+   */
+  /**
+   * The engine became usable again, after this service was already built.
+   *
+   * The transition the shell has no other way to hear: a host handover builds a new
+   * service, but a runtime that comes back inside the same host only reports it here.
+   * Consumers use it to re-ask for device state they had given up on, which is why
+   * it is reported after the pool is attached.
+   */
+  readonly onEngineReady?: () => void;
+  readonly onAgentClosed?: (event: {
+    readonly agentId: string;
+    readonly reason: string;
+    readonly requested: boolean;
+  }) => void;
   /** Test seam for the pool; defaults to the real wired pool. */
   readonly createPool?: CommandPoolFactory;
   /** Test seam for the merger; defaults to the real event merger. */
@@ -244,7 +287,19 @@ function terminalEventFrame(change: MergerChange): Frame | null {
 export function createCommandService(options: CommandServiceOptions): CommandService {
   const { engine, send, onMergerChange, onContentChange } = options;
   const log = options.log ?? ((): void => undefined);
-  const createPool = options.createPool ?? ((source) => createWiredChannelPool(source));
+  // The default factory is the real one *with this service's close hook*: the
+  // per-agent close is reported by the channel, and the channel is built here, so
+  // the only place that can route it is the factory this service passes down. An
+  // injected factory keeps its own behaviour and is not second-guessed.
+  const createPool =
+    options.createPool ??
+    ((source) =>
+      createWiredChannelPool(source, {
+        ...(options.onAgentClosed === undefined
+          ? {}
+          : { onClosed: (event) => options.onAgentClosed?.(event) }),
+      }));
+
   const createMerger = options.createMerger ?? createEventMerger;
 
   /** The pool for this engine lifetime, or `null` before ready / after close. */
@@ -471,6 +526,18 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
 
     pool = null;
 
+    // Before the pool's own teardown, because this is the last moment the reason
+    // is still known: a consumer that has to say "the link this advertisement
+    // described has ended" reads it here. It is guarded for the same reason the
+    // pool teardown is: a listener bug must not leave a half-closed pool.
+    if (reason !== "dispose") {
+      try {
+        options.onEngineGone?.(reason);
+      } catch {
+        log("COMMAND_GONE_LISTENER_FAILED", { reason });
+      }
+    }
+
     for (const { off } of subscriptions.values()) {
       try {
         off();
@@ -495,6 +562,11 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
   const offState = engine.onState((state) => {
     if (state === "ready") {
       attach();
+      // A ready transition is the engine saying it is usable again, which is the one
+      // moment after a long outage when the shell can ask a question it has already
+      // given up on. Reported after `attach`, so a consumer that asks on it has a
+      // pool to ask through.
+      options.onEngineReady?.();
       return;
     }
 

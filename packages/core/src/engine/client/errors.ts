@@ -74,8 +74,13 @@ export type EngineClientErrorCode = (typeof ENGINE_CLIENT_ERROR_CODES)[number];
  * `detail` is human-facing only - a short English ASCII sentence or phrase that
  * names the operation and the measured fact ("timeout after 10000 ms waiting
  * for conversation.sync"). It must not embed a wire id, a token or a file path.
- * `engineText` is the engine's reply verbatim when one exists; it is untrusted,
- * it is not rendered as UI text, and it is never used for control flow.
+ * `engineText` is the engine's reply verbatim when one exists, and it is
+ * untrusted. A command surface may deliberately choose to show it as plain text
+ * - a refused command's own reason is the reason a person is reading - but only
+ * as text: it is never a branch key, never markup, and never assumed to be
+ * well-formed. The diagnostics surface keeps its stricter rule (quoted in a log,
+ * not rendered); the choice belongs to the surface that shows the error, and
+ * neither surface may promote the text into control flow.
  *
  * `engineText` is optional-but-not-undefined by construction of the callers:
  * under `exactOptionalPropertyTypes` the key is either present with a string or

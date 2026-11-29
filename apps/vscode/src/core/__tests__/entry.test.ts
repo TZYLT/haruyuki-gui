@@ -27,7 +27,14 @@
  */
 
 import { fork, type ChildProcess } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  entryDoubleSource,
+  startForkedCore,
+  type Arrival,
+  type EntryDoubleOptions,
+  type RunningCore,
+} from "./support/entry-harness.js";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -53,11 +60,89 @@ let entry = "";
 /** The engine double the core will spawn in the first case. */
 let engineFile = "";
 
+/** A double that reports a device status advertising `reload` and stays alive. */
+let advertisingEngine = "";
+
+/** A double that publishes one advertisement and then leaves, after `ready`. */
+let exitingEngine = "";
+
+/** A double that answers requests for the device status and records every frame. */
+let viewEngine = "";
+
+/** Where {@link viewEngine} appends the frames it received. */
+let framesLog = "";
+
+/** A double whose sockets all close when {@link lostMarker} appears. */
+let lostEngine = "";
+
+/** A double that records frames and never has an interest to answer. */
+let goneEngine = "";
+
+/** Where {@link goneEngine} appends the frames it received. */
+let goneLog = "";
+
+/** A double that records frames and closes its sockets when a file appears. */
+let mirrorEngine = "";
+
+/** Where {@link mirrorEngine} appends the frames it received. */
+let mirrorLog = "";
+
+/** The file whose appearance closes {@link mirrorEngine}'s sockets. */
+let mirrorMarker = "";
+
+/** The file whose appearance closes every socket of {@link lostEngine}. */
+let lostMarker = "";
+
+/** The file whose appearance makes the exiting double leave. */
+let exitingMarker = "";
+
+/**
+ * Roots for the reload cases, apart from the shared ones.
+ *
+ * A token file this environment cannot always delete (see the token's read-only
+ * ACL) would make the next engine in the same directory fail its rename, so the
+ * reload cases each get a tree of their own. They start one engine each, so a
+ * leftover from one case can never reach the next.
+ */
+const reloadRoots: Record<
+  "before" | "after" | "view" | "lost" | "gone" | "mirror",
+  { userData: string; logs: string; cache: string; temp: string }
+> = {
+  before: { userData: "", logs: "", cache: "", temp: "" },
+  after: { userData: "", logs: "", cache: "", temp: "" },
+  view: { userData: "", logs: "", cache: "", temp: "" },
+  lost: { userData: "", logs: "", cache: "", temp: "" },
+  gone: { userData: "", logs: "", cache: "", temp: "" },
+  mirror: { userData: "", logs: "", cache: "", temp: "" },
+};
+
 /** The four roots the host would create before forking. */
 let paths = { userData: "", logs: "", cache: "", temp: "" };
 
+/** The `ws` directory the generated double resolves beside its bundle. */
+const wsDir = path.dirname(requireFromCore.resolve("ws/package.json"));
+
 /** Children that must not outlive the suite. */
 const children = new Set<ChildProcess>();
+
+/**
+ * Generate one engine double into a file.
+ *
+ * @param options the behaviour the double is generated with
+ * @returns its source, ready to be written
+ */
+function engineDouble(options: EntryDoubleOptions = {}): string {
+  return entryDoubleSource({ engineFile, wsDir }, options);
+}
+
+/**
+ * Fork the bundled entry the way the extension host does.
+ *
+ * @returns the child and the waits for what it sends
+ */
+function startCore(): RunningCore {
+  return startForkedCore({ entry, root, children });
+}
 
 beforeAll(() => {
   root = mkdtempSync(path.join(tmpdir(), "haruyuki-core-entry-"));
@@ -101,6 +186,54 @@ beforeAll(() => {
   });
 
   writeFileSync(engineFile, engineDouble(), "utf8");
+
+  // The two variants the reload cases need. Both are the same double with one
+  // behaviour enabled, so the handshake being graded here stays the shipped one.
+  advertisingEngine = path.join(root, "engine-advertising.mjs");
+  writeFileSync(advertisingEngine, engineDouble({ syncDevice: true }), "utf8");
+
+  // Every frame this double receives, so a case can prove the child asked for
+  // the device status (and with which body) rather than guessing from a value.
+  framesLog = path.join(root, "engine-frames.log");
+
+  viewEngine = path.join(root, "engine-view.mjs");
+  writeFileSync(viewEngine, engineDouble({ syncDevice: true, frameLog: framesLog }), "utf8");
+
+  lostEngine = path.join(root, "engine-lost.mjs");
+  lostMarker = path.join(root, "engine-lost-marker");
+  writeFileSync(lostEngine, engineDouble({ syncDevice: true, closeOnMarker: lostMarker }), "utf8");
+
+  goneLog = path.join(root, "engine-gone-frames.log");
+  goneEngine = path.join(root, "engine-gone.mjs");
+  writeFileSync(goneEngine, engineDouble({ syncDevice: true, frameLog: goneLog }), "utf8");
+
+  mirrorLog = path.join(root, "engine-mirror-frames.log");
+  mirrorMarker = path.join(root, "engine-mirror-marker");
+  mirrorEngine = path.join(root, "engine-mirror.mjs");
+  writeFileSync(
+    mirrorEngine,
+    engineDouble({ syncDevice: true, frameLog: mirrorLog, closeOnMarker: mirrorMarker }),
+    "utf8",
+  );
+
+  exitingEngine = path.join(root, "engine-exiting.mjs");
+  exitingMarker = path.join(root, "engine-exit-case-2");
+
+  for (const [name, roots] of Object.entries(reloadRoots)) {
+    const base = path.join(root, `reload-${name}`);
+
+    roots.userData = path.join(base, "userData");
+    roots.logs = path.join(base, "logs");
+    roots.cache = path.join(base, "cache");
+    roots.temp = path.join(base, "temp");
+
+    for (const dir of Object.values(roots)) mkdirSync(dir, { recursive: true });
+  }
+  writeFileSync(
+    exitingEngine,
+    engineDouble({ syncDevice: true, exitOnMarker: exitingMarker }),
+    "utf8",
+  );
 });
 
 afterAll(() => {
@@ -114,147 +247,22 @@ afterAll(() => {
 });
 
 /**
- * The engine the core is allowed to find.
- *
- * It is spawned as `node engine-double.mjs server --listen ... --ws-token-file`,
- * so it prints the one line port discovery reads, answers the handshake and then
- * stays alive exactly as the real engine does. The URL path matches the shape
- * `port-discovery` accepts; the token is not checked, because authentication is
- * the engine's business and not the core's.
- *
- * @returns the module source, which is ESM because the core child loads it that way
- */
-function engineDouble(): string {
-  const wsDir = path.dirname(requireFromCore.resolve("ws/package.json"));
-
-  return `import { createRequire } from "node:module";
-
-const require = createRequire(${JSON.stringify(engineFile)});
-const { WebSocketServer } = require(${JSON.stringify(wsDir)});
-
-const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
-
-server.on("listening", () => {
-  const { port } = server.address();
-
-  process.stdout.write(\`WebSocket: ws://127.0.0.1:\${port}/ws\\n\`);
-});
-
-server.on("connection", (socket) => {
-  socket.on("message", (data) => {
-    let frame;
-
-    try {
-      frame = JSON.parse(data.toString("utf8"));
-    } catch {
-      return;
-    }
-
-    if (frame === null || frame.type !== "app_server_info") return;
-
-    socket.send(
-      JSON.stringify({
-        type: "app_server_info_response",
-        request_id: frame.request_id,
-        success: true,
-        letta_code_version: "0.6.0",
-        protocol_version: 1,
-        backend: "local",
-        capabilities: {},
-      }),
-    );
-  });
-});
-
-setInterval(() => {}, 1000);
-`;
-}
-
-/** One message the child sent, with the moment it arrived. */
-type Arrival = { readonly kind: string; readonly at: number };
-
-/**
  * Fork the bundled entry the way the extension host does.
  *
  * @returns the child and a promise for every message it sends, in order
  */
-function startCore(): {
-  child: ChildProcess;
-  arrivals: Arrival[];
-  next: (kind: string, budgetMs?: number) => Promise<Arrival>;
-  exited: Promise<{ code: number | null }>;
-} {
-  const child = fork(entry, { stdio: ["ignore", "pipe", "pipe", "ipc"], cwd: root });
-
-  children.add(child);
-
-  const started = Date.now();
-  const arrivals: Arrival[] = [];
-  const waiters: { kind: string; resolve: (arrival: Arrival) => void; timer: NodeJS.Timeout }[] =
-    [];
-
-  /** Stderr is the only place a bundle that died before subscribing explains itself. */
-  let stderr = "";
-
-  child.stderr?.on("data", (chunk) => {
-    stderr += chunk.toString();
-  });
-
-  child.on("message", (message: { kind?: string }) => {
-    const arrival = { kind: String(message?.kind), at: Date.now() - started };
-
-    arrivals.push(arrival);
-
-    for (const waiter of [...waiters]) {
-      if (waiter.kind !== arrival.kind) continue;
-
-      waiters.splice(waiters.indexOf(waiter), 1);
-      clearTimeout(waiter.timer);
-      waiter.resolve(arrival);
-    }
-  });
-
-  const exited = new Promise<{ code: number | null }>((resolve) => {
-    child.once("exit", (code) => {
-      resolve({ code });
-    });
-  });
-
-  return {
-    child,
-    arrivals,
-    exited,
-    next: (kind: string, budgetMs = 20_000): Promise<Arrival> =>
-      new Promise<Arrival>((resolve, reject) => {
-        const settled = arrivals.find((arrival) => arrival.kind === kind);
-
-        if (settled !== undefined) {
-          resolve(settled);
-          return;
-        }
-
-        const timer = setTimeout(() => {
-          reject(
-            new Error(
-              `no ${kind} within ${String(budgetMs)}ms; received ${JSON.stringify(arrivals)}; ` +
-                `exit ${String(child.exitCode)}; stderr: ${stderr.trim()}`,
-            ),
-          );
-        }, budgetMs);
-
-        waiters.push({ kind, resolve, timer });
-      }),
-  };
-}
-
 /** @param version the engine build the host claims to expect */
-function initMessage(version: string): Record<string, unknown> {
+function initMessage(
+  version: string,
+  enginePath: string = engineFile,
+  roots: { userData: string; logs: string; cache: string; temp: string } = paths,
+): Record<string, unknown> {
   return {
     kind: "init",
-    paths,
+    paths: roots,
     cwd: tmpdir(),
     locale: "en",
-    engine: { kind: "external", dir: path.dirname(engineFile), bundlePath: engineFile },
+    engine: { kind: "external", dir: path.dirname(enginePath), bundlePath: enginePath },
     expectedVersion: version,
     // The capability table travels on `init`; the child refuses one without it.
     capabilities: {
@@ -266,6 +274,133 @@ function initMessage(version: string): Record<string, unknown> {
       canReadDroppedFiles: false,
     },
   };
+}
+
+/** The internal selector the reload advertisement is read with. */
+const RELOAD_SELECTOR = "view.reloadAvailability";
+
+/** The agent every reload case subscribes for. */
+const AGENT = "agent-a";
+
+/** The conversation the host vouches for in these cases. */
+const CONVERSATION = "conv-a";
+
+/**
+ * One subscription, framed the way the host forwards a panel's request.
+ *
+ * @param instanceId the subscription id this panel owns
+ * @param reqId the request id, echoed on the answer
+ * @returns the `session.request` message the child consumes
+ */
+function subscribeRequest(
+  instanceId: string,
+  reqId: string,
+  conversationId: string = CONVERSATION,
+): Record<string, unknown> {
+  return {
+    kind: "session.request",
+    payload: JSON.stringify({
+      v: 1,
+      ch: "control",
+      seq: 0,
+      t: "session.subscribe",
+      // Both ids, because the host writes them from the binding it confirmed
+      // before the request ever reaches the child. A subscription carrying only
+      // an agent opens the channel but cannot scope a device-status request.
+      body: {
+        instanceId,
+        selector: RELOAD_SELECTOR,
+        params: { agentId: AGENT, conversationId },
+        active: true,
+      },
+      reqId,
+    }),
+  };
+}
+
+/**
+ * One unsubscribe, as the panel or its host sends it on release.
+ *
+ * @param instanceId the subscription being released
+ * @param reqId the correlation id
+ * @returns the request message
+ */
+function unsubscribeRequest(instanceId: string, reqId: string): Record<string, unknown> {
+  return {
+    kind: "session.request",
+    payload: JSON.stringify({
+      v: 1,
+      ch: "control",
+      seq: 0,
+      t: "session.unsubscribe",
+      body: { instanceId, selector: RELOAD_SELECTOR },
+      reqId,
+    }),
+  };
+}
+
+/**
+ * The number of device-status requests a double has recorded so far.
+ *
+ * @param log the frame log the double appends to
+ * @returns the count, or zero before the file exists
+ */
+function syncCount(log: string): number {
+  try {
+    return readFileSync(log, "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((frame) => frame["type"] === "sync").length;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * The `session.view` body one frame message carries.
+ *
+ * @param frame the message the child sent
+ * @returns the body, or `null` when the message is not a session view
+ */
+function viewOf(frame: Record<string, unknown>): Record<string, unknown> | null {
+  const payload = frame["payload"];
+
+  if (typeof payload !== "string") return null;
+
+  try {
+    const parsed = JSON.parse(payload) as { t?: unknown; body?: unknown };
+
+    if (parsed.t !== "session.view") return null;
+
+    return typeof parsed.body === "object" && parsed.body !== null
+      ? (parsed.body as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The advertisement view for this agent carrying one value.
+ *
+ * @param frame the message the child sent
+ * @param value the three-word answer the view must carry
+ * @returns the view body, or `null` when the frame is something else
+ */
+function advertOf(frame: Record<string, unknown>, value: string): Record<string, unknown> | null {
+  const view = viewOf(frame);
+
+  if (view === null) return null;
+  if (view["selector"] !== RELOAD_SELECTOR) return null;
+
+  const params = view["params"];
+
+  if (typeof params !== "object" || params === null) return null;
+  if ((params as Record<string, unknown>)["agentId"] !== AGENT) return null;
+  if (view["value"] !== value) return null;
+
+  return view;
 }
 
 describe("the core child entry", () => {
@@ -361,5 +496,316 @@ describe("the core child entry", () => {
 
     expect(code).toBe(0);
     expect(arrivals).toHaveLength(0);
+  });
+
+  it("answers a subscription made before the engine existed and pushes the advertisement without a command", async () => {
+    const core = startCore();
+
+    // The order a real panel produces: the webview loads and subscribes, and the
+    // host sends `init` (which starts the engine) afterwards. The child has to
+    // remember that interest and open the agent's channel once the engine exists.
+    core.child.send(subscribeRequest("reload-before-init", "r-1"));
+
+    // The subscription is answered before the engine exists on a route that has
+    // no outlet yet, so that answer is deliberately dropped; what matters is that
+    // the interest survives and the subscription is re-answered by the
+    // advertisement's publication once the engine is up.
+    core.child.send(initMessage("0.6.0", advertisingEngine, reloadRoots.before));
+
+    await core.next("ready", 30_000);
+
+    // No `command.invoke` is sent by this case, so this value cannot be a reply
+    // to a reload: it arrives because the subscription opened the agent channel
+    // the engine advertises on.
+    const fresh = await core.nextFrame((frame) => advertOf(frame, "supported") !== null);
+
+    expect(advertOf(fresh, "supported")).not.toBeNull();
+    // The frame answers *that* subscription, the one made before `init`: this is
+    // the proof that the pre-engine interest was remembered, not a second ask.
+    expect(viewOf(fresh)?.["instanceId"]).toBe("reload-before-init");
+
+    core.child.send({ kind: "shutdown" });
+    await core.exited;
+  });
+
+  it("withdraws the advertisement and starts a new generation when the engine ends after ready", async () => {
+    const core = startCore();
+
+    core.child.send(initMessage("0.6.0", exitingEngine, reloadRoots.after));
+
+    await core.next("ready", 30_000);
+
+    core.child.send(subscribeRequest("reload-watch", "r-2"));
+
+    const fresh = await core.nextFrame((frame) => advertOf(frame, "supported") !== null);
+    const baseEpoch = viewOf(fresh)?.["epoch"];
+
+    expect(typeof baseEpoch).toBe("number");
+
+    // Only now does the engine leave: the advertisement above had to arrive
+    // first, so the loss is the one under test rather than a failed start.
+    writeFileSync(exitingMarker, "", "utf8");
+
+    // The core child stays up and the outlet is not disposed, so the
+    // invalidation has to reach the live subscription. One socket ending
+    // withdraws that agent's answer, and the generation boundary re-answers it
+    // carrying the new epoch.
+    const withdrawn = await core.nextFrame((frame) => {
+      const view = advertOf(frame, "unknown");
+
+      return view !== null && view["epoch"] === (baseEpoch as number) + 1;
+    }, 30_000);
+
+    expect(advertOf(withdrawn, "unknown")?.["epoch"]).toBe((baseEpoch as number) + 1);
+
+    // A read made after the boundary is answered from the current state: the
+    // withdrawn value is not resurrected, and a late frame of the old generation
+    // has nothing to be applied to.
+    core.child.send(subscribeRequest("reload-refresh", "r-3"));
+
+    const refreshed = await core.nextFrame((frame) => {
+      const view = viewOf(frame);
+
+      return view !== null && view["instanceId"] === "reload-refresh";
+    }, 30_000);
+
+    expect(viewOf(refreshed)?.["value"]).toBe("unknown");
+
+    core.child.send({ kind: "shutdown" });
+    await core.exited;
+  });
+
+  it("asks the engine for the verified binding's device status once, and a second view opens on the answer", async () => {
+    const core = startCore();
+
+    // The first view of the conversation: it subscribes before the engine
+    // exists, which is what a panel that loaded first looks like.
+    core.child.send(subscribeRequest("reload-view-a", "r-5"));
+    core.child.send(initMessage("0.6.0", viewEngine, reloadRoots.view));
+
+    await core.next("ready", 30_000);
+
+    // The value arrives because the child asked the engine for the device status
+    // of the binding its host vouched for and the engine pushed the answer --
+    // never because the reply to that question was read as an advertisement.
+    const first = await core.nextFrame((frame) => advertOf(frame, "supported") !== null);
+
+    expect(viewOf(first)?.["instanceId"]).toBe("reload-view-a");
+
+    // The second view of the same conversation opens later and sends nothing but
+    // its subscription: no reload, no command, no body. It still opens on
+    // `supported`, which means the advertisement is state rather than a reply.
+    core.child.send(subscribeRequest("reload-view-b", "r-6"));
+
+    const second = await core.nextFrame((frame) => {
+      const view = viewOf(frame);
+
+      return view !== null && view["instanceId"] === "reload-view-b";
+    }, 30_000);
+
+    expect(advertOf(second, "supported")).not.toBeNull();
+
+    // What the engine actually saw: one request for this binding's device
+    // status, with the flags that keep it a read. Anything else here -- a second
+    // request per view, a recovery flag, an approval sweep -- would be a cost the
+    // panel never asked for.
+    const received = readFileSync(framesLog, "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+    const syncs = received.filter((frame) => frame["type"] === "sync");
+
+    expect(syncs).toHaveLength(1);
+    // The command body is flattened into the request, which is this client's
+    // wire for a scoped request: the flags are top-level fields, not a nested
+    // object, and asserting them here is what proves the request is a read.
+    expect(syncs[0]).toMatchObject({
+      force_device_status: true,
+      recover_approvals: false,
+      resume_interrupted_turn: false,
+    });
+    expect(syncs[0]?.["runtime"]).toMatchObject({
+      agent_id: AGENT,
+      conversation_id: CONVERSATION,
+    });
+
+    core.child.send({ kind: "shutdown" });
+    await core.exited;
+  });
+
+  it("withdraws and asks again when the agent's socket is lost, without a click", async () => {
+    const core = startCore();
+
+    core.child.send(initMessage("0.6.0", lostEngine, reloadRoots.lost));
+
+    await core.next("ready", 30_000);
+
+    core.child.send(subscribeRequest("reload-lost", "r-7"));
+
+    const first = await core.nextFrame((frame) => advertOf(frame, "supported") !== null);
+    const epoch = viewOf(first)?.["epoch"];
+
+    expect(typeof epoch).toBe("number");
+
+    // The socket ends: one connection is not the whole engine, so the value is
+    // withdrawn in the same generation. Only frames after this point can be the
+    // loss and the recovery -- the one already received would otherwise satisfy
+    // the recovery check on its own.
+    const from = core.sent.length;
+
+    writeFileSync(lostMarker, "", "utf8");
+
+    const withdrawn = await core.nextFrameAfter(
+      from,
+      (frame) => {
+        const view = advertOf(frame, "unknown");
+
+        return view !== null && view["epoch"] === epoch;
+      },
+      30_000,
+    );
+
+    expect(advertOf(withdrawn, "unknown")?.["value"]).toBe("unknown");
+
+    // And the recovery is the child's own: the loss is reported to it, it asks
+    // the next connection for the same binding's device status, and the fresh
+    // advertisement arrives at a panel that never pressed anything.
+    const recovered = await core.nextFrameAfter(
+      from,
+      (frame) => {
+        const view = advertOf(frame, "supported");
+
+        return view !== null && view["epoch"] === epoch;
+      },
+      30_000,
+    );
+
+    expect(advertOf(recovered, "supported")?.["value"]).toBe("supported");
+
+    core.child.send({ kind: "shutdown" });
+    await core.exited;
+  });
+
+  it("does not replay an interest withdrawn before the engine existed", async () => {
+    const core = startCore();
+
+    // A panel that opened and closed before the engine started. Nothing may be
+    // replayed for it: replaying would open a channel and ask for a device status
+    // of a conversation no document is showing.
+    core.child.send(subscribeRequest("reload-gone", "r-8"));
+    core.child.send(unsubscribeRequest("reload-gone", "r-9"));
+    core.child.send(initMessage("0.6.0", goneEngine, reloadRoots.gone));
+
+    await core.next("ready", 30_000);
+
+    // Long enough for a replay and a sync to have happened if either were going
+    // to: the engine answers immediately, so silence is the assertion.
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+
+    const views = core.sent
+      .filter((message) => message["kind"] === "frame")
+      .map((message) => viewOf(message))
+      .filter((body): body is Record<string, unknown> => body !== null);
+
+    expect(views.filter((body) => body["instanceId"] === "reload-gone")).toEqual([]);
+    expect(syncCount(goneLog)).toBe(0);
+
+    core.child.send({ kind: "shutdown" });
+    await core.exited;
+  });
+
+  it("stops only when the last document releases the binding", async () => {
+    const core = startCore();
+
+    core.child.send(initMessage("0.6.0", mirrorEngine, reloadRoots.mirror));
+
+    await core.next("ready", 30_000);
+
+    // Two documents of one conversation, like a split view. Both see the
+    // advertisement, and the pair is asked for once.
+    core.child.send(subscribeRequest("reload-mirror-a", "r-10"));
+    core.child.send(subscribeRequest("reload-mirror-b", "r-11"));
+
+    await core.nextFrame((frame) => {
+      const view = viewOf(frame);
+
+      return (
+        view !== null && view["instanceId"] === "reload-mirror-a" && view["value"] === "supported"
+      );
+    }, 30_000);
+    await core.nextFrame((frame) => {
+      const view = viewOf(frame);
+
+      return (
+        view !== null && view["instanceId"] === "reload-mirror-b" && view["value"] === "supported"
+      );
+    }, 30_000);
+
+    const beforeRelease = syncCount(mirrorLog);
+
+    expect(beforeRelease).toBe(1);
+
+    // One document closes. The pair is still watched, so the socket-loss recovery
+    // below still has to happen for the survivor.
+    const from = core.sent.length;
+
+    core.child.send(unsubscribeRequest("reload-mirror-a", "r-12"));
+    writeFileSync(mirrorMarker, "", "utf8");
+
+    await core.nextFrameAfter(
+      from,
+      (frame) => {
+        const view = viewOf(frame);
+
+        return (
+          view !== null && view["instanceId"] === "reload-mirror-b" && view["value"] === "unknown"
+        );
+      },
+      30_000,
+    );
+
+    await core.nextFrameAfter(
+      from,
+      (frame) => {
+        const view = viewOf(frame);
+
+        return (
+          view !== null && view["instanceId"] === "reload-mirror-b" && view["value"] === "supported"
+        );
+      },
+      30_000,
+    );
+
+    expect(syncCount(mirrorLog)).toBeGreaterThan(beforeRelease);
+
+    const afterRecovery = syncCount(mirrorLog);
+
+    // The last document leaves. The sockets are still being closed by the marker,
+    // so a background retry would leave a trace in the log; silence here is the
+    // proof that no interest survives the release.
+    core.child.send(unsubscribeRequest("reload-mirror-b", "r-13"));
+
+    // Rewriting the marker closes the sockets once more: with no interest left,
+    // that must not produce another device-status request.
+    writeFileSync(mirrorMarker, "again", "utf8");
+
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+
+    expect(syncCount(mirrorLog)).toBe(afterRecovery);
+
+    // And nothing was withdrawn on the way out: the engine's own report is not
+    // this path's to take back.
+    const lastForA = core.sent
+      .filter((message) => message["kind"] === "frame")
+      .map((message) => viewOf(message))
+      .filter((body): body is Record<string, unknown> => body !== null)
+      .filter((body) => body["instanceId"] === "reload-mirror-a")
+      .at(-1);
+
+    expect(lastForA?.["value"]).toBe("supported");
+
+    core.child.send({ kind: "shutdown" });
+    await core.exited;
   });
 });

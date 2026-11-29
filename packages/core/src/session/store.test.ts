@@ -37,7 +37,12 @@ import type {
 } from "@haruyuki/protocol";
 
 import type { MergerChange } from "../merge/types.js";
-import { DEDUPE_TURN_LIMIT, createSessionStore, type SessionStoreDeps } from "./store.js";
+import {
+  DEDUPE_TURN_LIMIT,
+  createSessionStore,
+  type ReloadAdvertisement,
+  type SessionStoreDeps,
+} from "./store.js";
 
 /** The fields every change in this suite carries. */
 type Base = {
@@ -927,5 +932,61 @@ describe("the statistics record is complete", () => {
 
     release();
     expect(store.stats().subscriptions).toBe(0);
+  });
+});
+
+describe("the command advertisement follows the store's frame and connection boundaries", () => {
+  /** A store and the contact it handed out at construction. */
+  function withAdvertisement(): {
+    store: ReturnType<typeof createSessionStore>;
+    advert: ReloadAdvertisement;
+  } {
+    const held: { advert: ReloadAdvertisement | null } = { advert: null };
+    const store = seeded({
+      onReloadAdvertisement: (advertisement) => {
+        held.advert = advertisement;
+      },
+    });
+
+    if (held.advert === null) {
+      throw new Error("the store handed out no advertisement contact");
+    }
+
+    return { store, advert: held.advert };
+  }
+
+  it("is unknown at construction and follows the device change the store already ingests", () => {
+    // Red when: the contact is handed out lazily, after the first frame, or
+    // when the advertisement is only read by a second subscription. The store
+    // already folds these frames; this is the same path, one field over.
+    const { store, advert } = withAdvertisement();
+
+    expect(advert.availabilityOf("agent-a")).toBe("unknown");
+
+    store.ingest(device(1, { supported_commands: ["compact", "reload"] }));
+    expect(advert.availabilityOf("agent-a")).toBe("supported");
+
+    // A list that is not a list of strings is not an advertisement: the last
+    // answer stands rather than being replaced by a guess.
+    store.ingest(device(2, { supported_commands: "reload" }));
+    expect(advert.availabilityOf("agent-a")).toBe("supported");
+  });
+
+  it("withdraws the answer at a connection boundary and re-confirms only from a new frame", () => {
+    // Red when: `rebase` advances the generation but leaves the old link's
+    // list in force, so a page keeps offering a command the current engine may
+    // not implement.
+    const { store, advert } = withAdvertisement();
+
+    store.ingest(device(1, { supported_commands: ["reload"] }));
+    expect(advert.availabilityOf("agent-a")).toBe("supported");
+
+    store.rebase();
+
+    expect(advert.availabilityOf("agent-a")).toBe("unknown");
+    expect(advert.generation).toBe(1);
+
+    store.ingest(device(2, { supported_commands: [] }));
+    expect(advert.availabilityOf("agent-a")).toBe("unsupported");
   });
 });

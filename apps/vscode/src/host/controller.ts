@@ -70,6 +70,7 @@ import {
   type StatusListener,
 } from "./core-host.js";
 import { createPanelDraftSync } from "./draft-sync.js";
+import { createPanelReloadSync } from "./reload-sync.js";
 import { homeRefusalOf } from "./engine-failure.js";
 import { isHomeClaimed } from "./home-claim.js";
 import { createVSCodeHostPort } from "./host-port.js";
@@ -163,6 +164,11 @@ export function createController(options: ControllerOptions): Controller {
   });
 
   const draftSync = createPanelDraftSync(drafts, (code) => log.event(code, {}));
+
+  // The reload state, one per conversation for the whole window. Kept beside the
+  // drafts because it is the same problem in a different vocabulary: two documents
+  // showing one conversation have to agree, and this process is where they meet.
+  const reloadSync = createPanelReloadSync((code) => log.event(code, {}));
 
   function makeChat(target: ConversationTarget | null): PanelChat {
     return createPanelChat({
@@ -345,6 +351,7 @@ export function createController(options: ControllerOptions): Controller {
           ? {}
           : {
               draftSync,
+              reloadSync,
               writable: () => concrete.active !== false,
             }),
         chat: {
@@ -367,6 +374,11 @@ export function createController(options: ControllerOptions): Controller {
       primaryChat = makeChat(null);
       selectedChats.clear();
     }
+
+    // Every command waiting on the child that just ended is now unanswerable, and
+    // the panels must stop showing it as running. A settled result is left alone:
+    // it is a fact about a process that already answered, not a request.
+    if (snapshot.phase === "failed" || snapshot.phase === "stopped") reloadSync.failAll();
 
     // The status bar owns the phase-to-word mapping, so nothing here repeats it.
     options.status.apply(snapshot);
@@ -491,6 +503,11 @@ export function createController(options: ControllerOptions): Controller {
       // here on, which is its documented closed state rather than a timer left
       // behind a host that is going away.
       await Promise.all([prefs.close(), draftSync.close()]);
+
+      // After the documents, not before: a receipt published while the links are
+      // still installed reaches panels that are about to be disposed, and one of
+      // them could post into a document the host no longer owns.
+      reloadSync.dispose();
 
       await panel?.close();
     },

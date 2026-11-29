@@ -47,6 +47,17 @@
 import { createFrameEntry, type FrameEntry } from "@haruyuki/ui";
 
 import { narrowStatusFailure, type StatusFailure } from "./errors/fault.js";
+import { isJsonValue } from "./json-value.js";
+import {
+  reloadInvokeMessage,
+  type ReloadInvokeMessage,
+  type ReloadTarget,
+} from "./reload-intent.js";
+import {
+  createReloadReceipt,
+  narrowReloadStateMessage,
+  type HostReloadStateMessage,
+} from "./reload-receipt.js";
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 import type { FrameChannel } from "@haruyuki/protocol";
 
@@ -61,9 +72,6 @@ export const WEBVIEW_BRIDGE_VERSION = "1";
 
 /** The only reject code the version guard produces. */
 export const BRIDGE_VERSION_MISMATCH = "BRIDGE_VERSION_MISMATCH";
-
-/** Maximum nesting checked before a value is refused as not-JSON. */
-const JSON_DEPTH_LIMIT = 32;
 
 /** The channels a frame can arrive on, in a fixed order. */
 const CHANNELS = ["control", "stream", "bulk"] as const satisfies readonly FrameChannel[];
@@ -182,7 +190,8 @@ export interface StatusMessage {
 }
 
 /** Every message this panel accepts from its host. */
-export type HostMessage = BootMessage | FrameMessage | ReplyMessage | StatusMessage;
+export type HostMessage =
+  BootMessage | FrameMessage | ReplyMessage | StatusMessage | HostReloadStateMessage;
 
 /** Webview to host: the panel announces itself, and announces its version. */
 export interface ReadyMessage {
@@ -213,7 +222,8 @@ export interface ActionMessage {
 }
 
 /** Every message this panel sends to its host. */
-export type WebviewMessage = ReadyMessage | InvokeMessage | TerminalAckMessage | ActionMessage;
+export type WebviewMessage =
+  ReadyMessage | InvokeMessage | ReloadInvokeMessage | TerminalAckMessage | ActionMessage;
 
 /** One frame that was routed, after the entry admitted it. */
 export interface RoutedFrame {
@@ -304,6 +314,17 @@ export interface WebviewBridge {
    */
   invoke(call: CommandCall): Promise<CommandReply>;
   /**
+   * Ask the host to reload the conversation this panel is showing.
+   *
+   * The page sends the binding it captured, not a command; see `reload-intent.ts`
+   * for why. The answer arrives on the same `pending` map as every other command,
+   * so a reply cannot settle the wrong ask.
+   *
+   * @param binding the agent and conversation the action was created for
+   * @returns the host's answer, or a failure arm when the request never left
+   */
+  invokeReload(binding: ReloadTarget): Promise<CommandReply>;
+  /**
    * Acknowledge bytes a terminal sink has rendered.
    *
    * @param ack the terminal and the number of bytes
@@ -320,6 +341,15 @@ export interface WebviewBridge {
   readonly entry: FrameEntry | null;
   /** The slow-moving value a React consumer reads. Stable between changes. */
   snapshot(): BridgeSnapshot;
+  /**
+   * The host's newest reload receipt, for the binding it names.
+   *
+   * One value for the whole document rather than a map: a panel shows one
+   * conversation at a time, and the message carries the ids it is about, so a
+   * consumer compares them against what it is showing instead of trusting arrival
+   * order.
+   */
+  lastReloadState(): HostReloadStateMessage | null;
   /** The per-message counters a diagnostic reads. */
   stats(): BridgeStats;
   /**
@@ -356,6 +386,8 @@ export function createWebviewBridge(options: WebviewBridgeOptions = {}): Webview
   let entry: FrameEntry | null = null;
   let appVersion = "";
   let lastStatus: StatusMessage | null = null;
+  const receipt = createReloadReceipt();
+  let lastReloadState: HostReloadStateMessage | null = null;
   let routed: Record<FrameChannel, number> = { control: 0, stream: 0, bulk: 0 };
   let sent = 0;
   let received = 0;
@@ -611,13 +643,32 @@ export function createWebviewBridge(options: WebviewBridgeOptions = {}): Webview
           lastStatus = message;
           touch();
           break;
+        case "reload.state":
+          // The host's receipt for one binding. Applying it here rather than in the
+          // page keeps one answer to "is this conversation reloading": a document
+          // that pressed the command and one that only watches it read the same
+          // message, on the same subscription.
+          if (receipt.receive(message)) {
+            lastReloadState = message;
+            touch();
+          }
+          break;
       }
     }
 
     if (revision !== before) emit();
   }
 
-  function invoke(call: CommandCall): Promise<CommandReply> {
+  /**
+   * Send one request and wait for the answer on its id.
+   *
+   * The single place a call id is minted and a pending entry registered: every
+   * family that asks the host something answers by the same rule.
+   *
+   * @param put the function that writes the message with the minted id
+   * @returns the host's answer, or a failure arm when it never left
+   */
+  function ask(put: (callId: string) => boolean): Promise<CommandReply> {
     if (disposed || state === "rejected") {
       return Promise.resolve(failure("NOT_CONNECTED", "the bridge is not accepting commands"));
     }
@@ -626,13 +677,21 @@ export function createWebviewBridge(options: WebviewBridgeOptions = {}): Webview
 
     const callId = `wv-${String(callSeq)}`;
 
-    if (!post({ kind: "command.invoke", callId, call })) {
+    if (!put(callId)) {
       return Promise.resolve(failure("SEND_FAILED", "the command could not be sent"));
     }
 
     return new Promise<CommandReply>((resolve) => {
       pending.set(callId, resolve);
     });
+  }
+
+  function invoke(call: CommandCall): Promise<CommandReply> {
+    return ask((callId) => post({ kind: "command.invoke", callId, call }));
+  }
+
+  function invokeReload(binding: ReloadTarget): Promise<CommandReply> {
+    return ask((callId) => post(reloadInvokeMessage(callId, binding)));
   }
 
   function ackTerminal(ack: { readonly terminal_id: string; readonly bytes: number }): void {
@@ -653,7 +712,6 @@ export function createWebviewBridge(options: WebviewBridgeOptions = {}): Webview
     const current = cached;
 
     if (current !== null && current.at === revision) return current.value;
-
     const value: BridgeSnapshot = { state, code, versions, status: lastStatus };
 
     cached = { at: revision, value };
@@ -710,12 +768,17 @@ export function createWebviewBridge(options: WebviewBridgeOptions = {}): Webview
   return {
     receive,
     invoke,
+    invokeReload,
     ackTerminal,
     sendAction,
     get entry(): FrameEntry | null {
       return entry;
     },
     snapshot,
+
+    lastReloadState(): HostReloadStateMessage | null {
+      return lastReloadState;
+    },
     stats,
     subscribe,
     dispose,
@@ -787,7 +850,10 @@ function narrowHostMessage(raw: unknown): HostMessage | null {
     }
 
     default:
-      return null;
+      // The receipt is the one family whose body lives outside this module: it is a
+      // value the page draws rather than a routing decision, so its reader travels
+      // with its type.
+      return narrowReloadStateMessage(raw);
   }
 }
 
@@ -899,67 +965,4 @@ function isChannel(value: unknown): value is FrameChannel {
  */
 function readNumber(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
-}
-
-/**
- * Whether a value survives the host's serialization unchanged.
- *
- * A local copy of the rule the host pipe applies, kept local because this module
- * runs in the browser and must not pull the host's pipe contract into the panel
- * bundle. The check is about what can cross the channel at all: functions,
- * symbols, bigints, class instances and cycles cannot, and a non-finite number
- * arrives as `null`.
- *
- * @param value candidate
- * @returns `true` when the value is JSON
- */
-function isJsonValue(value: unknown): boolean {
-  return walkJsonValue(value, 0, new Set<object>());
-}
-
-/**
- * Recursion body of {@link isJsonValue}.
- *
- * @param value candidate
- * @param depth current nesting
- * @param ancestors objects on the current path, to detect cycles
- * @returns whether the value is JSON
- */
-function walkJsonValue(value: unknown, depth: number, ancestors: Set<object>): boolean {
-  if (value === null || value === undefined) return true;
-  if (depth > JSON_DEPTH_LIMIT) return false;
-
-  switch (typeof value) {
-    case "string":
-    case "boolean":
-      return true;
-    case "number":
-      return Number.isFinite(value);
-    case "object":
-      break;
-    default:
-      return false;
-  }
-
-  const object = value as object;
-
-  if (ancestors.has(object)) return false;
-
-  ancestors.add(object);
-
-  try {
-    if (Array.isArray(object)) {
-      return object.every((item) => walkJsonValue(item, depth + 1, ancestors));
-    }
-
-    const prototype: unknown = Object.getPrototypeOf(object);
-
-    if (prototype !== Object.prototype && prototype !== null) return false;
-
-    return Object.values(object as Record<string, unknown>).every((item) =>
-      walkJsonValue(item, depth + 1, ancestors),
-    );
-  } finally {
-    ancestors.delete(object);
-  }
 }

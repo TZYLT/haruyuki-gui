@@ -168,6 +168,7 @@ export {
   WIRING_STATE,
 } from "./wiring";
 export type {
+  ConnectionClosed,
   EndpointSource,
   TransportOpener,
   WiredChannel,

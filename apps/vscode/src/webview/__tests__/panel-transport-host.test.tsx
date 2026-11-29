@@ -10,12 +10,13 @@
 
 import { act, render } from "@testing-library/react";
 import { useState, type ReactElement } from "react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useConversationTransport } from "@haruyuki/ui";
-import type { SendOutcome } from "@haruyuki/ui";
+import type { ReloadCommandResult, SendOutcome } from "@haruyuki/ui";
 
 import { PanelTransportHost } from "../panel-transport-host.js";
+import { createSessionViews, type SessionViewsStore } from "../session-views.js";
 
 /** Every message this page posted to the host. */
 const posted: unknown[] = [];
@@ -228,5 +229,342 @@ describe("the panel's transport", () => {
     // Nothing to wait for: the turn ends when the engine says so, and the page
     // learns that from the frames it receives.
     expect(posted).toEqual([{ kind: "conversation.stop" }]);
+  });
+});
+
+/**
+ * Mount the provider with a session-views store, and expose the reload action.
+ *
+ * The store is the real one: the advertisement arrives on the same frames the
+ * page already reads, and a fake would decide the very question these cases ask
+ * (which binding the answer is about).
+ *
+ * @param views the store carrying the advertisement
+ * @param agentId the agent the page is showing
+ * @returns the action and a way to run it
+ */
+function mountReload(
+  views: SessionViewsStore,
+  agentId: string | null,
+): {
+  readonly reload: () => ReturnType<typeof useConversationTransport>["reload"];
+  readonly run: () => Promise<ReloadCommandResult>;
+} {
+  const ref: {
+    reload: ReturnType<typeof useConversationTransport>["reload"];
+    run: () => Promise<ReloadCommandResult>;
+  } = {
+    reload: undefined,
+    run: () => Promise.resolve({ kind: "unknown" }),
+  };
+
+  function Capture(): ReactElement {
+    const transport = useConversationTransport();
+
+    ref.reload = transport.reload;
+    ref.run = () => transport.reload?.run() ?? Promise.resolve({ kind: "unknown" });
+
+    return <div />;
+  }
+
+  render(
+    <PanelTransportHost agentId={agentId} conversationId="conv-1" sessionViews={views}>
+      <Capture />
+    </PanelTransportHost>,
+  );
+
+  return {
+    reload: () => ref.reload,
+    run: () => ref.run(),
+  };
+}
+
+/** One `session.view` payload the store applies. */
+function reloadFrame(agentId: string, value: string, epoch = 0, revision = 5): unknown {
+  return {
+    v: 1,
+    ch: "control",
+    seq: 1,
+    t: "session.view",
+    body: {
+      instanceId: "reload",
+      selector: "view.reloadAvailability",
+      params: { agentId },
+      revision,
+      epoch,
+      value,
+    },
+  };
+}
+
+/** The `reload.invoke` messages this page posted. */
+function reloads(): { callId: string; agentId: string; conversationId: string }[] {
+  return posted.filter(
+    (
+      message,
+    ): message is { kind: string; callId: string; agentId: string; conversationId: string } =>
+      typeof message === "object" &&
+      message !== null &&
+      (message as { kind?: unknown }).kind === "reload.invoke",
+  );
+}
+
+describe("the reload action", () => {
+  /**
+   * The number the host would stamp on the next receipt.
+   *
+   * The bridge is one per document, so it outlives an individual case: the numbers
+   * here have to keep rising across the whole file or a later case's message is a
+   * stale one by the rule the bridge applies.
+   */
+  let receiptSeq = 0;
+
+  /** @returns the next receipt number */
+  function nextReceiptSeq(): number {
+    receiptSeq += 1;
+
+    return receiptSeq;
+  }
+
+  it("names the binding it is for, and reads the advertisement about it", () => {
+    const views = createSessionViews();
+    const reading = reloadFrame("agent-a", "supported");
+
+    views.watchReload("reload", "agent-a");
+    views.receive(JSON.stringify(reading));
+
+    const action = mountReload(views, "agent-a");
+
+    // Two mirrors of one conversation share the key; a different agent or
+    // conversation does not.
+    expect(action.reload()?.scopeKey).toBe("agent-a:conv-1");
+    expect(action.reload()?.availability).toBe("supported");
+  });
+
+  it("sends the reload for its own binding and reports the engine's answer", async () => {
+    const views = createSessionViews();
+
+    views.watchReload("reload", "agent-a");
+    views.receive(JSON.stringify(reloadFrame("agent-a", "supported")));
+
+    const action = mountReload(views, "agent-a");
+    const pending = action.run();
+    const sent = reloads();
+
+    expect(sent).toHaveLength(1);
+    // The page sends the binding it captured, and nothing that looks like a
+    // command: the host builds the call after checking the binding it trusts.
+    expect(sent[0]).toEqual({
+      kind: "reload.invoke",
+      callId: sent[0]?.callId,
+      agentId: "agent-a",
+      conversationId: "conv-1",
+    });
+
+    fromHost({
+      kind: "command.reply",
+      callId: sent[0]?.callId,
+      reply: { ok: true, completion: "answered", data: { output: "reloaded" } },
+    });
+
+    await expect(pending).resolves.toEqual({ kind: "completed", output: "reloaded" });
+  });
+
+  it("does not post anything when the runtime has not advertised the command", async () => {
+    const views = createSessionViews();
+    const action = mountReload(views, "agent-a");
+
+    await expect(action.run()).resolves.toMatchObject({ kind: "refused" });
+
+    expect(reloads()).toHaveLength(0);
+  });
+
+  it("answers unknown when the binding moved while the command was in flight", async () => {
+    const views = createSessionViews();
+
+    views.watchReload("reload", "agent-a");
+    views.receive(JSON.stringify(reloadFrame("agent-a", "supported")));
+
+    const action = mountReload(views, "agent-a");
+    const pending = action.run();
+    const sent = reloads();
+
+    // A new connection generation answers `unknown` before the reply lands: the
+    // command may have run on the old connection, and the reply must not be
+    // written into what the reader sees now.
+    views.receive(JSON.stringify(reloadFrame("agent-a", "unknown", 1, 9)));
+
+    fromHost({
+      kind: "command.reply",
+      callId: sent[0]?.callId,
+      reply: { ok: true, completion: "answered", data: { output: "too late" } },
+    });
+
+    await expect(pending).resolves.toEqual({ kind: "unknown" });
+  });
+
+  it("answers unknown when no reply arrives within the page's budget", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const views = createSessionViews();
+
+      views.watchReload("reload", "agent-a");
+      views.receive(JSON.stringify(reloadFrame("agent-a", "supported")));
+
+      const action = mountReload(views, "agent-a");
+      const pending = action.run();
+
+      await vi.advanceTimersByTimeAsync(190_000);
+
+      await expect(pending).resolves.toEqual({ kind: "unknown" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("refuses an engine rejection with the engine's own words", async () => {
+    const views = createSessionViews();
+
+    views.watchReload("reload", "agent-a");
+    views.receive(JSON.stringify(reloadFrame("agent-a", "supported")));
+
+    const action = mountReload(views, "agent-a");
+    const pending = action.run();
+    const sent = reloads();
+
+    fromHost({
+      kind: "command.reply",
+      callId: sent[0]?.callId,
+      reply: {
+        ok: false,
+        code: "REJECTED",
+        detail: "the engine refused it",
+        engineText: "reload is not available in this mode",
+      },
+    });
+
+    await expect(pending).resolves.toEqual({
+      kind: "refused",
+      reason: "reload is not available in this mode",
+    });
+  });
+
+  it.each([
+    ["TIMEOUT", "no answer within the command's budget"],
+    ["MALFORMED_RESPONSE", "the answer could not be read"],
+    ["NOT_CONNECTED", "the link ended after the command left"],
+  ] as const)(
+    "answers unknown for %s, because the command may already have run",
+    async (code, detail) => {
+      const views = createSessionViews();
+
+      views.watchReload("reload", "agent-a");
+      views.receive(JSON.stringify(reloadFrame("agent-a", "supported")));
+
+      const action = mountReload(views, "agent-a");
+      const pending = action.run();
+      const sent = reloads();
+
+      fromHost({
+        kind: "command.reply",
+        callId: sent[0]?.callId,
+        reply: { ok: false, code, detail },
+      });
+
+      await expect(pending).resolves.toEqual({ kind: "unknown" });
+    },
+  );
+
+  it("draws the host's receipt for the binding this panel shows", () => {
+    const views = createSessionViews();
+
+    views.watchReload("reload", "agent-a");
+    views.receive(JSON.stringify(reloadFrame("agent-a", "supported")));
+
+    const action = mountReload(views, "agent-a");
+
+    fromHost({
+      kind: "reload.state",
+      agentId: "agent-a",
+      conversationId: "conv-1",
+      seq: nextReceiptSeq(),
+      state: { kind: "pending" },
+    });
+
+    // The receipt is the host's word about the conversation on screen, and it is
+    // what a mirror sees while another document runs the command.
+    expect(action.reload()?.receipt?.state).toEqual({ kind: "pending" });
+  });
+
+  it("draws no receipt when the host's new one is about another conversation", () => {
+    const views = createSessionViews();
+
+    views.watchReload("reload", "agent-a");
+    views.receive(JSON.stringify(reloadFrame("agent-a", "supported")));
+
+    const action = mountReload(views, "agent-a");
+
+    fromHost({
+      kind: "reload.state",
+      agentId: "agent-a",
+      conversationId: "somewhere-else",
+      seq: nextReceiptSeq(),
+      state: { kind: "completed", output: "not this panel" },
+    });
+
+    // A state for a conversation this panel is not showing is not this panel's
+    // state: drawing it would say something happened here that did not.
+    expect(action.reload()?.receipt?.state).toBeNull();
+  });
+
+  it("follows the same conversation's receipt as it moves", () => {
+    const views = createSessionViews();
+
+    views.watchReload("reload", "agent-a");
+    views.receive(JSON.stringify(reloadFrame("agent-a", "supported")));
+
+    const action = mountReload(views, "agent-a");
+
+    for (const state of [{ kind: "pending" }, { kind: "completed", output: "done" }] as const) {
+      fromHost({
+        kind: "reload.state",
+        agentId: "agent-a",
+        conversationId: "conv-1",
+        seq: nextReceiptSeq(),
+        state,
+      });
+
+      expect(action.reload()?.receipt?.state).toEqual(state);
+    }
+  });
+
+  it("clears the receipt when the host says there is none", () => {
+    const views = createSessionViews();
+
+    views.watchReload("reload", "agent-a");
+    views.receive(JSON.stringify(reloadFrame("agent-a", "supported")));
+
+    const action = mountReload(views, "agent-a");
+
+    fromHost({
+      kind: "reload.state",
+      agentId: "agent-a",
+      conversationId: "conv-1",
+      seq: nextReceiptSeq(),
+      state: { kind: "pending" },
+    });
+
+    fromHost({
+      kind: "reload.state",
+      agentId: "agent-a",
+      conversationId: "conv-1",
+      seq: nextReceiptSeq(),
+      state: null,
+    });
+
+    // `null` is a message and not an absence: a document that rebinds must be able
+    // to stop showing a receipt it was drawing.
+    expect(action.reload()?.receipt?.state).toBeNull();
   });
 });

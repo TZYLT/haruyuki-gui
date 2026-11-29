@@ -46,18 +46,46 @@ import {
   createCommandDispatcher,
   createEventMerger,
   createWiredChannelPool,
+  isReloadCommand,
 } from "@haruyuki/core";
 import type {
   Channel,
   ChannelPool,
   CommandCall,
   CommandReply,
+  ConnectionClosed,
   Endpoint,
   EventMerger,
   EventMergerOptions,
   MergerChange,
+  ReloadAvailability,
 } from "@haruyuki/core";
 import type { Frame, FrameChannel } from "@haruyuki/protocol";
+
+/** The refusal arm of a command reply, as the gate produces it. */
+type Refusal = Extract<CommandReply, { ok: false }>;
+
+/** What one reload call claims to target. */
+interface CommandTarget {
+  readonly agentId: string;
+  readonly conversationId: string;
+}
+
+/**
+ * The conversation one call targets, when the call names one.
+ *
+ * @param call the validated call
+ * @returns the target, or `null` when the call names none
+ */
+function targetOf(call: CommandCall): CommandTarget | null {
+  const runtime = call.runtime;
+
+  if (runtime === undefined) return null;
+  if (runtime.agent_id === null || runtime.agent_id === "") return null;
+  if (runtime.conversation_id === "") return null;
+
+  return { agentId: runtime.agent_id, conversationId: runtime.conversation_id };
+}
 
 /** The engine fact this service reads. Structural, so the engine facade fits it. */
 export interface CommandServiceEngine {
@@ -122,6 +150,34 @@ export interface CommandServiceOptions {
   readonly log?: (code: string, detail?: Record<string, unknown>) => void;
   /** Runtime availability gate, forwarded to the dispatcher. */
   readonly isAvailable?: (capability: string) => boolean;
+  /**
+   * Whether one agent's runtime currently advertises the reload command.
+   *
+   * Read at execution time, not at click time: a page cannot run a command the
+   * connection has not advertised, and a reconnect is answered by the connection
+   * that is current when the call arrives. Absent means the gate answers
+   * `unknown` and every reload is refused, which is the honest default for a
+   * build whose store does not expose the advertisement.
+   */
+  readonly reloadAvailabilityOf?: (agentId: string) => ReloadAvailability;
+  /**
+   * The agent the session files one conversation under, when it knows it.
+   *
+   * Used to refuse a reload whose two ids name different runtimes. `null` means
+   * the conversation is not known here, which this gate does not treat as a
+   * mismatch: the engine is still the authority on conversations it has not
+   * reported yet.
+   */
+  readonly conversationAgentOf?: (conversationId: string) => string | null;
+  /**
+   * Report one connection ending, so the composition root can withdraw what that
+   * connection advertised.
+   *
+   * Forwarded to the wired pool's own close callback; the pool reports only the
+   * connection that currently owns its agent, so a late close from a replaced
+   * socket never reaches here.
+   */
+  readonly onConnectionClosed?: (event: ConnectionClosed) => void;
 }
 
 /** The handle the composition root keeps for one engine. */
@@ -132,6 +188,16 @@ export interface CommandService {
   attach(): void;
   /** Unsubscribe, close the pool and drop the mergers; idempotent. */
   detach(): Promise<void>;
+  /**
+   * Open one agent's channel, so its runtime can advertise at all.
+   *
+   * Remembered across `attach`/`detach`: a page that is showing an agent keeps
+   * showing it while the engine restarts, and the channel has to be open again
+   * for the fresh advertisement to arrive.
+   *
+   * @param agentId the agent the page is showing
+   */
+  ensureAgent(agentId: string): void;
   /** Subscribe to every frame from now on; returns an idempotent unsubscribe. */
   onFrame(callback: CommandFrameSubscriber): () => void;
   /** Whether a pool exists right now; `false` answers every invoke with a refusal. */
@@ -176,7 +242,13 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
   const { engine } = options;
   const log = options.log ?? ((): void => undefined);
   const send = options.send ?? ((): void => undefined);
-  const createPool = options.createPool ?? ((source) => createWiredChannelPool(source));
+  const createPool =
+    options.createPool ??
+    ((source) =>
+      createWiredChannelPool(
+        source,
+        options.onConnectionClosed === undefined ? {} : { onClosed: options.onConnectionClosed },
+      ));
   const createMerger = options.createMerger ?? createEventMerger;
 
   /** The pool for this engine lifetime, or `null` before attach / after detach. */
@@ -189,6 +261,15 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
   const subscribers = new Set<CommandFrameSubscriber>();
   /** Total changes observed, so one log line can say the merger is alive. */
   let changesSeen = 0;
+
+  /**
+   * The agents a page says it is showing.
+   *
+   * Kept across pool lifetimes: the panel keeps showing the same agent while the
+   * engine restarts, so the new connection has to be opened for it again or the
+   * fresh advertisement would never arrive.
+   */
+  const interested = new Set<string>();
 
   /**
    * The three routes. Splitting on `ch` here is what keeps a control frame from
@@ -360,6 +441,39 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
   }
 
   /**
+   * Open one agent's channel, when there is a pool to open it on.
+   *
+   * A failure is logged rather than thrown: the page still has its subscription,
+   * and the next attach opens the channel again.
+   *
+   * @param agentId the agent to open
+   */
+  function openAgentChannel(agentId: string): void {
+    if (pool === null) return;
+
+    try {
+      channelFor(agentId);
+    } catch {
+      log("COMMAND_AGENT_CHANNEL_FAILED", { agentId });
+    }
+  }
+
+  /**
+   * Open every channel this process already has a reason to hold.
+   *
+   * The control channel carries the scope-less commands; each interested agent
+   * gets its own so its runtime can advertise before anybody asks it to do
+   * anything.
+   */
+  function openKnownChannels(): void {
+    openControlChannel();
+
+    for (const agentId of interested) {
+      openAgentChannel(agentId);
+    }
+  }
+
+  /**
    * Build the pool for a ready engine.
    *
    * A ready engine with no endpoint is ignored rather than retried: the engine
@@ -372,7 +486,7 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
     const injected = options.channelPool;
     if (injected !== undefined) {
       pool = injected;
-      openControlChannel();
+      openKnownChannels();
       log("COMMAND_POOL_READY", { source: "injected" });
       return;
     }
@@ -392,7 +506,7 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
     }
 
     pool = next;
-    openControlChannel();
+    openKnownChannels();
     log("COMMAND_POOL_READY", { source: "factory" });
   }
 
@@ -424,8 +538,64 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
     log("COMMAND_POOL_CLOSED", {});
   }
 
+  /**
+   * Refuse a reload the current connection cannot vouch for.
+   *
+   * Two facts have to hold: the call's two ids name a pair this session files
+   * together (when it knows the conversation at all), and the agent's runtime
+   * currently advertises the command. The second one is the requirement that the
+   * action only runs on the advertisement the page is showing - a page that
+   * clicked on a stale menu after a reconnect is refused here, by the connection
+   * that is current now.
+   *
+   * @param call the validated call
+   * @returns the refusal, or `null` to run it
+   */
+  function reloadRefusal(call: CommandCall): Refusal | null {
+    if (!isReloadCommand(call)) return null;
+
+    const target = targetOf(call);
+
+    if (target === null) {
+      return { ok: false, code: "REJECTED", detail: "the reload named no conversation" };
+    }
+
+    const owner = options.conversationAgentOf?.(target.conversationId) ?? null;
+
+    if (owner !== null && owner !== target.agentId) {
+      return {
+        ok: false,
+        code: "REJECTED",
+        detail: "the reload named a conversation another agent owns",
+      };
+    }
+
+    const availability = options.reloadAvailabilityOf?.(target.agentId) ?? "unknown";
+
+    if (availability !== "supported") {
+      return {
+        ok: false,
+        code: "REJECTED",
+        detail:
+          availability === "unsupported"
+            ? "the runtime does not advertise the reload command"
+            : "the runtime has not advertised its commands yet",
+      };
+    }
+
+    return null;
+  }
+
   async function invoke(call: CommandCall): Promise<CommandReply> {
     if (pool === null) return unavailable();
+
+    const refused = reloadRefusal(call);
+
+    if (refused !== null) {
+      log("COMMAND_REFUSED", { capability: call.capability, code: refused.code });
+
+      return refused;
+    }
 
     const reply: CommandReply = await dispatcher.invoke(call);
 
@@ -458,6 +628,12 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
     attach,
     detach,
     onFrame,
+    ensureAgent(agentId: string): void {
+      if (agentId === "") return;
+
+      interested.add(agentId);
+      openAgentChannel(agentId);
+    },
     get ready() {
       return pool !== null;
     },

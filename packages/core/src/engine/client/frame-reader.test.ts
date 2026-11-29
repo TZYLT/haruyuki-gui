@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import { createFrameReader } from "./frame-reader";
+import { replyWireOf } from "./capability-names";
 import type { EngineFrameReader } from "./channel";
 
 const reader: EngineFrameReader = createFrameReader();
@@ -304,5 +305,144 @@ describe("against the whole recorded corpus", () => {
     }
 
     expect(failures).toEqual([]);
+  });
+});
+
+describe("a command result's own text", () => {
+  /**
+   * The command dispatcher answers with `{success, output}`, so a refused
+   * command carries the engine's reason only in `output`. Two limits keep that
+   * from becoming a general rule: only that reply type is read, and the text
+   * also travels on `engineText` so a page never has to parse `detail`.
+   *
+   * The reply's name comes from the capability table, not from this file: the
+   * client directory holds no wire ids, and the table is where the slash-command
+   * capability resolves to the frame that answers it.
+   */
+  const COMMAND_RESULT = replyWireOf("slash.exec");
+
+  /** The command dispatcher's reply, as the engine writes it. */
+  function commandReply(fields: Record<string, unknown>): unknown {
+    return { type: COMMAND_RESULT, ...fields };
+  }
+
+  it("has a reply name to recognise, so the cases below are not vacuous", () => {
+    expect(typeof COMMAND_RESULT).toBe("string");
+    expect(COMMAND_RESULT).not.toBe("");
+  });
+
+  it("carries the dispatcher's output and its engineText when a command is refused", () => {
+    // Red when: `output` is not read for this reply type - a refusal keeps no
+    // reason - or it is folded into `detail` only, leaving a page to parse a
+    // sentence it must not parse.
+    const text = "Unknown command: no-such-command";
+    const decoded = reader.responseOf(
+      commandReply({ [CORRELATION_KEY]: "req-cmd-1", [SUCCESS_KEY]: false, output: text }),
+    );
+
+    expect(decoded?.ok).toBe(false);
+    if (decoded !== undefined && !decoded.ok) {
+      expect(decoded.error.code).toBe("REJECTED");
+      // The generic spelling is unchanged: code first, engine text appended.
+      expect(decoded.error.detail).toContain("the engine refused request req-cmd-1");
+      expect(decoded.error.detail).toContain(text);
+      // The engine's own words, verbatim, for the page to show directly.
+      expect(decoded.error.engineText).toBe(text);
+    }
+  });
+
+  it("does not read output from any other reply type", () => {
+    // Red when: `output` is treated as a general rejection spelling. Another
+    // capability's result value is not an error message, and reading it would
+    // put a sentence the engine never meant as one in front of a reader.
+    const decoded = reader.responseOf(
+      reply({
+        [CORRELATION_KEY]: "req-cmd-2",
+        [SUCCESS_KEY]: false,
+        output: "a value, not a reason",
+      }),
+    );
+
+    expect(decoded?.ok).toBe(false);
+    if (decoded !== undefined && !decoded.ok) {
+      expect(decoded.error.detail).not.toContain("a value, not a reason");
+      expect(decoded.error.engineText).toBeUndefined();
+    }
+  });
+
+  it("does not read output from the acknowledgement, and keeps its verdict rule", () => {
+    // Red when: the acknowledgement's `accepted` arm gains a text field it
+    // never had, or its verdict is re-read from `success` (which it lacks).
+    const decoded = reader.responseOf({
+      type: "some_ack",
+      [CORRELATION_KEY]: "req-cmd-3",
+      accepted: false,
+      output: "input was refused",
+    });
+
+    expect(decoded?.ok).toBe(false);
+    if (decoded !== undefined && !decoded.ok) {
+      expect(decoded.error.code).toBe("REJECTED");
+      expect(decoded.error.detail).not.toContain("input was refused");
+      expect(decoded.error.engineText).toBeUndefined();
+    }
+  });
+
+  it("ignores an empty or non-string output", () => {
+    // Red when: "" or a number becomes engine text. "No usable sentence" is
+    // not a sentence, and the generic spelling already says what happened.
+    for (const [index, output] of ["", 42, null, { text: "nested" }].entries()) {
+      const decoded = reader.responseOf(
+        commandReply({
+          [CORRELATION_KEY]: `req-cmd-empty-${String(index)}`,
+          [SUCCESS_KEY]: false,
+          output,
+        }),
+      );
+
+      if (decoded !== undefined && !decoded.ok) {
+        expect(decoded.error.engineText, `output ${String(index)}`).toBeUndefined();
+        expect(decoded.error.detail).toContain(`req-cmd-empty-${String(index)}`);
+        expect(decoded.error.detail).not.toContain("nested");
+      }
+    }
+  });
+
+  it("keeps the recorded spellings ahead of output", () => {
+    // Red when: `output` wins over a more specific spelling. Precedence is the
+    // existing one; the engine's own sentence still rides beside it.
+    for (const key of ["error", "detail", "message", "reason"]) {
+      const decoded = reader.responseOf(
+        commandReply({
+          [CORRELATION_KEY]: `req-cmd-2-${key}`,
+          [SUCCESS_KEY]: false,
+          output: "generic dispatcher text",
+          [key]: "specific text",
+        }),
+      );
+
+      if (decoded !== undefined && !decoded.ok) {
+        expect(decoded.error.detail, `spelling ${key}`).toContain("specific text");
+        expect(decoded.error.detail, `spelling ${key}`).not.toContain("generic dispatcher text");
+        expect(decoded.error.engineText, `spelling ${key}`).toBe("generic dispatcher text");
+      }
+    }
+  });
+
+  it("keeps output in a successful result's payload, without an error field", () => {
+    // Red when: `output` is stripped from a successful reply, or the success
+    // arm gains an `engineText`. The success payload is the caller's value.
+    const decoded = reader.responseOf(
+      commandReply({
+        [CORRELATION_KEY]: "req-cmd-4",
+        [SUCCESS_KEY]: true,
+        output: "Reloaded settings, local mods, and agent secrets",
+      }),
+    );
+
+    expect(decoded?.ok).toBe(true);
+    if (decoded !== undefined && decoded.ok) {
+      expect(decoded.data).toEqual({ output: "Reloaded settings, local mods, and agent secrets" });
+    }
   });
 });
