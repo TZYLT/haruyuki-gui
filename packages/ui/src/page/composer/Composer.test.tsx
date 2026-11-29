@@ -29,22 +29,25 @@ function show(overrides: Partial<ComposerProps> = {}): {
     ...overrides,
   };
 
-  const renderWith = (next: ComposerProps): void => {
-    render(
-      <LocaleProvider locale="zh-CN">
-        <Composer {...next} />
-      </LocaleProvider>,
-    );
-  };
+  const element = (next: ComposerProps) => (
+    <LocaleProvider locale="zh-CN">
+      <Composer {...next} />
+    </LocaleProvider>
+  );
 
-  renderWith(props);
+  const { rerender: rerenderTree } = render(element(props));
 
   return {
     props,
     rerender: (next) => {
+      // A real re-render, not just a bookkeeping update: the draft is controlled,
+      // so "the page handed a different value back" is a render with a new prop,
+      // and a test that only rewrote the object would assert against a component
+      // that never saw the keystroke.
       const merged = { ...props, ...next };
 
       Object.assign(props, merged);
+      rerenderTree(element(merged));
     },
   };
 }
@@ -215,7 +218,12 @@ describe("Composer", () => {
 
     act(() => {
       setText(box, "nihao");
-      box.dispatchEvent(new Event("input", { bubbles: true }));
+      // A candidate step says so itself; the browser reports `isComposing` on
+      // every change a composition makes, and that flag -- not this component's
+      // memory of the composition -- is what tells a candidate from a commit.
+      box.dispatchEvent(
+        new InputEvent("input", { bubbles: true, data: "nihao", isComposing: true }),
+      );
     });
 
     // The candidate is the IME's, not the draft's: mirroring it would put half a
@@ -244,5 +252,682 @@ describe("Composer", () => {
     ref.current?.focus();
 
     expect(document.activeElement).toBe(input());
+  });
+});
+
+/**
+ * Press a key on the box, the way a reader would.
+ *
+ * Wrapped in `act` because the handlers move React state (the highlight, the
+ * open flag) as well as calling back: a bare dispatch leaves those updates
+ * unflushed, and the next query would read the render from before the key.
+ *
+ * @param key the `key` value of the keystroke
+ * @param init extra keyboard state, such as `shiftKey`
+ */
+function press(key: string, init: KeyboardEventInit = {}): void {
+  const target = input();
+
+  act(() => {
+    target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...init }));
+  });
+}
+
+/** The candidate list, or `null` when it is closed. */
+function menu(): HTMLElement | null {
+  return screen.queryByTestId("composer-commands");
+}
+
+/** The highlighted row's canonical name, or `null` when nothing is open. */
+function highlighted(): string | null {
+  const active_ = menu()?.querySelector('[data-active="true"]');
+
+  return active_?.textContent?.replace("/", "") ?? null;
+}
+
+describe("Composer command completion", () => {
+  it("opens on a bare slash and offers the local commands", () => {
+    show({ value: "/" });
+
+    expect(menu()).not.toBeNull();
+    expect(highlighted()).toBe("compact");
+    expect(screen.queryByTestId("composer-command-reload")).toBeNull();
+  });
+
+  it("never offers the engine command before the runtime advertises it", () => {
+    show({ value: "/", commandSupport: { reload: "unknown" } });
+
+    expect(screen.queryByTestId("composer-command-reload")).toBeNull();
+  });
+
+  it("offers the engine command once the runtime supports it", () => {
+    show({ value: "/", commandSupport: { reload: "supported" } });
+
+    expect(screen.getByTestId("composer-command-reload")).toBeTruthy();
+  });
+
+  it("narrows the list as the word grows", () => {
+    show({ value: "/h" });
+
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(highlighted()).toBe("help");
+  });
+
+  it("moves the highlight with the arrow keys and wraps", () => {
+    show({ value: "/", commandSupport: { reload: "supported" } });
+
+    expect(highlighted()).toBe("compact");
+
+    press("ArrowDown");
+    expect(highlighted()).toBe("help");
+
+    press("ArrowDown");
+    expect(highlighted()).toBe("reload");
+
+    press("ArrowDown");
+    expect(highlighted()).toBe("compact");
+
+    press("ArrowUp");
+    expect(highlighted()).toBe("reload");
+  });
+
+  it("picks the highlighted word on Enter without submitting", () => {
+    const onSend = vi.fn();
+    const onChange = vi.fn();
+
+    show({ value: "/", onChange, onSend });
+
+    press("Enter");
+
+    expect(onChange).toHaveBeenCalledWith("/compact");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("submits on the Enter after the pick", () => {
+    const onSend = vi.fn();
+
+    // The pick wrote `/help` into the draft; the page hands it back, the list
+    // has closed for that text, and the next Enter is an ordinary submit.
+    show({ value: "/help", onSend });
+
+    press("Enter");
+
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes on Escape and keeps the draft", () => {
+    const onChange = vi.fn();
+
+    show({ value: "/c", onChange });
+
+    press("Escape");
+
+    expect(menu()).toBeNull();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input().value).toBe("/c");
+  });
+
+  it("reopens the list once the draft changes after a dismissal", () => {
+    const { rerender } = show({ value: "/c" });
+
+    press("Escape");
+    expect(menu()).toBeNull();
+
+    // The dismissal is scoped to that exact draft, so the next keystroke -- a
+    // different draft -- asks the question again.
+    rerender({ value: "/co" });
+
+    expect(menu()).not.toBeNull();
+  });
+
+  it("keeps Shift+Enter a line break even while the list is open", () => {
+    const onSend = vi.fn();
+    const onChange = vi.fn();
+
+    show({ value: "/", onChange, onSend });
+
+    press("Enter", { shiftKey: true });
+
+    expect(onSend).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("lets the IME keep its Enter while the list is open", () => {
+    const onSend = vi.fn();
+    const onChange = vi.fn();
+
+    show({ value: "/", onChange, onSend });
+
+    input().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    press("Enter");
+
+    // The candidate pick belongs to the IME: no word is inserted and nothing is
+    // sent, even though the list is open.
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onSend).not.toHaveBeenCalled();
+
+    input().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+
+    press("Enter");
+
+    expect(onChange).toHaveBeenCalledWith("/compact");
+  });
+
+  it("ignores the arrow keys while an IME is composing", () => {
+    show({ value: "/", commandSupport: { reload: "supported" } });
+
+    input().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    press("ArrowDown");
+
+    // The IME owns the arrows during composition; moving our highlight would
+    // desynchronise the candidate window from the word it is composing.
+    expect(highlighted()).toBe("compact");
+  });
+
+  it("does not open on a path", () => {
+    show({ value: "/tmp/test" });
+
+    expect(menu()).toBeNull();
+  });
+
+  it("does not open on a multi-line draft", () => {
+    show({ value: "/help\nmore" });
+
+    expect(menu()).toBeNull();
+  });
+
+  it("does not open on a padded draft", () => {
+    show({ value: " /help" });
+
+    expect(menu()).toBeNull();
+  });
+
+  it("stays closed in the read-only panel", () => {
+    show({ value: "/", locked: true });
+
+    expect(menu()).toBeNull();
+  });
+
+  it("keeps the list's accessible name from the caller", () => {
+    show({ value: "/", commandMenuLabel: "Commands" });
+
+    expect(menu()?.getAttribute("aria-label")).toBe("Commands");
+    expect(input().getAttribute("aria-controls")).toBe(menu()?.id);
+    expect(input().getAttribute("aria-expanded")).toBe("true");
+    expect(input().getAttribute("aria-activedescendant")).toBe(
+      screen.getAllByRole("option")[0]?.id,
+    );
+  });
+
+  it("opens on the signal without a slash, as /help needs", () => {
+    show({ value: "", openCommandMenuSignal: 1 });
+
+    expect(menu()).not.toBeNull();
+    // The draft is untouched: opening a list is not typing.
+    expect(input().value).toBe("");
+  });
+
+  it("closes the signal-opened list when the reader types a message", () => {
+    const onSend = vi.fn();
+    const onChange = vi.fn();
+    const { rerender } = show({ value: "", openCommandMenuSignal: 1, onChange, onSend });
+
+    expect(menu()).not.toBeNull();
+
+    // The page cleared the box after /help; the reader now writes a sentence.
+    rerender({ value: "hello" });
+
+    expect(menu()).toBeNull();
+
+    press("Enter");
+
+    // The hard failure this guards is a leftover flag: Enter would have run the
+    // pick branch and replaced "hello" with "/compact" instead of sending it.
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the signal-opened list usable for a slash word", () => {
+    const { rerender } = show({
+      value: "",
+      openCommandMenuSignal: 1,
+      commandSupport: { reload: "supported" },
+    });
+
+    expect(menu()).not.toBeNull();
+
+    // Typing a slash after the signal is a command draft again, so the list
+    // narrows by the prefix rather than staying on the full offer.
+    rerender({ value: "/re" });
+
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    expect(highlighted()).toBe("reload");
+  });
+
+  it("does not reopen a signal-opened list after the draft moved on and back", () => {
+    const { rerender } = show({ value: "", openCommandMenuSignal: 1 });
+
+    expect(menu()).not.toBeNull();
+
+    rerender({ value: "hello" });
+    expect(menu()).toBeNull();
+
+    // The opening belonged to the empty draft. Returning to it by backspacing is
+    // a new draft, not a replay of the signal.
+    rerender({ value: "" });
+    expect(menu()).toBeNull();
+  });
+});
+
+/**
+ * A finished command line is not a completion.
+ *
+ * The failure these cases cover is the one a reader hits by writing a command
+ * with an argument: the list stayed open, the highlighted row was the name
+ * without the argument, and Enter wrote that row over the draft -- so the
+ * argument vanished and the command ran with no argument instead of refusing it.
+ * Every case below drives the keyboard, because the rewrite happened in a key
+ * handler and a parser-level test would have kept passing.
+ */
+describe("Composer command lines with arguments", () => {
+  it.each(["/compact invalid-arg", "/comp foo", "/COMPACT x", "/Compact x"])(
+    "offers no candidate for %s",
+    (value) => {
+      show({ value, commandSupport: { reload: "supported" } });
+
+      // Nothing is offered, because every row the list could show would be
+      // written in place of the whole line.
+      expect(menu()).toBeNull();
+    },
+  );
+
+  it("keeps the text and submits instead of picking", () => {
+    const onSend = vi.fn();
+    const onChange = vi.fn();
+
+    show({ value: "/compact invalid-arg", onChange, onSend });
+
+    press("Enter");
+
+    // The refusal is the submit path's answer, not a rewrite: the page decides
+    // what an argument-carrying command means, and it needs the line as typed.
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input().value).toBe("/compact invalid-arg");
+  });
+
+  it("keeps the arguments when the name is only a prefix", () => {
+    const onSend = vi.fn();
+    const onChange = vi.fn();
+
+    // `/comp` alone completes; `/comp foo` does not, and the argument is what the
+    // unknown-command answer has to quote back.
+    show({ value: "/comp foo", onChange, onSend });
+
+    expect(menu()).toBeNull();
+
+    press("Enter");
+
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("does not fold a capitalised command into a command", () => {
+    const onSend = vi.fn();
+    const onChange = vi.fn();
+
+    show({ value: "/COMPACT x", onChange, onSend });
+
+    press("Enter");
+
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("keeps Shift+Enter a line break on a finished command line", () => {
+    const onSend = vi.fn();
+    const onChange = vi.fn();
+
+    show({ value: "/compact invalid-arg", onChange, onSend });
+
+    press("Enter", { shiftKey: true });
+
+    // Neither a pick nor a submit: a reader may want a second line in the draft.
+    expect(onSend).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("runs a bare command that the reader finished with a space", () => {
+    const onSend = vi.fn();
+    const onChange = vi.fn();
+
+    // The trailing space is not an argument, and the word is finished -- so the
+    // list stays shut and one Enter reaches the submit path, which runs the
+    // compaction command as typed.
+    show({ value: "/compact ", onChange, onSend });
+
+    expect(menu()).toBeNull();
+
+    press("Enter");
+
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("still completes a word that has no arguments yet", () => {
+    const onChange = vi.fn();
+    const onSend = vi.fn();
+
+    show({ value: "/comp", onChange, onSend });
+
+    expect(menu()).not.toBeNull();
+
+    press("Enter");
+
+    // Unchanged behaviour for the case the list exists for.
+    expect(onChange).toHaveBeenCalledWith("/compact");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("does not open the /help list over a line with arguments", () => {
+    const { rerender } = show({ value: "/compact invalid-arg", openCommandMenuSignal: 1 });
+
+    // The explicit opening is for a draft with no line to protect. It must not
+    // turn a finished command line into a list Enter can rewrite.
+    expect(menu()).toBeNull();
+
+    rerender({ value: "/compact" });
+    expect(menu()).not.toBeNull();
+  });
+});
+
+/**
+ * A Windows IME commit, in the order the browser really delivers it.
+ *
+ * The tail of this sequence is what a reader loses text to. The compositor's
+ * text is never the draft's, so the box has to hold it while it exists, and the
+ * commit has to be written exactly once -- the `compositionend` may report the
+ * box's *old* value while the chosen text arrives in the input that follows, or
+ * the chosen text may be there already and the following input repeat it.
+ */
+describe("Composer Windows IME commits", () => {
+  /** Start a composition and report candidate steps the way an IME does. */
+  function compose(box: HTMLTextAreaElement, steps: readonly string[]): void {
+    act(() => {
+      box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    });
+
+    for (const step of steps) {
+      act(() => {
+        setText(box, step);
+        box.dispatchEvent(
+          new InputEvent("input", { bubbles: true, data: step, isComposing: true }),
+        );
+      });
+    }
+  }
+
+  it("keeps the candidate on screen across a render, and commits it once", () => {
+    const onChange = vi.fn();
+    const { rerender } = show({ value: "", onChange });
+
+    const box = input();
+
+    compose(box, ["n", "ni"]);
+
+    // Nothing reached the draft while the candidate was open.
+    expect(onChange).not.toHaveBeenCalled();
+
+    // A streaming tick: the page re-renders with the same draft while the
+    // candidate window is open. The controlled value must not win here, or the
+    // reader's composition disappears from the box mid-word.
+    rerender({});
+
+    expect(box.value).toBe("ni");
+
+    // The commit. This build reports the box's old value at `compositionend`,
+    // and the chosen text arrives in the input that follows.
+    act(() => {
+      setText(box, "");
+      box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "你" }));
+    });
+
+    act(() => {
+      setText(box, "你");
+      box.dispatchEvent(
+        new InputEvent("input", {
+          bubbles: true,
+          data: "你",
+          isComposing: false,
+          inputType: "insertText",
+        }),
+      );
+    });
+
+    // One write, for the one keystroke that chose the candidate.
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("你");
+  });
+
+  it("commits when the chosen text is already there at compositionend", () => {
+    const onChange = vi.fn();
+
+    show({ value: "", onChange });
+
+    const box = input();
+
+    compose(box, ["n", "ni"]);
+
+    act(() => {
+      setText(box, "你");
+      box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "你" }));
+    });
+
+    // The input that repeats the same text is the same keystroke, not a second.
+    act(() => {
+      setText(box, "你");
+      box.dispatchEvent(
+        new InputEvent("input", {
+          bubbles: true,
+          data: "你",
+          isComposing: false,
+          inputType: "insertText",
+        }),
+      );
+    });
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("你");
+  });
+
+  it("commits when the build never sends compositionend at all", () => {
+    const onChange = vi.fn();
+
+    show({ value: "", onChange });
+
+    const box = input();
+
+    act(() => {
+      box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    });
+    act(() => {
+      setText(box, "ni");
+      box.dispatchEvent(new InputEvent("input", { bubbles: true, data: "ni", isComposing: true }));
+    });
+
+    // The chosen text arrives with the composing flag already cleared and no
+    // `compositionend` around it. Dropping it is the bug: the box would fall
+    // back to the empty draft and the candidate would vanish.
+    act(() => {
+      setText(box, "你");
+      box.dispatchEvent(
+        new InputEvent("input", {
+          bubbles: true,
+          data: "你",
+          isComposing: false,
+          inputType: "insertText",
+        }),
+      );
+    });
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("你");
+  });
+
+  it("sends on the Enter after a candidate was chosen", () => {
+    const onChange = vi.fn();
+    const onSend = vi.fn();
+    const { rerender } = show({ value: "", onChange, onSend });
+
+    const box = input();
+
+    compose(box, ["n", "ni"]);
+
+    act(() => {
+      setText(box, "你");
+      box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "你" }));
+    });
+
+    // The page hands the committed text back, as it does in the app.
+    rerender({ value: "你" });
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+
+    press("Enter");
+
+    // The pick's Enter is not a send; the Enter after it is.
+    expect(onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves nothing behind when the composition is cancelled", () => {
+    const onChange = vi.fn();
+
+    show({ value: "", onChange });
+
+    const box = input();
+
+    compose(box, ["n", "ni"]);
+
+    act(() => {
+      setText(box, "");
+      box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "" }));
+    });
+
+    // Esc in the candidate window abandons the composition: no text, no write.
+    expect(onChange).not.toHaveBeenCalled();
+    expect(box.value).toBe("");
+  });
+});
+
+/**
+ * A composition that never ends.
+ *
+ * The box used to keep the IME's state in a ref that only `compositionend`
+ * cleared. That event is not guaranteed: a blur, an outside focus change, or an
+ * IME that cancels itself can all end a composition without it, and the ref then
+ * stayed `true` for the life of the panel -- refusing every keystroke, English
+ * included, until the page was remounted. The event's own `isComposing` is the
+ * authority here; the ref is only a hint for the keys that arrive outside a
+ * change event.
+ */
+describe("Composer IME state that never ends", () => {
+  /** Start a composition and report one candidate step. */
+  function startComposing(box: HTMLTextAreaElement): void {
+    act(() => {
+      box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    });
+    act(() => {
+      setText(box, "ni");
+      box.dispatchEvent(new InputEvent("input", { bubbles: true, data: "ni", isComposing: true }));
+    });
+  }
+
+  it("accepts English typing after a composition that never ended", () => {
+    const onChange = vi.fn();
+
+    show({ value: "", onChange });
+
+    const box = input();
+
+    startComposing(box);
+
+    expect(onChange).not.toHaveBeenCalled();
+
+    // No compositionend ever arrives; the reader types a plain command. The
+    // change says it is not composing, so it is theirs.
+    act(() => {
+      setText(box, "/compact");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("/compact");
+  });
+
+  it("accepts typing after the box loses focus mid-composition", () => {
+    const onChange = vi.fn();
+
+    show({ value: "", onChange });
+
+    const box = input();
+
+    startComposing(box);
+
+    // Switching away mid-candidate: the IME will never commit this text, and
+    // the box must stop waiting for an event that is not coming.
+    act(() => {
+      box.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
+    });
+
+    act(() => {
+      setText(box, "hi");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("hi");
+  });
+
+  it("does not keep the IME's text after a cancelled composition", () => {
+    const onChange = vi.fn();
+
+    show({ value: "", onChange });
+
+    const box = input();
+
+    startComposing(box);
+
+    act(() => {
+      setText(box, "");
+      box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "" }));
+    });
+
+    // Esc abandoned the candidate: nothing was committed, nothing is shown.
+    expect(onChange).not.toHaveBeenCalled();
+    expect(box.value).toBe("");
+
+    // And the box still takes the reader's next keystroke.
+    act(() => {
+      setText(box, "/help");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith("/help");
+  });
+
+  it("still refuses to send on the Enter that picks a candidate", () => {
+    const onSend = vi.fn();
+
+    show({ value: "", onSend });
+
+    const box = input();
+
+    startComposing(box);
+
+    press("Enter");
+
+    // The IME owns that Enter.
+    expect(onSend).not.toHaveBeenCalled();
   });
 });

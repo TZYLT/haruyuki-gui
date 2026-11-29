@@ -58,14 +58,38 @@
  *   {@link returnFocusToComposer} using this ref.
  */
 
-import { useCallback, useEffect, useRef, type ReactElement, type Ref } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type Ref,
+} from "react";
 
 import { useT } from "../../i18n/index.js";
 import type { DraftValue } from "../drafts/index.js";
+import {
+  availabilityFromSupport,
+  availableCommands,
+  hasCommandArgs,
+  isCommandCompletion,
+  matchCommands,
+  UNKNOWN_COMMAND_AVAILABILITY,
+  type CommandAvailability,
+  type CommandName,
+  type CommandSupportMap,
+} from "../conversation-commands.js";
+import { commandOptionId, SlashCommandMenu } from "./SlashCommandMenu.js";
+import type { SlashCommandItem } from "./SlashCommandMenu.js";
 import { ensureComposerStyles } from "./styles.js";
 
 /** How tall the box may grow before it scrolls, in lines. */
 export const COMPOSER_MAX_ROWS = 8;
+
+/** The list's element id, so the textarea can name the list it controls. */
+const COMMAND_LIST_ID = "hz-composer-commands";
 
 /**
  * What the composer is doing right now.
@@ -126,6 +150,32 @@ export interface ComposerProps {
    * because a query would make the page depend on how the box is marked up.
    */
   readonly inputRef?: Ref<HTMLTextAreaElement | null>;
+  /**
+   * What is known about each command, so the candidate list can be built.
+   *
+   * Three states per command, never the engine's advertisement: the payload is
+   * somebody else's list and this control must not grow a second reading of it.
+   * Omitted means nothing is known, which offers the local commands and hides
+   * the engine one -- the same answer as an unanswered status.
+   */
+  readonly commandSupport?: CommandSupportMap;
+  /**
+   * The list's accessible name, already translated by the caller.
+   *
+   * The composer does not invent this text: a catalogue key is the caller's
+   * decision, and this component must stay renderable with none.
+   */
+  readonly commandMenuLabel?: string;
+  readonly commandDescriptions?: Partial<Record<CommandName, string>>;
+  /**
+   * Bump this number to open the candidate list without typing a slash.
+   *
+   * `/help` is the reason: the command opens the same list the reader would get
+   * from `/`, and by the time the command is recognised the draft no longer
+   * looks like a prefix. A counter rather than a boolean because two opens in a
+   * row are two events, and a boolean that stayed `true` would be one event.
+   */
+  readonly openCommandMenuSignal?: number;
 }
 
 /** How a draft looks at this moment, for the markup and for a test. */
@@ -171,8 +221,18 @@ export function Composer(props: ComposerProps): ReactElement {
 
   // Composition is tracked in a ref as well as in state: the keydown handler
   // reads it in the same tick the IME commits, and a state update would not have
-  // been flushed by then. The state pair only drives the caret-less redraw.
+  // been flushed by then. The state is what keeps the *displayed* text alive:
+  // the textarea is controlled by `props.value`, which does not move while the
+  // IME is composing, so any render in that window (a streaming tick, a status
+  // change) would write the old value back over the candidate text and the
+  // reader's composition would vanish from the box. Holding the in-flight text
+  // here keeps the box showing what the IME has, without sending it anywhere.
   const composing = useRef(false);
+  const [composingText, setComposingText] = useState<string | null>(null);
+  // The value this component last committed out of a composition. The input that
+  // follows a `compositionend` can carry the same text, and committing it twice
+  // would be a second write of one keystroke's worth of text.
+  const committed = useRef<string | null>(null);
 
   const locked = props.locked === true;
 
@@ -182,11 +242,111 @@ export function Composer(props: ComposerProps): ReactElement {
   // leave the reader with a keyboard that goes nowhere.
   const unread = props.value === undefined;
   const text = props.value ?? "";
+  // What the box draws: the reader's committed draft, or the IME's in-flight
+  // text while there is one. `text` stays committed so the menu, the rows and
+  // the submit path never see a candidate that was not chosen.
+  const shown = composingText ?? text;
 
   const busy = props.state === "sending" || props.state === "streaming";
   const canSend = !locked && text.trim() !== "" && !busy;
   const streaming = props.state === "streaming";
   const canStop = streaming && !locked;
+
+  /**
+   * What the runtime answered, as the availability the shared table reads.
+   *
+   * Omitted props mean "nobody has answered", which is the unknown availability
+   * rather than an empty list: the two produce the same menu today, but a
+   * refusal message must not tell the reader the runtime said no when it has
+   * not said anything.
+   */
+  const availability: CommandAvailability = useMemo(
+    () =>
+      props.commandSupport === undefined
+        ? UNKNOWN_COMMAND_AVAILABILITY
+        : availabilityFromSupport(props.commandSupport),
+    [props.commandSupport],
+  );
+
+  // The list opens while the draft is a command prefix. Esc and a pick close it;
+  // `closedFor` remembers the exact draft they closed it for, so the list stays
+  // shut while that draft is unchanged and a further keystroke reopens it --
+  // which is what a reader expects of a key that only dismisses.
+  const [closedFor, setClosedFor] = useState<string | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  // The draft the caller's signal opened the list for, or `null`.
+  //
+  // Bound to the text rather than kept as a flag, because a flag outlives the
+  // draft it was set for: the page clears the box after `/help`, the reader
+  // types a sentence, and a leftover flag would keep the list open and turn
+  // their Enter into a pick -- silently replacing what they wrote. Storing the
+  // draft makes the opening expire the moment the draft is something else.
+  const [boostedFor, setBoostedFor] = useState<string | null>(null);
+
+  // Completion, not merely command mode: a line that already carries arguments
+  // is finished, and a candidate would be written over it.
+  const completable = isCommandCompletion(text);
+  const argful = hasCommandArgs(text);
+  const signal = props.openCommandMenuSignal;
+
+  // The open signal is an event, not a state: it opens the list once, for the
+  // draft that was in the box at that moment.
+  useEffect(() => {
+    if (signal === undefined || signal === 0) return;
+
+    setBoostedFor(text);
+    setClosedFor(null);
+    setActiveIndex(0);
+    // `text` is read, not watched: re-running on every keystroke would reopen
+    // the list the reader has already typed away from. That is why it is not in
+    // the dependency list below, and why the expiry effect after it exists.
+  }, [signal]);
+
+  // The opening has served its purpose once the draft moved on, so it is dropped
+  // rather than left to match again: without this, clearing the box back to the
+  // draft the signal arrived with would reopen a list the reader had typed away
+  // from.
+  useEffect(() => {
+    if (boostedFor !== null && text !== boostedFor) setBoostedFor(null);
+  }, [boostedFor, text]);
+
+  const commands: readonly SlashCommandItem[] = useMemo(() => {
+    const candidates = completable
+      ? matchCommands(text, availability)
+      : text === boostedFor && !argful
+        ? availableCommands(availability)
+        : [];
+
+    return candidates.map(({ name }) => {
+      const description = props.commandDescriptions?.[name];
+      return description === undefined ? { name } : { name, description };
+    });
+  }, [argful, availability, boostedFor, completable, props.commandDescriptions, text]);
+
+  const openMenu =
+    !locked &&
+    !busy &&
+    closedFor !== text &&
+    (completable || (text === boostedFor && !argful)) &&
+    commands.length > 0;
+
+  // A shrinking list must not leave the highlight past its end.
+  const active = commands.length === 0 ? 0 : Math.min(activeIndex, commands.length - 1);
+
+  const pick = useCallback(
+    (name: CommandName): void => {
+      // Picking completes the word, so the list has done its job and closes for
+      // the text it just wrote. Nothing is submitted: the reader decides with a
+      // second Enter.
+      const completed = `/${name}`;
+
+      setBoostedFor(null);
+      setClosedFor(completed);
+      setActiveIndex(0);
+      props.onChange(completed);
+    },
+    [props.onChange],
+  );
 
   const send = useCallback((): void => {
     if (!canSend) return;
@@ -200,16 +360,60 @@ export function Composer(props: ComposerProps): ReactElement {
     // copy of the line height, which the density switch owns.
     if (input.current === null) return;
 
-    input.current.rows = rowsFor(text);
-  }, [text]);
+    input.current.rows = rowsFor(shown);
+  }, [shown]);
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     if (locked) return;
 
     // A candidate picker's Enter is not a send. Both spellings of "composing"
     // are checked: the property is not present on every build, and the legacy
-    // keyCode reports the same state for engines that never set it.
+    // keyCode reports the same state for engines that never set it. This guard
+    // runs before the menu's own keys: an IME's arrow keys move its candidate
+    // window, and moving our highlight instead would make the composition feel
+    // possessed.
     if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+
+    if (openMenu) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        const next = (active + step + commands.length) % commands.length;
+
+        setActiveIndex(next);
+
+        return;
+      }
+
+      if (event.key === "Escape") {
+        // Esc closes the list and keeps the text. The reader is editing, so the
+        // caret stays where it is and the next keystroke goes to the box.
+        event.preventDefault();
+        setBoostedFor(null);
+        setClosedFor(text);
+
+        return;
+      }
+
+      if (event.key === "Enter" && !event.shiftKey) {
+        // Enter picks a word; it does not submit. The next Enter submits, which
+        // is the two-step the interaction spec asks for: a reader can look at
+        // the completed command before running it.
+        event.preventDefault();
+
+        const picked = commands[active];
+
+        // Completing a word that is already complete would only rewrite the
+        // same text, so Enter there is the submit it looks like. This is what
+        // makes "pick, then Enter" two keystrokes rather than three.
+        if (picked !== undefined && `/${picked.name}` !== text) {
+          pick(picked.name);
+
+          return;
+        }
+      }
+    }
 
     if (event.key !== "Enter") return;
 
@@ -226,23 +430,75 @@ export function Composer(props: ComposerProps): ReactElement {
     // than read directly because a plain change event's native event is typed
     // as the base `Event`, and the property is not on every build anyway.
     const native = event.nativeEvent;
+    // The event's own flag, not this component's bookkeeping. The ref is a
+    // guess about the IME's state and it can be wrong for good -- a composition
+    // that ends without `compositionend` (a blur, an outside focus change, an
+    // IME that cancels itself) would leave it `true` and every later keystroke,
+    // English included, would be refused. A change event that says it is not
+    // composing is the reader's text, whatever the ref believed.
     const nativeComposing = "isComposing" in native && native.isComposing === true;
+    const next = event.target.value;
 
-    if (composing.current || nativeComposing) return;
+    if (nativeComposing) {
+      // Kept in this box only, so the candidate text survives the renders the
+      // page makes while the IME is open, and so nothing downstream sees it.
+      setComposingText(next);
 
-    props.onChange(event.target.value);
+      return;
+    }
+
+    // A change with no composing flag while the IME still looks open is the
+    // commit itself: some builds deliver the chosen text this way and never send
+    // `compositionend` afterwards. Without this line that text was dropped and
+    // the box fell back to the old draft -- the candidate closed and nothing was
+    // inserted.
+    composing.current = false;
+    setComposingText(null);
+
+    // The event that follows a `compositionend` carries the text that was just
+    // committed. It is the same keystroke, so it is one write, not two.
+    if (committed.current === next) {
+      committed.current = null;
+
+      return;
+    }
+
+    committed.current = null;
+    props.onChange(next);
+  };
+
+  /**
+   * End whatever the box believed about the IME.
+   *
+   * A composition cannot outlive the focus it was typed in: if the reader
+   * switches away mid-candidate, the text was never committed and the box must
+   * stop waiting for a `compositionend` that is not coming. Without this the
+   * flag stayed `true` and the box refused every later keystroke until the
+   * panel was remounted.
+   */
+  const endComposition = (): void => {
+    if (!composing.current && composingText === null) return;
+
+    composing.current = false;
+    setComposingText(null);
   };
 
   const onCompositionEnd = (event: React.CompositionEvent<HTMLTextAreaElement>): void => {
     composing.current = false;
+    setComposingText(null);
 
-    // Some builds commit the final text with composition's last input event
-    // rather than with one after it. Flushing here (and comparing, so the input
-    // event that may follow is a no-op) keeps the committed text from being
-    // lost in exactly the build where the change event is suppressed.
+    // Some builds commit the final text with the composition's last input event
+    // rather than with one after it, and some report the box's *old* value here
+    // (the commit arrives in the input that follows). Flushing what is really in
+    // the box, and comparing against what was committed, covers both: the
+    // following input is then either equal -- and skipped as the same keystroke
+    // -- or the only carrier of the text, and it is written.
     const next = event.currentTarget.value;
 
-    if (next !== text) props.onChange(next);
+    if (next !== text && next !== "") {
+      committed.current = next;
+      props.onChange(next);
+    }
   };
 
   const hint =
@@ -271,15 +527,33 @@ export function Composer(props: ComposerProps): ReactElement {
           {hint.text}
         </p>
       )}
+      {openMenu ? (
+        <SlashCommandMenu
+          id={COMMAND_LIST_ID}
+          items={commands}
+          activeIndex={active}
+          onPick={pick}
+          onActivate={setActiveIndex}
+          // Spread rather than passed as `undefined`: the renderer package
+          // compiles with `exactOptionalPropertyTypes` off, while the shells that
+          // check this file compile with it on, and an explicitly `undefined`
+          // optional prop is an error in the stricter of the two.
+          {...(props.commandMenuLabel === undefined ? {} : { label: props.commandMenuLabel })}
+        />
+      ) : null}
       <div className="hz-composer__field">
         <textarea
           ref={setInput}
           className="hz-composer__input"
-          value={text}
-          rows={rowsFor(text)}
+          value={shown}
+          rows={rowsFor(shown)}
           placeholder={unread ? undefined : t("page.composer.placeholder")}
           aria-label={t("page.composer.placeholder")}
           aria-busy={unread ? true : undefined}
+          aria-autocomplete={openMenu ? "list" : undefined}
+          aria-expanded={openMenu ? true : undefined}
+          aria-controls={openMenu ? COMMAND_LIST_ID : undefined}
+          aria-activedescendant={openMenu ? commandOptionId(COMMAND_LIST_ID, active) : undefined}
           data-testid="composer-input"
           data-draft-state={draftStateOf(props.value)}
           readOnly={locked}
@@ -288,8 +562,10 @@ export function Composer(props: ComposerProps): ReactElement {
           onKeyDown={onKeyDown}
           onCompositionStart={() => {
             composing.current = true;
+            setComposingText(input.current?.value ?? text);
           }}
           onCompositionEnd={onCompositionEnd}
+          onBlur={endComposition}
         />
         <div className="hz-composer__actions">
           {streaming ? (

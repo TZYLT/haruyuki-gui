@@ -160,7 +160,11 @@ function composeInto(id: string, candidate: string): void {
 
   act(() => {
     setter?.call(box, candidate);
-    box.dispatchEvent(new Event("input", { bubbles: true }));
+    // The candidate is compose-time text, and the event says so: a change
+    // without that flag is the reader's committed text and is written.
+    box.dispatchEvent(
+      new InputEvent("input", { bubbles: true, data: candidate, isComposing: true }),
+    );
   });
 }
 
