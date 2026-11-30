@@ -234,6 +234,37 @@ export type {
 } from "./provider-settings";
 
 /**
+ * The usage aggregate.
+ *
+ * One read answers the ledger roll-up over the range the caller asked for: the
+ * totals, one entry per run and one entry per hour. The reading keeps those two
+ * breakdowns apart, because the hourly `buckets` and the per-run `runs` are
+ * different cuts of the same rows and an empty one is an answer, not a failure.
+ */
+export {
+  USAGE_AGGREGATE_FAILURE_CODES,
+  USAGE_AGGREGATE_MAX_BOUND_CHARS,
+  USAGE_AGGREGATE_MAX_HOUR_CHARS,
+  USAGE_AGGREGATE_MAX_ID_CHARS,
+  createUsageAggregateReader,
+  decodeUsageAggregate,
+} from "./usage-aggregate";
+export type {
+  UsageAggregateDecodeProblem,
+  UsageAggregateDecoded,
+  UsageAggregateFailure,
+  UsageAggregateFailureCode,
+  UsageAggregateHourBucket,
+  UsageAggregatePorts,
+  UsageAggregateReadRequest,
+  UsageAggregateReader,
+  UsageAggregateReading,
+  UsageAggregateRunReading,
+  UsageAggregateSettled,
+  UsageAggregateTotalsReading,
+} from "./usage-aggregate";
+
+/**
  * The vector recall index.
  *
  * Four actions cover the five registered capabilities: reading the status,
