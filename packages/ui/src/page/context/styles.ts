@@ -133,9 +133,11 @@ export const CONTEXT_PAGE_CSS = `
   color: var(--ui-color-neutral-2);
 }
 
-/* The parts list, one row per component. The row keeps its label on the left and
-   its figure on the right so three rows can be compared by eye. */
-.hz-context__parts {
+/* The legend under a composition bar: one row per category, the name on the left
+   and the figure with its share on the right, so the rows can be compared by eye
+   and read in the same order as the slices above them. The swatch is the only
+   coloured part of the row; everything it means is also in words beside it. */
+.hz-context__legend {
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-2);
@@ -144,48 +146,59 @@ export const CONTEXT_PAGE_CSS = `
   list-style: none;
 }
 
-.hz-context__part {
+.hz-context__legend-row {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--ui-space-4);
+  align-items: center;
+  gap: var(--ui-space-3);
   min-width: var(--ui-space-0);
   padding: var(--ui-space-2) var(--ui-space-0);
   border-bottom: 1px solid var(--ui-color-neutral-3);
 }
 
-.hz-context__part:last-child {
+.hz-context__legend-row:last-child {
   border-bottom: none;
 }
 
-.hz-context__part-label {
+.hz-context__legend-label {
+  flex: 1 1 auto;
+  min-width: var(--ui-space-0);
   color: var(--ui-color-neutral-1);
 }
 
-.hz-context__part-value {
+.hz-context__legend-value {
   font-family: var(--ui-font-family-code);
   color: var(--ui-color-neutral-1);
 }
 
-.hz-context__part-value[data-unknown="true"] {
+.hz-context__legend-value[data-unknown="true"] {
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-2);
   color: var(--ui-color-neutral-2);
 }
 
-/* A part's figure and its share of the reported total. The two are one cell so
-   the share reads as a property of the figure, not as a fourth column. */
-.hz-context__part-figures {
+/* A category's figure and its share of the measured total. The two are one cell
+   so the share reads as a property of the figure, not as a fourth column. */
+.hz-context__legend-figures {
   display: flex;
   align-items: baseline;
+  flex-shrink: 0;
   gap: var(--ui-space-3);
 }
 
-.hz-context__part-share {
+.hz-context__legend-share {
   min-width: calc(var(--ui-space-6) + var(--ui-space-3));
   font-size: var(--ui-font-size-2);
   color: var(--ui-color-neutral-2);
   text-align: end;
+}
+
+/* The engine's money estimate and the sentence that marks it as an estimate.
+   Grouped so the note cannot drift away from the figure it qualifies. */
+.hz-context__cost {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-width: var(--ui-space-0);
 }
 
 .hz-context__actions {

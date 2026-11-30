@@ -33,6 +33,9 @@ export const pageContext = {
   "page.context.parts.messages": "消息",
   "page.context.parts.absent": "这次上报没有三项分解。",
   "page.context.parts.difference": "三项之和与总量有差额：缓存命中与输出也计入总量。",
+  // 堆叠条的读屏名称。"总量去向"而不是"总量的构成"：三项只是估算，说的是它们占了
+  // 引擎那个数字的多少，不是那个数字由什么组成。
+  "page.context.parts.chart": "上报总量的去向",
   // 用量分项。引擎回执可用时给累计量；这个数字按 agent 累计，不按单个对话累计，
   // 所以三句文案都写明范围——数字对、口径也得对。
   "page.context.usage.heading": "用量分项",
@@ -43,6 +46,17 @@ export const pageContext = {
   "page.context.usage.empty": "这个 agent 还没有用量记录",
   "page.context.usage.emptyHint": "引擎上报用量后，这里会显示这个 agent 的累计用量。",
   "page.context.usage.error": "用量没能读出来",
+  // 总量由这四个计费桶相加而成，顺序即回执顺序。名字说的是引擎按什么计费，
+  // 不是把算式念一遍。reasoning 不在其中：它已经算在输出里，多一行就是重复计数。
+  "page.context.usage.chart": "按计费桶拆分的用量",
+  "page.context.usage.prompt": "未命中缓存的输入",
+  "page.context.usage.cachedInput": "缓存读",
+  "page.context.usage.cacheWrite": "缓存写入",
+  "page.context.usage.completion": "输出",
+  // 引擎自己的花费估算。只有引擎给这次读数定过价才显示，所以这句话只说数字是什么，
+  // 不解释"这里本该有一行"。
+  "page.context.usage.cost": "估算花费",
+  "page.context.usage.costNote": "引擎自己估算的这些 token 的花费。",
   // 压缩入口。这一页只负责打开面板，准备与提交都在面板里。
   "page.context.compaction.heading": "压缩",
   "page.context.compaction.hint": "压缩在对话页的压缩面板里进行；这里只负责打开它。",

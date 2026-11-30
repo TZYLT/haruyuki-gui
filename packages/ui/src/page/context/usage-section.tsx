@@ -1,0 +1,263 @@
+/**
+ * The usage section: the aggregate an agent's receipt rolled up, and what it is
+ * made of.
+ *
+ * `total` is the host's figure, not this page's addition. The four billed buckets
+ * beside it are the host's own reading of the same receipt, so the bar and the
+ * number are one claim: the host summed the buckets, the page draws them.
+ *
+ * `hidden` draws nothing at all: a host whose usage capability is not ready must
+ * not show a disabled control or a promise of one. The remaining arms mirror the
+ * page's own four states, scoped to this section.
+ *
+ * ## Why the cost row can be absent
+ *
+ * The engine reports a money estimate only when it has a price for the model, so
+ * the row is drawn from `costToShow` and simply is not there otherwise. Nothing
+ * explains the absence: a reader who never saw a cost figure has nothing to
+ * wonder about, and a `$ 0.00` would be a stronger claim than the omission -- it
+ * would say the tokens were free.
+ *
+ * ## Why this section can be focused
+ *
+ * A request may open the page at this section, and scrolling alone would leave
+ * the keyboard where it was -- in the composer that typed the command -- so the
+ * next Tab would walk from the page's first control instead of from here. The
+ * section therefore takes focus once, when the request asked for it and the page
+ * is on screen, and carries an id that does not change across mounts so a host
+ * or a test can name it without reading a generated one.
+ */
+
+import { useEffect, useId, useRef, type ReactElement } from "react";
+
+import { EmptyState, ErrorState, Skeleton, StackedBar } from "../../components/index.js";
+import { useT } from "../../i18n/index.js";
+
+import { bucketRows, compositionSummary } from "./composition.js";
+import { costText, costToShow, type UsageState } from "./contract.js";
+import { Figure, tokensText } from "./figure.js";
+import { CompositionLegend } from "./legend.js";
+
+/** The ready arm: the only one that carries figures. */
+type ReadyUsage = Extract<UsageState, { readonly status: "ready" }>;
+
+/**
+ * Where a request asked the page to land: the section's id, whether to take
+ * focus there, and which request this render belongs to.
+ *
+ * The three travel together because they are one answer: a landing that scrolled
+ * without an id would be untestable, an id nobody scrolls to would be a fragment
+ * target with no command behind it, and a request with no identity could not tell
+ * a second landing from the same one drawn again.
+ */
+export type UsageLanding = {
+  /** The section's element id, scoped to the page instance. */
+  readonly sectionId: string;
+  /** Whether the reader asked to land here. */
+  readonly focus: boolean;
+  /** The identity of the request this render carries; see {@link landingRequest}. */
+  readonly request: string;
+};
+
+/**
+ * The identity of a landing request.
+ *
+ * A frame may open a page that is already open with new params, and the page
+ * then reads them on the next render -- so "the request changed" cannot be the
+ * `params` object's identity: the host builds a fresh record whenever it hands
+ * the page its params. It is not "a render happened" either, because a tab
+ * switched to, a pane shown again and a second click on the same menu entry all
+ * render, and none of them asked to move the reader.
+ *
+ * The identity is therefore the params' *values*: one landing per distinct set.
+ * Keys are sorted first, so two records that say the same thing name the same
+ * request even when the host built them in a different order.
+ *
+ * @param value a params value, at any depth
+ * @returns a stable string naming it
+ */
+export function landingRequest(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(landingRequest).join(",")}]`;
+
+  if (value !== null && typeof value === "object") {
+    const record = value as Readonly<Record<string, unknown>>;
+    const keys = Object.keys(record).sort();
+
+    return `{${keys
+      .map((key) => `${JSON.stringify(key)}:${landingRequest(record[key])}`)
+      .join(",")}}`;
+  }
+
+  // A params record is persisted layout data, so a function or a symbol never
+  // arrives here; spelling "nothing" keeps the answer total instead of throwing
+  // on a value the type cannot rule out.
+  return JSON.stringify(value) ?? "absent";
+}
+
+/**
+ * The usage section.
+ *
+ * @param props the injected state, the optional retry, and where to land
+ * @returns the section, or `null` when the host hid it
+ */
+export function UsageSection({
+  usage,
+  onRetry,
+  landing,
+}: {
+  readonly usage: UsageState;
+  readonly onRetry?: () => void;
+  readonly landing: UsageLanding;
+}): ReactElement | null {
+  const t = useT();
+  const headingId = useId();
+  const section = useRef<HTMLElement | null>(null);
+  // The landing is one event per request, not a mode: a reader who tabs away and
+  // comes back must not be pulled to the anchor again, and neither must a pane
+  // that was hidden and shown. A request the host re-sends with the same params
+  // is the same event, so asking for this section twice with nothing else
+  // changed moves the reader once.
+  //
+  // The ref holds the identity of the last request that landed. `null` means no
+  // request has landed yet; a render whose params ask for no landing forgets the
+  // previous one, so a reader who leaves this section and asks for it again gets
+  // a new landing, while merely drawing the page again does not.
+  const landed = useRef<string | null>(null);
+
+  // No dependency list on purpose: whether a render is a new request is what the
+  // guard below answers, and the params value it compares is a fresh record on
+  // every render. The section can also be absent while the host has no figures
+  // yet -- the landing must still happen when it appears, which is why this
+  // effect also watches `usage.status` by running after every render.
+  useEffect(() => {
+    if (!landing.focus) {
+      landed.current = null;
+      return;
+    }
+
+    if (landed.current === landing.request) return;
+
+    const target = section.current;
+
+    if (target === null) return;
+
+    landed.current = landing.request;
+    target.focus();
+    target.scrollIntoView({ block: "start" });
+  });
+
+  if (usage.status === "hidden") return null;
+
+  return (
+    <section
+      className="hz-context__section"
+      id={landing.sectionId}
+      // Focusable by script and skipped by Tab: the section is a landmark, not
+      // a control, so putting it in the tab order would add a stop with no
+      // action behind it.
+      tabIndex={-1}
+      ref={section}
+      aria-labelledby={`${headingId}-heading`}
+    >
+      <h2 className="hz-context__heading" id={`${headingId}-heading`}>
+        {t("page.context.usage.heading")}
+      </h2>
+
+      {usage.status === "loading" ? (
+        <Skeleton width="60%" height={16} count={2} data-testid="context-usage-skeleton" />
+      ) : null}
+
+      {usage.status === "empty" ? (
+        <EmptyState
+          title={t("page.context.usage.empty")}
+          description={t("page.context.usage.emptyHint")}
+          icon="clock"
+          data-testid="context-usage-empty"
+        />
+      ) : null}
+
+      {usage.status === "error" ? (
+        <ErrorState
+          title={t("page.context.usage.error")}
+          detail={usage.detail}
+          data-testid="context-usage-error"
+          {...(onRetry === undefined ? {} : { onRetry })}
+        />
+      ) : null}
+
+      {usage.status === "ready" ? <UsageReady usage={usage} /> : null}
+    </section>
+  );
+}
+
+/**
+ * The figures, the composition and the price of one ready reading.
+ *
+ * The order is the reading's own: the aggregate first, because that is the
+ * figure the section exists for; then the bar that says what it is made of, with
+ * its legend; then the estimate, which is the only figure here that is money
+ * rather than tokens and therefore belongs after the composition rather than in
+ * the middle of it.
+ *
+ * @param props the ready reading
+ * @returns the section's body
+ */
+function UsageReady({ usage }: { readonly usage: ReadyUsage }): ReactElement {
+  const t = useT();
+  const rows = bucketRows(t, usage.buckets, usage.total);
+  // A slice needs a figure and a tone, and `bucketRows` gives an unreported
+  // bucket no tone. Filtering keeps "a slice is only drawn from a measurement"
+  // in one expression instead of behind a fallback colour.
+  const slices = rows.flatMap((row) =>
+    row.tone === null || row.value === null
+      ? []
+      : [{ key: row.key, tone: row.tone, value: row.value }],
+  );
+  const cost = costToShow(usage.cost);
+
+  return (
+    <>
+      <dl className="hz-context__figures">
+        <Figure label={t("page.context.usage.total")} value={tokensText(t, usage.total)} />
+        {usage.includesPerRun === null ? null : (
+          <Figure
+            label={t("page.context.usage.scope")}
+            value={
+              usage.includesPerRun
+                ? t("page.context.usage.includesPerRun")
+                : t("page.context.usage.excludesPerRun")
+            }
+            numeric={false}
+          />
+        )}
+      </dl>
+
+      {/* No breakdown, no bar: a host that read only the aggregate has nothing to
+          split, and an empty strip would say the four buckets summed to nothing. */}
+      {usage.buckets === undefined ? null : (
+        <>
+          <StackedBar
+            slices={slices}
+            total={usage.total}
+            label={compositionSummary(t("page.context.usage.chart"), rows)}
+            data-testid="context-usage-buckets-bar"
+          />
+          <CompositionLegend rows={rows} data-testid="context-usage-buckets" />
+        </>
+      )}
+
+      {/* The price is the engine's, and the note says so beside it: a figure this
+          small would otherwise read as this page's arithmetic. Absent when the
+          engine had no price to report, which is the only treatment that does not
+          turn "not priced" into "free". */}
+      {cost === null ? null : (
+        <div className="hz-context__cost" data-testid="context-usage-cost">
+          <dl className="hz-context__figures">
+            <Figure label={t("page.context.usage.cost")} value={costText(cost)} />
+          </dl>
+          <p className="hz-context__note">{t("page.context.usage.costNote")}</p>
+        </div>
+      )}
+    </>
+  );
+}

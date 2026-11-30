@@ -86,6 +86,29 @@ function amountOf(value: unknown): number | null {
 }
 
 /**
+ * The money estimate a reading carried, or `null`.
+ *
+ * Two shapes mean "no price": the engine omitted the split entirely, or it priced
+ * the turn at zero. Both are flattened to `null` here because the page's only
+ * decision is whether a cost row exists, and a zero it would have to explain is
+ * worse than a row nobody draws. A malformed split is treated the same way rather
+ * than failing the reading: the token figures are the reason the section exists,
+ * and a cost object the transport mangled must not take them down with it.
+ *
+ * @param value the raw `totals.cost` member
+ * @returns the total to draw, or `null`
+ */
+function costOf(value: unknown): number | null {
+  const split = recordOf(value);
+
+  if (split === null) return null;
+
+  const total = amountOf(split["total"]);
+
+  return total !== null && total > 0 ? total : null;
+}
+
+/**
  * Narrow one reading as the main process sent it.
  *
  * The main process already decoded the engine's receipt, so this is a shape
@@ -147,6 +170,12 @@ export function readUsageSnapshot(value: unknown): UsageSnapshot | null {
     cacheWrite,
     completion,
     reasoning,
+    // Cost is read but never required: the engine omits the split when it has no
+    // price for the model, and a reading it priced at nothing arrives as zero.
+    // Neither is a reason to throw the whole reading away -- the token figures
+    // are still true -- so both become `null`, which the page draws as "no cost
+    // row" rather than as a free turn.
+    cost: costOf(totals["cost"]),
   };
 
   return { status: "read", agentId, totals: counters };

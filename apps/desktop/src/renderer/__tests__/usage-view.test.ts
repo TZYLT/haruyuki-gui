@@ -20,7 +20,7 @@ import {
 } from "../usage-presentation.js";
 import { createUsageViewStore, readUsageSnapshot, type UsageBridgeSurface } from "../usage-view.js";
 
-/** One reading with the four billed buckets and the reasoning counter. */
+/** One reading with the four billed buckets, the reasoning counter and a price. */
 const COUNTERS: UsageCounterReading = {
   prompt: 10,
   cachedInput: 2,
@@ -28,17 +28,64 @@ const COUNTERS: UsageCounterReading = {
   completion: 4,
   // Deliberately large: a total that added it would be impossible to miss.
   reasoning: 90,
+  // Deliberately not a token count: money never shares the token total.
+  cost: 0.00115212,
 };
+
+/**
+ * One reading's counters in the shape the main process sends them.
+ *
+ * The cost split crosses the bridge as five numbers and comes back as one figure,
+ * so the fixture writes the split the engine writes instead of reusing the
+ * narrowed shape: a `cost` that was already a number would make the narrowing
+ * look like a pass-through.
+ *
+ * @param counters the narrowed counters
+ * @returns the wire totals
+ */
+function wireTotals(counters: UsageCounterReading): Record<string, unknown> {
+  return {
+    prompt: counters.prompt,
+    cachedInput: counters.cachedInput,
+    cacheWrite: counters.cacheWrite,
+    completion: counters.completion,
+    reasoning: counters.reasoning,
+    cost:
+      counters.cost === null
+        ? { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, total: 0 }
+        : {
+            input: counters.cost,
+            cacheRead: 0,
+            cacheWrite: 0,
+            output: 0,
+            total: counters.cost,
+          },
+  };
+}
 
 /** The read state as the main process sends it. */
 function readState(agentId = "agent-a", counters: UsageCounterReading = COUNTERS): unknown {
   return {
     status: "read",
     agentId,
-    reading: { totals: counters, runs: [], buckets: [] },
+    reading: { totals: wireTotals(counters), runs: [], buckets: [] },
     readAt: 1,
   };
 }
+
+/**
+ * The arm one read state draws once it has crossed the bridge.
+ *
+ * The buckets travel with the total so the page can draw the composition of the
+ * same reading, and the price travels beside them as the engine's own figure.
+ */
+const READY = {
+  status: "ready",
+  total: 19,
+  includesPerRun: null,
+  buckets: { prompt: 10, cachedInput: 2, cacheWrite: 3, completion: 4 },
+  cost: 0.00115212,
+} as const;
 
 /** The bridge a fake preload would expose. */
 class FakeBridge implements UsageBridgeSurface {
@@ -122,9 +169,34 @@ describe("the usage presentation", () => {
   });
 
   it("draws the total for a reading, with no per-run claim", () => {
-    expect(
-      usagePresentationOf({ status: "read", agentId: "agent-a", totals: COUNTERS }).usage,
-    ).toEqual({ status: "ready", total: 19, includesPerRun: null });
+    const usage = usagePresentationOf({
+      status: "read",
+      agentId: "agent-a",
+      totals: COUNTERS,
+    }).usage;
+
+    expect(usage).toEqual({
+      status: "ready",
+      total: 19,
+      includesPerRun: null,
+      // The same four counters the total is the sum of cross with it, so the
+      // page draws the composition of one reading rather than a second one.
+      buckets: { prompt: 10, cachedInput: 2, cacheWrite: 3, completion: 4 },
+      cost: 0.00115212,
+    });
+  });
+
+  it("carries a reading the engine did not price without a cost figure", () => {
+    const usage = usagePresentationOf({
+      status: "read",
+      agentId: "agent-a",
+      totals: { ...COUNTERS, cost: null },
+    }).usage;
+
+    // The token figures are unaffected: a model with no price is not a failed
+    // reading, and the page drops the cost row instead of drawing a zero.
+    expect(usage.status).toBe("ready");
+    expect(usage).toMatchObject({ total: 19, cost: null });
   });
 });
 
@@ -136,12 +208,39 @@ describe("reading the state that crossed the bridge", () => {
       cacheWrite: 0,
       completion: 0,
       reasoning: 0,
+      cost: null,
     };
 
+    // The zero-cost reading keeps its zero counters and gains no price: a turn
+    // the engine priced at nothing is drawn without a cost row, not as `$ 0.00`.
     expect(readUsageSnapshot(readState("agent-a", zero))).toEqual({
       status: "read",
       agentId: "agent-a",
       totals: zero,
+    });
+  });
+
+  it("reads the engine's cost split as one figure", () => {
+    const snapshot = readUsageSnapshot(readState());
+
+    expect(snapshot?.status).toBe("read");
+    expect(snapshot?.status === "read" ? snapshot.totals.cost : null).toBe(0.00115212);
+  });
+
+  it("keeps a reading whose cost split is malformed", () => {
+    // A mangled cost object must not cost the reader their token figures.
+    const state = readState();
+
+    if (typeof state === "object" && state !== null) {
+      const reading = (state as Record<string, unknown>)["reading"] as Record<string, unknown>;
+      const totals = reading["totals"] as Record<string, unknown>;
+
+      totals["cost"] = "not a split";
+    }
+
+    expect(readUsageSnapshot(state)).toMatchObject({
+      status: "read",
+      totals: { prompt: 10, cost: null },
     });
   });
 
@@ -201,9 +300,7 @@ describe("the usage view store", () => {
 
     store.watch("agent-a");
 
-    await vi.waitFor(() =>
-      expect(store.get()).toEqual({ status: "ready", total: 19, includesPerRun: null }),
-    );
+    await vi.waitFor(() => expect(store.get()).toEqual(READY));
   });
 
   it("draws a failed state's sentence and offers the retry path", async () => {
@@ -284,7 +381,7 @@ describe("the usage view store", () => {
     expect(store.get()).toEqual({ status: "empty" });
 
     bridge.push(USAGE_CHANNELS.state, readState());
-    expect(store.get()).toEqual({ status: "ready", total: 19, includesPerRun: null });
+    expect(store.get()).toEqual(READY);
   });
 
   it("clears the previous agent's reading before asking about the next", async () => {
@@ -325,9 +422,7 @@ describe("the usage view store", () => {
 
     store.retry();
 
-    await vi.waitFor(() =>
-      expect(store.get()).toEqual({ status: "ready", total: 19, includesPerRun: null }),
-    );
+    await vi.waitFor(() => expect(store.get()).toEqual(READY));
 
     bridge.replies.set(USAGE_CHANNELS.refresh, { ok: false, code: "usage-unavailable" });
 

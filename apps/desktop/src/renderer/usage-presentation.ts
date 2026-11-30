@@ -38,6 +38,15 @@
  * figure on real frames: `context_tokens == total_tokens == prompt + cached +
  * cacheWrite + completion`. The counter list is a constant so a test can pin it
  * and a later grain change edits one array.
+ *
+ * ## The buckets cross to the page, and the total is still this module's
+ *
+ * The page draws the composition of the figure, so the four buckets cross with
+ * the total -- and the total stays the only sum in the system. Sending the parts
+ * and letting the page add them would be a second arithmetic that could disagree
+ * with the first, and there would be no way to tell which one the reader was
+ * looking at. `cost` crosses for the same reason: the engine's own money estimate
+ * is a reading, not something this layer or the page could compute.
  */
 
 import type { UsageState } from "@haruyuki/ui";
@@ -64,6 +73,15 @@ export interface UsageCounterReading {
   readonly completion: number;
   /** Read so a test can prove it is not added; never part of the total. */
   readonly reasoning: number;
+  /**
+   * The engine's own money estimate for the reading, or `null`.
+   *
+   * The engine omits the split when it has no price for the model, so `null` is
+   * "not priced" rather than "free". It is not a counter and takes no part in
+   * {@link usageTotalOf}: tokens and money are two units, and one total cannot be
+   * the sum of both.
+   */
+  readonly cost: number | null;
 }
 
 /**
@@ -94,6 +112,16 @@ export const USAGE_COPY = {
   emptyHint: "page.context.usage.emptyHint",
   error: "page.context.usage.error",
   tokens: "page.context.unit.tokens",
+  // The four billed buckets, in receipt order: the composition bar's legend names
+  // the counters the engine charges for.
+  chart: "page.context.usage.chart",
+  prompt: "page.context.usage.prompt",
+  cachedInput: "page.context.usage.cachedInput",
+  cacheWrite: "page.context.usage.cacheWrite",
+  completion: "page.context.usage.completion",
+  // The money figure and its estimate marker.
+  cost: "page.context.usage.cost",
+  costNote: "page.context.usage.costNote",
 } as const;
 
 /** What the host injects, plus the two decisions above it. */
@@ -158,6 +186,18 @@ export function usagePresentationOf(snapshot: UsageSnapshot | null): UsagePresen
       // answers "does this include per-run turns", which this reading never
       // claimed either way, so it says nothing rather than guessing.
       includesPerRun: null,
+      // The same reading, kept split: the page draws the composition and never
+      // adds these up itself. Sending the four is what makes the bar and the
+      // total one claim -- both are this module's arithmetic, done once.
+      buckets: {
+        prompt: snapshot.totals.prompt,
+        cachedInput: snapshot.totals.cachedInput,
+        cacheWrite: snapshot.totals.cacheWrite,
+        completion: snapshot.totals.completion,
+      },
+      // `null` when the engine did not price the reading, so the page draws no
+      // cost row at all rather than a zero it would have to explain.
+      cost: snapshot.totals.cost,
     },
     grain: USAGE_GRAIN,
     copy: USAGE_COPY,

@@ -41,6 +41,14 @@ export type { SelectOption, SelectProps } from "./Select.js";
 export { Skeleton } from "./Skeleton.js";
 export type { SkeletonProps } from "./Skeleton.js";
 
+export { SegmentSwatch, StackedBar, STACKED_BAR_TONES } from "./StackedBar.js";
+export type {
+  SegmentSwatchProps,
+  StackedBarProps,
+  StackedBarSlice,
+  StackedBarTone,
+} from "./StackedBar.js";
+
 export { Switch } from "./Switch.js";
 export type { SwitchProps } from "./Switch.js";
 

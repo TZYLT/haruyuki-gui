@@ -388,6 +388,94 @@ const USAGE_BAR_CSS = `
 }
 `;
 
+/**
+ * Stacked bar rules: one measured total, split into its categories.
+ *
+ * The tones are painted here and nowhere else. A bar's slice and the legend's
+ * swatch for that slice name the same `data-tone`, so the two are painted by one
+ * pair of selectors per rung -- a second map beside this one is how a legend
+ * starts disagreeing with its bar about which blue is which.
+ *
+ * Every rung is an existing semantic slot. The strips carry no text, and a slice
+ * is not a state, so `danger` is deliberately absent: colouring one category red
+ * would say the data reported a problem. `neutral` is the legend's empty slot.
+ *
+ * A one-pixel divider in the page's own surface keeps two adjacent rungs apart
+ * without a gap: a gap would read as unfilled track, which is exactly what the
+ * uncovered remainder means, and two meanings must not share a shape.
+ */
+const STACKED_BAR_CSS = `
+.ui-stacked-bar {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: var(--ui-space-0);
+}
+
+.ui-stacked-bar__track {
+  display: flex;
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  height: var(--ui-space-6);
+  overflow: hidden;
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-2);
+  background-color: var(--ui-color-surface-2);
+}
+
+.ui-stacked-bar__segment {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  height: 100%;
+  border-inline-end: 1px solid var(--ui-color-surface-1);
+}
+
+.ui-stacked-bar__segment:last-child {
+  border-inline-end: none;
+}
+
+.ui-stacked-bar__swatch {
+  box-sizing: border-box;
+  flex-shrink: 0;
+  width: var(--ui-space-3);
+  height: var(--ui-space-3);
+  border-radius: var(--ui-radius-1);
+}
+
+.ui-stacked-bar__segment[data-tone="accent"],
+.ui-stacked-bar__swatch[data-tone="accent"] {
+  background-color: var(--ui-color-accent-1);
+}
+
+.ui-stacked-bar__segment[data-tone="info"],
+.ui-stacked-bar__swatch[data-tone="info"] {
+  background-color: var(--ui-color-info-1);
+}
+
+.ui-stacked-bar__segment[data-tone="warning"],
+.ui-stacked-bar__swatch[data-tone="warning"] {
+  background-color: var(--ui-color-warning-1);
+}
+
+.ui-stacked-bar__segment[data-tone="success"],
+.ui-stacked-bar__swatch[data-tone="success"] {
+  background-color: var(--ui-color-success-1);
+}
+
+.ui-stacked-bar__segment[data-tone="neutral"],
+.ui-stacked-bar__swatch[data-tone="neutral"] {
+  background-color: var(--ui-color-neutral-3);
+}
+
+/* A category the report did not carry. Dashed, like the usage strip's unknown
+   track, so "there is a slot here with nothing measured in it" has one visual
+   language across the page. */
+.ui-stacked-bar__swatch[data-tone="empty"] {
+  border: 1px dashed var(--ui-color-neutral-3);
+}
+`;
+
 /** Alert rules: an inline banner, not a floating one. */
 const ALERT_CSS = `
 .ui-alert {
@@ -736,6 +824,7 @@ export const COMPONENT_CSS = [
   TAG_CSS,
   CONTEXT_CHIP_CSS,
   USAGE_BAR_CSS,
+  STACKED_BAR_CSS,
   ALERT_CSS,
   SELECT_CSS,
   DIALOG_CSS,

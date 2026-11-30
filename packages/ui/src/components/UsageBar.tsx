@@ -29,6 +29,11 @@
  * the source label belong to the page that composes it. That keeps one wording
  * per fact rather than one per component.
  *
+ * The one thing it borrows is the page contract's `printedPercent`. The strip's
+ * spoken value, the page's percentage row and the title-band chip all print the
+ * same share, and a rounding rule of its own here would be a third copy of it --
+ * equal today, and one edit away from disagreeing about `2.3%` versus `2.32%`.
+ *
  * Its rules live in the shared component sheet (`styles.ts`) under the layer's
  * `ui-` prefix, like every other primitive here: the strip is reusable by the
  * status band and the header chip as well as the context page, so it is not a
@@ -41,6 +46,8 @@
  */
 
 import type { CSSProperties, ReactElement } from "react";
+
+import { printedPercent } from "../page/context/contract.js";
 
 import { ensureStyles } from "./styles.js";
 import type { BaseProps } from "./types.js";
@@ -70,9 +77,9 @@ export interface UsageBarProps extends BaseProps {
   label: string;
 }
 
-/** @param value a percentage @returns it as text, with at most one decimal */
+/** @param value a percentage @returns it as text, rounded by the page's own rule */
 function percentText(value: number): string {
-  return `${Math.round(value * 10) / 10}%`;
+  return `${printedPercent(value)}%`;
 }
 
 /**

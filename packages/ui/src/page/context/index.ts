@@ -28,11 +28,18 @@ export {
 export {
   CONTEXT_PART_NAMES,
   CONTEXT_USAGE_SECTION_ID,
+  USAGE_BUCKET_NAMES,
+  USAGE_COST_CURRENCY,
+  USAGE_COST_STEP,
+  bucketFigure,
   contextInstanceKey,
   contextUsageSectionId,
+  costText,
+  costToShow,
   missingParts,
   partFigure,
   partShareOf,
+  printedPercent,
   shareToShow,
 } from "./contract.js";
 export type {
@@ -44,5 +51,7 @@ export type {
   ContextPartName,
   ContextPartsReading,
   ContextReading,
+  UsageBucketName,
+  UsageBucketsReading,
   UsageState,
 } from "./contract.js";

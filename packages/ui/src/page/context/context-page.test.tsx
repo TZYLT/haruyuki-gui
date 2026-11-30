@@ -247,12 +247,15 @@ describe("the context page", () => {
     expect(screen.getByText(en["page.context.parts.difference"])).toBeTruthy();
   });
 
-  it("never draws a stacked bar from the three parts", () => {
+  it("draws the parts as a picture rather than as a second meter", () => {
     const { container } = renderPage(ready());
 
-    // One meter exists, and it belongs to the share section.
+    // One meter exists, and it belongs to the share section. The composition is a
+    // different claim -- what the reported total is made of, not how full the
+    // ceiling is -- so it is announced as an image instead of as a ratio.
     expect(screen.getAllByRole("meter").length).toBe(1);
     expect(container.querySelectorAll(".ui-usage-bar").length).toBe(1);
+    expect(screen.getByTestId("context-parts-bar").getAttribute("role")).toBe("img");
   });
 
   it("names a component the report did not carry instead of showing zero", () => {

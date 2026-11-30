@@ -1,0 +1,88 @@
+/**
+ * The three-way breakdown, as a picture and its key.
+ *
+ * The bar is the composition of the engine's reported total: each component takes
+ * a slice sized by its share of `tokens`, and the part the estimate does not
+ * cover simply stays empty at the end of the track. That gap is the point of the
+ * drawing -- a stack scaled to its own sum would look complete and would say the
+ * three components explain the total, which they do not.
+ *
+ * Under the bar is the same information as text, one row per component, because
+ * the strip may not be the way a reader receives it: the row carries the
+ * component's name, its figure and its share, and a component the report did not
+ * carry says so instead of drawing a zero-width slice.
+ *
+ * The sentence under the rows explains the difference between the estimate and
+ * the total. It appears only beside figures, since with nothing reported there is
+ * nothing that could fail to add up.
+ */
+
+import { useId, type ReactElement } from "react";
+
+import { StackedBar } from "../../components/index.js";
+import { useT } from "../../i18n/index.js";
+
+import { compositionSummary, partRows } from "./composition.js";
+import type { ContextPageView } from "./contract.js";
+import { CompositionLegend } from "./legend.js";
+
+/**
+ * The three-way breakdown of a context reading.
+ *
+ * @param props the view the page is drawing
+ * @returns the section
+ */
+export function PartsSection({ view }: { readonly view: ContextPageView }): ReactElement {
+  const t = useT();
+  const headingId = useId();
+  const { parts, tokens } = view;
+  const rows = partRows(t, parts, tokens);
+  const reported = rows.filter((row) => row.value !== null);
+  // A slice needs a figure *and* a tone, and the two arrive together: `partRows`
+  // gives an unreported component no tone. Filtering instead of coercing keeps
+  // that invariant in one expression rather than behind a fallback colour that
+  // would paint a measured component as if it were the empty slot.
+  const slices = rows.flatMap((row) =>
+    row.tone === null || row.value === null
+      ? []
+      : [{ key: row.key, tone: row.tone, value: row.value }],
+  );
+
+  return (
+    <section
+      className="hz-context__section"
+      aria-labelledby={`${headingId}-heading`}
+      data-testid="context-parts-section"
+    >
+      <h2 className="hz-context__heading" id={`${headingId}-heading`}>
+        {t("page.context.parts.heading")}
+      </h2>
+
+      {/* A report with no breakdown at all is its own sentence: three rows each
+          saying "not reported" would repeat the same fact, and a bar drawn from
+          nothing would claim an emptiness the engine never measured. */}
+      {parts === null ? (
+        <p className="hz-context__note" data-testid="context-parts-missing">
+          {t("page.context.parts.absent")}
+        </p>
+      ) : (
+        <>
+          <StackedBar
+            slices={slices}
+            total={tokens}
+            label={compositionSummary(t("page.context.parts.chart"), rows)}
+            data-testid="context-parts-bar"
+          />
+          <CompositionLegend rows={rows} data-testid="context-parts" />
+        </>
+      )}
+
+      {/* The difference sentence only makes sense beside the three figures: with
+          no breakdown there is nothing that could fail to add up, and showing it
+          would explain an absence instead of stating it. */}
+      {reported.length === 0 ? null : (
+        <p className="hz-context__note">{t("page.context.parts.difference")}</p>
+      )}
+    </section>
+  );
+}

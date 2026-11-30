@@ -38,6 +38,10 @@ export const pageContext = {
   "page.context.parts.absent": "This report carried no three-part breakdown.",
   "page.context.parts.difference":
     "The three parts do not add up to the total: cache reads and output count in the total too.",
+  // The bar's accessible name. "Where the reported total went" rather than
+  // "composition of the total": the parts are an estimate of how much of the
+  // engine's own figure they account for, not of what that figure is made of.
+  "page.context.parts.chart": "Where the reported total went",
   // The usage section, drawn only when the engine's receipt is available. The
   // figure is cumulative for this agent rather than for the conversation, so
   // every sentence here names that scope: the number is right, and so is what
@@ -51,6 +55,20 @@ export const pageContext = {
   "page.context.usage.emptyHint":
     "This agent's cumulative total appears here once the engine reports usage.",
   "page.context.usage.error": "Usage could not be read",
+  // The four billed buckets the total is the sum of, in receipt order. They are
+  // the receipt's own counters, so the labels name what the engine charges for
+  // rather than restating the math. `reasoning` is not among them: it is part of
+  // the output figure, and a fifth row would count those tokens twice.
+  "page.context.usage.chart": "Usage by bucket",
+  "page.context.usage.prompt": "Uncached input",
+  "page.context.usage.cachedInput": "Cached input (read)",
+  "page.context.usage.cacheWrite": "Cache write",
+  "page.context.usage.completion": "Output",
+  // The engine's own money estimate. It is shown only when the engine priced the
+  // reading, so the note explains what the figure is and never why the row is
+  // missing -- a reader who never saw it has nothing to wonder about.
+  "page.context.usage.cost": "Estimated cost",
+  "page.context.usage.costNote": "The engine's own estimate of what these tokens cost.",
   // The compaction entry opens the panel; preparing and committing a cut both
   // happen inside it.
   "page.context.compaction.heading": "Compaction",

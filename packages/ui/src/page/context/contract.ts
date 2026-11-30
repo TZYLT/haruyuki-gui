@@ -34,6 +34,27 @@ export const CONTEXT_PART_NAMES = ["system", "tools", "messages"] as const;
 export type ContextPartName = (typeof CONTEXT_PART_NAMES)[number];
 
 /**
+ * The four billed buckets the usage total is the sum of, in receipt order.
+ *
+ * They are the usage receipt's own counters, and they are mutually exclusive:
+ * `total = prompt + cachedInput + cacheWrite + completion`. `reasoning` is not
+ * among them because it is part of `completion`, so a fifth bucket would count
+ * those tokens twice.
+ */
+export const USAGE_BUCKET_NAMES = ["prompt", "cachedInput", "cacheWrite", "completion"] as const;
+
+/** One billed bucket. */
+export type UsageBucketName = (typeof USAGE_BUCKET_NAMES)[number];
+
+/**
+ * The four buckets as a reading can contain them.
+ *
+ * Partial for the same reason the three parts are: the value crossed a process
+ * boundary as JSON, and a key a host could not read is absent rather than zero.
+ */
+export type UsageBucketsReading = Partial<Record<UsageBucketName, number>>;
+
+/**
  * The three-way estimate as a report can actually contain it.
  *
  * Each name is the protocol's; a component the report did not carry is absent,
@@ -104,6 +125,13 @@ export type ContextReading =
  * could compute. A turn may report usage more than once (a tool turn does), and
  * adding those frames would produce a figure no report ever contained; the host
  * that reads them owns which one is the total, and this page only draws it.
+ *
+ * `buckets` and `cost` are optional on the ready arm because they are a *finer*
+ * reading of the same receipt, not a second one. A host that can only read the
+ * aggregate still draws the total, which is the figure the section exists for;
+ * one that read the buckets adds the composition, and one that read a price adds
+ * the estimate. Neither ever replaces `total`: a page that summed the buckets
+ * itself could print a figure the engine never sent.
  */
 export type UsageState =
   | { readonly status: "hidden" }
@@ -121,6 +149,22 @@ export type UsageState =
        * scope rather than guessing it.
        */
       readonly includesPerRun: boolean | null;
+      /**
+       * The four billed buckets whose sum is {@link total}.
+       *
+       * Absent when the host read only the aggregate. The page draws the
+       * composition from these and never adds them: the number and the bar must
+       * stay one claim, and the host is the layer that made the sum.
+       */
+      readonly buckets?: UsageBucketsReading;
+      /**
+       * The engine's own money estimate for the reading.
+       *
+       * Absent or `null` when the engine did not price this reading; a measured
+       * `0` is treated the same way by {@link costToShow}. The page never draws
+       * a cost row it was not given, and never derives one from tokens.
+       */
+      readonly cost?: number | null;
     };
 
 /** The compaction entry's action, injected so the page starts no compaction. */
@@ -305,6 +349,11 @@ export function partFigure(
  * consistently positive), so a share computed from their sum would be a
  * percentage of a number that does not exist.
  *
+ * The stacked bar in the parts section is drawn from exactly these shares, which
+ * is why the rule is stated once, here: the number beside a component and the
+ * width of its slice are one computation, and a bar scaled to the sum would put
+ * two different denominators on one screen.
+ *
  * @param total the engine-reported total, when it reported one
  * @param figure the component's estimate
  * @returns the share to display, or `null` when either figure is unusable
@@ -314,4 +363,70 @@ export function partShareOf(total: number | null, figure: number | null): number
   if (figure === null || !isCount(figure)) return null;
 
   return (figure / total) * 100;
+}
+
+/**
+ * One billed bucket's figure, or `null` when the reading did not carry it.
+ *
+ * Same rule as {@link partFigure}: an absent key is named, never zeroed. A host
+ * that read only the aggregate leaves all four absent, which is why the page
+ * asks this rather than indexing `buckets` and coercing.
+ *
+ * @param buckets the bucket reading, when the host sent one
+ * @param name the bucket to read
+ * @returns its count, or `null`
+ */
+export function bucketFigure(
+  buckets: UsageBucketsReading | null | undefined,
+  name: UsageBucketName,
+): number | null {
+  const value = buckets?.[name];
+
+  return isCount(value) ? value : null;
+}
+
+/** The currency symbol the engine's cost figures are already denominated in. */
+export const USAGE_COST_CURRENCY = "$";
+
+/** The step the engine's cost figures are reported at: one cent. */
+export const USAGE_COST_STEP = 0.01;
+
+/**
+ * The cost figure to draw, or `null` when there is none to draw.
+ *
+ * Two absences are folded into one answer here, deliberately: the engine omits
+ * `cost` when it has no price for the model, and it reports `0` when the reading
+ * was priced at nothing. Both mean "there is no money figure to show", and both
+ * are answered by *drawing nothing* -- which is what makes the fold honest. It
+ * chooses between a number and a sentence, never between two numbers, so no
+ * reader is shown a figure that the engine did not report.
+ *
+ * @param cost the reading's cost, when it carried one
+ * @returns the figure to print, or `null` when the row should not exist
+ */
+export function costToShow(cost: number | null | undefined): number | null {
+  if (typeof cost !== "number" || !Number.isFinite(cost) || cost <= 0) return null;
+
+  return cost;
+}
+
+/**
+ * Format a cost figure the way the engine already writes one.
+ *
+ * Two decimals, and a figure below half a cent printed as `<0.01` rather than
+ * rounded to `0.00`: "spent almost nothing" and "spent nothing" are different
+ * facts about a receipt, and the second one is what a reader would take away from
+ * a `$ 0.00`. The symbol and the step are constants rather than parameters
+ * because the engine owns both; a second currency here would be this page's
+ * invention.
+ *
+ * @param value the figure to print, already positive
+ * @returns the formatted amount
+ */
+export function costText(value: number): string {
+  if (value > 0 && value < USAGE_COST_STEP / 2) {
+    return `${USAGE_COST_CURRENCY} <${USAGE_COST_STEP.toFixed(2)}`;
+  }
+
+  return `${USAGE_COST_CURRENCY} ${value.toFixed(2)}`;
 }
