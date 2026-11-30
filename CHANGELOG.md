@@ -29,14 +29,17 @@ exists for it yet.
 ### Added
 
 - **The context and cost page in Desktop.** Opening it from the launcher strip
-  shows the figures for the conversation on screen: the tokens the engine
-  reported, the upper limit it reported, how the two compare, and the
-  three-part split of that context. Where the engine states no limit, the page
-  says the limit is unknown and shows no percentage rather than a made-up one.
+  shows the figures for the conversation on screen: the context total the engine
+  reported, the upper limit it could determine, how the two compare, and the
+  three-part split of that context. Where no layer states a limit, the page says
+  the limit is unknown and shows no percentage rather than a made-up one. The
+  page also shows the agent's cumulative usage when the shell can read the
+  engine's usage receipt; that figure is the agent's, not this conversation's.
 
 - **The context and cost page in VS Code.** Opening the page from the command
-  palette or the sidebar now shows the same figures as the desktop shell for the
-  conversation shown in that panel.
+  palette or the sidebar now shows the same context figures as the desktop shell
+  for the conversation shown in that panel; the agent's cumulative usage section
+  is not carried into this shell yet.
 
 - **A page picker in VS Code.** `Haruyuki: Open Haruyuki Page` lists the pages
   this build can show and opens the chosen one. The context and cost page also

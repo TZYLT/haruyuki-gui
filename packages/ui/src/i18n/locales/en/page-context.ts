@@ -57,14 +57,16 @@ export const pageContext = {
   "page.context.compaction.hint":
     "Compaction happens in the conversation's compaction panel; this entry only opens it.",
   "page.context.compaction.open": "Open the compaction panel",
-  // The four states.
-  "page.context.empty.title": "No usage in this conversation yet",
+  // The four states. The empty one is about the conversation's context reading:
+  // the usage section on this page is scoped to the agent, so "no usage" here
+  // would contradict the sentence that section draws when its receipt is empty.
+  "page.context.empty.title": "No context figures for this conversation yet",
   "page.context.empty.description":
-    "The engine reports usage when a turn ends. Send a message and let it finish, and the figures appear here.",
+    "The engine reports the context total for this conversation. Send a message and let it finish, and the figures appear here.",
   "page.context.error.title": "The context figures could not be read",
   "page.context.unavailable.title": "Context figures are unavailable here",
   "page.context.unavailable.description":
-    "This shell does not supply context usage, so no figures are shown.",
+    "This shell does not supply the context figures this page reads, so no numbers are shown.",
   // Grouping and the percent sign belong to the ICU formatter, not this file.
   "page.context.unit.tokens": "{value, plural, one {# token} other {# tokens}}",
   "page.context.unit.percent": "{value, number}%",

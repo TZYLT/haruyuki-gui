@@ -454,6 +454,11 @@ describe("the context page's states", () => {
 
     expect(screen.getByText(en["page.context.empty.title"])).toBeTruthy();
     expect(screen.getByText(en["page.context.empty.description"])).toBeTruthy();
+    // The missing thing is this conversation's context reading, not usage: the
+    // usage section is scoped to the agent, so a "no usage" sentence here would
+    // contradict the one that section draws when its receipt is empty.
+    expect(screen.getByText(/no context figures/i)).toBeTruthy();
+    expect(screen.queryByText(/no usage/i)).toBeNull();
     expect(screen.queryByRole("meter")).toBeNull();
     expect(screen.queryByText(/tokens/)).toBeNull();
   });
@@ -527,6 +532,21 @@ describe("the context page in the other locale", () => {
     // Same claim as the English sentence: the reading belongs to the agent, so
     // nothing on this section may attribute it to this conversation.
     expect(screen.queryAllByText(/本会话/).length).toBe(0);
+  });
+
+  it("names the missing context reading in Chinese rather than missing usage", () => {
+    render(
+      <LocaleProvider locale="zh-CN">
+        <ContextPageProvider value={ready({ reading: { status: "empty" } })}>
+          <ContextPage {...PAGE_PROPS} />
+        </ContextPageProvider>
+      </LocaleProvider>,
+    );
+
+    expect(screen.getByText(zh["page.context.empty.title"])).toBeTruthy();
+    // Same claim as the English title: the usage section's absence is not what
+    // this state is about, so it must not borrow that section's wording.
+    expect(screen.queryByText(/没有用量/)).toBeNull();
   });
 
   it("keeps the share guard in the other locale too", () => {

@@ -47,13 +47,15 @@ export const pageContext = {
   "page.context.compaction.heading": "压缩",
   "page.context.compaction.hint": "压缩在对话页的压缩面板里进行；这里只负责打开它。",
   "page.context.compaction.open": "打开压缩面板",
-  // 四态。
-  "page.context.empty.title": "本会话还没有用量",
+  // 四态。空态说的是本会话的上下文读数；同一页的用量分项按 agent 累计，
+  // 这里若说"没有用量"，就会和那一节空回执时的句子互相打架。
+  "page.context.empty.title": "本会话还没有上下文数字",
   "page.context.empty.description":
-    "引擎在回合结束时上报用量。发一条消息并等它结束，这里就会出现数字。",
+    "引擎会为这个会话上报上下文总量。发一条消息并等它跑完，这里就会出现本会话的数字。",
   "page.context.error.title": "上下文数字没能读出来",
   "page.context.unavailable.title": "这里没有上下文数字",
-  "page.context.unavailable.description": "这个壳没有提供上下文用量，所以这里不显示任何数字。",
+  "page.context.unavailable.description":
+    "这个壳不提供这一页要读的上下文数字，所以这里不显示任何数字。",
   // 数字本身。千分位与百分号交给 ICU，两种语言各自排版。
   "page.context.unit.tokens": "{value, plural, other {# tokens}}",
   "page.context.unit.percent": "{value, number}%",
