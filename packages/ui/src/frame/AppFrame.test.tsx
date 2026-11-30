@@ -21,7 +21,12 @@ interface FakePanel {
   readonly id: string;
   /** The routing key plus whatever the page persisted for this instance. */
   readonly params: { readonly pageId: string; readonly [key: string]: unknown };
-  readonly api: { close: () => void; setActive: () => void; isVisible: boolean };
+  readonly api: {
+    close: () => void;
+    setActive: () => void;
+    updateParameters: (params: Record<string, unknown>) => void;
+    isVisible: boolean;
+  };
   group?: FakeGroup;
 }
 
@@ -143,7 +148,12 @@ function makePanel(pageId: string, id = pageId): FakePanel {
   return {
     id,
     params: { pageId },
-    api: { close: vi.fn(), setActive: vi.fn(), isVisible: true },
+    api: {
+      close: vi.fn<() => void>(),
+      setActive: vi.fn<() => void>(),
+      updateParameters: vi.fn<(params: Record<string, unknown>) => void>(),
+      isVisible: true,
+    },
   };
 }
 
@@ -552,6 +562,57 @@ describe("AppFrame", () => {
     expect(screen.queryByRole("dialog", { name: "Open a page" })).toBeNull();
   });
 
+  it("opens a page that is not open as a new tab carrying the request's params", async () => {
+    render(
+      <LocaleProvider locale="en">
+        <AppFrame
+          registry={registry()}
+          doc={doc}
+          revision={1}
+          onLayoutChange={vi.fn()}
+          loadConversations={() =>
+            Promise.resolve({
+              ok: true,
+              rows: [{ conversationId: "conv-7", agentId: "agent-1", title: "Thread seven" }],
+              next: null,
+            })
+          }
+        />
+      </LocaleProvider>,
+    );
+
+    const conversation = (state.panels as FakePanel[]).find((panel) => panel.id === "conversation");
+    const group = conversation?.group;
+    const items = (
+      state.props?.["getTabContextMenuItems"] as (params: unknown) => Array<{
+        label: string;
+        action: () => void;
+      }>
+    )({
+      panel: conversation,
+      group,
+      api: { panels: state.panels, groups: state.groups },
+      event: {},
+    });
+
+    items.find((item) => item.label === "Open conversation…")?.action();
+
+    const picker = await screen.findByRole("dialog", { name: "Open conversation…" });
+
+    fireEvent.click(await within(picker).findByRole("button", { name: "Thread seven" }));
+
+    expect(state.addPanel).toHaveBeenCalledTimes(1);
+    expect(
+      (state.addPanel.mock.calls[0]?.[0] as { params: Record<string, unknown> }).params,
+    ).toEqual({
+      pageId: "conversation",
+      conversationId: "conv-7",
+      agentId: "agent-1",
+      title: "Thread seven",
+      followsWindow: false,
+    });
+  });
+
   it("keeps a closed unknown tab in the document as hidden", () => {
     const onLayoutChange = vi.fn();
     const unknownDoc = docWithMainTabs([
@@ -674,6 +735,55 @@ describe("AppFrame", () => {
       splitOf: "right",
     });
     expect(options.position).toEqual({ referenceGroup: "main-panel", direction: "right" });
+  });
+
+  it("hands a repeated request's params to the instance it focuses", () => {
+    render(
+      <LocaleProvider locale="en">
+        <AppFrame registry={registry()} doc={doc} revision={1} onLayoutChange={vi.fn()} />
+      </LocaleProvider>,
+    );
+
+    // The requested split is already open, so this click must focus that pane
+    // instead of opening a second one -- and the pane has to be handed the
+    // request, not only brought to the front.
+    const source: FakePanel = {
+      ...makePanel("conversation", "conversation"),
+      params: {
+        pageId: "conversation",
+        conversationId: "conv-1",
+        agentId: "agent-1",
+        followsWindow: true,
+      },
+    };
+    const split: FakePanel = {
+      ...makePanel("conversation", "conversation-2"),
+      params: {
+        pageId: "conversation",
+        conversationId: "conv-1",
+        agentId: "agent-1",
+        followsWindow: true,
+        split: true,
+        splitOf: "right",
+      },
+    };
+
+    state.panels = [source, split];
+
+    tabMenu(source, makeGroup("main-panel", [source]))
+      .find((item) => item.label === "Open in split right")
+      ?.action();
+
+    expect(state.addPanel).not.toHaveBeenCalled();
+    expect(split.api.setActive).toHaveBeenCalledTimes(1);
+    expect(split.api.updateParameters).toHaveBeenCalledWith({
+      pageId: "conversation",
+      conversationId: "conv-1",
+      agentId: "agent-1",
+      followsWindow: true,
+      split: true,
+      splitOf: "right",
+    });
   });
 
   it("keeps a split's instance key stable across a save and a restart", () => {

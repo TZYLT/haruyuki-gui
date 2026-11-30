@@ -395,19 +395,57 @@ function PartsSection({ view }: { readonly view: ContextPageView }): ReactElemen
 }
 
 /**
- * Where a request asked the page to land: the section's id, and whether to take
- * focus there.
+ * Where a request asked the page to land: the section's id, whether to take
+ * focus there, and which request this render belongs to.
  *
- * The two travel together because they are one answer: a landing that scrolled
- * without an id would be untestable, and an id nobody scrolls to would be a
- * fragment target with no command behind it.
+ * The three travel together because they are one answer: a landing that scrolled
+ * without an id would be untestable, an id nobody scrolls to would be a fragment
+ * target with no command behind it, and a request with no identity could not tell
+ * a second landing from the same one drawn again.
  */
 type UsageLanding = {
   /** The section's element id, scoped to the page instance. */
   readonly sectionId: string;
   /** Whether the reader asked to land here. */
   readonly focus: boolean;
+  /** The identity of the request this render carries; see {@link landingRequest}. */
+  readonly request: string;
 };
+
+/**
+ * The identity of a landing request.
+ *
+ * A frame may open a page that is already open with new params, and the page
+ * then reads them on the next render -- so "the request changed" cannot be the
+ * `params` object's identity: the host builds a fresh record whenever it hands
+ * the page its params. It is not "a render happened" either, because a tab
+ * switched to, a pane shown again and a second click on the same menu entry all
+ * render, and none of them asked to move the reader.
+ *
+ * The identity is therefore the params' *values*: one landing per distinct set.
+ * Keys are sorted first, so two records that say the same thing name the same
+ * request even when the host built them in a different order.
+ *
+ * @param value a params value, at any depth
+ * @returns a stable string naming it
+ */
+function landingRequest(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(landingRequest).join(",")}]`;
+
+  if (value !== null && typeof value === "object") {
+    const record = value as Readonly<Record<string, unknown>>;
+    const keys = Object.keys(record).sort();
+
+    return `{${keys
+      .map((key) => `${JSON.stringify(key)}:${landingRequest(record[key])}`)
+      .join(",")}}`;
+  }
+
+  // A params record is persisted layout data, so a function or a symbol never
+  // arrives here; spelling "nothing" keeps the answer total instead of throwing
+  // on a value the type cannot rule out.
+  return JSON.stringify(value) ?? "absent";
+}
 
 /**
  * The usage section.
@@ -440,25 +478,39 @@ function UsageSection({
   const t = useT();
   const headingId = useId();
   const section = useRef<HTMLElement | null>(null);
-  // The landing is one event, not a mode: a reader who tabs away and comes back
-  // must not be pulled to the anchor again, and neither must a pane that was
-  // hidden and shown.
-  const landed = useRef(false);
+  // The landing is one event per request, not a mode: a reader who tabs away and
+  // comes back must not be pulled to the anchor again, and neither must a pane
+  // that was hidden and shown. A request the host re-sends with the same params
+  // is the same event, so asking for this section twice with nothing else
+  // changed moves the reader once.
+  //
+  // The ref holds the identity of the last request that landed. `null` means no
+  // request has landed yet; a render whose params ask for no landing forgets the
+  // previous one, so a reader who leaves this section and asks for it again gets
+  // a new landing, while merely drawing the page again does not.
+  const landed = useRef<string | null>(null);
 
-  // `usage.status` is a dependency because a host may hide this section while
-  // the request is pending: the element does not exist until the state stops
-  // being `hidden`, and the landing would otherwise be lost.
+  // No dependency list on purpose: whether a render is a new request is what the
+  // guard below answers, and the params value it compares is a fresh record on
+  // every render. The section can also be absent while the host has no figures
+  // yet -- the landing must still happen when it appears, which is why this
+  // effect also watches `usage.status` by running after every render.
   useEffect(() => {
-    if (!landing.focus || landed.current) return;
+    if (!landing.focus) {
+      landed.current = null;
+      return;
+    }
+
+    if (landed.current === landing.request) return;
 
     const target = section.current;
 
     if (target === null) return;
 
-    landed.current = true;
+    landed.current = landing.request;
     target.focus();
     target.scrollIntoView({ block: "start" });
-  }, [landing.focus, usage.status]);
+  });
 
   if (usage.status === "hidden") return null;
 
@@ -723,7 +775,9 @@ function ReadyBody({
  * The params are read here and nowhere else: `section` becomes the landing the
  * usage section acts on, and the instance id becomes that section's stable id.
  * A request only lands when the page is on screen -- moving a reader's focus
- * into a hidden tab would put it somewhere they cannot see.
+ * into a hidden tab would put it somewhere they cannot see. The params also name
+ * the request: an instance that is already open can be handed new params by the
+ * frame, and a set of params that asks for this section again is a new landing.
  *
  * @param props the frame's props for this instance
  * @returns the page
@@ -740,6 +794,7 @@ export function ContextPage({
   const landing: UsageLanding = {
     sectionId: contextUsageSectionId(instanceId),
     focus: params.section === "usage" && visible,
+    request: landingRequest(params),
   };
 
   return (

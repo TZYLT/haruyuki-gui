@@ -70,6 +70,7 @@ import { PageHost } from "./PageHost.js";
 import { PageTab } from "./PageTab.js";
 import { PagePicker } from "./PagePicker.js";
 import { PageTray } from "./PageTray.js";
+import { reopenInstance } from "./reopen.js";
 import { CompactSideRail, SideRail, type SideRailSide } from "./SideRail.js";
 import type { DockPageDefinition, DockPlacement, OpenTarget } from "./types.js";
 
@@ -303,7 +304,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
     const existing = findExisting ? instanceOf(api.panels, definition, params ?? {}) : undefined;
 
     if (existing !== undefined) {
-      existing.api.setActive();
+      reopenInstance(existing, pageId, params);
       return existing.id;
     }
 
