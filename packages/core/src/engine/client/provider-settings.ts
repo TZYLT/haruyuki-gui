@@ -48,6 +48,7 @@ import type { CapabilityInput } from "@haruyuki/protocol";
 
 import { RECOVER_APPROVALS_ON_BIND } from "../recover-approvals.js";
 import type { EngineClientErrorCode } from "./errors.js";
+import { catalogEntryWindow } from "./model-catalog-window.js";
 import type { CommandRequest, CommandResult } from "./types.js";
 
 /* Constants ---------------------------------------------------------------- */
@@ -130,6 +131,12 @@ export interface ModelSummary {
   readonly description: string;
   readonly isDefault: boolean;
   readonly isFeatured: boolean;
+  /**
+   * The model's declared window (`updateArgs.context_window`), or `null` when the
+   * entry names none. Carried because it is the only ceiling that exists for a
+   * model whose agent states none; `./model-catalog-window.ts` files it.
+   */
+  readonly contextWindow?: number | null;
 }
 
 /** The model catalogue. */
@@ -474,6 +481,10 @@ export function decodeModelCatalog(data: unknown): Decoded<ModelCatalog> {
       description: readText(entry["description"]) ?? "",
       isDefault: entry["isDefault"] === true || entry["is_default"] === true,
       isFeatured: entry["isFeatured"] === true || entry["is_featured"] === true,
+      // The model's own window. Lifted out of `updateArgs` so the decoded entry is
+      // the whole answer for a caller that files context denominators: the raw
+      // payload is not kept anywhere else.
+      contextWindow: catalogEntryWindow(entry),
     });
   }
 

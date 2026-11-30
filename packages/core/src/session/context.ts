@@ -5,23 +5,25 @@
  * Three rulings live here, and each one is a place where the obvious
  * implementation is wrong:
  *
- * 1. **The ceiling comes from three places, in order.** A conversation may carry
- *    its own limit, the agent's effective configuration may carry one, and the
- *    model catalog may know the model's window. The first one that exists wins.
- *    When none of them exists the limit is `null` -- "no ceiling" -- and never a
- *    number made up to fill the gap. A page renders that as the absolute figure
- *    with no ratio, which is the honest reading; a fabricated denominator would
- *    show a model with a very large window as nearly full.
+ * 1. **The ceiling comes from four places, in order.** A conversation may carry
+ *    its own limit, the agent's effective configuration may carry one, the
+ *    agent's `llm_config` may state one, and the model catalog may know the
+ *    model's window. The first one that exists wins. When none of them exists the
+ *    limit is `null` -- "no ceiling" -- and never a number made up to fill the
+ *    gap. A page renders that as the absolute figure with no ratio, which is the
+ *    honest reading; a fabricated denominator would show a model with a very
+ *    large window as nearly full.
  *
  * 2. **A window is trusted by the layer that states it, never by its value.**
  *    A model whose window really is 128k is an ordinary model, and a ceiling the
- *    engine states for it is a ceiling. The one thing that is not a window is a
- *    fallback that a *derived* configuration field carries when the catalog does
- *    not know the model; that is a property of the field, not of the number, so
- *    it is decided where the candidates are collected and never here. This
- *    module asks only whether a value is a window at all -- finite and positive.
- *    Refusing a number because of what it equals would report a stated 128k
- *    ceiling as "unknown", which is a wrong answer rather than a cautious one.
+ *    engine states for it is a ceiling. No layer is skipped because of what its
+ *    number might equal: a value of 128000 from `llm_config.context_window` is
+ *    read exactly like any other number, because the engine itself reads that
+ *    field as a ceiling and a user-set 128k limit is indistinguishable from the
+ *    engine's own default at this distance. This module asks only whether a value
+ *    is a window at all -- finite and positive. Refusing a number because of what
+ *    it equals would report a stated 128k ceiling as "unknown", which is a wrong
+ *    answer rather than a cautious one.
  *
  * 3. **The share denominator is not the sum of the parts.** The parts are a
  *    four-bytes-per-token estimate; the provider's `context_tokens` is the
@@ -32,7 +34,7 @@
  *    measured occupancy there is no share to draw, so there is no fallback to
  *    the sum.
  *
- * Nothing here performs I/O and nothing here reads a model catalog: the three
+ * Nothing here performs I/O and nothing here reads a model catalog: the four
  * candidates are supplied by the caller, which is the only layer that can look
  * them up. That also keeps this module a pure function, so a store can call it
  * on every usage report without a cache.
@@ -50,19 +52,33 @@ import { asRecord } from "../merge/envelope.js";
 export type ContextLimitSource = ContextView["source"];
 
 /**
- * The three places a ceiling may come from, highest priority first.
+ * The four places a ceiling may come from, highest priority first.
  *
  * Each is `null`/absent when that layer has nothing to say. Which layers are
  * asked at all, and which field feeds each one, is the collecting caller's
- * decision: `llm_config.context_window`, for example, is a field the engine
- * derives and fills with a fallback, so it is not read as the agent layer even
- * though it carries a number.
+ * decision.
+ *
+ * The order is the engine's own: a conversation's `context_window_limit`, then
+ * the agent's `model_settings.context_window_limit`, then the agent's
+ * `llm_config.context_window`, then the catalog entry's `updateArgs.context_window`.
+ * The last two are the layers that answer "the user set nothing, but the model
+ * is known": the agent's `llm_config` carries the window the engine resolved for
+ * it, and the catalog carries the window the model itself declares.
+ *
+ * `agentConfig` and `llmConfig` are two fields of one agent, and they share one
+ * label in the view ({@link ContextView} has a closed source set with no
+ * `llm-config` member), so both resolve to `"agent-config"`. They stay separate
+ * candidates rather than one merged value because their priority is a fact about
+ * the engine's fields: `model_settings.context_window_limit` outranks
+ * `llm_config.context_window` even when both are present.
  */
 export type ContextLimitCandidates = {
   /** The conversation's own override, when that conversation was given one. */
   readonly conversationOverride?: number | null;
-  /** The agent's effective configuration value. */
+  /** The agent's effective configuration value (`model_settings.context_window_limit`). */
   readonly agentConfig?: number | null;
+  /** The agent's `llm_config.context_window`, one step below its model settings. */
+  readonly llmConfig?: number | null;
   /** The model catalog's window for the model the agent uses. */
   readonly modelCatalog?: number | null;
 };
@@ -82,10 +98,18 @@ export type ContextParts = {
   readonly messages: number;
 };
 
-/** One layer's name, its field, and the source label it resolves to. */
+/**
+ * One layer's name, its field, and the source label it resolves to.
+ *
+ * `agentConfig` and `llmConfig` carry the same label because the view's source
+ * set has no member for "the agent's llm_config": they are two fields of one
+ * agent, and the label names the agent, not the field. Their order inside the
+ * shared label is still the engine's, which is why they are two entries.
+ */
 const LAYERS = [
   { key: "conversationOverride", source: "conversation-override" },
   { key: "agentConfig", source: "agent-config" },
+  { key: "llmConfig", source: "agent-config" },
   { key: "modelCatalog", source: "model-catalog" },
 ] as const;
 
@@ -108,7 +132,7 @@ export function usableContextWindow(value: unknown): number | null {
 }
 
 /**
- * The three-layer fallback.
+ * The four-layer fallback.
  *
  * Each layer is tried in order and the first one that states a window wins. A
  * layer holding no window -- absent, `null`, a string, a zero -- is passed over,
@@ -197,7 +221,7 @@ export function readContextParts(usage: unknown): ContextParts | null {
  * Build one conversation's context view.
  *
  * The numerator is the provider's figure; with no report it stays `null`, never
- * zero. The denominator is the three-layer fallback. The ratio exists only when
+ * zero. The denominator is the four-layer fallback. The ratio exists only when
  * both do -- with no ceiling there is nothing to be a percentage *of*, so it is
  * `null` rather than zero. It is a percentage (0-100), not a fraction, and it is
  * not clamped: an occupancy above the ceiling is a real state worth seeing.

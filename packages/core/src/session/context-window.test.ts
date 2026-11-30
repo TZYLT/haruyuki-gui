@@ -1,16 +1,19 @@
 /**
- * Reading the two places a context window is actually stated.
+ * Reading the places a context window is actually stated.
  *
- * Every case here pins one of the three readings in the module's header, because
- * each one is a place where the obvious implementation fabricates a denominator:
+ * Every case here pins one of the readings in the module's header, because each
+ * one is a place where the obvious implementation fabricates a denominator:
  *
  * - an absent key must not collapse into `null`, or a page that arrives without a
  *   window would clear one an earlier page stated;
- * - `llm_config.context_window` must never become a ceiling: it is a value the
- *   engine derives and fills with a fallback, so it is not a source of a window
- *   even when it carries a plausible number;
+ * - `llm_config.context_window` is the agent's second field and is read one step
+ *   below `model_settings.context_window_limit`: skipping it reported a known
+ *   window as unknown, and a 128000 there is a ceiling like any other number;
  * - a stated but unusable value must read as "no ceiling" rather than as a number
  *   coerced into one.
+ *
+ * The catalogue layer is read by its own module and pinned by its own cases; this
+ * file covers the two fields a `runtime_start` answer states.
  */
 
 import { describe, expect, it, vi } from "vitest";
@@ -23,7 +26,7 @@ import {
   fileConversationWindows,
 } from "./context-window.js";
 
-/** The value the engine substitutes into the derived field when the model is unknown. */
+/** A window the engine may substitute into a derived field when the model is unknown. */
 const FALLBACK_VALUE = 128_000;
 
 describe("conversationWindow", () => {
@@ -55,10 +58,9 @@ describe("conversationWindow", () => {
     }
   });
 
-  it("never reads the derived config field beside the authoritative one", () => {
-    // The reason is the field, not the number: `llm_config.context_window` is
-    // something the engine derives and fills with a fallback when its catalog
-    // does not know the model, so it is not a source of a window at all.
+  it("reads only the field a conversation record spells its window with", () => {
+    // A conversation's own window has one spelling. `llm_config.context_window`
+    // belongs to the agent layer and is read there, not here.
     expect(
       conversationWindow({ id: "c-1", llm_config: { context_window: FALLBACK_VALUE } }),
     ).toEqual({ stated: false });
@@ -99,7 +101,10 @@ describe("agentWindow", () => {
     });
   });
 
-  it("ignores the derived config field the engine fills with the fallback", () => {
+  it("reads llm_config.context_window as the agent's second field", () => {
+    // The agent states its window in two fields. Model settings are the effective
+    // configuration, so they win; llm_config answers when they say nothing. This
+    // is the layer a user who never set a limit relies on.
     expect(
       agentWindow({
         agent: {
@@ -107,7 +112,37 @@ describe("agentWindow", () => {
           llm_config: { context_window: FALLBACK_VALUE },
         },
       }),
-    ).toEqual({ stated: false });
+    ).toEqual({ stated: true, window: FALLBACK_VALUE });
+
+    // The agent object on its own is the same reading.
+    expect(agentWindow({ llm_config: { context_window: 200_000 } })).toEqual({
+      stated: true,
+      window: 200_000,
+    });
+  });
+
+  it("keeps model settings above llm_config when both state a window", () => {
+    expect(
+      agentWindow({
+        agent: {
+          model_settings: { context_window_limit: 1_000_000 },
+          llm_config: { context_window: 200_000 },
+        },
+      }),
+    ).toEqual({ stated: true, window: 1_000_000 });
+  });
+
+  it("does not fall through to llm_config when model settings stated no ceiling", () => {
+    // The engine said something about the field that outranks llm_config, and a
+    // lower field does not win just because its number looks better.
+    expect(
+      agentWindow({
+        agent: {
+          model_settings: { context_window_limit: 0 },
+          llm_config: { context_window: 200_000 },
+        },
+      }),
+    ).toEqual({ stated: true, window: null });
   });
 });
 

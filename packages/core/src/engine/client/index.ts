@@ -234,6 +234,15 @@ export type {
 } from "./provider-settings";
 
 /**
+ * The catalogue's context window: the last of the four denominator layers.
+ *
+ * Exported beside the catalogue decode because the window is a property of a
+ * catalogue entry, and the layer only exists if a caller can file it.
+ */
+export { catalogEntryWindow, catalogWindow, fileCatalogWindow } from "./model-catalog-window";
+export type { CatalogWindowReading, CatalogWindowWriter } from "./model-catalog-window";
+
+/**
  * The usage aggregate.
  *
  * One read answers the ledger roll-up over the range the caller asked for: the

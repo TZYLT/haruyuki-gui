@@ -166,14 +166,27 @@ describe("startContextLimitWrites", () => {
     ]);
   });
 
-  it("never turns the derived config field into a ceiling", () => {
-    // A model the catalog does not know leaves the fallback in `llm_config`; it
-    // is not a window, and filing it would show a million-token model as full.
+  it("reads the agent's llm_config as the agent layer when model settings are silent", () => {
+    // The agent states its window in two fields, and model settings are silent
+    // here, so `llm_config.context_window` answers: it is the field the engine
+    // itself reads when it resolves a ceiling, and a 128k there is an ordinary
+    // ceiling rather than a value to be refused.
     const reply = answered({
       agent: { llm_config: { context_window: 128_000 }, model_settings: {} },
     });
 
-    expect(startContextLimitWrites(reply)).toEqual([]);
+    expect(startContextLimitWrites(reply)).toEqual([{ limit: 128_000, source: "agent-config" }]);
+  });
+
+  it("keeps model settings above llm_config when both state a window", () => {
+    const reply = answered({
+      agent: {
+        llm_config: { context_window: 200_000 },
+        model_settings: { context_window_limit: 1_000_000 },
+      },
+    });
+
+    expect(startContextLimitWrites(reply)).toEqual([{ limit: 1_000_000, source: "agent-config" }]);
   });
 
   it("files nothing for a refusal or a start that never answered", () => {

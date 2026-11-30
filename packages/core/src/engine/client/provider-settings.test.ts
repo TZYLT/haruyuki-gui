@@ -280,6 +280,11 @@ describe("model catalogue decoding and selection", () => {
         description: "",
         isDefault: true,
         isFeatured: false,
+        // The entry states no `updateArgs.context_window`, so the decoded catalogue
+        // says so rather than leaving the field absent: a caller filing context
+        // denominators reads the same answer from the decoded entry as from the raw
+        // payload.
+        contextWindow: null,
       },
     ]);
   });

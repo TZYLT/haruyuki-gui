@@ -3,11 +3,14 @@
  *
  * Every case can fail on its own, and each one names the wrong rule it catches:
  *
- * - the ceiling comes from three layers, in order, and the first answer wins;
+ * - the ceiling comes from four layers, in order, and the first answer wins;
  * - with no ceiling the ratio is absent, not zero -- an absent denominator is
  *   not a denominator of zero;
  * - a 128k window is an ordinary ceiling: the number is never judged by its
  *   value, only by whether the layer that stated it states windows at all;
+ * - the agent's `llm_config` is a layer of its own, below its model settings and
+ *   above the catalogue, so a user who set nothing still gets the engine's
+ *   resolved window;
  * - a missing numerator is absent, not zero;
  * - the three estimates arrive as one group: a partial report is absent, never
  *   zero-filled, so a reported zero stays distinguishable from a missing
@@ -68,11 +71,11 @@ function renderedShare(view: ContextView): number | null {
 }
 
 /**
- * The five constructed inputs and the five answers they must produce.
+ * The constructed inputs and the answers they must produce.
  *
- * The table is the acceptance criterion itself: five rows in, five rows out. A
- * module that invents a ceiling, or that refuses a stated one because of what the
- * number equals, fails a named row instead of an aggregate.
+ * The table is the acceptance criterion itself: rows in, rows out. A module that
+ * invents a ceiling, or that refuses a stated one because of what the number
+ * equals, fails a named row instead of an aggregate.
  */
 const FALLBACK_TABLE: ReadonlyArray<{
   readonly name: string;
@@ -99,7 +102,7 @@ const FALLBACK_TABLE: ReadonlyArray<{
     source: "model-catalog",
   },
   {
-    name: "(d) none of the three",
+    name: "(d) none of the four",
     candidates: {},
     limit: null,
     source: "none",
@@ -109,10 +112,34 @@ const FALLBACK_TABLE: ReadonlyArray<{
     candidates: {
       conversationOverride: 128_000,
       agentConfig: 128_000,
+      llmConfig: 128_000,
       modelCatalog: 128_000,
     },
     limit: 128_000,
     source: "conversation-override",
+  },
+  {
+    name: "(f) the agent's llm_config only",
+    candidates: { llmConfig: 300_000 },
+    limit: 300_000,
+    source: "agent-config",
+  },
+  {
+    name: "(g) every layer states a different window",
+    candidates: {
+      conversationOverride: 500_000,
+      agentConfig: 400_000,
+      llmConfig: 300_000,
+      modelCatalog: 200_000,
+    },
+    limit: 500_000,
+    source: "conversation-override",
+  },
+  {
+    name: "(h) llm_config above the catalogue, model settings absent",
+    candidates: { llmConfig: 300_000, modelCatalog: 200_000 },
+    limit: 300_000,
+    source: "agent-config",
   },
 ];
 
@@ -141,6 +168,7 @@ describe("the ceiling and where it came from", () => {
     for (const candidates of [
       { conversationOverride: 128_000 },
       { agentConfig: 128_000 },
+      { llmConfig: 128_000 },
       { modelCatalog: 128_000 },
     ] as const) {
       const view = deriveContextView(MEASURED, candidates);
@@ -157,6 +185,12 @@ describe("the ceiling and where it came from", () => {
       source: "conversation-override",
     });
     expect(resolveContextLimit({ agentConfig: 128_000 })).toEqual({
+      limit: 128_000,
+      source: "agent-config",
+    });
+    // The agent's second field shares the agent's label: the source set has no
+    // member for `llm_config`, and the label names the agent, not the field.
+    expect(resolveContextLimit({ llmConfig: 128_000 })).toEqual({
       limit: 128_000,
       source: "agent-config",
     });

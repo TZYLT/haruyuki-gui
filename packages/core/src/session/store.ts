@@ -623,7 +623,7 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
         const value =
           typeof limit === "number" && Number.isFinite(limit) && limit > 0 ? limit : null;
 
-        // A later call overwrites an earlier one: the three layers are three
+        // A later call overwrites an earlier one: the store's three slots are three
         // answers to one question, and the newest answer for a layer wins. A
         // source this layer does not know clears all three rather than guessing.
         const next = limitsAfter(current, LIMIT_LAYER[source], value);

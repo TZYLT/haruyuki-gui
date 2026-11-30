@@ -134,7 +134,14 @@ type SelectorOutcome =
   | { readonly ok: true; readonly value: unknown }
   | { readonly ok: false; readonly code: SessionSelectCode };
 
-/** The three denominator layers one conversation may name. */
+/**
+ * The denominator slots one conversation may name, keyed by the view's source set.
+ *
+ * Three slots for four resolver layers: the agent states its window in two fields
+ * (`model_settings.context_window_limit` and `llm_config.context_window`) that share
+ * the `agent-config` label, and the reader merges them in the engine's order before
+ * filing, so one slot holds the agent's answer.
+ */
 type ContextLimits = {
   readonly conversationOverride: number | null;
   readonly agentConfig: number | null;
@@ -158,10 +165,10 @@ const LIMIT_LAYER: Readonly<Record<string, keyof ContextLimits | undefined>> = {
 /**
  * The candidates one layer answer leaves behind.
  *
- * A later call overwrites an earlier one for the same layer, because the three
- * layers are three answers to one question and the newest answer for a layer
- * wins. A source naming no known layer clears all three rather than guessing: an
- * answer nobody can attribute is not an answer.
+ * A later call overwrites an earlier one for the same slot, because the slots are
+ * answers to one question and the newest answer for a slot wins. A source naming
+ * no known slot clears all three rather than guessing: an answer nobody can
+ * attribute is not an answer.
  *
  * The value is stored as given, with no judgement about what the number means.
  * Provenance lives in {@link LIMIT_LAYER} -- the caller says which layer it read
