@@ -6,10 +6,13 @@
  * `usage.aggregate` answers with three members and nothing else:
  *
  * - `totals` - one roll-up over every ledger row the filters matched;
- * - `runs` - one entry per selected run; empty when no run is selected (a read
- *   narrowed by `run_id` answers exactly one, and that run may be all zeros);
+ * - `runs` - one entry per run; empty in practice, because the engine matches
+ *   these against the ledger row's own run id and the current ledger format
+ *   records a session id but no run id, so a `run_id` filter matches nothing.
+ *   That is reported as it is - the hourly `buckets` is where the rows are;
  * - `buckets` - one entry per **hour**, keyed by the engine's own `tsHour`
- *   (`YYYY-MM-DDTHH`, no minutes, no zone).
+ *   (`YYYY-MM-DDTHH`, no minutes, no zone). A bucket carries the totals' ten
+ *   counters plus that hour key.
  *
  * The two breakdowns are different cuts of the same rows and neither is a
  * fallback for the other, so the reading keeps them apart. A response may carry
@@ -18,22 +21,21 @@
  *
  * ## Zero is a number, not a missing value
  *
- * A read taken before anything was recorded - or after a run that spent nothing -
- * comes back with zeros throughout: `turns` and `prompt` at `0`, every cost
- * bucket at `0`, `wallMs` and `apiMs` at whatever the turn spent. Every one of
- * those is a reported value, so this module passes them through unchanged and
- * never treats an all-zero receipt as "no data". What it will not do is invent a
- * number for a counter the receipt did not carry: an absent counter is `null`
- * here (see {@link UsageAggregateTotalsReading}), which is a different statement
- * from `0`.
+ * A read taken before anything was recorded, and the hourly buckets of a range
+ * that matched nothing, come back with zeros throughout: `turns` and `prompt` at
+ * `0`, every cost bucket at `0`, and `wallMs` / `apiMs` at whatever the turns
+ * spent. The engine does not drop a counter that came to zero - a zero agent and
+ * a stub agent both answer all ten keys at `0` - so every one of those is a
+ * reported value: this module passes them through unchanged, never treats an
+ * all-zero receipt as "no data", and never invents a number for a counter the
+ * reply did not carry. A missing counter is an unreadable answer, not a zero.
  *
- * ## The counters the contract declares beyond the receipt
+ * ## `turns` and `steps` are different counts
  *
- * The contract's transcribed `UsageAggregateTotals` also lists `cachedInput`,
- * `cacheWrite`, `completion`, `reasoning` and `steps`. Every receipt recorded so
- * far carries the per-token counters and the cost split, and none of those five,
- * so this surface reports them as nullable rather than filling zeros that would
- * read as measurements. When the engine does send one, it is read.
+ * `turns` counts ledger rows - conversational turns - while `steps` counts model
+ * calls. A turn that used a tool is more than one step, so the two are not
+ * interchangeable and are never folded into one figure: a measured reply carries
+ * `turns: 3` beside `steps: 4`.
  *
  * ## Unscoped, and why the agent is in the body
  *
@@ -109,42 +111,26 @@ export type UsageAggregateHourBucket = AggregateReply["buckets"][number];
 /**
  * One roll-up over ledger rows.
  *
- * The five counters the receipt carries are required: a reply missing one of them
- * is not an aggregate this module can show. The five the contract names but no
- * recorded receipt has sent are `null` unless the engine sends them, because
- * `null` says "not reported" and `0` would claim a measurement.
+ * The contract's own row, taken rather than restated, so a bucket and a totals
+ * cannot disagree about the counter set: both report the same ten counters.
+ *
+ * `turns` is the number of ledger rows (conversational turns), while `steps` is
+ * the number of model calls; a turn that used a tool makes them differ, so the
+ * two are read apart and never folded into one "turns" figure.
  */
-export interface UsageAggregateTotalsReading {
-  /** Turns counted in the rows that matched. */
-  readonly turns: number;
-  /** Prompt tokens those turns spent. */
-  readonly prompt: number;
-  /** Wall-clock milliseconds the turns took. */
-  readonly wallMs: number;
-  /** Milliseconds spent waiting on the model API. */
-  readonly apiMs: number;
-  /** The four billed buckets and their sum, as the engine reported them. */
-  readonly cost: CostSplit;
-  /** Declared by the contract, absent from every recorded receipt. */
-  readonly cachedInput: number | null;
-  /** Declared by the contract, absent from every recorded receipt. */
-  readonly cacheWrite: number | null;
-  /** Declared by the contract, absent from every recorded receipt. */
-  readonly completion: number | null;
-  /** Declared by the contract, absent from every recorded receipt. */
-  readonly reasoning: number | null;
-  /** Declared by the contract, absent from every recorded receipt. */
-  readonly steps: number | null;
-}
+export type UsageAggregateTotalsReading = AggregateReply["totals"];
 
 /**
  * One run's roll-up.
  *
- * The run element was only ever observed as an empty array or as a single
- * all-zero entry, so the members that were not seen are nullable instead of being
- * guessed: `runId` when the entry names no readable id, `totals` when it carries
- * no readable roll-up. `outcomes` is whatever tokens the entry listed, in the
- * engine's order; an entry that lists none gets an empty array.
+ * The current ledger format records a session id but no run id, and the engine
+ * matches these entries against the row's own run id, so a run filter matches
+ * nothing and this list is empty in practice. The element shape is still decoded
+ * rather than assumed away, and the members that a run entry could omit are
+ * nullable instead of guessed: `runId` when the entry names no readable id,
+ * `totals` when it carries no readable roll-up. `outcomes` is whatever tokens the
+ * entry listed, in the engine's order; an entry that lists none gets an empty
+ * array.
  */
 export interface UsageAggregateRunReading {
   /** The run's id, or `null` when the entry named none. */
@@ -159,7 +145,10 @@ export interface UsageAggregateRunReading {
 export interface UsageAggregateReading {
   /** The roll-up over every row the filters matched. */
   readonly totals: UsageAggregateTotalsReading;
-  /** One entry per selected run; empty when no run was selected. */
+  /**
+   * One entry per run; empty in practice, because the current ledger records no
+   * run id for the engine to match a run filter against.
+   */
   readonly runs: readonly UsageAggregateRunReading[];
   /** One entry per hour, oldest first; empty when no row matched. */
   readonly buckets: readonly UsageAggregateHourBucket[];
@@ -316,16 +305,6 @@ function readAmount(value: unknown): number | null {
 }
 
 /**
- * A counter the contract declares but a receipt may not carry.
- *
- * @param value the member as sent
- * @returns the number when readable, `null` when absent or unreadable
- */
-function readOptionalAmount(value: unknown): number | null {
-  return value === undefined ? null : readAmount(value);
-}
-
-/**
  * The four billed buckets and their total.
  *
  * All five are required: a cost split missing a member would let a caller draw a
@@ -362,10 +341,16 @@ function readCost(value: unknown): CostSplit | null {
 }
 
 /**
- * One roll-up.
+ * One roll-up, read from whichever record carries it.
  *
- * @param value the raw `totals` member, or a run's own `totals`
- * @returns the reading, or `null` when a required counter is unreadable
+ * All ten counters are required, because the engine reports all ten on every
+ * reply - a counter that came to zero is sent as `0`, not left out. A reply
+ * missing one is therefore not an aggregate this module can show, and the same
+ * reader serves a reply's `totals` and one hourly bucket, so the two counter sets
+ * cannot drift.
+ *
+ * @param value the raw `totals` member, or the bucket record that carries one
+ * @returns the reading, or `null` when a counter is absent or unreadable
  */
 function readTotals(value: unknown): UsageAggregateTotalsReading | null {
   const totals = readRecord(value);
@@ -376,25 +361,41 @@ function readTotals(value: unknown): UsageAggregateTotalsReading | null {
 
   const turns = readAmount(totals["turns"]);
   const prompt = readAmount(totals["prompt"]);
+  const cachedInput = readAmount(totals["cachedInput"]);
+  const cacheWrite = readAmount(totals["cacheWrite"]);
+  const completion = readAmount(totals["completion"]);
+  const reasoning = readAmount(totals["reasoning"]);
+  const steps = readAmount(totals["steps"]);
   const wallMs = readAmount(totals["wallMs"]);
   const apiMs = readAmount(totals["apiMs"]);
   const cost = readCost(totals["cost"]);
 
-  if (turns === null || prompt === null || wallMs === null || apiMs === null || cost === null) {
+  if (
+    turns === null ||
+    prompt === null ||
+    cachedInput === null ||
+    cacheWrite === null ||
+    completion === null ||
+    reasoning === null ||
+    steps === null ||
+    wallMs === null ||
+    apiMs === null ||
+    cost === null
+  ) {
     return null;
   }
 
   return {
     turns,
     prompt,
+    cachedInput,
+    cacheWrite,
+    completion,
+    reasoning,
+    steps,
     wallMs,
     apiMs,
     cost,
-    cachedInput: readOptionalAmount(totals["cachedInput"]),
-    cacheWrite: readOptionalAmount(totals["cacheWrite"]),
-    completion: readOptionalAmount(totals["completion"]),
-    reasoning: readOptionalAmount(totals["reasoning"]),
-    steps: readOptionalAmount(totals["steps"]),
   };
 }
 
@@ -442,6 +443,11 @@ function readRun(value: unknown): UsageAggregateRunReading | null {
 /**
  * One hourly bucket.
  *
+ * The counters are read by {@link readTotals} off the bucket record itself: a
+ * bucket carries the totals' ten counters beside its hour key, so one reader
+ * decodes both and a bucket can never end up with a narrower counter set than the
+ * roll-up it breaks down.
+ *
  * @param value the raw element
  * @returns the bucket, or `null` when the hour key or a counter is unreadable
  */
@@ -453,24 +459,13 @@ function readBucket(value: unknown): UsageAggregateHourBucket | null {
   }
 
   const tsHour = readText(bucket["tsHour"], USAGE_AGGREGATE_MAX_HOUR_CHARS);
-  const turns = readAmount(bucket["turns"]);
-  const prompt = readAmount(bucket["prompt"]);
-  const wallMs = readAmount(bucket["wallMs"]);
-  const apiMs = readAmount(bucket["apiMs"]);
-  const cost = readCost(bucket["cost"]);
+  const counters = readTotals(bucket);
 
-  if (
-    tsHour === null ||
-    turns === null ||
-    prompt === null ||
-    wallMs === null ||
-    apiMs === null ||
-    cost === null
-  ) {
+  if (tsHour === null || counters === null) {
     return null;
   }
 
-  return { tsHour, turns, prompt, wallMs, apiMs, cost };
+  return { ...counters, tsHour };
 }
 
 /**

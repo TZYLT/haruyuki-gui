@@ -12,7 +12,6 @@ import type {
   ChatGPTUsageSnapshotPayload,
   UsageAggregateRun,
   UsageAggregateTotals,
-  UsageCost,
 } from "./engine-domain.js";
 
 export interface UsageAggregateInput {
@@ -34,29 +33,32 @@ export interface UsageChatgptInput {
  *
  * `tsHour` is the engine's own hour key (`YYYY-MM-DDTHH`, with no minutes and no
  * zone), so it is a label the response is grouped by rather than an instant this
- * build may reconstruct. The counters are the same ones `totals` reports, added
- * up over that one hour.
+ * build may reconstruct.
+ *
+ * The counters are the totals' own set, not a subset of it: a bucket reports the
+ * same ten counters `totals` reports, added up over one hour, so this row extends
+ * {@link UsageAggregateTotals} rather than restating the list. A counter that
+ * came to zero is reported as `0` and never dropped, so an hour that spent
+ * nothing still carries all ten keys.
  *
  * This is not a run: `buckets` is the hourly breakdown and `runs` is the per-run
  * one, and a response may carry either, both, or neither.
  */
-export interface UsageAggregateBucket {
+export interface UsageAggregateBucket extends UsageAggregateTotals {
   readonly tsHour: string;
-  readonly turns: number;
-  readonly prompt: number;
-  readonly wallMs: number;
-  readonly apiMs: number;
-  readonly cost: UsageCost;
 }
 
 export interface UsageAggregateOutput {
   /** Totals over every row that matched the filters (not just `runs`). */
   readonly totals: UsageAggregateTotals;
   /**
-   * Per-run totals, one entry per run; empty when no filter selects runs.
+   * Per-run totals, one entry per run; empty when no run matched.
    *
-   * A read narrowed by `run_id` answers one run here, and that run may carry an
-   * all-zero entry: a run that spent nothing is reported, not omitted.
+   * An entry is matched against the ledger row's own run id, and the current
+   * ledger format records a session id but no run id, so a `run_id` filter
+   * matches nothing and this list is empty in practice. That is reported as it
+   * is: the hourly `buckets` is where the rows actually are, and an empty list
+   * here is not a breakdown this build failed to read.
    */
   readonly runs: readonly UsageAggregateRun[];
   /**
