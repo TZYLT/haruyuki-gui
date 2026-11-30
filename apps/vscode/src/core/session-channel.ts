@@ -37,6 +37,8 @@ import {
 } from "@haruyuki/core";
 import type { ApprovalEntity, ContextView, Frame, FrameChannel } from "@haruyuki/protocol";
 
+import { installCatalogWindowStore } from "./catalog-window.js";
+
 /** Where one assembled frame goes on its way to the extension host. */
 export type SessionFrameEmit = (channel: FrameChannel, frame: Frame) => void;
 
@@ -243,6 +245,11 @@ export function createSessionChannel(options: SessionChannelOptions): SessionCha
       advert = contact;
     },
   });
+
+  // The settings host files a catalogue's model window through this store and
+  // has no reference to the channel, so the cell beside the catalogue reader is
+  // where the store is handed over. One store for the child, one installation.
+  installCatalogWindowStore(store);
 
   /**
    * The wiring's sink: number the frame, then send it the way every frame goes.

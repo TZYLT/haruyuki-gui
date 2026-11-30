@@ -66,6 +66,8 @@ import type {
   SettingsFailure,
 } from "@haruyuki/ui";
 
+import { fileAgentCatalogWindow } from "./catalog-window.js";
+
 /** The action names this host accepts; the same closed list the wire uses. */
 export const CORE_SETTINGS_ACTIONS = [
   "readProviders",
@@ -572,9 +574,12 @@ export function createCoreSettingsHost(options: CoreSettingsOptions): CoreSettin
             !fresh.ok && fresh.error.clientCode === "REJECTED"
               ? await provider.listModels()
               : fresh;
-          return result.ok
-            ? { ok: true, value: result.value.entries.map(modelEntry) }
-            : failed<readonly ModelEntry[]>("read", result.error.message);
+
+          if (!result.ok) return failed<readonly ModelEntry[]>("read", result.error.message);
+
+          await fileAgentCatalogWindow(provider, options.scope(), result.value.entries);
+
+          return { ok: true, value: result.value.entries.map(modelEntry) };
         }
 
         case "readAgents": {

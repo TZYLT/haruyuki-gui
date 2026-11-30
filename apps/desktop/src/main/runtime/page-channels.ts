@@ -332,6 +332,19 @@ export function installConversationListStore(store: SessionStore): void {
 }
 
 /**
+ * The store {@link installConversationListStore} installed, or `null` before one.
+ *
+ * Read by the context-limit filing beside the listing handler: both answer for
+ * one app-wide store, so both read the same cell rather than each holding a copy
+ * that could be a different store.
+ *
+ * @returns the installed store, or `null` when nothing installed one
+ */
+export function installedSessionStore(): SessionStore | null {
+  return sessionStore;
+}
+
+/**
  * File one listing page into the session store.
  *
  * `next` is the page's own pagination cursor and the only `hasMore` this side may

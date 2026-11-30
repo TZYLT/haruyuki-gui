@@ -68,6 +68,7 @@ import type {
 
 import type { SettingsContext, SettingsScope } from "../../shared/bridge.js";
 import { discardCreatedAgent } from "../command/settings-cleanup.js";
+import { readModelCatalogue } from "./catalog-window.js";
 import { createPendingAgents, type PendingAgents } from "./settings-pending.js";
 import { ensureTier, handOffIfMoved, retryUnsentBind } from "./settings-readiness.js";
 
@@ -593,21 +594,8 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
         : failed("save", result.error.message);
     },
 
-    async readModels() {
-      const fresh = await providers.listModels({ force: true });
-      const result =
-        !fresh.ok && fresh.error.clientCode === "REJECTED" ? await providers.listModels() : fresh;
-
-      if (!result.ok) return failed("read", result.error.message);
-
-      const entries: ModelEntry[] = result.value.entries.map((entry) => ({
-        handle: entry.handle,
-        label: entry.label.trim() === "" ? entry.handle : entry.label,
-        description: entry.description.trim() === "" ? null : entry.description,
-        ...(entry.isDefault ? { isDefault: true } : {}),
-      }));
-
-      return { ok: true, value: entries };
+    readModels() {
+      return readModelCatalogue(providers, deps.currentScope());
     },
 
     async readAgents() {
