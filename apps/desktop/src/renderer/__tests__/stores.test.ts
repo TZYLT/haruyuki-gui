@@ -178,6 +178,40 @@ describe("stripDerivedConversationParams", () => {
     });
   });
 
+  it("drops a compaction request before the document is saved", () => {
+    const opened = layout([
+      tab("conversation", {
+        conversationId: "conv-a",
+        agentId: "agent-a",
+        followsWindow: true,
+        compaction: "preview",
+      }),
+      {
+        tabId: "conversation-2",
+        pageId: "conversation",
+        props: {
+          conversationId: "conv-b",
+          agentId: "agent-b",
+          followsWindow: false,
+          compaction: "preview",
+        },
+      },
+    ]);
+
+    // A request is spent when it is answered, so neither the window's tab nor a
+    // pinned one may carry it into the next window: a restored tab replaying it
+    // would ask the engine for a preview nobody requested.
+    expect(stripDerivedConversationParams(opened).root).toMatchObject({
+      tabs: [
+        { pageId: "conversation" },
+        {
+          pageId: "conversation",
+          props: { conversationId: "conv-b", agentId: "agent-b", followsWindow: false },
+        },
+      ],
+    });
+  });
+
   it("preserves a selected conversation when another primary conversation settles", () => {
     const selected = layout([
       tab("conversation", {

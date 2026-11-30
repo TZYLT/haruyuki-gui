@@ -185,11 +185,14 @@ function hostOf(): FrameHost {
 }
 
 /** Mount the registered context page through the desktop's page scope. */
-function mountPage(): ReturnType<typeof render> {
+function mountPage(
+  params: Readonly<Record<string, unknown>> = {},
+  host: FrameHost = hostOf(),
+): ReturnType<typeof render> {
   return render(
     <LocaleProvider locale="en">
-      <FrameHostProvider value={hostOf()}>
-        <DesktopPageScope pageId="context" instanceId={TAB} params={{}}>
+      <FrameHostProvider value={host}>
+        <DesktopPageScope pageId="context" instanceId={TAB} params={params}>
           <PageHost {...panelProps()} />
         </DesktopPageScope>
       </FrameHostProvider>
@@ -374,10 +377,83 @@ describe("the desktop context page", () => {
     expect(screen.getByText("System (including memory)")).toBeTruthy();
 
     // This test leaves the usage channel answering a refusal, so the section
-    // stays hidden rather than drawing zeroes; the compaction entry is still a
-    // capability this build does not have.
+    // stays hidden rather than drawing zeroes. The compaction entry is a
+    // capability this shell has: it opens the conversation page with the
+    // request in that page's params.
     expect(screen.queryByText(en["page.context.usage.heading"])).toBeNull();
-    expect(screen.queryByText("Compaction")).toBeNull();
+    expect(screen.getByText(en["page.context.compaction.heading"])).toBeTruthy();
+  });
+
+  it("opens the conversation page with the request that shows its compaction panel", async () => {
+    publishRuntimeConversation({ agentId: "agent-a", conversationId: "conv-1" });
+
+    const host = hostOf();
+
+    mountPage({}, host);
+
+    act(() => {
+      deliverConversationFrame(viewFrame(VIEW, 1));
+    });
+
+    await waitFor(() =>
+      expect(screen.getByText(en["page.context.compaction.heading"])).toBeTruthy(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: en["page.context.compaction.open"] }));
+
+    // The frame's own open action, with the pair this page shows and the request
+    // the conversation page consumes. `followsWindow` keeps the existing
+    // window-following conversation tab the instance this request names.
+    expect(host.openPage).toHaveBeenCalledTimes(1);
+    expect(host.openPage).toHaveBeenCalledWith("conversation", {
+      conversationId: "conv-1",
+      agentId: "agent-a",
+      followsWindow: true,
+      compaction: "preview",
+    });
+  });
+
+  it("offers no compaction entry when this tab pins a conversation with no named owner", async () => {
+    publishRuntimeConversation({ agentId: "agent-a", conversationId: "conv-1" });
+
+    mountPage({ conversationId: "conv-2" });
+
+    act(() => {
+      deliverConversationFrame(viewFrame(VIEW, 1, "conv-2"));
+    });
+
+    await waitFor(() => expect(screen.getAllByTestId("context-share")).toHaveLength(1));
+
+    // A conversation page for `conv-2` needs its owner, and this tab's params
+    // name only the id; asking would leave the opened page on the window's pair.
+    expect(screen.queryByText(en["page.context.compaction.heading"])).toBeNull();
+  });
+
+  it("opens the pinned conversation's page when the owner is named beside it", async () => {
+    publishRuntimeConversation({ agentId: "agent-a", conversationId: "conv-1" });
+
+    const host = hostOf();
+
+    mountPage({ conversationId: "conv-2", agentId: "agent-b" }, host);
+
+    act(() => {
+      deliverConversationFrame(viewFrame(VIEW, 1, "conv-2"));
+    });
+
+    await waitFor(() =>
+      expect(screen.getByText(en["page.context.compaction.heading"])).toBeTruthy(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: en["page.context.compaction.open"] }));
+
+    // The pair the tab shows, marked as the opener's own so the opened page keeps
+    // reading that conversation instead of falling back to the window's.
+    expect(host.openPage).toHaveBeenCalledWith("conversation", {
+      conversationId: "conv-2",
+      agentId: "agent-b",
+      followsWindow: false,
+      compaction: "preview",
+    });
   });
 
   it("draws the agent's cumulative usage from the state channel", async () => {

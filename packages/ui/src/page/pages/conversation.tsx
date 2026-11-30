@@ -31,9 +31,9 @@ import {
 import type { ApprovalEntity, SubagentEntity } from "@haruyuki/protocol";
 import type { CompactionPhase } from "@haruyuki/core/compaction";
 
-import { Button, EmptyState, ErrorState, Skeleton } from "../../components/index.js";
+import { Button, EmptyState, ErrorState, Skeleton, contextChip } from "../../components/index.js";
 import { useT } from "../../i18n/index.js";
-import { useConversationCompaction } from "./conversation-compaction.js";
+import { useCompactionRequest, useConversationCompaction } from "./conversation-compaction.js";
 import { PageSurface } from "../PageSurface.js";
 import { Composer, returnFocusToComposer } from "../composer/index.js";
 import { CompactionPanel } from "../compaction/index.js";
@@ -212,6 +212,15 @@ export type ConversationPageParams = {
    * different instances, and the request would open a duplicate.
    */
   readonly followsWindow?: boolean;
+  /**
+   * A host's request to open this conversation's compaction panel.
+   *
+   * The panel is this page's own state, so a page that cannot start a compaction
+   * asks for one through the only channel the page contract has. The desktop
+   * shell strips the key before a document is saved, so a restored tab never
+   * replays a request nobody made.
+   */
+  readonly compaction?: "preview";
   readonly title?: string;
   /** This instance is the split view of its conversation. */
   readonly split?: boolean;
@@ -266,6 +275,8 @@ export type ConversationPageProps = PageProps<ConversationPageParams> & {
    * mounted without a host queue draws no line rather than a guessed zero.
    */
   readonly queuedCount?: number;
+  /** The context reading the host pushed; absent when it has none. */
+  readonly contextView?: Parameters<typeof contextChip>[0];
   /**
    * The subagent runs the engine attached to this conversation.
    *
@@ -401,6 +412,10 @@ function ConversationPage(props: ConversationPageProps) {
   // passing them the other way round would make the page hold state the hook
   // already publishes.
   const compaction = useConversationCompaction(transport.compact, conversationId, paramsAgentId);
+
+  // A host may open this page asking for its compaction panel; the request is
+  // answered once, so a re-render or a frame arriving never asks again.
+  useCompactionRequest(props.params?.compaction, compaction.prepare);
 
   /**
    * The newest authoritative read a commit asked for, or 0 before any landed.
@@ -778,6 +793,7 @@ function ConversationPage(props: ConversationPageProps) {
   return (
     <PageSurface
       title={t("page.conversation.title")}
+      toolbar={contextChip(props.contextView)}
       scroll="page"
       // The composer is the surface's footer, not part of the body: it has to stay
       // put while the conversation scrolls under it. Passing it as a child put it

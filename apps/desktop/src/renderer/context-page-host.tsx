@@ -36,9 +36,12 @@
  *   here: `usage-presentation.ts` owns that one decision, including the copy
  *   keys, so a change of meaning is one edit rather than three.
  *
- *   The same rule hides the compaction entry: the delivered panel belongs to the
- *   conversation page, and this shell has no verb that opens it for a context
- *   tab, so an entry here would lead nowhere.
+ *   The same `usageAgentOf` rule decides where the compaction entry may exist:
+ *   the delivered panel is the conversation page's own state, so the entry asks
+ *   that page through the frame's open action rather than starting anything
+ *   here. A tab pinned to a conversation whose opener named no owner is offered
+ *   no entry, because naming that conversation without its owner would bind the
+ *   opened page to the window's pair.
  *
  * Why the store is created once per instance
  *   The bridge writes into the store before a component can read it: the first
@@ -59,6 +62,8 @@ import {
 import {
   ContextPageProvider,
   contextPage as sharedContextPage,
+  useFrameHost,
+  type ContextCompactionEntry,
   type ContextPageInjection,
   type ContextReading,
   type DockPageDefinition,
@@ -121,6 +126,11 @@ function usageAgentOf(
  * @returns the provider-wrapped page
  */
 export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
+  // The frame's own open action, the same verb the page contract hands a page.
+  // The compaction panel is the conversation page's state, so the only way to
+  // show it is to open that page with the request in its params.
+  const host = useFrameHost();
+
   const [store] = useState(() =>
     createContextViewStore({
       bridge: shellBridge ?? null,
@@ -157,6 +167,54 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
    * The agent whose cumulative usage this tab may draw; see {@link usageAgentOf}.
    */
   const usageAgentId = usageAgentOf(fallback, props.params);
+
+  /*
+   * The compaction entry this tab may offer, or `null`.
+   *
+   * The delivered panel belongs to the conversation page, so the entry opens
+   * that page with the request in its params and the page asks its own engine
+   * for the preview. The request names the pair of the conversation this tab
+   * shows, which is the window's pair unless the tab pins one of its own.
+   *
+   * A pinned tab whose opener named no owner is not offered the entry. Opening a
+   * conversation page for it needs the conversation's owner as well as its id,
+   * and this tab's params then carry only the id (see `ContextPageParams`). A
+   * request naming the conversation without its agent would leave the opened
+   * page bound to the window's pair -- or to none -- and the preview would name
+   * a conversation under the wrong owner. Hiding the entry is the only arm that
+   * cannot do that.
+   */
+  const compaction = useMemo<ContextCompactionEntry | null>(() => {
+    const explicit = props.params["agentId"];
+    const named = typeof explicit === "string" && explicit !== "" ? explicit : null;
+    const pinnedOther = pinned !== null && pinned !== (fallback?.conversationId ?? null);
+
+    if (pinnedOther) {
+      if (pinned === null || named === null) return null;
+
+      return {
+        open: () =>
+          void host.openPage("conversation", {
+            conversationId: pinned,
+            agentId: named,
+            followsWindow: false,
+            compaction: "preview",
+          }),
+      };
+    }
+
+    if (fallback === null) return null;
+
+    return {
+      open: () =>
+        void host.openPage("conversation", {
+          conversationId: fallback.conversationId,
+          agentId: fallback.agentId,
+          followsWindow: true,
+          compaction: "preview",
+        }),
+    };
+  }, [fallback, host, pinned, props.params]);
 
   useEffect(() => {
     if (conversationId === null) {
@@ -206,7 +264,7 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
     () => ({
       reading,
       usage,
-      compaction: null,
+      compaction,
       retry: () => {
         // One retry for both sections: the page has one button per error block,
         // and the usage read is the other question this page asks. A retry that
@@ -216,7 +274,7 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
         usageStore.retry();
       },
     }),
-    [reading, usage, store, usageStore],
+    [reading, usage, store, usageStore, compaction],
   );
 
   return <ContextPageProvider value={value}>{props.children}</ContextPageProvider>;

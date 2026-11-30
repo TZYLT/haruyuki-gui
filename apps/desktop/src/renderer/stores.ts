@@ -180,6 +180,17 @@ export function fillConversationParams(
 const DERIVED_TAB_PROPS: readonly string[] = ["conversationId", "agentId", "followsWindow"];
 
 /**
+ * Props that carry a one-shot request rather than a layout choice.
+ *
+ * The context page asks the conversation page for a compaction preview through
+ * its params: the panel is that page's own state, and a page cannot reach
+ * another page's store. The request is answered once and spent, so the document
+ * must not carry it -- a restored tab would otherwise ask the engine for a
+ * preview on every start, which nobody asked for.
+ */
+const TRANSIENT_TAB_PROPS: readonly string[] = ["compaction"];
+
+/**
  * Remove the window's derived conversation props, on the way in or out of the file.
  *
  * One rule with two callers: the read path drops what a previous window left in the
@@ -193,32 +204,32 @@ const DERIVED_TAB_PROPS: readonly string[] = ["conversationId", "agentId", "foll
  * the marker says "follows the window", which is true of the window that wrote it
  * and not of the next one.
  *
+ * A one-shot request is not a choice either. It is dropped from every conversation
+ * tab, following the window or pinned, because replaying it after a restart would
+ * ask the engine for something the reader did not.
+ *
  * @param doc the layout document, filled or not
  * @returns the document without derived props; the same reference when it carries
  *   none, so a save does not hand the frame a document that merely looks new
  */
 export function stripDerivedConversationParams(doc: LayoutDoc): LayoutDoc {
   const stripTab = (tab: LayoutTab): LayoutTab => {
-    if (
-      tab.pageId !== CONVERSATION_PAGE_ID ||
-      tab.props === undefined ||
-      tab.props["followsWindow"] === false
-    )
-      return tab;
+    if (tab.pageId !== CONVERSATION_PAGE_ID || tab.props === undefined) return tab;
 
-    let derived = false;
+    const derived = tab.props["followsWindow"] !== false;
+    let stripped = false;
     const props: Record<string, unknown> = {};
 
     for (const [key, value] of Object.entries(tab.props)) {
-      if (DERIVED_TAB_PROPS.includes(key)) {
-        derived = true;
+      if (TRANSIENT_TAB_PROPS.includes(key) || (derived && DERIVED_TAB_PROPS.includes(key))) {
+        stripped = true;
         continue;
       }
 
       props[key] = value;
     }
 
-    if (!derived) return tab;
+    if (!stripped) return tab;
 
     if (Object.keys(props).length === 0) {
       const bare = { ...tab };

@@ -23,7 +23,7 @@
  *   about which phases count as "in flight".
  */
 
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 
 import {
   createCompactionStore,
@@ -137,6 +137,35 @@ export function useConversationCompaction(
     cancel,
     dismiss,
   };
+}
+
+/**
+ * Run a host's request to open this conversation's compaction panel.
+ *
+ * Why the request travels in params
+ *   The panel is this page's own store, so a page that cannot reach it -- the
+ *   context page's entry -- asks through the one channel the page contract has.
+ *   The desktop shell strips the key before a document is saved, so a restored
+ *   tab never replays a request nobody made.
+ *
+ * Why it runs once
+ *   A preview is an engine request, and a re-render, a tab switch or a frame
+ *   arriving is not a second ask. The request is remembered for the life of the
+ *   mount; the page does not clear it, because params are layout data the page
+ *   never writes.
+ *
+ * @param request the request the host put in the page's params, if any
+ * @param prepare ask the engine for a preview
+ */
+export function useCompactionRequest(request: "preview" | undefined, prepare: () => void): void {
+  const answered = useRef(false);
+
+  useEffect(() => {
+    if (request !== "preview" || answered.current) return;
+
+    answered.current = true;
+    prepare();
+  }, [prepare, request]);
 }
 
 /**

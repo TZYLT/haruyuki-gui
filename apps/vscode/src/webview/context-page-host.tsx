@@ -37,8 +37,13 @@
  *   the panel link, this one field becomes real and nothing else here changes.
  *
  * Why the compaction entry is absent
- *   The delivered panel belongs to the conversation page, and this shell has no
- *   verb that opens it for a context tab. An entry here would lead nowhere.
+ *   The delivered panel belongs to the conversation page, and opening it means
+ *   asking the host for that page with the request in its params. This webview
+ *   draws one page per editor panel: the open verb is created in `main.tsx` and
+ *   handed to `PageHost` for the page it draws, while the context reading host is
+ *   mounted above that page host and receives no such verb. Passing the verb
+ *   through `main.tsx` is its own link; until then an entry here would lead
+ *   nowhere.
  */
 
 import { useEffect, useMemo, useSyncExternalStore, type ReactElement, type ReactNode } from "react";

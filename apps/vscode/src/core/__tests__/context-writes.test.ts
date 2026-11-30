@@ -10,9 +10,11 @@
  *   defect these cases exist to catch.
  *
  * What every case is guarding against
- *   - The fabricated fallback: a start answer that carries `llm_config.context_window`
- *     and no model setting states no ceiling, and filing 128000 there would put a
- *     made-up denominator above the real one.
+ *   - The agent's second field: a start answer that carries `llm_config.context_window`
+ *     and no model setting does state the agent's window, so it is filed as the
+ *     agent layer. The field is read one step below the model settings and one step
+ *     above the catalogue, which is the engine's own order; refusing it would report
+ *     a known window as unknown.
  *   - An unanswered start: `accepted` means the command was written, not that the
  *     engine answered. Filing `null` there would erase a ceiling an earlier answer
  *     legitimately set, so nothing is filed at all.
@@ -103,7 +105,7 @@ const START_REPLY = answered({
   agent: { model_settings: { context_window_limit: 1_000_000 } },
 });
 
-/** A start answer that only carries the fabricated fallback. */
+/** A start answer whose only agent window is `llm_config.context_window`. */
 const NO_SETTING_REPLY = answered({
   runtime: { agent_id: "agent-a", conversation_id: "conv-1" },
   agent: { llm_config: { context_window: 128_000 } },
@@ -151,12 +153,17 @@ describe("the start answer's ceiling writes", () => {
     expect(writes.every((write) => write.kind === "limit")).toBe(true);
   });
 
-  it("files nothing for the model catalog fallback", () => {
-    const { sink, writes } = recorder();
+  it("files the agent's llm_config as the agent layer when model settings are silent", () => {
+    const { sink, writes } = recorder(["conv-1"]);
 
     fileRuntimeStart(sink, START_CALL, NO_SETTING_REPLY);
 
-    expect(writes).toEqual([]);
+    // Model settings state nothing, so `llm_config.context_window` answers as the
+    // agent layer. A 128k there is an ordinary ceiling: the engine reads this field
+    // when it resolves a window, and a user who set 128k states the same number.
+    expect(writes).toEqual([
+      { kind: "limit", conversationId: "conv-1", limit: 128_000, source: "agent-config" },
+    ]);
   });
 
   it("files nothing when the engine refused or the start was only written", () => {
