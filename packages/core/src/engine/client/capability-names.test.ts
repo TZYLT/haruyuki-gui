@@ -5,7 +5,7 @@
  * every assertion here compares it with an independent source rather than with
  * itself:
  *
- * - `capabilities.json` is the authored truth source (74 rows: name, wire, since,
+ * - `capabilities.json` is the authored truth source (75 rows: name, wire, since,
  *   scope, shape, notes). Counts, spellings and every field are compared against
  *   it row by row, in both directions, so neither a missing row nor an extra one
  *   can pass.
@@ -68,24 +68,24 @@ const SOURCE_URL = new URL("./capability-names.ts", import.meta.url);
 const CLIENT_DIR = fileURLToPath(new URL(".", import.meta.url));
 
 /** Contract counts; a change here is a contract event. */
-const EXPECTED_TOTAL = 74;
+const EXPECTED_TOTAL = 75;
 
 /**
  * Shape counts, covering every member of `CapabilityShape`.
  *
  * `raw` is counted as zero on purpose rather than left out: the union member
  * exists in the generated artifact, so a capability that started using it would
- * otherwise pass unnoticed. A totals-equal-74 check with an explicit zero for the
+ * otherwise pass unnoticed. A totals-equal-75 check with an explicit zero for the
  * unused member is the version that can fail.
  */
 const EXPECTED_SHAPES: Readonly<Record<CapabilityShape, number>> = {
-  "request-response": 64,
+  "request-response": 65,
   "one-way": 9,
   bidirectional: 1,
   raw: 0,
 };
 const EXPECTED_SCOPES: Readonly<Record<CapabilityScope, number>> = {
-  none: 55,
+  none: 56,
   conversation: 8,
   agent: 11,
 };
@@ -174,7 +174,7 @@ function requireRecord(value: unknown, key: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-/** The 74 authored capability rows. */
+/** The 75 authored capability rows. */
 function readContractCapabilities(): readonly ContractCapability[] {
   const root = requireRecord(readJson(CAPABILITIES_URL), "capabilities");
   const rows = root["capabilities"];
@@ -354,13 +354,13 @@ type UnionToTuple<U, Acc extends unknown[] = []> = [U] extends [never]
 type CapabilityNameCount = UnionToTuple<CapabilityName>["length"];
 
 /**
- * Compile-time proof that the union has exactly 74 members.
+ * Compile-time proof that the union has exactly 75 members.
  *
  * A runtime comparison cannot see a union that lost a member while the generated
  * records kept the key, so the count is checked in the type system too, and
  * `Equal` (not `extends`) rejects both a short and an over-wide union.
  */
-type UnionHas74Members = Expect<Equal<CapabilityNameCount, 74>>;
+type UnionHas75Members = Expect<Equal<CapabilityNameCount, 75>>;
 
 /** The union must be the protocol's union, not a re-typed copy of it. */
 type UnionMatchesProtocol = Expect<Equal<CapabilityName, ProtocolCapabilityName>>;
@@ -429,7 +429,7 @@ function findWireLeaks(source: string): string[] {
 /* tests                                                              */
 
 describe("capability table completeness", () => {
-  it("exports exactly 74 capability names", () => {
+  it("exports exactly 75 capability names", () => {
     expect(CAPABILITY_NAMES).toHaveLength(EXPECTED_TOTAL);
     expect(new Set(CAPABILITY_NAMES).size).toBe(EXPECTED_TOTAL);
     expect(Object.keys(CAPABILITIES)).toHaveLength(EXPECTED_TOTAL);
@@ -483,7 +483,7 @@ describe("capability table completeness", () => {
 });
 
 describe("capability table against the contract snapshot", () => {
-  it("reads all 74 contract rows", () => {
+  it("reads all 75 contract rows", () => {
     expect(CONTRACT).toHaveLength(EXPECTED_TOTAL);
   });
 
@@ -570,7 +570,7 @@ describe("capability groups", () => {
 });
 
 describe("completion classes derived from the wire snapshot", () => {
-  it("splits the 74 capabilities 66 / 2 / 5 / 1", () => {
+  it("splits the 75 capabilities 67 / 2 / 5 / 1", () => {
     const counted: Record<CompletionMode, number> = {
       response: 0,
       silent: 0,
@@ -580,7 +580,7 @@ describe("completion classes derived from the wire snapshot", () => {
     for (const row of DERIVED) {
       counted[row.completion] += 1;
     }
-    expect(counted).toEqual({ response: 66, silent: 2, untracked: 5, duplex: 1 });
+    expect(counted).toEqual({ response: 67, silent: 2, untracked: 5, duplex: 1 });
   });
 
   it("agrees with the module's completion for every capability", () => {
@@ -591,10 +591,10 @@ describe("completion classes derived from the wire snapshot", () => {
     }
   });
 
-  it("tracks exactly the 66 request/response capabilities in flight", () => {
+  it("tracks exactly the 67 request/response capabilities in flight", () => {
     const tracked = CAPABILITY_NAMES.filter((name) => tracksInFlight(name));
     const expected = DERIVED.filter((row) => row.completion === "response").map((row) => row.name);
-    expect(tracked).toHaveLength(66);
+    expect(tracked).toHaveLength(67);
     expect([...tracked].sort()).toEqual([...expected].sort());
   });
 
@@ -669,10 +669,10 @@ describe("reply wire registration", () => {
   /** Every capability that answers, per the snapshot evidence. */
   const ANSWERING = DERIVED.filter((row) => row.reply);
 
-  it("registers a reply frame for all 66 answering capabilities", () => {
+  it("registers a reply frame for all 67 answering capabilities", () => {
     // The registration is derived, so the proof is that every derived name lands
     // on a frame the snapshot actually contains - including the one exception.
-    expect(ANSWERING).toHaveLength(66);
+    expect(ANSWERING).toHaveLength(67);
     for (const row of ANSWERING) {
       const reply = replyWireOf(row.name as CapabilityName);
       expect(reply, `${row.name} should have a reply wire`).toBeDefined();
@@ -774,11 +774,11 @@ describe("optional request ids", () => {
   it("does not track a send that omits an optional request id", () => {
     // Omitting the id on an optional-request_id wire means no reply is owed;
     // entering the in-flight table would guarantee a false TIMEOUT. This also
-    // covers the 61 required-id capabilities, which answer either way.
+    // covers the 62 required-id capabilities, which answer either way.
     const tracked = CAPABILITY_NAMES.filter((candidate) => tracksInFlight(candidate));
     const optional = tracked.filter((candidate) => hasOptionalRequestId(candidate));
     expect(optional).toHaveLength(5);
-    expect(tracked.length - optional.length).toBe(61);
+    expect(tracked.length - optional.length).toBe(62);
 
     for (const name of CAPABILITY_NAMES) {
       const owed = tracksInFlightWith(name, true);
@@ -815,7 +815,7 @@ describe("scope attachment", () => {
     for (const name of CAPABILITY_NAMES) {
       byCarrier[scopeCarrierOf(name)] += 1;
     }
-    expect(byCarrier).toEqual({ runtime: 18, "top-level": 1, none: 55 });
+    expect(byCarrier).toEqual({ runtime: 18, "top-level": 1, none: 56 });
   });
 
   it("agrees with the snapshot about which wires carry a runtime field", () => {

@@ -243,6 +243,13 @@ describe("allowlist", () => {
       // its pane by; the main process answers a token rather than echoing the
       // pair it verified.
       "bridge:control.conversation.bind",
+      // Writing one conversation's context window. Its own route because the
+      // capability that writes an agent's settings is one the renderer may not
+      // name; the narrow action in the main process issues it.
+      "bridge:control.context.limit",
+      // The pending-prefix report, added with its own route for the same reason:
+      // the capability behind it names one engine behaviour rather than a page.
+      "bridge:control.context.pending",
       "bridge:stream.terminal.ack",
       "bridge:stream.terminal.notice",
       // The renderer's one-way diagnostic route. It is here because a channel the

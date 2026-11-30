@@ -19,6 +19,7 @@ import type { CapabilityName } from "../command-map.generated.js";
 
 import type { AgentIo } from "./agent.js";
 import type { CompactionIo } from "./compaction.js";
+import type { ContextIo } from "./context.js";
 import type { ConversationIo } from "./conversation.js";
 import type { DeviceIo } from "./device.js";
 import type { FileIo } from "./file.js";
@@ -53,6 +54,7 @@ export interface CapabilityIo<Input, Output> {
  */
 export type CapabilityIoTypes = AgentIo &
   CompactionIo &
+  ContextIo &
   ConversationIo &
   DeviceIo &
   FileIo &

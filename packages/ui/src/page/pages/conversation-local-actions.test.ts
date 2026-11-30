@@ -13,7 +13,15 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { MIN_CONTEXT_WINDOW_TOKENS } from "../conversation-commands.js";
-import { runLocalAction, type LocalActionSeams } from "./conversation-local-actions.js";
+import {
+  askContextPending,
+  classifyContextPending,
+  runLocalAction,
+  type ContextPendingAnswer,
+  type ContextPendingFacts,
+  type ContextPendingOutcome,
+  type LocalActionSeams,
+} from "./conversation-local-actions.js";
 
 /** The seams a page can offer, with spies for the verbs this file watches. */
 function seamsOf(overrides: Partial<LocalActionSeams> = {}): LocalActionSeams {
@@ -132,8 +140,8 @@ describe("runLocalAction: the context window write", () => {
 
 describe("runLocalAction: the pending prefix report", () => {
   it("says this build has no report rather than an empty one", () => {
-    // No engine capability describes registered-but-unapplied prefix changes, so
-    // the honest answer is a reason, not "nothing is pending".
+    // No reader on this page means nobody asked. The honest answer is a reason,
+    // not "nothing is pending".
     const seams = seamsOf();
 
     expect(runLocalAction("context-pending", seams)).toEqual({
@@ -143,24 +151,186 @@ describe("runLocalAction: the pending prefix report", () => {
     expect(seams.clearDraft).not.toHaveBeenCalled();
   });
 
-  it("asks the host for the report once one exists", () => {
-    const report = vi.fn();
-    const seams = seamsOf({ contextPending: { report } });
+  it("asks the host once a reader exists, and hands back its answer", async () => {
+    const ask = vi.fn().mockResolvedValue(answered({ hasPending: true, memoryReachable: true }));
+    const seams = seamsOf({ contextPending: { ask } });
 
-    expect(runLocalAction("context-pending", seams)).toEqual({
-      kind: "context-pending-requested",
-    });
-    expect(report).toHaveBeenCalledTimes(1);
+    const outcome = runLocalAction("context-pending", seams);
+
+    expect(ask).toHaveBeenCalledTimes(1);
     expect(seams.clearDraft).toHaveBeenCalledTimes(1);
+
+    if (outcome.kind !== "context-pending-requested") throw new Error("not requested");
+
+    await expect(outcome.pending).resolves.toEqual({
+      kind: "context-pending-found",
+      facts: factsOf({ hasPending: true, memoryReachable: true }),
+    });
   });
 
   it("reads no arguments of its own, so the words change nothing", () => {
-    const report = vi.fn();
-    const seams = seamsOf({ commandWords: ["full"], contextPending: { report } });
+    const ask = vi.fn().mockResolvedValue(answered());
+    const seams = seamsOf({ commandWords: ["full"], contextPending: { ask } });
 
     expect(runLocalAction("context-pending", seams).kind).toBe("context-pending-requested");
   });
 });
+
+describe("classifyContextPending: no change versus no answer", () => {
+  // The distinction this surface exists for. A refusal is never an empty list:
+  // the engine answers a backend without a frozen prefix with `success: false`,
+  // and reporting that as "nothing is pending" would claim the prefix is clean
+  // when nobody looked at it.
+  it("keeps a refused question unavailable instead of reading it as no change", () => {
+    expect(
+      classifyContextPending({
+        kind: "refused",
+        unsupported: true,
+        reason:
+          "the engine refused request r-1: not_supported: context_pending requires the local backend",
+      }),
+    ).toEqual({
+      kind: "context-pending-unavailable",
+      refusal: {
+        kind: "unsupported",
+        reason:
+          "the engine refused request r-1: not_supported: context_pending requires the local backend",
+      },
+    });
+  });
+
+  it("keeps a refusal that is not 'unsupported' unavailable too", () => {
+    // `not_found:` and `not_available:` are the engine answering "no", not a
+    // missing capability, and neither is an empty list either.
+    expect(
+      classifyContextPending({
+        kind: "refused",
+        unsupported: false,
+        reason: "not_found: conversation c-1 not found",
+      }),
+    ).toEqual({
+      kind: "context-pending-unavailable",
+      refusal: { kind: "refused", reason: "not_found: conversation c-1 not found" },
+    });
+  });
+
+  it("keeps a silent question unavailable and never calls it unsupported", () => {
+    // A timeout is not a measurement of what the engine offers.
+    expect(classifyContextPending({ kind: "no-answer", reason: "TIMEOUT" })).toEqual({
+      kind: "context-pending-unavailable",
+      refusal: { kind: "no-answer", reason: "TIMEOUT" },
+    });
+  });
+
+  it("reads a matching prefix as no change when the memory delta was read", async () => {
+    await expect(askAnswered({ hasPending: false, memoryReachable: true })).resolves.toEqual({
+      kind: "context-pending-none",
+      facts: factsOf({ hasPending: false, memoryReachable: true }),
+    });
+  });
+
+  it("reads a report with memory out of play as no change", async () => {
+    // `memoryReachable` absent does not mean the memory matched; it means memory
+    // takes no part in this comparison, and the rest matched.
+    await expect(askAnswered({ hasPending: false })).resolves.toEqual({
+      kind: "context-pending-none",
+      facts: factsOf({ hasPending: false }),
+    });
+  });
+
+  it("says a conversation has no frozen prefix instead of saying nothing is waiting", async () => {
+    // The engine's own interface draws this line: a conversation without a frozen
+    // prefix has nothing registered to compare, so `unapplied_commits: []` here
+    // means nothing at all.
+    await expect(askAnswered({ hasSnapshot: false, hasPending: false })).resolves.toEqual({
+      kind: "context-pending-no-snapshot",
+      facts: factsOf({ hasSnapshot: false, hasPending: false }),
+    });
+  });
+
+  it("keeps an unreadable memory delta unavailable even though hasPending is false", async () => {
+    // The engine reports `hasPending: false` here, because a delta it could not
+    // read is not a change it can see. Saying "nothing is waiting" would answer
+    // a question the report itself says it could not.
+    await expect(askAnswered({ hasPending: false, memoryReachable: false })).resolves.toEqual({
+      kind: "context-pending-unavailable",
+      refusal: { kind: "unknown", reason: "the memory delta could not be read" },
+    });
+  });
+
+  it("still reports a known pending change when the memory half was unreadable", async () => {
+    await expect(askAnswered({ hasPending: true, memoryReachable: false })).resolves.toEqual({
+      kind: "context-pending-found",
+      facts: factsOf({ hasPending: true, memoryReachable: false }),
+    });
+  });
+
+  it("carries uncommitted memory edits instead of drawing the report as clean", async () => {
+    // `dirty` is not a registered change, so it does not make the report pending;
+    // it travels so a renderer can say what it means rather than "nothing to do".
+    await expect(askAnswered({ hasPending: false, dirty: true })).resolves.toEqual({
+      kind: "context-pending-none",
+      facts: factsOf({ hasPending: false, dirty: true }),
+    });
+  });
+
+  it("carries a tool-declaration change whose name lists are both empty", async () => {
+    // `hasPending` can be true with no added or removed names: the declarations
+    // changed and every name stayed. The lists travel so a renderer cannot draw
+    // the empty pair as "nothing changed".
+    const tools = { changed: true, added: [], removed: [] };
+
+    await expect(askAnswered({ hasPending: true, tools })).resolves.toEqual({
+      kind: "context-pending-found",
+      facts: factsOf({ hasPending: true, tools }),
+    });
+  });
+
+  it("keeps a reader that throws unavailable rather than empty", async () => {
+    const seam = {
+      ask: (): Promise<ContextPendingAnswer> => {
+        throw new Error("the command channel is not available");
+      },
+    };
+
+    await expect(askContextPending(seam)).resolves.toEqual({
+      kind: "context-pending-unavailable",
+      refusal: { kind: "no-answer", reason: "the command channel is not available" },
+    });
+  });
+
+  it("keeps a promise that rejects unavailable rather than empty", async () => {
+    const seam = {
+      ask: (): Promise<ContextPendingAnswer> => Promise.reject(new Error("socket closed")),
+    };
+
+    await expect(askContextPending(seam)).resolves.toEqual({
+      kind: "context-pending-unavailable",
+      refusal: { kind: "no-answer", reason: "socket closed" },
+    });
+  });
+});
+
+/** One report, with the flags and names a row cares about. */
+function factsOf(overrides: Partial<ContextPendingFacts> = {}): ContextPendingFacts {
+  return {
+    hasSnapshot: true,
+    hasPending: false,
+    dirty: false,
+    tools: { changed: false, added: [], removed: [] },
+    ...overrides,
+  };
+}
+
+/** One engine answer carrying the given report. */
+function answered(overrides: Partial<ContextPendingFacts> = {}): ContextPendingAnswer {
+  return { kind: "report", report: factsOf(overrides) };
+}
+
+/** The outcome of one answered question, for the classification rows. */
+function askAnswered(overrides: Partial<ContextPendingFacts> = {}): Promise<ContextPendingOutcome> {
+  return askContextPending({ ask: () => Promise.resolve(answered(overrides)) });
+}
 
 describe("runLocalAction: the rows that were already here", () => {
   it("opens the page a reading command names", () => {

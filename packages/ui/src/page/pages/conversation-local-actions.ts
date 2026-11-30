@@ -61,8 +61,98 @@ export interface ContextLimitSeam {
 
 /** The pending-prefix report, when this build can read one at all. */
 export interface ContextPendingSeam {
-  readonly report: () => void;
+  /** Ask the host for the conversation this page shows. */
+  readonly ask: () => Promise<ContextPendingAnswer>;
 }
+
+/**
+ * One answer to "what prefix changes are registered but not applied".
+ *
+ * Three arms, and only the third carries facts. `refused` is the engine answering
+ * `success: false` (a backend without a frozen prefix, an unknown conversation,
+ * an unreadable store); `no-answer` is a question nobody answered (a timeout, a
+ * dropped frame, a command reply with no report, a thrown call). Neither is an
+ * empty list: a port that turned either into "nothing pending" would claim the
+ * prefix is clean when nobody looked.
+ */
+export type ContextPendingAnswer =
+  | { readonly kind: "refused"; readonly reason: string; readonly unsupported: boolean }
+  | { readonly kind: "no-answer"; readonly reason: string }
+  | { readonly kind: "report"; readonly report: ContextPendingFacts };
+
+/**
+ * The part of the engine's report this page reads.
+ *
+ * Four flags, because "empty" means more than one thing:
+ *
+ * - `hasSnapshot: false` is "this conversation has no frozen prefix yet", not
+ *   "nothing is waiting": there is nothing registered to wait on.
+ * - `memoryReachable: false` is the report's own admission that the memory half
+ *   could not be read, so the delta is unknown rather than empty.
+ * - `memoryReachable` absent means memfs is off, so memory takes no part in the
+ *   comparison and the report cannot be read as "the memory matched".
+ * - `dirty` is the uncommitted memory working tree. It is deliberately *not* part
+ *   of `hasPending` (a working-tree edit is not registered until it is
+ *   committed), so it never turns an empty report into a pending one -- but a
+ *   renderer that says "nothing to apply" must add the uncommitted sentence.
+ *
+ * `tools` is carried because `hasPending` can be true while `added` and
+ * `removed` are both empty: a declaration can change without any name changing.
+ * A renderer that drew only the two lists would draw "nothing changed" over a
+ * changed tool set.
+ */
+export interface ContextPendingFacts {
+  /** Whether this conversation has a frozen prefix to compare against at all. */
+  readonly hasSnapshot: boolean;
+  /** Whether any registered change is waiting to be applied. */
+  readonly hasPending: boolean;
+  /** Whether the memory delta could be read; `false` means unknown, not empty. */
+  readonly memoryReachable?: boolean;
+  /** Uncommitted memory working-tree changes; never counted in `hasPending`. */
+  readonly dirty: boolean;
+  /** The tool-declaration half, names included, so an empty pair is not a lie. */
+  readonly tools: {
+    /** Whether the live declaration set differs from the frozen one. */
+    readonly changed: boolean;
+    /** Names only in the live set. */
+    readonly added: readonly string[];
+    /** Names only in the frozen set. */
+    readonly removed: readonly string[];
+  };
+}
+
+/**
+ * Why no usable answer came back.
+ *
+ * `unsupported` is reserved for the engine saying so in its own words (the
+ * `not_supported:` convention, or the transport's "this engine does not
+ * implement that capability" code). A timeout is `no-answer`: calling it
+ * unsupported would state something nobody measured.
+ */
+export type ContextPendingUnavailable =
+  | { readonly kind: "unsupported"; readonly reason: string }
+  | { readonly kind: "refused"; readonly reason: string }
+  | { readonly kind: "no-answer"; readonly reason: string }
+  | { readonly kind: "unknown"; readonly reason: string };
+
+/**
+ * What one pending question produced.
+ *
+ * Four answers, not two. The engine's own interface draws the same line: a
+ * conversation with no frozen prefix, a conversation whose prefix matches, and a
+ * conversation nobody could look at are three different things to say.
+ *
+ * `context-pending-none` is the only arm that may be worded as "no registered
+ * change", and only with `dirty === false`. Even then the sentence has to be
+ * hedged ("as of the last observed report"), because the engine's own memory read
+ * swallows a `git` failure into an empty delta with `reachable: true` -- an empty
+ * list is not proof that the two revisions matched.
+ */
+export type ContextPendingOutcome =
+  | { readonly kind: "context-pending-found"; readonly facts: ContextPendingFacts }
+  | { readonly kind: "context-pending-none"; readonly facts: ContextPendingFacts }
+  | { readonly kind: "context-pending-no-snapshot"; readonly facts: ContextPendingFacts }
+  | { readonly kind: "context-pending-unavailable"; readonly refusal: ContextPendingUnavailable };
 
 /** What one local action did, so a caller can say something instead of guessing. */
 export type LocalActionOutcome =
@@ -79,7 +169,11 @@ export type LocalActionOutcome =
       readonly override: boolean;
     }
   | { readonly kind: "context-limit-refused"; readonly refusal: ContextLimitRefusal }
-  | { readonly kind: "context-pending-requested" };
+  | {
+      readonly kind: "context-pending-requested";
+      /** The answer, once the host has asked the engine for it. */
+      readonly pending: Promise<ContextPendingOutcome>;
+    };
 
 /** What one local action needs from the page it was typed into. */
 export interface LocalActionSeams {
@@ -100,7 +194,7 @@ export interface LocalActionSeams {
   readonly commandWords?: readonly string[];
   /** The context-window write; absent until the host has a settings route for it. */
   readonly contextLimit?: ContextLimitSeam;
-  /** The pending-prefix reader; absent because no engine capability offers one. */
+  /** The pending-prefix reader; absent when the host has no route to it. */
   readonly contextPending?: ContextPendingSeam;
   /** Empty the box the command was typed into. */
   readonly clearDraft: () => void;
@@ -209,14 +303,15 @@ function applyContextLimit(seams: LocalActionSeams): LocalActionOutcome {
  * Ask for the pending-prefix report, or say this build cannot produce one.
  *
  * The honest answer is the code `context-pending-unavailable`, not an empty
- * report: no engine capability describes "what prefix changes are registered but
- * not applied", so a list this page made up would be a claim about the frozen
- * prefix that nothing checked. `conversation.recompile` is the only related
- * capability the engine publishes, and it *applies* those changes -- it answers
- * nothing about what is waiting, which is why it is not used to fake a report.
+ * report: a list this page made up would be a claim about the frozen prefix that
+ * nothing checked.
+ *
+ * The question is answered later, so the outcome carries the promise rather than
+ * a sentence: the caller draws "asked" immediately and then draws what the answer
+ * means, which may be a refusal the reader has to see.
  *
  * @param seams the page verbs and the reader, when this build has one
- * @returns the request that was made, or the reason none could be
+ * @returns the request that was made, and the answer it will produce
  */
 function requestContextPending(seams: LocalActionSeams): LocalActionOutcome {
   const seam = seams.contextPending;
@@ -225,10 +320,93 @@ function requestContextPending(seams: LocalActionSeams): LocalActionOutcome {
     return { kind: "unsupported", reason: "context-pending-unavailable" };
   }
 
-  seam.report();
   seams.clearDraft();
 
-  return { kind: "context-pending-requested" };
+  return { kind: "context-pending-requested", pending: askContextPending(seam) };
+}
+
+/**
+ * Turn one pending question into the outcome a caller can draw.
+ *
+ * Every way the question can fail arrives here as `unavailable`, never as
+ * `none`: a seam that throws, a promise that rejects, and a host that says it
+ * refused are all "nobody answered", and only a report the engine actually
+ * produced may be read as an answer.
+ *
+ * @param seam the host's reader
+ * @returns the answer, or the reason none came
+ */
+export function askContextPending(seam: ContextPendingSeam): Promise<ContextPendingOutcome> {
+  let asked: Promise<ContextPendingAnswer>;
+
+  try {
+    asked = seam.ask();
+  } catch (error) {
+    return Promise.resolve(unavailable({ kind: "no-answer", reason: reasonOf(error) }));
+  }
+
+  return asked.then(classifyContextPending, (error: unknown) =>
+    unavailable({ kind: "no-answer", reason: reasonOf(error) }),
+  );
+}
+
+/**
+ * Read one answer to the pending question.
+ *
+ * The two empties are separated here, and that separation is the whole point of
+ * this module. In order:
+ *
+ * 1. a refusal or a silent question is `context-pending-unavailable`;
+ * 2. a report that says a change is waiting is `context-pending-found`, even
+ *    when its memory half was unreadable -- something is definitely waiting;
+ * 3. a report with no frozen prefix is `context-pending-no-snapshot`, because
+ *    "nothing is registered" is a fact about a prefix that does not exist yet;
+ * 4. a report whose memory half could not be read is unavailable, because its
+ *    `hasPending: false` only covers the halves that were read;
+ * 5. only what is left -- a prefix that matches, a memory delta that was read or
+ *    is not in play, and no uncommitted edits -- is `context-pending-none`.
+ *
+ * @param answer the host's answer
+ * @returns what the reader may be told
+ */
+export function classifyContextPending(answer: ContextPendingAnswer): ContextPendingOutcome {
+  if (answer.kind === "no-answer") {
+    return unavailable({ kind: "no-answer", reason: answer.reason });
+  }
+
+  if (answer.kind === "refused") {
+    return unavailable({
+      kind: answer.unsupported ? "unsupported" : "refused",
+      reason: answer.reason,
+    });
+  }
+
+  const facts = answer.report;
+
+  if (facts.hasPending) return { kind: "context-pending-found", facts };
+
+  if (!facts.hasSnapshot) return { kind: "context-pending-no-snapshot", facts };
+
+  if (facts.memoryReachable === false) {
+    return unavailable({ kind: "unknown", reason: "the memory delta could not be read" });
+  }
+
+  // `dirty` is a separate sentence, not a pending change: the uncommitted edits
+  // are not applied by anything until they are committed. It travels on the
+  // outcome so a renderer cannot draw "nothing to apply" over them by accident.
+  return { kind: "context-pending-none", facts };
+}
+
+/** One refusal in the one shape the outcome has. */
+function unavailable(refusal: ContextPendingUnavailable): ContextPendingOutcome {
+  return { kind: "context-pending-unavailable", refusal };
+}
+
+/** The message of a caught value, or a fallback when it carries none. */
+function reasonOf(error: unknown): string {
+  return error instanceof Error && error.message !== ""
+    ? error.message
+    : "the pending report could not be read";
 }
 
 /**

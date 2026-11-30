@@ -5,7 +5,7 @@
  * This file documents the four families and their default ceilings, how a ceiling
  * is re-measured, and the `timeoutMs` override with its 10x cap. The rule it
  * implements: **one exhaustive `Record<CapabilityName, TimeoutFamily>` aligned
- * with all 74 capability rows**, because a family table spread across `if`/`else`
+ * with all 75 capability rows**, because a family table spread across `if`/`else`
  * branches always ends up missing a capability, and a missing capability is not
  * a compile error there.
  * Here it is: {@link CAPABILITY_TIMEOUT_FAMILY} is written with `satisfies`, so
@@ -59,7 +59,7 @@
  * ## Why `dream` and `reflect` are not rows here
  *
  * `dream` and `reflect` belong to the slow family. **Neither is a
- * capability of the 74-row contract.** They are remote *slash command ids*
+ * capability of the 75-row contract.** They are remote *slash command ids*
  * (`snapshot.json` -> `special.remoteCommands.advertised`), dispatched through
  * the single capability this package names `slash.exec` (its wire id is not
  * written down here - see the wire-vocabulary note below). A slash command like
@@ -138,7 +138,7 @@ export const FAMILY_TIMEOUT_MS = {
 export const TIMEOUT_CAP_MULTIPLIER = 10;
 
 /**
- * The capability -> family table. **Every one of the 74 capabilities, or this
+ * The capability -> family table. **Every one of the 75 capabilities, or this
  * file does not compile.**
  *
  * `satisfies Record<CapabilityName, TimeoutFamily>` is the whole point of the
@@ -193,6 +193,16 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
   "compaction.cancel": "slow",
   "compaction.commit": "slow",
   "compaction.prepare": "slow",
+
+  /* Context -----------------------------------------------------------------
+   * `context.pending` compares the conversation's frozen prefix with the live
+   * agent and then reads the memory repository's committed-vs-applied delta,
+   * which shells out to `git log` / `git diff` (`collectMemoryPending`). That is
+   * a disk read in another process, not a pure in-memory lookup, so it is
+   * `normal` rather than `fast` - and it has no sample, so the tie-break rule
+   * would keep it at the more generous family anyway.
+   */
+  "context.pending": "normal",
 
   /* Conversations -----------------------------------------------------------
    * `conversation.get` / `conversation.list` read rows before or without a
@@ -439,7 +449,7 @@ export interface TimeoutFamilySummary {
  * {@link TIMEOUT_FAMILIES} order.
  *
  * This is the grouped answer the table exists to provide: iterating it answers "how
- * many capabilities per family", "what is each ceiling" and "does it cover 74" in
+ * many capabilities per family", "what is each ceiling" and "does it cover 75" in
  * one pass, without a second table to keep in sync.
  */
 export const TIMEOUT_FAMILY_SUMMARIES: readonly TimeoutFamilySummary[] = Object.freeze(
@@ -576,7 +586,7 @@ export function familyCapabilityCount(family: TimeoutFamily): number {
 /**
  * How many capabilities exist in total: the sum over the four families.
  *
- * Derived, and equal to 74 while the contract holds. Exported because "are all 74
+ * Derived, and equal to 75 while the contract holds. Exported because "are all 75
  * assigned?" is a question a reviewer asks, and the honest answer is a number
  * computed from the table rather than a literal someone typed.
  *

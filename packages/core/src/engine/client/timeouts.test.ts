@@ -61,7 +61,7 @@ const CAPABILITIES_URL = new URL(
 const SOURCE_URL = new URL("./timeouts.ts", import.meta.url);
 
 /** The contract's advertised row count; a change here is a contract event. */
-const EXPECTED_TOTAL = 74;
+const EXPECTED_TOTAL = 75;
 
 /**
  * The intended size of each family.
@@ -71,13 +71,13 @@ const EXPECTED_TOTAL = 74;
  * from the table would agree with any split at all, including one that moved a
  * capability to the wrong family.
  *
- * `handshake` 1, `fast` 42, `normal` 26, `slow` 5 - derived from
+ * `handshake` 1, `fast` 42, `normal` 27, `slow` 5 - derived from
  * the per-domain reasoning in the module, then frozen.
  */
 const EXPECTED_FAMILY_COUNTS: Readonly<Record<TimeoutFamily, number>> = {
   handshake: 1,
   fast: 42,
-  normal: 26,
+  normal: 27,
   slow: 5,
 };
 
@@ -164,7 +164,7 @@ function findWireLeaks(source: string): string[] {
 /* completeness                                                        */
 
 describe("family table completeness", () => {
-  it("assigns a family to exactly the 74 contract capabilities", () => {
+  it("assigns a family to exactly the 75 contract capabilities", () => {
     // Red if: a row is added to CAPABILITY_TIMEOUT_FAMILY (extra key), removed
     // (missing key - also a tsc error, this is the runtime belt), or renamed.
     const assigned = Object.keys(CAPABILITY_TIMEOUT_FAMILY);

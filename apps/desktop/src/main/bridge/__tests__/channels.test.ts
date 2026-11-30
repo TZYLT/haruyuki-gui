@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { CONTEXT_PENDING_CHANNEL } from "../../../shared/channels/context-pending.js";
 import {
   ABOUT_INFO_CHANNEL,
   ABOUT_OPEN_CHANNEL,
@@ -106,6 +107,14 @@ describe("bridge channel names", () => {
         // the pair and answers a token, so the renderer never restates a target
         // that the shell would have to take on trust.
         BRIDGE_CHANNEL_NAMES.conversationBind,
+        // Writing one conversation's context window, issued by a narrow action in
+        // the main process because the capability is settings-only on the
+        // renderer's command channel.
+        BRIDGE_CHANNEL_NAMES.contextLimit,
+        // One conversation's pending-prefix report, issued by the narrow action in
+        // the main process so an engine that cannot serve the read answers
+        // "refused" instead of an empty list.
+        CONTEXT_PENDING_CHANNEL,
         // The renderer's one-way diagnostic route: a short code and counters, so a
         // fault inside that process leaves a line in the log a support bundle
         // collects instead of only a console message nobody gathers.
