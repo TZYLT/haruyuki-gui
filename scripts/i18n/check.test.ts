@@ -8,7 +8,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -39,7 +39,8 @@ function runGateOn(name: string, removeDirectory?: string): GateRun {
 
   // A copy is used when the case is about an *absent* directory: deleting from
   // the shared fixture would break every other test that reads it.
-  const target = removeDirectory === undefined ? root : `${root}-without-${path.basename(removeDirectory)}`;
+  const target =
+    removeDirectory === undefined ? root : `${root}-without-${path.basename(removeDirectory)}`;
 
   if (removeDirectory !== undefined) {
     cpSync(root, target, { recursive: true });
@@ -128,6 +129,39 @@ describe("i18n gate: each rule fires on its own fixture", () => {
     expect(run.output).toContain("has the key as its value");
   });
 
+  it("I7 reports a key a catalogue declares in two parts", () => {
+    // The catalogue is assembled by spreading one module per surface, so a key in
+    // two parts silently keeps one message: the key set is unchanged, I1 sees the
+    // survivor, and only this rule notices the collision. The same case also
+    // proves the gate reads the parts at all -- with only the entry module parsed,
+    // the duplicate would be invisible and the run would pass.
+    const tree = path.join(FIXTURES_I18N, "green-balanced-with-duplicate-part");
+
+    cpSync(path.join(FIXTURES_I18N, "green-balanced"), tree, { recursive: true });
+
+    try {
+      const entry = path.join(tree, "packages", "ui", "src", "i18n", "locales", "en.ts");
+      const pair = /^ {2}("([^"]+)"): ("(?:[^"\\]|\\.)*"),$/m.exec(readFileSync(entry, "utf8"));
+
+      expect(pair, "the fixture catalogue has no literal pair to duplicate").not.toBeNull();
+
+      const [, quotedKey = "", key = "", quotedValue = ""] = pair ?? [];
+      const part = path.join(path.dirname(entry), "en", "duplicate.ts");
+
+      mkdirSync(path.dirname(part), { recursive: true });
+      writeFileSync(part, `export const duplicate = {\n  ${quotedKey}: ${quotedValue},\n};\n`);
+
+      const run = runGateOn("green-balanced-with-duplicate-part");
+
+      expect(run.status, run.output).toBe(1);
+      expect(run.output).toContain("I7");
+      expect(run.output).toContain(`${key} (en) is declared more than once`);
+      expect(run.output).toContain("en/duplicate.ts");
+    } finally {
+      rmSync(tree, { recursive: true, force: true });
+    }
+  });
+
   it("I2 accepts an escaped brace, which is legal ICU", () => {
     // `Use '{' to open a block` is valid: ICU uses single quotes to escape the
     // brace. A brace-counting validator reads it as an unbalanced opening brace
@@ -138,7 +172,7 @@ describe("i18n gate: each rule fires on its own fixture", () => {
     const saved = readFileSync(file, "utf8");
 
     try {
-      writeFileSync(file, saved.replace('"Save"', '"Use \'{\' to open a block"'));
+      writeFileSync(file, saved.replace('"Save"', "\"Use '{' to open a block\""));
       const result = spawnSync(process.execPath, [I18N_GATE, "--root", tree], {
         encoding: "utf8",
         timeout: 30000,

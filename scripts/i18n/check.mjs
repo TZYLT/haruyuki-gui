@@ -20,15 +20,23 @@
  *                     unused key rots silently and the next translator copies it.
  *                     "Component" includes the main process: the Help menu and the
  *                     diagnostics wiring resolve catalogue keys with `t()` there.
+ *   I7 duplicate      a key is declared once per catalogue. The catalogue is
+ *                     assembled from one module per surface by spreading them into
+ *                     its entry module, so two parts declaring the same key would
+ *                     silently keep one message and the key comparison above
+ *                     would not notice: it sees the survivor, not the collision.
+ *                     Membership is checked across every part of one locale.
  *
  * The catalogue sources are read, not imported. Importing would tie the gate to
  * the package compiling, so a tree with a type error could not be linted -- and a
  * translation key set is exactly the kind of thing worth checking while the code
  * is half-finished. Reading also lets the gate run before any build exists.
  *
- * The reader understands the literal object shape the catalogues use. That is a
- * real constraint, and I1's "no keys found" error is what makes it safe: a shapes
- * change makes the gate fail loudly instead of reporting an empty, passing set.
+ * The reader understands the literal object shape the catalogues use, and it
+ * reads a locale's entry module together with the parts that module spreads.
+ * That is a real constraint, and I1's "no keys found" error is what makes it
+ * safe: a shapes change makes the gate fail loudly instead of reporting an
+ * empty, passing set.
  *
  * Exit codes follow scripts/lib/gate-cli.mjs: 0 clean, 1 violations, 2 broken.
  */
@@ -221,6 +229,63 @@ function parseCatalogue(source) {
 }
 
 /**
+ * Read one catalogue: its entry module and every part the entry spreads.
+ *
+ * A catalogue is split by surface, so the entry module (`en.ts`, `zh-CN.ts`) holds
+ * the imports and the spread and the key/value pairs live in the per-locale
+ * directory beside it (`en/*.ts`, `zh-CN/*.ts`). Reading only the entry would find
+ * no keys at all -- which the caller's "no keys found" guard turns into a loud
+ * failure rather than a silently empty, passing set -- so the parts are read too.
+ *
+ * Parts are read in sorted order so a duplicate is reported the same way twice.
+ * A duplicate is a defect, not a last-writer-wins detail: spreading would keep one
+ * of the two messages, and every rule below would judge the survivor and say
+ * nothing about the collision.
+ *
+ * @param {string} root absolute posix repo root
+ * @param {string} locale locale identifier, also the parts directory's name
+ * @returns {{
+ *   entryFile: string,
+ *   entries: Map<string, string>,
+ *   files: Map<string, string>,
+ *   duplicates: {key: string, files: string[]}[],
+ * }}
+ */
+function readCatalogue(root, locale) {
+  const entryFile = `${LOCALES_DIR}/${locale}.ts`;
+  const entries = new Map();
+  const files = new Map();
+  const duplicates = [];
+
+  /** Merge one module's pairs, recording where each key was declared. */
+  const merge = (relative) => {
+    const absolute = path.join(root, ...relative.split("/"));
+
+    if (!existsSync(absolute)) return;
+
+    for (const [key, message] of parseCatalogue(read(absolute))) {
+      const held = files.get(key);
+
+      if (held !== undefined) {
+        duplicates.push({ key, files: [held, relative] });
+        continue;
+      }
+
+      entries.set(key, message);
+      files.set(key, relative);
+    }
+  };
+
+  merge(entryFile);
+
+  for (const relative of listSourceFiles(root, `${LOCALES_DIR}/${locale}`).sort()) {
+    merge(relative);
+  }
+
+  return { entryFile, entries, files, duplicates };
+}
+
+/**
  * Extract the argument names a message uses.
  *
  * Walks braces rather than using a regex over `{name}`: ICU nests, so a naive
@@ -340,13 +405,15 @@ function collectViolations(args) {
     throw new Error(`cannot find ${referenceFile}; is --root a haruyuki-gui checkout?`);
   }
 
-  const reference = parseCatalogue(read(referencePath));
+  const reference = readCatalogue(args.root, REFERENCE_LOCALE);
 
-  if (reference.size === 0) {
-    throw new Error(`no keys found in ${referenceFile}; the parser and the file disagree`);
+  if (reference.entries.size === 0) {
+    throw new Error(
+      `no keys found in ${referenceFile} or ${LOCALES_DIR}/${REFERENCE_LOCALE}; the parser and the files disagree`,
+    );
   }
 
-  /** @type {Map<string, Map<string, string>>} */
+  /** @type {Map<string, ReturnType<typeof readCatalogue>>} */
   const catalogues = new Map([[REFERENCE_LOCALE, reference]]);
 
   for (const locale of OTHER_LOCALES) {
@@ -358,29 +425,42 @@ function collectViolations(args) {
       continue;
     }
 
-    const entries = parseCatalogue(read(absolute));
+    const entries = readCatalogue(args.root, locale);
 
-    if (entries.size === 0) {
-      throw new Error(`no keys found in ${file}; the parser and the file disagree`);
+    if (entries.entries.size === 0) {
+      throw new Error(
+        `no keys found in ${file} or ${LOCALES_DIR}/${locale}; the parser and the files disagree`,
+      );
     }
 
     catalogues.set(locale, entries);
   }
 
+  // ---- I7: one declaration per key, across the entry module and every part.
+  for (const [locale, catalogue] of catalogues) {
+    for (const duplicate of catalogue.duplicates) {
+      violations.push({
+        file: catalogue.files.get(duplicate.key) ?? catalogue.entryFile,
+        rule: "I7",
+        message: `${duplicate.key} (${locale}) is declared more than once: ${duplicate.files.join(", ")}`,
+      });
+    }
+  }
+
   // ---- I1: identical key sets.
-  for (const [locale, entries] of catalogues) {
+  for (const [locale, catalogue] of catalogues) {
     if (locale === REFERENCE_LOCALE) continue;
 
-    const file = `${LOCALES_DIR}/${locale}.ts`;
+    const file = catalogue.entryFile;
 
-    for (const key of reference.keys()) {
-      if (!entries.has(key)) {
+    for (const key of reference.entries.keys()) {
+      if (!catalogue.entries.has(key)) {
         violations.push({ file, rule: "I1", message: `${key} is missing` });
       }
     }
 
-    for (const key of entries.keys()) {
-      if (!reference.has(key)) {
+    for (const key of catalogue.entries.keys()) {
+      if (!reference.entries.has(key)) {
         violations.push({
           file,
           rule: "I1",
@@ -393,10 +473,11 @@ function collectViolations(args) {
   // ---- I2 / I4 / I5 / I3.
   const referenceArguments = new Map();
 
-  for (const [locale, entries] of catalogues) {
-    const file = `${LOCALES_DIR}/${locale}.ts`;
-
-    for (const [key, message] of entries) {
+  for (const [locale, catalogue] of catalogues) {
+    for (const [key, message] of catalogue.entries) {
+      // The part that declares the key, so a violation points at the file a
+      // translator has to edit rather than at the aggregate that only spreads it.
+      const file = catalogue.files.get(key) ?? catalogue.entryFile;
       // I4: the key format is frozen, in every catalogue.
       if (!KEY_PATTERN.test(key)) {
         violations.push({
@@ -527,7 +608,7 @@ function collectViolations(args) {
     // The declared prefixes are expanded here; a key outside those shapes still
     // needs an explicit reference, which keeps the rule honest.
     for (const pattern of dynamicKeyPatterns(args.root)) {
-      for (const key of reference.keys()) {
+      for (const key of reference.entries.keys()) {
         if (pattern.test(key) && !referenced.has(key)) {
           referenced.set(key, DYNAMIC_KEY_SOURCES[0].file);
         }
@@ -556,7 +637,7 @@ function collectViolations(args) {
     }
 
     for (const [key, file] of referenced) {
-      if (!reference.has(key)) {
+      if (!reference.entries.has(key)) {
         violations.push({
           file,
           rule: "I6",
@@ -565,10 +646,10 @@ function collectViolations(args) {
       }
     }
 
-    for (const key of reference.keys()) {
+    for (const key of reference.entries.keys()) {
       if (!referenced.has(key)) {
         violations.push({
-          file: referenceFile,
+          file: reference.files.get(key) ?? referenceFile,
           rule: "I6",
           message: `${key} is declared but never referenced`,
         });

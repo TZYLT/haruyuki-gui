@@ -1,0 +1,70 @@
+/**
+ * The page frame - the Chinese catalogue.
+ *
+ * Side rails, the top bar, the navigation and file-tree titles, and the layout banners.
+ *
+ * One part of the Chinese catalogue; `zhCN` in `../zh-CN.js` spreads it. The
+ * English part of the same name holds the reference key set, and `zh-CN.js`
+ * alone enforces that the two agree.
+ */
+
+export const pageFrame = {
+  "page.nav.title": "导航",
+  "page.tree.title": "文件",
+  "page.frame.tray.label": "页入口",
+  "page.frame.tray.terminal": "终端",
+  "page.frame.tray.context": "上下文与成本",
+  "page.frame.tray.settings": "设置",
+  "page.frame.empty.title": "还没有打开的页面",
+  "page.frame.empty.open": "打开页面",
+  "page.frame.unknown.title": "未知页面（{id}）",
+  "page.frame.unknown.description":
+    "这个页面由更新版本创建，当前版本无法显示。关闭只是隐藏，不会删除它的布局数据。",
+  "page.frame.error.title": "这个页面出错了",
+  "page.frame.tab.close": "关闭标签页",
+  "page.frame.tab.closeOthers": "关闭其他",
+  "page.frame.tab.closeAll": "关闭全部",
+  "page.frame.tab.splitRight": "在右侧分屏打开",
+  "page.frame.conversations.title": "打开会话…",
+  "page.frame.conversations.target": "目标栏",
+  "page.frame.conversations.column": "对话栏 {number}",
+  "page.frame.conversations.newColumn": "在右侧新建栏",
+  "page.frame.conversations.primary": "主会话",
+  "page.frame.conversations.loading": "正在加载会话…",
+  "page.frame.conversations.empty": "暂无会话。",
+  "page.frame.conversations.retry": "重试",
+  "page.frame.conversations.more": "加载更多会话",
+  "page.frame.picker.title": "打开页面",
+  "page.frame.picker.main": "主区",
+  "page.frame.picker.side": "侧轨",
+  "page.topbar.edit": "编辑",
+  "page.topbar.help": "帮助",
+  "page.topbar.diagnostics": "导出诊断",
+  "page.topbar.settings": "设置",
+  "page.topbar.updates": "检查更新",
+  "page.topbar.undo": "撤销",
+  "page.topbar.redo": "重做",
+  "page.topbar.cut": "剪切",
+  "page.topbar.copy": "复制",
+  "page.topbar.paste": "粘贴",
+  "page.topbar.selectAll": "全选",
+  "page.topbar.resetLayout": "重置布局",
+  "page.frame.sideRail.title": "侧轨",
+  "page.frame.sideRail.left": "左侧轨",
+  "page.frame.sideRail.right": "右侧轨",
+  "page.frame.sideRail.collapse": "折叠侧轨",
+  "page.frame.sideRail.expand": "展开侧轨",
+  "page.frame.sideRail.empty": "这一侧还没有页面。",
+  "page.frame.sideRail.swap": "左右互换",
+  "page.frame.compact.back": "返回布局",
+  "page.frame.banner.hidden": "有 {count} 个标签已隐藏，页面可用后会重新显示。",
+  "page.frame.unknown.hide": "关闭（只是隐藏）",
+  "page.topbar.resetTitle": "重置布局？",
+  "page.topbar.resetBody": "所有页面回到默认排列。未知页面与隐藏页面会保留。",
+  "page.topbar.resetConfirm": "重置",
+  "page.topbar.cancel": "取消",
+  "page.frame.banner.readFailed": "布局读取失败，已使用默认布局。",
+  "page.frame.banner.corrupt": "布局未能恢复，已使用默认布局。",
+  "page.frame.banner.readOnly": "布局来自更新版本，当前版本只读，升级前不会覆盖它。",
+  "page.frame.badge.count": "{count} 项待处理",
+};
