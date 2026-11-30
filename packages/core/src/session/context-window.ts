@@ -3,11 +3,11 @@
  * inventing one.
  *
  * The denominator a page divides by is not produced here - the three-layer
- * fallback and the clamp recognition live in `./context.ts`. What lives here is
- * the other half: which fields actually carry a window, and what an absent field
- * means. Without this half the resolver is correct and never runs, which is a
- * worse defect than a wrong number because nothing is wrong on screen; there is
- * simply no ratio.
+ * fallback and the question of what counts as a window live in `./context.ts`.
+ * What lives here is the other half: which fields actually carry a window, and
+ * what an absent field means. Without this half the resolver is correct and never
+ * runs, which is a worse defect than a wrong number because nothing is wrong on
+ * screen; there is simply no ratio.
  *
  * Three readings, each learned from the engine's own answers:
  *
@@ -20,13 +20,13 @@
  *    leaves the lower-priority layers standing.
  *
  * 2. **`llm_config.context_window` is never read.** When the engine's model
- *    catalog does not know the model, that field carries a fixed 128000 fallback
- *    rather than the model's window - the very value the denominator recognises
- *    as the server's clamp. Reading it would put a fabricated ceiling above the
- *    real one, and a model with a million-token window would then show as nearly
- *    full. The authoritative statement is
- *    `runtime_start_response.agent.model_settings.context_window_limit`, and it
- *    is the only field this module reads for the agent layer.
+ *    catalog does not know the model, that field is filled with a fixed 128000
+ *    fallback rather than the model's window. The reason to skip it is the field,
+ *    not the number: it is a value the engine derives, so it is not a source of a
+ *    window at all. A model whose real window is 128k is an ordinary model, and
+ *    `runtime_start_response.agent.model_settings.context_window_limit` states it
+ *    like any other number - 128000 included. That field is the only one this
+ *    module reads for the agent layer.
  *
  * 3. **A number is a number.** A string, a negative, a zero or a non-finite
  *    value is stated but unusable: the reading says the key was there and that

@@ -664,19 +664,6 @@ describe("context pressure is derived, not forwarded", () => {
       percentage: 50,
     });
   });
-
-  it("treats the legacy clamp value as no ceiling at all", () => {
-    const store = seeded();
-
-    store.ingestUsage("c-1", { contextTokens: 128_000 }, null);
-    store.setContextLimit("c-1", 128_000, "agent-config");
-
-    // A value that matches no preset is the server's clamp, not a window.
-    expect(store.getSnapshot().conversations.get("c-1")?.context).toMatchObject({
-      limit: null,
-      source: "none",
-    });
-  });
 });
 
 describe("selectors run in the store, not in a page", () => {

@@ -6,18 +6,18 @@
  * - the ceiling comes from three layers, in order, and the first answer wins;
  * - with no ceiling the ratio is absent, not zero -- an absent denominator is
  *   not a denominator of zero;
- * - a value that is exactly the server's legacy clamp is skipped, and the search
- *   continues downwards rather than stopping;
+ * - a 128k window is an ordinary ceiling: the number is never judged by its
+ *   value, only by whether the layer that stated it states windows at all;
  * - a missing numerator is absent, not zero;
  * - the three estimates arrive as one group: a partial report is absent, never
  *   zero-filled, so a reported zero stays distinguishable from a missing
  *   component;
  * - malformed reports are read as absent, never thrown over.
  *
- * Three of these were verified by breaking the module on purpose: filling an
- * absent ceiling with the sum of the parts, reporting an absent ratio as zero,
- * and dropping the clamp test. Each turns its own test red and leaves the others
- * green, which is what makes these assertions evidence rather than decoration.
+ * Two of these were verified by breaking the module on purpose: filling an
+ * absent ceiling with the sum of the parts, and reporting an absent ratio as
+ * zero. Each turns its own test red and leaves the others green, which is what
+ * makes these assertions evidence rather than decoration.
  */
 
 import { describe, expect, it } from "vitest";
@@ -26,7 +26,6 @@ import type { ContextView } from "@haruyuki/protocol";
 
 import {
   deriveContextView,
-  LEGACY_SERVER_CONTEXT_WINDOW_CLAMP,
   readContextParts,
   readContextTokens,
   resolveContextLimit,
@@ -72,8 +71,8 @@ function renderedShare(view: ContextView): number | null {
  * The five constructed inputs and the five answers they must produce.
  *
  * The table is the acceptance criterion itself: five rows in, five rows out. A
- * module that invents a ceiling, or that treats the clamp as one, fails a named
- * row instead of an aggregate.
+ * module that invents a ceiling, or that refuses a stated one because of what the
+ * number equals, fails a named row instead of an aggregate.
  */
 const FALLBACK_TABLE: ReadonlyArray<{
   readonly name: string;
@@ -106,14 +105,14 @@ const FALLBACK_TABLE: ReadonlyArray<{
     source: "none",
   },
   {
-    name: "(e) exactly the clamp value and no preset match",
+    name: "(e) a real 128k window in every layer",
     candidates: {
-      conversationOverride: LEGACY_SERVER_CONTEXT_WINDOW_CLAMP,
-      agentConfig: LEGACY_SERVER_CONTEXT_WINDOW_CLAMP,
-      modelCatalog: LEGACY_SERVER_CONTEXT_WINDOW_CLAMP,
+      conversationOverride: 128_000,
+      agentConfig: 128_000,
+      modelCatalog: 128_000,
     },
-    limit: null,
-    source: "none",
+    limit: 128_000,
+    source: "conversation-override",
   },
 ];
 
@@ -133,25 +132,38 @@ describe("the ceiling and where it came from", () => {
     });
   });
 
-  it("keeps looking below a clamp value instead of giving up", () => {
-    // The clamp is skipped, so the next layer still answers. This is the half of
-    // the rule the table's last row cannot show on its own: "not this value" is
-    // not "none at all".
-    expect(
-      resolveContextLimit({
-        conversationOverride: LEGACY_SERVER_CONTEXT_WINDOW_CLAMP,
-        agentConfig: 400_000,
-      }),
-    ).toEqual({ limit: 400_000, source: "agent-config" });
-  });
+  it("treats a 128k window as an ordinary ceiling, with a ratio", () => {
+    // A model whose window really is 128k is an ordinary model. Reporting
+    // "unknown" for a ceiling the engine stated would be a wrong answer, not a
+    // cautious one.
+    const expected = (23_169 / 128_000) * 100;
 
-  it("keeps a 128k window that the model's own presets carry", () => {
-    expect(
-      resolveContextLimit({
-        modelCatalog: LEGACY_SERVER_CONTEXT_WINDOW_CLAMP,
-        presetMatchesClamp: true,
-      }),
-    ).toEqual({ limit: LEGACY_SERVER_CONTEXT_WINDOW_CLAMP, source: "model-catalog" });
+    for (const candidates of [
+      { conversationOverride: 128_000 },
+      { agentConfig: 128_000 },
+      { modelCatalog: 128_000 },
+    ] as const) {
+      const view = deriveContextView(MEASURED, candidates);
+
+      expect(view.limit).toBe(128_000);
+      expect(view.percentage).not.toBeNull();
+      expect(view.percentage).toBeCloseTo(expected, 6);
+    }
+
+    // The source still says which layer answered: a 128k window is not a special
+    // case that collapses the provenance.
+    expect(resolveContextLimit({ conversationOverride: 128_000 })).toEqual({
+      limit: 128_000,
+      source: "conversation-override",
+    });
+    expect(resolveContextLimit({ agentConfig: 128_000 })).toEqual({
+      limit: 128_000,
+      source: "agent-config",
+    });
+    expect(resolveContextLimit({ modelCatalog: 128_000 })).toEqual({
+      limit: 128_000,
+      source: "model-catalog",
+    });
   });
 
   it("refuses anything that is not a positive finite window", () => {
@@ -159,6 +171,8 @@ describe("the ceiling and where it came from", () => {
       expect(usableContextWindow(value)).toBeNull();
     }
     expect(usableContextWindow(200_000)).toBe(200_000);
+    // The one number a previous rule singled out is now judged like any other.
+    expect(usableContextWindow(128_000)).toBe(128_000);
     expect(
       resolveContextLimit({ conversationOverride: 0, agentConfig: -5, modelCatalog: Number.NaN }),
     ).toEqual({

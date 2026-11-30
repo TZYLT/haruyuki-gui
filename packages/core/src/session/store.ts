@@ -626,8 +626,6 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
         // A later call overwrites an earlier one: the three layers are three
         // answers to one question, and the newest answer for a layer wins. A
         // source this layer does not know clears all three rather than guessing.
-        // The candidates carry the trust flag the resolver needs, recomputed from
-        // the layers rather than from this one answer.
         const next = limitsAfter(current, LIMIT_LAYER[source], value);
 
         contextLimits.set(id, next);

@@ -6,9 +6,9 @@
  *
  * - an absent key must not collapse into `null`, or a page that arrives without a
  *   window would clear one an earlier page stated;
- * - `llm_config.context_window` must never become a ceiling, because the engine
- *   fills it with a fixed 128000 fallback when its catalog does not know the
- *   model;
+ * - `llm_config.context_window` must never become a ceiling: it is a value the
+ *   engine derives and fills with a fallback, so it is not a source of a window
+ *   even when it carries a plausible number;
  * - a stated but unusable value must read as "no ceiling" rather than as a number
  *   coerced into one.
  */
@@ -23,8 +23,8 @@ import {
   fileConversationWindows,
 } from "./context-window.js";
 
-/** The value the engine substitutes when a model's window is unknown. */
-const CLAMP_LITERAL = 128_000;
+/** The value the engine substitutes into the derived field when the model is unknown. */
+const FALLBACK_VALUE = 128_000;
 
 describe("conversationWindow", () => {
   it("reads the window a conversation record states", () => {
@@ -55,11 +55,12 @@ describe("conversationWindow", () => {
     }
   });
 
-  it("never reads the catalog fallback beside the authoritative field", () => {
-    // This is the trap: the field exists, carries a number, and that number is
-    // the engine's default rather than the model's window.
+  it("never reads the derived config field beside the authoritative one", () => {
+    // The reason is the field, not the number: `llm_config.context_window` is
+    // something the engine derives and fills with a fallback when its catalog
+    // does not know the model, so it is not a source of a window at all.
     expect(
-      conversationWindow({ id: "c-1", llm_config: { context_window: CLAMP_LITERAL } }),
+      conversationWindow({ id: "c-1", llm_config: { context_window: FALLBACK_VALUE } }),
     ).toEqual({ stated: false });
 
     expect(conversationWindow({ id: "c-1", context_window: 400_000 })).toEqual({
@@ -67,12 +68,13 @@ describe("conversationWindow", () => {
     });
   });
 
-  it("reports the clamp literal when a record states it, leaving the verdict to the resolver", () => {
-    // Reading is not resolving: this module reports what the wire said, and the
-    // three-layer fallback decides what the literal means for that layer.
-    expect(conversationWindow({ context_window_limit: CLAMP_LITERAL })).toEqual({
+  it("reports a 128k window like any other number", () => {
+    // Reading is not resolving: this module reports what the wire said. A model
+    // whose window really is 128k states an ordinary ceiling, and the number is
+    // not a reason to hold it back.
+    expect(conversationWindow({ context_window_limit: FALLBACK_VALUE })).toEqual({
       stated: true,
-      window: CLAMP_LITERAL,
+      window: FALLBACK_VALUE,
     });
   });
 
@@ -102,7 +104,7 @@ describe("agentWindow", () => {
       agentWindow({
         agent: {
           model_settings: {},
-          llm_config: { context_window: CLAMP_LITERAL },
+          llm_config: { context_window: FALLBACK_VALUE },
         },
       }),
     ).toEqual({ stated: false });

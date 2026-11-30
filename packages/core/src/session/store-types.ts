@@ -12,7 +12,6 @@ import type { SelectResult, SessionSelectCode, SessionViewBody } from "@haruyuki
 
 import type { UsageAggregatePorts } from "../engine/client/usage-aggregate.js";
 import { asRecord } from "../merge/envelope.js";
-import { LEGACY_SERVER_CONTEXT_WINDOW_CLAMP } from "./context.js";
 import { readLoop, type ReloadAdvertisement } from "./device.js";
 import type { UsageAggregateContact } from "./usage-aggregate.js";
 
@@ -136,79 +135,51 @@ type SelectorOutcome =
   | { readonly ok: false; readonly code: SessionSelectCode };
 
 /** The three denominator layers one conversation may name. */
-type ContextLayers = {
+type ContextLimits = {
   readonly conversationOverride: number | null;
   readonly agentConfig: number | null;
   readonly modelCatalog: number | null;
 };
 
 /** No layer has spoken for a conversation yet. */
-const NO_LAYERS: ContextLayers = {
+const NO_LIMITS: ContextLimits = {
   conversationOverride: null,
   agentConfig: null,
   modelCatalog: null,
 };
 
-/**
- * The candidates the resolver receives: the three layers, plus the one fact only
- * the store can know.
- *
- * `presetMatchesClamp` rides here rather than being derived inside the resolver,
- * because it is knowledge about provenance rather than about a number. A
- * conversation record that *states* the legacy clamp literal is different from a
- * default the server substituted for a missing model window: the record states a
- * decision, so for that layer the literal is a real ceiling and the resolver must
- * keep it instead of skipping down to a lower layer. Without this flag the record
- * would be read as poisoned and the honest override would never reach a page.
- */
-type ContextLimits = ContextLayers & { readonly presetMatchesClamp: boolean };
-
-/** No layer has spoken for a conversation yet. */
-const NO_LIMITS: ContextLimits = { ...NO_LAYERS, presetMatchesClamp: false };
-
-/** Which layer of {@link ContextLayers} a reported source names. */
-const LIMIT_LAYER: Readonly<Record<string, keyof ContextLayers | undefined>> = {
+/** Which layer of {@link ContextLimits} a reported source names. */
+const LIMIT_LAYER: Readonly<Record<string, keyof ContextLimits | undefined>> = {
   "conversation-override": "conversationOverride",
   "agent-config": "agentConfig",
   "model-catalog": "modelCatalog",
 };
 
 /**
- * Whether the layers on hand state the clamp literal as a real window.
- *
- * One conversation, one answer: the flag describes the *conversation's own*
- * value, so it is recomputed from the layers after every write rather than from
- * the write that just happened. Otherwise a later agent-layer answer would clear
- * a flag the conversation layer still needs, and the honest override would
- * silently drop out of the resolution again.
- *
- * @param layers the layers after one answer was applied
- * @returns whether the conversation layer states a real window
- */
-function statesOwnWindow(layers: ContextLayers): boolean {
-  return layers.conversationOverride === LEGACY_SERVER_CONTEXT_WINDOW_CLAMP;
-}
-
-/**
  * The candidates one layer answer leaves behind.
  *
- * A source naming no known layer clears all three rather than guessing, which is
- * the same standing the store gave an unknown source before the trust flag
- * existed: an answer nobody can attribute is not an answer.
+ * A later call overwrites an earlier one for the same layer, because the three
+ * layers are three answers to one question and the newest answer for a layer
+ * wins. A source naming no known layer clears all three rather than guessing: an
+ * answer nobody can attribute is not an answer.
+ *
+ * The value is stored as given, with no judgement about what the number means.
+ * Provenance lives in {@link LIMIT_LAYER} -- the caller says which layer it read
+ * -- and the resolver asks only whether the stored value is a window at all.
+ * A number equal to some well-known default is not special here: a 128k ceiling
+ * is a real ceiling.
  *
  * @param current the candidates before this answer
  * @param layer the layer the answer belongs to, or `undefined` when unknown
  * @param value the value to store, already read as a usable ceiling or `null`
- * @returns the candidates after it, with the trust flag recomputed
+ * @returns the candidates after it
  */
 function limitsAfter(
   current: ContextLimits,
-  layer: keyof ContextLayers | undefined,
+  layer: keyof ContextLimits | undefined,
   value: number | null,
 ): ContextLimits {
-  const layers: ContextLayers = layer === undefined ? NO_LAYERS : { ...current, [layer]: value };
-
-  return { ...layers, presetMatchesClamp: statesOwnWindow(layers) };
+  return layer === undefined ? NO_LIMITS : { ...current, [layer]: value };
 }
 
 /** A non-empty string, or `null`. */

@@ -103,12 +103,12 @@ describe("a page of conversations feeds the denominator", () => {
   });
 });
 
-describe("the clamp literal is read by provenance, not by value", () => {
-  it("keeps an explicit conversation window that happens to be the clamp", () => {
+describe("a 128k window is a real ceiling from any layer", () => {
+  it("answers from a conversation row that states 128000, with a ratio", () => {
     const store = seeded();
 
-    // A conversation created with an explicit 128000 window states a decision,
-    // so the literal is its real ceiling rather than the server's default.
+    // A model whose window really is 128k is an ordinary model, and a
+    // conversation created with that window states a real ceiling.
     store.ingestConversations([{ id: "c-1", agent_id: "agent-a", context_window_limit: 128_000 }], {
       hasMore: false,
     });
@@ -121,22 +121,38 @@ describe("the clamp literal is read by provenance, not by value", () => {
     });
   });
 
-  it("skips the same number from the agent layer", () => {
+  it("answers from the agent's effective 128000 window, with a ratio", () => {
     const store = seeded();
 
+    // The agent layer is where a model's own window arrives when no conversation
+    // override exists. Refusing this value because of what it equals would leave
+    // the page reporting "ceiling unknown" for a ceiling the engine stated.
     store.ingestUsage("c-1", { contextTokens: 64_000 }, null);
     store.setContextLimit("c-1", 128_000, "agent-config");
 
-    // This is the value the server substitutes when a model-bearing update
-    // omitted the window: a clamp, not a ceiling, and no ratio may be built on it.
     expect(store.getSnapshot().conversations.get("c-1")?.context).toMatchObject({
-      limit: null,
-      source: "none",
-      percentage: null,
+      limit: 128_000,
+      source: "agent-config",
+      percentage: 50,
     });
   });
 
-  it("does not carry the conversation's trust into a lower layer", () => {
+  it("answers from a catalog entry that states 128000, with a ratio", () => {
+    const store = seeded();
+
+    // The catalog is the lowest layer and the last resort; a 128k entry there is
+    // as real as any other number.
+    store.ingestUsage("c-1", { contextTokens: 64_000 }, null);
+    store.setContextLimit("c-1", 128_000, "model-catalog");
+
+    expect(store.getSnapshot().conversations.get("c-1")?.context).toMatchObject({
+      limit: 128_000,
+      source: "model-catalog",
+      percentage: 50,
+    });
+  });
+
+  it("keeps the layer order for a 128k value like for any other", () => {
     const store = seeded();
 
     store.ingestConversations([{ id: "c-1", agent_id: "agent-a", context_window_limit: 128_000 }], {
@@ -144,16 +160,13 @@ describe("the clamp literal is read by provenance, not by value", () => {
     });
     store.ingestUsage("c-1", { contextTokens: 64_000 }, null);
 
-    // Clearing the conversation's own value leaves the agent layer alone with the
-    // literal, and there it is the clamp again - the trust belongs to the layer
-    // that stated it.
-    store.setContextLimit("c-1", null, "conversation-override");
-    store.setContextLimit("c-1", 128_000, "agent-config");
+    // A higher layer answers even when the layers below carry the same number.
+    store.setContextLimit("c-1", 200_000, "conversation-override");
 
     expect(store.getSnapshot().conversations.get("c-1")?.context).toMatchObject({
-      limit: null,
-      source: "none",
-      percentage: null,
+      limit: 200_000,
+      source: "conversation-override",
+      percentage: 32,
     });
   });
 });

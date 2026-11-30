@@ -13,14 +13,15 @@
  *    with no ratio, which is the honest reading; a fabricated denominator would
  *    show a model with a very large window as nearly full.
  *
- * 2. **The server's legacy 128k clamp is not a ceiling.** A model-bearing update
- *    that omitted the window historically had it clamped to a global default,
- *    so a value of exactly {@link LEGACY_SERVER_CONTEXT_WINDOW_CLAMP} is
- *    indistinguishable from that clamping *unless* the model's own presets
- *    legitimately carry it. The engine reaches the same conclusion before it
- *    preserves a window across a model switch, and it falls back to the preset
- *    or catalog value; here the same treatment means "skip this layer and keep
- *    looking", because keeping a poisoned value would be permanent.
+ * 2. **A window is trusted by the layer that states it, never by its value.**
+ *    A model whose window really is 128k is an ordinary model, and a ceiling the
+ *    engine states for it is a ceiling. The one thing that is not a window is a
+ *    fallback that a *derived* configuration field carries when the catalog does
+ *    not know the model; that is a property of the field, not of the number, so
+ *    it is decided where the candidates are collected and never here. This
+ *    module asks only whether a value is a window at all -- finite and positive.
+ *    Refusing a number because of what it equals would report a stated 128k
+ *    ceiling as "unknown", which is a wrong answer rather than a cautious one.
  *
  * 3. **The share denominator is not the sum of the parts.** The parts are a
  *    four-bytes-per-token estimate; the provider's `context_tokens` is the
@@ -45,25 +46,17 @@ import type { ContextView } from "@haruyuki/protocol";
 
 import { asRecord } from "../merge/envelope.js";
 
-/**
- * The server's legacy global window clamp. A model-bearing update that omitted
- * the window historically received exactly this value regardless of the model's
- * real window, which makes it a poison rather than a setting.
- *
- * Decimal 128000, not 131072 and not a shorthand for "128k": the comparison
- * against this literal is an equality, so a single digit off would leave the
- * recognition silently dead while every test still passed.
- */
-export const LEGACY_SERVER_CONTEXT_WINDOW_CLAMP = 128000;
-
 /** Where a ceiling came from, using the view's own closed set. */
 export type ContextLimitSource = ContextView["source"];
 
 /**
  * The three places a ceiling may come from, highest priority first.
  *
- * Each is `null`/absent when that layer has nothing to say, which is different
- * from a layer that *does* say something and was overruled as a clamp value.
+ * Each is `null`/absent when that layer has nothing to say. Which layers are
+ * asked at all, and which field feeds each one, is the collecting caller's
+ * decision: `llm_config.context_window`, for example, is a field the engine
+ * derives and fills with a fallback, so it is not read as the agent layer even
+ * though it carries a number.
  */
 export type ContextLimitCandidates = {
   /** The conversation's own override, when that conversation was given one. */
@@ -72,16 +65,6 @@ export type ContextLimitCandidates = {
   readonly agentConfig?: number | null;
   /** The model catalog's window for the model the agent uses. */
   readonly modelCatalog?: number | null;
-  /**
-   * Whether the clamp literal is known to be a real window here.
-   *
-   * False (the default) treats such a value as the server's clamp and skips it.
-   * Two provenances set this: a model whose own catalog presets legitimately
-   * carry the literal, and a conversation record that *states* it -- the clamp is
-   * a default substituted for a missing model window, while a record that carries
-   * the number is a decision, so for that conversation it is a real ceiling.
-   */
-  readonly presetMatchesClamp?: boolean;
 };
 
 /** The ceiling and where it came from; both are derived together on purpose. */
@@ -107,35 +90,30 @@ const LAYERS = [
 ] as const;
 
 /**
- * Whether a value is a real window rather than the server's clamp.
+ * Whether a value is a window at all.
  *
- * A finite positive number is a candidate; exactly the clamp value is one only
- * when the model's presets carry it. Anything else is not a ceiling at all.
+ * A finite positive number is one. Nothing else is, and nothing here reads which
+ * layer the number came from: a value's provenance decides whether it is a
+ * ceiling, and that decision belongs to whoever collected the candidate.
  *
  * @param value the raw candidate
- * @param presetMatchesClamp whether the value is known to be a real window here
- * @returns the ceiling, or `null` when the value is unusable or poisoned
+ * @returns the ceiling, or `null` when the value is not a window
  */
-export function usableContextWindow(
-  value: unknown,
-  presetMatchesClamp: boolean = false,
-): number | null {
+export function usableContextWindow(value: unknown): number | null {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
     return null;
   }
-  if (value === LEGACY_SERVER_CONTEXT_WINDOW_CLAMP && !presetMatchesClamp) {
-    return null;
-  }
+
   return value;
 }
 
 /**
  * The three-layer fallback.
  *
- * Each layer is tried in order and the first usable value wins. A layer holding
- * the server's clamp value is skipped rather than used, so the search continues
- * downwards; if every layer is empty or poisoned the answer is `null` with
- * source `"none"`.
+ * Each layer is tried in order and the first one that states a window wins. A
+ * layer holding no window -- absent, `null`, a string, a zero -- is passed over,
+ * so the search continues downwards; if every layer is empty the answer is `null`
+ * with source `"none"`, and never a number made up to fill the gap.
  *
  * @param candidates the ceilings the caller could find, highest priority first
  * @returns the ceiling and the layer that supplied it
@@ -146,10 +124,9 @@ export function resolveContextLimit(
   // A caller with a malformed envelope can hand in anything; a primitive simply
   // has no layers, which resolves to "no ceiling" like an empty object does.
   const supplied = asRecord(candidates);
-  const matchesPreset = supplied?.["presetMatchesClamp"] === true;
 
   for (const layer of LAYERS) {
-    const window = usableContextWindow(supplied?.[layer.key], matchesPreset);
+    const window = usableContextWindow(supplied?.[layer.key]);
     if (window !== null) {
       return { limit: window, source: layer.source };
     }
