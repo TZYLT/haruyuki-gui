@@ -58,6 +58,8 @@ export const pageConversation = {
   "page.composer.slashContextPendingUnknown": "报告的 memory 部分无法读取，因此答案是未知。",
   "page.composer.slashContextPendingRefused": "引擎拒绝了该报告：{reason}",
   "page.composer.slashContextPendingNoAnswer": "引擎没有回答，无法判断是否有待应用的变更。",
+  // "没问过"不等于"引擎答不了"：没有路由时引擎什么都没说，这句话不能替它表态。
+  "page.composer.slashContextPendingNoRoute": "这个构建还不能向引擎查询待应用的上下文变更。",
   "page.composer.slashContextPendingUnavailable": "这个引擎版本不提供 prefix 变更报告。",
   "page.composer.send": "发送",
   "page.composer.stop": "中断",

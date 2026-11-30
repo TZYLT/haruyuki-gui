@@ -262,11 +262,12 @@ export interface ConversationLive {
   readonly sendAsMessage: () => void;
   readonly commandIssue: CommandIssue | null;
   /**
-   * The line a `/context-limit` left, or `null`.
+   * The line the last setting command left, or `null`.
    *
-   * A window the reader asked to change is not a page they can see open, so this
-   * is the whole of what they get back: the window that now applies once the host
-   * says the engine took it, or the engine's own words when it refused. A refusal
+   * Two commands answer here, because neither opens a page the reader can watch:
+   * `/context-limit` states the window that now applies once the host says the
+   * engine took it, or the engine's own words when it refused, and `/context
+   * pending` states what the report said -- or why no report was read. A refusal
    * the page decided itself leaves the text where it was typed.
    */
   readonly contextLimitReceipt: string | null;

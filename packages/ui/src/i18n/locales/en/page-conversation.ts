@@ -80,6 +80,11 @@ export const pageConversation = {
   "page.composer.slashContextPendingRefused": "The engine refused the pending report: {reason}",
   "page.composer.slashContextPendingNoAnswer":
     "The engine did not answer, so pending changes cannot be judged.",
+  // "Nobody asked" is not "the engine cannot answer". A build with no route to
+  // the report never heard the engine say anything, so this sentence must not
+  // claim what the engine offers.
+  "page.composer.slashContextPendingNoRoute":
+    "This build cannot ask the engine about pending context changes yet.",
   "page.composer.slashContextPendingUnavailable":
     "This engine build does not offer the pending-prefix report.",
   "page.composer.send": "Send",

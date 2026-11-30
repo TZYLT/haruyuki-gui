@@ -94,10 +94,11 @@ function sentenceOf(t: ReturnType<typeof useT>, outcome: LocalActionOutcome): st
   if (outcome.kind === "unsupported") {
     // Two absences, each with its own sentence: a build with no write route cannot
     // set a window, and a build with no reader cannot ask what is pending. Neither
-    // is a success and neither is the engine refusing.
+    // is a success, and neither may borrow the engine's voice -- the engine was
+    // never asked, so it never said whether it offers either.
     return outcome.reason === "context-limit-unwired"
       ? t("page.composer.slashContextLimitUnwired")
-      : t("page.composer.slashContextPendingUnavailable");
+      : t("page.composer.slashContextPendingNoRoute");
   }
 
   if (outcome.kind !== "context-limit-refused") return null;
@@ -136,6 +137,10 @@ function sentenceOf(t: ReturnType<typeof useT>, outcome: LocalActionOutcome): st
  * comparison against nothing is not a comparison; and a question nobody answered
  * is never worded as "this engine cannot answer", because a build too old to know
  * the command sends no frame at all rather than saying it does not support it.
+ *
+ * A page with no route to the report never reaches this function: it says so in
+ * its own sentence, because an engine that was never asked has not said anything
+ * about what it offers.
  *
  * @param t the page's translator
  * @param outcome what the answer turned out to be
@@ -222,6 +227,15 @@ export function useLocalActionCall(options: LocalActionCallOptions): LocalAction
       const held: { settled: Promise<ContextLimitWriteResult> | null } = { settled: null };
 
       setReceipt(null);
+
+      // Nothing to ask with: this page has no route to the pending report, so the
+      // question is never put to the engine. That is a third answer, and it is
+      // neither "the engine said it cannot" nor "the engine did not reply" --
+      // both of those are things an engine did, and this one it never heard.
+      if (action === "context-pending" && pending === undefined) {
+        setReceipt(t("page.composer.slashContextPendingNoRoute"));
+        return;
+      }
 
       const outcome = runLocalAction(action, {
         conversationId,

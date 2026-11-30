@@ -37,6 +37,8 @@ interface Harness {
   readonly settle: (result: ContextLimitWriteResult) => void;
   /** Reject the write the caller is waiting on. */
   readonly reject: (reason: Error) => void;
+  /** Take the probe out of the document, so another one can take its place. */
+  readonly unmount: () => void;
 }
 
 /** A caller whose write answers only when the test says so. */
@@ -71,7 +73,7 @@ function mount(withWrite: boolean, defaultWindow?: number): Harness {
     return <div data-testid="receipt">{call.receipt ?? ""}</div>;
   }
 
-  render(
+  const view = render(
     <LocaleProvider locale="en">
       <Probe />
     </LocaleProvider>,
@@ -95,6 +97,7 @@ function mount(withWrite: boolean, defaultWindow?: number): Harness {
 
       rejectWrite(reason);
     },
+    unmount: () => view.unmount(),
   };
 }
 
@@ -242,6 +245,7 @@ function factsOf(overrides: Partial<ContextPendingFacts> = {}): ContextPendingFa
 function mountPending(answer: ContextPendingAnswer): {
   readonly call: () => LocalActionCall;
   readonly ask: ReturnType<typeof vi.fn>;
+  readonly unmount: () => void;
 } {
   const ask = vi.fn(() => Promise.resolve(answer));
   const held: { current: LocalActionCall | null } = { current: null };
@@ -259,7 +263,7 @@ function mountPending(answer: ContextPendingAnswer): {
     return <div data-testid="receipt">{call.receipt ?? ""}</div>;
   }
 
-  render(
+  const view = render(
     <LocaleProvider locale="en">
       <ConversationTransportProvider value={{ ...UNAVAILABLE_TRANSPORT, contextPending: { ask } }}>
         <Probe />
@@ -274,17 +278,28 @@ function mountPending(answer: ContextPendingAnswer): {
       return held.current;
     },
     ask,
+    unmount: () => view.unmount(),
   };
 }
 
-/** Ask one pending question and let the answer's continuation run. */
+/**
+ * Ask one pending question and let the answer's continuation run.
+ *
+ * The probe is unmounted before this returns so a case that asks several
+ * questions in one test reads each answer from its own tree instead of tripping
+ * over the previous one's receipt.
+ */
 async function askPending(answer: ContextPendingAnswer): Promise<string> {
   const harness = mountPending(answer);
 
   act(() => harness.call().run("context-pending", [], "/context-pending"));
   await flush();
 
-  return drawn();
+  const line = drawn();
+
+  harness.unmount();
+
+  return line;
 }
 
 describe("a pending-prefix answer, in words", () => {
@@ -362,12 +377,49 @@ describe("a pending-prefix answer, in words", () => {
   });
 
   it("says this build cannot ask when no route is wired", () => {
-    // No transport provider, so the page has no pending verb at all: the answer is
-    // "this build cannot ask", not an empty report nobody produced.
+    // No transport provider, so the page has no pending verb at all: nobody asked
+    // the engine anything, so the sentence may not say what the engine offers.
     const harness = mount(true);
 
     act(() => harness.call().run("context-pending", [], "/context-pending"));
 
-    expect(drawn()).toBe(formatMessage("en", "page.composer.slashContextPendingUnavailable"));
+    expect(drawn()).toBe(formatMessage("en", "page.composer.slashContextPendingNoRoute"));
+    expect(drawn()).not.toBe(formatMessage("en", "page.composer.slashContextPendingUnavailable"));
+  });
+
+  it("keeps the four ways of not getting a report apart", async () => {
+    // Four different facts, four different sentences: nobody asked (no route),
+    // asked and got nothing (no answer), the engine said it cannot (unsupported),
+    // and the engine answered but could not read its own memory (unknown). Merging
+    // any two of them would make the page claim something nobody measured.
+    //
+    // The no-route line is read off a mounted page rather than composed from the
+    // catalogue, so this asserts what the page draws.
+    const routeHarness = mount(true);
+
+    act(() => routeHarness.call().run("context-pending", [], "/context-pending"));
+
+    const noRoute = drawn();
+
+    routeHarness.unmount();
+
+    const lines = [
+      noRoute,
+      await askPending({ kind: "no-answer", reason: "the call timed out" }),
+      await askPending({
+        kind: "refused",
+        reason: "not_supported: no frozen prefix",
+        unsupported: true,
+      }),
+      await askPending({ kind: "report", report: factsOf({ memoryReachable: false }) }),
+    ];
+
+    expect(lines).toEqual([
+      formatMessage("en", "page.composer.slashContextPendingNoRoute"),
+      formatMessage("en", "page.composer.slashContextPendingNoAnswer"),
+      formatMessage("en", "page.composer.slashContextPendingUnavailable"),
+      formatMessage("en", "page.composer.slashContextPendingUnknown"),
+    ]);
+    expect(new Set(lines).size).toBe(4);
   });
 });
