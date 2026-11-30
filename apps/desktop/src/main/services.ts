@@ -69,13 +69,14 @@ import {
   registerSettingsActionsIpc,
   setSettingsGenerationSink,
 } from "./runtime/settings-actions-ipc.js";
-import { SETTINGS_CHANNELS } from "../shared/bridge.js";
+import { SETTINGS_CHANNELS, USAGE_CHANNELS } from "../shared/bridge.js";
 import type { BridgeWiring } from "./bridge/wire.js";
 import type { CommandReply } from "@haruyuki/core";
 import {
   registerConversationBindIpc,
   installConversationListStore,
 } from "./runtime/page-channels.js";
+import { registerUsageIpc } from "./usage/ipc.js";
 
 /** What the composition root keeps for the app's lifetime. */
 export interface ShellServices {
@@ -586,6 +587,15 @@ export async function createShellServices(options: {
    */
   const settingsChannel: { current: (() => void) | null } = { current: null };
 
+  /**
+   * The usage channels' disposer.
+   *
+   * A cell for the third time and the same reason: the teardown hook belongs to
+   * the lifecycle built before the contact the handlers answer with is read, so
+   * the disposer is filled once the registrar has run.
+   */
+  const usageChannel: { current: (() => void) | null } = { current: null };
+
   const bindings = createPaneBindingRegistry({
     invoke: (call) => commandCell.invoke?.(call) ?? Promise.resolve(COMMAND_UNAVAILABLE),
     log: options.log,
@@ -746,6 +756,8 @@ export async function createShellServices(options: {
       claimChannel.current = null;
       settingsChannel.current?.();
       settingsChannel.current = null;
+      usageChannel.current?.();
+      usageChannel.current = null;
     },
   });
 
@@ -774,6 +786,25 @@ export async function createShellServices(options: {
       // turn-end edge above.
       void usageCell.current?.refresh(binding.agentId);
     },
+  });
+
+  // The usage section's two channels. Registered here rather than with the
+  // bridge's own handlers because the contact they answer with is built with the
+  // session store, which exists only after the layout and command assemblies.
+  // The push goes through the same read channel: a turn ending moves the held
+  // answer in this process, and the page has no way to ask at that moment.
+  usageChannel.current = registerUsageIpc({
+    ipc: options.ipc,
+    contact: () => usageCell.current,
+    currentAgent: () => currentShellConversation()?.agentId ?? null,
+    broadcast: (state) => {
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (window.isDestroyed() || window.webContents.isLoading()) continue;
+
+        window.webContents.send(USAGE_CHANNELS.state, state);
+      }
+    },
+    log: options.log,
   });
 
   // The production verbs the shared settings page injects. Built after the

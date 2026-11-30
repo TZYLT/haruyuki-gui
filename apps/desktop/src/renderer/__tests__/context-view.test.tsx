@@ -19,7 +19,7 @@
  * zero, no placeholder.
  */
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SESSION_UNAVAILABLE } from "@haruyuki/protocol";
@@ -39,14 +39,25 @@ import {
 /** The bridge the entry point would install, recorded instead of spoken to. */
 const wire = vi.hoisted(() => {
   const frames: string[] = [];
+  /** What the usage state channel answers; `undefined` is a refusal. */
+  const usage: { current: unknown } = { current: undefined };
 
-  const invoke = vi.fn((_channel: string, payload?: unknown) => {
+  const invoke = vi.fn((channel: string, payload?: unknown) => {
     if (typeof payload === "string") frames.push(payload);
+
+    if (channel === "bridge:control.usage.state") {
+      return Promise.resolve(usage.current ?? { ok: false, code: "usage-unavailable" });
+    }
 
     return Promise.resolve({ ok: true });
   });
 
-  return { frames, invoke };
+  return {
+    frames,
+    invoke,
+    usage,
+    on: vi.fn(() => () => undefined),
+  };
 });
 
 vi.mock("../boot.js", () => ({
@@ -59,7 +70,7 @@ vi.mock("../boot.js", () => ({
     bridge: { appVersion: "0.0.0", bridgeVersion: "1", frameProtocolVersion: 1 },
     identity: null,
   },
-  shellBridge: { invoke: wire.invoke },
+  shellBridge: { invoke: wire.invoke, on: wire.on },
 }));
 
 import { DesktopPageScope } from "../boundaries.js";
@@ -188,6 +199,7 @@ function mountPage(): ReturnType<typeof render> {
 beforeEach(() => {
   wire.frames.length = 0;
   wire.invoke.mockClear();
+  wire.usage.current = undefined;
   publishRuntimeConversation(null);
 });
 
@@ -365,6 +377,100 @@ describe("the desktop context page", () => {
     // who saw a heading would be reading a promise rather than a figure.
     expect(screen.queryByText("Usage breakdown")).toBeNull();
     expect(screen.queryByText("Compaction")).toBeNull();
+  });
+
+  it("draws the agent's cumulative usage from the state channel", async () => {
+    publishRuntimeConversation({ agentId: "agent-a", conversationId: "conv-1" });
+
+    wire.usage.current = {
+      ok: true,
+      state: {
+        status: "read",
+        agentId: "agent-a",
+        reading: {
+          totals: {
+            prompt: 10,
+            cachedInput: 2,
+            cacheWrite: 3,
+            completion: 4,
+            reasoning: 90,
+          },
+          runs: [],
+          buckets: [],
+        },
+        readAt: 1,
+      },
+    };
+
+    mountPage();
+
+    act(() => {
+      deliverConversationFrame(viewFrame(VIEW, 1));
+    });
+
+    await waitFor(() => expect(screen.getByText("Usage breakdown")).toBeTruthy());
+    // 10 + 2 + 3 + 4. The 90 reasoning tokens are already inside completion and
+    // must not move the total.
+    expect(screen.getAllByText("19 tokens").length).toBeGreaterThan(0);
+    expect(screen.queryByText("109 tokens")).toBeNull();
+  });
+
+  it("draws no figure before the usage read answers", async () => {
+    publishRuntimeConversation({ agentId: "agent-a", conversationId: "conv-1" });
+
+    wire.usage.current = {
+      ok: true,
+      state: { status: "never-read", agentId: "agent-a" },
+    };
+
+    mountPage();
+
+    act(() => {
+      deliverConversationFrame(viewFrame(VIEW, 1));
+    });
+
+    await waitFor(() => expect(screen.getByTestId("context-usage-empty")).toBeTruthy());
+    expect(screen.queryByText("0 tokens")).toBeNull();
+  });
+
+  it("draws a failed usage read as the engine's sentence, not as zero", async () => {
+    publishRuntimeConversation({ agentId: "agent-a", conversationId: "conv-1" });
+
+    wire.usage.current = {
+      ok: true,
+      state: {
+        status: "failed",
+        agentId: "agent-a",
+        failure: { code: "REJECTED", message: "the engine refused the read" },
+        attemptedAt: 2,
+      },
+    };
+
+    mountPage();
+
+    act(() => {
+      deliverConversationFrame(viewFrame(VIEW, 1));
+    });
+
+    await waitFor(() => expect(screen.getByTestId("context-usage-error")).toBeTruthy());
+    expect(screen.getByText("the engine refused the read")).toBeTruthy();
+    expect(screen.queryByText("0 tokens")).toBeNull();
+
+    // The retry beside the failure is the usage read's retry, not only the
+    // context view's: a button there that refreshed something else would look
+    // like an action and do nothing for the sentence above it.
+    const refreshes = wire.invoke.mock.calls.filter(
+      ([channel]) => channel === "bridge:control.usage.refresh",
+    ).length;
+
+    fireEvent.click(screen.getByText("Try again"));
+
+    await waitFor(() =>
+      expect(
+        wire.invoke.mock.calls.filter(([channel]) => channel === "bridge:control.usage.refresh")
+          .length,
+      ).toBe(refreshes + 1),
+    );
   });
 
   it("moves to the new conversation, and the previous one's late answer is ignored", async () => {

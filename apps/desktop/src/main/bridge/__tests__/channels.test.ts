@@ -11,6 +11,7 @@ import {
   HOME_SETTINGS_CHANNELS,
   SETTINGS_CHANNELS,
   UPDATE_CHECK_CHANNEL,
+  USAGE_CHANNELS,
   validateChannelName,
 } from "../../../shared/bridge.js";
 import {
@@ -97,6 +98,9 @@ describe("bridge channel names", () => {
         // The shared settings page's verbs and its connection-generation push.
         // The page is mounted above the frame, so both routes are window-wide.
         ...Object.values(SETTINGS_CHANNELS),
+        // The usage section's held reading and its one refresh action. The read
+        // channel is also the main process's push when a turn ends.
+        ...Object.values(USAGE_CHANNELS),
         BRIDGE_CHANNEL_NAMES.commandInvoke,
         // One pane's claim on the conversation it shows. The main process verifies
         // the pair and answers a token, so the renderer never restates a target

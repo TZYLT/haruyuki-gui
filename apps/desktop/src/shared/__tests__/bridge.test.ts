@@ -232,6 +232,11 @@ describe("allowlist", () => {
       // explicitly because this assertion is where a channel addition is
       // declared, and because the preload accepts no name this table omits.
       ...Object.values(SETTINGS_CHANNELS),
+      // The usage section's pair: the held reading and the one action that asks
+      // the engine again. The read channel is also the main process's push when
+      // a turn ends, which is why the page stays current without a poll.
+      "bridge:control.usage.state",
+      "bridge:control.usage.refresh",
       "bridge:control.command.invoke",
       // One pane's claim on the conversation it shows. Every pane in a window
       // arrives over the same sender, so this channel is what a request can name

@@ -18,21 +18,23 @@
  *   follows-the-window tab move when the window does, while a tab opened with an
  *   explicit conversation id keeps it -- the page contract says the id wins.
  *
- * Why the usage section is hidden
- *   Two facts block it, and either alone would make a number a lie. The engine's
- *   usage aggregate is read per agent, while this page is per conversation: an
- *   agent's running total shown on one conversation's page would be a correct
- *   figure in the wrong place. And the reading is held by the main process with
- *   no channel carrying it into this renderer. The shared page's contract spells
- *   that state as `hidden`: the section is not drawn at all, because a zero would
- *   be a measurement nobody made and a "coming soon" line would be a promise this
- *   build cannot keep.
+ * Why the usage section follows the window's agent
+ *   The engine's usage aggregate is per agent, not per conversation, so the
+ *   figure this page draws is the agent's cumulative usage. The page contract
+ *   has no grain row of its own; the meaning lives in `usage-presentation.ts`,
+ *   and the copy keys it names are the locale owner's. A tab that pins a
+ *   conversation belonging to an agent this window is not showing cannot name
+ *   that agent from the page params, so the section stays hidden rather than
+ *   drawing the window agent's total under the pinned conversation.
  *
- *   When both are resolved, the total to hand over is
- *   `prompt + cachedInput + cacheWrite + completion` -- the sum the engine's own
- *   context figure agrees with. `reasoning` is not added: it is already part of
- *   `completion`, and adding it would count those tokens twice. The page requires
- *   exactly one number, so the choice belongs here rather than in the page.
+ *   The reading itself crosses one read channel and one refresh channel, both
+ *   answered by the main process from the store's held state. `never-read` draws
+ *   the page's "no reading" arm, `read` draws the total, and `failed` carries the
+ *   engine's own sentence to the page's error arm with its retry.
+ *
+ *   What the total is made of, and which grain it is stated in, is not decided
+ *   here: `usage-presentation.ts` owns that one decision, including the copy
+ *   keys, so a change of meaning is one edit rather than three.
  *
  *   The same rule hides the compaction entry: the delivered panel belongs to the
  *   conversation page, and this shell has no verb that opens it for a context
@@ -66,6 +68,7 @@ import {
 import { boot, shellBridge } from "./boot.js";
 import { createContextViewStore } from "./context-view.js";
 import { reportDiagnostic } from "./diagnostics.js";
+import { createUsageViewStore } from "./usage-view.js";
 import {
   runtimeConversationIdentity,
   subscribeConversationFrames,
@@ -86,6 +89,32 @@ function pinnedConversationOf(params: Readonly<Record<string, unknown>>): string
 }
 
 /**
+ * The agent whose cumulative usage this tab may draw, or `null`.
+ *
+ * A tab that pins a conversation belonging to another agent has no agent id in
+ * its params, so there is nothing honest to ask about; hiding the section is the
+ * only arm that does not put one agent's total under another's conversation.
+ *
+ * @param pair the pair the window shows, or `null` before one is resolved
+ * @param params the tab's own params
+ * @returns the agent to ask about, or `null`
+ */
+function usageAgentOf(
+  pair: { readonly agentId: string; readonly conversationId: string } | null,
+  params: Readonly<Record<string, unknown>>,
+): string | null {
+  if (pair === null) return null;
+
+  const pinned = pinnedConversationOf(params);
+
+  if (pinned === null || pinned === pair.conversationId) return pair.agentId;
+
+  const explicit = params["agentId"];
+
+  return typeof explicit === "string" && explicit !== "" ? explicit : null;
+}
+
+/**
  * Provide one context page instance with its reading.
  *
  * @param props the frame's page-scope props and the page subtree
@@ -96,6 +125,15 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
     createContextViewStore({
       bridge: shellBridge ?? null,
       instanceId: `${props.instanceId}:context`,
+      log: reportDiagnostic,
+    }),
+  );
+
+  // One usage store per page instance. It follows the window's agent, not the
+  // tab's conversation, because the engine's aggregate has no conversation cut.
+  const [usageStore] = useState(() =>
+    createUsageViewStore({
+      bridge: shellBridge ?? null,
       log: reportDiagnostic,
     }),
   );
@@ -112,7 +150,13 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
   // The same resolution the conversation pages use: the status channel's answer
   // once one has arrived, the boot URL's before that.
   const fallback = live === undefined ? boot.identity : live;
-  const conversationId = pinnedConversationOf(props.params) ?? fallback?.conversationId ?? null;
+  const pinned = pinnedConversationOf(props.params);
+  const conversationId = pinned ?? fallback?.conversationId ?? null;
+
+  /**
+   * The agent whose cumulative usage this tab may draw; see {@link usageAgentOf}.
+   */
+  const usageAgentId = usageAgentOf(fallback, props.params);
 
   useEffect(() => {
     if (conversationId === null) {
@@ -131,21 +175,48 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
     };
   }, [conversationId, store]);
 
+  useEffect(() => {
+    usageStore.watch(usageAgentId);
+
+    return () => {
+      usageStore.unwatch();
+    };
+  }, [usageAgentId, usageStore]);
+
+  // The push subscription lives as long as the tab, so it is released on its own
+  // effect rather than with every agent change.
+  useEffect(
+    () => () => {
+      usageStore.dispose();
+    },
+    [usageStore],
+  );
+
   const reading: ContextReading = useSyncExternalStore(
     (listener) => store.subscribe(listener),
     () => store.get(),
   );
 
+  const usage = useSyncExternalStore(
+    (listener) => usageStore.subscribe(listener),
+    () => usageStore.get(),
+  );
+
   const value = useMemo<ContextPageInjection>(
     () => ({
       reading,
-      usage: { status: "hidden" },
+      usage,
       compaction: null,
       retry: () => {
+        // One retry for both sections: the page has one button per error block,
+        // and the usage read is the other question this page asks. A retry that
+        // only re-read the context would leave a failed usage sentence on screen
+        // with a button that does nothing for it.
         store.retry();
+        usageStore.retry();
       },
     }),
-    [reading, store],
+    [reading, usage, store, usageStore],
   );
 
   return <ContextPageProvider value={value}>{props.children}</ContextPageProvider>;

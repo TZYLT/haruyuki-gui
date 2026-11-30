@@ -17,7 +17,7 @@
  * does not add members.
  */
 
-import type { HomeDiscovery } from "@haruyuki/core";
+import type { HomeDiscovery, UsageAggregateState } from "@haruyuki/core";
 import type { Block } from "@haruyuki/protocol";
 
 import type { RuntimeFailureKind } from "./runtime.js";
@@ -176,6 +176,39 @@ export const SETTINGS_CHANNELS = {
   invoke: "bridge:control.settings.invoke",
   changed: "bridge:control.settings.changed",
 } as const;
+
+/**
+ * The usage section's two channels: one read and one refresh.
+ *
+ * A pair rather than one verb channel, because the two answer different
+ * questions. `state` reads what the main process already holds, so a page that
+ * mounts after a read finished draws on its first render. `refresh` asks the
+ * engine, so a failed read can be retried and a number is never re-derived in
+ * the renderer.
+ *
+ * The `state` channel also carries the main process's own pushes: the held
+ * answer changes when a turn ends, and a page that only asked once would keep
+ * drawing the previous turn's total. The push payload is the same state shape
+ * the read answers with, so the renderer narrows one thing rather than two.
+ */
+export const USAGE_CHANNELS = {
+  state: "bridge:control.usage.state",
+  refresh: "bridge:control.usage.refresh",
+} as const;
+
+/**
+ * Why a usage channel answered without a reading.
+ *
+ * `not-bound` is the honest answer before the window has a conversation: the
+ * aggregate is per agent, and a request naming an agent the window is not
+ * showing is refused rather than answered about a stranger.
+ */
+export type UsageRefusalCode = "usage-unavailable" | "usage-bad-payload" | "usage-not-bound";
+
+/** The reply both usage channels give: a held state, or the reason there is none. */
+export type UsageStateReply =
+  | { readonly ok: true; readonly state: UsageAggregateState }
+  | { readonly ok: false; readonly code: UsageRefusalCode };
 
 /**
  * Every verb the settings channel accepts.
@@ -665,6 +698,10 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // one per pane; authorisation is performed in the main process against the
   // session this window currently shows.
   ...Object.values(SETTINGS_CHANNELS),
+  // The usage section's pair: the held reading, and the one action that asks the
+  // engine again. The read channel is also the push the main process sends when
+  // a turn ends, which is why the page can stay current without a poll.
+  ...Object.values(USAGE_CHANNELS),
   BRIDGE_CHANNEL_NAMES.commandInvoke,
   // The pane-binding claim. Listed for the same reason every other channel here
   // is: the preload refuses a name it cannot find, so a route that works in the
