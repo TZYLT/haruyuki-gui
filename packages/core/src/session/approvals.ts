@@ -138,7 +138,14 @@ type ApprovalFacts = {
   readonly input: Readonly<Record<string, unknown>>;
   readonly agentId: string;
   readonly conversationId: string;
-  readonly requestedAt: number;
+  /**
+   * When the request first appeared, or `null` when no arrival stated a time.
+   *
+   * There is no epoch default: an unstated stamp is not 1970, and a consumer
+   * that sorts by it would read the unknown rows as the oldest requests ever
+   * made. The table's own order is first appearance, which needs no timestamp.
+   */
+  readonly requestedAt: number | null;
   readonly toolCallId: string | null;
   /**
    * The engine's options, or `null` for "this arrival did not mention them".
@@ -554,7 +561,7 @@ export function createApprovalTable(
     const added = note(requestId, {
       ...factsOf(body),
       ...identityOf(body, change),
-      requestedAt: readTime((change as { readonly at?: unknown }).at) ?? 0,
+      requestedAt: readTime((change as { readonly at?: unknown }).at),
     });
 
     return {
@@ -646,7 +653,9 @@ export function createApprovalTable(
     const touched: string[] = [];
     const listed = new Set<string>();
     const { agentId } = identityOf({}, change);
-    const stamp = readTime((change as { readonly at?: unknown }).at) ?? 0;
+    // `null` when the change carries no readable time; an entry that names its
+    // own `requested_at` does not need the arrival stamp at all.
+    const stamp = readTime((change as { readonly at?: unknown }).at);
 
     for (const entry of list) {
       const requestId = requestIdOf(entry);
@@ -698,7 +707,9 @@ export function createApprovalTable(
   ): ApprovalEffect {
     counts.replayPasses += 1;
 
-    const stamp = readTime((change as { readonly at?: unknown } | undefined)?.at) ?? 0;
+    // `null` when the pass carries no readable time; a replayed body that names
+    // its own `requested_at` is read below and this is only the fallback.
+    const stamp = readTime((change as { readonly at?: unknown } | undefined)?.at);
     const replayed = new Set<string>();
     const touched: string[] = [];
     let resolved = 0;

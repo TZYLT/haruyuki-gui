@@ -269,6 +269,8 @@ export function createSessionWiring(options: SessionWiringOptions): SessionWirin
 
   /** Record one withheld push. Diagnostic only; see {@link SessionWiring.withheldPushes}. */
   function noteWithheld(selector: string): void {
+    // 0 is the count before the first withheld push for this selector; nothing
+    // is unknown here, so the zero is an initial value rather than a default.
     withheld.set(selector, (withheld.get(selector) ?? 0) + 1);
   }
 

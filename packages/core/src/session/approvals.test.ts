@@ -161,6 +161,16 @@ function idsOf(table: ApprovalTable): string[] {
   return table.pending().map((row: ApprovalEntity) => row.requestId);
 }
 
+/**
+ * The same change with no arrival time at all.
+ *
+ * A merged change carries `at`, but the reader tolerates a frame that did not
+ * say when it arrived; this is how that frame reaches the table.
+ */
+function withoutArrivalTime(change: MergerChange): MergerChange {
+  return { ...change, at: undefined } as unknown as MergerChange;
+}
+
 /** Every recorded s2c frame of one fixture, in file order. */
 function recorded(file: string): readonly Record<string, unknown>[] {
   const path = new URL(`../../../../fixtures/engine/recordings/${file}`, import.meta.url);
@@ -200,6 +210,46 @@ function changeOf(frame: Record<string, unknown>): MergerChange | null {
       return null;
   }
 }
+
+describe("an arrival that states no time", () => {
+  it("leaves a decision request's stamp absent instead of dating it to 1970", () => {
+    const table = createApprovalTable();
+    table.ingest(withoutArrivalTime(decisionRequest("req-no-stamp")));
+
+    expect(table.get("req-no-stamp")?.requestedAt).toBeNull();
+  });
+
+  it("leaves a device entry's stamp absent when neither it nor the frame states one", () => {
+    const table = createApprovalTable();
+    table.ingest(withoutArrivalTime(deviceSnapshot([pendingEntry("req-device")])));
+
+    expect(table.get("req-device")?.requestedAt).toBeNull();
+  });
+
+  it("leaves a replayed row's stamp absent when the pass states no time", () => {
+    const table = createApprovalTable();
+    table.ingest(
+      withoutArrivalTime(
+        syncReply({ type: "sync_response", pending_control_requests: ["req-replayed"] }),
+      ),
+    );
+
+    expect(table.get("req-replayed")?.requestedAt).toBeNull();
+  });
+
+  it("does not move the waiting rows when one stamp is unknown", () => {
+    const table = createApprovalTable();
+    table.ingest(withoutArrivalTime(decisionRequest("req-unknown")));
+    table.ingest(decisionRequest("req-later", { at: 500 }));
+    table.ingest(decisionRequest("req-last", { at: 900 }));
+
+    // The order is first appearance and needs no timestamp. A rewrite that sorted
+    // by time would put a 1970 default first (or move the null), and this fails.
+    expect(idsOf(table)).toEqual(["req-unknown", "req-later", "req-last"]);
+    expect(table.get("req-unknown")?.requestedAt).toBeNull();
+    expect(table.get("req-later")?.requestedAt).toBe(500);
+  });
+});
 
 describe("one request across three paths", () => {
   it("counts a request once when all three paths report it", () => {

@@ -86,6 +86,8 @@ export function createOrdinalAllocator(
   const ordinals = new Map<string, number>();
 
   return (conversationId) => {
+    // 0 is the initial high-water mark, not an unknown ordinal: a conversation
+    // with no remembered ref has handed out nothing yet, and the next is 1.
     const last = Math.max(ordinals.get(conversationId) ?? 0, highestOf(conversationId));
     const next = last + 1;
 

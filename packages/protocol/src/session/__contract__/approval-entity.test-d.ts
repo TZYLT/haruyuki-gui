@@ -75,8 +75,8 @@ type StateShape = Expect<Equal<ApprovalEntity["state"], "pending" | "decided" | 
 /** Tool arguments stay an open record, not a widened `unknown`. */
 type InputShape = Expect<Equal<ApprovalEntity["input"], Readonly<Record<string, unknown>>>>;
 
-/** The arrival stamp stays a finite number rather than a string or a date. */
-type RequestedAtShape = Expect<Equal<ApprovalEntity["requestedAt"], number>>;
+/** The arrival stamp stays a finite number, or null when no arrival stated one. */
+type RequestedAtShape = Expect<Equal<ApprovalEntity["requestedAt"], number | null>>;
 
 export type ApprovalEntityTripwire =
   | EntityExact

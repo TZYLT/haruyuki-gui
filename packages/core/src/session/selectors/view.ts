@@ -306,11 +306,18 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
         ? null
         : attempt(() => deps.badgeOf?.(conversationId) ?? null, null);
 
+    // Deliberately zero, not "unknown": see the note on `approvals` below. The
+    // badge is a display default, where "no unread" is the safe reading, and a
+    // hidden badge would also hide the pending approvals counted from the
+    // snapshot.
     const unread = readCount(injected?.unread) ?? 0;
     const approvals =
       readCount(injected?.approvals) ??
       // No badge owner: what the snapshot still says for certain is how many
-      // requests are waiting. An unread count nobody reported reads as zero.
+      // requests are waiting. An unread count nobody reported reads as zero --
+      // this is the one place a missing count becomes a number, on purpose: the
+      // badge is a display default where "no unread" is the safe reading, and a
+      // hidden badge would also hide the pending approvals counted here.
       countPendingApprovals(conversationId, snapshot);
     const badge = readCount(injected?.badge) ?? unread + approvals;
 
@@ -554,8 +561,11 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
         subagentId: id,
         status: readSubagentStatus(attempt(() => row.status, null)) ?? "pending",
         children: Object.freeze(children),
-        totalTokens: readCount(attempt(() => row.totalTokens, null)) ?? 0,
-        durationMs: readCount(attempt(() => row.durationMs, null)) ?? 0,
+        // Null, not zero: a run whose report carried no figure has an unknown
+        // cost, and a page must be able to say so rather than draw 0 tokens or
+        // 0ms as if it had measured them.
+        totalTokens: readCount(attempt(() => row.totalTokens, null)),
+        durationMs: readCount(attempt(() => row.durationMs, null)),
         error: readText(attempt(() => row.error, null)),
       });
     };
@@ -655,6 +665,9 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
         // answer onto the entity, so it is read from there rather than inferred
         // from how many turns happen to be open.
         incompleteOf: (conversationId) =>
+          // `.length` is a number whenever the entity exists, so this `?? 0` is
+          // a missing-conversation case, not a missing count: no entity means no
+          // incomplete turns to report, which is a determined zero.
           (snapshot.conversations.get(conversationId)?.incompleteTurnRefs.length ?? 0) > 0,
       });
 

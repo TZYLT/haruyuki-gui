@@ -196,11 +196,22 @@ export function buildNavView(input: NavBuildInput): NavView {
    * named no figure at all - the row's own approval count is all that is left,
    * and that is what it gets. The cap is never re-derived from a figure the owner
    * already capped.
+   *
+   * An unknown component is never added as zero. When the owner reports one part
+   * but not the other, the figure is the part that was reported and
+   * `badgeAtLeast` says it is a lower bound: three known approvals and an
+   * unread count nobody measured reads as "at least 3", not as an exact 3. When
+   * neither the owner nor the row names any figure the badge is `null`, which a
+   * page draws as nothing rather than as "0 items".
    */
   const badgeOfRow = (
     conversationId: string,
-    rowApprovals: number,
-  ): { readonly badge: number; readonly badgeCapped: boolean } => {
+    rowApprovals: number | null,
+  ): {
+    readonly badge: number | null;
+    readonly badgeAtLeast: boolean;
+    readonly badgeCapped: boolean;
+  } => {
     const reading: NavBadgeReading | null | undefined = attempt(
       () => badgeOf(conversationId),
       null,
@@ -212,21 +223,35 @@ export function buildNavView(input: NavBuildInput): NavView {
             const unread = readCount(reading.unread);
             const approvals = readCount(reading.approvals);
             const whole = readCount(reading.badge);
-            const named =
-              whole ??
-              (unread === null && approvals === null ? null : (unread ?? 0) + (approvals ?? 0));
+            // Sum only what was reported. A missing component contributes no
+            // number at all rather than a zero, and `atLeast` below says the
+            // figure is a lower bound.
+            const known =
+              unread === null ? approvals : approvals === null ? unread : unread + approvals;
 
             return {
-              named,
+              named: whole ?? known,
+              atLeast: whole === null && (unread === null || approvals === null),
               capped: typeof reading.badgeCapped === "boolean" ? reading.badgeCapped : null,
             };
           }, null);
 
-    const badge = asked?.named ?? rowApprovals;
+    // The owner named no figure: the row's own approval count is all that is
+    // left. A row that could not be read either keeps the badge absent.
+    if (asked === null || asked.named === null) {
+      const badge = rowApprovals;
+
+      return {
+        badge,
+        badgeAtLeast: false,
+        badgeCapped: badge !== null && badge > UNREAD_CAP,
+      };
+    }
 
     return {
-      badge,
-      badgeCapped: asked?.capped ?? badge > UNREAD_CAP,
+      badge: asked.named,
+      badgeAtLeast: asked.atLeast,
+      badgeCapped: asked.capped ?? asked.named > UNREAD_CAP,
     };
   };
 
@@ -235,7 +260,9 @@ export function buildNavView(input: NavBuildInput): NavView {
     const source = raw as NavRowSource;
     const state = readState(attempt(() => source.state, undefined));
     const declared = readText(attempt(() => source.problem, null));
-    const rowApprovals = readCount(attempt(() => source.approvals, null)) ?? 0;
+    // Unknown, not zero: see `badgeOfRow`. A row whose payload named no
+    // approval count has not told us there are no approvals.
+    const rowApprovals = readCount(attempt(() => source.approvals, null));
     const rowStreaming = readFlag(attempt(() => source.streaming, false));
     const figures = badgeOfRow(conversationId, rowApprovals);
 
@@ -252,6 +279,7 @@ export function buildNavView(input: NavBuildInput): NavView {
       conversationId,
       title: readText(attempt(() => source.title, null)),
       badge: figures.badge,
+      badgeAtLeast: figures.badgeAtLeast,
       badgeCapped: figures.badgeCapped,
       streaming,
       incomplete,

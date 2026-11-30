@@ -174,7 +174,14 @@ export type ApprovalEntity = {
   readonly blockedPath: string | null;
   /** Three states: awaiting a decision, decided, or expired/superseded. Idempotent per id. */
   readonly state: "pending" | "decided" | "expired";
-  readonly requestedAt: number;
+  /**
+   * When the request first appeared, or `null` when no arrival stated it.
+   *
+   * `null` rather than `0`: an unstated time is not the epoch, and a consumer
+   * that sorts by time must place the unknown rows last instead of reading
+   * 1970 as the oldest request there ever was.
+   */
+  readonly requestedAt: number | null;
 };
 
 /** The device facts a renderer needs, projected rather than forwarded whole. */
@@ -213,8 +220,21 @@ export type SessionSnapshot = {
 export type NavRow = {
   readonly conversationId: string;
   readonly title: string | null;
-  /** Unread turns plus pending approvals; a page displays it and never adds. */
-  readonly badge: number;
+  /**
+   * Unread turns plus pending approvals; a page displays it and never adds.
+   *
+   * `null` when no source named a figure at all -- a page draws no badge rather
+   * than the number zero, which would claim nothing is waiting.
+   */
+  readonly badge: number | null;
+  /**
+   * True when `badge` is a lower bound: one component was not reported.
+   *
+   * The figure stays the sum of what *was* reported, so a row with three known
+   * approvals and an unknown unread count says "at least 3" rather than hiding
+   * the three or pretending the unknown part is zero.
+   */
+  readonly badgeAtLeast: boolean;
   /** True when the badge exceeded its cap, so a page renders the capped form. */
   readonly badgeCapped: boolean;
   readonly streaming: boolean;
@@ -261,8 +281,10 @@ export type SubagentNode = {
   readonly subagentId: string;
   readonly status: SubagentEntity["status"];
   readonly children: readonly SubagentNode[];
-  readonly totalTokens: number;
-  readonly durationMs: number;
+  /** Tokens the run used; `null` when no report carried a figure. */
+  readonly totalTokens: number | null;
+  /** Wall time the run took in milliseconds; `null` when none was reported. */
+  readonly durationMs: number | null;
   readonly error: string | null;
 };
 

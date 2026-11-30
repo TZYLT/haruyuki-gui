@@ -159,6 +159,7 @@ const navRow: NavRow = {
   conversationId: "conv-1",
   title: null,
   badge: 3,
+  badgeAtLeast: false,
   badgeCapped: false,
   streaming: false,
   incomplete: true,

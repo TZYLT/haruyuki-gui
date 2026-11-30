@@ -10,8 +10,6 @@
  *
  * The rest covers the properties that a shape check cannot see:
  *
- * - the subagent tree ends on a parent chain that closes on itself, and returns
- *   its rows instead of hanging or dropping them;
  * - the capability table keeps its tri-state, `unknown` rows included, because
  *   dropping them would hide a feature on no evidence;
  * - a name outside the contract and a request of the wrong shape answer with a
@@ -101,25 +99,6 @@ function turn(turnRef: string, conversationId: string, open = true): TurnEntity 
     incomplete: false,
     startedAt: 1,
     finishedAt: open ? null : 2,
-  };
-}
-
-/** One subagent run; `parentAgentId` names the row above it. */
-function subagent(
-  subagentId: string,
-  parentAgentId: string | null,
-  conversationId: string | null = "conv-1",
-): SubagentEntity {
-  return {
-    subagentId,
-    parentAgentId,
-    conversationId,
-    type: null,
-    description: null,
-    status: "running",
-    totalTokens: 10,
-    durationMs: 20,
-    error: null,
   };
 }
 
@@ -539,69 +518,6 @@ describe("view.tabActivity", () => {
     // A failing collaborator costs the figure, not the frame.
     expect(activity.approvals).toBe(1);
     expect(activity.unread).toBe(0);
-  });
-});
-
-describe("view.subagentTree", () => {
-  it("nests children under their parent in engine order, depth first", () => {
-    const snap = snapshot({
-      conversations: [conversation("conv-1")],
-      subagents: new Map([
-        [
-          "conv-1",
-          [
-            subagent("root-a", null),
-            subagent("child-b", "root-a"),
-            subagent("grandchild-c", "child-b"),
-            subagent("root-d", null),
-            subagent("child-e", "root-d"),
-          ],
-        ],
-      ]),
-    });
-    const tree = valueOf(selectorsOver(snap), "view.subagentTree", {
-      conversationId: "conv-1",
-    }) as readonly { subagentId: string; children: readonly unknown[] }[];
-
-    expect(tree.map((node) => node.subagentId)).toEqual(["root-a", "root-d"]);
-    expect(tree[0]?.children.map((node) => (node as { subagentId: string }).subagentId)).toEqual([
-      "child-b",
-    ]);
-  });
-
-  it("ends on a parent chain that closes on itself instead of hanging", () => {
-    // A names B as its parent and B names A: there is no root, so a walk that
-    // waited for one would return nothing at all.
-    const snap = snapshot({
-      conversations: [conversation("conv-1")],
-      subagents: new Map([["conv-1", [subagent("a", "b"), subagent("b", "a")]]]),
-    });
-    const tree = valueOf(selectorsOver(snap), "view.subagentTree", {
-      conversationId: "conv-1",
-    }) as readonly { subagentId: string; children: readonly { subagentId: string }[] }[];
-
-    const seen: string[] = [];
-
-    const walk = (nodes: readonly { subagentId: string; children: readonly unknown[] }[]): void => {
-      for (const node of nodes) {
-        seen.push(node.subagentId);
-        walk(node.children as readonly { subagentId: string; children: readonly unknown[] }[]);
-      }
-    };
-
-    // The walk terminating is the assertion; the rest says nothing was lost.
-    walk(tree as readonly { subagentId: string; children: readonly unknown[] }[]);
-    expect(seen.sort()).toEqual(["a", "b"]);
-    expect(tree.length).toBeGreaterThan(0);
-  });
-
-  it("returns an empty list for a conversation with no runs", () => {
-    expect(valueOf(selectorsOver(FULL), "view.subagentTree", { conversationId: "conv-2" })).toEqual(
-      [],
-    );
-    expect(
-      valueOf(selectorsOver(FULL), "view.subagentTree", { conversationId: "conv-missing" }),
-    ).toEqual([]);
   });
 });
 

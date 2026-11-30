@@ -247,7 +247,10 @@ function readApproval(raw: unknown): ApprovalEntity | null {
     suggestions: Object.freeze(offers),
     blockedPath,
     state,
-    requestedAt: typeof requestedAt === "number" && Number.isFinite(requestedAt) ? requestedAt : 0,
+    // Keep "the arrival stated no time" as `null`: defaulting to 0 would date
+    // the request to 1970 and make an unknown stamp look like the oldest one.
+    requestedAt:
+      typeof requestedAt === "number" && Number.isFinite(requestedAt) ? requestedAt : null,
   };
 }
 

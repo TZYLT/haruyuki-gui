@@ -271,6 +271,8 @@ export function createUsageAggregateStore(options: UsageAggregateOptions): Usage
     },
 
     async refresh(agentId) {
+      // The zero is the count before the first attempt, a determined initial
+      // value rather than a replacement for an unreadable one.
       const attempt = (attempts.get(agentId) ?? 0) + 1;
 
       attempts.set(agentId, attempt);

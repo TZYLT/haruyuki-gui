@@ -345,6 +345,9 @@ export function createSubscriptionTable(options: SubscriptionTableOptions): Subs
   // while this set is non-empty; the badge is told when that answer flips.
   const watchers = new Map<string, Set<string>>();
 
+  // Zero here is a determined starting epoch, not a substitute for an unknown:
+  // a host that states no epoch is starting from the first one, and every
+  // revision comparison below would otherwise need a null arm.
   let epoch = readEpoch(options.epoch) ?? 0;
 
   const counts = {
@@ -508,6 +511,8 @@ export function createSubscriptionTable(options: SubscriptionTableOptions): Subs
     }
 
     const result = produced as SelectResult;
+    // A result that states no revision is the first revision, which is 0; this
+    // is a determined baseline for the comparison, not a missing figure.
     const revision = readEpoch(result.revision) ?? 0;
 
     if (entry.lastRevision === revision && entry.lastEpoch === epoch) {
