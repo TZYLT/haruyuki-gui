@@ -28,13 +28,20 @@ exists for it yet.
 
 ### Added
 
+- **The context and cost page in Desktop.** Opening it from the launcher strip
+  shows the figures for the conversation on screen: the tokens the engine
+  reported, the upper limit it reported, how the two compare, and the
+  three-part split of that context. Where the engine states no limit, the page
+  says the limit is unknown and shows no percentage rather than a made-up one.
+
 - **A page picker in VS Code.** `Haruyuki: Open Haruyuki Page` lists the pages
   this build can show and opens the chosen one. The context and cost page also
   has a row in the sidebar, so it can be reached without the command palette.
 
 - **A page launcher strip in Desktop.** The window's leftmost column now holds
-  fixed page entry points: the terminal and settings. Clicking an entry whose
-  page is already open brings its tab forward instead of opening a second copy.
+  fixed page entry points: the terminal, the context and cost page and settings.
+  Clicking an entry whose page is already open brings its tab forward instead of
+  opening a second copy.
 
 - **Settings in Desktop and VS Code.** Connect DeepSeek with an API key,
   pick an engine-listed model and select or create an agent before opening the

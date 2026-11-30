@@ -24,6 +24,7 @@ import {
 
 import { ApprovalsHost } from "./approvals-host.js";
 import { createApprovalsStore } from "./approvals.js";
+import { ContextPageBoundary } from "./context-page-host.js";
 import { ConversationFeedHost } from "./conversation-feed-host.js";
 import { ConversationTransportHost } from "./conversation-transport-host.js";
 import { boot, shellBridge } from "./boot.js";
@@ -56,6 +57,8 @@ import {
  * @returns the feed provider
  */
 export function DesktopPageScope(props: FramePageScopeProps): ReactElement {
+  if (props.pageId === "context") return <ContextPageBoundary {...props} />;
+
   if (props.pageId !== "conversation") return <Fragment>{props.children}</Fragment>;
 
   return <ConversationFeedBoundary {...props} />;

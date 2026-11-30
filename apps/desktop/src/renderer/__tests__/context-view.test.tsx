@@ -1,0 +1,421 @@
+// @vitest-environment jsdom
+/**
+ * The desktop shell's half of the context-pressure chain.
+ *
+ * What is checked here is the path a reader actually uses: the frame mounts the
+ * registered context page, the desktop's page scope gives it a reading, and a
+ * pushed `session.view` frame carrying `view.context` reaches the page as the
+ * figures it draws. The frame is delivered the way the bridge delivers one -- as
+ * the payload text off the control channel -- so the narrowing, the revision
+ * guard and the per-conversation scope are exercised rather than assumed.
+ *
+ * The bridge is a fake: what is under test is the store and the frame it sends,
+ * not Electron. The page is mounted through the shared `PageHost`, because the
+ * seam being proved is the one `DesktopPageScope` assembles around it.
+ *
+ * The usage section is asserted absent on purpose. The core's aggregate reader
+ * exists but is not mounted into the session store, so this build has no figure
+ * to draw; the page's contract says that state is `hidden` -- no section, no
+ * zero, no placeholder.
+ */
+
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { SESSION_UNAVAILABLE } from "@haruyuki/protocol";
+import {
+  createBadgeStore,
+  createDockPageRegistry,
+  FrameHostProvider,
+  LocaleProvider,
+  PageHost,
+  registerSamplePages,
+  type DockPlacement,
+  type FrameHost,
+  type PagePanelParams,
+  type PageRegistry,
+} from "@haruyuki/ui";
+
+/** The bridge the entry point would install, recorded instead of spoken to. */
+const wire = vi.hoisted(() => {
+  const frames: string[] = [];
+
+  const invoke = vi.fn((_channel: string, payload?: unknown) => {
+    if (typeof payload === "string") frames.push(payload);
+
+    return Promise.resolve({ ok: true });
+  });
+
+  return { frames, invoke };
+});
+
+vi.mock("../boot.js", () => ({
+  boot: {
+    theme: { mode: "light", contrast: "normal" },
+    fontScale: "md",
+    locale: "en",
+    panel: null,
+    crash: null,
+    bridge: { appVersion: "0.0.0", bridgeVersion: "1", frameProtocolVersion: 1 },
+    identity: null,
+  },
+  shellBridge: { invoke: wire.invoke },
+}));
+
+import { DesktopPageScope } from "../boundaries.js";
+import { desktopContextPage } from "../context-page-host.js";
+import {
+  createContextViewStore,
+  isContextAnswerOf,
+  readContextView,
+  type ContextViewStore,
+} from "../context-view.js";
+import { frameRegistry } from "../frame-registry.js";
+import { deliverConversationFrame, publishRuntimeConversation } from "../stores.js";
+
+/** The instance id the boundary derives its subscription from. */
+const TAB = "context-1";
+const INSTANCE = `${TAB}:context`;
+
+/** One `session.view` frame, as the main process delivers it. */
+function viewFrame(
+  value: unknown,
+  revision: number,
+  conversationId = "conv-1",
+  code?: string,
+): string {
+  return JSON.stringify({
+    v: 1,
+    ch: "control",
+    seq: 0,
+    t: "session.view",
+    body: {
+      instanceId: INSTANCE,
+      selector: "view.context",
+      params: { conversationId },
+      revision,
+      epoch: 0,
+      ...(code === undefined ? {} : { code }),
+      value,
+    },
+  });
+}
+
+/** The one context view the ready state draws. */
+const VIEW = {
+  tokens: 120,
+  limit: 400,
+  source: "agent-config",
+  // Deliberately not the ratio of the two figures above: the page computes the
+  // share itself, so a store that echoed this value proves it computed nothing.
+  percentage: 7,
+  parts: { system: 40, tools: 10, messages: 60 },
+  estimated: false,
+};
+
+/** The frames the store submitted, in order. */
+function requests(): Record<string, unknown>[] {
+  return wire.frames
+    .map((frame) => JSON.parse(frame) as Record<string, unknown>)
+    .filter((frame) => frame["t"] === "session.subscribe" || frame["t"] === "session.unsubscribe");
+}
+
+/** @returns the request body of the nth session frame */
+function requestBody(index: number): Record<string, unknown> {
+  return requests()[index]?.["body"] as Record<string, unknown>;
+}
+
+/** A store over the fake bridge. */
+function storeOf(): ContextViewStore {
+  return createContextViewStore({
+    bridge: { invoke: wire.invoke },
+    instanceId: INSTANCE,
+  });
+}
+
+/** The dock the desktop builds: the shared samples, placed and registered. */
+function sampleRegistry(): PageRegistry<DockPlacement> {
+  const registry = createDockPageRegistry();
+
+  registerSamplePages(registry);
+  registry.register(desktopContextPage);
+
+  return registry;
+}
+
+/** The dockview panel props `PageHost` reads, as a plain object. */
+type PanelProps = Parameters<typeof PageHost>[0];
+
+/** @returns fake panel props for one instance of the context page */
+function panelProps(): PanelProps {
+  return {
+    api: {
+      id: TAB,
+      isVisible: true,
+      isActive: true,
+      setTitle: vi.fn(),
+      close: vi.fn(),
+      setActive: vi.fn(),
+    },
+    params: { pageId: "context" } satisfies PagePanelParams,
+  } as unknown as PanelProps;
+}
+
+/** The frame host the desktop builds, with the context page registered. */
+function hostOf(): FrameHost {
+  return {
+    registry: sampleRegistry(),
+    badges: createBadgeStore(),
+    openPage: vi.fn(() => "opened"),
+    closeTab: vi.fn(),
+    hideTab: vi.fn(),
+  };
+}
+
+/** Mount the registered context page through the desktop's page scope. */
+function mountPage(): ReturnType<typeof render> {
+  return render(
+    <LocaleProvider locale="en">
+      <FrameHostProvider value={hostOf()}>
+        <DesktopPageScope pageId="context" instanceId={TAB} params={{}}>
+          <PageHost {...panelProps()} />
+        </DesktopPageScope>
+      </FrameHostProvider>
+    </LocaleProvider>,
+  );
+}
+
+beforeEach(() => {
+  wire.frames.length = 0;
+  wire.invoke.mockClear();
+  publishRuntimeConversation(null);
+});
+
+describe("the context view store", () => {
+  it("subscribes with the conversation the window shows and keeps the raw figures", () => {
+    const store = storeOf();
+
+    store.watch("conv-1");
+
+    const body = requestBody(0);
+
+    expect(body["selector"]).toBe("view.context");
+    expect(body["params"]).toEqual({ conversationId: "conv-1" });
+
+    act(() => {
+      store.receive(viewFrame(VIEW, 1));
+    });
+
+    const reading = store.get();
+
+    expect(reading.status).toBe("ready");
+    if (reading.status !== "ready") return;
+
+    // The store hands over what the core published: the denominator, the
+    // numerator, and the view's own percentage untouched. The page is the one
+    // that divides.
+    expect(reading.view).toMatchObject({
+      tokens: 120,
+      limit: 400,
+      source: "agent-config",
+      percentage: 7,
+    });
+  });
+
+  it("drops an answer about a conversation the tab has left", () => {
+    const store = storeOf();
+
+    store.watch("conv-1");
+    store.watch("conv-2");
+
+    expect(store.get()).toEqual({ status: "loading" });
+
+    act(() => {
+      // The previous conversation's answer, arriving after the switch.
+      store.receive(viewFrame(VIEW, 2, "conv-1"));
+    });
+
+    expect(store.get()).toEqual({ status: "loading" });
+
+    act(() => {
+      store.receive(viewFrame({ ...VIEW, tokens: 5 }, 1, "conv-2"));
+    });
+
+    const reading = store.get();
+
+    expect(reading.status).toBe("ready");
+    if (reading.status !== "ready") return;
+
+    expect(reading.view.tokens).toBe(5);
+    // Two subscriptions and the unsubscribe between them: the tab released the
+    // conversation it left instead of leaving the core pushing at it.
+    expect(requests().map((frame) => frame["t"])).toEqual([
+      "session.subscribe",
+      "session.unsubscribe",
+      "session.subscribe",
+    ]);
+  });
+
+  it("reads the engine's empty answer as empty, not as an error", () => {
+    const store = storeOf();
+
+    store.watch("conv-1");
+
+    act(() => {
+      store.receive(viewFrame(null, 1));
+    });
+
+    expect(store.get()).toEqual({ status: "empty" });
+  });
+
+  it("separates a failed selector run from a conversation that reported nothing", () => {
+    const store = storeOf();
+
+    store.watch("conv-1");
+
+    act(() => {
+      store.receive(viewFrame(null, 1, "conv-1", SESSION_UNAVAILABLE));
+    });
+
+    expect(store.get()).toEqual({ status: "unavailable" });
+
+    act(() => {
+      store.receive(viewFrame(null, 2, "conv-1", "SESSION_BAD_PARAMS"));
+    });
+
+    expect(store.get()).toEqual({ status: "error", detail: "SESSION_BAD_PARAMS" });
+  });
+
+  it("refuses a pushed value it cannot read instead of drawing zeroes", () => {
+    const store = storeOf();
+
+    store.watch("conv-1");
+
+    act(() => {
+      store.receive(viewFrame({ tokens: "120", limit: 400 }, 1));
+    });
+
+    expect(store.get()).toEqual({ status: "unavailable" });
+    expect(readContextView({ tokens: 120, limit: 400 })).toBeNull();
+  });
+
+  it("drops a report's unusable ceiling rather than dividing by it", () => {
+    const view = readContextView({ ...VIEW, limit: 0 });
+
+    expect(view?.tokens).toBe(120);
+    expect(view?.limit).toBeNull();
+  });
+
+  it("keeps a two-part estimate partial instead of zeroing the third", () => {
+    const view = readContextView({ ...VIEW, parts: { system: 40, messages: 60 } });
+
+    expect(view?.parts).toEqual({ system: 40, messages: 60 });
+  });
+
+  it("treats an answer with no readable scope as its own if the value checks out", () => {
+    expect(isContextAnswerOf(undefined, "conv-1")).toBe(true);
+    expect(isContextAnswerOf({}, "conv-1")).toBe(true);
+    expect(isContextAnswerOf({ conversationId: "conv-1" }, "conv-1")).toBe(true);
+    expect(isContextAnswerOf({ conversationId: "conv-2" }, "conv-1")).toBe(false);
+  });
+
+  it("reports unavailable, and sends nothing, when the preload never loaded", () => {
+    const store = createContextViewStore({ bridge: null, instanceId: INSTANCE });
+
+    expect(store.get()).toEqual({ status: "unavailable" });
+
+    store.watch("conv-1");
+
+    expect(store.get()).toEqual({ status: "unavailable" });
+    expect(wire.frames).toHaveLength(0);
+  });
+});
+
+describe("the desktop context page", () => {
+  it("is registered where the tray and the page picker look for it", () => {
+    expect(frameRegistry.get("context")?.id).toBe("context");
+  });
+
+  it("follows the window's conversation and draws the figures it is pushed", async () => {
+    publishRuntimeConversation({ agentId: "agent-a", conversationId: "conv-1" });
+
+    mountPage();
+
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    expect(requestBody(0)["params"]).toEqual({ conversationId: "conv-1" });
+
+    // Before the first answer the page draws its skeleton, not a zeroed strip.
+    expect(screen.getAllByTestId("context-loading")).toHaveLength(1);
+
+    act(() => {
+      deliverConversationFrame(viewFrame(VIEW, 1));
+    });
+
+    await waitFor(() => expect(screen.getAllByTestId("context-share")).toHaveLength(1));
+
+    expect(screen.getByTestId("context-usage-bar").getAttribute("data-known")).toBe("true");
+    expect(screen.getAllByText("30%").length).toBeGreaterThan(0);
+
+    // The three component rows are the report's own three figures.
+    expect(screen.getAllByTestId("context-parts")).toHaveLength(1);
+    expect(screen.getByText("System (including memory)")).toBeTruthy();
+
+    // The usage breakdown and the compaction entry are capabilities this build
+    // does not have: the page's contract draws nothing for them, and a reader
+    // who saw a heading would be reading a promise rather than a figure.
+    expect(screen.queryByText("Usage breakdown")).toBeNull();
+    expect(screen.queryByText("Compaction")).toBeNull();
+  });
+
+  it("moves to the new conversation, and the previous one's late answer is ignored", async () => {
+    publishRuntimeConversation({ agentId: "agent-a", conversationId: "conv-1" });
+
+    mountPage();
+
+    await waitFor(() => expect(requests()).toHaveLength(1));
+
+    act(() => {
+      deliverConversationFrame(viewFrame(VIEW, 1));
+    });
+
+    await waitFor(() => expect(screen.getByTestId("context-usage-bar")).toBeTruthy());
+    expect(screen.getAllByText("120 tokens").length).toBeGreaterThan(0);
+
+    // The window binds another conversation: the tab follows it.
+    act(() => {
+      publishRuntimeConversation({ agentId: "agent-a", conversationId: "conv-2" });
+    });
+
+    await waitFor(() => expect(requests()).toHaveLength(3));
+
+    const switched = requestBody(2);
+
+    expect(switched["params"]).toEqual({ conversationId: "conv-2" });
+    // The skeleton again, because the two conversations' figures are not each
+    // other's and the previous reading must not stand while the new one is asked.
+    await waitFor(() => expect(screen.getAllByTestId("context-loading")).toHaveLength(1));
+
+    act(() => {
+      deliverConversationFrame(viewFrame({ ...VIEW, tokens: 30 }, 9, "conv-1"));
+    });
+
+    // Still the skeleton: the answer named the conversation the tab left.
+    expect(screen.getAllByTestId("context-loading")).toHaveLength(1);
+
+    act(() => {
+      deliverConversationFrame(viewFrame({ ...VIEW, tokens: 30 }, 1, "conv-2"));
+    });
+
+    await waitFor(() => expect(screen.getAllByTestId("context-share")).toHaveLength(1));
+    expect(screen.getAllByText("30 tokens").length).toBeGreaterThan(0);
+  });
+
+  it("draws the unavailable state, with no numbers, when no conversation is bound", async () => {
+    mountPage();
+
+    await waitFor(() => expect(screen.getAllByTestId("context-unavailable")).toHaveLength(1));
+
+    expect(screen.queryAllByTestId("context-usage-bar")).toHaveLength(0);
+    expect(requests()).toHaveLength(0);
+  });
+});

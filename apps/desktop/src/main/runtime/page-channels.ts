@@ -16,7 +16,13 @@
  */
 
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
-import { listConversationPage, type ConversationTarget } from "@haruyuki/core";
+import {
+  listedConversations,
+  listConversationPage,
+  type ListedConversationPage,
+  type ConversationTarget,
+} from "@haruyuki/core";
+import type { SessionStore } from "@haruyuki/protocol";
 
 import {
   currentShellConversation,
@@ -281,8 +287,74 @@ export function registerConversationListIpc(
 
     if (invoke === undefined) return { ok: false, reason: "The engine is unavailable." };
 
-    return listConversationPage(invoke, currentShellConversation(), after);
+    /** The engine's own rows for the page being asked for, before projection. */
+    let raw: readonly unknown[] | null = null;
+
+    // Observe the reply, never rewrite it: the wrapped call returns exactly what
+    // the command path answered, so the only trace of this is the store's own
+    // revision. The rows are captured before the projection renames their fields
+    // because the session store keys a conversation by `id` and `agent_id` and
+    // keeps the window it states, which the projection does not carry.
+    const observed: ConversationCommandInvoker = async (call) => {
+      const reply = await invoke(call);
+      const rows = listedConversations(reply);
+
+      if (rows !== null) raw = rows;
+
+      return reply;
+    };
+
+    const page = await listConversationPage(observed, currentShellConversation(), after);
+
+    fileConversationPage(page, raw);
+
+    return page;
   });
+}
+
+/**
+ * The session store a conversation listing is filed into.
+ *
+ * A cell rather than a third parameter because the registrar's one call site is
+ * the runtime shell, which is already at its size limit and cannot grow another
+ * dependency. The composition root installs the store once, before a window can
+ * ask; a build that never installs one answers exactly as it did before.
+ */
+let sessionStore: SessionStore | null = null;
+
+/**
+ * Install the store the listing handler files its rows into.
+ *
+ * @param store the app's session store
+ */
+export function installConversationListStore(store: SessionStore): void {
+  sessionStore = store;
+}
+
+/**
+ * File one listing page into the session store.
+ *
+ * `next` is the page's own pagination cursor and the only `hasMore` this side may
+ * claim: it is computed from the lookahead row the engine answered with, not
+ * guessed from the rows. The renderer's answer is the `page` object itself,
+ * returned by the caller untouched.
+ *
+ * @param page the answer about to be returned to the renderer
+ * @param rows the raw rows the engine answered with, or `null` for none
+ */
+function fileConversationPage(page: ListedConversationPage, rows: readonly unknown[] | null): void {
+  if (sessionStore === null || !page.ok || rows === null) return;
+
+  try {
+    // The store narrows every row itself and never throws on one it cannot read,
+    // so the assertion only says "these are the untrusted rows it expects".
+    sessionStore.ingestConversations(rows as readonly Readonly<Record<string, unknown>>[], {
+      hasMore: page.next !== null,
+    });
+  } catch {
+    // A store that refuses a page costs its next frame, not the listing the
+    // renderer asked for.
+  }
 }
 
 /**

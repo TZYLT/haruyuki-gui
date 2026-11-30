@@ -21,8 +21,17 @@
 import { BrowserWindow, type IpcMain } from "electron";
 
 import { createBurstScheduler, createSessionStore } from "@haruyuki/core";
-import type { MergerChange, RuntimeScope } from "@haruyuki/core";
+import { mapRuntimeStart, startContextLimitWrites } from "@haruyuki/core";
+import type { MergerChange } from "@haruyuki/core";
+import type {
+  CommandCall,
+  CommandRequest,
+  CommandResult,
+  UsageAggregateContact,
+} from "@haruyuki/core";
+import type { RuntimeScope } from "@haruyuki/core";
 import type { SessionSettingsChanges } from "@haruyuki/core";
+import type { SessionStore } from "@haruyuki/protocol";
 
 import { createLayoutWiring, type LayoutWiring } from "./layout/wiring.js";
 import { DEFAULT_LAYOUT, PAGE_IDS } from "./layout/catalog.js";
@@ -63,7 +72,10 @@ import {
 import { SETTINGS_CHANNELS } from "../shared/bridge.js";
 import type { BridgeWiring } from "./bridge/wire.js";
 import type { CommandReply } from "@haruyuki/core";
-import { registerConversationBindIpc } from "./runtime/page-channels.js";
+import {
+  registerConversationBindIpc,
+  installConversationListStore,
+} from "./runtime/page-channels.js";
 
 /** What the composition root keeps for the app's lifetime. */
 export interface ShellServices {
@@ -193,6 +205,232 @@ export function serviceDeps(): {
   };
 }
 
+/**
+ * The diagnostic sink the bookkeeping writes through.
+ *
+ * @param code the diagnostic code
+ * @param detail counters and ids, never message text
+ */
+type LogSink = (code: string, detail?: Record<string, unknown>) => void;
+
+/**
+ * The conversation a start call named, as the caller stated it.
+ *
+ * A start carries its scope as top-level ids on the wire; the command call keeps
+ * them in `runtime`. This is the fallback the core's own reply reader uses when
+ * the answer itself echoes no conversation.
+ *
+ * @param call an untrusted command call
+ * @returns the conversation id, or `null` when the call named none
+ */
+function requestedConversationOf(call: unknown): string | null {
+  if (typeof call !== "object" || call === null) return null;
+
+  const runtime = (call as Readonly<Record<string, unknown>>)["runtime"];
+
+  if (typeof runtime !== "object" || runtime === null) return null;
+
+  const conversationId = (runtime as Readonly<Record<string, unknown>>)["conversation_id"];
+
+  return typeof conversationId === "string" && conversationId !== "" ? conversationId : null;
+}
+
+/**
+ * File the context ceilings a successful start answer stated.
+ *
+ * A side effect only: the reply travels back to its caller untouched, a refusal
+ * files nothing, and a write that throws is reported rather than allowed to
+ * change the command's outcome. The ceiling is handed back unresolved by the
+ * core -- highest-priority layer first -- and the store's own three-layer rule is
+ * what decides which one the page divides by.
+ *
+ * No capability name is read here, deliberately. `startContextLimitWrites` is
+ * empty for any answer that is not an `answered` start carrying a window, and the
+ * core's reply reader refuses an answer that names no bound runtime -- so the
+ * shape of the answer is what identifies it, and the shell does not have to name
+ * a wire command it never sends.
+ *
+ * @param store the session store the page reads through
+ * @param call the command call the reply answers
+ * @param reply the command's answer
+ * @param log the diagnostic sink
+ */
+function fileContextLimits(
+  store: SessionStore,
+  call: unknown,
+  reply: CommandReply,
+  log: LogSink,
+): void {
+  const writes = startContextLimitWrites(reply);
+
+  if (writes.length === 0) return;
+
+  const bound = mapRuntimeStart(reply, {
+    known: null,
+    conversationId: requestedConversationOf(call) ?? "",
+  });
+
+  if (!bound.ok || bound.pair.conversationId === "") return;
+
+  // The engine lists conversations, and the agent-direct one is addressable
+  // without ever appearing in that listing. A start answer names the pair, so the
+  // entity the context view reads is filed from the answer's own statement -- but
+  // only when nothing is held yet: a listing row carries the activity time a pair
+  // cannot supply, and replacing a listed row with this one would erase it.
+  if (store.getSnapshot().conversations.get(bound.pair.conversationId) === undefined) {
+    store.ingestConversations(
+      [{ id: bound.pair.conversationId, agent_id: bound.pair.agentId }],
+      // Not a listing page: there may be more behind it, so nothing absent from
+      // this one row may be read as gone.
+      { hasMore: true },
+    );
+  }
+
+  for (const write of writes) {
+    store.setContextLimit(bound.pair.conversationId, write.limit, write.source);
+  }
+}
+
+/**
+ * Take the context facts one command answer carries, without touching it.
+ *
+ * The caller's promise is the one returned; this only observes its settled
+ * value. A rejection, a refusal and a malformed answer are all left alone, and a
+ * throw from the bookkeeping is reduced to one log line: a diagnostic must never
+ * become the reason a send failed.
+ *
+ * @param store the session store the page reads through
+ * @param call the untrusted command call
+ * @param answer the promise the lifecycle returned to its caller
+ * @param log the diagnostic sink
+ */
+function observeContextAnswer(
+  store: SessionStore,
+  call: unknown,
+  answer: Promise<CommandReply>,
+  log: LogSink,
+): void {
+  void answer.then(
+    (reply) => {
+      try {
+        fileContextLimits(store, call, reply, log);
+      } catch (error: unknown) {
+        log("context.limit.failed", {
+          detail: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+    () => {
+      // The rejection belongs to the caller; nothing was filed because nothing
+      // was answered.
+    },
+  );
+}
+
+/**
+ * Turn one client request into the command layer's call.
+ *
+ * The command layer owns the envelope and the runtime carrier; this adapter only
+ * renames the two fields. A request that already carries a runtime keeps it, and
+ * a device-wide one stays unscoped rather than being given an empty pair. It is
+ * the same rename the settings port performs, kept here because the usage read
+ * is this module's own dependency and the settings port's copy is private to it.
+ *
+ * @param request the client-level request
+ * @returns the command-layer call
+ */
+function callOf(request: CommandRequest): CommandCall {
+  return {
+    capability: request.capability,
+    body: request.body as Record<string, unknown>,
+    ...(request.runtime === undefined ? {} : { runtime: request.runtime }),
+  };
+}
+
+/**
+ * Classify one command answer for the usage port.
+ *
+ * The port speaks the engine client's error vocabulary, while the dispatcher
+ * answers with its own three arms. Every dispatcher refusal is a request the
+ * engine or the command layer refused, so `REJECTED` is the honest class; the
+ * detail carries the distinction for a reader without inventing a code. This is
+ * the same reading the settings port makes, for the same reason.
+ *
+ * @param reply the command's answer
+ * @returns the channel-shaped result the usage reader consumes
+ */
+function resultOf(reply: CommandReply): CommandResult {
+  if (reply.ok) {
+    return reply.completion === "accepted"
+      ? { ok: true, data: undefined, raw: undefined }
+      : { ok: true, data: reply.data, raw: reply.data };
+  }
+
+  return {
+    ok: false,
+    error: {
+      code: reply.code === "NOT_CONNECTED" ? "NOT_CONNECTED" : "REJECTED",
+      detail: reply.detail ?? `the command was refused (${reply.code})`,
+      ...(reply.engineText === undefined || reply.engineText === null
+        ? {}
+        : { engineText: reply.engineText }),
+    },
+  };
+}
+
+/**
+ * Whether one merged change closes a turn.
+ *
+ * The aggregate is a ledger roll-up, so a turn ending is the first moment its
+ * numbers can have moved. `message.complete` is not the edge: a turn that ran a
+ * tool keeps going after its last message, and the engine still owes the ledger
+ * the tool's usage.
+ *
+ * @param change one merged change
+ * @returns whether a turn ended
+ */
+function isTurnEnd(change: MergerChange): boolean {
+  return change.kind === "turn.finished" || change.kind === "turn.stopped";
+}
+
+/**
+ * Wrap one command lifecycle with the context bookkeeping.
+ *
+ * Exported as the seam its test drives: the wrapper is deliberately transparent,
+ * and a test that only exercised the helper underneath would not prove that the
+ * answer a caller receives is the one the lifecycle produced.
+ *
+ * The observation deliberately does not compare a capability name. A shell may
+ * not spell a wire command -- the capability gate rejects the literal, and the
+ * core exports no per-name constant to compare against -- so the *shape* of the
+ * answer is what identifies a start: `startContextLimitWrites` is empty unless
+ * the answer is an answered start that states a window, and `mapRuntimeStart`
+ * refuses an answer that names no bound runtime. Keep it that way; replacing the
+ * shape check with a name would put a capability literal back in the shell.
+ *
+ * @param lifecycle the command lifecycle every caller in this process shares
+ * @param store the session store the page reads through
+ * @param log the diagnostic sink
+ * @returns the same lifecycle, with one side effect beside `invoke`
+ */
+export function withContextWrites(
+  lifecycle: CommandLifecycle,
+  store: SessionStore,
+  log: LogSink,
+): CommandLifecycle {
+  return {
+    onHost: (host) => lifecycle.onHost(host),
+    invoke: (call) => {
+      const answer = lifecycle.invoke(call);
+
+      observeContextAnswer(store, call, answer, log);
+
+      return answer;
+    },
+    dispose: () => lifecycle.dispose(),
+  };
+}
+
 /** Build the layout subsystem and the command channel around one bridge host. */
 export async function createShellServices(options: {
   readonly userData: string;
@@ -247,17 +485,54 @@ export async function createShellServices(options: {
   // windowing rule would exist only in its own tests while the shipped shell
   // pushed at event rate. It is passed here rather than defaulted inside the
   // store so the store stays free of host timers and a test can drive the clock.
-  const session = createSessionWiring({
-    store: createSessionStore({
-      ...createBurstScheduler(),
-      // The contact is kept in a cell rather than captured here because the store
-      // hands it out while it is being built, and the adapter around it does not
-      // exist yet. Reading it lazily also means the adapter cannot hold a copy
-      // that stops being the one the store publishes through.
-      onReloadAdvertisement: (advertisement) => {
-        advertisementCell.current = advertisement;
+  //
+  // The store is named rather than inlined because one more writer needs it: a
+  // successful runtime start states the conversation's context ceiling, and the
+  // store's `setContextLimit` is the one place a denominator is filed.
+  // The usage contact, for the same reason as the advertisement above: it is
+  // handed out while the store is being built, and the command path it reads
+  // through is built below. Nothing in this window draws the reading yet -- it
+  // is held here and no channel carries it into the renderer -- but the store has
+  // to be built with the port so the state is actually held when that transport
+  // lands, instead of the section being wired against a promise nobody kept.
+  const usageCell: { current: UsageAggregateContact | null } = { current: null };
+
+  const store = createSessionStore({
+    ...createBurstScheduler(),
+    // The contact is kept in a cell rather than captured here because the store
+    // hands it out while it is being built, and the adapter around it does not
+    // exist yet. Reading it lazily also means the adapter cannot hold a copy
+    // that stops being the one the store publishes through.
+    onReloadAdvertisement: (advertisement) => {
+      advertisementCell.current = advertisement;
+    },
+    // The engine's usage aggregate: one held answer per agent, three states.
+    // The port is late-bound because the store exists before any channel does.
+    usagePort: {
+      send: async (request) => {
+        try {
+          const answer =
+            commandCell.invoke?.(callOf(request)) ?? Promise.resolve(COMMAND_UNAVAILABLE);
+
+          return resultOf(await answer);
+        } catch {
+          return {
+            ok: false,
+            error: {
+              code: "SEND_FAILED",
+              detail: "the command path threw instead of answering",
+            },
+          };
+        }
       },
-    }),
+    },
+    onUsageAggregate: (usage) => {
+      usageCell.current = usage;
+    },
+  });
+
+  const session = createSessionWiring({
+    store,
     send: options.host.send,
     log: options.log,
     reloadAdvertisement: () => advertisementCell.current,
@@ -267,6 +542,13 @@ export async function createShellServices(options: {
     // client is built below, and a claim arrives long after both exist.
     reloadInvoke: (call) => commandCell.invoke?.(call) ?? Promise.resolve(COMMAND_UNAVAILABLE),
   });
+
+  // The listing handler files the rows it fetches into this store, so the snapshot
+  // holds the conversation entities a page's context view reads. The installer is
+  // a call rather than a parameter on that registrar because its one call site is
+  // the runtime shell, which is already at its size limit and cannot grow a
+  // dependency.
+  installConversationListStore(store);
 
   // The bridge's consume hook is installed after registration on purpose: the
   // hook reads a mutable cell there, so a consumer built once the store exists
@@ -339,7 +621,7 @@ export async function createShellServices(options: {
     },
   };
 
-  const command = createCommandLifecycle({
+  const lifecycle = createCommandLifecycle({
     ipc: options.ipc,
     send: options.host.send,
     log: options.log,
@@ -381,6 +663,16 @@ export async function createShellServices(options: {
       }
 
       content.applyPendingApprovals(waiting);
+
+      // A turn ending is the first moment the ledger roll-up can have moved, so
+      // this is the one refresh per turn. The aggregate is per agent and this
+      // process serves one window, so the window's agent is the one to ask; an
+      // agent with no held conversation is no request at all.
+      if (isTurnEnd(change)) {
+        const agentId = currentShellConversation()?.agentId ?? null;
+
+        if (agentId !== null) void usageCell.current?.refresh(agentId);
+      }
     },
     onContentChange: content.ingest,
     // A new engine is taking over: the previous round's advertisement is invalid
@@ -457,6 +749,8 @@ export async function createShellServices(options: {
     },
   });
 
+  const command = withContextWrites(lifecycle, store, options.log);
+
   commandCell.invoke = (call) => command.invoke(call);
 
   // The claim channel outlives engines: a claim is about a pane, and panes do not
@@ -474,6 +768,11 @@ export async function createShellServices(options: {
     // asks for the state instead of assuming it.
     onClaimed: (binding) => {
       session.primeReload(binding);
+
+      // A pane has just bound, which is the moment a page can start showing this
+      // agent's ledger. One read here rather than a poll: the next one is the
+      // turn-end edge above.
+      void usageCell.current?.refresh(binding.agentId);
     },
   });
 
