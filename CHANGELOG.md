@@ -28,6 +28,18 @@ exists for it yet.
 
 ### Added
 
+- **Two composer commands that act on the context window.** In Desktop,
+  `/context-limit <tokens> [--override]` sets this conversation's maximum
+  context window: it changes the engine's setting, writes the result back to
+  local state, and the context page shows the new limit without a restart. With
+  no number it resets to the model catalogue's default; `--override` is the only
+  way past the two guards, a 30000-token floor and the model's own default.
+  `/context pending` reports which prefix changes the conversation registered but
+  has not applied. When a question cannot be answered the page says which of the
+  four reasons applies — this build cannot ask, the engine did not answer, the
+  engine says it does not offer the report, or the memory part could not be read
+  — so none of them is reported as "no changes".
+
 - **The context and cost page shows shapes, not only numbers.** The share of the
   limit is drawn as a bar; the three-part split of the context is drawn as a
   stacked bar with a legend, scaled by the total the engine measured so a
