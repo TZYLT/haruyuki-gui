@@ -14,14 +14,18 @@ import { describe, expect, it } from "vitest";
 import {
   availabilityFromSupport,
   availableCommands,
+  checkContextLimit,
   COMMAND_REGISTRY,
   hasCommandArgs,
   isCommandAvailable,
   isCommandCompletion,
   isCommandPrefix,
   matchCommands,
+  MIN_CONTEXT_WINDOW_TOKENS,
   pageTargetOf,
   parseComposerInput,
+  parseContextLimitArgs,
+  parseContextWindowTokens,
   resolveComposerInput,
   UNKNOWN_COMMAND_AVAILABILITY,
   type CommandAvailability,
@@ -91,6 +95,24 @@ function expectReading(
       expect(reading.kind === "unavailable" && reading.reason, input).toBe("command-unavailable");
       return;
   }
+}
+
+/**
+ * One delivered row, by canonical name.
+ *
+ * A lookup rather than an index: the table is ordered for the menu, so a row
+ * added between two others must not turn every positional assertion below it
+ * into a test of the neighbouring command.
+ *
+ * @param name canonical command name
+ * @returns the row the table delivers for that name
+ */
+function rowOf(name: string): CommandDefinition {
+  const row = COMMAND_REGISTRY.find((entry) => entry.name === name);
+
+  if (row === undefined) throw new Error(`no command named ${name}`);
+
+  return row;
 }
 
 describe("parseComposerInput: drafts that are messages", () => {
@@ -266,6 +288,8 @@ describe("parseComposerInput: a bare slash", () => {
     expect(matchCommands("/", NO_STATUS).map((row) => row.name)).toEqual([
       "compact",
       "context",
+      "context-limit",
+      "context-pending",
       "help",
       "usage",
     ]);
@@ -277,6 +301,8 @@ describe("the delivered command table", () => {
     expect(COMMAND_REGISTRY.map((row) => row.name)).toEqual([
       "compact",
       "context",
+      "context-limit",
+      "context-pending",
       "help",
       "reload",
       "usage",
@@ -284,41 +310,45 @@ describe("the delivered command table", () => {
     expect(COMMAND_REGISTRY.flatMap((row) => row.aliases)).toEqual([]);
   });
 
-  it("refuses arguments on every row", () => {
+  it("refuses arguments on every row that takes none", () => {
     for (const row of COMMAND_REGISTRY) {
+      if (row.name === "context-limit" || row.name === "context-pending") continue;
+
       expect(row.params.kind, row.name).toBe("none");
     }
   });
 
+  it("lets the two context commands read their own words", () => {
+    expect(rowOf("context-limit").params).toEqual({ kind: "accepted" });
+    expect(rowOf("context-pending").params).toEqual({ kind: "accepted" });
+  });
+
   it("classifies the local actions apart from the engine command", () => {
-    expect(COMMAND_REGISTRY[0]?.action).toEqual({
+    expect(rowOf("compact").action).toEqual({ kind: "local", localAction: "compaction" });
+    expect(rowOf("context").action).toEqual({ kind: "local", localAction: "context-page" });
+    expect(rowOf("context-limit").action).toEqual({ kind: "local", localAction: "context-limit" });
+    expect(rowOf("context-pending").action).toEqual({
       kind: "local",
-      localAction: "compaction",
+      localAction: "context-pending",
     });
-    expect(COMMAND_REGISTRY[1]?.action).toEqual({
-      kind: "local",
-      localAction: "context-page",
-    });
-    expect(COMMAND_REGISTRY[2]?.action).toEqual({
-      kind: "local",
-      localAction: "command-list",
-    });
-    expect(COMMAND_REGISTRY[3]?.action).toEqual({ kind: "engine" });
-    expect(COMMAND_REGISTRY[4]?.action).toEqual({
-      kind: "local",
-      localAction: "usage-section",
-    });
+    expect(rowOf("help").action).toEqual({ kind: "local", localAction: "command-list" });
+    expect(rowOf("reload").action).toEqual({ kind: "engine" });
+    expect(rowOf("usage").action).toEqual({ kind: "local", localAction: "usage-section" });
   });
 
   it("requires nothing for a local action and an advertisement for the engine one", () => {
-    expect(COMMAND_REGISTRY[0]?.availability).toEqual({ kind: "always" });
-    expect(COMMAND_REGISTRY[1]?.availability).toEqual({ kind: "always" });
-    expect(COMMAND_REGISTRY[2]?.availability).toEqual({ kind: "always" });
-    expect(COMMAND_REGISTRY[3]?.availability).toEqual({
-      kind: "advertised",
-      name: "reload",
-    });
-    expect(COMMAND_REGISTRY[4]?.availability).toEqual({ kind: "always" });
+    for (const name of [
+      "compact",
+      "context",
+      "context-limit",
+      "context-pending",
+      "help",
+      "usage",
+    ]) {
+      expect(rowOf(name).availability, name).toEqual({ kind: "always" });
+    }
+
+    expect(rowOf("reload").availability).toEqual({ kind: "advertised", name: "reload" });
   });
 });
 
@@ -408,12 +438,16 @@ describe("availability", () => {
     expect(availableCommands(NO_STATUS).map((row) => row.name)).toEqual([
       "compact",
       "context",
+      "context-limit",
+      "context-pending",
       "help",
       "usage",
     ]);
     expect(matchCommands("/", NO_STATUS).map((row) => row.name)).toEqual([
       "compact",
       "context",
+      "context-limit",
+      "context-pending",
       "help",
       "usage",
     ]);
@@ -423,12 +457,16 @@ describe("availability", () => {
     expect(availableCommands(WITHOUT_RELOAD).map((row) => row.name)).toEqual([
       "compact",
       "context",
+      "context-limit",
+      "context-pending",
       "help",
       "usage",
     ]);
     expect(availableCommands(WITH_RELOAD).map((row) => row.name)).toEqual([
       "compact",
       "context",
+      "context-limit",
+      "context-pending",
       "help",
       "reload",
       "usage",
@@ -480,11 +518,11 @@ describe("availability", () => {
 
 describe("menu matching", () => {
   it.each([
-    ["/", ["compact", "context", "help", "reload", "usage"]],
-    ["", ["compact", "context", "help", "reload", "usage"]],
-    ["/c", ["compact", "context"]],
-    ["c", ["compact", "context"]],
-    ["  /co  ", ["compact", "context"]],
+    ["/", ["compact", "context", "context-limit", "context-pending", "help", "reload", "usage"]],
+    ["", ["compact", "context", "context-limit", "context-pending", "help", "reload", "usage"]],
+    ["/c", ["compact", "context", "context-limit", "context-pending"]],
+    ["c", ["compact", "context", "context-limit", "context-pending"]],
+    ["  /co  ", ["compact", "context", "context-limit", "context-pending"]],
     ["/h", ["help"]],
     ["/u", ["usage"]],
     ["/zzz", []],
@@ -579,5 +617,268 @@ describe("completion stops at the command word", () => {
     // not spell -- and the arguments are part of what is kept.
     expect(resolveComposerInput("/COMPACT x", NO_STATUS).kind).toBe("unknown");
     expect(hasCommandArgs("/COMPACT x")).toBe(true);
+  });
+});
+
+describe("reading a context window", () => {
+  it.each([
+    ["200000", 200_000],
+    ["1_000_000", 1_000_000],
+    ["1,000,000", 1_000_000],
+    ["1m", 1_000_000],
+    ["128k", 128_000],
+    ["128K", 128_000],
+    [" 64k ", 64_000],
+    // The separators are stripped wherever they appear, not validated as
+    // grouping: this is the engine's own reading of its own argument.
+    ["2,00k", 200_000],
+  ])("reads %s as %d tokens", (raw, tokens) => {
+    expect(parseContextWindowTokens(raw)).toBe(tokens);
+  });
+
+  it.each([
+    ["", "an empty word"],
+    ["abc", "prose"],
+    ["128kb", "a suffix nobody defined"],
+    ["1.5m", "a fraction"],
+    ["-5", "a sign"],
+    ["128k tokens", "a value with a trailing word"],
+    ["0x100", "hexadecimal"],
+  ])("reads %s as no window (%s)", (raw) => {
+    expect(parseContextWindowTokens(raw)).toBeNull();
+  });
+});
+
+describe("reading /context-limit arguments", () => {
+  it("reads no words as a reset, which is what a bare command asks for", () => {
+    expect(parseContextLimitArgs([])).toEqual({ kind: "reset", override: false });
+  });
+
+  it("carries the override flag on a reset", () => {
+    expect(parseContextLimitArgs(["--override"])).toEqual({ kind: "reset", override: true });
+  });
+
+  it("reads a value, with the flag on either side of it", () => {
+    expect(parseContextLimitArgs(["200k"])).toEqual({
+      kind: "set",
+      tokens: 200_000,
+      override: false,
+    });
+    expect(parseContextLimitArgs(["128k", "--override"])).toEqual({
+      kind: "set",
+      tokens: 128_000,
+      override: true,
+    });
+    expect(parseContextLimitArgs(["--override", "128k"])).toEqual({
+      kind: "set",
+      tokens: 128_000,
+      override: true,
+    });
+  });
+
+  it("names an option it does not know", () => {
+    expect(parseContextLimitArgs(["--force"])).toEqual({
+      kind: "unknown-option",
+      option: "--force",
+    });
+  });
+
+  it("names the option before counting the values", () => {
+    // The engine's own order: an unsupported flag is the request's problem, and
+    // reporting "too many values" for `--force 200k` would hide it.
+    expect(parseContextLimitArgs(["--force", "200k"])).toEqual({
+      kind: "unknown-option",
+      option: "--force",
+    });
+  });
+
+  it("refuses more than one value", () => {
+    expect(parseContextLimitArgs(["1k", "2k"])).toEqual({ kind: "too-many-values" });
+  });
+
+  it("refuses a word that names no window, and keeps it", () => {
+    expect(parseContextLimitArgs(["lots"])).toEqual({ kind: "invalid-value", raw: "lots" });
+  });
+
+  it("refuses zero, which is a number and not a window", () => {
+    expect(parseContextLimitArgs(["0"])).toEqual({ kind: "invalid-value", raw: "0" });
+  });
+});
+
+describe("deciding a context-limit request", () => {
+  it("refuses a window below the floor", () => {
+    expect(checkContextLimit({ kind: "set", tokens: 20_000, override: false }, {})).toEqual({
+      kind: "refused",
+      refusal: { kind: "below-minimum", tokens: 20_000 },
+    });
+  });
+
+  it("applies the floor itself, which is allowed without an override", () => {
+    expect(
+      checkContextLimit({ kind: "set", tokens: MIN_CONTEXT_WINDOW_TOKENS, override: false }, {}),
+    ).toEqual({
+      kind: "applied",
+      tokens: MIN_CONTEXT_WINDOW_TOKENS,
+      reset: false,
+      override: false,
+    });
+  });
+
+  it("applies a window below the floor when the reader overrides it", () => {
+    expect(checkContextLimit({ kind: "set", tokens: 20_000, override: true }, {})).toEqual({
+      kind: "applied",
+      tokens: 20_000,
+      reset: false,
+      override: true,
+    });
+  });
+
+  it("refuses a window above the model's own default", () => {
+    expect(
+      checkContextLimit(
+        { kind: "set", tokens: 300_000, override: false },
+        { defaultWindow: 200_000 },
+      ),
+    ).toEqual({
+      kind: "refused",
+      refusal: { kind: "above-model-default", tokens: 300_000, defaultWindow: 200_000 },
+    });
+  });
+
+  it("applies that same window when the reader overrides it", () => {
+    expect(
+      checkContextLimit(
+        { kind: "set", tokens: 300_000, override: true },
+        { defaultWindow: 200_000 },
+      ),
+    ).toEqual({ kind: "applied", tokens: 300_000, reset: false, override: true });
+  });
+
+  it("applies a window equal to the model's default", () => {
+    expect(
+      checkContextLimit(
+        { kind: "set", tokens: 200_000, override: false },
+        { defaultWindow: 200_000 },
+      ),
+    ).toEqual({ kind: "applied", tokens: 200_000, reset: false, override: false });
+  });
+
+  it("checks the floor before the model ceiling", () => {
+    // Both rules would refuse 20,000 for a model whose default is 200,000; the
+    // floor is the one the sentence has to name, because the flag lifts both.
+    expect(
+      checkContextLimit(
+        { kind: "set", tokens: 20_000, override: false },
+        { defaultWindow: 200_000 },
+      ),
+    ).toEqual({ kind: "refused", refusal: { kind: "below-minimum", tokens: 20_000 } });
+  });
+
+  it("resets to the model's default", () => {
+    expect(
+      checkContextLimit({ kind: "reset", override: false }, { defaultWindow: 200_000 }),
+    ).toEqual({ kind: "applied", tokens: 200_000, reset: true, override: false });
+  });
+
+  it("refuses a reset when no default is known", () => {
+    // Both with and without the flag: the flag lifts ceilings, it does not invent
+    // a window, and a reset to a number nobody can name is a write nobody asked
+    // for.
+    expect(checkContextLimit({ kind: "reset", override: false }, {})).toEqual({
+      kind: "refused",
+      refusal: { kind: "no-default-window" },
+    });
+    expect(checkContextLimit({ kind: "reset", override: true }, {})).toEqual({
+      kind: "refused",
+      refusal: { kind: "no-default-window" },
+    });
+  });
+
+  it("passes a grammar refusal through unchanged", () => {
+    expect(checkContextLimit({ kind: "invalid-value", raw: "lots" }, {})).toEqual({
+      kind: "refused",
+      refusal: { kind: "invalid-value", raw: "lots" },
+    });
+    expect(checkContextLimit({ kind: "too-many-values" }, {})).toEqual({
+      kind: "refused",
+      refusal: { kind: "too-many-values" },
+    });
+    expect(checkContextLimit({ kind: "unknown-option", option: "--force" }, {})).toEqual({
+      kind: "refused",
+      refusal: { kind: "unknown-option", option: "--force" },
+    });
+  });
+});
+
+describe("the context commands as the reader types them", () => {
+  it("reads the two hyphenated names", () => {
+    expectReading("/context-limit", { kind: "command", name: "context-limit" });
+    expectReading("/context-limit 200k", {
+      kind: "command",
+      name: "context-limit",
+      params: ["200k"],
+    });
+    expectReading("/context-pending", { kind: "command", name: "context-pending" });
+    expectReading("/context-pending full", {
+      kind: "command",
+      name: "context-pending",
+      params: ["full"],
+    });
+  });
+
+  it("routes the engine interface's own spelling to the same row", () => {
+    // One row and one sentence in the menu, two accepted spellings: the word the
+    // menu offers and the word the engine's documentation uses.
+    expectReading("/context limit 200k --override", {
+      kind: "command",
+      name: "context-limit",
+      params: ["200k", "--override"],
+    });
+    expectReading("/context limit", { kind: "command", name: "context-limit" });
+    expectReading("/context pending", { kind: "command", name: "context-pending" });
+  });
+
+  it("leaves a word that names no command with the command it followed", () => {
+    // `/context` takes no arguments, so this is the grammar's refusal and not a
+    // silent send: the draft stays, and the reader is told to drop the words.
+    expectReading("/context page", {
+      kind: "invalid-params",
+      name: "context",
+      params: ["page"],
+    });
+    expectReading("/context limits", {
+      kind: "invalid-params",
+      name: "context",
+      params: ["limits"],
+    });
+  });
+
+  it("leaves the two rows local, so no advertisement can hide them", () => {
+    expectReading("/context-limit", { kind: "command", name: "context-limit" }, WITHOUT_RELOAD);
+    expectReading("/context-pending", { kind: "command", name: "context-pending" }, WITHOUT_RELOAD);
+  });
+
+  it("offers both in the menu, and narrows by prefix", () => {
+    const all = availableCommands(NO_STATUS).map((row) => row.name);
+
+    expect(all).toContain("context-limit");
+    expect(all).toContain("context-pending");
+    expect(matchCommands("/context-l", NO_STATUS).map((row) => row.name)).toEqual([
+      "context-limit",
+    ]);
+    expect(matchCommands("/context-p", NO_STATUS).map((row) => row.name)).toEqual([
+      "context-pending",
+    ]);
+    expect(matchCommands("/c", NO_STATUS).map((row) => row.name)).toEqual([
+      "compact",
+      "context",
+      "context-limit",
+      "context-pending",
+    ]);
+  });
+
+  it("opens no page, because neither command is a destination", () => {
+    expect(pageTargetOf("context-limit")).toBeNull();
+    expect(pageTargetOf("context-pending")).toBeNull();
   });
 });

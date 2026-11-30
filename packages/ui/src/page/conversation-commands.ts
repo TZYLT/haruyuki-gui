@@ -32,9 +32,14 @@
  *     or alias, case-sensitively. A word that fits the grammar but nobody
  *     registered is unknown; it is not a message, so the reader keeps the text
  *     and may still send it explicitly.
- *   - Everything after the first run of whitespace is the argument list. Every
- *     command delivered here refuses arguments, and a refused argument is not a
- *     message: nothing runs and the draft stays where it is.
+ *   - Everything after the first run of whitespace is the argument list. A row
+ *     that takes no arguments refuses them, and a refused argument is not a
+ *     message: nothing runs and the draft stays where it is. The context window
+ *     command takes words, and its words are judged by the command rather than
+ *     by the grammar: "29k" is a well formed argument whose value is a result
+ *     the reader has to see, not a refusal a parser can decide. That command
+ *     also answers its engine-text spelling (`/context limit ...`), which is
+ *     routed to the same row instead of becoming a second table entry.
  *   - Availability is consulted last. "This command takes no arguments" is
  *     therefore answered the same way whether or not the runtime advertises the
  *     command, and an unknown advertisement never hides a local action.
@@ -44,19 +49,29 @@ import type { PageId } from "./contract.js";
 import { parseCompactionEntry } from "./pages/compaction-entry.js";
 
 /** The commands this build offers, named by their canonical spelling. */
-export type CommandName = "compact" | "context" | "help" | "reload" | "usage";
+export type CommandName =
+  "compact" | "context" | "context-limit" | "context-pending" | "help" | "reload" | "usage";
 
 /**
  * What a local command runs.
  *
  * `compaction` is the existing compression panel; `command-list` is the list the
  * completion menu and the help command share; `context-page` opens the context
- * and cost page and `usage-section` opens it at its usage section. Local means
- * the page can act without asking the engine, so no advertisement can hide it --
- * and, for the two reading commands, nothing is sent: the reader asked to look
- * at a page, not to say something in the conversation.
+ * and cost page and `usage-section` opens it at its usage section; and
+ * `context-limit` / `context-pending` are the two commands that are not a page
+ * at all -- one asks to change the window the engine keeps, the other asks what
+ * prefix changes are registered but not applied. Local means the page can decide
+ * without asking the engine first, so no advertisement can hide it -- and nothing
+ * is sent for any of them: the reader asked a question of the tool, not to say
+ * something in the conversation.
  */
-export type LocalCommandAction = "compaction" | "command-list" | "context-page" | "usage-section";
+export type LocalCommandAction =
+  | "compaction"
+  | "command-list"
+  | "context-limit"
+  | "context-page"
+  | "context-pending"
+  | "usage-section";
 
 /**
  * The page a local action opens, and the section it asks that page for.
@@ -78,10 +93,14 @@ export interface CommandPageTarget {
 /**
  * How a command treats the text after its name.
  *
- * One member today, and the union exists so a later accepted argument is an
- * addition here rather than a second reading in a consumer.
+ * `none` refuses every argument: "this command takes no words" is a property of
+ * the grammar, and it is answered before availability so a runtime that has not
+ * spoken cannot change it. `accepted` hands the words to the row's own reader --
+ * {@link parseContextLimitArgs} for the context window -- because whether a word
+ * is good news depends on facts the grammar does not have: the model's default
+ * window and the minimum this build will apply without an override.
  */
-export type CommandParamsRule = { readonly kind: "none" };
+export type CommandParamsRule = { readonly kind: "none" } | { readonly kind: "accepted" };
 
 /** Who performs a command once it is accepted. */
 export type CommandAction =
@@ -184,7 +203,10 @@ export type CommandRefusalReason = "param-not-allowed" | "unknown-command" | "co
  * The command table delivered by this build, in menu order.
  *
  * A row is added when a command has a real destination: a name whose action is
- * still being designed belongs in nobody's menu.
+ * still being designed belongs in nobody's menu. The two context rows were added
+ * with their argument reader and their policy, not with a page to open, because
+ * what they answer ("set to 200,000", "this engine reports no pending prefix
+ * changes") is the destination.
  */
 export const COMMAND_REGISTRY: readonly CommandDefinition[] = [
   {
@@ -199,6 +221,20 @@ export const COMMAND_REGISTRY: readonly CommandDefinition[] = [
     aliases: [],
     params: { kind: "none" },
     action: { kind: "local", localAction: "context-page" },
+    availability: { kind: "always" },
+  },
+  {
+    name: "context-limit",
+    aliases: [],
+    params: { kind: "accepted" },
+    action: { kind: "local", localAction: "context-limit" },
+    availability: { kind: "always" },
+  },
+  {
+    name: "context-pending",
+    aliases: [],
+    params: { kind: "accepted" },
+    action: { kind: "local", localAction: "context-pending" },
     availability: { kind: "always" },
   },
   {
@@ -232,6 +268,10 @@ export const COMMAND_REGISTRY: readonly CommandDefinition[] = [
  * rows above are ordered by name; this is ordered by what the reader sees, which
  * is why it is a function and not a field on every row.
  *
+ * `null` is "this action does not move the page". For the two context commands
+ * that is the point of them: one changes a setting and the other reports what a
+ * backend knows, and neither is a destination the reader can be sent to.
+ *
  * @param action the local action a matched row carries
  * @returns the destination, or `null` for an action that stays in the page
  */
@@ -243,8 +283,221 @@ export function pageTargetOf(action: LocalCommandAction): CommandPageTarget | nu
       return { pageId: "context", section: "usage" };
     case "compaction":
     case "command-list":
+    case "context-limit":
+    case "context-pending":
       return null;
   }
+}
+
+/**
+ * The context-window policy, as values.
+ *
+ * What `/context-limit` means is decided here and nowhere else: the grammar hands
+ * over the words, this section says whether they name a window, whether that
+ * window may be applied, and what a bare request means. The engine's own text
+ * interface decides the same questions in its own module, and the rules below are
+ * copied from it deliberately rather than approximated: a page that applied
+ * 20,000 tokens where the engine refuses anything under 30,000 would let a reader
+ * make a conversation unusable from its own composer.
+ *
+ * Three rules, in the order they are applied:
+ *
+ * 1. **Words, not prose.** A value is an integer with optional `_` or `,`
+ *    separators and an optional `k`/`m` suffix, so `1_000_000`, `1,000,000`,
+ *    `1m` and `128k` all name a window. The separators are stripped wherever they
+ *    appear rather than validated as grouping, which is the engine's own reading:
+ *    `2,00k` is 200k here and 200k there.
+ * 2. **A floor, unless overridden.** Below {@link MIN_CONTEXT_WINDOW_TOKENS} the
+ *    request is refused with a reason; the override flag is the reader saying
+ *    they meant it, and it is also the only way past the model's own default.
+ * 3. **No words means reset.** A bare `/context-limit` restores the model
+ *    catalogue's default window -- a fact the caller has to supply, so a caller
+ *    without one is refused rather than guessed at.
+ *
+ * Nothing here writes anything: the change leaves as a value and the layer that
+ * owns the engine and the store performs it.
+ */
+export const MIN_CONTEXT_WINDOW_TOKENS = 30_000;
+
+/** The one word that lifts the floor and the model ceiling. */
+export const CONTEXT_LIMIT_OVERRIDE_FLAG = "--override";
+
+/** What one argument list asked for: a window, or a reset to the model's own. */
+export type ContextLimitAsk =
+  | { readonly kind: "set"; readonly tokens: number; readonly override: boolean }
+  | { readonly kind: "reset"; readonly override: boolean };
+
+/**
+ * Why an argument list names no request at all.
+ *
+ * Grammar-level refusals carry data rather than sentences: the display layer owns
+ * the wording, and a code it cannot translate is a missing key rather than a
+ * silent nothing. `invalid-value` keeps the word the reader typed, because the
+ * sentence that helps them quotes it back.
+ */
+export type ContextLimitArgumentRefusal =
+  | { readonly kind: "invalid-value"; readonly raw: string }
+  | { readonly kind: "unknown-option"; readonly option: string }
+  | { readonly kind: "too-many-values" };
+
+/** One argument list, read. */
+export type ContextLimitReading = ContextLimitAsk | ContextLimitArgumentRefusal;
+
+/**
+ * Read one token count, or `null` when the word is not one.
+ *
+ * The four accepted spellings are the engine interface's own, and everything else
+ * is refused rather than coerced: `parseInt("128k tokens")` would give 128, which
+ * is a window nobody asked for.
+ *
+ * @param raw one word from the argument list
+ * @returns the token count it names, or `null` when it names none
+ */
+export function parseContextWindowTokens(raw: string): number | null {
+  const cleaned = raw.trim().replace(/_/g, "").replace(/,/g, "");
+  const match = /^(\d+)([kKmM]?)$/.exec(cleaned);
+
+  if (match === null) return null;
+
+  const base = Number.parseInt(match[1] ?? "", 10);
+
+  if (!Number.isSafeInteger(base)) return null;
+
+  const suffix = (match[2] ?? "").toLowerCase();
+  const multiplier = suffix === "m" ? 1_000_000 : suffix === "k" ? 1_000 : 1;
+  const tokens = base * multiplier;
+
+  return Number.isSafeInteger(tokens) ? tokens : null;
+}
+
+/**
+ * Read the words after `/context-limit`.
+ *
+ * Order matters, and it is the engine's order: an unknown option is named before
+ * the values are counted, so `--force 200k` reports the option rather than a
+ * count, and the override flag on its own is a reset that carries the flag.
+ *
+ * @param params the argument words, already split
+ * @returns the request they name, or the reason they name none
+ */
+export function parseContextLimitArgs(params: readonly string[]): ContextLimitReading {
+  const values: string[] = [];
+  let override = false;
+
+  for (const word of params) {
+    if (word === CONTEXT_LIMIT_OVERRIDE_FLAG) {
+      override = true;
+    } else if (word.startsWith("--")) {
+      return { kind: "unknown-option", option: word };
+    } else {
+      values.push(word);
+    }
+  }
+
+  if (values.length > 1) return { kind: "too-many-values" };
+  if (values.length === 0) return { kind: "reset", override };
+
+  const raw = values[0] ?? "";
+  const tokens = parseContextWindowTokens(raw);
+
+  // Zero is a number and a window no conversation can be answered at, so it is
+  // refused with the word the reader typed rather than applied as a ceiling.
+  return tokens === null || tokens <= 0
+    ? { kind: "invalid-value", raw }
+    : { kind: "set", tokens, override };
+}
+
+/**
+ * What the caller knows about this conversation's model.
+ *
+ * The default window is the model catalogue's own answer for the model in use,
+ * and it is the caller's fact: this layer has never seen a model catalogue, a
+ * model listing or an agent record. Absent is a real state -- a model nobody
+ * knows -- and in it both the reset and the ceiling are refused instead of
+ * invented, because a reset to a window nobody can name is a write the reader
+ * did not ask for.
+ */
+export interface ContextLimitModelFacts {
+  readonly defaultWindow?: number;
+}
+
+/** Why a well formed request was not applied. */
+export type ContextLimitRefusal =
+  | ContextLimitArgumentRefusal
+  | { readonly kind: "below-minimum"; readonly tokens: number }
+  | {
+      readonly kind: "above-model-default";
+      readonly tokens: number;
+      readonly defaultWindow: number;
+    }
+  | { readonly kind: "no-default-window" };
+
+/**
+ * What a caller should do with one request.
+ *
+ * `applied` is the change to perform. `reset` says the window is the model's
+ * default rather than one the reader typed, which is the difference the receipt
+ * has to state, and `override` says the reader lifted the ceilings themselves.
+ * `refused` is the reason the reader must be shown.
+ */
+export type ContextLimitVerdict =
+  | {
+      readonly kind: "applied";
+      readonly tokens: number;
+      readonly reset: boolean;
+      readonly override: boolean;
+    }
+  | { readonly kind: "refused"; readonly refusal: ContextLimitRefusal };
+
+/**
+ * Decide one request against what the caller knows about the model.
+ *
+ * The two refusals that depend on an override are the engine's own rules: a reset
+ * is validated by nothing, because the default it restores is already the number
+ * the catalogue states.
+ *
+ * @param reading what the argument list asked for
+ * @param facts the model's default window, when the caller knows it
+ * @returns the change to perform, or the reason it is refused
+ */
+export function checkContextLimit(
+  reading: ContextLimitReading,
+  facts: ContextLimitModelFacts,
+): ContextLimitVerdict {
+  if (
+    reading.kind === "invalid-value" ||
+    reading.kind === "unknown-option" ||
+    reading.kind === "too-many-values"
+  ) {
+    return { kind: "refused", refusal: reading };
+  }
+
+  if (reading.kind === "reset") {
+    return facts.defaultWindow === undefined
+      ? { kind: "refused", refusal: { kind: "no-default-window" } }
+      : { kind: "applied", tokens: facts.defaultWindow, reset: true, override: reading.override };
+  }
+
+  if (!reading.override && reading.tokens < MIN_CONTEXT_WINDOW_TOKENS) {
+    return { kind: "refused", refusal: { kind: "below-minimum", tokens: reading.tokens } };
+  }
+
+  if (
+    !reading.override &&
+    facts.defaultWindow !== undefined &&
+    reading.tokens > facts.defaultWindow
+  ) {
+    return {
+      kind: "refused",
+      refusal: {
+        kind: "above-model-default",
+        tokens: reading.tokens,
+        defaultWindow: facts.defaultWindow,
+      },
+    };
+  }
+
+  return { kind: "applied", tokens: reading.tokens, reset: false, override: reading.override };
 }
 
 /** A draft that is not command mode, so it is sent as an ordinary message. */
@@ -392,6 +645,41 @@ function commandIndex(
   return index;
 }
 
+/**
+ * The argument spelling of a command, when the engine's own text interface spells
+ * one that way.
+ *
+ * `/context limit 200k` and `/context-limit 200k` must be the same command, and
+ * only one of the two is a row: the menu offers the hyphenated name, because a
+ * list that also offered `/context limit ...` would describe one action twice,
+ * while accepting a spelling the menu never shows costs the reader nothing.
+ * Routing happens here, once, so a reader who learned the command from the
+ * engine's documentation is not told the word does not exist -- and so no second
+ * table entry, alias or description has to be kept in step with the first.
+ *
+ * Only the first word is considered. A flag cannot collide with a command name,
+ * because a name carries no leading hyphen, and a word that names no row is left
+ * where it is: `/context page` stays an argument of `/context`, which refuses it.
+ *
+ * @param definition the row the typed word matched
+ * @param params the argument words that followed it
+ * @param index the table, indexed by canonical name and alias
+ * @returns the row to run and the words that row receives
+ */
+function routeArgumentSpelling(
+  definition: CommandDefinition,
+  params: readonly string[],
+  index: ReadonlyMap<string, CommandDefinition>,
+): { readonly definition: CommandDefinition; readonly params: readonly string[] } {
+  if (definition.name !== "context" || params.length === 0) return { definition, params };
+
+  const candidate = index.get(`context-${params[0] ?? ""}`);
+
+  return candidate === undefined
+    ? { definition, params }
+    : { definition: candidate, params: params.slice(1) };
+}
+
 /** Split the text after a command name into argument words. */
 function paramsOf(args: string): readonly string[] {
   return args === "" ? [] : args.split(/\s+/);
@@ -432,9 +720,10 @@ export function parseComposerInput(
   // route, run or send.
   if (reading.token === "") return { kind: "incomplete", raw: reading.raw };
 
-  const definition = commandIndex(registry).get(reading.token);
+  const index = commandIndex(registry);
+  const matched = index.get(reading.token);
 
-  if (definition === undefined) {
+  if (matched === undefined) {
     return {
       kind: "unknown",
       reason: "unknown-command",
@@ -443,7 +732,8 @@ export function parseComposerInput(
     };
   }
 
-  const params = paramsOf(reading.args);
+  const routed = routeArgumentSpelling(matched, paramsOf(reading.args), index);
+  const { definition, params } = routed;
 
   // Arguments are checked before availability so "this command takes none" is a
   // property of the grammar, not of whether the runtime happens to advertise it.

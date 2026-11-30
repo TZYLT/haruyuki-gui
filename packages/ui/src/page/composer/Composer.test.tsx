@@ -322,6 +322,12 @@ describe("Composer command completion", () => {
     expect(highlighted()).toBe("context");
 
     press("ArrowDown");
+    expect(highlighted()).toBe("context-limit");
+
+    press("ArrowDown");
+    expect(highlighted()).toBe("context-pending");
+
+    press("ArrowDown");
     expect(highlighted()).toBe("help");
 
     press("ArrowDown");

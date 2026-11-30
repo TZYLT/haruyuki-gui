@@ -19,10 +19,67 @@ import { useMemo } from "react";
 
 import { useT } from "../../i18n/index.js";
 import {
+  checkContextLimit,
   pageTargetOf,
+  parseContextLimitArgs,
   type CommandName,
+  type ContextLimitRefusal,
   type LocalCommandAction,
 } from "../conversation-commands.js";
+
+/**
+ * A context-window change, as the host receives it.
+ *
+ * `reset` separates "the model's own default" from "a number the reader typed",
+ * because the receipt for the two is different and a host that could not tell
+ * would report a window the reader never named. `override` says the reader lifted
+ * the floor themselves, which the receipt states too.
+ */
+export interface ContextLimitChange {
+  readonly tokens: number;
+  readonly reset: boolean;
+  readonly override: boolean;
+}
+
+/**
+ * The context-window write, when the host has one.
+ *
+ * The model's default window is the host's fact, not the page's: a page has never
+ * seen a model catalogue, a listing or an agent record. Absent, the reset and the
+ * ceiling are both refused instead of guessed -- a reset to a window nobody can
+ * name is a write the reader did not ask for.
+ *
+ * `apply` owns the engine call *and* the store writeback. That pairing is the
+ * whole contract: a host that told the engine and left the store with the old
+ * figure would leave the context page dividing by a ceiling the conversation no
+ * longer has, which is the one inconsistency a reader notices immediately.
+ */
+export interface ContextLimitSeam {
+  readonly defaultWindow?: number;
+  readonly apply: (change: ContextLimitChange) => void;
+}
+
+/** The pending-prefix report, when this build can read one at all. */
+export interface ContextPendingSeam {
+  readonly report: () => void;
+}
+
+/** What one local action did, so a caller can say something instead of guessing. */
+export type LocalActionOutcome =
+  | { readonly kind: "done" }
+  | { readonly kind: "none" }
+  | {
+      readonly kind: "unsupported";
+      readonly reason: "context-limit-unwired" | "context-pending-unavailable";
+    }
+  | {
+      readonly kind: "context-limit-applied";
+      readonly tokens: number;
+      readonly reset: boolean;
+      readonly override: boolean;
+    }
+  | { readonly kind: "context-limit-refused"; readonly refusal: ContextLimitRefusal }
+  | { readonly kind: "context-pending-requested" };
 
 /** What one local action needs from the page it was typed into. */
 export interface LocalActionSeams {
@@ -32,6 +89,19 @@ export interface LocalActionSeams {
   readonly openPage?: (pageId: string, params?: Record<string, unknown>) => void;
   /** Ask the host for a compaction; absent when that entry is not wired. */
   readonly onCompaction?: () => void;
+  /**
+   * The words after the command name, as the reader typed them.
+   *
+   * Absent when the host's command path knows only the action and not the line.
+   * A missing argument list and a deliberately empty one are different requests --
+   * the second is a reset -- so the context commands answer "not available here"
+   * rather than reading silence as a reset.
+   */
+  readonly commandWords?: readonly string[];
+  /** The context-window write; absent until the host has a settings route for it. */
+  readonly contextLimit?: ContextLimitSeam;
+  /** The pending-prefix reader; absent because no engine capability offers one. */
+  readonly contextPending?: ContextPendingSeam;
   /** Empty the box the command was typed into. */
   readonly clearDraft: () => void;
   /** Open the command list the menu shares. */
@@ -41,38 +111,124 @@ export interface LocalActionSeams {
 /**
  * Run one accepted local action.
  *
- * Nothing here sends: a local action either moves the page or opens a panel, so
- * a reader who typed a command never says something they did not mean. A branch
- * whose host verb is missing does nothing at all rather than refusing -- the
- * draft stays exactly where the reader left it, and no line appears to explain a
- * command that was never a request.
+ * Nothing here sends: a local action either moves the page, applies a setting the
+ * host was wired for, or opens a panel, so a reader who typed a command never
+ * says something they did not mean. A branch whose host verb is missing does
+ * nothing at all rather than refusing -- the draft stays exactly where the reader
+ * left it, and no line appears to explain a command that was never a request.
+ *
+ * The two context commands are the exception, and they are why this returns an
+ * outcome: a window the reader asked to change is not a page they can see open,
+ * so silence would be indistinguishable from success. Each one answers with what
+ * it did, and a caller that cannot draw the sentence yet draws nothing -- which
+ * is a missing display, not a claim that the change happened.
  *
  * @param action the local action a matched row carries
  * @param seams the page verbs and the one conversation it knows
+ * @returns what the action did, for a caller that wants to say so
  */
-export function runLocalAction(action: LocalCommandAction, seams: LocalActionSeams): void {
+export function runLocalAction(
+  action: LocalCommandAction,
+  seams: LocalActionSeams,
+): LocalActionOutcome {
   if (action === "command-list") {
     seams.clearDraft();
     seams.openCommandMenu();
 
-    return;
+    return { kind: "done" };
   }
 
   if (action === "compaction") {
-    if (seams.onCompaction === undefined || seams.conversationId === null) return;
+    if (seams.onCompaction === undefined || seams.conversationId === null) return { kind: "none" };
 
     seams.onCompaction();
     seams.clearDraft();
 
-    return;
+    return { kind: "done" };
   }
+
+  if (action === "context-limit") return applyContextLimit(seams);
+  if (action === "context-pending") return requestContextPending(seams);
 
   const target = pageTargetOf(action);
 
-  if (target === null || seams.openPage === undefined) return;
+  if (target === null || seams.openPage === undefined) return { kind: "none" };
 
   seams.openPage(target.pageId, destinationParams(target.section, seams.conversationId));
   seams.clearDraft();
+
+  return { kind: "done" };
+}
+
+/**
+ * Apply one `/context-limit` request, or say why it was not applied.
+ *
+ * The policy is the table's, not this module's: the words are read and the floor
+ * and the model ceiling are checked by `checkContextLimit`, so the refusal a
+ * reader sees here is the same one the engine's own interface would give.
+ *
+ * A refusal leaves the draft alone. The reason names something the reader can
+ * change -- the number, the flag, or the model -- and clearing the line would
+ * make them retype it to fix a typo the sentence just quoted back.
+ *
+ * @param seams the page verbs, the words, and the host's write
+ * @returns the change that was applied, or the reason none was
+ */
+function applyContextLimit(seams: LocalActionSeams): LocalActionOutcome {
+  const words = seams.commandWords;
+  const seam = seams.contextLimit;
+
+  // Two different absences, one answer: without the words there is no request to
+  // judge, and without a write there is nowhere to put one. Neither is a reset.
+  if (words === undefined || seam === undefined) {
+    return { kind: "unsupported", reason: "context-limit-unwired" };
+  }
+
+  const facts: { defaultWindow?: number } = {};
+
+  if (seam.defaultWindow !== undefined) facts.defaultWindow = seam.defaultWindow;
+
+  const verdict = checkContextLimit(parseContextLimitArgs(words), facts);
+
+  if (verdict.kind === "refused") {
+    return { kind: "context-limit-refused", refusal: verdict.refusal };
+  }
+
+  seam.apply({ tokens: verdict.tokens, reset: verdict.reset, override: verdict.override });
+  seams.clearDraft();
+
+  return {
+    kind: "context-limit-applied",
+    tokens: verdict.tokens,
+    reset: verdict.reset,
+    override: verdict.override,
+  };
+}
+
+/**
+ * Ask for the pending-prefix report, or say this build cannot produce one.
+ *
+ * The honest answer is the code `context-pending-unavailable`, not an empty
+ * report: no engine capability describes "what prefix changes are registered but
+ * not applied", so a list this page made up would be a claim about the frozen
+ * prefix that nothing checked. `conversation.recompile` is the only related
+ * capability the engine publishes, and it *applies* those changes -- it answers
+ * nothing about what is waiting, which is why it is not used to fake a report.
+ *
+ * @param seams the page verbs and the reader, when this build has one
+ * @returns the request that was made, or the reason none could be
+ */
+function requestContextPending(seams: LocalActionSeams): LocalActionOutcome {
+  const seam = seams.contextPending;
+
+  if (seam === undefined) {
+    return { kind: "unsupported", reason: "context-pending-unavailable" };
+  }
+
+  seam.report();
+  seams.clearDraft();
+
+  return { kind: "context-pending-requested" };
 }
 
 /**
@@ -119,6 +275,10 @@ export function useCommandDescriptions(): Partial<Record<CommandName, string>> {
       help: t("page.composer.slashHelpDesc"),
       reload: t("page.composer.slashReloadDesc"),
       usage: t("page.composer.slashUsageDesc"),
+      // The two context commands are in the table and therefore in the menu, and
+      // their sentences wait on their own catalogue keys. The map is partial for
+      // exactly this case: a row with no sentence is drawn with none, rather than
+      // borrowing the sentence of the page it is not.
     }),
     [t],
   );
