@@ -1,0 +1,57 @@
+/* The page tray: the window's leftmost column of page entry points.
+
+   The width is a literal 32px rather than a spacing token on purpose. The strip
+   has to stay exactly one icon wide, and a token that happens to be 32px today
+   would silently widen it the day the scale is retuned -- the same reason the
+   side rails state their own widths. `border-box` keeps that 32px the *outer*
+   width: the column is measured from the window's edge, so padding and the
+   separator must come out of the 32 rather than add to it. */
+
+.hz-tray {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  width: 32px;
+  min-height: 0;
+  padding: var(--ui-space-2) 0;
+  border-inline-end: 1px solid var(--ui-color-neutral-3);
+}
+
+.hz-tray__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A square entry filling the strip's inner width: the whole square is the hit
+   area, which is what makes a one-icon column usable at all. */
+.hz-tray__entry {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ui-radius-1);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.hz-tray__entry:hover {
+  background: var(--ui-color-surface-3);
+}
+
+/* Keyboard-only, and never suppressed. The strip is reached by Tab, so an entry
+   without a ring is an entry a keyboard user cannot see they are standing on.
+   `currentColor` keeps the ring in the theme's foreground instead of adding a
+   colour of its own. */
+.hz-tray__entry:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}

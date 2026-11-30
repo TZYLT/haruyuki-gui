@@ -69,6 +69,7 @@ import { docEquals, toDockview, toLayoutDoc } from "./layout/map.js";
 import { PageHost } from "./PageHost.js";
 import { PageTab } from "./PageTab.js";
 import { PagePicker } from "./PagePicker.js";
+import { PageTray } from "./PageTray.js";
 import { CompactSideRail, SideRail, type SideRailSide } from "./SideRail.js";
 import type { DockPageDefinition, DockPlacement, OpenTarget } from "./types.js";
 
@@ -381,6 +382,25 @@ export function AppFrame(props: AppFrameProps): ReactElement {
     }
 
     openPage(pageId, undefined, side === "left" ? "side-left" : "side-right");
+  };
+
+  /**
+   * {@link focusOrOpen}'s rule with the main area as the destination: a tray
+   * entry is not a rail entry, and the terminal may be open several times, so an
+   * open page is focused rather than opened a second time.
+   *
+   * @param pageId the page the tray entry names
+   */
+  const openFromTray = (pageId: string): void => {
+    const api = apiRef.current;
+    const existing = api === null ? undefined : firstInstanceOf(api.panels, pageId);
+
+    if (existing !== undefined) {
+      existing.api.setActive();
+      return;
+    }
+
+    openPage(pageId, undefined, "main");
   };
 
   /**
@@ -850,6 +870,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
           />
         )}
         <div className={compact ? "hz-frame hz-frame--compact" : "hz-frame"}>
+          <PageTray onOpen={openFromTray} />
           {pickerOpen ? (
             <div className="hz-frame__picker">
               <PagePicker onOpen={() => setPickerOpen(false)} />

@@ -28,6 +28,10 @@ exists for it yet.
 
 ### Added
 
+- **A page launcher strip in Desktop.** The window's leftmost column now holds
+  fixed page entry points: the terminal and settings. Clicking an entry whose
+  page is already open brings its tab forward instead of opening a second copy.
+
 - **Settings in Desktop and VS Code.** Connect DeepSeek with an API key,
   pick an engine-listed model and select or create an agent before opening the
   conversation composer. The settings page also lets you choose an engine home
