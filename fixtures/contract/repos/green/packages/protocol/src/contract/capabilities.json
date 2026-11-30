@@ -101,6 +101,15 @@
       "notes": "wire compaction_prepare returns a prepare_id plus the topic report that feeds the cut-point picker; the preview lives in listener memory only"
     },
     {
+      "name": "context.pending",
+      "wire": "context_pending",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire context_pending reads the prefix changes one conversation has registered but not applied; a backend without a frozen prefix answers success=false with not_supported instead of an empty report, and a report whose memory.reachable is false means the memory delta is unknown rather than clean"
+    },
+    {
       "name": "conversation.create",
       "wire": "conversation_create",
       "since": "0.6.0",

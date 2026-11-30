@@ -51,8 +51,8 @@ const SNAPSHOT_PATH = path.join(REPO_ROOT, ...SNAPSHOT_FILE.split("/"));
 const CAPABILITIES_PATH = path.join(REPO_ROOT, ...CAPABILITIES_FILE.split("/"));
 
 /** Locked facts for the committed data. */
-const LOCKED_TOTAL = 74;
-const LOCKED_DETAIL = 73;
+const LOCKED_TOTAL = 75;
+const LOCKED_DETAIL = 74;
 
 /** @type {any} */
 const SNAPSHOT = JSON.parse(readFileSync(SNAPSHOT_PATH, "utf8"));
