@@ -448,6 +448,7 @@ function ConversationPage(props: ConversationPageProps) {
       writeDraft: transport.writeDraft,
       ...(transport.liveDrafts === undefined ? {} : { liveDrafts: transport.liveDrafts }),
       ...(transport.reload === undefined ? {} : { reload: transport.reload }),
+      ...(transport.contextLimit === undefined ? {} : { contextLimit: transport.contextLimit }),
       // The reading commands' one host verb. A page that opened another page
       // itself would be a second navigation policy beside the host's.
       openPage: props.openPage,
@@ -841,6 +842,11 @@ function ConversationPage(props: ConversationPageProps) {
                without being able to type into it. */
             locked={props.active === false}
           />
+          {/* A window the reader changed is not a page they can see open, so this
+              is the whole answer, and it goes where the line was typed. */}
+          {live.contextLimitReceipt === null ? null : (
+            <div role="status">{live.contextLimitReceipt}</div>
+          )}
           <ConversationCommandFeedback live={live} />
           <Composer
             inputRef={composerInput}

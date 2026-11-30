@@ -77,6 +77,8 @@ import {
   installConversationListStore,
 } from "./runtime/page-channels.js";
 import { registerUsageIpc } from "./usage/ipc.js";
+import { registerContextLimitIpc } from "./runtime/context-limit-action.js";
+import { registerContextPendingIpc } from "./runtime/context-pending.js";
 
 /** What the composition root keeps for the app's lifetime. */
 export interface ShellServices {
@@ -830,6 +832,26 @@ export async function createShellServices(options: {
     currentScope: currentShellConversation,
     generation: currentSettingsGeneration,
     log: options.log,
+  });
+
+  // The context window's one write, mounted beside the settings verbs it shares a
+  // dispatcher with. Its own route rather than one more settings action because
+  // The agent-update capability is settings-only on the renderer's channel, while
+  // reachable from an ordinary conversation pane.
+  registerContextLimitIpc({
+    ipc: options.ipc,
+    invoke: (call) => command.invoke(call),
+    store,
+    log: options.log,
+  });
+
+  // The pending-prefix report: one read, answered from the same command client.
+  // It is a route of its own because the engine's refusal (a backend without a
+  // frozen prefix answers `not_supported`) must reach the page as "nobody could
+  // answer", and an empty payload would read as "nothing is waiting".
+  registerContextPendingIpc({
+    ipc: options.ipc,
+    invoke: (call) => command.invoke(call),
   });
 
   const services: ShellServices = {

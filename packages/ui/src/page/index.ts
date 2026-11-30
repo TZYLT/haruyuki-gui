@@ -60,6 +60,9 @@ export {
 } from "./conversation-transport.js";
 export type {
   CompactionTransport,
+  ContextLimitTransport,
+  ContextLimitWrite,
+  ContextLimitWriteResult,
   ReloadCommandResult,
   ReloadCommandState,
   ReloadTransport,
@@ -145,7 +148,14 @@ export {
   missingParts,
   partFigure,
   partShareOf,
+  readUsageReply,
+  readUsageSnapshot,
   shareToShow,
+  USAGE_COPY,
+  USAGE_GRAIN,
+  USAGE_TOTAL_COUNTERS,
+  usagePresentationOf,
+  usageTotalOf,
   useContextPageInjection,
   type ContextCompactionEntry,
   type ContextPageInjection,
@@ -155,6 +165,10 @@ export {
   type ContextPartName,
   type ContextPartsReading,
   type ContextReading,
+  type UsageCounterReading,
+  type UsageGrain,
+  type UsagePresentation,
+  type UsageSnapshot,
   type UsageState,
 } from "./context/index.js";
 export {

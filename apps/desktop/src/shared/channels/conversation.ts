@@ -48,6 +48,23 @@ export const CONVERSATION_CHANNEL_NAMES = Object.freeze({
    *   keeps its shape.
    */
   conversationBind: "bridge:control.conversation.bind",
+  /**
+   * Writing one conversation's context window.
+   *
+   * Its own route rather than a generic command call because the capability that
+   * writes an agent's settings is one the renderer is not allowed to name: the
+   * settings guard refuses it on the command channel, and it must,
+   * because that capability rewrites an agent rather than a window. The narrow
+   * action in the main process issues it instead, after checking that the
+   * conversation this pane claims is the one the write is for.
+   *
+   * The conversation-update capability -- the other half of the same rule -- is not
+   * guarded, and still comes through here rather than the command channel: the
+   * store writeback
+   * has to happen in the same place as the engine call, and only this route has a
+   * handler that does both.
+   */
+  contextLimit: "bridge:control.context.limit",
 } as const);
 
 /**
@@ -138,3 +155,45 @@ export interface TopicBoundariesReply {
   /** Why no boundaries could be read, or `null` when they were. */
   readonly error: string | null;
 }
+
+/**
+ * What the renderer asks for: one context-window write.
+ *
+ * The pair is required for the same reason the history request requires it. The
+ * window belongs either to the agent or to the conversation, and which one is a
+ * fact about this engine's model of a conversation, so the main process decides;
+ * it needs both ids to write either.
+ *
+ * `tokens` is already judged: the floor and the model ceiling are the page's
+ * policy, applied where the reader's words were read. The two flags travel because
+ * they are what the write means rather than how it is performed -- a reset is the
+ * model's own window, and an override says the reader lifted the floor -- and a
+ * main process that dropped them could not tell a reset from a typed number.
+ */
+export interface ContextLimitWriteRequest {
+  /** The engine's conversation id the reader typed into. */
+  readonly conversationId: string;
+  /** The engine's id for the agent that owns it. */
+  readonly agentId: string;
+  /** The window to write, in tokens. */
+  readonly tokens: number;
+  /** Whether the number is the model's own default rather than one typed. */
+  readonly reset: boolean;
+  /** Whether the reader lifted the floor themselves. */
+  readonly override: boolean;
+}
+
+/**
+ * What the main process answers: the window it wrote, or why it wrote none.
+ *
+ * The reply is the write's own outcome, not a reading: a `tokens` here means both
+ * that the engine took the write and that the store was given the same number, so
+ * the page can state a window without asking a second question.
+ *
+ * `reason` is a sentence rather than a code, for the reason every other reply on
+ * this route is: the engine's own words are the only thing that can say why it
+ * refused, and the renderer has no engine vocabulary to translate a code with. A
+ * non-null `reason` always comes with `ok: false`.
+ */
+export type ContextLimitWriteReply =
+  { readonly ok: true; readonly tokens: number } | { readonly ok: false; readonly reason: string };

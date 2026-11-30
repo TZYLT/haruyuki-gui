@@ -61,7 +61,7 @@ import {
   resolveComposerInput,
   type CommandSupport,
 } from "../conversation-commands.js";
-import type { ReloadTransport } from "../conversation-transport.js";
+import type { ContextLimitTransport, ReloadTransport } from "../conversation-transport.js";
 import {
   createDraftShare,
   useDraft,
@@ -83,8 +83,8 @@ import {
 } from "../live-commit-boundary.js";
 
 import { useConversationReload } from "./conversation-command-run.js";
-import { runLocalAction, useCommandDescriptions } from "./conversation-local-actions.js";
-
+import { useCommandDescriptions } from "./conversation-local-actions.js";
+import { useLocalActionCall } from "./conversation-local-call.js";
 /** How long a keystroke waits before the draft is written, in milliseconds. */
 export const DRAFT_WRITE_DELAY_MS = 500;
 
@@ -200,6 +200,15 @@ export interface ConversationLiveOptions {
   readonly compactionRead?: number;
   readonly reload?: ReloadTransport;
   /**
+   * The context-window write `/context-limit` performs, when the host wired one.
+   *
+   * The page owns the grammar and the floor; the host owns the engine call and the
+   * store writeback. Absent is a real state -- a shell with no settings route --
+   * and the command then says it is not available here instead of sending the
+   * line as a message the engine would read as prose.
+   */
+  readonly contextLimit?: ContextLimitTransport;
+  /**
    * The renderer's one draft share, when the caller wants to pass it directly.
    *
    * Normally the share arrives through {@link useOptionalDraftShare} -- the
@@ -252,6 +261,15 @@ export interface ConversationLive {
   readonly submit: () => void;
   readonly sendAsMessage: () => void;
   readonly commandIssue: CommandIssue | null;
+  /**
+   * The line a `/context-limit` left, or `null`.
+   *
+   * A window the reader asked to change is not a page they can see open, so this
+   * is the whole of what they get back: the window that now applies once the host
+   * says the engine took it, or the engine's own words when it refused. A refusal
+   * the page decided itself leaves the text where it was typed.
+   */
+  readonly contextLimitReceipt: string | null;
   readonly reloadState: ReturnType<typeof useConversationReload>["state"];
   readonly reloadSupport: CommandSupport;
   readonly openCommandMenuSignal: number;
@@ -342,6 +360,7 @@ export function useConversationLive(
 ): ConversationLive {
   const feed = useLiveFeed();
   const conversationId = options.conversationId;
+  const contextLimit = options.contextLimit;
   const commandDescriptions = useCommandDescriptions();
 
   // The live turn of the conversation this page draws, not of whichever one the
@@ -820,6 +839,18 @@ export function useConversationLive(
     };
   }, [options.scrollRef]);
 
+  // The local commands' caller: which action ran, and the line the last one left.
+  // It owns the deferred clear because it owns the wait that decides it.
+  const localCall = useLocalActionCall({
+    conversationId,
+    ...(contextLimit === undefined ? {} : { contextLimit }),
+    clearDraft,
+    openCommandMenu: () => setOpenCommandMenuSignal((count) => count + 1),
+    ...(openPage === undefined ? {} : { openPage }),
+    ...(onCompaction === undefined ? {} : { onCompaction }),
+    stillHolds: (submitted: string) => share.get(draftKey) === submitted,
+  });
+
   const submit = useCallback((): void => {
     // Nothing to send while the draft is unread or absent, and an unfocused or
     // compacting panel must not send at all: its box is the reader's mirror, not
@@ -853,29 +884,15 @@ export function useConversationLive(
       case "command":
         if (input.definition.action.kind === "engine") {
           reload.run();
-        } else {
-          runLocalAction(input.definition.action.localAction, {
-            conversationId,
-            clearDraft,
-            openCommandMenu: () => setOpenCommandMenuSignal((count) => count + 1),
-            ...(openPage === undefined ? {} : { openPage }),
-            ...(onCompaction === undefined ? {} : { onCompaction }),
-          });
+          break;
         }
+
+        // The action, the words after its name, and the line it was typed into:
+        // the caller runs it and waits out the one write that answers later.
+        localCall.run(input.definition.action.localAction, input.params, raw);
         break;
     }
-  }, [
-    clearDraft,
-    composer,
-    conversationId,
-    draftKey,
-    locked,
-    onCompaction,
-    openPage,
-    reload.run,
-    reloadSupport,
-    share,
-  ]);
+  }, [composer, draftKey, localCall.run, locked, reload.run, reloadSupport, share]);
 
   const sendAsMessage = useCallback((): void => {
     const raw = share.get(draftKey);
@@ -950,6 +967,7 @@ export function useConversationLive(
     submit,
     sendAsMessage,
     commandIssue,
+    contextLimitReceipt: localCall.receipt,
     reloadState: reload.state,
     reloadSupport,
     openCommandMenuSignal,

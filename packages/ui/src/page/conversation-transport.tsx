@@ -89,6 +89,48 @@ export interface ReloadTransport {
   readonly run: () => Promise<ReloadCommandResult>;
 }
 
+/** One context-window write, as the page asks its host for it. */
+export interface ContextLimitWrite {
+  /** The window the reader asked for, already judged against the floor. */
+  readonly tokens: number;
+  /** Whether the number is the model's own default rather than one they typed. */
+  readonly reset: boolean;
+  /** Whether the reader lifted the floor themselves with `--override`. */
+  readonly override: boolean;
+}
+
+/**
+ * What the host did with one context-window write.
+ *
+ * `refused` carries a sentence for the same reason a reload's does: the engine's
+ * own words are the only thing that can say why a write it was asked for did not
+ * land, and a page has no engine vocabulary to translate a code with. An `applied`
+ * answer is the host saying the engine took it and the store now holds it, which
+ * is the only pair that may leave the reader's line looking accepted.
+ */
+export type ContextLimitWriteResult =
+  { readonly kind: "applied" } | { readonly kind: "refused"; readonly reason: string };
+
+/**
+ * The context-window setting verb, when the host wired one.
+ *
+ * `defaultWindow` is the model catalogue's own window, which is the host's fact:
+ * a page has never seen a catalogue, a model listing or an agent record. Absent,
+ * the page refuses a reset and skips the model ceiling rather than guessing a
+ * window nobody named -- the same rule the local action applies to a missing
+ * write.
+ *
+ * One write, two entities: whether a window belongs to the agent or to the
+ * conversation is a fact about this engine's model of a conversation, so the host
+ * decides it. A page that could tell would be a second copy of that rule.
+ */
+export interface ContextLimitTransport {
+  /** The window the model is configured with, when this host can name it. */
+  readonly defaultWindow?: number;
+  /** Perform one write against the conversation the reader typed into. */
+  write(conversationId: string, change: ContextLimitWrite): Promise<ContextLimitWriteResult>;
+}
+
 /** The verbs a conversation page calls. */
 export interface ConversationTransport {
   /**
@@ -125,6 +167,14 @@ export interface ConversationTransport {
    */
   readonly compact?: CompactionTransport;
   readonly reload?: ReloadTransport;
+  /**
+   * The context-window write `/context-limit` performs, when it has one.
+   *
+   * Optional so a host without a settings route still satisfies the interface; the
+   * command then reports that it is not wired here instead of sending the line as
+   * a message the engine would read as prose.
+   */
+  readonly contextLimit?: ContextLimitTransport;
 }
 
 /**

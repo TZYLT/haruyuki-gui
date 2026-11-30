@@ -88,6 +88,26 @@ const ALLOWLIST = new Map([
   // there. Both shells ask for the same wire name from one module each, and the
   // answer is parsed once in the core package.
   ["apps/desktop/src/main/runtime/topics.ts", ["topic.list"]],
+  // Writing a conversation's context window. The engine keeps the window on two
+  // entities, and which one applies decides both the capability and the body, so
+  // the module that makes the decision is the one place that names them. The
+  // agent one is settings-only on the renderer's channel, which is exactly why
+  // the write cannot ride the generic dispatch and needs a route of its own.
+  [
+    "apps/desktop/src/main/runtime/context-limit-action.ts",
+    ["agent.update", "conversation.update"],
+  ],
+  // One conversation's pending-prefix report. A read with no caller-supplied
+  // body: the pair comes from the pane's binding, which is where "which
+  // conversation is this page showing" is decided. The name lives in the module
+  // that issues the call, and the reply's shape (refused, no answer, or a report)
+  // is what keeps an empty list from being read as a clean prefix.
+  ["apps/desktop/src/main/runtime/context-pending.ts", ["context.pending"]],
+  // The panel shell's own copy of the same read. Both shells issue it rather than
+  // one calling the other: the extension's core child cannot reach the desktop's
+  // main process, so the classification is written once per shell and the wire
+  // body is the contract between them.
+  ["apps/vscode/src/core/context-pending.ts", ["context.pending"]],
 ]);
 const SOURCE = /\.(ts|tsx)$/;
 

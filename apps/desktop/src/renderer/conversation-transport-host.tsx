@@ -32,8 +32,12 @@ import {
 } from "@haruyuki/core/compaction";
 import {
   ConversationTransportProvider,
+  NO_CONTEXT_VIEW_SUBSCRIPTION,
   UNAVAILABLE_TRANSPORT,
+  useFrameContextView,
   type CompactionTransport,
+  type ContextLimitTransport,
+  type ContextLimitWriteResult,
   type ConversationTransport,
   type ReloadCommandResult,
   type ReloadTransport,
@@ -148,6 +152,35 @@ export function readSendReply(reply: unknown): SendOutcome {
   const disposition = (reply as { disposition?: unknown }).disposition;
 
   return disposition === "queued" ? { kind: "queued" } : { kind: "accepted" };
+}
+
+/**
+ * Read one context-window reply.
+ *
+ * The channel answers the window it wrote, or the sentence that says why it wrote
+ * none. Anything else is a shell that does not speak this route yet, and it is a
+ * refusal rather than a silent success: the page must not clear the reader's line
+ * on an answer it could not read.
+ *
+ * @param reply the untrusted answer
+ * @returns what the page draws, and decides the draft by
+ */
+function readContextLimitReply(reply: unknown): ContextLimitWriteResult {
+  if (typeof reply !== "object" || reply === null) {
+    return { kind: "refused", reason: "the shell answered nothing" };
+  }
+
+  const record = reply as { readonly ok?: boolean; readonly reason?: unknown };
+
+  if (record.ok === true) return { kind: "applied" };
+
+  return {
+    kind: "refused",
+    reason:
+      typeof record.reason === "string" && record.reason !== ""
+        ? record.reason
+        : "the shell refused the write",
+  };
 }
 
 /**
@@ -500,6 +533,67 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
     };
   }, [agentId, availability, bridge, conversationId, reloadStore]);
 
+  // The model catalogue's own window, when the page's reading names it.
+  //
+  // The context view says which layer supplied the limit; when that layer is the
+  // catalogue the limit *is* the model's default, which is the number a reset
+  // restores. Any other source hides it -- an override or an agent's setting says
+  // what this conversation uses, not what the model offers -- and the page then
+  // refuses a reset rather than guessing one.
+  const frameContext = useFrameContextView();
+
+  const defaultWindow = useSyncExternalStore(
+    frameContext?.subscribe ?? NO_CONTEXT_VIEW_SUBSCRIPTION,
+    (): number | null => {
+      const view = frameContext?.get() ?? null;
+
+      return view !== null && view.source === "model-catalog" && view.limit !== null
+        ? view.limit
+        : null;
+    },
+    (): number | null => null,
+  );
+
+  // The context-window write, as the composer sees it.
+  //
+  // The pair posted is this pane's: the conversation the page draws, and the agent
+  // the window's owner is resolved from. An agent this shell has not resolved is a
+  // refusal rather than a write against the default one, because a window filed
+  // under the wrong owner is a number the context page would then draw for a
+  // conversation nobody changed.
+  const contextLimit = useMemo<ContextLimitTransport | undefined>(() => {
+    if (bridge === null) return undefined;
+
+    return {
+      ...(defaultWindow === null ? {} : { defaultWindow }),
+      write: async (conversationId, change) => {
+        if (agentId === null) {
+          return {
+            kind: "refused",
+            reason: "This window has not resolved the agent that owns its conversation.",
+          };
+        }
+
+        try {
+          const reply = await bridge.invoke(BRIDGE_CHANNEL_NAMES.contextLimit, {
+            conversationId,
+            agentId,
+            tokens: change.tokens,
+            reset: change.reset,
+            override: change.override,
+          });
+
+          return readContextLimitReply(reply);
+        } catch (thrown: unknown) {
+          return {
+            kind: "refused",
+            reason: thrown instanceof Error ? thrown.message : String(thrown),
+          };
+        }
+      },
+    };
+  }, [agentId, bridge, defaultWindow]);
+
   const value = useMemo<ConversationTransport>(
     () => ({
       conversationId,
@@ -509,8 +603,9 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
       writeDraft,
       compact,
       ...(reload === undefined ? {} : { reload }),
+      ...(contextLimit === undefined ? {} : { contextLimit }),
     }),
-    [conversationId, send, stop, readDraft, writeDraft, compact, reload],
+    [conversationId, send, stop, readDraft, writeDraft, compact, reload, contextLimit],
   );
   // A window with no bridge is a page that can read and not write: the refusing
   // value already says so in the shape each verb owns, and it costs no provider.

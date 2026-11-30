@@ -12,6 +12,7 @@
 
 import { ABOUT_INFO_CHANNEL, ABOUT_OPEN_CHANNEL, UPDATE_CHECK_CHANNEL } from "./about.js";
 import { CONVERSATION_CHANNEL_NAMES, CONVERSATION_HISTORY_CHANNEL } from "./conversation.js";
+import { CONTEXT_PENDING_CHANNEL } from "./context-pending.js";
 import { DIAGNOSTICS_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS } from "./diagnostics.js";
 import { DROPPED_FILES_CHANNEL, FRAME_CHANNEL_NAMES } from "./frame.js";
 import { HOME_SETTINGS_CHANNELS, PREF_CHANNEL_NAMES, SETTINGS_CHANNELS } from "./settings.js";
@@ -127,6 +128,17 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // main process and not from the page is exactly the silent failure this list
   // exists to prevent.
   BRIDGE_CHANNEL_NAMES.conversationBind,
+  // Writing one conversation's context window. A route of its own because the
+  // capability that writes an agent's settings is one the renderer may not name;
+  // the narrow action in the main process issues it. Listed here for the reason
+  // every name is: the preload refuses a name it cannot find.
+  BRIDGE_CHANNEL_NAMES.contextLimit,
+  // One conversation's pending-prefix report. A route of its own because the
+  // answer's shape is the fact: an engine that cannot hold a frozen prefix
+  // refuses, and a reader that saw an empty list instead could not tell that
+  // refusal from "nothing is waiting". Listed here for the reason every name is:
+  // the preload refuses a name it cannot find.
+  CONTEXT_PENDING_CHANNEL,
   BRIDGE_CHANNEL_NAMES.terminalAck,
   BRIDGE_CHANNEL_NAMES.terminalNotice,
   // The renderer's one-way diagnostic route. It has to be listed here or the
