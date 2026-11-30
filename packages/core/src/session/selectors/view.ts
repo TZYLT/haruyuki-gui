@@ -6,9 +6,10 @@
  * runs it against the current snapshot, and the answer travels back as a
  * selector result. There is deliberately no business rule in this file: the
  * navigation order belongs to the navigation builder, the badge arithmetic to
- * the unread counter, the capability verdicts to the capability table. What this
- * module owns is the seam between those parts and the request shape the contract
- * declares - which selector takes which keys, and what each one returns.
+ * the badge reader, the subagent walk to the forest builder, the capability
+ * verdicts to the capability table. What this module owns is the seam between
+ * those parts and the request shape the contract declares - which selector takes
+ * which keys, and what each one returns.
  *
  * Three properties hold for every selector here:
  *
@@ -25,29 +26,23 @@
  *   all is `SESSION_UNAVAILABLE`.
  */
 
-import type {
-  AgentBadge,
-  AgentEntity,
-  ApprovalEntity,
-  ConversationEntity,
-  ConversationRowView,
-  NavView,
-  SessionSnapshot,
-  SubagentEntity,
-  SubagentNode,
-} from "@haruyuki/protocol";
+import type { ConversationRowView, NavView, SessionSnapshot } from "@haruyuki/protocol";
 import {
   SESSION_BAD_PARAMS,
   SESSION_UNAVAILABLE,
   SESSION_UNKNOWN_SELECTOR,
 } from "@haruyuki/protocol";
 
-import { capabilityTable, type CapabilityTable } from "../capability-gate.js";
 import type { ReloadAvailability } from "../device.js";
-import { ENTITY_ID_CHAR_LIMIT } from "../entities.js";
-import { buildNavView, type NavBadgeReading, type NavRowSource } from "../nav.js";
-import { UNREAD_CAP, type UnreadBadge } from "../unread.js";
+import { buildNavView, type NavBadgeReading } from "../nav.js";
+import type { UnreadBadge } from "../unread.js";
 import type { SelectorOutcome } from "./entity.js";
+import { agentBadgesOf, createBadgeReader } from "./view-badges.js";
+import { capabilitiesOf } from "./view-capabilities.js";
+import { createConversationFacts } from "./view-conversation.js";
+import { pendingApprovalsOf } from "./view-approvals.js";
+import { attempt, readId, readIdList, readParams } from "./view-reads.js";
+import { subagentTreeOf } from "./view-subagent.js";
 
 /**
  * The outcome shape is the entity selectors' declaration, imported rather than
@@ -93,24 +88,6 @@ export const ALL_VIEW_SELECTOR_NAMES = [
 
 /** One of the names above. */
 export type ViewSelectorName = (typeof ALL_VIEW_SELECTOR_NAMES)[number];
-
-/**
- * What one selector run amounts to.
- *
- * The same shape the entity selectors answer with, so the assembly can try one
- * table and then the other without translating an outcome. `value` is declared
- * `unknown` here and narrowed by {@link ViewSelectors.run} callers against the
- * contract, because a single union of every return shape would be read as one
- * shape by everyone who does not switch on the selector first.
- */
-
-/** The badge figures one conversation reports, as its owner computed them. */
-type BadgeReading = {
-  readonly unread: number;
-  readonly approvals: number;
-  readonly badge: number;
-  readonly badgeCapped: boolean;
-};
 
 /**
  * What the selectors need from the assembly.
@@ -184,96 +161,9 @@ export interface ViewSelectors {
 /** One handler: it reads its own parameters and never throws outward. */
 type ViewHandler = (params: unknown) => SelectorOutcome;
 
-/** The id length the entity layer accepts; the same rule applies to a request. */
-const ID_CHAR_LIMIT = ENTITY_ID_CHAR_LIMIT;
-
 /** A refusal no handler needs to construct by hand. */
 const BAD_PARAMS: SelectorOutcome = { ok: false, code: SESSION_BAD_PARAMS };
 const UNAVAILABLE: SelectorOutcome = { ok: false, code: SESSION_UNAVAILABLE };
-
-/** A bounded read, so a getter that throws costs one field and not the answer. */
-function attempt<T>(read: () => T, fallback: T): T {
-  try {
-    return read();
-  } catch {
-    return fallback;
-  }
-}
-
-/** An id, or `null` when the value cannot be one. */
-function readId(value: unknown): string | null {
-  if (typeof value !== "string" || value === "" || value.length > ID_CHAR_LIMIT) {
-    return null;
-  }
-
-  return value;
-}
-
-/** Text, or `null`; an empty string is no text rather than an empty one. */
-function readText(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
-}
-
-/** A count, or `null` when the value is not one a figure could be. */
-function readCount(value: unknown): number | null {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-
-/** A flag, read strictly: anything but `true` is not a yes. */
-function readFlag(value: unknown): boolean {
-  return value === true;
-}
-
-/** One of the three row states, or `null`. */
-function readRowState(value: unknown): ConversationRowView["state"] | null {
-  return value === "ok" || value === "gone" || value === "unreadable" ? value : null;
-}
-
-/** One of the four subagent states, or `null`. */
-function readSubagentStatus(value: unknown): SubagentEntity["status"] | null {
-  return value === "pending" || value === "running" || value === "completed" || value === "error"
-    ? value
-    : null;
-}
-
-/** The parameters as a record, or `null` when the caller sent something else. */
-function readParams(value: unknown): Readonly<Record<string, unknown>> | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return null;
-  }
-
-  return value as Readonly<Record<string, unknown>>;
-}
-
-/** A list of ids, or `null` when the value is not one. */
-function readIdList(value: unknown): readonly string[] | null {
-  if (!Array.isArray(value)) {
-    return null;
-  }
-
-  const ids: string[] = [];
-
-  for (const entry of value) {
-    const id = readId(entry);
-
-    if (id === null) {
-      return null;
-    }
-
-    ids.push(id);
-  }
-
-  return Object.freeze(ids);
-}
-
-/** The conversation title, read off the row the engine sent, or `null`. */
-function titleOf(conversation: ConversationEntity | null): string | null {
-  if (conversation === null) {
-    return null;
-  }
-
-  return readText(attempt(() => conversation.row["title"], null));
-}
 
 /**
  * Build the view selectors over one assembly.
@@ -299,336 +189,19 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
       ? answer
       : "unknown";
   };
-  /** The badge figures for one conversation, from the owner or the snapshot. */
-  const badgeOf = (conversationId: string, snapshot: SessionSnapshot): BadgeReading => {
-    const injected =
-      deps.badgeOf === undefined
-        ? null
-        : attempt(() => deps.badgeOf?.(conversationId) ?? null, null);
 
-    // Deliberately zero, not "unknown": see the note on `approvals` below. The
-    // badge is a display default, where "no unread" is the safe reading, and a
-    // hidden badge would also hide the pending approvals counted from the
-    // snapshot.
-    const unread = readCount(injected?.unread) ?? 0;
-    const approvals =
-      readCount(injected?.approvals) ??
-      // No badge owner: what the snapshot still says for certain is how many
-      // requests are waiting. An unread count nobody reported reads as zero --
-      // this is the one place a missing count becomes a number, on purpose: the
-      // badge is a display default where "no unread" is the safe reading, and a
-      // hidden badge would also hide the pending approvals counted here.
-      countPendingApprovals(conversationId, snapshot);
-    const badge = readCount(injected?.badge) ?? unread + approvals;
+  /** The conversation facts, over the seams whose owners live outside the snapshot. */
+  const facts = createConversationFacts({
+    streamingOf: deps.streamingOf,
+    conversationStateOf: deps.conversationStateOf,
+  });
 
-    return {
-      unread,
-      approvals,
-      badge,
-      badgeCapped:
-        typeof injected?.badgeCapped === "boolean" ? injected.badgeCapped : badge > UNREAD_CAP,
-    };
-  };
+  /** The badge reader, over the unread counter when one is wired. */
+  const badgeOf = createBadgeReader(deps.badgeOf);
 
-  /** Pending approvals for one conversation, as the snapshot holds them. */
-  const countPendingApprovals = (conversationId: string, snapshot: SessionSnapshot): number => {
-    let pending = 0;
-
-    for (const rows of snapshot.approvals.values()) {
-      for (const row of rows) {
-        if (readId(attempt(() => row.conversationId, null)) === conversationId) {
-          if (attempt(() => row.state, null) === "pending") {
-            pending += 1;
-          }
-        }
-      }
-    }
-
-    return pending;
-  };
-
-  /**
-   * The approvals still waiting on a decision, for one agent.
-   *
-   * The snapshot buckets approvals by agent and puts the waiting rows before
-   * the finished ones, each half in the order the requests first appeared. So
-   * filtering the bucket keeps that first-appearance order, which is the same
-   * order `ApprovalTable.pending()` documents and the order a page draws: the
-   * request somebody has been waiting on longest is the one at the top. Sorting
-   * here - by `requestedAt`, or by id - would be a second ordering rule for one
-   * list, and it would reorder rows whose stamps tie.
-   *
-   * Why this exists rather than reusing `entity.approvals`: that row returns
-   * every approval the store holds, history included, and a pushed frame that
-   * measures over the channel's ceiling is dropped rather than truncated. A page
-   * watching that row would lose the live approval silently as soon as its
-   * history grew past the ceiling. This view carries only the live set, so the
-   * thing waiting for an answer is the thing in the frame.
-   */
-  const pendingApprovalsOf = (
-    agentId: string,
-    snapshot: SessionSnapshot,
-    conversationId: string | null,
-  ): readonly ApprovalEntity[] => {
-    const pending: ApprovalEntity[] = [];
-    const own = snapshot.approvals.get(agentId) ?? [];
-
-    for (const row of own) {
-      if (
-        row.state === "pending" &&
-        (conversationId === null || row.conversationId === conversationId)
-      ) {
-        pending.push(row);
-      }
-    }
-
-    if (conversationId !== null) {
-      const delegated = new Set(
-        (snapshot.subagents.get(conversationId) ?? [])
-          .filter((run) => run.parentAgentId === agentId)
-          .map((run) => run.conversationId),
-      );
-      delegated.delete(conversationId);
-      delegated.delete(null);
-
-      if (delegated.size > 0) {
-        for (const rows of snapshot.approvals.values()) {
-          for (const row of rows) {
-            if (row.state === "pending" && delegated.has(row.conversationId)) pending.push(row);
-          }
-        }
-      }
-    }
-
-    return Object.freeze(pending);
-  };
-
-  /**
-   * Whether one conversation is writing.
-   *
-   * Injected when the assembly projects it from the loop state; otherwise a
-   * conversation is writing exactly while it still has an open turn, which is
-   * the same fact the turn table folds.
-   */
-  const streamingOf = (conversationId: string, snapshot: SessionSnapshot): boolean => {
-    if (deps.streamingOf !== undefined) {
-      return attempt(() => deps.streamingOf?.(conversationId) === true, false);
-    }
-
-    const conversation = snapshot.conversations.get(conversationId) ?? null;
-
-    if (conversation === null) {
-      return false;
-    }
-
-    for (const turnRef of conversation.turns) {
-      const turn = snapshot.turns.get(turnRef);
-
-      if (turn !== undefined && turn.open === true) {
-        return true;
-      }
-    }
-
-    return false;
-  };
-
-  /** One conversation's state, from the table that owns it, or the entity's. */
-  const stateOf = (
-    conversationId: string,
-    snapshot: SessionSnapshot,
-  ): ConversationRowView["state"] => {
-    if (deps.conversationStateOf !== undefined) {
-      const declared = attempt(
-        () => readRowState(deps.conversationStateOf?.(conversationId) ?? null),
-        null,
-      );
-
-      if (declared !== null) {
-        return declared;
-      }
-    }
-
-    // An entity stays after its row left the latest list, so presence is not a
-    // substitute for the table's answer; it is only the fallback when nobody
-    // injected one.
-    return snapshot.conversations.has(conversationId) ? "ok" : "gone";
-  };
-
-  /** The navigation rows for one agent, in the order the agent holds them. */
-  const navRowsOf = (agent: AgentEntity, snapshot: SessionSnapshot): readonly NavRowSource[] => {
-    const rows: NavRowSource[] = [];
-
-    for (const conversationId of agent.conversations) {
-      const conversation = snapshot.conversations.get(conversationId) ?? null;
-
-      rows.push({
-        conversationId,
-        title: titleOf(conversation),
-        state: stateOf(conversationId, snapshot),
-        approvals: badgeOf(conversationId, snapshot).approvals,
-        streaming: streamingOf(conversationId, snapshot),
-        lastActivityAt: conversation?.lastActivityAt ?? null,
-      });
-    }
-
-    return rows;
-  };
-
-  /**
-   * One conversation's subagent forest.
-   *
-   * The rows arrive as a flat list in engine order and name their parent. Two
-   * facts shape the walk:
-   *
-   * - **Engine order is kept.** A node's children appear in the order the rows
-   *   carried them, never sorted.
-   * - **A cycle must not recurse forever.** A parent chain that closes on
-   *   itself has no root, so a roots-first walk would return nothing at all and
-   *   hide rows that are really there. Instead each row is placed at most once,
-   *   either under its parent or, when no root reached it, as a root of its own
-   *   - and the recursion refuses to enter an id it is already inside. The
-   *   visited set bounds the work by the number of rows and makes the walk
-   *   terminate on any input.
-   */
-  const subagentTreeOf = (
-    conversationId: string,
-    snapshot: SessionSnapshot,
-  ): readonly SubagentNode[] => {
-    const rows = snapshot.subagents.get(conversationId) ?? [];
-    const byId = new Map<string, SubagentEntity>();
-    const order: string[] = [];
-
-    for (const row of rows) {
-      const id = readId(attempt(() => row.subagentId, null));
-
-      // First occurrence keeps the place, mirroring how a re-sent row is
-      // handled everywhere else in this layer.
-      if (id !== null && !byId.has(id)) {
-        byId.set(id, row);
-        order.push(id);
-      }
-    }
-
-    const childrenOf = new Map<string, string[]>();
-
-    for (const id of order) {
-      const parentId = readId(attempt(() => byId.get(id)?.parentAgentId ?? null, null));
-
-      if (parentId === null || parentId === id || !byId.has(parentId)) {
-        continue;
-      }
-
-      const held = childrenOf.get(parentId);
-
-      if (held === undefined) {
-        childrenOf.set(parentId, [id]);
-      } else if (!held.includes(id)) {
-        held.push(id);
-      }
-    }
-
-    const placed = new Set<string>();
-
-    const build = (id: string, path: ReadonlySet<string>): SubagentNode | null => {
-      // Already on the path: this edge would close a cycle, so it is dropped
-      // rather than followed. Already placed elsewhere: a tree, not a graph.
-      if (path.has(id) || placed.has(id)) {
-        return null;
-      }
-
-      const row = byId.get(id);
-
-      if (row === undefined) {
-        return null;
-      }
-
-      placed.add(id);
-
-      const nextPath = new Set(path);
-      nextPath.add(id);
-
-      const children: SubagentNode[] = [];
-
-      for (const childId of childrenOf.get(id) ?? []) {
-        const child = build(childId, nextPath);
-
-        if (child !== null) {
-          children.push(child);
-        }
-      }
-
-      return Object.freeze({
-        subagentId: id,
-        status: readSubagentStatus(attempt(() => row.status, null)) ?? "pending",
-        children: Object.freeze(children),
-        // Null, not zero: a run whose report carried no figure has an unknown
-        // cost, and a page must be able to say so rather than draw 0 tokens or
-        // 0ms as if it had measured them.
-        totalTokens: readCount(attempt(() => row.totalTokens, null)),
-        durationMs: readCount(attempt(() => row.durationMs, null)),
-        error: readText(attempt(() => row.error, null)),
-      });
-    };
-
-    const roots: SubagentNode[] = [];
-
-    // Pass one: the honest roots.
-    for (const id of order) {
-      const parentId = readId(attempt(() => byId.get(id)?.parentAgentId ?? null, null));
-
-      if (parentId === null || parentId === id || !byId.has(parentId)) {
-        const node = build(id, new Set());
-
-        if (node !== null) {
-          roots.push(node);
-        }
-      }
-    }
-
-    // Pass two: whatever no root reached - a cycle, or a row whose ancestor
-    // chain is missing. Its own subtree is still a fact worth returning.
-    for (const id of order) {
-      if (placed.has(id)) {
-        continue;
-      }
-
-      const node = build(id, new Set());
-
-      if (node !== null) {
-        roots.push(node);
-      }
-    }
-
-    return Object.freeze(roots);
-  };
-
-  /** Every agent's badge totals, in the order the agents first appeared. */
-  const agentBadgesOf = (snapshot: SessionSnapshot): readonly AgentBadge[] => {
-    const badges: AgentBadge[] = [];
-
-    for (const agent of snapshot.agents.values()) {
-      let unread = 0;
-      let approvals = 0;
-
-      for (const conversationId of agent.conversations) {
-        const figures = badgeOf(conversationId, snapshot);
-
-        unread += figures.unread;
-        approvals += figures.approvals;
-      }
-
-      badges.push(
-        Object.freeze({
-          agentId: agent.agentId,
-          unread,
-          approvals,
-          unreadCapped: unread > UNREAD_CAP,
-        }),
-      );
-    }
-
-    return Object.freeze(badges);
-  };
+  /** The engine's reported version, or the empty string with no owner wired. */
+  const engineVersion = (): string =>
+    deps.engineVersion === undefined ? "" : attempt(() => deps.engineVersion?.() ?? "", "");
 
   const handlers: Readonly<Record<string, ViewHandler>> = {
     "view.nav": (params): SelectorOutcome => {
@@ -648,7 +221,7 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
       }
 
       const agent = snapshot.agents.get(agentId) ?? null;
-      const rows = agent === null ? [] : navRowsOf(agent, snapshot);
+      const rows = agent === null ? [] : facts.navRowsOf(agent, snapshot, badgeOf);
       const badge: (conversationId: string) => NavBadgeReading = (conversationId) =>
         badgeOf(conversationId, snapshot);
 
@@ -660,7 +233,7 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
         pinned,
         hasMore,
         badgeOf: badge,
-        streamingOf: (conversationId) => streamingOf(conversationId, snapshot),
+        streamingOf: (conversationId) => facts.streamingOf(conversationId, snapshot),
         // A conversation may be missing content; the turn table folded that
         // answer onto the entity, so it is read from there rather than inferred
         // from how many turns happen to be open.
@@ -692,9 +265,9 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
 
       const value: ConversationRowView = Object.freeze({
         conversationId,
-        title: titleOf(conversation),
-        state: stateOf(conversationId, snapshot),
-        streaming: streamingOf(conversationId, snapshot),
+        title: facts.titleOf(conversation),
+        state: facts.stateOf(conversationId, snapshot),
+        streaming: facts.streamingOf(conversationId, snapshot),
         approvals: badgeOf(conversationId, snapshot).approvals,
       });
 
@@ -745,7 +318,7 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
       return {
         ok: true,
         value: Object.freeze({
-          streaming: streamingOf(conversationId, snapshot),
+          streaming: facts.streamingOf(conversationId, snapshot),
           approvals: figures.approvals,
           unread: figures.unread,
         }),
@@ -780,7 +353,7 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
         return UNAVAILABLE;
       }
 
-      return { ok: true, value: agentBadgesOf(snapshot) };
+      return { ok: true, value: agentBadgesOf(snapshot, badgeOf) };
     },
 
     "view.capabilities": (params): SelectorOutcome => {
@@ -799,32 +372,7 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
 
       const agent = snapshot.agents.get(agentId) ?? null;
 
-      if (agent === null) {
-        return { ok: true, value: null };
-      }
-
-      const composed: CapabilityTable = Object.freeze({
-        ...agent.capabilities,
-      }) as CapabilityTable;
-
-      if (Object.keys(composed).length > 0) {
-        // The assembled table is the authority once it exists. Nothing is
-        // filtered out of it: `unknown` and `unavailable` rows are rows, and
-        // which ones a page draws is that page's rule.
-        return { ok: true, value: composed };
-      }
-
-      // Nothing has been composed for this agent yet. That is "nobody has
-      // probed", not "no capabilities": the table builder already answers the
-      // question for an unprobed agent, so it is asked rather than a second
-      // rule invented here. Every name comes back, gated ones as `unknown`.
-      const engineVersion =
-        deps.engineVersion === undefined ? "" : attempt(() => deps.engineVersion?.() ?? "", "");
-
-      return {
-        ok: true,
-        value: capabilityTable({ probe: { state: "unknown" }, engineVersion }),
-      };
+      return { ok: true, value: capabilitiesOf(agent, engineVersion) };
     },
 
     "view.pendingApprovals": (params): SelectorOutcome => {
