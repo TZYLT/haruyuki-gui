@@ -34,7 +34,6 @@ export {
   partFigure,
   partShareOf,
   shareToShow,
-  unreportedParts,
 } from "./contract.js";
 export type {
   ContextCompactionEntry,

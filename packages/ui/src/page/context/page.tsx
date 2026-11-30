@@ -39,11 +39,6 @@
  *   an absent one is called "not reported" instead of being zeroed. A report
  *   with no breakdown at all gets one sentence saying so. Zero would be a
  *   measurement; absence is not.
- * - **A filled zero is not a measurement.** The engine, and the core that reads
- *   it, write `0` for a component a report did not carry. The fill and the
- *   measurement are the same number in `parts`, so the page asks the view which
- *   names were left out (`missingParts`) and prints a figure only for the ones
- *   it was not told about. A measured zero stays a zero.
  * - **Two absences stay two facts.** An unknown ceiling and an unreported
  *   breakdown are separate sentences, because a reader who saw one word for both
  *   could not tell whether the engine is silent or the window is unknown.
@@ -94,10 +89,10 @@ import {
   CONTEXT_PART_NAMES,
   contextInstanceKey,
   contextUsageSectionId,
+  missingParts,
   partFigure,
   partShareOf,
   shareToShow,
-  unreportedParts,
   type ContextPageParams,
   type ContextPageView,
   type ContextPartName,
@@ -323,10 +318,9 @@ function ShareSection({
  * says so, because a reader who assumes the three add up would do arithmetic
  * that does not hold.
  *
- * Which components were reported is the view's answer, not the figure's: a data
- * layer that fills an unreported component with `0` leaves that zero
- * indistinguishable from a measured one, so `unreportedParts` is consulted and a
- * component it names keeps its label while its cell says it was not reported.
+ * Which components were reported is read from the group itself, one name at a
+ * time: a key the view does not carry keeps its label while its cell says it was
+ * not reported, and a key that carries a measured zero still draws that zero.
  *
  * No stacked bar is drawn for the same reason: a stack claims that its segments
  * partition a whole, and these three do not partition anything.
@@ -338,8 +332,8 @@ function PartsSection({ view }: { readonly view: ContextPageView }): ReactElemen
   const t = useT();
   const headingId = useId();
   const { parts, tokens } = view;
-  // The components the data layer said it could not report, in reading order.
-  const unreported = new Set(unreportedParts(view));
+  // The components the view does not carry, in reading order.
+  const unreported = new Set(missingParts(parts));
   // Cells that carry a figure. The difference sentence is only true beside
   // figures: with nothing reported there is nothing that could fail to add up.
   const reported = CONTEXT_PART_NAMES.filter(

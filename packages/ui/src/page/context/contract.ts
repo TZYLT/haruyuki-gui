@@ -17,11 +17,12 @@
  * the screen.
  *
  * One shape is relaxed on purpose. `parts` is accepted as partial even though
- * `ContextView` declares all three counts, because the engine expands the three
- * `context*_tokens` fields conditionally: a report can arrive with two of them.
- * Accepting the partial shape is what lets the page *name* the missing
- * component; demanding the full one would force the host to fill the gap with a
- * zero, and zero and "not reported" are different facts.
+ * `ContextView` declares all three counts: the value crosses a process boundary
+ * as JSON, where a key a host cannot read is dropped rather than widened, and a
+ * host that omitted a key must not be answered with a zero. Accepting the
+ * partial shape is what lets the page *name* the component it was not given;
+ * demanding the full one would force the host to fill the gap, and zero and "not
+ * reported" are different facts.
  */
 
 import type { ContextView } from "@haruyuki/protocol";
@@ -46,9 +47,11 @@ export type ContextPartsReading = Partial<Record<ContextPartName, number>>;
  * `Omit` plus a widened `parts` rather than a fresh interface: every field the
  * protocol has keeps the protocol's own name and shape, so one that moved there
  * would fail to compile here instead of drifting into a second vocabulary.
- * `missingParts` is the single addition, and it is added because the protocol
- * cannot express it -- a filled-in zero and a measured zero are the same number
- * there; see that field's own note.
+ *
+ * The widening is not a claim that core produces a partial group -- its reader
+ * answers all three or `null` -- but that this value crossed a process boundary
+ * as JSON, where a key a host cannot read is dropped rather than widened. A
+ * dropped key is then named by the page instead of being drawn as a zero.
  *
  * ## Two absences, two fields
  *
@@ -69,17 +72,6 @@ export type ContextPartsReading = Partial<Record<ContextPartName, number>>;
  */
 export type ContextPageView = Omit<ContextView, "parts"> & {
   readonly parts: ContextPartsReading | null;
-  /**
-   * The components the data layer did not report, when it says which ones.
-   *
-   * Optional because a host that omits an unreported component instead of
-   * filling it leaves nothing to correct, and the page can read the absence
-   * from `parts` itself. A host that *does* fill the gap has to answer here:
-   * a zero written by the engine and a zero the engine measured are the same
-   * number in `parts`, so only the layer that filled it can tell the page
-   * which one it is drawing.
-   */
-  readonly missingParts?: readonly ContextPartName[];
 };
 
 /**
@@ -262,31 +254,6 @@ function isCount(value: unknown): value is number {
  */
 export function missingParts(parts: ContextPartsReading | null): ContextPartName[] {
   return CONTEXT_PART_NAMES.filter((name) => !isCount(parts?.[name]));
-}
-
-/**
- * The components this view did not report, trusting the layer that knows.
- *
- * `parts` alone cannot answer this question. A data layer that fills an
- * unreported component with `0` -- the engine does exactly that for a report
- * that named only some of the three -- leaves a measured zero and a fabricated
- * zero looking identical, so a page that read absence from the figure would
- * print "0" where the engine said nothing. Only the layer that did the filling
- * can say which zero is a gap, and `missingParts` on the view is where it says
- * it.
- *
- * The fallback is for a host that omits an unreported component instead of
- * zeroing it: there the absence is already in `parts`, and the answer is exact.
- *
- * @param view the reading to inspect
- * @returns the unreported names, in reading order
- */
-export function unreportedParts(view: ContextPageView): ContextPartName[] {
-  const named = view.missingParts;
-
-  if (named === undefined) return missingParts(view.parts);
-
-  return CONTEXT_PART_NAMES.filter((name) => named.includes(name));
 }
 
 /**
