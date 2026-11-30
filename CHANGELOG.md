@@ -28,6 +28,15 @@ exists for it yet.
 
 ### Added
 
+- **The context and cost page shows shapes, not only numbers.** The share of the
+  limit is drawn as a bar; the three-part split of the context is drawn as a
+  stacked bar with a legend, scaled by the total the engine measured so a
+  remainder stays visibly empty instead of being spread over the parts; and the
+  desktop usage section draws its four billing buckets as a second stacked bar
+  with a legend. Every segment carries its figure as text as well, so the
+  picture is never the only way to read a number. When the engine estimates a
+  cost, the usage section adds a cost row; when it does not, no row appears.
+
 - **The context and cost page in Desktop.** Opening it from the launcher strip
   shows the figures for the conversation on screen: the context total the engine
   reported, the upper limit it could determine, how the two compare, and the
