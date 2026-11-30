@@ -43,6 +43,11 @@ import {
   scopeOfApprovalAnswer,
   useFrameApprovals,
 } from "./approvals.js";
+import {
+  NO_CONTEXT_VIEW,
+  NO_CONTEXT_VIEW_SUBSCRIPTION,
+  useFrameContextView,
+} from "./context-view-channel.js";
 import { useFrameHost } from "./host-context.js";
 import { pageIdOfPanel, pageParamsOf, type PagePanelParams } from "./instance.js";
 import {
@@ -158,6 +163,19 @@ function ScopedPageHost(props: IDockviewPanelProps<PagePanelParams>): ReactEleme
     queueCount?.get ?? (() => QUEUED_COUNT_UNKNOWN),
   );
 
+  // The context seam, read the same way. The chip's figure is the engine's
+  // `view.context` answer for the conversation this page shows, and the shell is
+  // the only thing that has it: a page cannot ask the engine, and a figure
+  // rebuilt here would be a second answer to one question. `null` means there is
+  // nothing to draw -- no subscription, or an answer that is not a reading --
+  // and the spread below then adds no `contextView` key at all, which is the
+  // shape the page already treats as "no chip".
+  const contextView = useFrameContextView();
+  const shownContextView = useSyncExternalStore(
+    contextView?.subscribe ?? NO_CONTEXT_VIEW_SUBSCRIPTION,
+    contextView?.get ?? (() => NO_CONTEXT_VIEW),
+  );
+
   // The facts that arrive with a verb as well as a value: the subagent runs, the
   // topic boundaries a divider is drawn from, and the pair that opens a run's
   // transcript. They travel through one seam because they only make sense
@@ -202,6 +220,7 @@ function ScopedPageHost(props: IDockviewPanelProps<PagePanelParams>): ReactEleme
             close={() => host.closeTab(tabId)}
             {...(onAnswerApproval === undefined ? {} : { pendingApprovals, onAnswerApproval })}
             {...(queuedCount === null ? {} : { queuedCount })}
+            {...(shownContextView === null ? {} : { contextView: shownContextView })}
             {...(facts?.subagents === undefined ? {} : { subagents: facts.subagents })}
             {...(facts?.topicBoundaries === undefined
               ? {}

@@ -39,6 +39,13 @@ export type {
   PageApprovalsProps,
 } from "./approvals.js";
 export {
+  FrameContextViewProvider,
+  NO_CONTEXT_VIEW,
+  NO_CONTEXT_VIEW_SUBSCRIPTION,
+  useFrameContextView,
+} from "./context-view-channel.js";
+export type { FrameContextViewChannel } from "./context-view-channel.js";
+export {
   FrameQueueCountProvider,
   isQueuedCountOf,
   NO_QUEUE_COUNT_SUBSCRIPTION,

@@ -29,6 +29,14 @@
  *   particular a failed run is never collapsed into the empty state, because
  *   "we could not ask" is not "the engine said nothing".
  *
+ * Why the same reading also feeds the conversation page's chip
+ *   The panel draws one page, and the conversation page's title band shows the
+ *   same question this page answers: how full the conversation on screen is. The
+ *   chip therefore reads the frame's seam, published here over the store this
+ *   boundary already subscribed -- one subscription, one answer, two drawings --
+ *   rather than starting a subscription of its own that could disagree with this
+ *   page about the figure.
+ *
  * Why the usage section is hidden
  *   The usage breakdown has a reader in the core, but this shell has no path that
  *   carries its answer to a webview yet, so no figure could reach this page. The
@@ -48,7 +56,12 @@
 
 import { useEffect, useMemo, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 
-import { ContextPageProvider, type ContextPageInjection } from "@haruyuki/ui";
+import {
+  ContextPageProvider,
+  FrameContextViewProvider,
+  type ContextPageInjection,
+  type FrameContextViewChannel,
+} from "@haruyuki/ui";
 
 import type { SessionViewsStore } from "./session-views.js";
 
@@ -101,6 +114,27 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
 
   const reading = useSyncExternalStore(views.subscribe, () => views.getSnapshot().context);
 
+  /**
+   * The same reading, in the one shape a chip can draw.
+   *
+   * The page tells five states apart and only `ready` has a figure, so the chip's
+   * seam narrows everything else to `null`. It reads the store rather than the
+   * `reading` above on purpose: one subscription answers both drawings, and a
+   * second reading of the same answer would be the drift this host exists to
+   * prevent.
+   */
+  const contextView = useMemo<FrameContextViewChannel>(
+    () => ({
+      get: () => {
+        const held = views.getSnapshot().context;
+
+        return held.status === "ready" ? held.view : null;
+      },
+      subscribe: (listener) => views.subscribe(listener),
+    }),
+    [views],
+  );
+
   const value = useMemo<ContextPageInjection>(
     () => ({
       reading,
@@ -116,5 +150,9 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
     [reading, views],
   );
 
-  return <ContextPageProvider value={value}>{props.children}</ContextPageProvider>;
+  return (
+    <FrameContextViewProvider value={contextView}>
+      <ContextPageProvider value={value}>{props.children}</ContextPageProvider>
+    </FrameContextViewProvider>
+  );
 }

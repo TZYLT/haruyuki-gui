@@ -25,6 +25,8 @@ import {
 import { ApprovalsHost } from "./approvals-host.js";
 import { createApprovalsStore } from "./approvals.js";
 import { ContextPageBoundary } from "./context-page-host.js";
+import { createContextViewStore } from "./context-view.js";
+import { ContextViewHost } from "./context-view-host.js";
 import { ConversationFeedHost } from "./conversation-feed-host.js";
 import { ConversationTransportHost } from "./conversation-transport-host.js";
 import { boot, shellBridge } from "./boot.js";
@@ -85,11 +87,20 @@ function ConversationFeedBoundary({
         conversationId !== ""
       ? { agentId, conversationId }
       : null;
-  const [{ approvals, queueCount, subagents, topics, reload }] = useState(() => {
+  const [{ approvals, contextView, queueCount, subagents, topics, reload }] = useState(() => {
     const bridge = shellBridge ?? null;
 
     return {
       approvals: createApprovalsStore({ bridge, instanceId: `${instanceId}:approvals` }),
+      // The same `view.context` subscription the context page draws from, read
+      // for this tab's own conversation: the chip and that page must print the
+      // same figure for the same reading, so this is the one store module both
+      // mount rather than a second reading of the selector.
+      contextView: createContextViewStore({
+        bridge,
+        instanceId: `${instanceId}:context-view`,
+        log: reportDiagnostic,
+      }),
       queueCount: createQueueCountStore({ bridge, instanceId: `${instanceId}:queue` }),
       subagents: createSubagentsStore({
         bridge,
@@ -113,12 +124,28 @@ function ConversationFeedBoundary({
     () =>
       subscribeConversationFrames((payload) => {
         approvals.receive(payload);
+        contextView.receive(payload);
         queueCount.receive(payload);
         subagents.receive(payload);
         reload.receive(payload);
       }),
-    [approvals, queueCount, subagents, reload],
+    [approvals, contextView, queueCount, subagents, reload],
   );
+
+  /**
+   * The conversation this page is showing, as the page itself resolves it.
+   *
+   * The page prefers a conversation id in its params over the window's pair
+   * (`ConversationPageParams`), and a second pane may pin one. The chip must
+   * report that conversation's pressure rather than the window's, so the same
+   * rule is applied here -- the one the context page already applies to its own
+   * pinned tab -- and the pin is the first term, not a fallback after the
+   * window.
+   */
+  const shownConversation =
+    typeof conversationId === "string" && conversationId !== ""
+      ? conversationId
+      : (resolved?.conversationId ?? null);
 
   return (
     <ConversationFeedHost bridge={shellBridge ?? null} identity={resolved}>
@@ -132,30 +159,35 @@ function ConversationFeedBoundary({
         conversationId={resolved?.conversationId ?? null}
       >
         <QueueCountHost store={queueCount} conversationId={resolved?.conversationId ?? null}>
-          <ConversationTransportHost
-            bridge={shellBridge ?? null}
-            selected={selected}
-            conversationId={resolved?.conversationId ?? null}
-            agentId={resolved?.agentId ?? null}
-            tabId={instanceId}
-            reload={reload}
-          >
-            {/* The live half, inside both, so a frame and a send agree about
-                which conversation the page is showing. The session facts sit
-                inside it for the same reason and one of their own: the turn-end
-                edge they re-read on is the live feed's own `streaming` flag. */}
-            <LiveFeedBoundary live={liveFeed} conversationId={resolved?.conversationId ?? null}>
-              <SessionFactsHost
-                bridge={shellBridge ?? null}
-                subagents={subagents}
-                topics={topics}
-                agentId={resolved?.agentId ?? null}
-                conversationId={resolved?.conversationId ?? null}
-              >
-                {children}
-              </SessionFactsHost>
-            </LiveFeedBoundary>
-          </ConversationTransportHost>
+          {/* The chip's reading is the conversation this page shows, which is
+              not always the window's: a pane that pins one reports the pinned
+              conversation's pressure. */}
+          <ContextViewHost store={contextView} conversationId={shownConversation}>
+            <ConversationTransportHost
+              bridge={shellBridge ?? null}
+              selected={selected}
+              conversationId={resolved?.conversationId ?? null}
+              agentId={resolved?.agentId ?? null}
+              tabId={instanceId}
+              reload={reload}
+            >
+              {/* The live half, inside both, so a frame and a send agree about
+                  which conversation the page is showing. The session facts sit
+                  inside it for the same reason and one of their own: the turn-end
+                  edge they re-read on is the live feed's own `streaming` flag. */}
+              <LiveFeedBoundary live={liveFeed} conversationId={resolved?.conversationId ?? null}>
+                <SessionFactsHost
+                  bridge={shellBridge ?? null}
+                  subagents={subagents}
+                  topics={topics}
+                  agentId={resolved?.agentId ?? null}
+                  conversationId={resolved?.conversationId ?? null}
+                >
+                  {children}
+                </SessionFactsHost>
+              </LiveFeedBoundary>
+            </ConversationTransportHost>
+          </ContextViewHost>
         </QueueCountHost>
       </ApprovalsHost>
     </ConversationFeedHost>
