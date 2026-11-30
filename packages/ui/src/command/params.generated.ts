@@ -60,6 +60,11 @@ export const COMMAND_PARAMS = {
     { name: "body", kind: "value", required: false },
     { name: "conversation_id", kind: "string", required: true },
   ],
+  "context.pending": [
+    { name: "agent_id", kind: "string", required: true },
+    { name: "conversation_id", kind: "string", required: true },
+    { name: "full", kind: "boolean", required: false },
+  ],
   "conversation.create": [
     { name: "acting_user_id", kind: "string", required: false },
     { name: "body", kind: "value", required: true },
