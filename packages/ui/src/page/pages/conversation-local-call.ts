@@ -19,25 +19,33 @@
  *   box no longer holds what was submitted, because a sentence typed while the
  *   write was in flight is not the one that was spent.
  *
- * Why a missing sentence draws nothing
- *   The receipt is stated in the page's own vocabulary: the window that now
- *   applies, the catalogue's plural, and the one refusal the context page already
- *   words ("upper limit unknown"). A refusal whose own sentence is not in the
- *   catalogue yet draws no line and leaves the reader's text alone, which is a
- *   missing display rather than a claim about a window nobody changed.
+ * Why every answer has a sentence
+ *   A command that changes a setting, or asks the engine a question, is not a page
+ *   the reader can watch open: the line it leaves is the whole of what they get
+ *   back. So every answer is worded -- the act that was performed, the one thing a
+ *   refusal asks them to change, and, for the pending report, the difference
+ *   between "the engine compared and found nothing", "there is no frozen prefix to
+ *   compare" and "nobody answered". A refusal whose sentence is missing leaves the
+ *   reader's text in the box with no word about why, which is a display defect
+ *   rather than a claim about a setting nobody changed.
  */
 
 import { useCallback, useState } from "react";
 
 import { useT } from "../../i18n/index.js";
-import type { LocalCommandAction } from "../conversation-commands.js";
-import type {
-  ContextLimitTransport,
-  ContextLimitWrite,
-  ContextLimitWriteResult,
+import { MIN_CONTEXT_WINDOW_TOKENS, type LocalCommandAction } from "../conversation-commands.js";
+import {
+  useConversationTransport,
+  type ContextLimitTransport,
+  type ContextLimitWrite,
+  type ContextLimitWriteResult,
 } from "../conversation-transport.js";
 
-import { runLocalAction, type LocalActionOutcome } from "./conversation-local-actions.js";
+import {
+  runLocalAction,
+  type ContextPendingOutcome,
+  type LocalActionOutcome,
+} from "./conversation-local-actions.js";
 
 /** What the page hands one local action. */
 export interface LocalActionCallOptions {
@@ -66,7 +74,8 @@ export interface LocalActionCall {
 }
 
 /**
- * The sentence one local action left, or `null` when this build has none.
+ * The sentence one local action left, or `null` for the two actions that say
+ * nothing at all.
  *
  * @param t the page's translator
  * @param outcome what the action did
@@ -74,11 +83,21 @@ export interface LocalActionCall {
  */
 function sentenceOf(t: ReturnType<typeof useT>, outcome: LocalActionOutcome): string | null {
   if (outcome.kind === "context-limit-applied") {
-    // The window that now applies, not a narration of the act: "applied" and
-    // "reset" are two different sentences, and neither key exists in this tree.
-    return `${t("page.context.ratio.limit")}: ${t("page.context.unit.tokens", {
-      value: outcome.tokens,
-    })}`;
+    // The act, not only the figure: a window set to a number the reader typed and
+    // a window restored to the model's own default are two different things to
+    // have done, and the reset is the one they may not have expected.
+    return outcome.reset
+      ? t("page.composer.slashContextLimitReset", { limit: outcome.tokens })
+      : t("page.composer.slashContextLimitApplied", { limit: outcome.tokens });
+  }
+
+  if (outcome.kind === "unsupported") {
+    // Two absences, each with its own sentence: a build with no write route cannot
+    // set a window, and a build with no reader cannot ask what is pending. Neither
+    // is a success and neither is the engine refusing.
+    return outcome.reason === "context-limit-unwired"
+      ? t("page.composer.slashContextLimitUnwired")
+      : t("page.composer.slashContextPendingUnavailable");
   }
 
   if (outcome.kind !== "context-limit-refused") return null;
@@ -94,10 +113,76 @@ function sentenceOf(t: ReturnType<typeof useT>, outcome: LocalActionOutcome): st
       // The one refusal whose reason is a fact the context page states too:
       // nothing named the model's window, so nothing could reset to it.
       return t("page.context.ratio.limitUnknown");
-    default:
-      // The floor and the model ceiling have no sentences in this tree yet.
-      return null;
+    case "below-minimum":
+      // The floor the request missed, so the reader can see what the number has to
+      // clear without opening another page. The count is formatted by the
+      // catalogue, like every other token figure this page draws.
+      return t("page.composer.slashContextLimitBelowMinimum", {
+        minimum: MIN_CONTEXT_WINDOW_TOKENS,
+      });
+    case "above-model-default":
+      return t("page.composer.slashContextLimitAboveDefault", {
+        default: outcome.refusal.defaultWindow,
+      });
   }
+}
+
+/**
+ * The sentence one pending-prefix answer deserves.
+ *
+ * The eight outcomes are kept apart on purpose. "Nothing is registered" is hedged
+ * to the last report because the engine renders an unreadable memory delta as a
+ * clean one; "there is no frozen prefix" is not that sentence, because a
+ * comparison against nothing is not a comparison; and a question nobody answered
+ * is never worded as "this engine cannot answer", because a build too old to know
+ * the command sends no frame at all rather than saying it does not support it.
+ *
+ * @param t the page's translator
+ * @param outcome what the answer turned out to be
+ * @returns the line to draw; never `null`, because every arm is a fact
+ */
+function pendingSentenceOf(t: ReturnType<typeof useT>, outcome: ContextPendingOutcome): string {
+  if (outcome.kind === "context-pending-found") {
+    return withUncommitted(t, t("page.composer.slashContextPendingFound"), outcome.facts.dirty);
+  }
+
+  if (outcome.kind === "context-pending-no-snapshot") {
+    return t("page.composer.slashContextPendingNoSnapshot");
+  }
+
+  if (outcome.kind === "context-pending-none") {
+    return withUncommitted(t, t("page.composer.slashContextPendingNone"), outcome.facts.dirty);
+  }
+
+  switch (outcome.refusal.kind) {
+    case "unsupported":
+      // The engine said, in its own words, that this backend cannot serve the
+      // read. Only that answer may be worded as a missing capability.
+      return t("page.composer.slashContextPendingUnavailable");
+    case "refused":
+      return t("page.composer.slashContextPendingRefused", { reason: outcome.refusal.reason });
+    case "no-answer":
+      return t("page.composer.slashContextPendingNoAnswer");
+    case "unknown":
+      return t("page.composer.slashContextPendingUnknown");
+  }
+}
+
+/**
+ * Add the uncommitted-memory sentence when the report carries one.
+ *
+ * A separate sentence rather than a pending change: the working tree is not
+ * applied by anything until it is committed, so it never turns a clean prefix
+ * into a pending one -- but a reader who is told the prefix matches and nothing
+ * else would miss the edits that are not in it yet.
+ *
+ * @param t the page's translator
+ * @param sentence the report's own sentence
+ * @param dirty whether the report says the working tree has edits
+ * @returns one line, or two sentences joined
+ */
+function withUncommitted(t: ReturnType<typeof useT>, sentence: string, dirty: boolean): string {
+  return dirty ? `${sentence} ${t("page.composer.slashContextPendingDirty")}` : sentence;
 }
 
 /**
@@ -109,6 +194,13 @@ function sentenceOf(t: ReturnType<typeof useT>, outcome: LocalActionOutcome): st
 export function useLocalActionCall(options: LocalActionCallOptions): LocalActionCall {
   const t = useT();
   const [receipt, setReceipt] = useState<string | null>(null);
+
+  // The pending question is asked of the host, and the host is the transport
+  // context: the live half that calls this hook has no field to thread a fourth
+  // verb through, and a page-level hook reading the page's own transport is what
+  // that context is for. Absent means this build has no route, which the action
+  // reports as "cannot answer here" rather than as an empty list.
+  const pendingTransport = useConversationTransport().contextPending;
 
   const conversationId = options.conversationId;
   const contextLimit = options.contextLimit;
@@ -126,6 +218,7 @@ export function useLocalActionCall(options: LocalActionCallOptions): LocalAction
       // below: a `null` conversation has no window to write and no seam is built.
       const target = conversationId;
       const seam = target === null ? undefined : contextLimit;
+      const pending = target === null ? undefined : pendingTransport;
       const held: { settled: Promise<ContextLimitWriteResult> | null } = { settled: null };
 
       setReceipt(null);
@@ -150,7 +243,20 @@ export function useLocalActionCall(options: LocalActionCallOptions): LocalAction
                 },
               },
             }),
+        ...(pending === undefined || target === null
+          ? {}
+          : { contextPending: { ask: () => pending.ask(target) } }),
       });
+
+      if (outcome.kind === "context-pending-requested") {
+        // The answer crosses a process boundary, so nothing is drawn before it
+        // arrives: "asked" is not a fact about the prefix, and a placeholder would
+        // be a sentence the reader has to unlearn.
+        void outcome.pending.then((answer) => {
+          setReceipt(pendingSentenceOf(t, answer));
+        });
+        return;
+      }
 
       const settled = held.settled;
 
@@ -181,6 +287,7 @@ export function useLocalActionCall(options: LocalActionCallOptions): LocalAction
       onCompaction,
       openCommandMenu,
       openPage,
+      pendingTransport,
       stillHolds,
       t,
     ],

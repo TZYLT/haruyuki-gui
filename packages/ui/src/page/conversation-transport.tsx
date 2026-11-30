@@ -131,6 +131,56 @@ export interface ContextLimitTransport {
   write(conversationId: string, change: ContextLimitWrite): Promise<ContextLimitWriteResult>;
 }
 
+/**
+ * The part of one pending-prefix report this page reads.
+ *
+ * Four flags, because "empty" means more than one thing: `hasSnapshot: false` is
+ * a conversation with no frozen prefix rather than a clean one; `memoryReachable:
+ * false` is the report admitting its memory half could not be read; `dirty` is
+ * the uncommitted working tree, which is deliberately not part of `hasPending`;
+ * and the tool names travel because a changed declaration can keep every name.
+ *
+ * The host narrows the engine's report to exactly these before it crosses, so
+ * this is the shape a page can reason about and nothing wider.
+ */
+export interface ContextPendingReport {
+  readonly hasSnapshot: boolean;
+  readonly hasPending: boolean;
+  readonly memoryReachable?: boolean;
+  readonly dirty: boolean;
+  readonly tools: {
+    readonly changed: boolean;
+    readonly added: readonly string[];
+    readonly removed: readonly string[];
+  };
+}
+
+/**
+ * What the host answered when the page asked what is registered but not applied.
+ *
+ * Three arms, and the difference between the last two is the point: `refused` is
+ * the engine answering (and `unsupported` says it answered "this backend cannot
+ * serve the read"), while `no-answer` is nobody answering -- a timeout, a dropped
+ * frame, a call that threw. Worded as one sentence, a timeout would claim
+ * something about the engine that nothing measured.
+ */
+export type ContextPendingReply =
+  | { readonly kind: "refused"; readonly reason: string; readonly unsupported: boolean }
+  | { readonly kind: "no-answer"; readonly reason: string }
+  | { readonly kind: "report"; readonly report: ContextPendingReport };
+
+/**
+ * The pending-prefix question, when the host has a route to it.
+ *
+ * Optional for the same reason the context-window write is: a host without the
+ * route still satisfies the interface, and the command then reports that this
+ * build cannot answer rather than drawing an empty list nobody produced.
+ */
+export interface ContextPendingTransport {
+  /** Ask one conversation what its frozen prefix registered but did not apply. */
+  ask(conversationId: string): Promise<ContextPendingReply>;
+}
+
 /** The verbs a conversation page calls. */
 export interface ConversationTransport {
   /**
@@ -175,6 +225,14 @@ export interface ConversationTransport {
    * a message the engine would read as prose.
    */
   readonly contextLimit?: ContextLimitTransport;
+  /**
+   * The pending-prefix report `/context pending` asks for, when it has one.
+   *
+   * Optional so a host with no route to the frozen prefix still satisfies the
+   * interface; the command then answers that this build cannot say, instead of
+   * drawing "nothing is waiting" over a question nobody asked.
+   */
+  readonly contextPending?: ContextPendingTransport;
 }
 
 /**

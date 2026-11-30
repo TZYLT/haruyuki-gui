@@ -45,10 +45,19 @@ import {
 } from "@haruyuki/ui";
 
 import { BRIDGE_CHANNEL_NAMES } from "../shared/bridge.js";
+import { CONTEXT_PENDING_CHANNEL } from "../shared/channels/context-pending.js";
 import { claimPane, releasePane, runReload } from "./reload-command.js";
 import { engineReady } from "./runtime-wiring.js";
 import type { ReloadAvailability, ReloadAvailabilityStore } from "./reload-availability.js";
 import { abortTurn } from "./turn-abort.js";
+
+/** One pending-prefix answer, as the page's transport carries it. */
+type PendingAnswer = Awaited<
+  ReturnType<NonNullable<ConversationTransport["contextPending"]>["ask"]>
+>;
+
+/** The report inside the one answer arm that carries one. */
+type PendingReport = Extract<PendingAnswer, { readonly kind: "report" }>["report"];
 
 /** The bridge surface this boundary needs. */
 export interface TransportBridge {
@@ -181,6 +190,59 @@ function readContextLimitReply(reply: unknown): ContextLimitWriteResult {
         ? record.reason
         : "the shell refused the write",
   };
+}
+
+/**
+ * Read one pending-prefix reply.
+ *
+ * The main process narrowed the engine's report before it crossed, so this layer
+ * checks the envelope and forwards the report untouched. Deciding what an empty
+ * report means belongs to the page, which is the only place that can tell a
+ * missing frozen prefix from a clean one -- and an answer this layer cannot read
+ * is `no-answer` rather than an empty report, because a report nobody produced
+ * must not be drawn as "nothing is waiting".
+ *
+ * @param reply the untrusted answer
+ * @returns the answer the page classifies
+ */
+function readContextPendingReply(reply: unknown): PendingAnswer {
+  if (typeof reply !== "object" || reply === null) {
+    return { kind: "no-answer", reason: "the shell answered nothing" };
+  }
+
+  const record = reply as {
+    readonly kind?: unknown;
+    readonly reason?: unknown;
+    readonly unsupported?: unknown;
+    readonly report?: unknown;
+  };
+
+  if (record.kind === "no-answer") {
+    return {
+      kind: "no-answer",
+      reason:
+        typeof record.reason === "string" && record.reason !== ""
+          ? record.reason
+          : "the pending report could not be read",
+    };
+  }
+
+  if (record.kind === "refused") {
+    return {
+      kind: "refused",
+      reason:
+        typeof record.reason === "string" && record.reason !== ""
+          ? record.reason
+          : "the engine refused the pending report",
+      unsupported: record.unsupported === true,
+    };
+  }
+
+  if (record.kind === "report" && typeof record.report === "object" && record.report !== null) {
+    return { kind: "report", report: record.report as PendingReport };
+  }
+
+  return { kind: "no-answer", reason: "the shell answered nothing readable" };
 }
 
 /**
@@ -594,6 +656,41 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
     };
   }, [agentId, bridge, defaultWindow]);
 
+  // The pending-prefix question, as the composer's caller asks it.
+  //
+  // Absent until this window has resolved the agent that owns the conversation:
+  // the report mixes the conversation's frozen snapshot with the owning agent's
+  // memory repository, and the engine keys its implicit `default` conversation by
+  // agent, so the same conversation id under the wrong owner answers a different
+  // report instead of failing. A page that posted half a pair would draw somebody
+  // else's prefix as its own.
+  const contextPending = useMemo<ConversationTransport["contextPending"]>(() => {
+    if (bridge === null || agentId === null) return undefined;
+
+    const owner = agentId;
+
+    return {
+      ask: async (id: string) => {
+        try {
+          const reply = await bridge.invoke(CONTEXT_PENDING_CHANNEL, {
+            conversationId: id,
+            agentId: owner,
+          });
+
+          return readContextPendingReply(reply);
+        } catch (thrown: unknown) {
+          // A call that threw is a question nobody answered, not a missing
+          // capability: the engine may be too old to know the command, which
+          // sends no frame at all rather than a "not supported".
+          return {
+            kind: "no-answer" as const,
+            reason: thrown instanceof Error ? thrown.message : String(thrown),
+          };
+        }
+      },
+    };
+  }, [agentId, bridge]);
+
   const value = useMemo<ConversationTransport>(
     () => ({
       conversationId,
@@ -604,8 +701,19 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
       compact,
       ...(reload === undefined ? {} : { reload }),
       ...(contextLimit === undefined ? {} : { contextLimit }),
+      ...(contextPending === undefined ? {} : { contextPending }),
     }),
-    [conversationId, send, stop, readDraft, writeDraft, compact, reload, contextLimit],
+    [
+      conversationId,
+      send,
+      stop,
+      readDraft,
+      writeDraft,
+      compact,
+      reload,
+      contextLimit,
+      contextPending,
+    ],
   );
   // A window with no bridge is a page that can read and not write: the refusing
   // value already says so in the shape each verb owns, and it costs no provider.

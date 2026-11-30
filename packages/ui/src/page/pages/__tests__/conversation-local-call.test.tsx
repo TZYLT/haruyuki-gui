@@ -17,11 +17,14 @@ import { act, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { LocaleProvider } from "../../../i18n/index.js";
-import type {
-  ContextLimitTransport,
-  ContextLimitWriteResult,
+import { formatMessage, LocaleProvider } from "../../../i18n/index.js";
+import {
+  ConversationTransportProvider,
+  UNAVAILABLE_TRANSPORT,
+  type ContextLimitTransport,
+  type ContextLimitWriteResult,
 } from "../../conversation-transport.js";
+import type { ContextPendingAnswer, ContextPendingFacts } from "../conversation-local-actions.js";
 
 import { useLocalActionCall, type LocalActionCall } from "../conversation-local-call.js";
 
@@ -37,7 +40,7 @@ interface Harness {
 }
 
 /** A caller whose write answers only when the test says so. */
-function mount(withWrite: boolean): Harness {
+function mount(withWrite: boolean, defaultWindow?: number): Harness {
   const clearDraft = vi.fn();
   let settleWrite: ((result: ContextLimitWriteResult) => void) | null = null;
   let rejectWrite: ((reason: Error) => void) | null = null;
@@ -48,7 +51,10 @@ function mount(withWrite: boolean): Harness {
         rejectWrite = reject;
       }),
   );
-  const seam: ContextLimitTransport = { write };
+  const seam: ContextLimitTransport = {
+    ...(defaultWindow === undefined ? {} : { defaultWindow }),
+    write,
+  };
   const held: { current: LocalActionCall | null } = { current: null };
 
   function Probe(): ReactElement {
@@ -166,5 +172,202 @@ describe("a context-window request the page refuses itself", () => {
 
     expect(harness.write).not.toHaveBeenCalled();
     expect(harness.clearDraft).not.toHaveBeenCalled();
+  });
+});
+
+/** The two sentences a successful call can leave, for one window. */
+function successSentences(tokens: number): readonly string[] {
+  return [
+    formatMessage("en", "page.composer.slashContextLimitApplied", { limit: tokens }),
+    formatMessage("en", "page.composer.slashContextLimitReset", { limit: tokens }),
+  ];
+}
+
+/** The line the probe drew, or the empty string before it drew one. */
+function drawn(): string {
+  return screen.getByTestId("receipt").textContent ?? "";
+}
+
+describe("a context-window request the page refuses itself, in words", () => {
+  it("says the window is under the floor and names the flag that lifts it", () => {
+    const harness = mount(true);
+
+    act(() => harness.call().run("context-limit", ["1000"], "/context-limit 1000"));
+
+    expect(drawn()).toBe(
+      formatMessage("en", "page.composer.slashContextLimitBelowMinimum", { minimum: 30_000 }),
+    );
+    // A refusal is not a success: neither sentence a successful call leaves was
+    // drawn, and the reader's line is still there to correct.
+    expect(successSentences(1_000)).not.toContain(drawn());
+    expect(harness.clearDraft).not.toHaveBeenCalled();
+  });
+
+  it("says the window is above the model's default and names the same flag", () => {
+    const harness = mount(true, 100_000);
+
+    act(() => harness.call().run("context-limit", ["200k"], "/context-limit 200k"));
+
+    expect(drawn()).toBe(
+      formatMessage("en", "page.composer.slashContextLimitAboveDefault", { default: 100_000 }),
+    );
+    expect(successSentences(200_000)).not.toContain(drawn());
+    expect(harness.clearDraft).not.toHaveBeenCalled();
+  });
+
+  it("says this build cannot set the window, which is neither success nor refusal", () => {
+    const harness = mount(false);
+
+    act(() => harness.call().run("context-limit", ["200k"], "/context-limit 200k"));
+
+    expect(drawn()).toBe(formatMessage("en", "page.composer.slashContextLimitUnwired"));
+    expect(successSentences(200_000)).not.toContain(drawn());
+    expect(harness.clearDraft).not.toHaveBeenCalled();
+  });
+});
+
+/** The report facts, with the flags a case cares about overridden. */
+function factsOf(overrides: Partial<ContextPendingFacts> = {}): ContextPendingFacts {
+  return {
+    hasSnapshot: true,
+    hasPending: false,
+    memoryReachable: true,
+    dirty: false,
+    tools: { changed: false, added: [], removed: [] },
+    ...overrides,
+  };
+}
+
+/** One mounted caller whose pending question answers with one given result. */
+function mountPending(answer: ContextPendingAnswer): {
+  readonly call: () => LocalActionCall;
+  readonly ask: ReturnType<typeof vi.fn>;
+} {
+  const ask = vi.fn(() => Promise.resolve(answer));
+  const held: { current: LocalActionCall | null } = { current: null };
+
+  function Probe(): ReactElement {
+    const call = useLocalActionCall({
+      conversationId: "conv-1",
+      clearDraft: () => undefined,
+      openCommandMenu: () => undefined,
+      stillHolds: () => true,
+    });
+
+    held.current = call;
+
+    return <div data-testid="receipt">{call.receipt ?? ""}</div>;
+  }
+
+  render(
+    <LocaleProvider locale="en">
+      <ConversationTransportProvider value={{ ...UNAVAILABLE_TRANSPORT, contextPending: { ask } }}>
+        <Probe />
+      </ConversationTransportProvider>
+    </LocaleProvider>,
+  );
+
+  return {
+    call: () => {
+      if (held.current === null) throw new Error("the probe did not mount");
+
+      return held.current;
+    },
+    ask,
+  };
+}
+
+/** Ask one pending question and let the answer's continuation run. */
+async function askPending(answer: ContextPendingAnswer): Promise<string> {
+  const harness = mountPending(answer);
+
+  act(() => harness.call().run("context-pending", [], "/context-pending"));
+  await flush();
+
+  return drawn();
+}
+
+describe("a pending-prefix answer, in words", () => {
+  it("hedges 'no registered change' to the last report", async () => {
+    const line = await askPending({ kind: "report", report: factsOf() });
+
+    expect(line).toBe(formatMessage("en", "page.composer.slashContextPendingNone"));
+    // Not the sentence a conversation without a frozen prefix gets: a comparison
+    // against nothing is not a comparison, so the two must not collapse.
+    expect(line).not.toBe(formatMessage("en", "page.composer.slashContextPendingNoSnapshot"));
+  });
+
+  it("keeps a missing frozen prefix as its own sentence", async () => {
+    const line = await askPending({ kind: "report", report: factsOf({ hasSnapshot: false }) });
+
+    expect(line).toBe(formatMessage("en", "page.composer.slashContextPendingNoSnapshot"));
+    expect(line).not.toBe(formatMessage("en", "page.composer.slashContextPendingNone"));
+  });
+
+  it("adds the uncommitted sentence when the working tree has edits", async () => {
+    const line = await askPending({ kind: "report", report: factsOf({ dirty: true }) });
+
+    expect(line).toBe(
+      `${formatMessage("en", "page.composer.slashContextPendingNone")} ${formatMessage(
+        "en",
+        "page.composer.slashContextPendingDirty",
+      )}`,
+    );
+  });
+
+  it("says changes are waiting when the report carries pending ones", async () => {
+    const line = await askPending({ kind: "report", report: factsOf({ hasPending: true }) });
+
+    expect(line).toBe(formatMessage("en", "page.composer.slashContextPendingFound"));
+  });
+
+  it("says the memory half is unknown when the report could not read it", async () => {
+    const line = await askPending({ kind: "report", report: factsOf({ memoryReachable: false }) });
+
+    expect(line).toBe(formatMessage("en", "page.composer.slashContextPendingUnknown"));
+  });
+
+  it("quotes the engine when it refused", async () => {
+    const line = await askPending({
+      kind: "refused",
+      reason: "no frozen prefix in this backend",
+      unsupported: false,
+    });
+
+    expect(line).toBe(
+      formatMessage("en", "page.composer.slashContextPendingRefused", {
+        reason: "no frozen prefix in this backend",
+      }),
+    );
+  });
+
+  it("says the engine did not answer, not that it lacks the report", async () => {
+    const line = await askPending({ kind: "no-answer", reason: "the call timed out" });
+
+    expect(line).toBe(formatMessage("en", "page.composer.slashContextPendingNoAnswer"));
+    // A build too old to know the command sends no frame at all, so a timeout may
+    // never be worded as a missing capability.
+    expect(line).not.toBe(formatMessage("en", "page.composer.slashContextPendingUnavailable"));
+  });
+
+  it("says the build lacks the report only when the engine said so", async () => {
+    const line = await askPending({
+      kind: "refused",
+      reason: "not_supported: no frozen prefix",
+      unsupported: true,
+    });
+
+    expect(line).toBe(formatMessage("en", "page.composer.slashContextPendingUnavailable"));
+    expect(line).not.toBe(formatMessage("en", "page.composer.slashContextPendingNoAnswer"));
+  });
+
+  it("says this build cannot ask when no route is wired", () => {
+    // No transport provider, so the page has no pending verb at all: the answer is
+    // "this build cannot ask", not an empty report nobody produced.
+    const harness = mount(true);
+
+    act(() => harness.call().run("context-pending", [], "/context-pending"));
+
+    expect(drawn()).toBe(formatMessage("en", "page.composer.slashContextPendingUnavailable"));
   });
 });

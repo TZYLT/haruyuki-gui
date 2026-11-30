@@ -32,6 +32,9 @@ export const pageCommand = {
   "page.command.compactionCommit.desc": "Apply the chosen cut of a prepared compaction",
   "page.command.compactionPrepare.label": "Prepare compaction",
   "page.command.compactionPrepare.desc": "Build a compaction preview and a handle",
+  "page.command.contextPending.label": "Pending context changes",
+  "page.command.contextPending.desc":
+    "Show the context changes this conversation registered but has not applied",
   "page.command.conversationCreate.label": "Create conversation",
   "page.command.conversationCreate.desc": "Create a conversation for an agent",
   "page.command.conversationDelete.label": "Delete conversation",
@@ -164,6 +167,7 @@ export const pageCommand = {
   "page.command.workspaceTree.desc": "Show a directory tree to a depth",
   "page.command.agent.name": "Agents",
   "page.command.compaction.name": "Compaction",
+  "page.command.context.name": "Context",
   "page.command.conversation.name": "Conversations",
   "page.command.device.name": "Device",
   "page.command.file.name": "Files",

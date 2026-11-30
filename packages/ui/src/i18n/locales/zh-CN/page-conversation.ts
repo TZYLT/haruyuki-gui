@@ -39,6 +39,26 @@ export const pageConversation = {
   "page.composer.slashReloadCompleted": "已重载。",
   "page.composer.slashReloadRefused": "重载请求被拒绝，可以重试。",
   "page.composer.slashReloadUnknown": "重载可能已经完成。请先检查效果，再决定是否重试。",
+  // 设定与重置是两件不同的事，各自一句话；数字由目录格式化，和上下文页的每个数字一样。
+  "page.composer.slashContextLimitApplied": "上下文窗口已设为 {limit, number} tokens。",
+  "page.composer.slashContextLimitReset":
+    "上下文窗口已重置为这个模型的默认值：{limit, number} tokens。",
+  // 三种被拒各说一件事：数字太小、数字超过模型默认、这个构建根本没有写入通道。
+  "page.composer.slashContextLimitBelowMinimum":
+    "上下文窗口至少要 {minimum, number} tokens；加 --override 才能设更小的值。",
+  "page.composer.slashContextLimitAboveDefault":
+    "这个模型的默认窗口是 {default, number} tokens；加 --override 才能设更大的值。",
+  "page.composer.slashContextLimitUnwired": "这个构建还不能在输入框里设置上下文窗口。",
+  // 七种结果不能合并成两句：没有冻结前缀时"没有待应用变更"本身无意义，
+  // 引擎没回答也不等于引擎明说不提供；"没有已登记变更"一律限定在最近一次报告。
+  "page.composer.slashContextPendingNone": "截至最近一次报告，没有已登记的上下文变更。",
+  "page.composer.slashContextPendingFound": "本会话有已登记但尚未应用的上下文变更。",
+  "page.composer.slashContextPendingNoSnapshot": "本会话还没有冻结前缀，无从比较。",
+  "page.composer.slashContextPendingDirty": "memory 有未提交的改动；提交前不会被应用。",
+  "page.composer.slashContextPendingUnknown": "报告的 memory 部分无法读取，因此答案是未知。",
+  "page.composer.slashContextPendingRefused": "引擎拒绝了该报告：{reason}",
+  "page.composer.slashContextPendingNoAnswer": "引擎没有回答，无法判断是否有待应用的变更。",
+  "page.composer.slashContextPendingUnavailable": "这个引擎版本不提供 prefix 变更报告。",
   "page.composer.send": "发送",
   "page.composer.stop": "中断",
   "page.composer.streaming": "正在回答…",

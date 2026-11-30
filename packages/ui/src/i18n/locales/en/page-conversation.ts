@@ -46,6 +46,42 @@ export const pageConversation = {
   "page.composer.slashReloadRefused": "The reload request was refused. You can try again.",
   "page.composer.slashReloadUnknown":
     "Reload may have completed. Check its effect before trying again.",
+  // `/context-limit` answers with the act it performed, not only with the figure
+  // that now applies: "set to" and "reset to the model's default" are different
+  // things to have done, and a reader who reset a window they had changed needs
+  // the sentence that says the default is back. `{limit}` is a count the
+  // catalogue formats, like every other figure on the context page.
+  "page.composer.slashContextLimitApplied": "Context window set to {limit, number} tokens.",
+  "page.composer.slashContextLimitReset":
+    "Context window reset to this model's default: {limit, number} tokens.",
+  // Three refusals, each naming the one thing the reader can change: the number,
+  // the flag, or nothing at all in a build with no write route. A refusal that
+  // drew no sentence left the line in the box with no word about why.
+  "page.composer.slashContextLimitBelowMinimum":
+    "A context window must be at least {minimum, number} tokens. Add --override to set a smaller one.",
+  "page.composer.slashContextLimitAboveDefault":
+    "This model's default window is {default, number} tokens. Add --override to set a larger one.",
+  "page.composer.slashContextLimitUnwired":
+    "This build cannot set the context window from the composer yet.",
+  // `/context pending` reports what the engine registered but has not applied.
+  // The distinctions are the point: "no registered change" is hedged to the last
+  // report because the engine renders an unreadable memory delta as a clean one,
+  // a missing frozen prefix is not the same sentence as a clean prefix, and a
+  // question nobody answered is never worded as "this engine cannot answer".
+  "page.composer.slashContextPendingNone": "No registered context changes as of the last report.",
+  "page.composer.slashContextPendingFound":
+    "This conversation has context changes waiting to be applied.",
+  "page.composer.slashContextPendingNoSnapshot":
+    "This conversation has no frozen prefix yet, so there is nothing to compare.",
+  "page.composer.slashContextPendingDirty":
+    "Memory has uncommitted changes; they are not applied until committed.",
+  "page.composer.slashContextPendingUnknown":
+    "The memory part of the report could not be read, so the answer is unknown.",
+  "page.composer.slashContextPendingRefused": "The engine refused the pending report: {reason}",
+  "page.composer.slashContextPendingNoAnswer":
+    "The engine did not answer, so pending changes cannot be judged.",
+  "page.composer.slashContextPendingUnavailable":
+    "This engine build does not offer the pending-prefix report.",
   "page.composer.send": "Send",
   "page.composer.stop": "Stop",
   "page.composer.streaming": "Answering…",
