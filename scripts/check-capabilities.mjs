@@ -103,11 +103,6 @@ const ALLOWLIST = new Map([
   // that issues the call, and the reply's shape (refused, no answer, or a report)
   // is what keeps an empty list from being read as a clean prefix.
   ["apps/desktop/src/main/runtime/context-pending.ts", ["context.pending"]],
-  // The panel shell's own copy of the same read. Both shells issue it rather than
-  // one calling the other: the extension's core child cannot reach the desktop's
-  // main process, so the classification is written once per shell and the wire
-  // body is the contract between them.
-  ["apps/vscode/src/core/context-pending.ts", ["context.pending"]],
 ]);
 const SOURCE = /\.(ts|tsx)$/;
 
