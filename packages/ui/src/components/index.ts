@@ -20,6 +20,9 @@ export type { AlertProps, AlertTone } from "./Alert.js";
 export { Button } from "./Button.js";
 export type { ButtonProps, ButtonSize, ButtonVariant } from "./Button.js";
 
+export { ContextChip, contextChip, hasContextFigure } from "./ContextChip.js";
+export type { ContextChipProps } from "./ContextChip.js";
+
 export { Dialog } from "./Dialog.js";
 export type { DialogProps } from "./Dialog.js";
 

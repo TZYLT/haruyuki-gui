@@ -1,0 +1,186 @@
+/**
+ * The context chip.
+ *
+ * A small read-only figure for a page's title band: how much of this
+ * conversation's window the engine reports as used. It draws a number and
+ * nothing else -- it starts no subscription, reads no store and fetches nothing,
+ * because the host already reads `view.context` once and passes the answer here.
+ *
+ * ## Why the ratio is the context page's, not this file's
+ *
+ * `shareToShow` lives in the context page's contract and is imported rather than
+ * restated. The page's percentage row and this chip must print the same figure
+ * for the same reading, so a second division here would be a second answer to one
+ * question and the reader would eventually see the two disagree. The rounding and
+ * the message are the page's too -- one decimal through `page.context.unit.percent`
+ * -- which is what makes the two texts identical rather than merely close.
+ *
+ * ## What it refuses to draw
+ *
+ * - **Nothing reported, nothing drawn.** An absent or zero total is "the engine
+ *   has not measured this conversation", not "zero percent full": a fresh
+ *   conversation drawing `0/235k(0%)` would be the one place in the application
+ *   that claims to have measured nothing.
+ * - **No ceiling, no percentage.** The chip then prints the absolute figure
+ *   alone, because a percentage is the claim that there is something to be a
+ *   percentage of.
+ * - **Over the ceiling is drawn as it is.** The page prints the true ratio, so a
+ *   clamp here would make the two disagree exactly where the reading matters.
+ *
+ * ## Where it may sit
+ *
+ * The chip is text, not a control: no role, no tab stop, no click handler. A
+ * `role="button"` would offer an action that does not exist. The one caller-side
+ * helper is {@link contextChip}, for a surface whose toolbar is an
+ * optional slot: it answers `undefined` when there is nothing to draw, so a page
+ * without a reading does not grow an empty bordered row.
+ */
+
+import type { ReactElement } from "react";
+
+import { useT } from "../i18n/index.js";
+import { shareToShow, type ContextPageView } from "../page/context/contract.js";
+
+import { ensureStyles } from "./styles.js";
+import type { BaseProps } from "./types.js";
+
+/** The root class, named once so the stylesheet and the markup cannot drift. */
+const BASE = "ui-context-chip";
+
+/** Props of {@link ContextChip}. */
+export interface ContextChipProps extends BaseProps {
+  /**
+   * The reading the host pushed for this conversation, or `null` before the
+   * engine reports one.
+   *
+   * The whole view rather than two loose figures: it is the same object the
+   * context page draws, so the chip cannot be fed a pair that belongs to some
+   * other reading.
+   */
+  readonly view: ContextPageView | null;
+}
+
+/**
+ * Whether this reading is something to draw at all.
+ *
+ * One rule for the component and the toolbar helper, so "the chip is hidden"
+ * cannot come true in two different ways. A total that is absent, not finite or
+ * not positive is the engine not having measured the conversation: zero is
+ * deliberately the same arm as "not reported", because a zero total means no
+ * report carried a figure, not that the window is empty.
+ *
+ * @param view the reading, possibly absent
+ * @returns whether the chip has a figure to print
+ */
+export function hasContextFigure(
+  view: ContextPageView | null | undefined,
+): view is ContextPageView & { readonly tokens: number } {
+  return (
+    view !== null &&
+    view !== undefined &&
+    typeof view.tokens === "number" &&
+    Number.isFinite(view.tokens) &&
+    view.tokens > 0
+  );
+}
+
+/**
+ * A count in the compact form the status line uses.
+ *
+ * Four digits and up are shortened so the chip stays a chip: `84k`, `128k`,
+ * `1.3M`. Below a thousand the digits are the whole figure and are printed as
+ * they are. The k/m split is the shell's own convention, not a locale's, which
+ * is why it is not in the catalogue.
+ *
+ * @param value a token count, already known to be positive and finite
+ * @returns its compact rendering
+ */
+function compactTokens(value: number): string {
+  if (value < 1_000) return String(Math.round(value));
+
+  const millions = value >= 1_000_000;
+  const scaled = value / (millions ? 1_000_000 : 1_000);
+  const rounded = Math.round(scaled * 10) / 10;
+  const digits = Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1);
+
+  return `${digits}${millions ? "M" : "k"}`;
+}
+
+/**
+ * The share as the context page's percentage row prints it.
+ *
+ * Rounded to one decimal through the same catalogue message the page uses. The
+ * rounding is repeated rather than shared because the page's own `percentText`
+ * is private to its module; what keeps the two from drifting is the test that
+ * renders both from one reading and compares the text.
+ *
+ * @param t the translator
+ * @param value a percentage, 0-100 or above
+ * @returns the formatted percentage
+ */
+function percentText(t: ReturnType<typeof useT>, value: number): string {
+  return t("page.context.unit.percent", { value: Math.round(value * 10) / 10 });
+}
+
+/**
+ * The chip's figure, or `null` when there is nothing honest to draw.
+ *
+ * @param view the reading, possibly absent
+ * @param t the translator the percentage is rendered through
+ * @returns the text, or `null`
+ */
+function chipText(view: ContextPageView | null, t: ReturnType<typeof useT>): string | null {
+  if (!hasContextFigure(view)) return null;
+
+  const used = compactTokens(view.tokens);
+  const share = shareToShow(view);
+
+  // No ceiling means no percentage, and never a zero: the figure stands alone.
+  if (share === null || view.limit === null) return used;
+
+  return `${used}/${compactTokens(view.limit)}(${percentText(t, share)})`;
+}
+
+/**
+ * Render one conversation's context occupancy.
+ *
+ * @param props the reading and the usual element hooks
+ * @returns the chip, or `null` when the reading has no figure
+ */
+export function ContextChip({
+  view,
+  className,
+  style,
+  "data-testid": testId,
+}: ContextChipProps): ReactElement | null {
+  ensureStyles();
+
+  const t = useT();
+  const text = chipText(view, t);
+
+  if (text === null) return null;
+
+  const classes = className === undefined ? BASE : `${BASE} ${className}`;
+
+  return (
+    <span className={classes} style={style} data-testid={testId}>
+      {text}
+    </span>
+  );
+}
+
+/**
+ * The chip as a toolbar slot, or `undefined` when there is nothing to draw.
+ *
+ * A page whose toolbar is an optional slot cannot ask {@link ContextChip}
+ * whether it has anything: an element that renders `null` still makes the slot
+ * present, so the surface would draw a bordered strip around nothing. The
+ * decision therefore happens here, through the same {@link hasContextFigure}
+ * rule the component uses.
+ *
+ * @param view the reading the host pushed, possibly absent
+ * @returns the chip element, or `undefined` for a page with no figure
+ */
+export function contextChip(view: ContextPageView | null | undefined): ReactElement | undefined {
+  return hasContextFigure(view) ? <ContextChip view={view} /> : undefined;
+}

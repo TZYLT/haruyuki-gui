@@ -317,6 +317,32 @@ const TAG_CSS = `
 `;
 
 /**
+ * The context chip.
+ *
+ * A quiet inline figure for a page's title band, not a control: the rules carry
+ * no hover or focus state because there is nothing here to hover or focus. The
+ * type step is the smallest one the tokens offer, which is what keeps a status
+ * figure beside a heading readable as an aside rather than as a second heading.
+ */
+const CONTEXT_CHIP_CSS = `
+.ui-context-chip {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: var(--ui-space-1) var(--ui-space-3);
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-1);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-1);
+  /* Unitless so the chip is the same height in every script. */
+  line-height: var(--ui-font-lineHeight-2);
+  color: var(--ui-color-neutral-2);
+  white-space: nowrap;
+}
+`;
+
+/**
  * Usage bar rules: one measured strip.
  *
  * A measure rather than a control, so there is no `:hover` and no focus rule
@@ -708,6 +734,7 @@ export const COMPONENT_CSS = [
   INPUT_CSS,
   SWITCH_CSS,
   TAG_CSS,
+  CONTEXT_CHIP_CSS,
   USAGE_BAR_CSS,
   ALERT_CSS,
   SELECT_CSS,
