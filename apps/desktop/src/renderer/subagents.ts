@@ -120,9 +120,12 @@ function textOrNull(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-/** @param value any value @returns the number, or zero when it is not one */
-function numberOrZero(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+/**
+ * @param value any value
+ * @returns the number, or `null` when it is not one -- never a stand-in zero
+ */
+function numberOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
 /**
@@ -161,8 +164,8 @@ export function readSubagents(value: unknown): SubagentsReading {
       // The set above is the entity's own closed union, so this narrowing is the
       // check that just ran rather than an assertion about it.
       status: status as SubagentEntity["status"],
-      totalTokens: numberOrZero(raw["totalTokens"]),
-      durationMs: numberOrZero(raw["durationMs"]),
+      totalTokens: numberOrNull(raw["totalTokens"]),
+      durationMs: numberOrNull(raw["durationMs"]),
       error: textOrNull(raw["error"]),
     });
   }

@@ -270,6 +270,30 @@ describe("a subagent list is a snapshot with a closed status set", () => {
     ]);
   });
 
+  it("keeps a reported zero as a measurement and leaves an unreadable figure absent", () => {
+    const table = createSubagentTable();
+
+    table.apply(
+      changeOf("state.subagents", {
+        subagents: [
+          // The engine's own pending row really has used nothing yet: 0 is a
+          // measurement and must stay 0.
+          { ...row("s-zero", "pending"), total_tokens: 0, duration_ms: 0 },
+          // A row whose fields cannot be read as numbers: unknown, not zero.
+          { ...row("s-absent", "running"), total_tokens: "many", duration_ms: null },
+        ],
+      }),
+    );
+
+    const [zero, absent] = table.subagents("conv-1") ?? [];
+
+    expect(zero).toMatchObject({ totalTokens: 0, durationMs: 0 });
+    expect(absent).toMatchObject({ totalTokens: null, durationMs: null });
+    // The counter still records what the payload left out; the entity publishes
+    // `null` rather than a zero nobody sent.
+    expect(table.stats().absentFields).toBe(2);
+  });
+
   it("lands on the same list whether it folds every recording or only the last", () => {
     const frames = recordedOf("subagent.jsonl", "update_subagent_state");
     const all = createSubagentTable();

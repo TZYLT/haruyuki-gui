@@ -68,10 +68,10 @@ type StatusShape = Expect<
   Equal<SubagentEntity["status"], "pending" | "running" | "completed" | "error">
 >;
 
-/** The totals stay finite numbers rather than strings or nullable counters. */
-type TotalTokensShape = Expect<Equal<SubagentEntity["totalTokens"], number>>;
+/** The totals are finite numbers, or null when the row carried no readable one. */
+type TotalTokensShape = Expect<Equal<SubagentEntity["totalTokens"], number | null>>;
 
-type DurationMsShape = Expect<Equal<SubagentEntity["durationMs"], number>>;
+type DurationMsShape = Expect<Equal<SubagentEntity["durationMs"], number | null>>;
 
 /** A failure reason is nullable: a run that did not fail has none. */
 type ErrorShape = Expect<Equal<SubagentEntity["error"], string | null>>;

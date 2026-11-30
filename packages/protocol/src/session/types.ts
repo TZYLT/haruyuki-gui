@@ -124,8 +124,16 @@ export type SubagentEntity = {
   /** The engine's description, or null. */
   readonly description: string | null;
   readonly status: "pending" | "running" | "completed" | "error";
-  readonly totalTokens: number;
-  readonly durationMs: number;
+  /**
+   * Tokens the run used; `null` when the row carried no readable figure.
+   *
+   * A reported `0` is a measurement and stays `0` (a run that just started
+   * really has used none). Only an absent or mistyped field is `null`, because
+   * drawing 0 for it would invent a measurement nobody took.
+   */
+  readonly totalTokens: number | null;
+  /** Wall time the run took in milliseconds; `null` on the same rule as `totalTokens`. */
+  readonly durationMs: number | null;
   readonly error: string | null;
 };
 

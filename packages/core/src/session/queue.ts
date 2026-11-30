@@ -153,8 +153,8 @@ export type SubagentTableStats = {
   readonly missingId: number;
   /** Rows that were not objects; dropped. */
   readonly malformedRows: number;
-  /** Numeric fields the payload omitted or mistyped, filled with `0`. */
-  readonly defaultedFields: number;
+  /** Numeric fields the payload omitted or mistyped; the entity publishes `null`, never 0. */
+  readonly absentFields: number;
   /** Repeated `subagent_id` in one list; the later row replaces the earlier. */
   readonly duplicates: number;
   /** Changes refused: no conversation, no payload, wrong types, unreadable. */
@@ -417,14 +417,19 @@ function statusOf(value: unknown): SubagentEntity["status"] | null {
     : null;
 }
 
-/** A reported number, or `0` and one defaulted-field count. */
-function numberOrZero(value: unknown, counts: { defaultedFields: number }): number {
+/**
+ * A reported number, or `null` and one absent-field count.
+ *
+ * `null` is the value the entity publishes for "no readable figure". The count
+ * is the diagnostic: it says how many fields the payload did not carry, without
+ * the entity claiming a zero the engine never sent. A genuine `0` is a
+ * measurement and comes through unchanged.
+ */
+function numberOrNull(value: unknown, counts: { absentFields: number }): number | null {
   const number = readNumber(value);
 
   if (number === null) {
-    counts.defaultedFields += 1;
-
-    return 0;
+    counts.absentFields += 1;
   }
 
   return number;
@@ -442,7 +447,7 @@ function composeSubagent(
   subagentId: string,
   status: SubagentEntity["status"],
   record: Readonly<Record<string, unknown>>,
-  counts: { defaultedFields: number },
+  counts: { absentFields: number },
 ): SubagentEntity {
   return Object.freeze({
     subagentId,
@@ -456,8 +461,8 @@ function composeSubagent(
     type: readId(record["subagent_type"]) ?? readId(record["subagentType"]),
     description: readId(record["description"]),
     status,
-    totalTokens: numberOrZero(record["total_tokens"] ?? record["totalTokens"], counts),
-    durationMs: numberOrZero(record["duration_ms"] ?? record["durationMs"], counts),
+    totalTokens: numberOrNull(record["total_tokens"] ?? record["totalTokens"], counts),
+    durationMs: numberOrNull(record["duration_ms"] ?? record["durationMs"], counts),
     error: readId(record["error"]),
   });
 }
@@ -467,7 +472,7 @@ type SubagentCounts = {
   unknownStatus: number;
   missingId: number;
   malformedRows: number;
-  defaultedFields: number;
+  absentFields: number;
   duplicates: number;
 };
 
@@ -535,7 +540,7 @@ export function projectSubagents(
     unknownStatus: 0,
     missingId: 0,
     malformedRows: 0,
-    defaultedFields: 0,
+    absentFields: 0,
     duplicates: 0,
   },
 ): SubagentsReading {
@@ -679,7 +684,7 @@ export function createSubagentTable(): SubagentTable {
     unknownStatus: 0,
     missingId: 0,
     malformedRows: 0,
-    defaultedFields: 0,
+    absentFields: 0,
     duplicates: 0,
   };
   let applied = 0;
