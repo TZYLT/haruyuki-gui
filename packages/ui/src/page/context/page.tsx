@@ -92,6 +92,7 @@ import {
   missingParts,
   partFigure,
   partShareOf,
+  printedPercent,
   shareToShow,
   type ContextPageParams,
   type ContextPageView,
@@ -166,17 +167,17 @@ function tokensText(t: ReturnType<typeof useT>, value: number): string {
 /**
  * Render a share through the catalogue.
  *
- * Rounded to one decimal here rather than in the message: the ICU number format
- * has no portable way to pin a maximum fraction length, and a percentage that
- * rendered as `2.3163%` in one locale and `2.3%` in the other would be two
- * different claims about the same measurement.
+ * Rounded by `printedPercent`, the contract's own rule, rather than here: the
+ * context chip prints the same share and imports the same function, so the two
+ * texts cannot drift apart. See that function for why the rounding is outside
+ * the message and why the value is not clipped.
  *
  * @param t the translator
- * @param value a percentage, 0-100
+ * @param value a percentage, 0-100 or above
  * @returns the formatted sentence
  */
 function percentText(t: ReturnType<typeof useT>, value: number): string {
-  return t("page.context.unit.percent", { value: Math.round(value * 10) / 10 });
+  return t("page.context.unit.percent", { value: printedPercent(value) });
 }
 
 /**

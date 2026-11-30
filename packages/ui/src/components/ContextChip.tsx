@@ -9,11 +9,12 @@
  * ## Why the ratio is the context page's, not this file's
  *
  * `shareToShow` lives in the context page's contract and is imported rather than
- * restated. The page's percentage row and this chip must print the same figure
- * for the same reading, so a second division here would be a second answer to one
- * question and the reader would eventually see the two disagree. The rounding and
- * the message are the page's too -- one decimal through `page.context.unit.percent`
- * -- which is what makes the two texts identical rather than merely close.
+ * restated, and so is `printedPercent`. The page's percentage row and this chip
+ * must print the same figure for the same reading, so a second division or a
+ * second rounding here would be a second answer to one question and the reader
+ * would eventually see the two disagree. The rounding and the message are the
+ * page's too -- one decimal through `page.context.unit.percent` -- which is what
+ * makes the two texts identical rather than merely close.
  *
  * ## What it refuses to draw
  *
@@ -39,7 +40,7 @@
 import type { ReactElement } from "react";
 
 import { useT } from "../i18n/index.js";
-import { shareToShow, type ContextPageView } from "../page/context/contract.js";
+import { printedPercent, shareToShow, type ContextPageView } from "../page/context/contract.js";
 
 import { ensureStyles } from "./styles.js";
 import type { BaseProps } from "./types.js";
@@ -109,17 +110,16 @@ function compactTokens(value: number): string {
 /**
  * The share as the context page's percentage row prints it.
  *
- * Rounded to one decimal through the same catalogue message the page uses. The
- * rounding is repeated rather than shared because the page's own `percentText`
- * is private to its module; what keeps the two from drifting is the test that
- * renders both from one reading and compares the text.
+ * Rounded through `printedPercent`, the contract's own rule, rather than by a
+ * second copy here: two copies would agree until one of them was edited, and the
+ * chip and the page would then print different figures for one reading.
  *
  * @param t the translator
  * @param value a percentage, 0-100 or above
  * @returns the formatted percentage
  */
 function percentText(t: ReturnType<typeof useT>, value: number): string {
-  return t("page.context.unit.percent", { value: Math.round(value * 10) / 10 });
+  return t("page.context.unit.percent", { value: printedPercent(value) });
 }
 
 /**

@@ -235,6 +235,30 @@ export function shareToShow(view: ContextPageView): number | null {
   return (view.tokens / view.limit) * 100;
 }
 
+/**
+ * A share as the page and the context chip both print it.
+ *
+ * One decimal, rounded here rather than in a message: the ICU number format has
+ * no portable way to pin a maximum fraction length, and a share that rendered as
+ * `2.3163%` on one surface and `2.3%` on the other would be two claims about one
+ * measurement.
+ *
+ * This is the package's only rounding rule for a share. The chip imports it
+ * instead of rounding on its own, so the two texts are equal by construction
+ * rather than by two copies that happen to agree today.
+ *
+ * The value is deliberately not clipped to 100. A reading over its ceiling has
+ * to reach the reader as it is -- `125%` is the figure that explains what
+ * happened -- so the clip belongs to whatever draws the strip, never to the
+ * number.
+ *
+ * @param value a share in percent, possibly above 100
+ * @returns the figure to print
+ */
+export function printedPercent(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
 /** @param value a raw count @returns whether it is a usable figure */
 function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;

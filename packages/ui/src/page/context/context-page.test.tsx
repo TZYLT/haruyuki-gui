@@ -141,6 +141,21 @@ describe("the context page", () => {
     expect(meter.getAttribute("aria-valuenow")).toBe("2.3163");
   });
 
+  it("feeds the strip and the percentage row from one figure", () => {
+    // The strip is the page's visual reading and the row is its printed one.
+    // Two numbers there would let the bar and the text tell different stories
+    // about the same view, which is the one thing a reader cannot check.
+    renderPage(ready());
+
+    const strip = screen.getByRole("meter", { name: en["page.context.ratio.percentage"] });
+    const spoken = strip.getAttribute("aria-valuetext");
+    const row = within(screen.getByTestId("context-share"));
+    const printed = row.getByText(en["page.context.ratio.percentage"]).nextElementSibling;
+
+    expect(spoken).toBe("2.3%");
+    expect(printed?.textContent).toBe(spoken);
+  });
+
   it("draws no share of the ceiling when no layer supplied one", () => {
     // The percentage field is present and the parts are present: only the limit
     // is missing, so only the limit can be the reason nothing is drawn.
