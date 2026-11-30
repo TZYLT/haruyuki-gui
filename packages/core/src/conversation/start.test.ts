@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import type { CommandReply } from "../command/types.js";
-import { mapRuntimeStart } from "./start.js";
+import { mapRuntimeStart, startContextLimitWrites } from "./start.js";
 
 /** `packages/core/src/conversation` up to the repository root, then the recordings. */
 const RECORDINGS_DIR = path.join(
@@ -142,5 +142,45 @@ describe("mapRuntimeStart", () => {
         JOB,
       ),
     ).toMatchObject({ ok: true, createdAgent: true });
+  });
+});
+
+describe("startContextLimitWrites", () => {
+  it("reads the agent's effective window off the recorded answer", () => {
+    // The recording is the engine's own answer: 1000000 for this model, in
+    // `model_settings`. The value is handed back unresolved, as a layer.
+    expect(startContextLimitWrites(answered(START_REPLY))).toEqual([
+      { limit: 1_000_000, source: "agent-config" },
+    ]);
+  });
+
+  it("puts the echoed conversation's own window above the agent's", () => {
+    const reply = answered({
+      conversation: { id: "conversation-1", context_window_limit: 400_000 },
+      agent: { model_settings: { context_window_limit: 1_000_000 } },
+    });
+
+    expect(startContextLimitWrites(reply)).toEqual([
+      { limit: 400_000, source: "conversation-override" },
+      { limit: 1_000_000, source: "agent-config" },
+    ]);
+  });
+
+  it("never turns the derived config field into a ceiling", () => {
+    // A model the catalog does not know leaves the fallback in `llm_config`; it
+    // is not a window, and filing it would show a million-token model as full.
+    const reply = answered({
+      agent: { llm_config: { context_window: 128_000 }, model_settings: {} },
+    });
+
+    expect(startContextLimitWrites(reply)).toEqual([]);
+  });
+
+  it("files nothing for a refusal or a start that never answered", () => {
+    // An absent window must not erase one an earlier answer legitimately set.
+    expect(
+      startContextLimitWrites({ ok: false, code: "REJECTED", engineText: "no such agent" }),
+    ).toEqual([]);
+    expect(startContextLimitWrites({ ok: true, completion: "accepted" })).toEqual([]);
   });
 });

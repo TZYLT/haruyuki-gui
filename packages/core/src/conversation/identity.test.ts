@@ -126,6 +126,38 @@ describe("listConversationPage", () => {
       reason: "List refused.",
     });
   });
+
+  it("keeps the window a row states and adds no key for a row that states none", async () => {
+    const invoke = vi.fn().mockResolvedValueOnce(
+      answered({
+        conversations: [
+          { id: "conversation-1", summary: "With a window", context_window_limit: 400_000 },
+          { id: "conversation-2", summary: "Without one" },
+          { id: "conversation-3", summary: "Unusable", context_window_limit: "400000" },
+        ],
+      }),
+    );
+
+    const page = await listConversationPage(invoke, primary, null);
+
+    expect(page.ok).toBe(true);
+    if (!page.ok) return;
+
+    const [current, withWindow, withoutWindow, unusable] = page.rows;
+
+    // The primary is addressable but the listing says nothing about its window.
+    expect(current).not.toHaveProperty("contextWindowLimit");
+    expect(withWindow).toEqual({
+      agentId: "agent-a",
+      conversationId: "conversation-1",
+      title: "With a window",
+      contextWindowLimit: 400_000,
+    });
+    // Absent, not `null`: a consumer can tell "no window stated" from a value
+    // without reading two spellings of nothing.
+    expect(withoutWindow).not.toHaveProperty("contextWindowLimit");
+    expect(unusable).not.toHaveProperty("contextWindowLimit");
+  });
 });
 
 describe("listedConversations", () => {

@@ -11,6 +11,7 @@
 import type { SelectResult, SessionSelectCode, SessionViewBody } from "@haruyuki/protocol";
 
 import { asRecord } from "../merge/envelope.js";
+import { LEGACY_SERVER_CONTEXT_WINDOW_CLAMP } from "./context.js";
 import { readLoop, type ReloadAdvertisement } from "./device.js";
 
 /**
@@ -104,25 +105,80 @@ type SelectorOutcome =
   | { readonly ok: false; readonly code: SessionSelectCode };
 
 /** The three denominator layers one conversation may name. */
-type ContextLimits = {
+type ContextLayers = {
   readonly conversationOverride: number | null;
   readonly agentConfig: number | null;
   readonly modelCatalog: number | null;
 };
 
 /** No layer has spoken for a conversation yet. */
-const NO_LIMITS: ContextLimits = {
+const NO_LAYERS: ContextLayers = {
   conversationOverride: null,
   agentConfig: null,
   modelCatalog: null,
 };
 
-/** Which layer of {@link ContextLimits} a reported source names. */
-const LIMIT_LAYER: Readonly<Record<string, keyof ContextLimits | undefined>> = {
+/**
+ * The candidates the resolver receives: the three layers, plus the one fact only
+ * the store can know.
+ *
+ * `presetMatchesClamp` rides here rather than being derived inside the resolver,
+ * because it is knowledge about provenance rather than about a number. A
+ * conversation record that *states* the legacy clamp literal is different from a
+ * default the server substituted for a missing model window: the record states a
+ * decision, so for that layer the literal is a real ceiling and the resolver must
+ * keep it instead of skipping down to a lower layer. Without this flag the record
+ * would be read as poisoned and the honest override would never reach a page.
+ */
+type ContextLimits = ContextLayers & { readonly presetMatchesClamp: boolean };
+
+/** No layer has spoken for a conversation yet. */
+const NO_LIMITS: ContextLimits = { ...NO_LAYERS, presetMatchesClamp: false };
+
+/** Which layer of {@link ContextLayers} a reported source names. */
+const LIMIT_LAYER: Readonly<Record<string, keyof ContextLayers | undefined>> = {
   "conversation-override": "conversationOverride",
   "agent-config": "agentConfig",
   "model-catalog": "modelCatalog",
 };
+
+/**
+ * Whether the layers on hand state the clamp literal as a real window.
+ *
+ * One conversation, one answer: the flag describes the *conversation's own*
+ * value, so it is recomputed from the layers after every write rather than from
+ * the write that just happened. Otherwise a later agent-layer answer would clear
+ * a flag the conversation layer still needs, and the honest override would
+ * silently drop out of the resolution again.
+ *
+ * @param layers the layers after one answer was applied
+ * @returns whether the conversation layer states a real window
+ */
+function statesOwnWindow(layers: ContextLayers): boolean {
+  return layers.conversationOverride === LEGACY_SERVER_CONTEXT_WINDOW_CLAMP;
+}
+
+/**
+ * The candidates one layer answer leaves behind.
+ *
+ * A source naming no known layer clears all three rather than guessing, which is
+ * the same standing the store gave an unknown source before the trust flag
+ * existed: an answer nobody can attribute is not an answer.
+ *
+ * @param current the candidates before this answer
+ * @param layer the layer the answer belongs to, or `undefined` when unknown
+ * @param value the value to store, already read as a usable ceiling or `null`
+ * @returns the candidates after it, with the trust flag recomputed
+ */
+function limitsAfter(
+  current: ContextLimits,
+  layer: keyof ContextLayers | undefined,
+  value: number | null,
+): ContextLimits {
+  const layers: ContextLayers = layer === undefined ? NO_LAYERS : { ...current, [layer]: value };
+
+  return { ...layers, presetMatchesClamp: statesOwnWindow(layers) };
+}
 
 /** A non-empty string, or `null`. */
 function readText(value: unknown): string | null {
@@ -192,6 +248,7 @@ function loopStatusOf(value: unknown): string | null {
 // vocabulary; none of it is part of the package contract.
 export {
   LIMIT_LAYER,
+  limitsAfter,
   NO_LIMITS,
   loopStatusOf,
   readText,

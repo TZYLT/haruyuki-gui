@@ -22,9 +22,23 @@
  *   It is a build that did not report, and claiming a creation it did not state
  *   would make a status line lie about what the engine now holds. The flag is
  *   read positively: only `created.agent === true` reports a creation.
+ *
+ * Why the ceiling is read from the same answer
+ *   This answer is the one place the engine states an agent's effective context
+ *   window, and the conversation it echoes may state an override of its own. Both
+ *   are read as layers and handed back unresolved: the store owns the three-layer
+ *   fallback, and a shell that resolved here would be a second denominator for the
+ *   same conversation. `agent.llm_config.context_window` sitting next to the
+ *   authoritative field is deliberately not read - it carries the server's
+ *   128000 fallback when the model catalog does not know the model.
  */
 
 import type { CommandErrorCode, CommandReply } from "../command/types.js";
+import { contextLimitWrites, type ContextLimitWrite } from "../session/context-window.js";
+
+// The write shape is part of this module's answer, so a consumer that files the
+// ceilings can name it without importing a session module directly.
+export type { ContextLimitWrite } from "../session/context-window.js";
 
 /**
  * One agent and its conversation, in the engine's own ids.
@@ -149,4 +163,38 @@ export function mapRuntimeStart(
     pair: { agentId, conversationId },
     createdAgent: createdAgent(data),
   };
+}
+
+/**
+ * The context ceilings a `runtime_start` answer states, in the resolver's order.
+ *
+ * The two layers this answer can carry are not interchangeable, and the order
+ * says so: a conversation record that states its own window outranks the agent's
+ * effective configuration, so the list is ordered highest priority first and a
+ * consumer can file it in sequence without re-deciding.
+ *
+ * The values are handed back unresolved. `agent.model_settings.context_window_limit`
+ * is the agent layer and the echoed conversation's own field is the override
+ * layer; which one a page ends up dividing by is the store's three-layer
+ * fallback, and a copy of that rule in a shell is the drift this function exists
+ * to prevent.
+ *
+ * A layer that states nothing contributes nothing: an absent key is not an
+ * instruction to clear a ceiling an earlier answer put in place. A layer that
+ * states an unusable value (a string, a zero) is handed back with `limit: null`,
+ * which clears that layer - the engine said something about it and the something
+ * names no ceiling.
+ *
+ * @param reply the command's answer, untrusted
+ * @returns the writes, possibly empty; never a resolved ceiling
+ */
+export function startContextLimitWrites(reply: CommandReply): readonly ContextLimitWrite[] {
+  if (!reply.ok || reply.completion !== "answered") {
+    // A refusal, or a start that was written but never answered, states no
+    // window at all. Filing `null` here would erase a ceiling an earlier answer
+    // legitimately set.
+    return [];
+  }
+
+  return contextLimitWrites(reply.data);
 }

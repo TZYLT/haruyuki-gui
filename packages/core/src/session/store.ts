@@ -42,6 +42,7 @@ import type { MergerChange } from "../merge/types.js";
 import { createApprovalTable } from "./approvals.js";
 import { createBlockTable } from "./blocks.js";
 import { deriveContextView } from "./context.js";
+import { fileConversationWindows } from "./context-window.js";
 import { createDeviceProjector } from "./device.js";
 import { createAgentTable, createConversationTable } from "./entities.js";
 import { createQueueTable, createSubagentTable } from "./queue.js";
@@ -52,6 +53,7 @@ import { createDedupeTable, fingerprintOf } from "./store-dedupe.js";
 import { createPublisher } from "./store-publish.js";
 import {
   LIMIT_LAYER,
+  limitsAfter,
   NO_LIMITS,
   loopStatusOf,
   readText,
@@ -532,6 +534,14 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
     ingestConversations(rows, opts) {
       try {
         conversations.ingest(rows, opts);
+        // The page is also where a conversation's own ceiling arrives: a row
+        // states `context_window_limit` when that conversation was created with
+        // one and omits the key otherwise. The stated ones are filed through the
+        // same public entry a shell uses, so there is exactly one writing path
+        // for a denominator and the burst window answers the page once.
+        fileConversationWindows(rows, (id, limit, source) => {
+          store.setContextLimit(id, limit, source);
+        });
         // Direction matters: a conversation page arriving may move an agent's
         // conversation list, because the row names its agent. The reverse does
         // not hold - an agent row carries no conversation list - so this marks
@@ -590,9 +600,9 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
         // A later call overwrites an earlier one: the three layers are three
         // answers to one question, and the newest answer for a layer wins. A
         // source this layer does not know clears all three rather than guessing.
-        const chosen = LIMIT_LAYER[source];
-        const next: ContextLimits =
-          chosen === undefined ? NO_LIMITS : { ...current, [chosen]: value };
+        // The candidates carry the trust flag the resolver needs, recomputed from
+        // the layers rather than from this one answer.
+        const next = limitsAfter(current, LIMIT_LAYER[source], value);
 
         contextLimits.set(id, next);
         refreshContext(id);

@@ -72,11 +72,13 @@ export type ContextLimitCandidates = {
   /** The model catalog's window for the model the agent uses. */
   readonly modelCatalog?: number | null;
   /**
-   * Whether the model's own catalog presets legitimately contain
-   * {@link LEGACY_SERVER_CONTEXT_WINDOW_CLAMP}.
+   * Whether the clamp literal is known to be a real window here.
    *
-   * False (the default) treats such a value as the server's clamp. A model whose
-   * window really is 128k sets this so its own value survives.
+   * False (the default) treats such a value as the server's clamp and skips it.
+   * Two provenances set this: a model whose own catalog presets legitimately
+   * carry the literal, and a conversation record that *states* it -- the clamp is
+   * a default substituted for a missing model window, while a record that carries
+   * the number is a decision, so for that conversation it is a real ceiling.
    */
   readonly presetMatchesClamp?: boolean;
 };
@@ -110,7 +112,7 @@ const LAYERS = [
  * when the model's presets carry it. Anything else is not a ceiling at all.
  *
  * @param value the raw candidate
- * @param presetMatchesClamp whether the model's presets legitimately carry it
+ * @param presetMatchesClamp whether the value is known to be a real window here
  * @returns the ceiling, or `null` when the value is unusable or poisoned
  */
 export function usableContextWindow(
