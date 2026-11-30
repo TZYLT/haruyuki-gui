@@ -33,14 +33,15 @@ export const pageContext = {
   "page.context.parts.messages": "消息",
   "page.context.parts.absent": "这次上报没有三项分解。",
   "page.context.parts.difference": "三项之和与总量有差额：缓存命中与输出也计入总量。",
-  // 用量分项。引擎回执可用时给合计。
+  // 用量分项。引擎回执可用时给累计量；这个数字按 agent 累计，不按单个对话累计，
+  // 所以三句文案都写明范围——数字对、口径也得对。
   "page.context.usage.heading": "用量分项",
-  "page.context.usage.total": "合计",
+  "page.context.usage.total": "这个 agent 的累计用量",
   "page.context.usage.scope": "统计范围",
   "page.context.usage.includesPerRun": "含单次运行",
   "page.context.usage.excludesPerRun": "不含单次运行",
-  "page.context.usage.empty": "本会话还没有用量",
-  "page.context.usage.emptyHint": "引擎上报用量后，这里会显示合计。",
+  "page.context.usage.empty": "这个 agent 还没有用量记录",
+  "page.context.usage.emptyHint": "引擎上报用量后，这里会显示这个 agent 的累计用量。",
   "page.context.usage.error": "用量没能读出来",
   // 压缩入口。这一页只负责打开面板，准备与提交都在面板里。
   "page.context.compaction.heading": "压缩",

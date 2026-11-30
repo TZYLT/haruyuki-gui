@@ -26,6 +26,7 @@ import { SESSION_UNAVAILABLE } from "@haruyuki/protocol";
 import {
   createBadgeStore,
   createDockPageRegistry,
+  en,
   FrameHostProvider,
   LocaleProvider,
   PageHost,
@@ -372,10 +373,10 @@ describe("the desktop context page", () => {
     expect(screen.getAllByTestId("context-parts")).toHaveLength(1);
     expect(screen.getByText("System (including memory)")).toBeTruthy();
 
-    // The usage breakdown and the compaction entry are capabilities this build
-    // does not have: the page's contract draws nothing for them, and a reader
-    // who saw a heading would be reading a promise rather than a figure.
-    expect(screen.queryByText("Usage breakdown")).toBeNull();
+    // This test leaves the usage channel answering a refusal, so the section
+    // stays hidden rather than drawing zeroes; the compaction entry is still a
+    // capability this build does not have.
+    expect(screen.queryByText(en["page.context.usage.heading"])).toBeNull();
     expect(screen.queryByText("Compaction")).toBeNull();
   });
 
@@ -408,11 +409,19 @@ describe("the desktop context page", () => {
       deliverConversationFrame(viewFrame(VIEW, 1));
     });
 
-    await waitFor(() => expect(screen.getByText("Usage breakdown")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(en["page.context.usage.heading"])).toBeTruthy());
     // 10 + 2 + 3 + 4. The 90 reasoning tokens are already inside completion and
     // must not move the total.
     expect(screen.getAllByText("19 tokens").length).toBeGreaterThan(0);
     expect(screen.queryByText("109 tokens")).toBeNull();
+
+    // The aggregate cannot answer the per-run question -- the ledger records no
+    // run id, so `runs` is empty in practice -- and this build sends
+    // `includesPerRun: null`. The page must stay silent about the scope then,
+    // rather than falling through to "excludes per-run turns".
+    expect(screen.queryByText(en["page.context.usage.scope"])).toBeNull();
+    expect(screen.queryByText(en["page.context.usage.includesPerRun"])).toBeNull();
+    expect(screen.queryByText(en["page.context.usage.excludesPerRun"])).toBeNull();
   });
 
   it("draws no figure before the usage read answers", async () => {

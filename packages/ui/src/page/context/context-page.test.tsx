@@ -295,8 +295,16 @@ describe("the context page", () => {
       ready({ usage: { status: "ready", total: 39600, includesPerRun: null } }),
     );
 
-    expect(withUsage.getByText(en["page.context.usage.total"])).toBeTruthy();
+    const label = withUsage.getByText(en["page.context.usage.total"]);
+
+    expect(label).toBeTruthy();
     expect(withUsage.getByText("39,600 tokens")).toBeTruthy();
+    // The figure is cumulative for this agent, and on the ready state the label
+    // is the only thing that can say what it is cumulative over. It has to name
+    // the agent; claiming the conversation would be a false statement about a
+    // correct number.
+    expect(label.textContent).toMatch(/agent/i);
+    expect(label.textContent).not.toMatch(/conversation/i);
     withUsage.unmount();
 
     renderPage(ready({ usage: { status: "hidden" } }));
@@ -407,69 +415,21 @@ describe("the context page's usage anchor", () => {
   });
 });
 
-describe("the context page's unreported components", () => {
-  it("does not draw a filled zero as a measurement when the data layer names it", () => {
+describe("the context page's measured zeroes", () => {
+  it("draws a measured zero as a zero", () => {
     renderPage(
       ready({
         reading: {
           status: "ready",
-          view: view({
-            parts: { system: 0, tools: 0, messages: 0 },
-            missingParts: ["system", "tools", "messages"],
-          }),
+          view: view({ parts: { system: 0, tools: 0, messages: 0 } }),
         },
       }),
     );
 
     const parts = screen.getByTestId("context-parts");
 
-    // Three filled zeroes are not three measurements: the view says none of the
-    // three was reported, and the cells say so instead of printing the fill.
-    expect(within(parts).queryByText(/^0 tokens$/)).toBeNull();
-    expect(within(parts).getAllByText(en["page.context.ratio.notReported"]).length).toBe(3);
-    // Nothing was reported, so there is nothing that could fail to add up.
-    expect(screen.queryByText(en["page.context.parts.difference"])).toBeNull();
-  });
-
-  it("draws the reported components normally beside an unreported one", () => {
-    renderPage(
-      ready({
-        reading: {
-          status: "ready",
-          view: view({
-            parts: { system: 0, tools: 22400, messages: 60 },
-            missingParts: ["system"],
-          }),
-        },
-      }),
-    );
-
-    const parts = within(screen.getByTestId("context-parts"));
-
-    // Only the filled-in component is called unreported; the two the report
-    // carried keep their figure and their share of the total.
-    expect(parts.getAllByText(en["page.context.ratio.notReported"]).length).toBe(1);
-    expect(parts.getByText("22,400 tokens")).toBeTruthy();
-    expect(parts.getByText("96.7%")).toBeTruthy();
-    expect(parts.queryByText("0 tokens")).toBeNull();
-    // Two figures were reported, so the sentence about them not adding up
-    // still has figures to be about.
-    expect(screen.getByText(en["page.context.parts.difference"])).toBeTruthy();
-  });
-
-  it("draws a measured zero as a zero when nothing is missing", () => {
-    renderPage(
-      ready({
-        reading: {
-          status: "ready",
-          view: view({ parts: { system: 0, tools: 0, messages: 0 }, missingParts: [] }),
-        },
-      }),
-    );
-
-    const parts = screen.getByTestId("context-parts");
-
-    // A zero the engine measured is a figure, and it keeps its share.
+    // A zero the engine measured is a figure, and it keeps its share. Only an
+    // absent key is "not reported"; a present zero is never read as absence.
     expect(within(parts).getAllByText("0 tokens").length).toBe(3);
     expect(within(parts).getAllByText("0%").length).toBe(3);
     expect(within(parts).queryAllByText(en["page.context.ratio.notReported"]).length).toBe(0);
@@ -542,6 +502,11 @@ describe("the context page's states", () => {
     renderPage(ready({ usage: { status: "empty" } satisfies UsageState }));
 
     expect(screen.getByText(en["page.context.usage.empty"])).toBeTruthy();
+    // An empty receipt means the agent has no usage on record, not that this
+    // conversation used nothing; those are different claims about the same
+    // aggregate, and only the first one is true.
+    expect(screen.queryAllByText(/this conversation/i).length).toBe(0);
+    expect(screen.queryAllByText(/本会话/).length).toBe(0);
   });
 });
 
@@ -559,6 +524,9 @@ describe("the context page in the other locale", () => {
     expect(screen.getByText("23,163 tokens")).toBeTruthy();
     // The usage section's empty sentence is the one the reader meets in Chinese.
     expect(screen.getByText(zh["page.context.usage.empty"])).toBeTruthy();
+    // Same claim as the English sentence: the reading belongs to the agent, so
+    // nothing on this section may attribute it to this conversation.
+    expect(screen.queryAllByText(/本会话/).length).toBe(0);
   });
 
   it("keeps the share guard in the other locale too", () => {
@@ -790,20 +758,6 @@ describe("the context page's share guard", () => {
     expect(missingParts({ system: 1 })).toEqual(["tools", "messages"]);
     expect(missingParts(null)).toEqual(["system", "tools", "messages"]);
     expect(missingParts({ system: 1, tools: 2, messages: 3 })).toEqual([]);
-  });
-
-  it("believes the data layer about a component a zero was filled in for", async () => {
-    const { unreportedParts } = await import("./contract.js");
-    const filled = { system: 0, tools: 0, messages: 0 };
-
-    // The figure cannot answer this: all three are zero either way.
-    expect(unreportedParts(view({ parts: filled }))).toEqual([]);
-    expect(unreportedParts(view({ parts: filled, missingParts: ["tools"] }))).toEqual(["tools"]);
-    // A repeated name is answered once, and the order is the page's, not the
-    // data layer's.
-    expect(
-      unreportedParts(view({ parts: filled, missingParts: ["messages", "system", "system"] })),
-    ).toEqual(["system", "messages"]);
   });
 
   it("computes a part's share from the reported total only", async () => {

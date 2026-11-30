@@ -38,14 +38,18 @@ export const pageContext = {
   "page.context.parts.absent": "This report carried no three-part breakdown.",
   "page.context.parts.difference":
     "The three parts do not add up to the total: cache reads and output count in the total too.",
-  // The usage section, drawn only when the engine's receipt is available.
+  // The usage section, drawn only when the engine's receipt is available. The
+  // figure is cumulative for this agent rather than for the conversation, so
+  // every sentence here names that scope: the number is right, and so is what
+  // the page says about it.
   "page.context.usage.heading": "Usage breakdown",
-  "page.context.usage.total": "Total",
+  "page.context.usage.total": "This agent's cumulative usage",
   "page.context.usage.scope": "Scope",
   "page.context.usage.includesPerRun": "Includes per-run turns",
   "page.context.usage.excludesPerRun": "Excludes per-run turns",
-  "page.context.usage.empty": "No usage in this conversation yet",
-  "page.context.usage.emptyHint": "A total appears here once the engine reports usage.",
+  "page.context.usage.empty": "No usage recorded for this agent yet",
+  "page.context.usage.emptyHint":
+    "This agent's cumulative total appears here once the engine reports usage.",
   "page.context.usage.error": "Usage could not be read",
   // The compaction entry opens the panel; preparing and committing a cut both
   // happen inside it.
