@@ -1,0 +1,306 @@
+/**
+ * The settings page's channels and payloads: the engine-home section, the
+ * narrow verb channel with its generation push, and the display preferences.
+ *
+ * The renderer-facing split matters here. The engine-home section answers three
+ * different questions with three different effects, and the display preferences
+ * carry a closed set of values rather than a general key-value write; both are
+ * decisions taken where the names are declared, not at the call site.
+ */
+
+import type { HomeDiscovery } from "@haruyuki/core";
+
+import type { RuntimeFailureKind } from "../runtime.js";
+
+/**
+ * The three channels behind the settings page's engine-home section.
+ *
+ * They are split into three because they answer three different questions and
+ * have three different effects: discovery reads the filesystem and changes
+ * nothing, the picker opens the platform's directory chooser and changes
+ * nothing, and only confirmation restarts the engine and writes the choice.
+ * One "home" channel with a verb field would make it possible to send the
+ * writing verb by accident from a path whose job was to look.
+ *
+ * The picked candidate travels from the picker to discovery in the main
+ * process, not through the renderer: a payload naming an arbitrary directory
+ * would let a compromised renderer offer a folder the user never chose. The
+ * renderer only names a candidate when it confirms one the discovery returned.
+ *
+ * The names follow the bridge grammar exactly (`<channel>.<domain>.<action>`,
+ * three segments after the prefix); a fourth segment would be refused by the
+ * preload's shape check before the handler ran.
+ */
+export const HOME_SETTINGS_CHANNELS = {
+  discover: "bridge:control.home.discover",
+  pick: "bridge:control.home.pick",
+  confirm: "bridge:control.home.confirm",
+} as const;
+
+/**
+ * The settings page's production-action pair.
+ *
+ * One request channel carries the narrow verbs the shared page injects; the
+ * reply is that action's own result, not a second envelope. The push channel is
+ * the host's connection generation: the page must discard readings from before a
+ * reconnect, and only this process knows when that boundary was crossed.
+ *
+ * The verbs are named by the page's own action set rather than by capability:
+ * a renderer that sent a capability name could address the engine directly, and
+ * the authorisation this process performs is about the page's session, not about
+ * a wire id.
+ */
+export const SETTINGS_CHANNELS = {
+  invoke: "bridge:control.settings.invoke",
+  changed: "bridge:control.settings.changed",
+} as const;
+
+/**
+ * Every verb the settings channel accepts.
+ *
+ * Closed on purpose: an unknown action is refused before any engine call, so a
+ * typo cannot become a second, undocumented route.
+ */
+export const SETTINGS_ACTION_NAMES = [
+  "context",
+  "readProviders",
+  "connectProvider",
+  "disconnectProvider",
+  "readModels",
+  "readAgents",
+  "createAgent",
+  "readAllowAllNotice",
+  "dismissAllowAllNotice",
+  "readSession",
+  "writeCwd",
+  "writeToolset",
+  "writePermissionMode",
+  "recallRead",
+  "recallSetEnabled",
+  "recallBuild",
+  "recallCancel",
+  "hiddenList",
+  "hiddenRead",
+  "bindAgent",
+] as const;
+
+/** One accepted action name. */
+export type SettingsActionName = (typeof SETTINGS_ACTION_NAMES)[number];
+
+/** One settings request: the verb and its unread payload. */
+export interface SettingsInvokeRequest {
+  readonly action: SettingsActionName;
+  readonly request?: unknown;
+}
+
+/** The pair a settings reading belongs to, in the page's spelling. */
+export interface SettingsScope {
+  readonly agentId: string;
+  readonly conversationId: string;
+}
+
+/**
+ * What the renderer needs before it can stamp a request.
+ *
+ * `scope === null` means the host has not bound a session; `generation` is the
+ * host's reconnect boundary and changes whenever the connection behind the page
+ * is replaced or re-established.
+ */
+export interface SettingsContext {
+  readonly scope: SettingsScope | null;
+  readonly generation: number;
+}
+
+/** Why a discovery request produced no view. */
+export type HomeDiscoverFailure = "bad-request" | "read-failed";
+
+/**
+ * The current home and the candidates, or why they could not be read.
+ *
+ * `discovery` is the shared model both shells render, not a desktop-specific
+ * projection: the standard terminal home, the picked folder and the active one
+ * are classified by the same rules the editor shell uses. Nothing in this
+ * payload is active; a reader must call `confirm` with one candidate path.
+ */
+export type HomeDiscoverReply =
+  | { readonly ok: true; readonly discovery: HomeDiscovery }
+  | { readonly ok: false; readonly reason: HomeDiscoverFailure; readonly detail: string };
+
+/**
+ * The native chooser's answer.
+ *
+ * A cancellation is a normal result rather than a failure: the user dismissed a
+ * dialog, and a page that drew an error for that would be telling them they did
+ * something wrong.
+ */
+export type HomePickReply =
+  | { readonly ok: true; readonly path: string }
+  | { readonly ok: false; readonly canceled: true }
+  | { readonly ok: false; readonly canceled: false; readonly detail: string };
+
+/** A confirmation: the exact candidate path the page rendered. */
+export interface HomeConfirmRequest {
+  /**
+   * One of the `path` values discovery returned.
+   *
+   * The main process never resolves this against another directory and never
+   * trims it: the transaction compares the string with the candidates it
+   * offered, so a path typed by hand is refused as not offered.
+   */
+  readonly path: string;
+}
+
+/**
+ * What happened to a confirmed home.
+ *
+ * On failure `home` is the selection that remains in force when the transaction
+ * knows it, and `null` when the request failed before one was read. `restored`
+ * is reported separately because "the choice was refused" and "the previous
+ * engine came back" are different facts: a failed trial that could not restore
+ * leaves the user with no engine, and the page has to be able to say so.
+ */
+export type HomeConfirmReply =
+  | { readonly ok: true; readonly home: string }
+  | {
+      readonly ok: false;
+      readonly reason:
+        "refused" | "start-failed" | "save-failed" | "closed" | "bad-request" | "request-failed";
+      readonly home: string | null;
+      readonly detail: string;
+      readonly failureKind?: RuntimeFailureKind;
+      readonly refusal?: string;
+      readonly restored?: "restored" | "not-needed" | "failed";
+      readonly restoreDetail?: string;
+    };
+
+/**
+ * The display-preference pair, read from the same table shape as the rest.
+ *
+ * A read and a write, because the renderer boots from the stored values and
+ * then changes them; there is no third verb for "clear", since the token layer
+ * owns what an absent field means.
+ */
+export const PREF_CHANNEL_NAMES = Object.freeze({
+  prefsSave: "bridge:control.prefs.save",
+  prefsState: "bridge:control.prefs.state",
+} as const);
+
+/**
+ * The per-machine display preferences the renderer may change: density, theme mode
+ * and contrast.
+ *
+ * A fixed set of values, and the channel pair below is shaped to them on purpose. A
+ * general settings channel would let the renderer rewrite any preference key, which
+ * is a much larger capability than the three things it needs -- which density and
+ * which theme combination to paint -- and the allowlist is the place that difference
+ * is decided.
+ *
+ * The strings are restated here even though the renderer's token layer owns them:
+ * the main process needs the same values and must not carry the renderer package.
+ * This list only says which values may travel; `applyFontScale` and `applyTheme`
+ * remain the only functions that apply them.
+ */
+export const PREF_FONT_SCALE_KEY = "ui.fontScale" as const;
+export const PREF_FONT_SCALES = ["s", "m", "l"] as const;
+export type PrefFontScale = (typeof PREF_FONT_SCALES)[number];
+
+/** Whether `value` is one of the three densities the transport accepts. */
+export function isPrefFontScale(value: unknown): value is PrefFontScale {
+  return typeof value === "string" && PREF_FONT_SCALES.some((scale) => scale === value);
+}
+
+/** The density a boot parameter names, or `null` when it names none. */
+export function asPrefFontScale(value: unknown): PrefFontScale | null {
+  return isPrefFontScale(value) ? value : null;
+}
+
+/**
+ * The two theme keys `ui.theme.*`, and the values that may travel through them.
+ *
+ * Stored as two independent keys rather than as one of the four combination names:
+ * the token layer's axes are mode and contrast, a file written by a build that only
+ * knows one of them stays readable, and a value this build cannot honour is refused
+ * per field instead of throwing the usable half away.
+ */
+export const PREF_THEME_MODE_KEY = "ui.theme.mode" as const;
+export const PREF_THEME_CONTRAST_KEY = "ui.theme.contrast" as const;
+export const PREF_THEME_MODES = ["light", "dark"] as const;
+export const PREF_THEME_CONTRASTS = ["normal", "high"] as const;
+
+/** One stored theme mode. */
+export type PrefThemeMode = (typeof PREF_THEME_MODES)[number];
+
+/** One stored contrast level. */
+export type PrefThemeContrast = (typeof PREF_THEME_CONTRASTS)[number];
+
+/** A theme combination as the two keys remember it. */
+export interface PrefTheme {
+  readonly mode: PrefThemeMode;
+  readonly contrast: PrefThemeContrast;
+}
+
+/** Whether `value` is one of the two theme modes the transport accepts. */
+export function isPrefThemeMode(value: unknown): value is PrefThemeMode {
+  return typeof value === "string" && PREF_THEME_MODES.some((mode) => mode === value);
+}
+
+/** Whether `value` is one of the two contrast levels the transport accepts. */
+export function isPrefThemeContrast(value: unknown): value is PrefThemeContrast {
+  return typeof value === "string" && PREF_THEME_CONTRASTS.some((level) => level === value);
+}
+
+/** The theme mode a boot parameter names, or `null` when it names none. */
+export function asPrefThemeMode(value: unknown): PrefThemeMode | null {
+  return isPrefThemeMode(value) ? value : null;
+}
+
+/** The contrast a boot parameter names, or `null` when it names none. */
+export function asPrefThemeContrast(value: unknown): PrefThemeContrast | null {
+  return isPrefThemeContrast(value) ? value : null;
+}
+
+/**
+ * Read a theme out of an untrusted value.
+ *
+ * Both fields must be present and valid. A half-stored theme is reported as "none
+ * stored" rather than completed with a guess: the platform's own combination is a
+ * defined answer, and a mode from this file paired with a contrast from a default
+ * would be a combination nobody chose.
+ */
+export function asPrefTheme(value: unknown): PrefTheme | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const record = value as Record<string, unknown>;
+  const mode = asPrefThemeMode(record["mode"]);
+  const contrast = asPrefThemeContrast(record["contrast"]);
+
+  return mode === null || contrast === null ? null : { mode, contrast };
+}
+
+/**
+ * The reply to a preferences read.
+ *
+ * A field is absent rather than defaulted when nothing is stored: the defaults
+ * belong to the token layer that decides what a medium density and a light theme
+ * are, and a second copy in the main process would be a default that drifts from it.
+ */
+export type PrefsStateReply =
+  | { readonly ok: true; readonly fontScale?: PrefFontScale; readonly theme?: PrefTheme }
+  | { readonly ok: false; readonly code: string };
+
+/**
+ * What a preferences write carries: the whole display state, not one field.
+ *
+ * All three travel together because the renderer knows its current mode, contrast
+ * and density and therefore never has a reason to send a partial state -- and a
+ * partial write would make "absent" ambiguous between "leave it" and "clear it",
+ * which is the ambiguity that lets a file end up with one axis from one moment and
+ * another from a later one.
+ */
+export interface PrefsSaveRequest {
+  readonly fontScale: PrefFontScale;
+  readonly theme: PrefTheme;
+}
+
+/** The reply to a preferences write; `ok:false` is a refusal, never a silent success. */
+export type PrefsSaveReply = { readonly ok: true } | { readonly ok: false; readonly code: string };
