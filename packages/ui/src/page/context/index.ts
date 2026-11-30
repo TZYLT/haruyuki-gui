@@ -27,16 +27,20 @@ export {
 } from "./styles.js";
 export {
   CONTEXT_PART_NAMES,
+  CONTEXT_USAGE_SECTION_ID,
   contextInstanceKey,
+  contextUsageSectionId,
   missingParts,
   partFigure,
   partShareOf,
   shareToShow,
+  unreportedParts,
 } from "./contract.js";
 export type {
   ContextCompactionEntry,
   ContextPageInjection,
   ContextPageParams,
+  ContextPageSection,
   ContextPageView,
   ContextPartName,
   ContextPartsReading,

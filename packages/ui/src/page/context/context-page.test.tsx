@@ -30,11 +30,12 @@ import {
   CONTEXT_PAGE_STYLE_ELEMENT_ID,
   ensureContextPageStyles,
 } from "./styles.js";
+import { contextUsageSectionId } from "./contract.js";
 import type { ContextPageInjection, ContextPageView, UsageState } from "./contract.js";
 
 const zh = zhCN;
 
-/** The page props the frame would pass; this page uses none of them. */
+/** The page props the frame would pass; `params` is replaced per test. */
 const PAGE_PROPS: PageProps = {
   instanceId: "context-1",
   params: {},
@@ -72,16 +73,36 @@ function view(overrides: Partial<ContextPageView> = {}): ContextPageView {
  * Render the page inside its injection boundary.
  *
  * @param injection what the host supplies
+ * @param params the params the frame read back from the tab
  * @returns the render result
  */
-function renderPage(injection: ContextPageInjection) {
+function renderPage(injection: ContextPageInjection, params: PageProps["params"] = {}) {
   return render(
     <LocaleProvider locale="en">
       <ContextPageProvider value={injection}>
-        <ContextPage {...PAGE_PROPS} />
+        <ContextPage {...PAGE_PROPS} params={params} />
       </ContextPageProvider>
     </LocaleProvider>,
   );
+}
+
+/**
+ * Record what the page asked to bring into view.
+ *
+ * jsdom implements no layout and no `scrollIntoView`, so the landing is asserted
+ * against a stand-in: which element was scrolled to is the fact the test needs,
+ * and the scroll itself has nothing to act on here.
+ *
+ * @returns the elements the page scrolled to, in call order
+ */
+function recordScrolls(): Element[] {
+  const scrolled: Element[] = [];
+
+  Element.prototype.scrollIntoView = function scrollIntoView(this: Element): void {
+    scrolled.push(this);
+  };
+
+  return scrolled;
 }
 
 /**
@@ -318,6 +339,141 @@ describe("the context page", () => {
     await user.click(screen.getByRole("button", { name: en["page.context.compaction.open"] }));
 
     expect(open).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the context page's usage anchor", () => {
+  it("lands on the usage section when the request names it", () => {
+    const scrolled = recordScrolls();
+
+    renderPage(ready({ usage: { status: "ready", total: 39600, includesPerRun: null } }), {
+      section: "usage",
+    });
+
+    const section = document.getElementById(contextUsageSectionId(PAGE_PROPS.instanceId));
+
+    expect(section).not.toBeNull();
+    expect(scrolled).toEqual([section]);
+    expect(document.activeElement).toBe(section);
+    // A script target, not a tab stop: the section is focused and Tab still
+    // reaches the page's own controls in order.
+    expect(section?.getAttribute("tabindex")).toBe("-1");
+    expect(section?.getAttribute("aria-labelledby")).toBe(
+      screen.getByRole("heading", { name: en["page.context.usage.heading"] }).id,
+    );
+  });
+
+  it("leaves the reader where they were when the request names no section", () => {
+    const scrolled = recordScrolls();
+
+    renderPage(ready({ usage: { status: "ready", total: 39600, includesPerRun: null } }));
+
+    expect(scrolled).toEqual([]);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("does not take focus for a page the reader cannot see", () => {
+    const scrolled = recordScrolls();
+
+    render(
+      <LocaleProvider locale="en">
+        <ContextPageProvider value={ready()}>
+          <ContextPage {...PAGE_PROPS} params={{ section: "usage" }} visible={false} />
+        </ContextPageProvider>
+      </LocaleProvider>,
+    );
+
+    expect(scrolled).toEqual([]);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("gives the usage section an id that does not change across a mount", () => {
+    recordScrolls();
+
+    const usage = { status: "ready", total: 1, includesPerRun: null } as const;
+    const first = renderPage(ready({ usage }));
+    const section = document.getElementById(contextUsageSectionId(PAGE_PROPS.instanceId));
+    const id = section?.id ?? "";
+
+    // Derived from the instance, not from a per-render generated id: a fragment
+    // link, a test and a host can all name it without reading the DOM first.
+    expect(id).toMatch(/^context-usage-[a-z0-9-]+$/);
+    expect(id).toBe(`context-usage-${PAGE_PROPS.instanceId}`);
+
+    first.unmount();
+    renderPage(ready({ usage }));
+
+    expect(document.getElementById(id)?.tagName).toBe("SECTION");
+  });
+});
+
+describe("the context page's unreported components", () => {
+  it("does not draw a filled zero as a measurement when the data layer names it", () => {
+    renderPage(
+      ready({
+        reading: {
+          status: "ready",
+          view: view({
+            parts: { system: 0, tools: 0, messages: 0 },
+            missingParts: ["system", "tools", "messages"],
+          }),
+        },
+      }),
+    );
+
+    const parts = screen.getByTestId("context-parts");
+
+    // Three filled zeroes are not three measurements: the view says none of the
+    // three was reported, and the cells say so instead of printing the fill.
+    expect(within(parts).queryByText(/^0 tokens$/)).toBeNull();
+    expect(within(parts).getAllByText(en["page.context.ratio.notReported"]).length).toBe(3);
+    // Nothing was reported, so there is nothing that could fail to add up.
+    expect(screen.queryByText(en["page.context.parts.difference"])).toBeNull();
+  });
+
+  it("draws the reported components normally beside an unreported one", () => {
+    renderPage(
+      ready({
+        reading: {
+          status: "ready",
+          view: view({
+            parts: { system: 0, tools: 22400, messages: 60 },
+            missingParts: ["system"],
+          }),
+        },
+      }),
+    );
+
+    const parts = within(screen.getByTestId("context-parts"));
+
+    // Only the filled-in component is called unreported; the two the report
+    // carried keep their figure and their share of the total.
+    expect(parts.getAllByText(en["page.context.ratio.notReported"]).length).toBe(1);
+    expect(parts.getByText("22,400 tokens")).toBeTruthy();
+    expect(parts.getByText("96.7%")).toBeTruthy();
+    expect(parts.queryByText("0 tokens")).toBeNull();
+    // Two figures were reported, so the sentence about them not adding up
+    // still has figures to be about.
+    expect(screen.getByText(en["page.context.parts.difference"])).toBeTruthy();
+  });
+
+  it("draws a measured zero as a zero when nothing is missing", () => {
+    renderPage(
+      ready({
+        reading: {
+          status: "ready",
+          view: view({ parts: { system: 0, tools: 0, messages: 0 }, missingParts: [] }),
+        },
+      }),
+    );
+
+    const parts = screen.getByTestId("context-parts");
+
+    // A zero the engine measured is a figure, and it keeps its share.
+    expect(within(parts).getAllByText("0 tokens").length).toBe(3);
+    expect(within(parts).getAllByText("0%").length).toBe(3);
+    expect(within(parts).queryAllByText(en["page.context.ratio.notReported"]).length).toBe(0);
+    expect(screen.getByText(en["page.context.parts.difference"])).toBeTruthy();
   });
 });
 
@@ -563,6 +719,15 @@ describe("the context page's stylesheet", () => {
     expect(CONTEXT_PAGE_CSS).not.toMatch(/outline:\s*none/);
   });
 
+  it("draws a ring for the section a request can land on", () => {
+    // A landing that moved the reader's focus with no visible ring would leave
+    // them unable to see where their keyboard went.
+    expect(CONTEXT_PAGE_CSS).toContain(".hz-context__section:focus");
+    expect(CONTEXT_PAGE_CSS).toMatch(
+      /\.hz-context__section:focus \{[^}]*outline: 2px solid var\(--ui-color-accent-1\)/,
+    );
+  });
+
   it("injects once", () => {
     ensureContextPageStyles(document);
     ensureContextPageStyles(document);
@@ -625,6 +790,20 @@ describe("the context page's share guard", () => {
     expect(missingParts({ system: 1 })).toEqual(["tools", "messages"]);
     expect(missingParts(null)).toEqual(["system", "tools", "messages"]);
     expect(missingParts({ system: 1, tools: 2, messages: 3 })).toEqual([]);
+  });
+
+  it("believes the data layer about a component a zero was filled in for", async () => {
+    const { unreportedParts } = await import("./contract.js");
+    const filled = { system: 0, tools: 0, messages: 0 };
+
+    // The figure cannot answer this: all three are zero either way.
+    expect(unreportedParts(view({ parts: filled }))).toEqual([]);
+    expect(unreportedParts(view({ parts: filled, missingParts: ["tools"] }))).toEqual(["tools"]);
+    // A repeated name is answered once, and the order is the page's, not the
+    // data layer's.
+    expect(
+      unreportedParts(view({ parts: filled, missingParts: ["messages", "system", "system"] })),
+    ).toEqual(["system", "messages"]);
   });
 
   it("computes a part's share from the reported total only", async () => {

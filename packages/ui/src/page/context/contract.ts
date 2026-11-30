@@ -43,9 +43,12 @@ export type ContextPartsReading = Partial<Record<ContextPartName, number>>;
 /**
  * A context view whose parts may be partial.
  *
- * `Omit` plus a widened `parts` rather than a fresh interface: adding a field
- * here that the protocol does not have would be a second contract to keep in
- * step, and a renamed one would not fail to compile.
+ * `Omit` plus a widened `parts` rather than a fresh interface: every field the
+ * protocol has keeps the protocol's own name and shape, so one that moved there
+ * would fail to compile here instead of drifting into a second vocabulary.
+ * `missingParts` is the single addition, and it is added because the protocol
+ * cannot express it -- a filled-in zero and a measured zero are the same number
+ * there; see that field's own note.
  *
  * ## Two absences, two fields
  *
@@ -66,6 +69,17 @@ export type ContextPartsReading = Partial<Record<ContextPartName, number>>;
  */
 export type ContextPageView = Omit<ContextView, "parts"> & {
   readonly parts: ContextPartsReading | null;
+  /**
+   * The components the data layer did not report, when it says which ones.
+   *
+   * Optional because a host that omits an unreported component instead of
+   * filling it leaves nothing to correct, and the page can read the absence
+   * from `parts` itself. A host that *does* fill the gap has to answer here:
+   * a zero written by the engine and a zero the engine measured are the same
+   * number in `parts`, so only the layer that filled it can tell the page
+   * which one it is drawing.
+   */
+  readonly missingParts?: readonly ContextPartName[];
 };
 
 /**
@@ -138,11 +152,48 @@ export interface ContextPageInjection {
   readonly retry?: () => void;
 }
 
+/**
+ * A section a request may ask the page to land on.
+ *
+ * A closed set rather than a string: the page can only land where it draws
+ * something, and an unknown name would be a request it silently ignores -- so
+ * the value is checked by the compiler instead of being discovered as a no-op.
+ */
+export type ContextPageSection = "usage";
+
 /** The params a host persists for one context tab. */
 export type ContextPageParams = {
   /** The conversation this tab reads; absent means "whatever the window shows". */
   readonly conversationId?: string;
+  /**
+   * Where to land when the tab opens.
+   *
+   * Absent means "start at the top and leave the reader where they are". A
+   * request that names a section asks the page to bring it into view and take
+   * focus there, which is what makes a command such as "show me the usage"
+   * reach the section instead of only opening the tab.
+   */
+  readonly section?: ContextPageSection;
 };
+
+/** The prefix of the usage section's element id. */
+export const CONTEXT_USAGE_SECTION_ID = "context-usage";
+
+/**
+ * The usage section's element id, scoped to one page instance.
+ *
+ * A constant would be simpler, but this page may be open twice -- two
+ * conversations in two panes -- and two elements sharing one id leave
+ * `getElementById`, a fragment link and the accessibility tree resolving to
+ * whichever mounted first. The instance id is the page's only stable name for
+ * itself, so the anchor is scoped by it and stays the same across a remount.
+ *
+ * @param instanceId the frame's id for this page instance
+ * @returns the section's id
+ */
+export function contextUsageSectionId(instanceId: string): string {
+  return `${CONTEXT_USAGE_SECTION_ID}-${instanceId}`;
+}
 
 /**
  * The instance key a host uses to focus an existing tab instead of opening a
@@ -211,6 +262,31 @@ function isCount(value: unknown): value is number {
  */
 export function missingParts(parts: ContextPartsReading | null): ContextPartName[] {
   return CONTEXT_PART_NAMES.filter((name) => !isCount(parts?.[name]));
+}
+
+/**
+ * The components this view did not report, trusting the layer that knows.
+ *
+ * `parts` alone cannot answer this question. A data layer that fills an
+ * unreported component with `0` -- the engine does exactly that for a report
+ * that named only some of the three -- leaves a measured zero and a fabricated
+ * zero looking identical, so a page that read absence from the figure would
+ * print "0" where the engine said nothing. Only the layer that did the filling
+ * can say which zero is a gap, and `missingParts` on the view is where it says
+ * it.
+ *
+ * The fallback is for a host that omits an unreported component instead of
+ * zeroing it: there the absence is already in `parts`, and the answer is exact.
+ *
+ * @param view the reading to inspect
+ * @returns the unreported names, in reading order
+ */
+export function unreportedParts(view: ContextPageView): ContextPartName[] {
+  const named = view.missingParts;
+
+  if (named === undefined) return missingParts(view.parts);
+
+  return CONTEXT_PART_NAMES.filter((name) => named.includes(name));
 }
 
 /**

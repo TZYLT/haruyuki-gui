@@ -13,9 +13,12 @@
  * "the theme is missing this slot" into "it renders roughly right", which is the
  * one case nobody looks at -- and the same rule the component layer states.
  *
- * The focus ring is not set here: every interactive element on the page is a
- * shared `Button`, and that sheet already draws a `:focus-visible` ring. Writing
- * a second one would be a second ring to keep in step.
+ * The focus ring for controls is not set here: every interactive element on the
+ * page is a shared `Button`, and that sheet already draws a `:focus-visible`
+ * ring. A second one would be a second ring to keep in step. The one exception
+ * is the section a request can land on: it is not a control, so nothing in the
+ * shared sheets draws for it, and a landing with no visible ring would leave the
+ * reader unable to see where their keyboard went.
  *
  * The section headings are `h2`: the surface draws the page's `h1`, so a section
  * that used another `h1` would give a screen reader two page titles.
@@ -47,6 +50,15 @@ export const CONTEXT_PAGE_CSS = `
   box-sizing: border-box;
   gap: var(--ui-space-4);
   min-width: var(--ui-space-0);
+}
+
+/* The section a request lands on takes focus so the reader's keyboard starts
+   there. The ring is drawn on :focus, not :focus-visible: the only way this
+   element ever receives focus is the page's own landing, and the reader has to
+   see it whatever input opened the tab. */
+.hz-context__section:focus {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: var(--ui-space-1);
 }
 
 .hz-context__heading {
