@@ -44,5 +44,9 @@ export type { SwitchProps } from "./Switch.js";
 export { Tag } from "./Tag.js";
 export type { TagProps, TagTone } from "./Tag.js";
 
+export { UsageBar } from "./UsageBar.js";
+export type { UsageBarProps } from "./UsageBar.js";
+export { USAGE_BAR_CSS, USAGE_BAR_STYLE_ELEMENT_ID, ensureUsageBarStyles } from "./UsageBar.js";
+
 export { COMPONENT_CSS, ensureStyles } from "./styles.js";
 export type { BaseProps } from "./types.js";

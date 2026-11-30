@@ -436,6 +436,61 @@ export const en = {
   "page.patterns.option.small": "Small",
   "page.patterns.option.medium": "Medium",
   "page.patterns.option.large": "Large",
+  // The context page. Four figures together: the engine's own report, the
+  // ceiling, the share of it, and which layer supplied the ceiling. The wording
+  // avoids "occupancy" -- the figure also counts output and cache reads.
+  "page.context.title": "Context and cost",
+  "page.context.ratio.heading": "Context (engine-reported)",
+  "page.context.ratio.used": "Reported total",
+  "page.context.ratio.usedNote":
+    "The context total the engine reported for this step; it also counts output and cache reads.",
+  "page.context.ratio.limit": "Upper limit",
+  "page.context.ratio.percentage": "Share of the limit",
+  "page.context.ratio.source": "Limit from",
+  "page.context.ratio.limitUnknown": "Upper limit unknown",
+  "page.context.ratio.notReported": "Not reported",
+  "page.context.ratio.estimated": "Includes estimates",
+  "page.context.ratio.estimatedNote":
+    "The three-part breakdown is estimated; the total is the engine's own figure.",
+  "page.context.source.conversation": "Conversation override",
+  "page.context.source.agent": "Agent configuration",
+  "page.context.source.model": "Model catalog",
+  "page.context.source.none": "None",
+  // The breakdown: an estimate over the engine's reported total, never over its
+  // own sum, and no percentage at all when that total is absent.
+  "page.context.parts.heading": "Where it goes",
+  "page.context.parts.system": "System (including memory)",
+  "page.context.parts.tools": "Tools",
+  "page.context.parts.messages": "Messages",
+  "page.context.parts.absent": "This report carried no three-part breakdown.",
+  "page.context.parts.difference":
+    "The three parts do not add up to the total: cache reads and output count in the total too.",
+  // The usage section, drawn only when the engine's receipt is available.
+  "page.context.usage.heading": "Usage breakdown",
+  "page.context.usage.total": "Total",
+  "page.context.usage.scope": "Scope",
+  "page.context.usage.includesPerRun": "Includes per-run turns",
+  "page.context.usage.excludesPerRun": "Excludes per-run turns",
+  "page.context.usage.empty": "No usage in this conversation yet",
+  "page.context.usage.emptyHint": "A total appears here once the engine reports usage.",
+  "page.context.usage.error": "Usage could not be read",
+  // The compaction entry opens the panel; preparing and committing a cut both
+  // happen inside it.
+  "page.context.compaction.heading": "Compaction",
+  "page.context.compaction.hint":
+    "Compaction happens in the conversation's compaction panel; this entry only opens it.",
+  "page.context.compaction.open": "Open the compaction panel",
+  // The four states.
+  "page.context.empty.title": "No usage in this conversation yet",
+  "page.context.empty.description":
+    "The engine reports usage when a turn ends. Send a message and let it finish, and the figures appear here.",
+  "page.context.error.title": "The context figures could not be read",
+  "page.context.unavailable.title": "Context figures are unavailable here",
+  "page.context.unavailable.description":
+    "This shell does not supply context usage, so no figures are shown.",
+  // Grouping and the percent sign belong to the ICU formatter, not this file.
+  "page.context.unit.tokens": "{value, plural, one {# token} other {# tokens}}",
+  "page.context.unit.percent": "{value, number}%",
   "page.frame.tray.label": "Page launcher",
   "page.frame.tray.terminal": "Terminal",
   "page.frame.tray.context": "Context and cost",

@@ -1,0 +1,215 @@
+/**
+ * Styles for the context page.
+ *
+ * ## What belongs here and what does not
+ *
+ * Only the page's own composition: how its four sections stack, how a heading
+ * relates to the block under it, and the one grid that lines a figure up with its
+ * label. The usage strip ships its own sheet with its own component, and the
+ * four states are drawn by the shared components, so nothing here re-styles
+ * them.
+ *
+ * Every value is a token and no token carries a fallback. A fallback would turn
+ * "the theme is missing this slot" into "it renders roughly right", which is the
+ * one case nobody looks at -- and the same rule the component layer states.
+ *
+ * The focus ring is not set here: every interactive element on the page is a
+ * shared `Button`, and that sheet already draws a `:focus-visible` ring. Writing
+ * a second one would be a second ring to keep in step.
+ *
+ * The section headings are `h2`: the surface draws the page's `h1`, so a section
+ * that used another `h1` would give a screen reader two page titles.
+ */
+
+import { installTokens } from "../../tokens/index.js";
+
+/** Marks the style element these rules live in, so injection stays idempotent. */
+export const CONTEXT_PAGE_STYLE_ELEMENT_ID = "haruyuki-ui-page-context";
+
+/** The page's rules. */
+export const CONTEXT_PAGE_CSS = `
+.hz-context {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  gap: var(--ui-space-7);
+  padding: var(--ui-space-6);
+  min-width: var(--ui-space-0);
+  color: var(--ui-color-neutral-1);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-3);
+  line-height: var(--ui-font-lineHeight-2);
+}
+
+.hz-context__section {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  gap: var(--ui-space-4);
+  min-width: var(--ui-space-0);
+}
+
+.hz-context__heading {
+  margin: var(--ui-space-0);
+  font-size: var(--ui-font-size-4);
+  font-weight: var(--ui-font-weight-3);
+  line-height: var(--ui-font-lineHeight-2);
+  color: var(--ui-color-neutral-1);
+}
+
+/* One figure under its label. A grid rather than a table: these are label/value
+   pairs, and a table would claim a column structure that does not exist. */
+.hz-context__figures {
+  display: grid;
+  /* Wide enough for "1,000,000 tokens" in the code face: below that the value
+     wraps between the digits and the noun and reads as two figures. Four
+     columns fit the pane's usual width and two fit a narrow one. */
+  grid-template-columns: repeat(auto-fit, minmax(calc(var(--ui-space-12) * 2 + var(--ui-space-9)), 1fr));
+  gap: var(--ui-space-4) var(--ui-space-6);
+  margin: var(--ui-space-0);
+}
+
+.hz-context__figure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-width: var(--ui-space-0);
+}
+
+.hz-context__label {
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+  color: var(--ui-color-neutral-2);
+}
+
+.hz-context__value {
+  /* A definition description carries a 40px indent in the browser default sheet,
+     which would push every figure away from its label. */
+  margin: var(--ui-space-0);
+  font-family: var(--ui-font-family-code);
+  font-size: var(--ui-font-size-4);
+  line-height: var(--ui-font-lineHeight-2);
+  color: var(--ui-color-neutral-1);
+}
+
+/* A figure that is not a figure: "not reported" and "upper limit unknown" are
+   set in the secondary tone so they cannot be mistaken for a measured count. */
+/* A non-numeric value is a name, not a count: the code face would make
+   "model catalog" read like an identifier. */
+.hz-context__figure[data-numeric="false"] .hz-context__value {
+  font-family: var(--ui-font-family-body);
+}
+
+.hz-context__value[data-unknown="true"] {
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-3);
+  color: var(--ui-color-neutral-2);
+}
+
+.hz-context__notes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-3);
+  margin: var(--ui-space-0);
+}
+
+.hz-context__note {
+  margin: var(--ui-space-0);
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+  color: var(--ui-color-neutral-2);
+}
+
+/* The parts list, one row per component. The row keeps its label on the left and
+   its figure on the right so three rows can be compared by eye. */
+.hz-context__parts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  margin: var(--ui-space-0);
+  padding: var(--ui-space-0);
+  list-style: none;
+}
+
+.hz-context__part {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-4);
+  min-width: var(--ui-space-0);
+  padding: var(--ui-space-2) var(--ui-space-0);
+  border-bottom: 1px solid var(--ui-color-neutral-3);
+}
+
+.hz-context__part:last-child {
+  border-bottom: none;
+}
+
+.hz-context__part-label {
+  color: var(--ui-color-neutral-1);
+}
+
+.hz-context__part-value {
+  font-family: var(--ui-font-family-code);
+  color: var(--ui-color-neutral-1);
+}
+
+.hz-context__part-value[data-unknown="true"] {
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-2);
+  color: var(--ui-color-neutral-2);
+}
+
+/* A part's figure and its share of the reported total. The two are one cell so
+   the share reads as a property of the figure, not as a fourth column. */
+.hz-context__part-figures {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ui-space-3);
+}
+
+.hz-context__part-share {
+  min-width: calc(var(--ui-space-6) + var(--ui-space-3));
+  font-size: var(--ui-font-size-2);
+  color: var(--ui-color-neutral-2);
+  text-align: end;
+}
+
+.hz-context__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-3);
+}
+`;
+
+/**
+ * Install the token sheet and the page sheet, once each.
+ *
+ * @param doc target document, defaults to the ambient one
+ * @returns the style element holding the page's rules
+ */
+export function ensureContextPageStyles(doc?: Document): HTMLStyleElement {
+  const target = doc ?? globalThis.document;
+
+  if (target === undefined) {
+    throw new Error(
+      "ensureContextPageStyles needs a Document; none was passed and none is ambient",
+    );
+  }
+
+  installTokens(target);
+
+  const existing = target.getElementById(CONTEXT_PAGE_STYLE_ELEMENT_ID);
+
+  if (existing !== null) {
+    return existing as HTMLStyleElement;
+  }
+
+  const style = target.createElement("style");
+  style.id = CONTEXT_PAGE_STYLE_ELEMENT_ID;
+  style.textContent = CONTEXT_PAGE_CSS;
+  target.head.appendChild(style);
+
+  return style;
+}

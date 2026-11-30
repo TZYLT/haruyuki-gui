@@ -1,0 +1,638 @@
+/**
+ * Context page tests.
+ *
+ * The assertions are the honesty rules, drawn: a ceiling and a share arrive
+ * together or the share does not appear; a component the report did not carry is
+ * named rather than zeroed; an unreported breakdown and an unknown ceiling stay
+ * two different sentences; the strip is driven by the reported total and never by
+ * the three-part estimate.
+ *
+ * The four states are tested as states rather than as styling: what a reader can
+ * conclude from each. Loading must not show numbers, empty must say what produces
+ * figures, error must quote the engine and reach the host's retry, and unavailable
+ * must not look like a conversation that used nothing.
+ */
+
+// @vitest-environment jsdom
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import { LocaleProvider } from "../../i18n/index.js";
+import { en } from "../../i18n/locales/en.js";
+import { zhCN } from "../../i18n/locales/zh-CN.js";
+import type { PageProps } from "../types.js";
+
+import { ContextPage, CONTEXT_PAGE_ID, contextPage } from "./page.js";
+import { ContextPageProvider } from "./provider.js";
+import {
+  CONTEXT_PAGE_CSS,
+  CONTEXT_PAGE_STYLE_ELEMENT_ID,
+  ensureContextPageStyles,
+} from "./styles.js";
+import type { ContextPageInjection, ContextPageView, UsageState } from "./contract.js";
+
+const zh = zhCN;
+
+/** The page props the frame would pass; this page uses none of them. */
+const PAGE_PROPS: PageProps = {
+  instanceId: "context-1",
+  params: {},
+  active: true,
+  visible: true,
+  setTitle: () => {},
+  setBadge: () => {},
+  openPage: () => "id",
+  close: () => {},
+};
+
+/**
+ * A full view, as the engine reports one.
+ *
+ * The parts deliberately do not add up to the total: that is what a real report
+ * looks like, and the page must not be tested only against arithmetic that never
+ * happens.
+ *
+ * @param overrides fields to replace
+ * @returns the view
+ */
+function view(overrides: Partial<ContextPageView> = {}): ContextPageView {
+  return {
+    tokens: 23163,
+    limit: 1000000,
+    source: "agent-config",
+    percentage: 2.3163,
+    parts: { system: 703, tools: 22400, messages: 60 },
+    estimated: true,
+    ...overrides,
+  };
+}
+
+/**
+ * Render the page inside its injection boundary.
+ *
+ * @param injection what the host supplies
+ * @returns the render result
+ */
+function renderPage(injection: ContextPageInjection) {
+  return render(
+    <LocaleProvider locale="en">
+      <ContextPageProvider value={injection}>
+        <ContextPage {...PAGE_PROPS} />
+      </ContextPageProvider>
+    </LocaleProvider>,
+  );
+}
+
+/**
+ * A ready injection with no compaction entry and no usage section.
+ *
+ * @param overrides fields to replace
+ * @returns the injection
+ */
+function ready(overrides: Partial<ContextPageInjection> = {}): ContextPageInjection {
+  return {
+    reading: { status: "ready", view: view() },
+    usage: { status: "hidden" },
+    compaction: null,
+    ...overrides,
+  };
+}
+
+describe("the context page", () => {
+  it("shows the engine's figure, the ceiling, the share and the source together", () => {
+    renderPage(ready());
+
+    expect(screen.getByRole("heading", { name: en["page.context.ratio.heading"] })).toBeTruthy();
+    expect(screen.getByText(en["page.context.ratio.used"])).toBeTruthy();
+    expect(screen.getByText("23,163 tokens")).toBeTruthy();
+    expect(screen.getByText("1,000,000 tokens")).toBeTruthy();
+    expect(screen.getByText("2.3%")).toBeTruthy();
+    expect(screen.getByText(en["page.context.source.agent"])).toBeTruthy();
+  });
+
+  it("draws the strip from the reported total, not from the parts' sum", () => {
+    renderPage(ready());
+
+    const meter = screen.getByRole("meter", { name: en["page.context.ratio.percentage"] });
+
+    // 23163 / 1000000, not 23163 / (703 + 22400 + 60).
+    expect(meter.getAttribute("aria-valuenow")).toBe("2.3163");
+  });
+
+  it("draws no share of the ceiling when no layer supplied one", () => {
+    // The percentage field is present and the parts are present: only the limit
+    // is missing, so only the limit can be the reason nothing is drawn.
+    renderPage(
+      ready({
+        reading: {
+          status: "ready",
+          view: view({ limit: null, source: "none", percentage: 42 }),
+        },
+      }),
+    );
+
+    const share = within(screen.getByTestId("context-share"));
+
+    expect(share.getByText(en["page.context.ratio.limitUnknown"])).toBeTruthy();
+    expect(share.queryByText(en["page.context.ratio.percentage"])).toBeNull();
+    // No percentage in the share section at all: the parts' own shares are
+    // ratios against the reported total and are drawn in their own section.
+    expect(share.queryAllByText(/%/).length).toBe(0);
+    expect(screen.queryByRole("meter")).toBeNull();
+    expect(share.getByText("23,163 tokens")).toBeTruthy();
+  });
+
+  it("draws no source row for a ceiling nobody supplied", () => {
+    renderPage(
+      ready({
+        reading: { status: "ready", view: view({ limit: null, source: "none", percentage: null }) },
+      }),
+    );
+
+    // There is no layer to name, and "none" would add a word without a fact.
+    expect(screen.queryByText(en["page.context.source.none"])).toBeNull();
+    expect(screen.queryByText(en["page.context.ratio.source"])).toBeNull();
+    expect(screen.getByText(en["page.context.ratio.limitUnknown"])).toBeTruthy();
+  });
+
+  it("keeps an unknown ceiling and a missing breakdown as two different sentences", () => {
+    // Both are absent at once, which is the state the engine produces on a
+    // compaction-path report. A page with one word for both would leave the
+    // reader unable to tell which fact it is looking at.
+    renderPage(
+      ready({
+        reading: {
+          status: "ready",
+          view: view({
+            tokens: 1384,
+            limit: null,
+            source: "none",
+            percentage: null,
+            parts: null,
+          }),
+        },
+      }),
+    );
+
+    expect(screen.getByText(en["page.context.ratio.limitUnknown"])).toBeTruthy();
+    expect(screen.getByText(en["page.context.parts.absent"])).toBeTruthy();
+    expect(screen.getByText("1,384 tokens")).toBeTruthy();
+  });
+
+  it("marks the figures as estimated and says what is estimated", () => {
+    renderPage(ready());
+
+    expect(screen.getByText(en["page.context.ratio.estimated"])).toBeTruthy();
+    expect(screen.getByText(en["page.context.ratio.estimatedNote"])).toBeTruthy();
+  });
+
+  it("does not mark an exact report as estimated", () => {
+    renderPage(ready({ reading: { status: "ready", view: view({ estimated: false }) } }));
+
+    expect(screen.queryByText(en["page.context.ratio.estimated"])).toBeNull();
+  });
+
+  it("gives each part its share of the reported total", () => {
+    renderPage(ready());
+
+    const row = within(screen.getByTestId("context-parts")).getByText(
+      en["page.context.parts.tools"],
+    ).parentElement;
+
+    expect(row?.textContent).toContain("22,400 tokens");
+    // 22400 / 23163 = 96.7%
+    expect(row?.textContent).toContain("96.7%");
+  });
+
+  it("says the three parts do not add up to the total", () => {
+    renderPage(ready());
+
+    expect(screen.getByText(en["page.context.parts.difference"])).toBeTruthy();
+  });
+
+  it("never draws a stacked bar from the three parts", () => {
+    const { container } = renderPage(ready());
+
+    // One meter exists, and it belongs to the share section.
+    expect(screen.getAllByRole("meter").length).toBe(1);
+    expect(container.querySelectorAll(".hz-usage-bar").length).toBe(1);
+  });
+
+  it("names a component the report did not carry instead of showing zero", () => {
+    renderPage(
+      ready({
+        reading: {
+          status: "ready",
+          view: view({ parts: { system: 703, tools: 22400 } }),
+        },
+      }),
+    );
+
+    const parts = screen.getByTestId("context-parts");
+
+    // The row's label names the component; its cell says it was not reported.
+    expect(parts.textContent).toContain("Messages");
+    expect(within(parts).getAllByText(en["page.context.ratio.notReported"]).length).toBe(1);
+    // No zeroed cell: every reported figure is a real one.
+    expect(within(parts).queryByText(/^0 tokens$/)).toBeNull();
+  });
+
+  it("states that there was no breakdown rather than three separate gaps", () => {
+    renderPage(ready({ reading: { status: "ready", view: view({ parts: null }) } }));
+
+    expect(screen.getByText(en["page.context.parts.absent"])).toBeTruthy();
+    expect(screen.queryByTestId("context-parts")).toBeNull();
+    // No zero anywhere: a report without a breakdown is not a report of zeros.
+    expect(screen.queryByText(/^0 tokens$/)).toBeNull();
+  });
+
+  it("keeps the parts' shares out of the picture when the total is missing", () => {
+    // A compaction-path report: figures may exist, the total may not.
+    renderPage(
+      ready({
+        reading: {
+          status: "ready",
+          view: view({ tokens: null, percentage: null, parts: { system: 703 } }),
+        },
+      }),
+    );
+
+    // The share section has two cells with nothing to show, and both say so in
+    // words rather than drawing a zero.
+    const share = within(screen.getByTestId("context-share"));
+
+    expect(share.getAllByText(en["page.context.ratio.notReported"]).length).toBe(2);
+    expect(share.queryAllByText(/%/).length).toBe(0);
+    // The parts that were reported have no share either, because there is no
+    // total to be a share of.
+    expect(within(screen.getByTestId("context-parts")).queryAllByText(/%/).length).toBe(0);
+  });
+
+  it("draws the usage section only when the host has one", () => {
+    const withUsage = renderPage(
+      ready({ usage: { status: "ready", total: 39600, includesPerRun: null } }),
+    );
+
+    expect(withUsage.getByText(en["page.context.usage.total"])).toBeTruthy();
+    expect(withUsage.getByText("39,600 tokens")).toBeTruthy();
+    withUsage.unmount();
+
+    renderPage(ready({ usage: { status: "hidden" } }));
+
+    expect(screen.queryByText(en["page.context.usage.heading"])).toBeNull();
+  });
+
+  it("states the usage scope only when the host can state it", () => {
+    const { unmount } = renderPage(
+      ready({ usage: { status: "ready", total: 10, includesPerRun: null } }),
+    );
+
+    expect(screen.queryByText(en["page.context.usage.scope"])).toBeNull();
+    unmount();
+
+    renderPage(ready({ usage: { status: "ready", total: 10, includesPerRun: true } }));
+
+    expect(screen.getByText(en["page.context.usage.scope"])).toBeTruthy();
+    expect(screen.getByText(en["page.context.usage.includesPerRun"])).toBeTruthy();
+  });
+
+  it("offers the compaction entry only when the host has one", () => {
+    const open = vi.fn();
+    const { unmount } = renderPage(ready({ compaction: { open } }));
+
+    expect(screen.getByText(en["page.context.compaction.hint"])).toBeTruthy();
+    unmount();
+
+    renderPage(ready());
+
+    expect(screen.queryByText(en["page.context.compaction.heading"])).toBeNull();
+  });
+
+  it("opens the delivered panel when the entry is used", async () => {
+    const open = vi.fn();
+    const user = userEvent.setup();
+
+    renderPage(ready({ compaction: { open } }));
+
+    await user.click(screen.getByRole("button", { name: en["page.context.compaction.open"] }));
+
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the context page's states", () => {
+  it("draws a shaped skeleton while loading, with no figures", () => {
+    const { container } = renderPage(ready({ reading: { status: "loading" } }));
+
+    expect(screen.queryByRole("meter")).toBeNull();
+    expect(screen.queryByText(/tokens/)).toBeNull();
+    // Shaped like the content: a strip-sized bar and stacked part rows, not one
+    // grey block.
+    expect(container.querySelectorAll(".ui-skeleton").length).toBeGreaterThan(3);
+    expect(screen.getByTestId("context-loading")).toBeTruthy();
+  });
+
+  it("explains an empty reading and what produces figures", () => {
+    renderPage(ready({ reading: { status: "empty" } }));
+
+    expect(screen.getByText(en["page.context.empty.title"])).toBeTruthy();
+    expect(screen.getByText(en["page.context.empty.description"])).toBeTruthy();
+    expect(screen.queryByRole("meter")).toBeNull();
+    expect(screen.queryByText(/tokens/)).toBeNull();
+  });
+
+  it("quotes the engine's text on a failed read and retries through the host", async () => {
+    const retry = vi.fn();
+    const user = userEvent.setup();
+
+    renderPage(ready({ reading: { status: "error", detail: "engine said no" }, retry }));
+
+    expect(screen.getByText("engine said no")).toBeTruthy();
+    // The heading is the page's, not the engine's: a technical string is never
+    // promoted to a title.
+    expect(screen.getByText(en["page.context.error.title"])).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: en["page.error.retry"] }));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws no retry when the host has no re-read to offer", () => {
+    renderPage(ready({ reading: { status: "error", detail: "engine said no" } }));
+
+    expect(screen.queryByRole("button", { name: en["page.error.retry"] })).toBeNull();
+  });
+
+  it("shows no numbers on a surface that cannot read this", () => {
+    renderPage(ready({ reading: { status: "unavailable" } }));
+
+    expect(screen.getByText(en["page.context.unavailable.title"])).toBeTruthy();
+    expect(screen.getByText(en["page.context.unavailable.description"])).toBeTruthy();
+    expect(screen.queryByRole("meter")).toBeNull();
+    expect(screen.queryByText(/tokens/)).toBeNull();
+    expect(screen.queryAllByText(/%/).length).toBe(0);
+  });
+
+  it("draws nothing for an unreported usage read but names the failure", () => {
+    const retry = vi.fn();
+
+    renderPage(ready({ usage: { status: "error", detail: "usage failed" }, retry }));
+
+    expect(screen.getByText("usage failed")).toBeTruthy();
+    expect(screen.getByText(en["page.context.usage.error"])).toBeTruthy();
+  });
+
+  it("says so when there is no usage yet", () => {
+    renderPage(ready({ usage: { status: "empty" } satisfies UsageState }));
+
+    expect(screen.getByText(en["page.context.usage.empty"])).toBeTruthy();
+  });
+});
+
+describe("the context page in the other locale", () => {
+  it("draws the same page from the Chinese catalogue", () => {
+    render(
+      <LocaleProvider locale="zh-CN">
+        <ContextPageProvider value={ready({ usage: { status: "empty" } })}>
+          <ContextPage {...PAGE_PROPS} />
+        </ContextPageProvider>
+      </LocaleProvider>,
+    );
+
+    expect(screen.getByRole("heading", { level: 1, name: zh["page.context.title"] })).toBeTruthy();
+    expect(screen.getByText("23,163 tokens")).toBeTruthy();
+    // The usage section's empty sentence is the one the reader meets in Chinese.
+    expect(screen.getByText(zh["page.context.usage.empty"])).toBeTruthy();
+  });
+
+  it("keeps the share guard in the other locale too", () => {
+    render(
+      <LocaleProvider locale="zh-CN">
+        <ContextPageProvider
+          value={ready({
+            reading: { status: "ready", view: view({ limit: null, percentage: 42 }) },
+          })}
+        >
+          <ContextPage {...PAGE_PROPS} />
+        </ContextPageProvider>
+      </LocaleProvider>,
+    );
+
+    const share = within(screen.getByTestId("context-share"));
+
+    expect(share.getByText(zh["page.context.ratio.limitUnknown"])).toBeTruthy();
+    expect(share.queryAllByText(/%/).length).toBe(0);
+  });
+});
+
+describe("the context page's outline", () => {
+  it("gives the page one h1 and its sections h2s", () => {
+    renderPage(ready({ compaction: { open: vi.fn() } }));
+
+    // Two titles would leave a screen reader with two pages.
+    expect(screen.getAllByRole("heading", { level: 1 }).length).toBe(1);
+
+    const level2 = screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent);
+
+    expect(level2).toEqual([
+      en["page.context.ratio.heading"],
+      en["page.context.parts.heading"],
+      en["page.context.compaction.heading"],
+    ]);
+  });
+});
+
+describe("two context pages side by side", () => {
+  it("does not repeat a heading id", () => {
+    // The page may exist more than once -- two conversations in two panes -- so a
+    // fixed id would collide, and `aria-labelledby` would resolve to the first
+    // page's heading for the second one.
+    render(
+      <LocaleProvider locale="en">
+        <ContextPageProvider value={ready()}>
+          <ContextPage {...PAGE_PROPS} instanceId="left" />
+          <ContextPage {...PAGE_PROPS} instanceId="right" />
+        </ContextPageProvider>
+      </LocaleProvider>,
+    );
+
+    const ids = screen
+      .getAllByRole("heading", { level: 2 })
+      .map((node) => node.id)
+      .filter((id) => id !== "");
+
+    expect(ids.length).toBe(4);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+describe("the context page's keyboard reach", () => {
+  it("reaches the compaction entry with Tab and runs it with Enter", async () => {
+    const open = vi.fn();
+    const user = userEvent.setup();
+
+    renderPage(ready({ compaction: { open } }));
+
+    // Nothing else on the page is focusable, so the first Tab lands on the entry.
+    await user.tab();
+
+    const button = screen.getByRole("button", { name: en["page.context.compaction.open"] });
+
+    expect(document.activeElement).toBe(button);
+
+    await user.keyboard("{Enter}");
+
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("reaches the retry control with Tab", async () => {
+    const user = userEvent.setup();
+
+    renderPage(ready({ reading: { status: "error", detail: "boom" }, retry: vi.fn() }));
+
+    await user.tab();
+
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: en["page.error.retry"] }),
+    );
+  });
+});
+
+describe("the context page's injection boundary", () => {
+  it("fails loudly when no host supplied a reading", () => {
+    // A page drawn from defaults would show a zeroed strip and three zeroed
+    // components as if the engine had answered.
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect(() =>
+      render(
+        <LocaleProvider locale="en">
+          <ContextPage {...PAGE_PROPS} />
+        </LocaleProvider>,
+      ),
+    ).toThrow(/injection is not available/);
+
+    consoleError.mockRestore();
+  });
+
+  it("prints no subtraction of the ceiling", () => {
+    renderPage(ready());
+
+    // "Remaining room" would be arithmetic the host never supplied, on a figure
+    // the engine may revise.
+    expect(screen.queryByText(/remaining/i)).toBeNull();
+    expect(screen.queryByText(/剩余/)).toBeNull();
+  });
+});
+
+describe("the context page's stylesheet", () => {
+  it("names no colour literal and no fallback", () => {
+    expect(CONTEXT_PAGE_CSS).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(CONTEXT_PAGE_CSS).not.toMatch(/var\(--ui-[a-zA-Z0-9-]+,/);
+  });
+
+  it("styles every class it renders", () => {
+    // The class-coverage gate reads the component sheet, so a page class with no
+    // rule is the quiet kind of unstyled element: it keeps the browser's default
+    // box and looks almost right.
+    const { container } = renderPage(
+      ready({
+        reading: {
+          status: "ready",
+          view: view({ tokens: null, percentage: null, parts: { system: 1 } }),
+        },
+        usage: { status: "ready", total: 1, includesPerRun: true },
+        compaction: { open: vi.fn() },
+      }),
+    );
+
+    const rendered = new Set(
+      [...container.querySelectorAll<HTMLElement>("[class*='hz-context']")].flatMap((node) =>
+        [...node.classList].filter((name) => name.startsWith("hz-context")),
+      ),
+    );
+
+    expect(rendered.size).toBeGreaterThan(0);
+
+    for (const className of rendered) {
+      expect(CONTEXT_PAGE_CSS).toContain(`.${className}`);
+    }
+  });
+
+  it("never removes the focus ring", () => {
+    expect(CONTEXT_PAGE_CSS).not.toMatch(/outline:\s*none/);
+  });
+
+  it("injects once", () => {
+    ensureContextPageStyles(document);
+    ensureContextPageStyles(document);
+
+    expect(document.querySelectorAll(`#${CONTEXT_PAGE_STYLE_ELEMENT_ID}`).length).toBe(1);
+  });
+});
+
+describe("the context page definition", () => {
+  it("registers under the frozen catalogue's id", () => {
+    expect(contextPage.id).toBe(CONTEXT_PAGE_ID);
+    expect(contextPage.id).toBe("context");
+  });
+
+  it("uses a catalogue title and a registered icon", () => {
+    expect(typeof en[contextPage.titleKey]).toBe("string");
+    expect(contextPage.icon).toBe("info");
+  });
+
+  it("may exist more than once, because two conversations can be side by side", () => {
+    expect(contextPage.allowMultiple).toBe(true);
+  });
+
+  it("names the conversation it reads", () => {
+    expect(contextPage.instanceKey?.({ conversationId: "conv-1" })).toBe("conv-1");
+  });
+
+  it("never returns a null instance key", () => {
+    // The contract pairs a null key with `allowMultiple: false`; this page
+    // cannot declare that, so a tab with no conversation follows the window.
+    expect(contextPage.instanceKey?.({})).toBe("\u0000window#context");
+    expect(contextPage.instanceKey?.({ conversationId: "" })).toBe("\u0000window#context");
+  });
+
+  it("draws the page component the definition names", () => {
+    expect(contextPage.component).toBe(ContextPage);
+  });
+});
+
+describe("the context page's share guard", () => {
+  it("computes the share instead of trusting a number in the view", async () => {
+    const { shareToShow } = await import("./contract.js");
+
+    // A percentage that contradicts its own numerator and denominator would be
+    // the only figure on the page the reader could not check.
+    expect(shareToShow(view({ percentage: 90 }))).toBeCloseTo(2.3163, 4);
+  });
+
+  it("refuses a percentage the view supplies without a ceiling", async () => {
+    const { shareToShow } = await import("./contract.js");
+
+    expect(shareToShow(view({ limit: null, percentage: 42 }))).toBeNull();
+    expect(shareToShow(view({ tokens: null, percentage: 42 }))).toBeNull();
+    expect(shareToShow(view())).toBeCloseTo(2.3163, 4);
+  });
+
+  it("names every missing part, in reading order", async () => {
+    const { missingParts } = await import("./contract.js");
+
+    expect(missingParts({ system: 1 })).toEqual(["tools", "messages"]);
+    expect(missingParts(null)).toEqual(["system", "tools", "messages"]);
+    expect(missingParts({ system: 1, tools: 2, messages: 3 })).toEqual([]);
+  });
+
+  it("computes a part's share from the reported total only", async () => {
+    const { partShareOf } = await import("./contract.js");
+
+    expect(partShareOf(23163, 22400)).toBeCloseTo(96.7, 1);
+    expect(partShareOf(null, 22400)).toBeNull();
+    expect(partShareOf(0, 22400)).toBeNull();
+    expect(partShareOf(23163, null)).toBeNull();
+  });
+});
