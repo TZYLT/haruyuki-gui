@@ -10,9 +10,11 @@
 
 import type { SelectResult, SessionSelectCode, SessionViewBody } from "@haruyuki/protocol";
 
+import type { UsageAggregatePorts } from "../engine/client/usage-aggregate.js";
 import { asRecord } from "../merge/envelope.js";
 import { LEGACY_SERVER_CONTEXT_WINDOW_CLAMP } from "./context.js";
 import { readLoop, type ReloadAdvertisement } from "./device.js";
+import type { UsageAggregateContact } from "./usage-aggregate.js";
 
 /**
  * How many processed changes are remembered for duplicate suppression.
@@ -31,8 +33,10 @@ export const USAGE_HISTORY_LIMIT = 32;
  * What the store is built from.
  *
  * No sink for commands and no reader for files: this module neither sends nor
- * fetches. A frame body is handed back through `onView` and the shell decides
- * how to send it, as the event merger already does.
+ * fetches for itself. The one command it can carry - the usage aggregate read -
+ * travels on a port the caller supplies, and the store only hands the caller a
+ * contact that uses it; a frame body is handed back through `onView` and the shell
+ * decides how to send it, as the event merger already does.
  */
 export type SessionStoreDeps = {
   /**
@@ -42,10 +46,11 @@ export type SessionStoreDeps = {
   readonly onView?: (body: SessionViewBody) => void;
 
   /**
-   * Reading the clock, for the burst window a subscription keeps per instance.
+   * Reading the clock, for the burst window a subscription keeps per instance and
+   * for the timestamps the usage aggregate's held states carry.
    *
-   * Only consulted when {@link schedule} is given, and only to notice a window
-   * whose timer is late. Absent, the wall clock is used.
+   * The burst window half is only consulted when {@link schedule} is given, and
+   * only to notice a window whose timer is late. Absent, the wall clock is used.
    */
   readonly now?: () => number;
 
@@ -88,6 +93,32 @@ export type SessionStoreDeps = {
    * for it.
    */
   readonly onReloadAdvertisement?: (advertisement: ReloadAdvertisement) => void;
+
+  /**
+   * The command path the usage aggregate read travels on.
+   *
+   * The store owns no channel: the read is one command over this port, and it is
+   * only built when a caller both supplies the port and takes the contact below.
+   * The port may be late-bound - a shell opens its channels after the store
+   * exists - so a function that resolves the channel when it is called is the
+   * expected shape, and a port that throws is one failed read rather than a
+   * broken session.
+   */
+  readonly usagePort?: UsageAggregatePorts;
+
+  /**
+   * Receives the usage aggregate contact once, when the store is built.
+   *
+   * The reading is one held answer per agent with three states - never read,
+   * read, failed - and the session snapshot has no slot for it: no view selector
+   * exists for this reading and opening one would be a contract change. So the
+   * store hands the contact out here, the same way it hands out the reload
+   * advertisement: a synchronous read, a per-agent subscription, and the one
+   * `refresh` action. A shell that wants it must also pass {@link usagePort};
+   * with no port there is no contact, so a control that could only fail cannot be
+   * mounted.
+   */
+  readonly onUsageAggregate?: (usage: UsageAggregateContact) => void;
 };
 
 /**

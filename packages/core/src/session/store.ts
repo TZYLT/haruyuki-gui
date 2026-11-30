@@ -67,6 +67,7 @@ import {
 import { createSubscriptionTable } from "./subscriptions.js";
 import { createTurnTable } from "./turns.js";
 import { createUnreadCounter, type UnreadCounter } from "./unread.js";
+import { createUsageAggregateStore } from "./usage-aggregate.js";
 import { createViewStateStore } from "./view-state.js";
 
 // Every name this module always exported is still exported from here, so a
@@ -77,6 +78,12 @@ export {
   type SessionSelection,
   type SessionStoreDeps,
 } from "./store-types.js";
+
+// The usage aggregate's contact and state are named here for the same reason: a
+// caller that takes the contact through `SessionStoreDeps.onUsageAggregate` has
+// to be able to type what it receives, and the package root publishes this
+// module's names rather than the module itself.
+export type { UsageAggregateContact, UsageAggregateState } from "./usage-aggregate.js";
 
 // The reload advertisement's vocabulary is named by the construction option
 // below, so it has to be reachable from the same surface. It stays types only:
@@ -463,6 +470,25 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
       deps.onReloadAdvertisement(device.reload);
     } catch {
       // A shell sink that throws costs that shell's menu, not the session.
+    }
+  }
+
+  // The usage aggregate is the second contact, handed out for the same reason: the
+  // snapshot has no slot for it and no view selector is opened for it. It is built
+  // only when a caller both supplies the command port and takes the contact, so a
+  // surface that could never answer is never offered. Placed here, before any
+  // frame can arrive, so a page that mounts on the first render already holds a
+  // contact whose `stateOf` answers `never-read`.
+  if (deps.usagePort !== undefined && deps.onUsageAggregate !== undefined) {
+    try {
+      deps.onUsageAggregate(
+        createUsageAggregateStore({
+          ports: deps.usagePort,
+          ...(deps.now === undefined ? {} : { now: deps.now }),
+        }),
+      );
+    } catch {
+      // A shell sink that throws costs that shell's usage panel, not the session.
     }
   }
 
