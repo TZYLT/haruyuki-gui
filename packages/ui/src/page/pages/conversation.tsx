@@ -433,6 +433,9 @@ function ConversationPage(props: ConversationPageProps) {
       writeDraft: transport.writeDraft,
       ...(transport.liveDrafts === undefined ? {} : { liveDrafts: transport.liveDrafts }),
       ...(transport.reload === undefined ? {} : { reload: transport.reload }),
+      // The reading commands' one host verb. A page that opened another page
+      // itself would be a second navigation policy beside the host's.
+      openPage: props.openPage,
       active: props.active,
       scrollRef: scroller,
       // The word asks for a preview. The compaction surface is created above this
@@ -835,11 +838,7 @@ function ConversationPage(props: ConversationPageProps) {
             locked={live.locked}
             commandSupport={{ reload: live.reloadSupport }}
             commandMenuLabel={t("page.composer.commandMenu")}
-            commandDescriptions={{
-              compact: t("page.composer.slashCompactDesc"),
-              help: t("page.composer.slashHelpDesc"),
-              reload: t("page.composer.slashReloadDesc"),
-            }}
+            commandDescriptions={live.commandDescriptions}
             openCommandMenuSignal={live.openCommandMenuSignal}
           />
         </div>
