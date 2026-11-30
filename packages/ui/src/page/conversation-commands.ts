@@ -40,19 +40,40 @@
  *     command, and an unknown advertisement never hides a local action.
  */
 
+import type { PageId } from "./contract.js";
 import { parseCompactionEntry } from "./pages/compaction-entry.js";
 
 /** The commands this build offers, named by their canonical spelling. */
-export type CommandName = "compact" | "help" | "reload";
+export type CommandName = "compact" | "context" | "help" | "reload" | "usage";
 
 /**
  * What a local command runs.
  *
  * `compaction` is the existing compression panel; `command-list` is the list the
- * completion menu and the help command share. Local means the page can act
- * without asking the engine, so no advertisement can hide it.
+ * completion menu and the help command share; `context-page` opens the context
+ * and cost page and `usage-section` opens it at its usage section. Local means
+ * the page can act without asking the engine, so no advertisement can hide it --
+ * and, for the two reading commands, nothing is sent: the reader asked to look
+ * at a page, not to say something in the conversation.
  */
-export type LocalCommandAction = "compaction" | "command-list";
+export type LocalCommandAction = "compaction" | "command-list" | "context-page" | "usage-section";
+
+/**
+ * The page a local action opens, and the section it asks that page for.
+ *
+ * The destination is data rather than a call site so the table stays the one
+ * place that says what a command does. `pageId` is a catalogue id, so a page that
+ * is renamed without updating this row stops compiling.
+ *
+ * `section` names the part of the page to put in view; `null` means its ordinary
+ * first view. It travels through the page contract's own channel -- a page is
+ * opened with a params record and reads it back as `props.params` -- so naming a
+ * section needs no new field on the contract.
+ */
+export interface CommandPageTarget {
+  readonly pageId: PageId;
+  readonly section: string | null;
+}
 
 /**
  * How a command treats the text after its name.
@@ -174,6 +195,13 @@ export const COMMAND_REGISTRY: readonly CommandDefinition[] = [
     availability: { kind: "always" },
   },
   {
+    name: "context",
+    aliases: [],
+    params: { kind: "none" },
+    action: { kind: "local", localAction: "context-page" },
+    availability: { kind: "always" },
+  },
+  {
     name: "help",
     aliases: [],
     params: { kind: "none" },
@@ -187,7 +215,37 @@ export const COMMAND_REGISTRY: readonly CommandDefinition[] = [
     action: { kind: "engine" },
     availability: { kind: "advertised", name: "reload" },
   },
+  {
+    name: "usage",
+    aliases: [],
+    params: { kind: "none" },
+    action: { kind: "local", localAction: "usage-section" },
+    availability: { kind: "always" },
+  },
 ];
+
+/**
+ * The page a local action opens, or `null` when it opens none.
+ *
+ * The single place that knows which command sends the reader where, so a
+ * submit path reads this instead of keeping its own copy of the mapping. The
+ * rows above are ordered by name; this is ordered by what the reader sees, which
+ * is why it is a function and not a field on every row.
+ *
+ * @param action the local action a matched row carries
+ * @returns the destination, or `null` for an action that stays in the page
+ */
+export function pageTargetOf(action: LocalCommandAction): CommandPageTarget | null {
+  switch (action) {
+    case "context-page":
+      return { pageId: "context", section: null };
+    case "usage-section":
+      return { pageId: "context", section: "usage" };
+    case "compaction":
+    case "command-list":
+      return null;
+  }
+}
 
 /** A draft that is not command mode, so it is sent as an ordinary message. */
 export interface MessageInput {

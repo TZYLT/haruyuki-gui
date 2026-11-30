@@ -83,6 +83,7 @@ import {
 } from "../live-commit-boundary.js";
 
 import { useConversationReload } from "./conversation-command-run.js";
+import { runLocalAction, useCommandDescriptions } from "./conversation-local-actions.js";
 
 /** How long a keystroke waits before the draft is written, in milliseconds. */
 export const DRAFT_WRITE_DELAY_MS = 500;
@@ -159,6 +160,19 @@ export interface ConversationLiveOptions {
    * rather than falling back to a message the engine would read as prose.
    */
   readonly onCompaction?: () => void;
+  /**
+   * The page contract's own verb for opening another page, when the host wired
+   * it.
+   *
+   * `/context` and `/usage` are local actions: they put a page in front of the
+   * reader instead of sending anything, and they carry the section they want
+   * through the params record `openPage` already takes -- the frame persists it
+   * and the page reads it back as `props.params`, so naming a section needs no
+   * new contract field. Absent means the page has not been taught to pass
+   * `openPage` yet; the command then sends nothing and keeps the draft, rather
+   * than falling back to a message the engine would read as prose.
+   */
+  readonly openPage?: (pageId: string, params?: Record<string, unknown>) => void;
   /**
    * The phase of a commit that is being written, or `undefined`.
    *
@@ -241,6 +255,14 @@ export interface ConversationLive {
   readonly reloadState: ReturnType<typeof useConversationReload>["state"];
   readonly reloadSupport: CommandSupport;
   readonly openCommandMenuSignal: number;
+  /**
+   * What the command menu says about each row, in the reader's language.
+   *
+   * The copy sits beside the command table rather than in the page, so a command
+   * added there arrives with its description instead of waiting for a second
+   * list to catch up. A page hands this straight to the composer.
+   */
+  readonly commandDescriptions: ReturnType<typeof useCommandDescriptions>;
   /** Whether the page has a conversation to send into at all. */
   readonly ready: boolean;
 }
@@ -320,6 +342,7 @@ export function useConversationLive(
 ): ConversationLive {
   const feed = useLiveFeed();
   const conversationId = options.conversationId;
+  const commandDescriptions = useCommandDescriptions();
 
   // The live turn of the conversation this page draws, not of whichever one the
   // window happens to be showing. A host that keeps one conversation supplies no
@@ -433,6 +456,7 @@ export function useConversationLive(
   const [following, setFollowing] = useState(true);
 
   const onCompaction = options.onCompaction;
+  const openPage = options.openPage;
 
   // Read-only has two causes and one look: another instance holds the focus, or
   // a compaction is rewriting the history this box would send into. Neither adds
@@ -829,12 +853,14 @@ export function useConversationLive(
       case "command":
         if (input.definition.action.kind === "engine") {
           reload.run();
-        } else if (input.definition.action.localAction === "command-list") {
-          clearDraft();
-          setOpenCommandMenuSignal((count) => count + 1);
-        } else if (onCompaction !== undefined && conversationId !== null) {
-          onCompaction();
-          clearDraft();
+        } else {
+          runLocalAction(input.definition.action.localAction, {
+            conversationId,
+            clearDraft,
+            openCommandMenu: () => setOpenCommandMenuSignal((count) => count + 1),
+            ...(openPage === undefined ? {} : { openPage }),
+            ...(onCompaction === undefined ? {} : { onCompaction }),
+          });
         }
         break;
     }
@@ -845,6 +871,7 @@ export function useConversationLive(
     draftKey,
     locked,
     onCompaction,
+    openPage,
     reload.run,
     reloadSupport,
     share,
@@ -926,6 +953,7 @@ export function useConversationLive(
     reloadState: reload.state,
     reloadSupport,
     openCommandMenuSignal,
+    commandDescriptions,
     ready: options.conversationId !== null,
   };
 }

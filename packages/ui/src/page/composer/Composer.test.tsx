@@ -319,16 +319,22 @@ describe("Composer command completion", () => {
     expect(highlighted()).toBe("compact");
 
     press("ArrowDown");
+    expect(highlighted()).toBe("context");
+
+    press("ArrowDown");
     expect(highlighted()).toBe("help");
 
     press("ArrowDown");
     expect(highlighted()).toBe("reload");
 
     press("ArrowDown");
+    expect(highlighted()).toBe("usage");
+
+    press("ArrowDown");
     expect(highlighted()).toBe("compact");
 
     press("ArrowUp");
-    expect(highlighted()).toBe("reload");
+    expect(highlighted()).toBe("usage");
   });
 
   it("picks the highlighted word on Enter without submitting", () => {

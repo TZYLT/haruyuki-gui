@@ -369,6 +369,27 @@ describe("the conversation page's live half", () => {
       "please retry",
     );
   });
+
+  it("adds no message when the reader asks for the context page", async () => {
+    const shell = transport({ readDraft: () => Promise.resolve("/context") });
+
+    mount({ transport: shell.value });
+
+    await waitFor(() => {
+      expect((screen.getByTestId("composer-input") as HTMLTextAreaElement).value).toBe("/context");
+    });
+
+    await act(async () => {
+      screen.getByTestId("composer-send").click();
+    });
+
+    // The pair's whole point: the reader asked to look at a page, so the
+    // conversation gains nothing -- no message leaves, none draws, and no receipt
+    // takes the place of one.
+    expect(shell.sent).toEqual([]);
+    expect(document.querySelectorAll("[data-block-type]")).toHaveLength(0);
+    expect(screen.queryByText("未知命令")).toBeNull();
+  });
 });
 
 /**

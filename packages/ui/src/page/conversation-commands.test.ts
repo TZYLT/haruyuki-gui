@@ -12,6 +12,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  availabilityFromSupport,
   availableCommands,
   COMMAND_REGISTRY,
   hasCommandArgs,
@@ -19,6 +20,7 @@ import {
   isCommandCompletion,
   isCommandPrefix,
   matchCommands,
+  pageTargetOf,
   parseComposerInput,
   resolveComposerInput,
   UNKNOWN_COMMAND_AVAILABILITY,
@@ -26,6 +28,7 @@ import {
   type CommandDefinition,
   type ComposerInput,
 } from "./conversation-commands.js";
+import { PAGE_IDS } from "./contract.js";
 import { parseCompactionEntry } from "./pages/compaction-entry.js";
 
 /** A runtime that answered, and names one command it supports. */
@@ -260,13 +263,24 @@ describe("parseComposerInput: a bare slash", () => {
   );
 
   it("opens the menu on the bare slash", () => {
-    expect(matchCommands("/", NO_STATUS).map((row) => row.name)).toEqual(["compact", "help"]);
+    expect(matchCommands("/", NO_STATUS).map((row) => row.name)).toEqual([
+      "compact",
+      "context",
+      "help",
+      "usage",
+    ]);
   });
 });
 
 describe("the delivered command table", () => {
-  it("offers the three commands this build implements, and no alias", () => {
-    expect(COMMAND_REGISTRY.map((row) => row.name)).toEqual(["compact", "help", "reload"]);
+  it("offers the commands this build implements, and no alias", () => {
+    expect(COMMAND_REGISTRY.map((row) => row.name)).toEqual([
+      "compact",
+      "context",
+      "help",
+      "reload",
+      "usage",
+    ]);
     expect(COMMAND_REGISTRY.flatMap((row) => row.aliases)).toEqual([]);
   });
 
@@ -276,25 +290,75 @@ describe("the delivered command table", () => {
     }
   });
 
-  it("classifies the two local actions apart from the engine command", () => {
+  it("classifies the local actions apart from the engine command", () => {
     expect(COMMAND_REGISTRY[0]?.action).toEqual({
       kind: "local",
       localAction: "compaction",
     });
     expect(COMMAND_REGISTRY[1]?.action).toEqual({
       kind: "local",
+      localAction: "context-page",
+    });
+    expect(COMMAND_REGISTRY[2]?.action).toEqual({
+      kind: "local",
       localAction: "command-list",
     });
-    expect(COMMAND_REGISTRY[2]?.action).toEqual({ kind: "engine" });
+    expect(COMMAND_REGISTRY[3]?.action).toEqual({ kind: "engine" });
+    expect(COMMAND_REGISTRY[4]?.action).toEqual({
+      kind: "local",
+      localAction: "usage-section",
+    });
   });
 
   it("requires nothing for a local action and an advertisement for the engine one", () => {
     expect(COMMAND_REGISTRY[0]?.availability).toEqual({ kind: "always" });
     expect(COMMAND_REGISTRY[1]?.availability).toEqual({ kind: "always" });
-    expect(COMMAND_REGISTRY[2]?.availability).toEqual({
+    expect(COMMAND_REGISTRY[2]?.availability).toEqual({ kind: "always" });
+    expect(COMMAND_REGISTRY[3]?.availability).toEqual({
       kind: "advertised",
       name: "reload",
     });
+    expect(COMMAND_REGISTRY[4]?.availability).toEqual({ kind: "always" });
+  });
+});
+
+describe("the page a reading command opens", () => {
+  it("sends /context to the context page's ordinary view", () => {
+    expect(pageTargetOf("context-page")).toEqual({ pageId: "context", section: null });
+  });
+
+  it("sends /usage to the same page, at its usage section", () => {
+    expect(pageTargetOf("usage-section")).toEqual({ pageId: "context", section: "usage" });
+  });
+
+  it("names the page by its catalogue id", () => {
+    // The destination above is a literal, so this is what keeps it honest when
+    // the catalogue is the thing that changes.
+    expect(PAGE_IDS).toContain(pageTargetOf("usage-section")?.pageId);
+  });
+
+  it.each([["compaction"], ["command-list"]] as const)("opens no page for %s", (action) => {
+    expect(pageTargetOf(action)).toBeNull();
+  });
+
+  it("reaches the destination through the command the reader typed", () => {
+    for (const [input, section] of [
+      ["/context", null],
+      ["/usage", "usage"],
+    ] as const) {
+      const reading = parseComposerInput(input);
+
+      expect(reading.kind, input).toBe("command");
+      expect(reading.kind === "command" ? reading.definition.action.kind : "engine", input).toBe(
+        "local",
+      );
+      expect(
+        reading.kind === "command" && reading.definition.action.kind === "local"
+          ? pageTargetOf(reading.definition.action.localAction)
+          : null,
+        input,
+      ).toEqual({ pageId: "context", section });
+    }
   });
 });
 
@@ -341,16 +405,33 @@ describe("alias routing", () => {
 
 describe("availability", () => {
   it("keeps local actions discoverable before any status arrives", () => {
-    expect(availableCommands(NO_STATUS).map((row) => row.name)).toEqual(["compact", "help"]);
-    expect(matchCommands("/", NO_STATUS).map((row) => row.name)).toEqual(["compact", "help"]);
+    expect(availableCommands(NO_STATUS).map((row) => row.name)).toEqual([
+      "compact",
+      "context",
+      "help",
+      "usage",
+    ]);
+    expect(matchCommands("/", NO_STATUS).map((row) => row.name)).toEqual([
+      "compact",
+      "context",
+      "help",
+      "usage",
+    ]);
   });
 
   it("treats an explicit empty advertisement the same way, and still hides reload", () => {
-    expect(availableCommands(WITHOUT_RELOAD).map((row) => row.name)).toEqual(["compact", "help"]);
+    expect(availableCommands(WITHOUT_RELOAD).map((row) => row.name)).toEqual([
+      "compact",
+      "context",
+      "help",
+      "usage",
+    ]);
     expect(availableCommands(WITH_RELOAD).map((row) => row.name)).toEqual([
       "compact",
+      "context",
       "help",
       "reload",
+      "usage",
     ]);
   });
 
@@ -384,16 +465,28 @@ describe("availability", () => {
 
     expect(isCommandAvailable("reload", WITH_RELOAD)).toBe(true);
   });
+
+  it("never takes its place from the runtime's list of supported commands", () => {
+    // A runtime that claimed to support them changes nothing: both words are the
+    // page's own, and the list they would be advertised on is the one the pair
+    // must never be written into.
+    expect(availabilityFromSupport({ context: "supported", usage: "supported" })).toEqual(
+      UNKNOWN_COMMAND_AVAILABILITY,
+    );
+    expectReading("/context", { kind: "command", name: "context" }, WITH_RELOAD);
+    expectReading("/usage", { kind: "command", name: "usage" }, WITHOUT_RELOAD);
+  });
 });
 
 describe("menu matching", () => {
   it.each([
-    ["/", ["compact", "help", "reload"]],
-    ["", ["compact", "help", "reload"]],
-    ["/c", ["compact"]],
-    ["c", ["compact"]],
-    ["  /co  ", ["compact"]],
+    ["/", ["compact", "context", "help", "reload", "usage"]],
+    ["", ["compact", "context", "help", "reload", "usage"]],
+    ["/c", ["compact", "context"]],
+    ["c", ["compact", "context"]],
+    ["  /co  ", ["compact", "context"]],
     ["/h", ["help"]],
+    ["/u", ["usage"]],
     ["/zzz", []],
   ])("matches %s against the advertised table", (prefix, names) => {
     expect(matchCommands(prefix, WITH_RELOAD).map((row) => row.name)).toEqual(names);
