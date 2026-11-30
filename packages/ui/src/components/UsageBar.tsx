@@ -29,6 +29,11 @@
  * the source label belong to the page that composes it. That keeps one wording
  * per fact rather than one per component.
  *
+ * Its rules live in the shared component sheet (`styles.ts`) under the layer's
+ * `ui-` prefix, like every other primitive here: the strip is reusable by the
+ * status band and the header chip as well as the context page, so it is not a
+ * page's private markup and does not carry a page's class prefix.
+ *
  * Over a hundred percent is a real state -- the engine's figure is not clamped --
  * and it is shown as such: the fill stops at the end of the track while the
  * accessible value keeps the true figure, and the danger slot marks the
@@ -37,92 +42,11 @@
 
 import type { CSSProperties, ReactElement } from "react";
 
-import { installTokens } from "../tokens/index.js";
+import { ensureStyles } from "./styles.js";
 import type { BaseProps } from "./types.js";
 
-/** Marks the style element these rules live in, so injection stays idempotent. */
-export const USAGE_BAR_STYLE_ELEMENT_ID = "haruyuki-ui-usage-bar";
-
-/**
- * The strip's rules.
- *
- * The class prefix is not `ui-`: these rules are injected from this module into
- * their own style element, not added to the shared component sheet, so the
- * class-coverage gate -- which reads that one sheet -- must not be asked to
- * find them there.
- *
- * Every value is a token and no token carries a fallback, for the reason the
- * component sheet gives: a fallback turns "the theme is missing this slot" into
- * "it renders roughly right", which is the case nobody looks at.
- */
-export const USAGE_BAR_CSS = `
-.hz-usage-bar {
-  display: flex;
-  align-items: center;
-  box-sizing: border-box;
-  width: 100%;
-  min-width: var(--ui-space-0);
-}
-
-.hz-usage-bar__track {
-  position: relative;
-  flex: 1 1 auto;
-  box-sizing: border-box;
-  height: var(--ui-space-5);
-  overflow: hidden;
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-2);
-  background-color: var(--ui-color-surface-2);
-}
-
-/* No ceiling: the track is drawn dashed so it cannot be read as "zero percent".
-   A solid empty track is what a filled-to-nothing ratio looks like, and those
-   two states mean different things. */
-.hz-usage-bar[data-known="false"] .hz-usage-bar__track {
-  border-style: dashed;
-}
-
-.hz-usage-bar__fill {
-  box-sizing: border-box;
-  height: 100%;
-  border-radius: inherit;
-  background-color: var(--ui-color-accent-1);
-  transition: width var(--ui-motion-duration-2) var(--ui-motion-easing-1);
-}
-
-.hz-usage-bar[data-overflow="true"] .hz-usage-bar__fill {
-  background-color: var(--ui-color-danger-1);
-}
-`;
-
-/**
- * Install the token sheet and this component's sheet, once each.
- *
- * @param doc target document, defaults to the ambient one
- * @returns the style element holding the strip's rules
- */
-export function ensureUsageBarStyles(doc?: Document): HTMLStyleElement {
-  const target = doc ?? globalThis.document;
-
-  if (target === undefined) {
-    throw new Error("ensureUsageBarStyles needs a Document; none was passed and none is ambient");
-  }
-
-  installTokens(target);
-
-  const existing = target.getElementById(USAGE_BAR_STYLE_ELEMENT_ID);
-
-  if (existing !== null) {
-    return existing as HTMLStyleElement;
-  }
-
-  const style = target.createElement("style");
-  style.id = USAGE_BAR_STYLE_ELEMENT_ID;
-  style.textContent = USAGE_BAR_CSS;
-  target.head.appendChild(style);
-
-  return style;
-}
+/** The root class, named once so the derived names cannot drift from it. */
+const BASE = "ui-usage-bar";
 
 /** Props of {@link UsageBar}. */
 export interface UsageBarProps extends BaseProps {
@@ -166,7 +90,7 @@ export function UsageBar({
   style,
   "data-testid": testId,
 }: UsageBarProps): ReactElement {
-  ensureUsageBarStyles();
+  ensureStyles();
 
   const known =
     used !== null &&
@@ -180,7 +104,7 @@ export function UsageBar({
   const share = known ? Math.max(0, percentage) : 0;
   const clamped = Math.min(100, share);
   const overflow = known && share > 100;
-  const classes = className === undefined ? "hz-usage-bar" : `hz-usage-bar ${className}`;
+  const classes = className === undefined ? BASE : `${BASE} ${className}`;
 
   const fillStyle: CSSProperties = { width: `${clamped}%` };
 
@@ -207,8 +131,8 @@ export function UsageBar({
           }
         : { "aria-hidden": true })}
     >
-      <div className="hz-usage-bar__track">
-        {known ? <div className="hz-usage-bar__fill" style={fillStyle} /> : null}
+      <div className={`${BASE}__track`}>
+        {known ? <div className={`${BASE}__fill`} style={fillStyle} /> : null}
       </div>
     </div>
   );

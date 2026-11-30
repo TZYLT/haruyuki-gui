@@ -316,6 +316,52 @@ const TAG_CSS = `
 }
 `;
 
+/**
+ * Usage bar rules: one measured strip.
+ *
+ * A measure rather than a control, so there is no `:hover` and no focus rule
+ * here; the strip is never focusable. `data-known` and `data-overflow` carry the
+ * two states the markup distinguishes, because a dashed track (no ceiling) and a
+ * solid empty one (a ratio of zero) mean different things and must not look the
+ * same.
+ */
+const USAGE_BAR_CSS = `
+.ui-usage-bar {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: var(--ui-space-0);
+}
+
+.ui-usage-bar__track {
+  position: relative;
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  height: var(--ui-space-5);
+  overflow: hidden;
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-2);
+  background-color: var(--ui-color-surface-2);
+}
+
+.ui-usage-bar[data-known="false"] .ui-usage-bar__track {
+  border-style: dashed;
+}
+
+.ui-usage-bar__fill {
+  box-sizing: border-box;
+  height: 100%;
+  border-radius: inherit;
+  background-color: var(--ui-color-accent-1);
+  transition: width var(--ui-motion-duration-2) var(--ui-motion-easing-1);
+}
+
+.ui-usage-bar[data-overflow="true"] .ui-usage-bar__fill {
+  background-color: var(--ui-color-danger-1);
+}
+`;
+
 /** Alert rules: an inline banner, not a floating one. */
 const ALERT_CSS = `
 .ui-alert {
@@ -662,6 +708,7 @@ export const COMPONENT_CSS = [
   INPUT_CSS,
   SWITCH_CSS,
   TAG_CSS,
+  USAGE_BAR_CSS,
   ALERT_CSS,
   SELECT_CSS,
   DIALOG_CSS,

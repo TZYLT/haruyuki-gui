@@ -216,7 +216,7 @@ describe("the context page", () => {
 
     // One meter exists, and it belongs to the share section.
     expect(screen.getAllByRole("meter").length).toBe(1);
-    expect(container.querySelectorAll(".hz-usage-bar").length).toBe(1);
+    expect(container.querySelectorAll(".ui-usage-bar").length).toBe(1);
   });
 
   it("names a component the report did not carry instead of showing zero", () => {

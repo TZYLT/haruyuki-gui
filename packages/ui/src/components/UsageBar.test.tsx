@@ -14,12 +14,8 @@ import { describe, expect, it } from "vitest";
 
 import { LocaleProvider } from "../i18n/index.js";
 
-import {
-  ensureUsageBarStyles,
-  USAGE_BAR_CSS,
-  USAGE_BAR_STYLE_ELEMENT_ID,
-  UsageBar,
-} from "./UsageBar.js";
+import { ensureStyles, COMPONENT_CSS } from "./styles.js";
+import { UsageBar } from "./UsageBar.js";
 
 /** The label every case uses; the strip itself never invents one. */
 const LABEL = "Context reported for this step";
@@ -44,8 +40,8 @@ describe("UsageBar", () => {
     );
 
     expect(screen.queryByRole("meter")).toBeNull();
-    expect(container.querySelector(".hz-usage-bar")?.getAttribute("data-known")).toBe("false");
-    expect(container.querySelector(".hz-usage-bar__fill")).toBeNull();
+    expect(container.querySelector(".ui-usage-bar")?.getAttribute("data-known")).toBe("false");
+    expect(container.querySelector(".ui-usage-bar__fill")).toBeNull();
   });
 
   it("refuses a percentage when nothing was measured", () => {
@@ -54,14 +50,14 @@ describe("UsageBar", () => {
     );
 
     expect(screen.queryByRole("meter")).toBeNull();
-    expect(container.querySelector(".hz-usage-bar__fill")).toBeNull();
+    expect(container.querySelector(".ui-usage-bar__fill")).toBeNull();
   });
 
   it("refuses a ceiling of zero rather than dividing by it", () => {
     const { container } = render(<UsageBar used={10} limit={0} percentage={50} label={LABEL} />);
 
     expect(screen.queryByRole("meter")).toBeNull();
-    expect(container.querySelector(".hz-usage-bar__fill")).toBeNull();
+    expect(container.querySelector(".ui-usage-bar__fill")).toBeNull();
   });
 
   it("hides an unknown strip from assistive technology", () => {
@@ -71,7 +67,7 @@ describe("UsageBar", () => {
       <UsageBar used={10} limit={null} percentage={null} label={LABEL} />,
     );
 
-    expect(container.querySelector(".hz-usage-bar")?.getAttribute("aria-hidden")).toBe("true");
+    expect(container.querySelector(".ui-usage-bar")?.getAttribute("aria-hidden")).toBe("true");
   });
 
   it("stops the fill at the end of the track when the figure overflows", () => {
@@ -79,10 +75,10 @@ describe("UsageBar", () => {
       <UsageBar used={1280} limit={1000} percentage={128} label={LABEL} />,
     );
 
-    const fill = container.querySelector<HTMLElement>(".hz-usage-bar__fill");
+    const fill = container.querySelector<HTMLElement>(".ui-usage-bar__fill");
 
     expect(fill?.style.width).toBe("100%");
-    expect(container.querySelector(".hz-usage-bar")?.getAttribute("data-overflow")).toBe("true");
+    expect(container.querySelector(".ui-usage-bar")?.getAttribute("data-overflow")).toBe("true");
     // The accessible value keeps the true figure: the visual clamp is only what
     // the track can draw, not what the report said.
     expect(screen.getByRole("meter").getAttribute("aria-valuetext")).toBe("128%");
@@ -91,28 +87,29 @@ describe("UsageBar", () => {
   it("draws nothing rather than a negative width", () => {
     const { container } = render(<UsageBar used={-5} limit={1000} percentage={-5} label={LABEL} />);
 
-    const fill = container.querySelector<HTMLElement>(".hz-usage-bar__fill");
+    const fill = container.querySelector<HTMLElement>(".ui-usage-bar__fill");
 
     expect(fill?.style.width).toBe("0%");
   });
 
-  it("takes its classes from its own sheet and marks it once", () => {
-    ensureUsageBarStyles(document);
-    ensureUsageBarStyles(document);
+  it("takes its rules from the shared component sheet, injected once", () => {
+    ensureStyles(document);
+    const sheets = document.querySelectorAll("style").length;
 
-    expect(document.querySelectorAll(`#${USAGE_BAR_STYLE_ELEMENT_ID}`).length).toBe(1);
-    expect(USAGE_BAR_CSS).toContain(".hz-usage-bar__track");
+    ensureStyles(document);
+
+    expect(document.querySelectorAll("style").length).toBe(sheets);
+    expect(COMPONENT_CSS).toContain(".ui-usage-bar__track");
     // No fallback in a token reference: a missing slot must be visible, not
     // silently replaced by a guess.
-    expect(USAGE_BAR_CSS).not.toMatch(/var\(--ui-[a-zA-Z0-9-]+,/);
-    expect(USAGE_BAR_CSS).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(COMPONENT_CSS).not.toMatch(/var\(--ui-[a-zA-Z0-9-]+,/);
+    expect(COMPONENT_CSS).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
 
   it("styles every class it renders", () => {
-    // The class-coverage gate reads the shared component sheet, which this
-    // component's rules are not in, so the sheet's own coverage is checked here:
-    // a class the strip renders and its sheet never names is an unstyled element,
-    // and nothing else would notice.
+    // A class the strip renders and the sheet never names is an unstyled
+    // element, and the class-coverage gate only sees literal names; this walks
+    // what actually reached the DOM.
     const { container } = render(<UsageBar used={10} limit={100} percentage={10} label={LABEL} />);
     const rendered = new Set(
       [...container.querySelectorAll<HTMLElement>("*")].flatMap((node) => [...node.classList]),
@@ -121,7 +118,7 @@ describe("UsageBar", () => {
     expect(rendered.size).toBeGreaterThan(0);
 
     for (const className of rendered) {
-      expect(USAGE_BAR_CSS).toContain(`.${className}`);
+      expect(COMPONENT_CSS).toContain(`.${className}`);
     }
   });
 
@@ -129,7 +126,7 @@ describe("UsageBar", () => {
     // A measure is not a control: Tab must skip it.
     const { container } = render(<UsageBar used={10} limit={100} percentage={10} label={LABEL} />);
 
-    expect(container.querySelector(".hz-usage-bar")?.getAttribute("tabindex")).toBeNull();
+    expect(container.querySelector(".ui-usage-bar")?.getAttribute("tabindex")).toBeNull();
   });
 
   it("renders under a locale provider without a catalogue key of its own", () => {

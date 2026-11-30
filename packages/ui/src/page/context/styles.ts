@@ -5,9 +5,9 @@
  *
  * Only the page's own composition: how its four sections stack, how a heading
  * relates to the block under it, and the one grid that lines a figure up with its
- * label. The usage strip ships its own sheet with its own component, and the
- * four states are drawn by the shared components, so nothing here re-styles
- * them.
+ * label. The usage strip is a component-layer primitive with its rules in the
+ * shared component sheet, and the four states are drawn by the shared
+ * components, so nothing here re-styles them.
  *
  * Every value is a token and no token carries a fallback. A fallback would turn
  * "the theme is missing this slot" into "it renders roughly right", which is the
