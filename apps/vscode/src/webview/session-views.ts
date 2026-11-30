@@ -27,8 +27,15 @@ import {
   sameApprovals,
 } from "@haruyuki/ui";
 import type { ApprovalEntity, SubagentEntity } from "@haruyuki/protocol";
-import type { QueuedCountReading } from "@haruyuki/ui";
+import type { ContextReading, QueuedCountReading } from "@haruyuki/ui";
 
+import {
+  CONTEXT_LOADING,
+  CONTEXT_UNAVAILABLE,
+  CONTEXT_VIEW_SELECTOR,
+  isContextAnswerOf,
+  readContextReading,
+} from "./context-reading.js";
 import {
   SESSION_REQUEST_TYPES,
   postSessionRequest,
@@ -44,7 +51,10 @@ interface SessionViewBody {
   readonly params?: Readonly<Record<string, unknown>>;
   readonly revision: number;
   readonly epoch: number;
-  readonly value: unknown;
+  /** The selector's value; absent when the run failed. */
+  readonly value?: unknown;
+  /** A failure code, carried by a run that produced no value. */
+  readonly code?: unknown;
 }
 
 /** What a page reads. */
@@ -89,6 +99,23 @@ export interface SessionViewsSnapshot {
    * must not be drawn as "no runs".
    */
   readonly subagents: readonly SubagentEntity[] | null;
+  /**
+   * The context pressure of the conversation on screen, as the core published it.
+   *
+   * A reading rather than a nullable view, because the page tells five states
+   * apart and this store can too: `loading` until the first answer arrives,
+   * `empty` when the engine answered that the conversation has reported nothing,
+   * `unavailable` when the answer cannot be read or this panel has no conversation
+   * to ask about, `error` when the core named a failure code, and `ready` when a
+   * view arrived. A store that started empty would hand the page a sentence about
+   * an engine that had not spoken.
+   *
+   * Cleared to `unavailable` the moment the panel has no conversation to report
+   * on, and to `loading` the moment it switches to another: the previous
+   * conversation's figures are not this one's, and a wrong number looks exactly
+   * like a right one.
+   */
+  readonly context: ContextReading;
   /**
    * What the agent on screen says it offers as the reload action.
    *
@@ -163,6 +190,20 @@ export interface SessionViewsStore {
   watchQueueCount(instanceId: string, conversationId: string): void;
   /** Release the queue-count subscription, by the id it was opened with. */
   unwatchQueueCount(instanceId: string): void;
+  /**
+   * Subscribe the context pressure of the conversation on screen.
+   *
+   * Its own instance id again, for the same reason the approvals and queue ones
+   * have theirs. A different conversation replaces the subscription, clears the
+   * reading back to `loading`, and only then asks: the figures on screen belong to
+   * the conversation the reader just left, and carrying them over would make an
+   * old reading look like a fresh one.
+   */
+  watchContext(instanceId: string, conversationId: string): void;
+  /** Release the context subscription and forget its reading, by instance id. */
+  unwatchContext(instanceId: string): void;
+  /** Ask for the reading again, after a failed run. A no-op when unwatched. */
+  retryContext(instanceId: string): void;
   /** Release this instance's subscription. */
   unwatch(instanceId: string): void;
   /** Ask a one-shot question; the answer arrives as its own frame. */
@@ -192,6 +233,7 @@ const EMPTY: SessionViewsSnapshot = Object.freeze({
   pendingApprovals: EMPTY_APPROVALS,
   queuedCount: null,
   subagents: null,
+  context: CONTEXT_UNAVAILABLE,
   reload: null,
 });
 
@@ -340,11 +382,11 @@ export function createSessionViews(
 ): SessionViewsStore {
   const scoped = (id: string): string => (namespace === undefined ? id : `${namespace}:${id}`);
 
-  function post(type: SessionRequestType, request: SessionRequest): void {
+  function post(type: SessionRequestType, request: SessionRequest): boolean {
     const instanceId = scoped(request.instanceId);
     const params = request.params;
 
-    postSessionRequest(type, {
+    return postSessionRequest(type, {
       ...request,
       instanceId,
       reqId: scoped(request.reqId),
@@ -360,10 +402,20 @@ export function createSessionViews(
   let watchedApprovals: string | null = null;
   /** The instance subscribed to the conversation's queue; a third id. */
   let watchedQueue: string | null = null;
+  /** The instance subscribed to the conversation's context pressure. */
+  let watchedContext: string | null = null;
   /** The reload subscription this panel holds, if any. */
   let watchedReload: { readonly instanceId: string; readonly agentId: string } | null = null;
   /** The conversation whose queue this panel reports, or `null` for none. */
   let shownConversation: string | null = null;
+  /**
+   * The conversation whose context reading this panel holds, or `null` for none.
+   *
+   * Kept apart from `shownConversation`: the context boundary and the queue
+   * boundary are mounted independently, so one of them naming a conversation is
+   * no statement about the other's subscription.
+   */
+  let shownContext: string | null = null;
   /**
    * One-shot reads this panel is waiting on, by the id it minted.
    *
@@ -488,6 +540,7 @@ export function createSessionViews(
       sameApprovals(next.pendingApprovals, snapshot.pendingApprovals) &&
       next.queuedCount === snapshot.queuedCount &&
       next.subagents === snapshot.subagents &&
+      next.context === snapshot.context &&
       next.reload === snapshot.reload
     ) {
       return;
@@ -555,7 +608,9 @@ export function createSessionViews(
               ? watchedApprovals
               : view.selector === RELOAD_SELECTOR
                 ? (watchedReload?.instanceId ?? null)
-                : watchedQueue;
+                : view.selector === CONTEXT_VIEW_SELECTOR
+                  ? watchedContext
+                  : watchedQueue;
 
         if (owner === null || view.instanceId !== scoped(owner)) return;
       }
@@ -572,6 +627,18 @@ export function createSessionViews(
 
       if (view.selector === RELOAD_SELECTOR) {
         applyReload(view);
+
+        return;
+      }
+
+      if (view.selector === CONTEXT_VIEW_SELECTOR) {
+        // An answer scoped to a conversation this panel has left is one that
+        // overtook the switch. It is dropped, not committed: the figures belong
+        // to a page the reader can no longer see, and they would look exactly
+        // like a fresh reading for the new one.
+        if (!isContextAnswerOf(view.params, shownContext)) return;
+
+        commit({ ...snapshot, context: readContextReading(view) });
 
         return;
       }
@@ -747,6 +814,67 @@ export function createSessionViews(
         selector: QUEUED_COUNT_SELECTOR,
         reqId: newRequestId(),
       });
+    },
+
+    watchContext(instanceId: string, conversationId: string): void {
+      const moved = shownContext !== conversationId;
+
+      watchedContext = instanceId;
+      shownContext = conversationId;
+
+      // A different conversation starts from "no answer yet". Leaving the last
+      // reading in place while the new subscription is answered would show this
+      // reader figures belonging to a conversation they can no longer see, and
+      // they would look exactly like fresh ones.
+      if (moved) commit({ ...snapshot, context: CONTEXT_LOADING });
+
+      const sent = post("session.subscribe", {
+        instanceId,
+        selector: CONTEXT_VIEW_SELECTOR,
+        params: { conversationId },
+        active: true,
+        reqId: newRequestId(),
+      });
+
+      // A document with no host records nothing: no core will answer, and the
+      // page must say the figures are unavailable rather than wait forever on a
+      // subscription that was never sent.
+      if (!sent) commit({ ...snapshot, context: CONTEXT_UNAVAILABLE });
+    },
+
+    unwatchContext(instanceId: string): void {
+      if (watchedContext !== instanceId) return;
+
+      watchedContext = null;
+      shownContext = null;
+
+      // Nothing is reporting on a conversation any more, so nothing is known:
+      // the skeleton would claim a subscription that is no longer there.
+      commit({ ...snapshot, context: CONTEXT_UNAVAILABLE });
+
+      post("session.unsubscribe", {
+        instanceId,
+        selector: CONTEXT_VIEW_SELECTOR,
+        reqId: newRequestId(),
+      });
+    },
+
+    retryContext(instanceId: string): void {
+      if (watchedContext !== instanceId || shownContext === null) return;
+
+      commit({ ...snapshot, context: CONTEXT_LOADING });
+
+      // Re-subscribing the same instance replaces the earlier entry in the core,
+      // so this is the one retry primitive the protocol needs.
+      const sent = post("session.subscribe", {
+        instanceId,
+        selector: CONTEXT_VIEW_SELECTOR,
+        params: { conversationId: shownContext },
+        active: true,
+        reqId: newRequestId(),
+      });
+
+      if (!sent) commit({ ...snapshot, context: CONTEXT_UNAVAILABLE });
     },
 
     select(instanceId: string, selector: string, params: Record<string, unknown>): void {

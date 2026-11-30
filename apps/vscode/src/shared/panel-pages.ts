@@ -1,5 +1,5 @@
 /**
- * The pages `haruyuki.openPage` offers, and the command id that offers them.
+ * The pages `haruyuki.openPage` offers.
  *
  * Why this table exists outside the page registry
  *   The registry that mounts a page holds a React component, and it lives in the
@@ -7,7 +7,8 @@
  *   extension host, which is the one bundle that must not import React. Both
  *   sides still have to agree on which pages this build can draw, so the
  *   agreement is this table: an id and the catalogue key its title comes from,
- *   and nothing renderable.
+ *   and nothing renderable. The command's own identifier is in `./channels.js`,
+ *   like every other identifier this shell declares to VS Code.
  *
  * Why the declaration carries the title key
  *   The picker labels a row and the editor titles a tab from the same sentence,
@@ -25,14 +26,6 @@
  */
 
 import type { MessageKey, PageId } from "@haruyuki/ui";
-
-/**
- * Command that opens one page, or offers the page picker when it is given no id.
- *
- * The palette calls it with no argument, and a sidebar row calls it with its
- * page id, so "open a page" has one implementation and one list of pages.
- */
-export const COMMAND_OPEN_PAGE = "haruyuki.openPage";
 
 /**
  * One page the panel can draw and the picker may offer.

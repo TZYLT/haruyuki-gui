@@ -25,6 +25,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  COMMAND_OPEN_PAGE,
   COMMAND_OPEN_PANEL,
   COMMAND_OPEN_PANEL_BESIDE,
   COMMAND_OPEN_SETTINGS,
@@ -101,6 +102,18 @@ describe("shared constants: the manifest contract", () => {
 
     expect(declared).toContain(COMMAND_OPEN_SETTINGS);
     expect(activationEvents).toContain(`onCommand:${COMMAND_OPEN_SETTINGS}`);
+  });
+
+  it("registers the page command it declares", () => {
+    const declared = contributes.commands.map((entry) => entry.command);
+
+    // The page picker is a palette entry and a sidebar row's command target. A
+    // palette entry with no activation event only works once something else has
+    // started the shell, and a tree row pointing at an unregistered id is a
+    // click that does nothing.
+    expect(declared).toContain(COMMAND_OPEN_PAGE);
+    expect(activationEvents).toContain(`onCommand:${COMMAND_OPEN_PAGE}`);
+    expect(COMMAND_OPEN_PAGE).not.toBe(COMMAND_OPEN_PANEL);
   });
 
   it("declares an activation event for the command and the view", () => {

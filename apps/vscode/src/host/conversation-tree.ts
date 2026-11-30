@@ -3,8 +3,8 @@ import type { ConversationListRow } from "@haruyuki/core";
 import { createTranslator } from "@haruyuki/ui";
 
 import type { Controller } from "./controller-contract.js";
-import { COMMAND_OPEN_PAGE, CONTEXT_PAGE_DECLARATION } from "../shared/panel-pages.js";
-import { VIEW_LAUNCHER } from "../shared/channels.js";
+import { COMMAND_OPEN_PAGE, VIEW_LAUNCHER } from "../shared/channels.js";
+import { CONTEXT_PAGE_DECLARATION } from "../shared/panel-pages.js";
 
 const OPEN_CONVERSATION = "haruyuki.selectConversation";
 const LOAD_CONVERSATIONS = "haruyuki.loadConversations";

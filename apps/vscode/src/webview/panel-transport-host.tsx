@@ -85,6 +85,9 @@ const NO_VIEWS_SNAPSHOT: SessionViewsSnapshot = Object.freeze({
   pendingApprovals: Object.freeze([]),
   queuedCount: null,
   subagents: null,
+  // A panel with no store has no subscription, so its context reading is the
+  // page's "this surface cannot read the figures" arm rather than a skeleton.
+  context: Object.freeze({ status: "unavailable" }),
   reload: null,
 });
 

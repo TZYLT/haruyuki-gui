@@ -118,6 +118,14 @@ function views(frames: readonly Frame[]): readonly SessionViewBody[] {
     .map((frame) => frame.body as SessionViewBody);
 }
 
+/** The `view.context` values that left, in order, skipping the unanswered ones. */
+function contextValues(frames: readonly Frame[]): readonly unknown[] {
+  return views(frames)
+    .filter((view) => view.selector === "view.context")
+    .map((view) => view.value)
+    .filter((value) => value !== null);
+}
+
 describe("the core child's session channel", () => {
   it("publishes a view when the merger reports a change", () => {
     const frames: Frame[] = [];
@@ -168,6 +176,109 @@ describe("the core child's session channel", () => {
     for (let at = 1; at < frames.length; at += 1) {
       expect(frames[at]!.seq).toBeGreaterThan(frames[at - 1]!.seq);
     }
+
+    channel.dispose();
+  });
+
+  it("publishes the denominator a page of conversations states", async () => {
+    const frames: Frame[] = [];
+
+    const channel = createSessionChannel({
+      emit: (_which, frame) => {
+        frames.push(frame);
+      },
+    });
+
+    // The page asks for its conversation's pressure before the listing has
+    // arrived, which is the shipped order: the document boots, then the picker
+    // reads a page.
+    expect(
+      channel.onControlFrame(
+        subscribePayload("view.context", "req-ctx", { conversationId: "c1" }, "context"),
+      ),
+    ).toBe(true);
+
+    // The row is the engine's own, with the field the picker's projection drops.
+    // Without this path the ceiling would exist only in the reply.
+    channel.ingestConversations(
+      [
+        {
+          id: "c1",
+          agent_id: "a1",
+          last_message_at: "2026-11-19T00:00:00.000Z",
+          context_window_limit: 4000,
+        },
+      ],
+      false,
+    );
+
+    // The store answers a burst on its window rather than a frame per change, so
+    // the push is waited for rather than read synchronously.
+    await vi.waitFor(() => {
+      expect(contextValues(frames)).not.toHaveLength(0);
+    });
+
+    expect(contextValues(frames).at(-1)).toMatchObject({
+      limit: 4000,
+      source: "conversation-override",
+      // No usage report has arrived, so the numerator is absent rather than a
+      // zero nobody measured.
+      tokens: null,
+    });
+
+    channel.dispose();
+  });
+
+  it("publishes the agent's stated window until a conversation overrides it", async () => {
+    const frames: Frame[] = [];
+
+    const channel = createSessionChannel({
+      emit: (_which, frame) => {
+        frames.push(frame);
+      },
+    });
+
+    channel.onControlFrame(
+      subscribePayload("view.context", "req-ctx", { conversationId: "c1" }, "context"),
+    );
+
+    // The conversation exists and states no window of its own, so the agent layer
+    // is the only ceiling in play.
+    channel.ingestConversations(
+      [{ id: "c1", agent_id: "a1", last_message_at: "2026-11-19T00:00:00.000Z" }],
+      false,
+    );
+
+    // The layer a start answer states, filed the way the command path files it.
+    channel.setContextLimit("c1", 1_000_000, "agent-config");
+
+    await vi.waitFor(() => {
+      expect(contextValues(frames).at(-1)).toMatchObject({
+        limit: 1_000_000,
+        source: "agent-config",
+      });
+    });
+
+    // The conversation's own field is the highest-priority layer, so a later page
+    // replaces the agent's number without either value being rewritten.
+    channel.ingestConversations(
+      [
+        {
+          id: "c1",
+          agent_id: "a1",
+          last_message_at: "2026-11-19T00:00:00.000Z",
+          context_window_limit: 4000,
+        },
+      ],
+      false,
+    );
+
+    await vi.waitFor(() => {
+      expect(contextValues(frames).at(-1)).toMatchObject({
+        limit: 4000,
+        source: "conversation-override",
+      });
+    });
 
     channel.dispose();
   });

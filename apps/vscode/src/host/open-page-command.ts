@@ -25,11 +25,8 @@ import * as vscode from "vscode";
 
 import { createTranslator, type PageId } from "@haruyuki/ui";
 
-import {
-  COMMAND_OPEN_PAGE,
-  PANEL_PAGE_DECLARATIONS,
-  type PanelPageDeclaration,
-} from "../shared/panel-pages.js";
+import { COMMAND_OPEN_PAGE } from "../shared/channels.js";
+import { PANEL_PAGE_DECLARATIONS, type PanelPageDeclaration } from "../shared/panel-pages.js";
 import type { ShellLog } from "./log.js";
 
 /** One picker row, carrying the page it opens so the answer needs no lookup. */

@@ -35,7 +35,7 @@ import {
   type SessionWiring,
   type WithheldPush,
 } from "@haruyuki/core";
-import type { ApprovalEntity, Frame, FrameChannel } from "@haruyuki/protocol";
+import type { ApprovalEntity, ContextView, Frame, FrameChannel } from "@haruyuki/protocol";
 
 /** Where one assembled frame goes on its way to the extension host. */
 export type SessionFrameEmit = (channel: FrameChannel, frame: Frame) => void;
@@ -110,6 +110,47 @@ export interface SessionChannel {
    * growing a second reason to exist.
    */
   withheldPushes(): readonly WithheldPush[];
+  /**
+   * File one layer of a conversation's context ceiling.
+   *
+   * The caller is the composition root, between a `runtime_start` reply and the
+   * store the wiring reads: the reply states the ceiling, the shared reading
+   * turns it into writes, and this is the one writing entry a denominator has.
+   * The store owns the three-layer fallback and the clamp recognition, so a
+   * caller that resolved a ceiling itself would be a second rule.
+   *
+   * @param conversationId the conversation the answer is about
+   * @param limit the ceiling this layer states, or `null` to clear it
+   * @param source which layer said it
+   */
+  setContextLimit(
+    conversationId: string,
+    limit: number | null,
+    source: ContextView["source"],
+  ): void;
+  /**
+   * File one page of conversation rows.
+   *
+   * The store's own write path is what files each row's stated ceiling, so this
+   * is also how the conversation override layer learns its value: the row carries
+   * `context_window_limit` when the conversation was created with one.
+   *
+   * @param rows one page of raw engine rows, unprojected
+   * @param hasMore whether the caller knows of more rows behind this page
+   */
+  ingestConversations(rows: readonly Readonly<Record<string, unknown>>[], hasMore: boolean): void;
+  /**
+   * Whether the store already holds one conversation as an entity.
+   *
+   * Asked before a start answer files a row of its own: the page reads a
+   * conversation's figures off the entity, so a ceiling with no entity would be
+   * stored and never drawn -- but a row already listed carries an activity time
+   * the answer cannot supply, and replacing it would erase that.
+   *
+   * @param conversationId the conversation to look up
+   * @returns whether the store holds it
+   */
+  holdsConversation(conversationId: string): boolean;
   /** Release every subscription this channel holds. Idempotent. */
   dispose(): void;
 }
@@ -294,6 +335,25 @@ export function createSessionChannel(options: SessionChannelOptions): SessionCha
     },
     withdrawReload(agentId: string): void {
       advert?.withdraw(agentId);
+    },
+    setContextLimit(
+      conversationId: string,
+      limit: number | null,
+      source: ContextView["source"],
+    ): void {
+      store.setContextLimit(conversationId, limit, source);
+    },
+    ingestConversations(
+      rows: readonly Readonly<Record<string, unknown>>[],
+      hasMore: boolean,
+    ): void {
+      // The rows are the engine's own, before the shell's listing projection:
+      // the projection drops fields the store's own write path reads, and a
+      // ceiling dropped there is a denominator no page can draw.
+      store.ingestConversations(rows, { hasMore });
+    },
+    holdsConversation(conversationId: string): boolean {
+      return store.getSnapshot().conversations.get(conversationId) !== undefined;
     },
     rebase(): void {
       store.rebase();

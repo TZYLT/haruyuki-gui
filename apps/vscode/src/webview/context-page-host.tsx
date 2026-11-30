@@ -1,75 +1,115 @@
 /**
- * The context page's webview half: the injection this shell can supply today.
+ * The context page's webview half: the live reading, its subscription, and the
+ * provider the shared page reads.
  *
- * Why this wraps a definition instead of defining one
- *   The page's id, title, share bar and four states are assembled by the shared
- *   page layer. This shell contributes the one thing a page cannot answer for
- *   itself -- where its figures come from -- so when the shared definition is
- *   present the registry adds it with this provider above the body, and when the
- *   shared definition changes the body here changes with it. A second page body
- *   in this bundle would be a copy that drifts.
+ * Why a boundary rather than a prop on the page host
+ *   The figures arrive from a subscription, and the subscription is scoped by the
+ *   conversation this document is showing. Both facts belong to the document's
+ *   lifetime, not to one page instance: a panel draws one page, but the reading
+ *   it draws is one conversation's, and that conversation arrives as a message
+ *   after the first render. The shared page therefore reads its injection from a
+ *   context, and this boundary is what mounts one per document.
  *
- * Why the reading is `unavailable` and not `empty`
- *   `empty` is the engine's answer: a conversation that has reported nothing
- *   yet, which the page reads as "send a message and the figures appear". This
- *   shell has not asked, so it cannot report that answer without inventing it.
- *   `unavailable` is the page's own arm for exactly this state -- a surface that
- *   cannot read the figures at all -- and it draws no number, no bar and no
- *   explanation of an engine that was never heard from.
+ * Why the subscription has its own instance id
+ *   The core keeps one subscription per instance id, and this document already
+ *   has several -- the tab's figures, the agent's approvals, the conversation's
+ *   queue. Re-using one of those would make two readers replace each other's
+ *   entries, and the panel would lose whichever answer it asked for second.
  *
- * Why usage is hidden and the compaction entry is absent
- *   Both are separate injections rather than consequences of the reading, so
- *   leaving them unset would make the page draw a usage section and a compaction
- *   doorway that lead nowhere. A host with no subscription has neither, and the
- *   shared contract already spells that as `hidden` and `null`.
+ * Why the reading comes from the shared session store
+ *   Every `session.view` frame this document receives is applied by
+ *   `./session-views.js`, which already owns the revision guard, the namespace
+ *   and the teardown. A second frame reader for one selector would be a second
+ *   place the envelope is parsed; the store grows one selector instead.
  *
- * This is a seam, not a decision: the reading becomes live when the shell
- * subscribes and passes what it read here. Only this file changes then.
+ * Why the states are the page's own
+ *   This shell can tell four of the page's five states apart -- no subscription
+ *   yet, an engine that answered "nothing reported", an unreadable or refused
+ *   answer, and a real reading -- and it hands the page exactly that. In
+ *   particular a failed run is never collapsed into the empty state, because
+ *   "we could not ask" is not "the engine said nothing".
+ *
+ * Why the usage section is hidden
+ *   The usage breakdown has a reader in the core, but this shell has no path that
+ *   carries its answer to a webview yet, so no figure could reach this page. The
+ *   page's contract spells that state as `hidden`: no section, no zero, no
+ *   promise. When the reader is mounted into the session store and carried over
+ *   the panel link, this one field becomes real and nothing else here changes.
+ *
+ * Why the compaction entry is absent
+ *   The delivered panel belongs to the conversation page, and this shell has no
+ *   verb that opens it for a context tab. An entry here would lead nowhere.
  */
 
-import type { ComponentType, ReactElement } from "react";
+import { useEffect, useMemo, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 
-import {
-  ContextPageProvider,
-  type ContextPageInjection,
-  type PageDefinition,
-  type PageProps,
-} from "@haruyuki/ui";
+import { ContextPageProvider, type ContextPageInjection } from "@haruyuki/ui";
+
+import type { SessionViewsStore } from "./session-views.js";
 
 /**
- * What this build can tell the context page today.
+ * The instance id the context subscription belongs to.
  *
- * One frozen value rather than a hook: nothing in this bundle reads a figure
- * yet, so there is no state to re-render on. The object is shared by every
- * context instance, and the page does not mutate its injection.
+ * Its own id, not the page's, for the same reason the queue and approval
+ * boundaries have theirs: one instance is one subscription in the core.
  */
-export const PANEL_CONTEXT_INJECTION: ContextPageInjection = Object.freeze<ContextPageInjection>({
-  reading: { status: "unavailable" },
-  usage: { status: "hidden" },
-  compaction: null,
-});
+export const CONTEXT_READING_INSTANCE_ID = "panel-context-reading";
+
+/** Props of {@link PanelContextReadingHost}. */
+export interface PanelContextReadingHostProps {
+  /** The document's store, the one place every pushed view is applied. */
+  readonly views: SessionViewsStore;
+  /**
+   * The conversation whose pressure this panel reports, or `null` before the host
+   * has named one.
+   */
+  readonly conversationId: string | null;
+  /** The page subtree. */
+  readonly children: ReactNode;
+}
 
 /**
- * Add this shell's injection to the shared context page.
+ * Provide the conversation's context reading to the page below.
  *
- * The wrapper keeps the id, title key and instance rule of the definition it is
- * handed: those are the page's identity, and a wrapper that restated them would
- * be a second definition. Only `component` changes, which is the one field the
- * shell has something to add to.
- *
- * @param shared the shared context page definition
- * @returns the same page, with this shell's provider above its body
+ * @param props the store, the conversation and the subtree
+ * @returns the provider element
  */
-export function withContextPageData(shared: PageDefinition): PageDefinition {
-  const SharedPage: ComponentType<PageProps> = shared.component;
+export function PanelContextReadingHost(props: PanelContextReadingHostProps): ReactElement {
+  const { views, conversationId } = props;
 
-  function ContextPageHost(props: PageProps): ReactElement {
-    return (
-      <ContextPageProvider value={PANEL_CONTEXT_INJECTION}>
-        <SharedPage {...props} />
-      </ContextPageProvider>
-    );
-  }
+  useEffect(() => {
+    // A subscription naming no conversation would be refused by the core as bad
+    // params, so nothing is asked until the identity arrives. The boundary still
+    // renders, so the document is mounted once rather than remounted when it
+    // lands.
+    if (conversationId === null) return;
 
-  return { ...shared, component: ContextPageHost };
+    views.watchContext(CONTEXT_READING_INSTANCE_ID, conversationId);
+
+    // Released on unmount and on a conversation change: the core replaces an
+    // instance's entry only when it is re-subscribed, so a subscription left open
+    // would keep pushing another conversation's figures at a page that moved on.
+    return () => {
+      views.unwatchContext(CONTEXT_READING_INSTANCE_ID);
+    };
+  }, [conversationId, views]);
+
+  const reading = useSyncExternalStore(views.subscribe, () => views.getSnapshot().context);
+
+  const value = useMemo<ContextPageInjection>(
+    () => ({
+      reading,
+      usage: { status: "hidden" },
+      compaction: null,
+      // The page offers a retry only when the host has a verb to repeat. It has
+      // one for a failed run, and it is the same re-subscribe the core's table
+      // replaces in place.
+      retry: () => {
+        views.retryContext(CONTEXT_READING_INSTANCE_ID);
+      },
+    }),
+    [reading, views],
+  );
+
+  return <ContextPageProvider value={value}>{props.children}</ContextPageProvider>;
 }

@@ -29,12 +29,14 @@
  *   a page missing from the map below is a compile error rather than a picker row
  *   that opens a tab drawing the unknown-page placeholder.
  *
- * Why the context page carries a wrapper
+ * Why the context page carries no wrapper here
  *
  *   Its body reads the figures from a provider, and a body drawn without one
- *   throws rather than inventing zeroes. The shell's provider arrives through
- *   `./context-page-host.js`; the definition, its id and its title stay the
- *   shared page's.
+ *   throws rather than inventing zeroes. The provider is mounted by the panel
+ *   around the page host (`./context-page-host.js`), because the reading belongs
+ *   to the conversation the document is showing rather than to the page's
+ *   definition; this registry contributes the shared definition itself, with its
+ *   id, title and instance rule unchanged.
  *
  * Module scope is the right lifetime because a webview document is one panel
  * session: a reload gets a fresh module instance and a fresh registry, which is
@@ -53,7 +55,6 @@ import {
 
 import { PANEL_PAGE_DECLARATIONS, type PanelPageId } from "../shared/panel-pages.js";
 import { SETTINGS_PAGE_AVAILABLE } from "../shared/settings-panel.js";
-import { withContextPageData } from "./context-page-host.js";
 import { withSettingsHome } from "./settings-page-host.js";
 
 /** Built on the first request; `null` until then so a failure is not cached. */
@@ -108,7 +109,7 @@ export function createRegistry(): PageRegistry {
 const PANEL_PAGE_DEFINITIONS: Readonly<Record<PanelPageId, PageDefinition>> = {
   conversation: conversationPage,
   patterns: patternsPage,
-  context: withContextPageData(contextPage),
+  context: contextPage,
 };
 
 /** The pages every build draws, in declaration order. */

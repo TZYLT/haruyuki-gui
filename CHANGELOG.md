@@ -34,6 +34,10 @@ exists for it yet.
   three-part split of that context. Where the engine states no limit, the page
   says the limit is unknown and shows no percentage rather than a made-up one.
 
+- **The context and cost page in VS Code.** Opening the page from the command
+  palette or the sidebar now shows the same figures as the desktop shell for the
+  conversation shown in that panel.
+
 - **A page picker in VS Code.** `Haruyuki: Open Haruyuki Page` lists the pages
   this build can show and opens the chosen one. The context and cost page also
   has a row in the sidebar, so it can be reached without the command palette.

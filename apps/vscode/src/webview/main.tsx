@@ -55,6 +55,7 @@ import { applyElementLocale } from "../shared/i18n.js";
 import { createRegistry } from "./registry.js";
 import { PageHost, resolvePageId } from "./page-host.js";
 import { PanelApprovalsHost } from "./approvals-host.js";
+import { PanelContextReadingHost } from "./context-page-host.js";
 import { PanelQueueCountHost } from "./queue-count-host.js";
 import { PanelTransportHost } from "./panel-transport-host.js";
 import { createPanelLiveFeed, type PanelLiveFeedStore } from "./panel-live-feed.js";
@@ -451,16 +452,22 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
                     conversation's: the line reports the queue this panel is
                     showing, whichever instance draws it. */}
                 <PanelQueueCountHost views={sessionViews} conversationId={conversationId}>
-                  <PageHost
-                    pageId={page}
-                    instanceId={page}
-                    registry={registry}
-                    onTitle={applyDocumentTitle}
-                    views={sessionViews}
-                    conversationId={conversationId}
-                    agentId={agentId}
-                    conversation={transport.conversation}
-                  />
+                  {/* The context page's figures are the conversation's, and only
+                      that page reads them: the provider is mounted around the
+                      host so a context tab and a conversation tab both render,
+                      and only the context body consumes it. */}
+                  <PanelContextReadingHost views={sessionViews} conversationId={conversationId}>
+                    <PageHost
+                      pageId={page}
+                      instanceId={page}
+                      registry={registry}
+                      onTitle={applyDocumentTitle}
+                      views={sessionViews}
+                      conversationId={conversationId}
+                      agentId={agentId}
+                      conversation={transport.conversation}
+                    />
+                  </PanelContextReadingHost>
                 </PanelQueueCountHost>
               </PanelApprovalsHost>
             </PanelLiveBoundary>

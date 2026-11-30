@@ -33,6 +33,16 @@ export const COMMAND_OPEN_PANEL_BESIDE = "haruyuki.openPanelBeside";
 export const COMMAND_OPEN_SETTINGS = "haruyuki.openSettings";
 
 /**
+ * Command that opens one page, or offers the page picker when it is given no id.
+ *
+ * Declared in `package.json` `contributes.commands`. The palette calls it with no
+ * argument, and a sidebar row calls it with its page id, so "open a page" has one
+ * implementation and one list of pages. The list itself is
+ * `./panel-pages.js`; only the identifier lives here.
+ */
+export const COMMAND_OPEN_PAGE = "haruyuki.openPage";
+
+/**
  * The activity-bar view. The activity-bar container itself cannot carry a
  * command, so this id is what the tree view is created with and the click
  * handler lives on the tree item.

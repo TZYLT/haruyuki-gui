@@ -38,6 +38,7 @@ import { createSettingsRequestBuffer } from "./settings-request-buffer.js";
 
 import { createSessionChannel } from "./session-channel.js";
 import type { ReloadInterest, SessionChannel } from "./session-channel.js";
+import { fileContextWrites } from "./context-writes.js";
 import { createCommandService, type CommandService } from "./command-service.js";
 import { createFrameOutlet, type ServiceFrameOutlet } from "./frame-path.js";
 import { createPanelContent, type PanelContent } from "./panel-content.js";
@@ -823,7 +824,15 @@ function createWiring(): {
       return { ok: false, code: "COMMAND_CHANNEL_UNAVAILABLE" };
     }
 
-    return await wiring.service.invoke(call);
+    const reply = await wiring.service.invoke(call);
+
+    // Two replies carry facts the session store's folds cannot see: a start states
+    // the conversation's ceiling layers, and a listing states each row's own
+    // override. The store is the one owner of the denominator, so the reply is
+    // filed here rather than carried to the panel and back.
+    fileContextWrites(session, call, reply);
+
+    return reply;
   };
 
   const secureStore: SecureStore = {
