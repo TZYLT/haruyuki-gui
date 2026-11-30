@@ -56,6 +56,23 @@ function tokenPath(dir: string): string {
   return join(dir, TOKEN_FILE_NAME);
 }
 
+/**
+ * Build the error a filesystem call rejects with.
+ *
+ * A case that needs "the platform refused" must supply that answer itself: a fake
+ * call rejects with this, so the branch under test is reached on every machine
+ * instead of only where the local ACLs happen to refuse.
+ *
+ * @param code the platform error code the fake answers with
+ */
+function fsError(code: string): NodeJS.ErrnoException {
+  const error = new Error(`${code}: produced by this test`) as NodeJS.ErrnoException;
+
+  error.code = code;
+
+  return error;
+}
+
 afterEach(async () => {
   for (const dir of tempDirs.splice(0).reverse()) {
     for (const name of [TOKEN_FILE_NAME, `${TOKEN_FILE_NAME}.tmp`]) {
@@ -367,7 +384,7 @@ describe.skipIf(process.platform !== "win32")("windows restart lifecycle", () =>
     expect((await readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
-  it("replaces a token an older build hardened to read-only", async () => {
+  it("replaces a token an older build hardened to read-only", async (context) => {
     const dir = await evidenceDir("legacy-replace");
 
     await denyChildDelete(dir);
@@ -378,9 +395,22 @@ describe.skipIf(process.platform !== "win32")("windows restart lifecycle", () =>
     await makeLegacyReadOnly(target);
 
     // Control: the old shape really is the restart blocker in this directory.
+    // Whether THIS machine refuses the replace is a property of the machine -- a
+    // volume without ACLs, or an account that overrides the deny, replaces the
+    // file -- so the case reports itself as not applicable there instead of
+    // failing. The constructed replace case below grades the repair everywhere.
     const probe = join(dir, "probe.tmp");
     await writeFile(probe, "probe\n", "utf8");
-    await expect(rename(probe, target)).rejects.toMatchObject({ code: "EPERM" });
+
+    const refused = await rename(probe, target).then(
+      () => false,
+      (error: NodeJS.ErrnoException) => error.code === "EPERM" || error.code === "EACCES",
+    );
+
+    if (!refused) {
+      context.skip();
+      return;
+    }
 
     // The probe was only there to prove the blocker; it is not the unit's job.
     await unlink(probe).catch(() => undefined);
@@ -401,6 +431,34 @@ describe.skipIf(process.platform !== "win32")("windows restart lifecycle", () =>
     expect(acl).not.toContain("everyone");
   });
 
+  it("repairs the target and retries when the replace is blocked", async () => {
+    const dir = await createTempDir();
+    const token = generateToken();
+
+    // The refusal is produced here, not asked of the ACLs: the first rename
+    // answers EPERM the way a legacy read-only target does, the second runs for
+    // real. The repair names the TARGET file, never its directory.
+    const renames: Array<{ from: string; to: string }> = [];
+    const renameFile = vi.fn(async (from: string, to: string) => {
+      renames.push({ from, to });
+
+      if (renames.length === 1) throw fsError("EPERM");
+
+      await rename(from, to);
+    });
+    const harden = vi.fn(async () => undefined);
+
+    const result = await writeTokenFile(dir, token, { applyAcl: harden, rename: renameFile });
+
+    expect(result.acl).toBe("exact");
+    expect((await readFile(result.path, "utf8")).trim()).toBe(token);
+    expect(renames.map((call) => call.to)).toEqual([result.path, result.path]);
+    expect(renames[0]?.from).toContain(".tmp");
+    // One call hardens the temporary file, the second one repairs the target.
+    expect(harden).toHaveBeenCalledTimes(2);
+    expect(harden).toHaveBeenNthCalledWith(2, result.path);
+  });
+
   it("removes a token an older build hardened to read-only", async () => {
     const dir = await evidenceDir("legacy-remove");
 
@@ -416,8 +474,8 @@ describe.skipIf(process.platform !== "win32")("windows restart lifecycle", () =>
     await expect(isTokenFilePresent(target)).resolves.toBe(false);
   });
 
-  it("treats a removal that wins during the repair as success", async () => {
-    const dir = await evidenceDir("raced-removal");
+  it("sees a real read-only target refuse the removal", async (context) => {
+    const dir = await evidenceDir("legacy-refusal");
 
     await denyChildDelete(dir);
 
@@ -425,19 +483,90 @@ describe.skipIf(process.platform !== "win32")("windows restart lifecycle", () =>
     await writeFile(target, "legacy\n", "utf8");
     await makeLegacyReadOnly(target);
 
-    // The first unlink really is blocked, so the repair path is the one under
-    // test rather than an unlink that quietly succeeded.
-    await expect(unlink(target)).rejects.toMatchObject({ code: "EPERM" });
+    // Recorded on its own, never as another case's precondition: a volume without
+    // ACLs, or an account that overrides the deny, deletes the file, and this
+    // machine then has nothing to show. The constructed cases below are the ones
+    // that grade the repair.
+    const refused = await unlink(target).then(
+      () => false,
+      (error: NodeJS.ErrnoException) => error.code === "EPERM" || error.code === "EACCES",
+    );
 
-    // Another cleaner repairs and removes the file between the failed unlink and
-    // the retry. The retry then sees ENOENT, and a missing file is success by
-    // contract -- the engine may already be gone.
-    const repair = async (path: string): Promise<void> => {
-      await runCommand("icacls", [path, "/grant:r", `${userInfo().username}:(R,D)`]);
+    if (!refused) {
+      context.skip();
+      return;
+    }
+
+    // A refused removal leaves the secret in place; that is the state the repair
+    // has to handle.
+    await expect(isTokenFilePresent(target)).resolves.toBe(true);
+
+    // The file is still undeletable, so hand the delete right back before leaving:
+    // otherwise this run's evidence directory cannot be removed either.
+    await runCommand("icacls", [target, "/grant:r", `${userInfo().username}:(R,D)`]);
+    await unlink(target).catch(() => undefined);
+  });
+
+  it("reaches the repair when the first removal is blocked", async () => {
+    const dir = await evidenceDir("blocked-removal");
+    const target = tokenPath(dir);
+
+    await writeFile(target, "legacy\n", "utf8");
+
+    // The blocked first attempt is produced here: the fake answers EPERM once and
+    // every later attempt is the real syscall. No ACL of this machine takes part,
+    // so the case grades the repair path and nothing else.
+    const attempts: string[] = [];
+    let repaired = false;
+    const unlinkFile = vi.fn(async (path: string) => {
+      attempts.push(path);
+
+      // The fake models the file this case is about: undeletable until something
+      // repairs it, so the retry can only succeed once the repair has run.
+      if (!repaired) throw fsError("EPERM");
+
       await unlink(path);
-    };
+    });
+    const repair = vi.fn(async () => {
+      repaired = true;
+    });
 
-    await expect(removeTokenFile(target, { repair })).resolves.toBeUndefined();
+    await expect(removeTokenFile(target, { unlink: unlinkFile, repair })).resolves.toBeUndefined();
+
+    // Without the repair the retry answers EPERM again, so these are the
+    // expectations that go red when the repair is taken out of the module.
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(repair).toHaveBeenCalledWith(target);
+    expect(attempts).toEqual([target, target]);
+    await expect(isTokenFilePresent(target)).resolves.toBe(false);
+  });
+
+  it("treats a removal that wins during the repair as success", async () => {
+    const dir = await evidenceDir("raced-removal");
+    const target = tokenPath(dir);
+
+    await writeFile(target, "legacy\n", "utf8");
+
+    // The first attempt is blocked by the fake, the way a legacy read-only file
+    // blocks it. The repair below is the other cleaner and removes the REAL file,
+    // so the retry meets a genuinely missing path: ENOENT is not simulated, only
+    // the refusal is.
+    const attempts: string[] = [];
+    const unlinkFile = vi.fn(async (path: string) => {
+      attempts.push(path);
+
+      if (attempts.length === 1) throw fsError("EPERM");
+
+      await unlink(path);
+    });
+    const repair = vi.fn(async (path: string) => {
+      await unlink(path);
+    });
+
+    await expect(removeTokenFile(target, { unlink: unlinkFile, repair })).resolves.toBeUndefined();
+
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(attempts).toEqual([target, target]);
     await expect(isTokenFilePresent(target)).resolves.toBe(false);
   });
 
@@ -470,21 +599,59 @@ describe.skipIf(process.platform === "win32")("posix permission failures", () =>
     const target = tokenPath(dir);
 
     await writeFile(target, "legacy\n", "utf8");
+
+    // The refusal is produced here rather than asked of the directory mode: a
+    // process allowed to override permissions -- root, most often -- unlinks from
+    // a 0o500 directory, and the case would then grade that account.
+    const unlinkFile = vi.fn(async () => {
+      throw fsError("EACCES");
+    });
+    const repair = vi.fn(async () => undefined);
+
+    // The original error is what the caller sees; there is no ACL to repair, so
+    // a second attempt would only be a second failing syscall.
+    await expect(removeTokenFile(target, { unlink: unlinkFile, repair })).rejects.toMatchObject({
+      code: "EACCES",
+    });
+    expect(unlinkFile).toHaveBeenCalledTimes(1);
+    expect(repair).not.toHaveBeenCalled();
+  });
+
+  it("sees a real directory mode refuse the removal", async (context) => {
+    const dir = await createTempDir();
+    const target = tokenPath(dir);
+    const probe = join(dir, "probe.tmp");
+    let refused = false;
+
+    await writeFile(target, "legacy\n", "utf8");
+    await writeFile(probe, "probe\n", "utf8");
     await chmod(target, 0o400);
     // Removing the file needs write permission on its directory on POSIX.
     await chmod(dir, 0o500);
 
-    const repair = vi.fn(async () => undefined);
-
     try {
-      // The original error is what the caller sees; there is no ACL to repair, so
-      // a second attempt would only be a second failing syscall.
-      await expect(removeTokenFile(target, { repair })).rejects.toMatchObject({
-        code: expect.stringMatching(/^(EACCES|EPERM)$/),
-      });
-      expect(repair).not.toHaveBeenCalled();
+      refused = await unlink(probe).then(
+        () => false,
+        () => true,
+      );
     } finally {
       await chmod(dir, 0o700);
+      await unlink(probe).catch(() => undefined);
     }
+
+    // An account that overrides the mode, or a filesystem that ignores it, does
+    // not refuse the probe. This machine then cannot show the real failure; the
+    // case above is the one that grades the branch.
+    if (!refused) {
+      context.skip();
+      return;
+    }
+
+    const repair = vi.fn(async () => undefined);
+
+    await expect(removeTokenFile(target, { repair })).rejects.toMatchObject({
+      code: expect.stringMatching(/^(EACCES|EPERM)$/),
+    });
+    expect(repair).not.toHaveBeenCalled();
   });
 });

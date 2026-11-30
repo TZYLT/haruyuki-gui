@@ -76,12 +76,15 @@ export type TokenFile = {
 /**
  * Optional dependency overrides.
  *
- * Production callers pass nothing, so the real platform command runs. Tests use
- * `applyAcl` to exercise the degraded path deterministically without replacing
- * `icacls` with a fake command inside production code.
+ * Production callers pass nothing, so the real platform command and the real
+ * rename run. Tests use `applyAcl` to exercise the degraded path deterministically
+ * without replacing `icacls` with a fake command inside production code, and
+ * `rename` to make the blocked replace happen on purpose instead of hoping the
+ * local filesystem refuses one.
  */
 export type TokenFileOptions = {
   applyAcl?: (filePath: string) => Promise<void>;
+  rename?: (from: string, to: string) => Promise<void>;
 };
 
 /**
@@ -90,10 +93,19 @@ export type TokenFileOptions = {
  * `repair` exists for the same reason as `TokenFileOptions.applyAcl`: the
  * interesting Windows case is a file that a concurrent cleaner removes while the
  * ACL is being repaired, and a test can produce that deterministically by
- * removing it inside this hook. Production callers pass nothing.
+ * removing it inside this hook.
+ *
+ * `unlink` replaces the syscall itself. The branch this function exists for starts
+ * with a REMOVAL THAT FAILS, and no test can ask a machine to refuse one -- a
+ * filesystem without ACLs, an elevated account or a permissive directory simply
+ * deletes the file, and the case would then grade the machine instead of the code.
+ * A fake that answers `EPERM` once makes that precondition a fact of the test.
+ *
+ * Production callers pass nothing.
  */
 export type TokenRemovalOptions = {
   repair?: (filePath: string) => Promise<void>;
+  unlink?: (filePath: string) => Promise<void>;
 };
 
 /** Error shape surfaced by the platform permission command. */
@@ -161,7 +173,12 @@ export async function writeTokenFile(
       reason = summarizeAclFailure(error);
     }
 
-    await replaceExisting(tempPath, filePath, options.applyAcl ?? applyPlatformAcl);
+    await replaceExisting(
+      tempPath,
+      filePath,
+      options.applyAcl ?? applyPlatformAcl,
+      options.rename ?? rename,
+    );
   } catch (error) {
     // Best effort: a failed write or rename must not leave a stray temp file.
     await unlink(tempPath).catch(() => undefined);
@@ -182,21 +199,24 @@ export async function writeTokenFile(
  *
  * @param tempPath the complete, hardened secret waiting for its name
  * @param filePath the final path inside the caller's directory
+ * @param harden applies the platform ACL to one path
+ * @param renameFile the rename syscall; a test supplies the refusal
  */
 async function replaceExisting(
   tempPath: string,
   filePath: string,
   harden: (target: string) => Promise<void>,
+  renameFile: (from: string, to: string) => Promise<void>,
 ): Promise<void> {
   try {
-    await rename(tempPath, filePath);
+    await renameFile(tempPath, filePath);
 
     return;
   } catch (error) {
     if (!isReplaceBlockedError(error)) throw error;
 
     await repairDeleteRight(filePath, harden);
-    await rename(tempPath, filePath);
+    await renameFile(tempPath, filePath);
   }
 }
 
@@ -234,8 +254,10 @@ export async function removeTokenFile(
   filePath: string,
   options: TokenRemovalOptions = {},
 ): Promise<void> {
+  const removeFile = options.unlink ?? unlink;
+
   try {
-    await unlink(filePath);
+    await removeFile(filePath);
 
     return;
   } catch (error) {
@@ -253,7 +275,7 @@ export async function removeTokenFile(
   await (options.repair ?? repairDeleteRight)(filePath);
 
   try {
-    await unlink(filePath);
+    await removeFile(filePath);
   } catch (error) {
     // The repair also lets another cleaner win: a file that is gone by the time
     // this call retries is removed, which is what the caller asked for. Only a
