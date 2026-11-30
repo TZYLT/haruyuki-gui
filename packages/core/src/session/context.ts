@@ -24,11 +24,12 @@
  *
  * 3. **The share denominator is not the sum of the parts.** The parts are a
  *    four-bytes-per-token estimate; the provider's `context_tokens` is the
- *    measured occupancy, and it is what the occupancy ratio uses. The estimate
- *    is only supposed to *approach* the measured figure; dividing the parts by
- *    their own sum would force them to total one hundred percent by
- *    construction and hide exactly the error the estimate admits. The sum is the
- *    denominator only when the provider reported no occupancy at all.
+ *    measured occupancy, and it is the only denominator a share may use. The
+ *    estimate is only supposed to *approach* the measured figure; dividing the
+ *    parts by their own sum would force them to total one hundred percent by
+ *    construction and hide exactly the error the estimate admits. With no
+ *    measured occupancy there is no share to draw, so there is no fallback to
+ *    the sum.
  *
  * Nothing here performs I/O and nothing here reads a model catalog: the three
  * candidates are supplied by the caller, which is the only layer that can look
@@ -182,12 +183,18 @@ export function readContextTokens(usage: unknown): number | null {
 }
 
 /**
- * The three estimated components, or `null` when none was reported.
+ * The three estimated components, or `null` when the report did not carry all
+ * three.
  *
- * A report that names only some of the three zeroes the rest, as the engine does
- * for the same numbers: the three are written together by one producer, so a
- * partial report is a report about that request, not a claim that a component
- * vanished. Negative or non-finite fields are treated as not reported.
+ * The engine writes the three `context*_tokens` fields as one group: a report
+ * carries either all of them or none of them, and the compaction path is the one
+ * that sends a total with no breakdown at all. A report carrying only some of
+ * the three is therefore not a request whose other components measured zero --
+ * it is a breakdown this reader cannot decompose, and the honest answer is
+ * `null`. Filling the gap with `0` would turn "not reported" into "measured as
+ * zero", which is the distinction the caller exists to keep. Negative or
+ * non-finite fields are treated as not reported, so they make the group
+ * incomplete the same way an absent field does.
  */
 export function readContextParts(usage: unknown): ContextParts | null {
   const record = usageRecord(usage);
@@ -200,42 +207,13 @@ export function readContextParts(usage: unknown): ContextParts | null {
   const tools =
     readCount(record["contextToolsTokens"]) ?? readCount(record["context_tools_tokens"]);
 
-  if (system === null && messages === null && tools === null) {
+  // All three or nothing: see the note above. A partial group becomes `null`
+  // rather than a group with zeroes nobody measured.
+  if (system === null || messages === null || tools === null) {
     return null;
   }
 
-  return Object.freeze({ system: system ?? 0, tools: tools ?? 0, messages: messages ?? 0 });
-}
-
-/** The sum of the three estimates. */
-function partsTotal(parts: ContextParts): number {
-  return parts.system + parts.messages + parts.tools;
-}
-
-/**
- * The denominator a component's share is divided by.
- *
- * The provider's measured occupancy when there is one, the sum of the estimates
- * otherwise -- never the sum while a measured figure exists, because that would
- * make the three shares total one hundred percent by construction. A
- * non-positive or non-finite measurement is not a denominator either; it falls
- * back to the sum instead of dividing by zero.
- *
- * @param parts the three estimates
- * @param tokens the measured occupancy, when the provider reported one
- * @returns the denominator, or `null` when there is nothing to divide
- */
-export function contextShareDenominator(
-  parts: ContextParts | null | undefined,
-  tokens: number | null | undefined,
-): number | null {
-  const measured = readCount(tokens);
-  if (measured !== null && measured > 0) {
-    return measured;
-  }
-  if (!parts) return null;
-  const total = partsTotal(parts);
-  return Number.isFinite(total) && total > 0 ? total : null;
+  return Object.freeze({ system, tools, messages });
 }
 
 /**
@@ -270,6 +248,12 @@ export function deriveContextView(
     // Zero to one hundred, and deliberately not clamped: the engine caps its own
     // figure at 100 for the percentage badge it draws, but this is data, and an
     // occupancy above the ceiling is a real state worth showing.
+    //
+    // `(tokens / limit) * 100` and nothing else. The rendering end recomputes the
+    // share from the two figures it prints instead of reading this field, so this
+    // is the reference value for consumers that do not render the number. The two
+    // implementations must agree: the drift guard in context.test.ts recomputes
+    // the same expression, so changing either formula alone turns that case red.
     percentage,
     parts,
     // True when this view carries the three estimates -- they are always

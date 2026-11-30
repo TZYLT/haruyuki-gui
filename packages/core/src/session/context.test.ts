@@ -9,8 +9,9 @@
  * - a value that is exactly the server's legacy clamp is skipped, and the search
  *   continues downwards rather than stopping;
  * - a missing numerator is absent, not zero;
- * - a component's share is divided by the measured occupancy when there is one,
- *   by the estimates only when there is not;
+ * - the three estimates arrive as one group: a partial report is absent, never
+ *   zero-filled, so a reported zero stays distinguishable from a missing
+ *   component;
  * - malformed reports are read as absent, never thrown over.
  *
  * Three of these were verified by breaking the module on purpose: filling an
@@ -24,7 +25,6 @@ import { describe, expect, it } from "vitest";
 import type { ContextView } from "@haruyuki/protocol";
 
 import {
-  contextShareDenominator,
   deriveContextView,
   LEGACY_SERVER_CONTEXT_WINDOW_CLAMP,
   readContextParts,
@@ -51,6 +51,22 @@ const RAW = {
     context_tools_tokens: 21305,
   },
 } as const;
+
+/**
+ * The share a rendering consumer computes from the same view.
+ *
+ * Written as an expression over the two figures the view publishes rather than
+ * as a copy of the core field: the point of the case that uses it is that the
+ * two independent computations agree.
+ *
+ * @param view the derived view to divide
+ * @returns the percentage a renderer would draw, or `null`
+ */
+function renderedShare(view: ContextView): number | null {
+  if (view.tokens === null || view.limit === null) return null;
+
+  return (view.tokens / view.limit) * 100;
+}
 
 /**
  * The five constructed inputs and the five answers they must produce.
@@ -166,6 +182,36 @@ describe("the ratio", () => {
     expect(view.percentage).toBeCloseTo(23.169, 6);
   });
 
+  it("agrees with the share a renderer recomputes from the same two figures", () => {
+    // The rendering end computes `tokens / limit` itself and never reads this
+    // field. Two implementations of one ratio drift apart unless something pins
+    // them; this case is the pin, and it recomputes the renderer's expression.
+    for (const limit of [100_000, 1_000_000, 23_169]) {
+      const view = deriveContextView(MEASURED, { agentConfig: limit });
+      expect(view.percentage).toBe(renderedShare(view));
+    }
+
+    // Both computations are absent together when there is no ceiling to divide
+    // by, so agreeing is not limited to the cases where a number exists.
+    const noCeiling = deriveContextView(MEASURED, {});
+    expect(noCeiling.percentage).toBeNull();
+    expect(renderedShare(noCeiling)).toBeNull();
+  });
+
+  it("never builds the share from the three estimates' sum", () => {
+    // The estimates only approach the measured figure -- they sum to 23843 here
+    // against a measured 23169 -- so a percentage of their sum would describe a
+    // total that does not exist and would make the components total one hundred
+    // percent by construction.
+    const estimates =
+      MEASURED.contextSystemTokens + MEASURED.contextMessagesTokens + MEASURED.contextToolsTokens;
+    expect(estimates).not.toBe(MEASURED.contextTokens);
+
+    const view = deriveContextView(MEASURED, { agentConfig: 100_000 });
+    expect(view.percentage).toBeCloseTo(23.169, 6);
+    expect(view.percentage).not.toBeCloseTo((estimates / 100_000) * 100, 6);
+  });
+
   it("is null, not zero, when there is no ceiling", () => {
     // A zero here would render as an empty bar and read as "nothing used", which
     // is the opposite of "we do not know the ceiling".
@@ -229,35 +275,27 @@ describe("the three estimates", () => {
     expect(readContextParts(RAW)).toEqual({ system: 2074, tools: 21305, messages: 464 });
   });
 
-  it("is null when no component was reported, and zeroes only the missing ones otherwise", () => {
+  it("is null when the report carried only some of the three", () => {
+    // The engine writes the three fields as one group, so a partial group is not
+    // a request with empty components: it is a breakdown this reader cannot
+    // decompose, and zero-filling it would invent measurements.
     expect(readContextParts({ contextTokens: 23169 })).toBeNull();
-    expect(readContextParts({ contextSystemTokens: 2074 })).toEqual({
-      system: 2074,
-      tools: 0,
-      messages: 0,
-    });
+    expect(readContextParts({ contextSystemTokens: 2074 })).toBeNull();
+    expect(readContextParts({ contextSystemTokens: 2074, contextToolsTokens: 21305 })).toBeNull();
+    expect(readContextParts({ contextMessagesTokens: 0, contextToolsTokens: 0 })).toBeNull();
   });
 
-  it("divides a component's share by the measured occupancy, not by the sum", () => {
-    // The acceptance point of the sharing rule: the estimate is meant to approach
-    // the measured figure, so the measured figure is the denominator.
-    const parts = { system: 2074, messages: 464, tools: 21305 };
-    expect(contextShareDenominator(parts, 23169)).toBe(23169);
-    expect(contextShareDenominator(parts, 23169)).not.toBe(
-      parts.system + parts.messages + parts.tools,
-    );
-  });
-
-  it("divides by the sum only when no measurement exists", () => {
-    // An old ledger row, or a request the provider gave no occupancy for.
-    const parts = { system: 2074, messages: 464, tools: 21305 };
-    const sum = parts.system + parts.messages + parts.tools;
-    expect(contextShareDenominator(parts, null)).toBe(sum);
-    expect(contextShareDenominator(parts, undefined)).toBe(sum);
-    expect(contextShareDenominator(parts, 0)).toBe(sum);
-    expect(contextShareDenominator(parts, -1)).toBe(sum);
-    expect(contextShareDenominator(parts, Number.NaN)).toBe(sum);
-    expect(contextShareDenominator(null, null)).toBeNull();
+  it("keeps a reported zero distinguishable from a component nobody reported", () => {
+    // A group of three that includes a zero is a decomposition that says "measured
+    // as zero"; the same zero alone is not a decomposition at all.
+    expect(
+      readContextParts({
+        contextSystemTokens: 0,
+        contextMessagesTokens: 12,
+        contextToolsTokens: 34,
+      }),
+    ).toEqual({ system: 0, tools: 34, messages: 12 });
+    expect(readContextParts({ contextSystemTokens: 0 })).toBeNull();
   });
 
   it("marks the view as estimated only when it carries estimates", () => {
