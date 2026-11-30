@@ -238,8 +238,39 @@ export function FirstRunBody({ actions, copy }: FirstRunBodyProps): ReactElement
   const actionsRef = useRef(actions);
   actionsRef.current = actions;
 
-  // Every read is fired once on mount. The three are independent requests, so a
-  // slow catalogue does not hold the other two back.
+  // Which model catalogue is current. Every read takes a ticket and only the
+  // newest ticket may paint: a connect or a disconnect starts a fresh read, and the
+  // mount-time read it overtook is about a connection that no longer exists.
+  const modelsTicket = useRef(0);
+
+  /**
+   * Read the model catalogue again, replacing any read still travelling.
+   *
+   * The catalogue is a property of the connection, not of the panel: connecting a
+   * provider can make models appear that were not listed before, and disconnecting
+   * one can make them disappear. A body that read it once on mount therefore showed
+   * the list from before the key existed -- the measured editor flow where a
+   * corrected key returned models over HTTP and the panel stayed empty until the
+   * process restarted.
+   *
+   * The reader's own choice is preserved by `settleModels`, which keeps the chosen
+   * handle while the new catalogue still offers it and drops it when it does not.
+   */
+  const refreshModels = useCallback(() => {
+    const ticket = modelsTicket.current + 1;
+    modelsTicket.current = ticket;
+
+    setState((current) => beginModelsRead(current));
+
+    void (async () => {
+      const result = await actionsRef.current.readModels();
+      if (modelsTicket.current !== ticket) return;
+      setState((current) => settleModels(current, result));
+    })();
+  }, []);
+
+  // The provider and agent reads are fired once: neither changes because a key was
+  // entered. The model read is not, and is owned by `refreshModels`.
   useEffect(() => {
     let live = true;
 
@@ -249,21 +280,21 @@ export function FirstRunBody({ actions, copy }: FirstRunBodyProps): ReactElement
       if (!live) return;
       setState((current) => settleProviders(current, providers));
 
-      setState((current) => beginModelsRead(current));
-      const models = await actionsRef.current.readModels();
-      if (!live) return;
-      setState((current) => settleModels(current, models));
-
       setState((current) => beginAgentsRead(current));
       const agents = await actionsRef.current.readAgents();
       if (!live) return;
       setState((current) => settleAgents(current, agents));
     })();
 
+    refreshModels();
+
     return () => {
       live = false;
+      // Invalidate a model read still travelling: its ticket would otherwise still
+      // be the newest one, and it would paint into a body that is gone.
+      modelsTicket.current += 1;
     };
-  }, []);
+  }, [refreshModels]);
 
   const step = stepOf(state);
   const providerRows = state.providers.state === "ready" ? state.providers.value : null;
@@ -282,27 +313,28 @@ export function FirstRunBody({ actions, copy }: FirstRunBodyProps): ReactElement
    *
    * @param section which section to read again
    */
-  const retry = useCallback((section: "providers" | "models" | "agents") => {
-    void (async () => {
-      if (section === "providers") {
-        setState((current) => beginProvidersRead(current));
-        const result = await actionsRef.current.readProviders();
-        setState((current) => settleProviders(current, result));
-        return;
-      }
+  const retry = useCallback(
+    (section: "providers" | "models" | "agents") => {
+      void (async () => {
+        if (section === "providers") {
+          setState((current) => beginProvidersRead(current));
+          const result = await actionsRef.current.readProviders();
+          setState((current) => settleProviders(current, result));
+          return;
+        }
 
-      if (section === "models") {
-        setState((current) => beginModelsRead(current));
-        const result = await actionsRef.current.readModels();
-        setState((current) => settleModels(current, result));
-        return;
-      }
+        if (section === "models") {
+          refreshModels();
+          return;
+        }
 
-      setState((current) => beginAgentsRead(current));
-      const result = await actionsRef.current.readAgents();
-      setState((current) => settleAgents(current, result));
-    })();
-  }, []);
+        setState((current) => beginAgentsRead(current));
+        const result = await actionsRef.current.readAgents();
+        setState((current) => settleAgents(current, result));
+      })();
+    },
+    [refreshModels],
+  );
 
   /**
    * Create the agent the reader named and bind it.
@@ -365,6 +397,8 @@ export function FirstRunBody({ actions, copy }: FirstRunBodyProps): ReactElement
                 actions={actions}
                 onChanged={(rows) => {
                   setState((current) => settleProviders(current, { ok: true, value: rows }));
+                  // The models were listed through the connection that is now gone.
+                  refreshModels();
                 }}
               />
             )}
@@ -377,6 +411,8 @@ export function FirstRunBody({ actions, copy }: FirstRunBodyProps): ReactElement
                 actions={actions}
                 onConnected={(rows) => {
                   setState((current) => settleProviders(current, { ok: true, value: rows }));
+                  // A different key can list a different catalogue.
+                  refreshModels();
                 }}
               />
             ))}

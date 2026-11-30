@@ -642,9 +642,13 @@ function ToolsetControl({
  * dropped instead of painted: without that, the slowest read of the old connection
  * would arrive after the new one and quietly replace it.
  *
- * The three reads are resolved together and applied together, because a panel that
- * showed the new home's providers beside the old home's agents would be describing
- * a machine that does not exist.
+ * They do not wait for each other, though. Each read settles on its own once its own
+ * guard passes: a shared barrier looked tidy, but it kept the provider rows in
+ * "loading" for as long as a model catalogue took to come back over the network,
+ * which is exactly the moment a reader wants to disconnect or reconnect. The
+ * generation guard is what keeps the panel consistent -- an answer for the old home
+ * is dropped whether or not the other two have arrived -- so nothing is gained by
+ * making them share a lock.
  *
  * @param props the injected actions, wording and session pair
  * @returns the body
@@ -671,30 +675,88 @@ export function SettingsBody({
   const generationRef = useRef(generation);
   generationRef.current = generation;
 
-  const readStored = useCallback((expected: number): void => {
-    const loading = { state: "loading" } as const;
+  // Which model catalogue is current. A connect or a disconnect starts a fresh
+  // read, and only the newest one may paint: the read it overtook describes a
+  // connection that no longer exists.
+  const modelsTicket = useRef(0);
 
-    setProviders(loading);
-    setModels(loading);
-    setAgents(loading);
+  // Whether this body is still mounted. A read that answers after the panel closed
+  // must not call a state setter, and unlike the generation this cannot be inferred
+  // from the props: the last generation a closed body saw is still its last.
+  const liveRef = useRef(true);
+
+  /**
+   * Read the model catalogue again.
+   *
+   * The catalogue belongs to the connection: connecting a provider can list models
+   * that were not there, and disconnecting one can remove them. Agents do not depend
+   * on it and are not re-read here -- a connect does not change what agents exist,
+   * and re-reading them would throw away the reader's selection for no reason.
+   *
+   * This is the only model read in the body. The catalogue resync calls it too, so
+   * one rule decides which answer may paint instead of two copies of that rule.
+   *
+   * @param expected the generation the caller is reading for
+   */
+  const refreshModels = useCallback((expected: number = generationRef.current): void => {
+    const ticket = modelsTicket.current + 1;
+    modelsTicket.current = ticket;
+
+    setModels({ state: "loading" });
 
     void (async () => {
-      const [providersResult, modelsResult, agentsResult] = await Promise.all([
-        settledRead(actionsRef.current.readProviders()),
-        settledRead(actionsRef.current.readModels()),
-        settledRead(actionsRef.current.readAgents()),
-      ]);
+      const result = await settledRead(actionsRef.current.readModels());
 
+      // Any answer produced for a body that is gone, a home that was replaced, or a
+      // newer read is dropped. The three guards are the same on every read here.
+      if (!liveRef.current) return;
+      if (modelsTicket.current !== ticket) return;
       if (generationRef.current !== expected) return;
 
-      setProviders(sectionOf(providersResult));
-      setModels(sectionOf(modelsResult));
-      setAgents(sectionOf(agentsResult));
+      setModels(sectionOf(result));
     })();
   }, []);
 
+  const readStored = useCallback(
+    (expected: number): void => {
+      const loading = { state: "loading" } as const;
+
+      setProviders(loading);
+      setAgents(loading);
+
+      // The provider and agent reads settle on their own. A panel that waited for the
+      // slowest one would keep the provider rows in "loading" while a model catalogue
+      // is fetched over the network, which is exactly when a reader wants to
+      // disconnect.
+      void (async () => {
+        const result = await settledRead(actionsRef.current.readProviders());
+        if (!liveRef.current || generationRef.current !== expected) return;
+        setProviders(sectionOf(result));
+      })();
+
+      void (async () => {
+        const result = await settledRead(actionsRef.current.readAgents());
+        if (!liveRef.current || generationRef.current !== expected) return;
+        setAgents(sectionOf(result));
+      })();
+
+      // The model arm is the same read the narrow refresh uses, so the resync cannot
+      // drift from it.
+      refreshModels(expected);
+    },
+    [refreshModels],
+  );
+
   useEffect(() => {
+    liveRef.current = true;
     readStored(generation);
+
+    return () => {
+      liveRef.current = false;
+      // Invalidate a model read still travelling: its ticket would otherwise still be
+      // the newest one, and it would paint into a body that is gone.
+      modelsTicket.current += 1;
+    };
   }, [generation, readStored]);
 
   return (
@@ -707,6 +769,8 @@ export function SettingsBody({
         copy={copy}
         onRows={(rows) => {
           setProviders({ state: "ready", value: rows });
+          // A different stored connection can list a different catalogue.
+          refreshModels();
         }}
         onRetry={() => {
           readStored(generationRef.current);
@@ -719,7 +783,7 @@ export function SettingsBody({
         actions={actions}
         copy={copy}
         onRetryModels={() => {
-          readStored(generationRef.current);
+          refreshModels();
         }}
         onRetryAgents={() => {
           readStored(generationRef.current);

@@ -110,6 +110,155 @@ describe("the provider section after a disconnect", () => {
   });
 });
 
+describe("the model catalogue after a connection changes", () => {
+  const compatible: ProviderRow = {
+    id: "openai-compatible",
+    displayName: "OpenAI compatible",
+    fields: [{ key: "baseUrl", secret: false, required: true }],
+    configured: false,
+    verification: "unchecked",
+  };
+
+  const listed: ModelEntry = {
+    handle: "openai-compatible/mock-echo-1",
+    label: "Mock Echo",
+    description: null,
+  };
+
+  it("re-reads the models after a connect, without re-reading the agents", async () => {
+    const user = userEvent.setup();
+    const readModels = vi
+      .fn()
+      .mockResolvedValueOnce(ok([] as readonly ModelEntry[]))
+      .mockResolvedValue(ok([listed] as readonly ModelEntry[]));
+    const readAgents = vi.fn(async () => ok([] as readonly AgentRow[]));
+    const readProviders = vi.fn(async () => ok([compatible] as readonly ProviderRow[]));
+
+    renderBody(actions({ readProviders, readModels, readAgents }));
+
+    await screen.findByTestId("settings-main-models");
+    expect(screen.queryByRole("radio", { name: /Mock Echo/ })).toBeNull();
+
+    await user.type(await screen.findByLabelText("Base URL"), "https://example.invalid");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByRole("radio", { name: /Mock Echo/ })).toBeDefined();
+    expect(readModels).toHaveBeenCalledTimes(2);
+    // A connection does not change which agents exist, and re-reading them would
+    // drop the reader's selection.
+    expect(readAgents).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-reads the models after a disconnect", async () => {
+    const user = userEvent.setup();
+    const readModels = vi
+      .fn()
+      .mockResolvedValueOnce(ok([listed] as readonly ModelEntry[]))
+      .mockResolvedValue(ok([] as readonly ModelEntry[]));
+
+    renderBody(
+      actions({
+        readProviders: vi.fn(async () => ok([provider] as readonly ProviderRow[])),
+        readModels,
+        disconnectProvider: vi.fn(async () => ({
+          ok: true as const,
+          value: [{ ...provider, configured: false }] as readonly ProviderRow[],
+        })),
+      }),
+    );
+
+    expect(await screen.findByRole("radio", { name: /Mock Echo/ })).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Disconnect" }));
+    await user.click(screen.getByRole("button", { name: "Disconnect now" }));
+
+    await waitFor(() => {
+      expect(readModels).toHaveBeenCalledTimes(2);
+    });
+
+    // The models were listed through the connection that is gone.
+    await waitFor(() => {
+      expect(screen.queryByRole("radio", { name: /Mock Echo/ })).toBeNull();
+    });
+  });
+
+  it("drops a model answer that a newer read replaced", async () => {
+    const user = userEvent.setup();
+    let resolveMount: ((value: Settled<readonly ModelEntry[]>) => void) | null = null;
+
+    const readModels = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Settled<readonly ModelEntry[]>>((resolve) => {
+            resolveMount = resolve;
+          }),
+      )
+      .mockResolvedValue(ok([listed] as readonly ModelEntry[]));
+
+    renderBody(
+      actions({
+        readProviders: vi.fn(async () => ok([compatible] as readonly ProviderRow[])),
+        readModels,
+      }),
+    );
+
+    await user.type(await screen.findByLabelText("Base URL"), "https://example.invalid");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByRole("radio", { name: /Mock Echo/ })).toBeDefined();
+
+    await act(async () => {
+      resolveMount?.(ok([] as readonly ModelEntry[]));
+    });
+
+    expect(screen.getByRole("radio", { name: /Mock Echo/ })).toBeDefined();
+  });
+});
+
+describe("retrying the model catalogue", () => {
+  it("paints what the retry read returns", async () => {
+    const user = userEvent.setup();
+    const readModels = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false as const,
+        failure: { phase: "read" as const, detail: null },
+      })
+      .mockResolvedValue(
+        ok([
+          {
+            handle: "openai-compatible/mock-echo-1",
+            label: "Mock Echo",
+            description: null,
+          },
+        ] as readonly ModelEntry[]),
+      );
+    const readAgents = vi.fn(async () => ok([] as readonly AgentRow[]));
+
+    renderBody(
+      actions({
+        readProviders: vi.fn(async () => ok([provider] as readonly ProviderRow[])),
+        readModels,
+        readAgents,
+      }),
+    );
+
+    expect(await screen.findByText("Could not read")).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    // The retry control must not hand its click event to the generation parameter:
+    // if it did, the answer would be dropped as a stale generation and the section
+    // would stay in "loading".
+    expect(await screen.findByRole("radio", { name: /Mock Echo/ })).toBeDefined();
+    expect(readModels).toHaveBeenCalledTimes(2);
+    // A model retry re-reads the catalogue and nothing else: the agents were not part
+    // of the failure, and re-reading them would discard the reader's selection.
+    expect(readAgents).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("the agent section", () => {
   const agentA: AgentRow = { id: "agent-a", name: "One" };
   const agentB: AgentRow = { id: "agent-b", name: "Two" };

@@ -10,7 +10,7 @@
 
 // @vitest-environment jsdom
 
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -325,6 +325,166 @@ describe("the model step", () => {
     );
 
     expect(await screen.findByText("openai-compatible/mock-echo-1")).toBeDefined();
+  });
+});
+
+describe("refreshing the catalogue after a connection changes", () => {
+  const configuredDeepseek: ProviderRow = { ...deepseek, configured: true };
+
+  const compatible: ProviderRow = {
+    id: "openai-compatible",
+    displayName: "OpenAI compatible",
+    fields: [{ key: "baseUrl", secret: false, required: true }],
+    configured: false,
+    verification: "unchecked",
+  };
+
+  it("re-reads the models once a provider is connected", async () => {
+    const user = userEvent.setup();
+    // The engine answers "nothing listed" before the key exists and the real
+    // catalogue after it does -- exactly the measured flow where a saved wrong key
+    // left the model list empty.
+    const readModels = vi
+      .fn()
+      .mockResolvedValueOnce(ok([] as readonly ModelEntry[]))
+      .mockResolvedValue(ok([model] as readonly ModelEntry[]));
+
+    renderBody(baseActions({ readModels }));
+
+    await user.type(await screen.findByLabelText("API key"), "typed-key");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByRole("radio", { name: /Mock Echo/ })).toBeDefined();
+    expect(readModels).toHaveBeenCalledTimes(2);
+  });
+
+  it("re-reads the models after a disconnect and a corrected key", async () => {
+    const user = userEvent.setup();
+    const readModels = vi
+      .fn()
+      // Mount: the stored (wrong) key lists nothing.
+      .mockResolvedValueOnce(ok([] as readonly ModelEntry[]))
+      // After the disconnect the catalogue is asked again and still lists nothing.
+      .mockResolvedValueOnce(ok([] as readonly ModelEntry[]))
+      // After the corrected key it lists the real model.
+      .mockResolvedValue(ok([model] as readonly ModelEntry[]));
+
+    // The flow starts from a stored (wrong) key, so the mount read says configured.
+    const readProviders = vi
+      .fn()
+      .mockResolvedValueOnce(ok([{ ...deepseek, configured: true }] as readonly ProviderRow[]))
+      .mockResolvedValue(ok([deepseek] as readonly ProviderRow[]));
+
+    renderBody(baseActions({ readModels, readProviders }));
+
+    // The reported dead end: a stored connection whose key lists nothing, so the
+    // panel says so and offers no way out of it.
+    expect(await screen.findByText("No models listed")).toBeDefined();
+
+    // The stored connection is drawn first; take it away.
+    await user.click(await screen.findByRole("button", { name: "Disconnect" }));
+    await user.click(screen.getByRole("button", { name: "Disconnect now" }));
+
+    // The same row is now a form, and the corrected key is typed into it.
+    await user.type(await screen.findByLabelText("API key"), "correct-key");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    // The empty state is gone and the catalogue is the corrected connection's.
+    expect(await screen.findByRole("radio", { name: /Mock Echo/ })).toBeDefined();
+    expect(screen.queryByText("No models listed")).toBeNull();
+    expect(readModels).toHaveBeenCalledTimes(3);
+  });
+
+  it("drops a model answer that a newer read has already replaced", async () => {
+    const user = userEvent.setup();
+    let resolveMount: ((value: Settled<readonly ModelEntry[]>) => void) | null = null;
+
+    const readModels = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<Settled<readonly ModelEntry[]>>((resolve) => {
+            resolveMount = resolve;
+          }),
+      )
+      .mockResolvedValue(ok([model] as readonly ModelEntry[]));
+
+    renderBody(baseActions({ readModels }));
+
+    await user.type(await screen.findByLabelText("API key"), "typed-key");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    expect(await screen.findByRole("radio", { name: /Mock Echo/ })).toBeDefined();
+
+    // The mount-time answer lands last, and it is about the connection that no
+    // longer exists. If it painted, the list would empty again.
+    await act(async () => {
+      resolveMount?.(ok([] as readonly ModelEntry[]));
+    });
+
+    expect(screen.getByRole("radio", { name: /Mock Echo/ })).toBeDefined();
+  });
+
+  it("keeps the chosen model when a refresh still offers it", async () => {
+    const user = userEvent.setup();
+    const readModels = vi.fn(async () => ok([model] as readonly ModelEntry[]));
+    const base = baseActions({
+      readProviders: vi.fn(async () =>
+        ok([configuredDeepseek, compatible] as readonly ProviderRow[]),
+      ),
+      readModels,
+    });
+
+    renderBody(base);
+
+    const option = await screen.findByRole("radio", { name: /Mock Echo/ });
+    await user.click(option);
+
+    // A second provider is connected, which re-reads the catalogue.
+    await user.type(await screen.findByLabelText("Base URL"), "https://example.invalid");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    await waitFor(() => {
+      expect(readModels).toHaveBeenCalledTimes(2);
+    });
+
+    // The model is still offered, so the reader's choice must survive the refresh.
+    expect(screen.getByRole("radio", { name: /Mock Echo/ })).toHaveProperty("checked", true);
+  });
+});
+
+describe("retrying the model catalogue", () => {
+  it("paints the catalogue the retry read returns", async () => {
+    const user = userEvent.setup();
+    const readModels = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false as const,
+        failure: { phase: "read" as const, detail: null },
+      })
+      .mockResolvedValue(ok([model] as readonly ModelEntry[]));
+
+    const readAgents = vi.fn(async () => ok([] as readonly AgentRow[]));
+
+    renderBody(
+      baseActions({
+        readProviders: vi.fn(async () =>
+          ok([{ ...deepseek, configured: true }] as readonly ProviderRow[]),
+        ),
+        readModels,
+        readAgents,
+      }),
+    );
+
+    // The failed read is stated, then the retry is the only way forward.
+    expect(await screen.findByText("Could not read")).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(await screen.findByRole("radio", { name: /Mock Echo/ })).toBeDefined();
+    expect(readModels).toHaveBeenCalledTimes(2);
+    // The retry re-reads the catalogue and nothing else.
+    expect(readAgents).toHaveBeenCalledTimes(1);
   });
 });
 
