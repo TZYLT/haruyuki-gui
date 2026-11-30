@@ -81,6 +81,8 @@ import type { PageId } from "@haruyuki/ui";
 
 import { createFramePath, type FramePath } from "./frame-path.js";
 import { createWebviewHtml } from "./html.js";
+import { COMMAND_OPEN_PAGE } from "../shared/channels.js";
+import { isPageOpenRequest } from "../shared/page-messages.js";
 import { APP_VERSION, BRIDGE_VERSION } from "../shared/version.js";
 
 /**
@@ -522,15 +524,25 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
   /**
    * Fill one panel's document.
    *
+   * The params go in beside the page id because they are the other half of what
+   * the page draws: a request that named a section lands there on the first
+   * paint instead of drawing the top of the page and then moving the reader.
+   *
    * @param panel the panel to fill
    * @param pageId the page this document must draw
+   * @param params the params it is shown with
    */
-  function showDocument(panel: vscode.WebviewPanel, pageId: PageId): void {
+  function showDocument(
+    panel: vscode.WebviewPanel,
+    pageId: PageId,
+    params: Readonly<Record<string, unknown>>,
+  ): void {
     const { webview } = resolveRoots();
 
     panel.webview.html = createWebviewHtml({
       template: loadTemplate(),
       pageId,
+      params,
       cspSource: panel.webview.cspSource,
       // Bound to this panel: a URI resolved against another instance's origin
       // would be refused by this one's policy.
@@ -542,6 +554,48 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
       frameProtocolVersion: FRAME_PROTOCOL_VERSION,
       language: options.language,
     });
+  }
+
+  /**
+   * Run the page command for one request a document posted.
+   *
+   * A document cannot create an editor tab, so "open this page" is a request the
+   * extension side answers -- and it answers it with the command the palette and
+   * the sidebar row already use, rather than with a second opener that would
+   * have its own idea of which pages exist. The command is where an id this
+   * build cannot draw is refused and logged, so this hands over the message as
+   * it arrived instead of pre-judging it.
+   *
+   * @param raw one message from the document
+   * @returns whether the message was this request, and is therefore answered
+   */
+  function requestOpenPage(raw: unknown): boolean {
+    if (!isPageOpenRequest(raw)) return false;
+
+    /**
+     * Report a request that could not even be handed to the command.
+     *
+     * The command's own refusals are logged where they happen; this is the one
+     * failure with no other witness, because nothing was opened.
+     *
+     * @param error what the command registry answered with
+     */
+    const failed = (error: unknown): void => {
+      log("PANEL_OPEN_PAGE_FAILED", {
+        reason: error instanceof Error ? error.name : "unknown",
+      });
+    };
+
+    try {
+      void Promise.resolve(vscode.commands.executeCommand(COMMAND_OPEN_PAGE, raw)).catch(failed);
+    } catch (error) {
+      // A registry that throws rather than rejecting still must not take the
+      // document's message handler down with it: every later message would be
+      // lost with it.
+      failed(error);
+    }
+
+    return true;
   }
 
   return {
@@ -620,7 +674,7 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
 
       // The document first: a message posted to a panel with no document has
       // nothing listening for it, and the announcement below is a message.
-      showDocument(panel, pageId);
+      showDocument(panel, pageId, params);
 
       // Then the two directions, before anything can be posted: a frame that
       // arrives while no outbox exists is a frame the document cannot receive,
@@ -661,6 +715,13 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
       if (link !== null) {
         try {
           inbound = panel.webview.onDidReceiveMessage((raw: unknown) => {
+            // A request for another page is this host's, not the link's: it is
+            // answered by the editor creating a tab, and the link speaks to the
+            // engine. The message is consumed here so a page request never
+            // reaches the command path, which would have to refuse a family it
+            // does not own.
+            if (requestOpenPage(raw)) return;
+
             link.receive(raw);
           });
         } catch (error) {

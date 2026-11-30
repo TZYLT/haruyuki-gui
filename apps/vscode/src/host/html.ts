@@ -1,7 +1,7 @@
 /**
  * The document one panel is shown, assembled once per panel.
  *
- * Four things the build cannot know go into it, and each of them has to be in
+ * Five things the build cannot know go into it, and each of them has to be in
  * the document rather than in a message:
  *
  * - The Content-Security-Policy, because the panel's own origin is a property of
@@ -18,6 +18,10 @@
  *   belong on the replay path.
  * - The editor's language tag, because the panel has to render in the same
  *   language as the editor it is embedded in.
+ * - The page and the params it is shown with, because both decide what the page
+ *   draws on its first paint: a page opened at a section that learned about it
+ *   from a later message would draw its ordinary first view and then move the
+ *   reader's screen under them.
  *
  * The template is the built one (`dist/webview/index.html`) rather than a
  * skeleton written here: the bundler hashes the asset names, and a second copy
@@ -30,6 +34,7 @@
  * neither an editor nor a build tree.
  */
 
+import { encodePageParams, PAGE_PARAMS_ATTRIBUTE } from "../shared/page-messages.js";
 import { PAGE_ID_ATTRIBUTE } from "../shared/page-id.js";
 
 /**
@@ -109,6 +114,15 @@ export interface WebviewHtmlOptions {
    * host fills before the renderer starts.
    */
   readonly pageId: string;
+  /**
+   * The params the page is shown with.
+   *
+   * Written beside the page id for the same reason: a page opened at a section
+   * lands there on its first paint instead of drawing its first view and then
+   * scrolling. Absent or empty writes no attribute, which the reader answers
+   * with the empty record.
+   */
+  readonly params?: Readonly<Record<string, unknown>>;
   /**
    * `vscode.env.language`, exactly as the editor spells it (`zh-cn`, `en`, `ja`).
    *
@@ -206,6 +220,15 @@ function documentAttributes(options: WebviewHtmlOptions): string[] {
     `data-frame-protocol-version="${String(options.frameProtocolVersion)}"`,
   );
 
+  // Only when the page has some: a document for a page with no params stays the
+  // one it was, and the reader answers an absent attribute with the empty
+  // record rather than with a parse of nothing.
+  const params = options.params ?? {};
+
+  if (Object.keys(params).length > 0) {
+    attributes.push(`${PAGE_PARAMS_ATTRIBUTE}="${escapeAttribute(encodePageParams(params))}"`);
+  }
+
   return attributes;
 }
 
@@ -245,9 +268,10 @@ function requirePart(template: string, part: RegExp, name: string, consequence: 
 /**
  * Escape one value for a double-quoted HTML attribute.
  *
- * The values here are version numbers, a URL and a language tag, so this is a
- * guard rather than a renderer: an unescaped quote would end the attribute early
- * and let the rest of the value become markup.
+ * The values here are version numbers, a URL, a language tag and a page's params
+ * encoded as JSON, so this is a guard rather than a renderer: an unescaped quote
+ * would end the attribute early and let the rest of the value become markup --
+ * and JSON is nothing but quotes around untrusted strings.
  *
  * @param value the raw value
  * @returns the value safe to place inside `"..."` in an attribute

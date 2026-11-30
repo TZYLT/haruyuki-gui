@@ -67,3 +67,21 @@ export const PANEL_PAGE_DECLARATIONS = Object.freeze([
 
 /** One page id this table offers. */
 export type PanelPageId = (typeof PANEL_PAGE_DECLARATIONS)[number]["id"];
+
+/**
+ * Look one page up in the offered list.
+ *
+ * The single reading of {@link PANEL_PAGE_DECLARATIONS}, because two callers
+ * check an id they did not write: the page command takes one from the palette or
+ * a sidebar row, and a document's page request takes one from a message. Two
+ * lookups would be two answers to "is this page one we can draw", and the second
+ * would be the one that offered a tab with nothing behind it.
+ *
+ * @param value whatever named a page: a command argument or a message field
+ * @returns the declaration it names, or `undefined` when it names no offered page
+ */
+export function declarationOf(value: unknown): PanelPageDeclaration | undefined {
+  if (typeof value !== "string") return undefined;
+
+  return PANEL_PAGE_DECLARATIONS.find((page) => page.id === value);
+}

@@ -282,18 +282,27 @@ export function openSettingsPanel(): void {
 /**
  * Open one named page through the installed panel opener.
  *
- * The one implementation the palette, the page picker and the sidebar row share.
- * The command has already checked that the id is one this build offers; what is
- * left is to say what the click meant and let the seam decide whether that is a
- * new tab or a reveal of the one already open.
+ * The one implementation the palette, the page picker, the sidebar row and a
+ * page's own request share. The command has already checked that the id is one
+ * this build offers; what is left is to say what the click meant and let the
+ * seam decide whether that is a new tab or a reveal of the one already open.
+ *
+ * The params travel with the page because a request can name a place inside it
+ * -- the usage section of the context page -- and the panel host reads them for
+ * both of its decisions: which instance this is, and what the document is shown
+ * with.
  *
  * A build with no instance-aware opener logs the refusal instead of falling back
  * to {@link openPanel}: the default page is the conversation, which would put a
  * different page behind the requested name.
  *
  * @param pageId the page to show
+ * @param params the instance and the place inside it, as the page reads them
  */
-export function openPanelPage(pageId: PageId): void {
+export function openPanelPage(
+  pageId: PageId,
+  params: Readonly<Record<string, unknown>> = {},
+): void {
   shellLog?.event("PANEL_PAGE_REQUESTED", { page: pageId, appVersion: APP_VERSION });
 
   if (panelOpener?.openInstance === undefined) {
@@ -305,7 +314,7 @@ export function openPanelPage(pageId: PageId): void {
   }
 
   try {
-    panelOpener.openInstance(pageId, {});
+    panelOpener.openInstance(pageId, params);
   } catch (error) {
     shellLog?.failure("PANEL_OPEN_FAILED", error);
     statusBar?.set("failed");
@@ -480,8 +489,8 @@ export function activate(context: vscode.ExtensionContext): void {
   // registers rather than a second list that could drift from it.
   const pageCommand = createOpenPageCommand({
     locale: vscode.env.language,
-    open: (pageId) => {
-      openPanelPage(pageId);
+    open: (pageId, params) => {
+      openPanelPage(pageId, params);
     },
     log,
   });

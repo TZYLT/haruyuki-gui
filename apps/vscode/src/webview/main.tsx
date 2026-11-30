@@ -52,8 +52,10 @@ import {
 import "./shell.css";
 
 import { applyElementLocale } from "../shared/i18n.js";
+import { openPageRequestMessage } from "../shared/page-messages.js";
 import { createRegistry } from "./registry.js";
-import { PageHost, resolvePageId } from "./page-host.js";
+import { PageHost, resolvePageId, resolvePageParams } from "./page-host.js";
+import { webviewApi } from "./bridge.js";
 import { PanelApprovalsHost } from "./approvals-host.js";
 import { PanelContextReadingHost } from "./context-page-host.js";
 import { PanelQueueCountHost } from "./queue-count-host.js";
@@ -243,6 +245,12 @@ export interface WebviewAppProps {
  *
  * @param title the title the page asked for
  */
+function applyDocumentTitle(title: string): void {
+  if (globalThis.document !== undefined) {
+    globalThis.document.title = title;
+  }
+}
+
 /**
  * Provide the live conversation to the panel's pages.
  *
@@ -278,9 +286,33 @@ function PanelLiveBoundary({
   return <LiveFeedProvider value={value}>{children}</LiveFeedProvider>;
 }
 
-function applyDocumentTitle(title: string): void {
-  if (globalThis.document !== undefined) {
-    globalThis.document.title = title;
+/**
+ * Ask the extension host for another page.
+ *
+ * The panel draws one page in one editor tab, so "open a page" is a new tab, and
+ * only the extension side can create one. The request therefore leaves as a
+ * message and the host answers it by running the page command its palette and
+ * its sidebar row already use -- so a page's own navigation and a click in the
+ * editor reach the same opener instead of two that could disagree about which
+ * pages exist.
+ *
+ * It leaves through the handle the transport acquired, not a second one: a
+ * webview may acquire exactly one, and the second acquisition is the one that
+ * throws.
+ *
+ * @param pageId the page the page asked for
+ * @param params the params it asked for, when it named any
+ */
+function postOpenPageRequest(pageId: string, params: Record<string, unknown> | undefined): void {
+  const handle = webviewApi();
+
+  if (handle === null) return;
+
+  try {
+    handle.postMessage(openPageRequestMessage(pageId, params));
+  } catch {
+    // A disposed panel refuses the message. The tab it belonged to is gone, so
+    // there is nothing left for the request to open into.
   }
 }
 
@@ -295,6 +327,21 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
   const fault = useShellFault();
   const registry = createRegistry();
   const page = pageId ?? resolvePageId();
+
+  // The params the host wrote on the document. Read once, because they are the
+  // document's own: a panel that changed them would be a reload, and this page
+  // was mounted from the HTML that carried them.
+  const params = useMemo(() => resolvePageParams(), []);
+
+  /**
+   * Ask the host for another page.
+   *
+   * Stable, because the page receives it as one of its verbs and a new function
+   * per render would be a new prop every frame.
+   */
+  const openPage = useCallback((nextPageId: string, nextParams?: Record<string, unknown>): void => {
+    postOpenPageRequest(nextPageId, nextParams);
+  }, []);
 
   // One session for the whole panel, not one per provider: two calls would build
   // two listeners over the same channel, and the second would overwrite the
@@ -425,11 +472,12 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
         )}
         <ConversationFeedShell session={transport}>
           {/*
-            No `setTitle` is wired past the document, no `openPage` opens a
-            second panel and no `close` disposes one: all three are verbs the
-            extension host owns, and this build answers them locally (see
-            `page-host.tsx`). They are passed as nothing rather than as empty
-            callbacks so the seam is visible where a later change fills it in.
+            No `setTitle` is wired past the document and no `close` disposes a
+            panel: both are verbs the extension host owns, and this build answers
+            them locally (see `page-host.tsx`). They are passed as nothing rather
+            than as empty callbacks so the seam is visible where a later change
+            fills it in. `openPage` is wired: a page's request for another page
+            leaves as a message and the host answers it with its page command.
           */}
           <PanelTransportHost
             agentId={agentId}
@@ -460,8 +508,10 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
                     <PageHost
                       pageId={page}
                       instanceId={page}
+                      params={params}
                       registry={registry}
                       onTitle={applyDocumentTitle}
+                      onOpenPage={openPage}
                       views={sessionViews}
                       conversationId={conversationId}
                       agentId={agentId}

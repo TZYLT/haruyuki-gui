@@ -144,6 +144,38 @@ describe("panel document", () => {
     expect(() => createWebviewHtml({ ...OPTIONS, pageId: " " })).toThrow(/page id/);
   });
 
+  it("writes the page's params beside its id", () => {
+    const html = createWebviewHtml({
+      ...OPTIONS,
+      pageId: "context",
+      params: { conversationId: "conv-1", section: "usage" },
+    });
+
+    // The other half of what the page draws: a request that named a section has
+    // to land there on the first paint, which only the document can arrange.
+    expect(html).toContain(
+      'data-page-params="{&quot;conversationId&quot;:&quot;conv-1&quot;,&quot;section&quot;:&quot;usage&quot;}"',
+    );
+  });
+
+  it("escapes the params rather than letting them end the attribute", () => {
+    const html = createWebviewHtml({
+      ...OPTIONS,
+      params: { title: '"><script>alert(1)</script>' },
+    });
+
+    // JSON is quotes around untrusted strings, so an unescaped one would end the
+    // attribute and let the rest of the value become markup.
+    expect(html).not.toContain('"><script>');
+    expect(html).not.toContain("<script>alert(1)</script>");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+  });
+
+  it("writes no params attribute when the page has none", () => {
+    expect(createWebviewHtml(OPTIONS)).not.toContain("data-page-params");
+    expect(createWebviewHtml({ ...OPTIONS, params: {} })).not.toContain("data-page-params");
+  });
+
   it("carries the version facts as attributes, not as a script", () => {
     const html = createWebviewHtml(OPTIONS);
 

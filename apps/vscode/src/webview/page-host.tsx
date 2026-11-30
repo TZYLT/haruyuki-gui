@@ -52,11 +52,14 @@ import {
   EmptyState,
   ErrorState,
   NO_APPROVALS_SUBSCRIPTION,
+  NO_CONTEXT_VIEW,
+  NO_CONTEXT_VIEW_SUBSCRIPTION,
   NO_QUEUE_COUNT_SUBSCRIPTION,
   QUEUED_COUNT_UNKNOWN,
   scopeOfApprovalAnswer,
   sessionFactsOf,
   useFrameApprovals,
+  useFrameContextView,
   useFrameQueueCount,
   useT,
   type ApprovalAnswer,
@@ -68,6 +71,7 @@ import {
 import { createRegistry } from "./registry.js";
 import { readPanelVisibility, type PanelVisibility } from "./panel-visibility.js";
 import { DEFAULT_PAGE_ID, PAGE_ID_ATTRIBUTE } from "../shared/page-id.js";
+import { readPageParamsAttribute, PAGE_PARAMS_ATTRIBUTE } from "../shared/page-messages.js";
 import { usePanelSubagents } from "./subagents-host.js";
 import { usePanelTopics } from "./topics-host.js";
 import { usePanelTranscript } from "./transcript-host.js";
@@ -107,40 +111,45 @@ export function resolvePageId(doc?: Document): string {
 }
 
 /**
- * One page instance this panel was asked to show and could not.
+ * Read the params the host wrote on this document.
  *
- * The record exists because `openPage` has to answer with an id even when this
- * build can only draw one page: a page that opened a second one and received
- * nothing would have to invent an id or give up. Keeping the requests here means
- * the answer is the id of a real recorded request, and the host-side work that
- * makes them into panels can replay the list instead of guessing what the user
- * clicked.
+ * The second half of the same channel: a page opened at a section is told so
+ * before it paints, because a params record that arrived as a later message
+ * would draw the page's first view and then scroll the reader's screen under
+ * them. A document with no attribute, or one whose value is not a record, is a
+ * page with no params -- which every page already draws as its first view.
+ *
+ * @param doc the document to read, defaults to the ambient one
+ * @returns the params, empty when the document carries none
  */
-export interface OpenedPage {
-  /** The id handed back to the page that asked. */
-  readonly instanceId: string;
-  /** The page the caller asked for. */
-  readonly pageId: string;
-  /** The params the caller passed with it. */
-  readonly params: Readonly<Record<string, unknown>>;
-}
+export function resolvePageParams(doc?: Document): Readonly<Record<string, unknown>> {
+  const target = doc ?? globalThis.document;
 
-/** Requests `openPage` made, oldest first; see {@link OpenedPage}. */
-const opened: OpenedPage[] = [];
+  return readPageParamsAttribute(target?.documentElement.getAttribute(PAGE_PARAMS_ATTRIBUTE));
+}
 
 /** Source of local instance ids; never persisted, so a counter is enough. */
 let nextLocalInstance = 1;
 
 /**
- * The page openings this panel recorded.
+ * The id a page that asked for another one is handed back.
  *
- * A copy on every call, because the list is module state and a caller that held
- * the array could append to it without going through `openPage`.
+ * A document draws one page in one editor tab, so the tab a request opens is the
+ * extension host's to create, and it exists only after the request has left. The
+ * answer is therefore the request's own id rather than the tab's: a page that
+ * opened a second one receives a value it can keep as a key, and nothing in this
+ * document pretends to know the editor's tab id. The request itself is not kept
+ * -- the extension side is the one place that decides what "open" means, so a
+ * list here would be a copy of that decision nobody reads.
  *
- * @returns the recorded requests, in the order they were made
+ * @returns a non-empty id for the request
  */
-export function readOpenedPages(): readonly OpenedPage[] {
-  return [...opened];
+function nextRequestId(): string {
+  const requestId = `local-${String(nextLocalInstance)}`;
+
+  nextLocalInstance += 1;
+
+  return requestId;
 }
 
 /** Indicator counts by instance id; see {@link PageHost}'s `setBadge`. */
@@ -281,7 +290,7 @@ export interface PageHostProps {
   /** Called when the page overrides its title; the entry maps it to the tab. */
   readonly onTitle?: (title: string) => void;
   /** Called when the page asks for another page; see the default below. */
-  readonly onOpenPage?: (pageId: string, params: Record<string, unknown> | undefined) => string;
+  readonly onOpenPage?: (pageId: string, params: Record<string, unknown> | undefined) => void;
   /** Called when the page asks to be closed. */
   readonly onClose?: () => void;
   /**
@@ -357,22 +366,14 @@ export function PageHost({
 
   const openPage = useCallback(
     (nextPageId: string, nextParams?: Record<string, unknown>): string => {
-      if (onOpenPage !== undefined) return onOpenPage(nextPageId, nextParams);
+      // The host is the one place that can make a tab, so the request goes there
+      // and the id below is this document's own answer to it. Nothing is
+      // recorded here: the extension side holds the panel map, so it is the only
+      // side that can decide whether "open" means a new tab or a reveal, and a
+      // second copy of the requests would be a list nobody reads.
+      onOpenPage?.(nextPageId, nextParams);
 
-      // The default answer for this build: one webview can only show one page,
-      // so the request is recorded and given a local id. This is the seam the
-      // extension side fills in -- it holds the panel map, so it is the only
-      // side that can decide whether "open" means a new panel or a reveal.
-      const request: OpenedPage = {
-        instanceId: `local-${String(nextLocalInstance)}`,
-        pageId: nextPageId,
-        params: nextParams ?? {},
-      };
-
-      nextLocalInstance += 1;
-      opened.push(request);
-
-      return request.instanceId;
+      return nextRequestId();
     },
     [onOpenPage],
   );
@@ -425,6 +426,17 @@ export function PageHost({
   const queuedCount = useSyncExternalStore(
     queueCount?.subscribe ?? NO_QUEUE_COUNT_SUBSCRIPTION,
     queueCount?.get ?? (() => QUEUED_COUNT_UNKNOWN),
+  );
+
+  // The context reading, read the same way. The boundary above this host already
+  // subscribes `view.context` for the panel's conversation and narrows the answer
+  // to the one state a chip can draw, so nothing here asks the core a second
+  // time. `null` adds no `contextView` key to the page's props below, which the
+  // page draws as no chip -- the same drawing a panel with no reading produces.
+  const contextView = useFrameContextView();
+  const shownContextView = useSyncExternalStore(
+    contextView?.subscribe ?? NO_CONTEXT_VIEW_SUBSCRIPTION,
+    contextView?.get ?? (() => NO_CONTEXT_VIEW),
   );
 
   // The three facts this panel now reads beyond the pushed views. Each one adds
@@ -492,6 +504,7 @@ export function PageHost({
             close={close}
             {...(onAnswerApproval === undefined ? {} : { pendingApprovals, onAnswerApproval })}
             {...facts}
+            {...(shownContextView === null ? {} : { contextView: shownContextView })}
           />
         </PageBoundary>
       )}

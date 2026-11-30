@@ -109,7 +109,7 @@ describe("the page command", () => {
     // literal that would be the one English word in a translated editor.
     expect(options?.title).toBe(t("page.frame.tray.label"));
     expect(open).toHaveBeenCalledTimes(1);
-    expect(open).toHaveBeenCalledWith("context");
+    expect(open).toHaveBeenCalledWith("context", {});
   });
 
   it("opens the page a sidebar row names without drawing the picker", async () => {
@@ -123,7 +123,7 @@ describe("the page command", () => {
     // click into two.
     expect(editor.picks).toHaveLength(0);
     expect(open).toHaveBeenCalledTimes(1);
-    expect(open).toHaveBeenCalledWith("context");
+    expect(open).toHaveBeenCalledWith("context", {});
   });
 
   it("opens nothing when the picker is dismissed", async () => {
@@ -151,6 +151,53 @@ describe("the page command", () => {
 
     expect(open).not.toHaveBeenCalled();
     expect(editor.picks).toHaveLength(0);
+    expect(log.events.map(([code]) => code)).toContain("OPEN_PAGE_REFUSED");
+  });
+
+  it("opens a page a document asked for, at the place its params name", async () => {
+    const open = vi.fn();
+
+    createOpenPageCommand({ locale: "en", open });
+
+    // A document cannot create an editor tab, so it posts a request and the
+    // extension side answers it here. The params are the half that says where
+    // inside the page the reader asked to be.
+    await invoke({
+      kind: "page.open",
+      pageId: "context",
+      params: { conversationId: "conv-1", section: "usage" },
+    });
+
+    expect(editor.picks).toHaveLength(0);
+    expect(open).toHaveBeenCalledWith("context", { conversationId: "conv-1", section: "usage" });
+  });
+
+  it("refuses a request naming a page this build does not offer", async () => {
+    const open = vi.fn();
+    const log = quietLog();
+
+    createOpenPageCommand({ locale: "en", open, log });
+
+    await invoke({ kind: "page.open", pageId: "terminal", params: {} });
+
+    // One refusal for both doors: a request is checked against the same table a
+    // palette pick is, so a document cannot open a page the picker would not
+    // offer.
+    expect(open).not.toHaveBeenCalled();
+    expect(log.events.map(([code]) => code)).toContain("OPEN_PAGE_REFUSED");
+  });
+
+  it("refuses a request whose params is not a record", async () => {
+    const open = vi.fn();
+    const log = quietLog();
+
+    createOpenPageCommand({ locale: "en", open, log });
+
+    await invoke({ kind: "page.open", pageId: "context", params: ["section"] });
+
+    // A params list is not a params record: reading it as one would hand the
+    // page a shape its contract never promised.
+    expect(open).not.toHaveBeenCalled();
     expect(log.events.map(([code]) => code)).toContain("OPEN_PAGE_REFUSED");
   });
 

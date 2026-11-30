@@ -366,6 +366,28 @@ describe("extension entry: activation", () => {
     expect(openInstance).toHaveBeenCalledWith("context", {});
   });
 
+  it("opens a page a document asked for, at the place its params name", async () => {
+    extension.activate(context() as never);
+
+    const openInstance = vi.fn();
+
+    extension.setPanelOpener({ open: vi.fn(), openInstance });
+
+    // A document posts this message when a page asks for another page; the
+    // command is what turns it into a tab, so the params have to survive the
+    // whole way from the message to the opener.
+    await editor.commands.get("haruyuki.openPage")?.({
+      kind: "page.open",
+      pageId: "context",
+      params: { conversationId: "conv-1", section: "usage" },
+    });
+
+    expect(openInstance).toHaveBeenCalledWith("context", {
+      conversationId: "conv-1",
+      section: "usage",
+    });
+  });
+
   it("points the status bar at the same command", () => {
     extension.activate(context() as never);
 

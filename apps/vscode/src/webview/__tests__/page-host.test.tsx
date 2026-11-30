@@ -5,9 +5,9 @@
  * The panel has no dock, so this component is the one place the page contract is
  * assembled. What these cases pin is that the verbs do what the contract says
  * rather than just existing: a title override reaches the injected callback, a
- * badge is stored where a host can read it, an opening is recorded and answered
- * with an id, a close reaches its callback, and one broken page does not take the
- * rest of the document with it.
+ * badge is stored where a host can read it, an opening reaches the injected
+ * opener and is answered with an id, a close reaches its callback, and one broken
+ * page does not take the rest of the document with it.
  *
  * A probe page is registered into a registry of the test's own rather than the
  * panel's: the real pages are the shared layer's and testing them here would test
@@ -23,8 +23,9 @@ import { LocaleProvider, createPageRegistry, type PageProps } from "@haruyuki/ui
 import { FrameApprovalsProvider, type PageApprovalsProps } from "@haruyuki/ui";
 import type { ApprovalEntity } from "@haruyuki/protocol";
 
-import { PageHost, readBadge, readOpenedPages } from "../page-host.js";
+import { PageHost, readBadge, resolvePageParams } from "../page-host.js";
 import { readPanelVisibility } from "../panel-visibility.js";
+import { PAGE_PARAMS_ATTRIBUTE } from "../../shared/page-messages.js";
 
 /** One waiting request, as `view.pendingApprovals` hands it over. */
 const APPROVAL: ApprovalEntity = {
@@ -86,13 +87,16 @@ function mount(element: ReactElement): ReturnType<typeof render> {
 /** A page that publishes every verb it was given as a button. */
 function ProbePage(props: PageProps): ReactElement {
   const [title, setTitle] = useState("");
+  const [requestId, setRequestId] = useState("");
 
   return (
     <div>
       <output data-testid="instance">{props.instanceId}</output>
       <output data-testid="flags">{`${String(props.active)}/${String(props.visible)}`}</output>
       <output data-testid="param">{String(props.params["greeting"] ?? "")}</output>
+      <output data-testid="section">{String(props.params["section"] ?? "")}</output>
       <output data-testid="title">{title}</output>
+      <output data-testid="request-id">{requestId}</output>
       <button
         type="button"
         onClick={() => {
@@ -108,8 +112,14 @@ function ProbePage(props: PageProps): ReactElement {
       <button type="button" onClick={() => props.close()}>
         close
       </button>
-      <button type="button" onClick={() => props.openPage("patterns")}>
+      <button type="button" onClick={() => setRequestId(props.openPage("patterns"))}>
         open
+      </button>
+      <button
+        type="button"
+        onClick={() => setRequestId(props.openPage("context", { section: "usage" }))}
+      >
+        open-section
       </button>
     </div>
   );
@@ -282,24 +292,28 @@ describe("PageHost", () => {
     expect(answers).toEqual([{ kind: "deny", requestId: "req-1" }]);
   });
 
-  it("records an opening and answers with an id a page can keep", () => {
-    const before = readOpenedPages().length;
-
+  it("answers an opening with an id a page can keep, without recording the request", () => {
     mount(<PageHost pageId="probe" instanceId="panel-1" registry={createTestRegistry()} />);
 
     fireEvent.click(screen.getByRole("button", { name: "open" }));
 
-    const opened = readOpenedPages();
+    // The editor creates the tab, and it exists only after the request has left,
+    // so this document cannot name it. What the page receives is an id for the
+    // request -- never an empty string, because a page that opened a second one
+    // has to be able to name it without inventing a value.
+    const first = screen.getByTestId("request-id").textContent;
 
-    expect(opened).toHaveLength(before + 1);
-    expect(opened.at(-1)?.pageId).toBe("patterns");
-    // A real id rather than an empty string: a page that opened a second one has
-    // to be able to name it without inventing a value.
-    expect(opened.at(-1)?.instanceId).not.toBe("");
+    expect(first).not.toBe("");
+
+    // Two requests are two ids: a page that keeps them apart needs the second one
+    // to differ from the first.
+    fireEvent.click(screen.getByRole("button", { name: "open" }));
+
+    expect(screen.getByTestId("request-id").textContent).not.toBe(first);
   });
 
-  it("prefers the injected opener so the host decides what 'open' means", () => {
-    const onOpenPage = vi.fn(() => "panel-2");
+  it("hands the injected opener the page and the params the page named", () => {
+    const onOpenPage = vi.fn();
 
     mount(
       <PageHost
@@ -313,6 +327,35 @@ describe("PageHost", () => {
     fireEvent.click(screen.getByRole("button", { name: "open" }));
 
     expect(onOpenPage).toHaveBeenCalledWith("patterns", undefined);
+
+    // The params are how a page names a place inside the one it opens -- the
+    // usage section of the context page -- so they have to reach the host
+    // unchanged rather than being folded into the page id.
+    fireEvent.click(screen.getByRole("button", { name: "open-section" }));
+
+    expect(onOpenPage).toHaveBeenLastCalledWith("context", { section: "usage" });
+  });
+
+  it("reads the params the host wrote on the document", () => {
+    document.documentElement.setAttribute(
+      PAGE_PARAMS_ATTRIBUTE,
+      JSON.stringify({ conversationId: "conv-1", section: "usage" }),
+    );
+
+    expect(resolvePageParams(document)).toEqual({ conversationId: "conv-1", section: "usage" });
+
+    // A document that names none is a page with no params, which every page
+    // draws as its ordinary first view -- never a crash on a missing attribute.
+    document.documentElement.removeAttribute(PAGE_PARAMS_ATTRIBUTE);
+
+    expect(resolvePageParams(document)).toEqual({});
+
+    // A value this shell did not write is not a record: the page still opens.
+    document.documentElement.setAttribute(PAGE_PARAMS_ATTRIBUTE, "{not json");
+
+    expect(resolvePageParams(document)).toEqual({});
+
+    document.documentElement.removeAttribute(PAGE_PARAMS_ATTRIBUTE);
   });
 
   it("reaches the close callback it was given", () => {
