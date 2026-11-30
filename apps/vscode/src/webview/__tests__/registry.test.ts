@@ -12,8 +12,15 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { PAGE_IDS, unknownPageDefinitions } from "@haruyuki/ui";
+import {
+  contextPage,
+  conversationPage,
+  PAGE_IDS,
+  patternsPage,
+  unknownPageDefinitions,
+} from "@haruyuki/ui";
 
+import { PANEL_PAGE_DECLARATIONS } from "../../shared/panel-pages.js";
 import { PANEL_PAGES, createRegistry } from "../registry.js";
 
 describe("createRegistry", () => {
@@ -23,9 +30,35 @@ describe("createRegistry", () => {
     expect(registry.list().map((page) => page.id)).toEqual([
       "conversation",
       "patterns",
+      "context",
       "settings",
     ]);
-    expect(PANEL_PAGES.map((page) => page.id)).toEqual(["conversation", "patterns"]);
+    expect(PANEL_PAGES.map((page) => page.id)).toEqual(["conversation", "patterns", "context"]);
+  });
+
+  it("names the context page the way the shared catalogue does", () => {
+    // The id and the title are the page's identity, not this shell's: the
+    // picker row and the editor tab read the same catalogue key the shared body
+    // does, so the page cannot appear under one name here and another in the
+    // desktop frame.
+    const registered = createRegistry().get("context");
+
+    expect(registered?.id).toBe(contextPage.id);
+    expect(registered?.titleKey).toBe(contextPage.titleKey);
+    expect(PAGE_IDS).toContain(contextPage.id);
+  });
+
+  it("keeps every declaration and its definition in agreement", () => {
+    // The declarations are what the extension host reads, and the definitions are
+    // what the webview mounts. A key edited on one side only would title a tab
+    // one way and label its picker row another, which no type can catch.
+    const definitions = new Map(
+      [conversationPage, patternsPage, contextPage].map((page) => [page.id, page]),
+    );
+
+    for (const declaration of PANEL_PAGE_DECLARATIONS) {
+      expect(definitions.get(declaration.id)?.titleKey, declaration.id).toBe(declaration.titleKey);
+    }
   });
 
   it("is idempotent: asking twice neither throws nor re-registers", () => {
@@ -33,7 +66,7 @@ describe("createRegistry", () => {
     const second = createRegistry();
 
     expect(second).toBe(first);
-    expect(second.list()).toHaveLength(3);
+    expect(second.list()).toHaveLength(4);
   });
 
   it("stays inside the frozen page catalogue", () => {
@@ -61,6 +94,6 @@ describe("createRegistry", () => {
 
     // A copy per call: the order the page picker reads is the registry's, not a
     // caller's array.
-    expect(createRegistry().list()).toHaveLength(3);
+    expect(createRegistry().list()).toHaveLength(4);
   });
 });

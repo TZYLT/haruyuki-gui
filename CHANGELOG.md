@@ -28,6 +28,10 @@ exists for it yet.
 
 ### Added
 
+- **A page picker in VS Code.** `Haruyuki: Open Haruyuki Page` lists the pages
+  this build can show and opens the chosen one. The context and cost page also
+  has a row in the sidebar, so it can be reached without the command palette.
+
 - **A page launcher strip in Desktop.** The window's leftmost column now holds
   fixed page entry points: the terminal and settings. Clicking an entry whose
   page is already open brings its tab forward instead of opening a second copy.

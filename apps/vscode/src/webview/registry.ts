@@ -3,8 +3,8 @@
  *
  * The panel shows one page at a time, and the editor is the dock, so the set here
  * is not "every page a layout document might name" but "the pages this webview
- * has a body for". Two entries, and both are the shared page layer's own
- * definitions: the panel contributes the host, never a second copy of a page.
+ * has a body for". Every entry is the shared page layer's own definition: the
+ * panel contributes the host, never a second copy of a page.
  *
  * Why the registry is built once per module instance
  *
@@ -15,13 +15,26 @@
  *   and hands the same one out afterwards, so a hot reload that re-runs a module
  *   asking for it cannot register a second time.
  *
- * Why only these two pages
+ * Why only these pages
  *
  *   A page is registered when this shell can name a body for it. The navigation
- *   rail, the file tree, the memory browser, the viewer and the settings pages
- *   are declared in the shared catalogue but have no body here yet; registering
- *   one would put an id in the panel's picker that draws nothing. Registering a
- *   page is therefore a statement about this build, not about the catalogue.
+ *   rail, the file tree, the memory browser and the viewer are declared in the
+ *   shared catalogue but have no body here yet; registering one would put an id
+ *   in the panel's picker that draws nothing. Registering a page is therefore a
+ *   statement about this build, not about the catalogue.
+ *
+ *   The order is not repeated here. {@link PANEL_PAGE_DECLARATIONS} is the one
+ *   list the extension host reads too -- it labels the picker rows and titles the
+ *   editor tabs -- so a page added there appears in all three places at once and
+ *   a page missing from the map below is a compile error rather than a picker row
+ *   that opens a tab drawing the unknown-page placeholder.
+ *
+ * Why the context page carries a wrapper
+ *
+ *   Its body reads the figures from a provider, and a body drawn without one
+ *   throws rather than inventing zeroes. The shell's provider arrives through
+ *   `./context-page-host.js`; the definition, its id and its title stay the
+ *   shared page's.
  *
  * Module scope is the right lifetime because a webview document is one panel
  * session: a reload gets a fresh module instance and a fresh registry, which is
@@ -29,6 +42,7 @@
  */
 
 import {
+  contextPage,
   conversationPage,
   createPageRegistry,
   patternsPage,
@@ -37,7 +51,9 @@ import {
   type PageRegistry,
 } from "@haruyuki/ui";
 
+import { PANEL_PAGE_DECLARATIONS, type PanelPageId } from "../shared/panel-pages.js";
 import { SETTINGS_PAGE_AVAILABLE } from "../shared/settings-panel.js";
+import { withContextPageData } from "./context-page-host.js";
 import { withSettingsHome } from "./settings-page-host.js";
 
 /** Built on the first request; `null` until then so a failure is not cached. */
@@ -79,8 +95,23 @@ export function createRegistry(): PageRegistry {
  *
  * Registration order is the reading order the registry preserves, so the
  * conversation -- the page a user comes for -- comes first and the gallery,
- * which is a reference sheet, after it. The settings page is not here: it is
- * registered by {@link createRegistry} only when this host has a page to open,
- * so a build without one does not advertise a tab it cannot draw.
+ * which is a reference sheet, after it; the context page follows it because it
+ * reads one conversation. The settings page is not here: it is registered by
+ * {@link createRegistry} only when this host has a page to open, so a build
+ * without one does not advertise a tab it cannot draw.
+ *
+ * The declarations are the source of the ids, and this map is the source of the
+ * bodies. Typing it as a total record over the declared ids is what makes the two
+ * lists impossible to grow apart: a new declaration without a body does not
+ * compile, and a removed one leaves an excess property.
  */
-export const PANEL_PAGES: readonly PageDefinition[] = [conversationPage, patternsPage];
+const PANEL_PAGE_DEFINITIONS: Readonly<Record<PanelPageId, PageDefinition>> = {
+  conversation: conversationPage,
+  patterns: patternsPage,
+  context: withContextPageData(contextPage),
+};
+
+/** The pages every build draws, in declaration order. */
+export const PANEL_PAGES: readonly PageDefinition[] = PANEL_PAGE_DECLARATIONS.map(
+  (page) => PANEL_PAGE_DEFINITIONS[page.id],
+);

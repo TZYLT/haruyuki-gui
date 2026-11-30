@@ -15,7 +15,8 @@
  *   and open nothing, which is why the seam stays optional.
  *
  * The activity bar opens the native conversation tree. Its launcher opens the
- * primary conversation, and its conversation rows ask for a target column.
+ * primary conversation, its page row opens the context page through the same
+ * command the palette uses, and its conversation rows ask for a target column.
  */
 
 import { mkdirSync } from "node:fs";
@@ -23,7 +24,7 @@ import { homedir } from "node:os";
 
 import * as vscode from "vscode";
 
-import type { PageId } from "@haruyuki/ui";
+import { createTranslator, type PageId } from "@haruyuki/ui";
 
 import { createController, type Controller, type ControllerEditor } from "./host/controller.js";
 import { createConversationTree } from "./host/conversation-tree.js";
@@ -31,7 +32,8 @@ import { createVSCodeEngineSettings } from "./host/engine-source.js";
 import { createVSCodeHomeSettings } from "./host/home-settings.js";
 import { createLifecycle, type Lifecycle, type LifecycleCoreHost } from "./host/lifecycle.js";
 import { createShellLog, type ShellLog } from "./host/log.js";
-import { createPanelHost, type PanelLinkFactory } from "./host/panel.js";
+import { createOpenPageCommand } from "./host/open-page-command.js";
+import { createPanelHost, type PanelLinkFactory, type PanelTitles } from "./host/panel.js";
 import { createStatusBar, type StatusBar } from "./host/status.js";
 import {
   COMMAND_OPEN_PANEL,
@@ -40,6 +42,7 @@ import {
   OUTPUT_CHANNEL_NAME,
   VIEW_LAUNCHER,
 } from "./shared/channels.js";
+import { PANEL_PAGE_DECLARATIONS } from "./shared/panel-pages.js";
 import { APP_VERSION } from "./shared/version.js";
 
 /**
@@ -277,6 +280,57 @@ export function openSettingsPanel(): void {
 }
 
 /**
+ * Open one named page through the installed panel opener.
+ *
+ * The one implementation the palette, the page picker and the sidebar row share.
+ * The command has already checked that the id is one this build offers; what is
+ * left is to say what the click meant and let the seam decide whether that is a
+ * new tab or a reveal of the one already open.
+ *
+ * A build with no instance-aware opener logs the refusal instead of falling back
+ * to {@link openPanel}: the default page is the conversation, which would put a
+ * different page behind the requested name.
+ *
+ * @param pageId the page to show
+ */
+export function openPanelPage(pageId: PageId): void {
+  shellLog?.event("PANEL_PAGE_REQUESTED", { page: pageId, appVersion: APP_VERSION });
+
+  if (panelOpener?.openInstance === undefined) {
+    shellLog?.write(
+      "the page is not wired in this build: no instance-aware panel opener is installed, so the command did nothing",
+    );
+
+    return;
+  }
+
+  try {
+    panelOpener.openInstance(pageId, {});
+  } catch (error) {
+    shellLog?.failure("PANEL_OPEN_FAILED", error);
+    statusBar?.set("failed");
+  }
+}
+
+/**
+ * The tab title of every page this build draws.
+ *
+ * Read from the same declarations the picker lists, so a row and its tab cannot
+ * name one page differently. The sentence itself is the shared catalogue's,
+ * translated in the editor's language: a literal here would be the one English
+ * word in a translated editor.
+ *
+ * @param locale `vscode.env.language`
+ * @returns the titles, keyed by page id
+ */
+function panelTitles(locale: string): PanelTitles {
+  const t = createTranslator(locale);
+  const entries = PANEL_PAGE_DECLARATIONS.map((page) => [page.id, t(page.titleKey)] as const);
+
+  return Object.fromEntries(entries);
+}
+
+/**
  * The page a second panel shows.
  *
  * The conversation, because that is the only page this shell can show twice: its
@@ -420,6 +474,18 @@ export function activate(context: vscode.ExtensionContext): void {
     openSettingsPanel();
   });
 
+  // The palette's "which page?" and the sidebar row's "this page" are one
+  // command; the row hands it an id, the palette hands it nothing. It reads the
+  // shared declarations, so the pages it offers are the pages the registry
+  // registers rather than a second list that could drift from it.
+  const pageCommand = createOpenPageCommand({
+    locale: vscode.env.language,
+    open: (pageId) => {
+      openPanelPage(pageId);
+    },
+    log,
+  });
+
   // The assembly itself. Built here but started later: constructing it builds a
   // host port, a secret store and two subscriptions, and starts no process, so
   // activation still costs nothing and the seam is filled by the time any entry
@@ -456,6 +522,9 @@ export function activate(context: vscode.ExtensionContext): void {
       createPanelHost({
         extensionUri: context.extensionUri,
         language: vscode.env.language,
+        // The tab and the picker row name one page the same way; the sentences
+        // are the shared catalogue's, not literals in this file.
+        titles: panelTitles(vscode.env.language),
         log: (code, fields) => log.event(code, fields),
         createLink: link,
       }),
@@ -489,6 +558,7 @@ export function activate(context: vscode.ExtensionContext): void {
     command,
     besideCommand,
     settingsCommand,
+    pageCommand,
     ...createConversationTree(controller, createLauncherItem),
   );
 }

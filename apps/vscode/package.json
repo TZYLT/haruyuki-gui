@@ -16,6 +16,7 @@
   "activationEvents": [
     "onCommand:haruyuki.openPanel",
     "onCommand:haruyuki.openPanelBeside",
+    "onCommand:haruyuki.openPage",
     "onCommand:haruyuki.openSettings",
     "onView:haruyuki.launcher"
   ],
@@ -28,6 +29,10 @@
       {
         "command": "haruyuki.openPanelBeside",
         "title": "Open Haruyuki Panel in a New Column"
+      },
+      {
+        "command": "haruyuki.openPage",
+        "title": "Open Haruyuki Page"
       },
       {
         "command": "haruyuki.openSettings",

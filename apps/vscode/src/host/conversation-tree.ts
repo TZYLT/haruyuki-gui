@@ -3,6 +3,7 @@ import type { ConversationListRow } from "@haruyuki/core";
 import { createTranslator } from "@haruyuki/ui";
 
 import type { Controller } from "./controller-contract.js";
+import { COMMAND_OPEN_PAGE, CONTEXT_PAGE_DECLARATION } from "../shared/panel-pages.js";
 import { VIEW_LAUNCHER } from "../shared/channels.js";
 
 const OPEN_CONVERSATION = "haruyuki.selectConversation";
@@ -60,6 +61,39 @@ export function createConversationTree(
     return new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.None);
   }
 
+  /**
+   * The one page entry the launcher view contributes.
+   *
+   * A tree row rather than a second webview: the editor's own tree gives a row a
+   * label, a tooltip, a keyboard path and a click command for free, and this
+   * build's sidebar is the conversation list, not the dock. The row is always
+   * present -- unlike a conversation row it does not wait for the engine -- so
+   * the page is reachable when the engine is down, which is exactly when its
+   * "unavailable" reading is what the reader needs to see.
+   *
+   * The command arguments carry the page id, so the click and the palette open
+   * the page through the one command and one list.
+   *
+   * @returns the context page's row
+   */
+  function contextEntry(): vscode.TreeItem {
+    const title = t(CONTEXT_PAGE_DECLARATION.titleKey);
+    const entry = item(title);
+
+    // An id of its own, because the row is not a conversation: `TreeView` keys
+    // expansion and selection by it, and a collision with a conversation's JSON
+    // id would make one row stand in for the other.
+    entry.id = `page:${CONTEXT_PAGE_DECLARATION.id}`;
+    entry.tooltip = title;
+    entry.command = {
+      command: COMMAND_OPEN_PAGE,
+      title,
+      arguments: [CONTEXT_PAGE_DECLARATION.id],
+    };
+
+    return entry;
+  }
+
   const open = vscode.commands.registerCommand(
     OPEN_CONVERSATION,
     async (row: ConversationListRow) => {
@@ -103,7 +137,7 @@ export function createConversationTree(
       getChildren(element: vscode.TreeItem | undefined): vscode.TreeItem[] {
         if (element !== undefined) return [];
 
-        const items = [launcher()];
+        const items = [launcher(), contextEntry()];
 
         for (const row of rows) {
           const title =

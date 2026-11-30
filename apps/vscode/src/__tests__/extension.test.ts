@@ -27,7 +27,7 @@ interface Recorded {
 const editor = {
   calls: [] as Recorded[],
   /** Command id -> handler, as `registerCommand` would have wired them. */
-  commands: new Map<string, (...args: never[]) => unknown>(),
+  commands: new Map<string, (...args: unknown[]) => unknown>(),
   /** The options `createTreeView` received, so the provider is inspectable. */
   treeView: undefined as unknown,
   /** Every `StatusBarItem` created, in order. */
@@ -207,7 +207,7 @@ vi.mock("vscode", () => {
       },
     },
     commands: {
-      registerCommand(command: string, callback: (...args: never[]) => unknown) {
+      registerCommand(command: string, callback: (...args: unknown[]) => unknown) {
         editor.calls.push({ member: "registerCommand", args: [command] });
         editor.commands.set(command, callback);
 
@@ -225,6 +225,8 @@ vi.mock("vscode", () => {
     },
   };
 });
+
+import { createTranslator } from "@haruyuki/ui";
 
 import * as extension from "../extension.js";
 
@@ -288,6 +290,7 @@ describe("extension entry: activation", () => {
     // Positive half: it did register the entry points, so "nothing" is not the
     // vacuous reading of an empty call log.
     expect(editor.commands.has("haruyuki.openPanel")).toBe(true);
+    expect(editor.commands.has("haruyuki.openPage")).toBe(true);
     expect(editor.commands.has("haruyuki.openSettings")).toBe(true);
     expect(called(["createTreeView"])).toHaveLength(1);
   });
@@ -329,7 +332,7 @@ describe("extension entry: activation", () => {
       .treeDataProvider;
     const items = provider.getChildren(undefined);
 
-    expect(items).toHaveLength(1);
+    expect(items).toHaveLength(2);
 
     const item = provider.getTreeItem(items[0]);
 
@@ -337,6 +340,30 @@ describe("extension entry: activation", () => {
     // icon selects a label and opens nothing.
     expect(item.command?.command).toBe("haruyuki.openPanel");
     expect(provider.getChildren(items[0])).toEqual([]);
+  });
+
+  it("contributes one sidebar row that opens the context page", async () => {
+    extension.activate(context() as never);
+
+    const provider = (editor.treeView as { treeDataProvider: TreeDataProviderLike })
+      .treeDataProvider;
+    const entry = provider.getTreeItem(provider.getChildren(undefined)[1]);
+    const command = entry.command;
+
+    expect(entry.label).toBe(createTranslator("zh-cn")("page.context.title"));
+    expect(command?.command).toBe("haruyuki.openPage");
+    expect(command?.arguments).toEqual(["context"]);
+
+    const openInstance = vi.fn();
+
+    extension.setPanelOpener({ open: vi.fn(), openInstance });
+
+    // The row is the entry point, so the test presses it the way the tree does:
+    // the same command id and the same arguments the item carries.
+    await editor.commands.get(command?.command ?? "")?.(...(command?.arguments ?? []));
+
+    expect(openInstance).toHaveBeenCalledTimes(1);
+    expect(openInstance).toHaveBeenCalledWith("context", {});
   });
 
   it("points the status bar at the same command", () => {
@@ -351,8 +378,9 @@ describe("extension entry: activation", () => {
 
     extension.activate(ctx as never);
 
-    // Two panel commands, settings, the tree's own pieces, and subscriptions.
-    expect(ctx.subscriptions).toHaveLength(11);
+    // Two panel commands, the page picker, settings, the tree's own pieces, and
+    // subscriptions.
+    expect(ctx.subscriptions).toHaveLength(12);
     expect(editor.channels).toHaveLength(1);
   });
 
@@ -591,7 +619,8 @@ describe("extension entry: the second column", () => {
 /** The parts of `TreeDataProvider` this test calls. */
 interface TreeDataProviderLike {
   getTreeItem(element: unknown): {
-    command?: { command: string };
+    readonly label: string;
+    readonly command?: { command: string; arguments?: unknown[] };
   };
   getChildren(element: unknown): unknown[];
 }
