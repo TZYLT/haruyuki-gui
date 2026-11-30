@@ -30,6 +30,7 @@ import { resetWebviewApi } from "../bridge.js";
 import { CONTEXT_READING_INSTANCE_ID, PanelContextReadingHost } from "../context-page-host.js";
 import { PageHost } from "../page-host.js";
 import { createSessionViews } from "../session-views.js";
+import { createPanelUsage } from "../usage-view.js";
 
 /** One `session.view` frame, as the core sends it. */
 function viewFrame(value: unknown, revision: number, conversationId = "conv-1"): string {
@@ -89,6 +90,9 @@ function realRegistry(): PageRegistry {
   return registry;
 }
 
+/** A usage store with no agent: this file grades the chip. */
+const USAGE_STUB = createPanelUsage({ post: () => undefined, frames: () => () => undefined });
+
 /** Mount the page host under the context-reading boundary. */
 function mountShell(
   views: ReturnType<typeof createSessionViews>,
@@ -96,7 +100,12 @@ function mountShell(
 ): ReturnType<typeof render> {
   return render(
     <LocaleProvider locale="en">
-      <PanelContextReadingHost views={views} conversationId={conversationId}>
+      <PanelContextReadingHost
+        views={views}
+        conversationId={conversationId}
+        agentId={null}
+        usage={USAGE_STUB}
+      >
         <PageHost pageId="conversation" instanceId="conversation" registry={realRegistry()} />
       </PanelContextReadingHost>
     </LocaleProvider>,

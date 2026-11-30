@@ -4,12 +4,17 @@
  *
  * ## Why this module exists
  *
- * The reading crosses three layers (engine receipt, main process state, page
- * contract), and a decision about what the number *means* is easy to spread
+ * The reading crosses three layers (engine receipt, the state a shell holds,
+ * page contract), and a decision about what the number *means* is easy to spread
  * across all three: the sum in the transport, the grain in the host, the wording
  * in the page. Then a single change to the meaning is three edits in three
  * files, and the two that were missed are the ones nobody tests. So every such
- * decision is here, and the transport and the host only consume it.
+ * decision is here, and both shells' transports and hosts only consume it.
+ *
+ * This module lives in the shared page package rather than in either shell for
+ * that reason: the desktop window and the editor panel draw the same section
+ * from the same reading, and two copies of the sum would eventually print two
+ * different totals for one engine.
  *
  * ## The grain is agent-cumulative, and that is a temporary decision
  *
@@ -49,7 +54,7 @@
  * is a reading, not something this layer or the page could compute.
  */
 
-import type { UsageState } from "@haruyuki/ui";
+import type { UsageState } from "./contract.js";
 
 /** The scope this build labels the figure with. Temporary until upstream is compared. */
 export type UsageGrain = "agent";

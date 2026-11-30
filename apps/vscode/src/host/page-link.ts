@@ -43,6 +43,7 @@ import { createConversationChannel } from "./conversation-channel.js";
 import { createCompactionChannel } from "./compaction-channel.js";
 import { createTopicChannel } from "./topic-channel.js";
 import { createPanelSessionChannel } from "./session-channel.js";
+import { createUsageChannel } from "./usage-channel.js";
 import type { CoreHost } from "./core-host.js";
 import type { PanelDraftSync } from "./draft-sync.js";
 import type { PanelLink } from "./panel.js";
@@ -231,6 +232,14 @@ export function createPageLink(
     identity: () => deps.conversation.identity,
   });
 
+  // 5b. The usage read. A page asks by message kind and the child answers from
+  //     the aggregate the session store holds there; the answer travels back as
+  //     a control frame through the forwarder above.
+  const usageChannel = createUsageChannel({
+    request: (payload) => deps.core.sessionRequest(payload),
+    log: pathLog,
+  });
+
   // A child that was replaced has an empty store, so every subscription this
   // document holds has to be said again to the new process. The transition into
   // `ready` is that moment; a `ready` that does not follow a start (a repeated
@@ -245,6 +254,11 @@ export function createPageLink(
     if (phase !== "ready" || wasReady) return;
 
     sessionChannel.replay();
+
+    // The child that just started has an empty usage store too, so the reading
+    // this document was drawing is not a fact about it. Asking again is what
+    // replaces it instead of leaving the previous child's numbers on screen.
+    usageChannel.replay();
   });
 
   // 6. The topic route. A capability rather than a selector, so it cannot ride
@@ -489,6 +503,9 @@ export function createPageLink(
       // A page asks for session state it is not being pushed: the request goes to
       // the child, and the answer comes back as a frame through the forwarder.
       sessionChannel.receive(raw);
+
+      // A page asks for one agent's usage, which the child's session store holds.
+      usageChannel.receive(raw);
 
       // A page asks for one conversation's topic boundaries: a capability's
       // answer, which only this process may name.

@@ -8,8 +8,9 @@
  * has answered yet, or the read failed with the engine's own sentence. A store
  * that reduced the answer to "a total" would have to spell those two as zero or
  * as undefined, and either spelling is a lie the page would then draw. So the
- * snapshot keeps the arm, and the page's own arm is chosen from it in one place
- * (`usage-presentation.ts`).
+ * snapshot keeps the arm, and the page's own arm is chosen from it in one place:
+ * the shared `usage-presentation` module both shells consume, beside the
+ * narrowing every shell applies to the payload it receives.
  *
  * ## Why a failed transport hides the section
  *
@@ -34,14 +35,15 @@
  * shell without this channel looks exactly as it did before.
  */
 
-import type { UsageState } from "@haruyuki/ui";
+import {
+  readUsageReply,
+  readUsageSnapshot,
+  usagePresentationOf,
+  type UsageSnapshot,
+  type UsageState,
+} from "@haruyuki/ui";
 
 import { USAGE_CHANNELS } from "../shared/bridge.js";
-import {
-  usagePresentationOf,
-  type UsageCounterReading,
-  type UsageSnapshot,
-} from "./usage-presentation.js";
 
 /** The slice of the preload surface this module uses. */
 export interface UsageBridgeSurface {
@@ -71,131 +73,6 @@ export interface UsageViewStore {
   retry(): void;
   /** Release the push subscription; the store is inert afterwards. */
   dispose(): void;
-}
-
-/** A plain record, or `null`. */
-function recordOf(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-/** A reported counter, or `null`: zero is a measurement, a negative is not. */
-function amountOf(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
-}
-
-/**
- * The money estimate a reading carried, or `null`.
- *
- * Two shapes mean "no price": the engine omitted the split entirely, or it priced
- * the turn at zero. Both are flattened to `null` here because the page's only
- * decision is whether a cost row exists, and a zero it would have to explain is
- * worse than a row nobody draws. A malformed split is treated the same way rather
- * than failing the reading: the token figures are the reason the section exists,
- * and a cost object the transport mangled must not take them down with it.
- *
- * @param value the raw `totals.cost` member
- * @returns the total to draw, or `null`
- */
-function costOf(value: unknown): number | null {
-  const split = recordOf(value);
-
-  if (split === null) return null;
-
-  const total = amountOf(split["total"]);
-
-  return total !== null && total > 0 ? total : null;
-}
-
-/**
- * Narrow one reading as the main process sent it.
- *
- * The main process already decoded the engine's receipt, so this is a shape
- * check at the process boundary rather than a second parse. A payload it cannot
- * narrow is `null`, never a zeroed reading: `read` is the only arm that carries
- * a number, and every number in it came across.
- *
- * @param value the untrusted state payload
- * @returns the snapshot, or `null` when the payload is not one
- */
-export function readUsageSnapshot(value: unknown): UsageSnapshot | null {
-  const state = recordOf(value);
-
-  if (state === null) return null;
-
-  const agentId = state["agentId"];
-
-  if (typeof agentId !== "string" || agentId === "") return null;
-
-  const status = state["status"];
-
-  if (status === "never-read") return { status: "never-read", agentId };
-
-  if (status === "failed") {
-    const failure = recordOf(state["failure"]);
-    const message = failure?.["message"];
-
-    return typeof message === "string" && message !== ""
-      ? { status: "failed", agentId, message }
-      : null;
-  }
-
-  if (status !== "read") return null;
-
-  const reading = recordOf(state["reading"]);
-  const totals = reading === null ? null : recordOf(reading["totals"]);
-
-  if (totals === null) return null;
-
-  const prompt = amountOf(totals["prompt"]);
-  const cachedInput = amountOf(totals["cachedInput"]);
-  const cacheWrite = amountOf(totals["cacheWrite"]);
-  const completion = amountOf(totals["completion"]);
-  const reasoning = amountOf(totals["reasoning"]);
-
-  if (
-    prompt === null ||
-    cachedInput === null ||
-    cacheWrite === null ||
-    completion === null ||
-    reasoning === null
-  ) {
-    return null;
-  }
-
-  const counters: UsageCounterReading = {
-    prompt,
-    cachedInput,
-    cacheWrite,
-    completion,
-    reasoning,
-    // Cost is read but never required: the engine omits the split when it has no
-    // price for the model, and a reading it priced at nothing arrives as zero.
-    // Neither is a reason to throw the whole reading away -- the token figures
-    // are still true -- so both become `null`, which the page draws as "no cost
-    // row" rather than as a free turn.
-    cost: costOf(totals["cost"]),
-  };
-
-  return { status: "read", agentId, totals: counters };
-}
-
-/**
- * Read one answer from either channel.
- *
- * @param value the untrusted reply
- * @param agentId the agent the caller asked about
- * @returns the snapshot, or `null` when the reply is a refusal or names another agent
- */
-function snapshotOfReply(value: unknown, agentId: string): UsageSnapshot | null {
-  const reply = recordOf(value);
-
-  if (reply === null || reply["ok"] !== true) return null;
-
-  const snapshot = readUsageSnapshot(reply["state"]);
-
-  return snapshot !== null && snapshot.agentId === agentId ? snapshot : null;
 }
 
 /**
@@ -281,7 +158,7 @@ export function createUsageViewStore(options: UsageViewStoreOptions): UsageViewS
 
       if (disposed || generation !== attempt) return;
 
-      const snapshot = snapshotOfReply(reply, target);
+      const snapshot = readUsageReply(reply, target);
 
       if (snapshot === null) {
         log("usage.state.refused");
@@ -348,7 +225,7 @@ export function createUsageViewStore(options: UsageViewStoreOptions): UsageViewS
 
           if (disposed || generation !== attempt) return;
 
-          const snapshot = snapshotOfReply(reply, target);
+          const snapshot = readUsageReply(reply, target);
 
           if (snapshot === null) {
             log("usage.refresh.refused");

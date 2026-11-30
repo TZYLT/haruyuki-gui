@@ -62,6 +62,7 @@ import { PanelQueueCountHost } from "./queue-count-host.js";
 import { PanelTransportHost } from "./panel-transport-host.js";
 import { createPanelLiveFeed, type PanelLiveFeedStore } from "./panel-live-feed.js";
 import { createSessionViews } from "./session-views.js";
+import { createPanelUsage } from "./usage-view.js";
 import { applyShellTheme } from "./theme.js";
 import { ShellFault } from "./errors/ShellFault.js";
 import {
@@ -375,7 +376,16 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
     return createSessionViews(undefined, panelId ?? globalThis.crypto?.randomUUID?.());
   }, []);
 
+  // The usage reading the context page draws, one per document. Built here for
+  // the same reason as the session views: one frame subscription for the panel,
+  // released with it, and one answer for every drawing that asks for it.
+  const panelUsage = useMemo(() => createPanelUsage(), []);
+
   session.current = transport;
+
+  // The frame subscription belongs to the document, not to the page it draws:
+  // released on unmount so a detached panel leaves no listener on the transport.
+  useEffect(() => () => panelUsage.dispose(), [panelUsage]);
 
   // Subscribed after the transport exists and before the first paint, so a frame
   // the host already posted is not lost.
@@ -504,7 +514,12 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
                       that page reads them: the provider is mounted around the
                       host so a context tab and a conversation tab both render,
                       and only the context body consumes it. */}
-                  <PanelContextReadingHost views={sessionViews} conversationId={conversationId}>
+                  <PanelContextReadingHost
+                    views={sessionViews}
+                    conversationId={conversationId}
+                    agentId={agentId}
+                    usage={panelUsage}
+                  >
                     <PageHost
                       pageId={page}
                       instanceId={page}

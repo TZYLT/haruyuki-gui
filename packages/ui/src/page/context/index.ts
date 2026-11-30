@@ -55,3 +55,17 @@ export type {
   UsageBucketsReading,
   UsageState,
 } from "./contract.js";
+export {
+  USAGE_COPY,
+  USAGE_GRAIN,
+  USAGE_TOTAL_COUNTERS,
+  usagePresentationOf,
+  usageTotalOf,
+} from "./usage-presentation.js";
+export type {
+  UsageCounterReading,
+  UsageGrain,
+  UsagePresentation,
+  UsageSnapshot,
+} from "./usage-presentation.js";
+export { readUsageReply, readUsageSnapshot } from "./usage-reading.js";

@@ -17,6 +17,12 @@
  *    this shell has no dock to place a second view of it in. An instance a closed
  *    tab held drops out of the map, so the next open of it builds a genuinely
  *    fresh document rather than revealing a disposed one.
+ *
+ *    A reveal still has to deliver the request's params: a page reads them once,
+ *    from its document, so a second open naming a place inside the page has to
+ *    fill the document again with them. That is the one case where a reveal
+ *    reloads the document, and it is why the params are compared rather than
+ *    assumed: re-opening the same instance at the same place is a pure reveal.
  * 2. **A retained context.** The panel holds a live document with its own state;
  *    the editor's default is to tear that context down when the panel goes to a
  *    background tab. Restoring it on every return would be a reload the user
@@ -372,12 +378,31 @@ type Live = {
   /** The page's own instance identity, without the selected-tab suffix. */
   readonly targetKey: string | null;
   readonly panel: vscode.WebviewPanel;
+  /**
+   * The params the document currently carries.
+   *
+   * A reveal may name new ones, and the document reads them once, on mount, so
+   * delivering a later open's params means filling the document again (see
+   * {@link Live.applyParams}); this field follows that replacement.
+   */
   readonly params: Readonly<Record<string, unknown>>;
   readonly framePath: FramePath;
   readonly link: PanelLink | null;
   readonly inbound: { dispose(): void } | null;
   /** The subscription that reports this panel's visibility into its document. */
   readonly viewState: { dispose(): void } | null;
+  /**
+   * Fill this panel's document again with new params.
+   *
+   * Revealing an open tab is the whole of a second open of one instance, and the
+   * document it reveals was filled with the params of the first one. A request
+   * that names a place inside the page -- the usage section of the context page
+   * -- would otherwise only bring the tab forward and leave the reader where the
+   * earlier open put them.
+   *
+   * @param params the params the document is filled with
+   */
+  readonly applyParams: (params: Readonly<Record<string, unknown>>) => void;
 };
 
 /**
@@ -393,6 +418,33 @@ type Live = {
  *
  * @param live the panel being released
  */
+/**
+ * Whether two params records say the same thing.
+ *
+ * The keys are sorted first: the host hands the document a fresh record on every
+ * open, and a re-open that names the same instance and the same place must
+ * reveal the tab without rebuilding the document. JSON is the comparison the
+ * document itself uses to carry these values, so a value this cannot represent
+ * was never one the document could have read.
+ *
+ * @param a one params record
+ * @param b another params record
+ * @returns whether they carry the same values
+ */
+function sameParams(
+  a: Readonly<Record<string, unknown>>,
+  b: Readonly<Record<string, unknown>>,
+): boolean {
+  const key = (params: Readonly<Record<string, unknown>>): string =>
+    JSON.stringify(
+      Object.keys(params)
+        .sort()
+        .map((name) => [name, params[name]]),
+    );
+
+  return key(a) === key(b);
+}
+
 function releasePanel(live: Live): void {
   live.viewState?.dispose();
   live.framePath.dispose();
@@ -645,6 +697,16 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
         // talking to.
         existing.panel.reveal();
 
+        // Unless the request names a place the open document was not filled with.
+        // The document reads its params once, so the only way to land the reader
+        // there is to fill it again; an identical set is a pure reveal and does
+        // not reload a page nobody asked to move.
+        if (!sameParams(existing.params, params)) {
+          existing.applyParams(params);
+
+          log("PANEL_PARAMS_REWRITTEN", { page: pageId });
+        }
+
         log("PANEL_REVEALED", { page: pageId });
 
         return;
@@ -754,6 +816,24 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
         postVisibility(panel, pageId);
       };
 
+      /**
+       * Fill this document again with new params; see {@link Live.applyParams}.
+       *
+       * The replacement document starts from scratch: it waits for `boot` before
+       * it renders anything, and it assumes it is on screen until told the two
+       * flags. Both are sent again because the document that received them is
+       * gone with the old html.
+       */
+      const paramsCell = { current: params };
+
+      const applyParams = (next: Readonly<Record<string, unknown>>): void => {
+        showDocument(panel, pageId, next);
+        paramsCell.current = next;
+        told = null;
+        framePath.announce();
+        tellVisibility();
+      };
+
       // Subscribed before the entry is written, so a panel that is already
       // disposing installs nothing that outlives it.
       let viewState: { dispose(): void } | null = null;
@@ -779,11 +859,16 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
         home: homeKey,
         targetKey,
         panel,
-        params,
+        // A getter, because a reveal may fill this document again with a new
+        // record; see `applyParams` above.
+        get params() {
+          return paramsCell.current;
+        },
         framePath,
         link,
         inbound,
         viewState,
+        applyParams,
       });
       panels.set(pageId, byInstance);
 

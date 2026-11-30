@@ -36,6 +36,8 @@ interface UriLike {
 /** One created panel, with what a case has to read back from it. */
 interface FakePanel {
   readonly webview: { html: string };
+  /** How many times the host filled this document; a reveal with new params does. */
+  readonly writes: number;
   /** Post a message as the document would, through the installed subscription. */
   fireMessage(raw: unknown): void;
 }
@@ -91,6 +93,7 @@ vi.mock("vscode", () => {
         const listeners = new Set<(raw: unknown) => void>();
 
         let html = "";
+        let writes = 0;
 
         const panel = {
           webview: {
@@ -99,6 +102,7 @@ vi.mock("vscode", () => {
               return html;
             },
             set html(next: string) {
+              writes += 1;
               html = next;
             },
             postMessage(): void {
@@ -135,6 +139,9 @@ vi.mock("vscode", () => {
 
         editor.panels.push({
           webview: panel.webview,
+          get writes(): number {
+            return writes;
+          },
           fireMessage(raw: unknown): void {
             for (const listener of [...listeners]) listener(raw);
           },
@@ -207,6 +214,37 @@ describe("the page vocabulary a panel speaks", () => {
     // A document for a page with no params stays the one it was; the reader
     // answers an absent attribute with the empty record.
     expect(documentOf()).not.toContain(PAGE_PARAMS_ATTRIBUTE);
+  });
+
+  it("fills an open document again when a later open names a new place", () => {
+    const { host } = createHost();
+
+    // /context opens the page at its top: no params, nothing to land on.
+    host.open("context");
+    expect(editor.panels[0]?.writes).toBe(1);
+
+    // /usage names the same page and a section inside it. The tab is already
+    // open, so this is a reveal -- and the reader must still land on the section,
+    // which the document can only do from params written before it paints.
+    host.open("context", { section: "usage" });
+
+    expect(editor.panels).toHaveLength(1);
+    expect(editor.panels[0]?.writes).toBe(2);
+    expect(documentOf()).toContain(
+      `${PAGE_PARAMS_ATTRIBUTE}="{&quot;section&quot;:&quot;usage&quot;}"`,
+    );
+  });
+
+  it("does not fill the document again when a second open names the same place", () => {
+    const { host } = createHost();
+
+    host.open("context", { section: "usage" });
+    host.open("context", { section: "usage" });
+
+    // Same instance and the same set of params: a reveal, not a reload nobody
+    // asked for.
+    expect(editor.panels).toHaveLength(1);
+    expect(editor.panels[0]?.writes).toBe(1);
   });
 
   it("runs the page command for a request a document posted", () => {

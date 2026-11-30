@@ -1,5 +1,5 @@
 /**
- * The context page's webview half: the live reading, its subscription, and the
+ * The context page's webview half: the live reading, its usage section, and the
  * provider the shared page reads.
  *
  * Why a boundary rather than a prop on the page host
@@ -37,12 +37,21 @@
  *   rather than starting a subscription of its own that could disagree with this
  *   page about the figure.
  *
- * Why the usage section is hidden
- *   The usage breakdown has a reader in the core, but this shell has no path that
- *   carries its answer to a webview yet, so no figure could reach this page. The
- *   page's contract spells that state as `hidden`: no section, no zero, no
- *   promise. When the reader is mounted into the session store and carried over
- *   the panel link, this one field becomes real and nothing else here changes.
+ * Why the usage section is real
+ *   The panel used to hand this page `hidden`: the engine's usage aggregate had
+ *   a reader, but no path carried its answer into a webview. That path exists
+ *   now. The page link forwards the document's usage request to the core child,
+ *   whose session store holds the aggregate in its three arms, and the answer
+ *   comes back as a control frame this document narrows with the same shared
+ *   reader and presentation the desktop uses. The section therefore draws the
+ *   agent's reading, its failure, or the page's "no reading" arm -- never a zero,
+ *   and never a hidden section for a capability this build has.
+ *
+ * Why the usage reading is refreshed on a turn's edge
+ *   The store holds a reading; it does not poll. A turn ending is the first
+ *   moment the ledger roll-up can have moved, and the panel sees that edge in
+ *   the tab-activity answer it already subscribes to. Re-reading there is what
+ *   keeps an open page from drawing the previous turn's total.
  *
  * Why the compaction entry is absent
  *   The delivered panel belongs to the conversation page, and opening it means
@@ -54,7 +63,14 @@
  *   nowhere.
  */
 
-import { useEffect, useMemo, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
 import {
   ContextPageProvider,
@@ -64,6 +80,7 @@ import {
 } from "@haruyuki/ui";
 
 import type { SessionViewsStore } from "./session-views.js";
+import type { PanelUsageStore } from "./usage-view.js";
 
 /**
  * The instance id the context subscription belongs to.
@@ -82,6 +99,10 @@ export interface PanelContextReadingHostProps {
    * has named one.
    */
   readonly conversationId: string | null;
+  /** The agent whose cumulative usage the page draws, or `null` before one is known. */
+  readonly agentId: string | null;
+  /** The usage reading store this document owns for its lifetime. */
+  readonly usage: PanelUsageStore;
   /** The page subtree. */
   readonly children: ReactNode;
 }
@@ -93,7 +114,7 @@ export interface PanelContextReadingHostProps {
  * @returns the provider element
  */
 export function PanelContextReadingHost(props: PanelContextReadingHostProps): ReactElement {
-  const { views, conversationId } = props;
+  const { views, conversationId, agentId, usage: usageStore } = props;
 
   useEffect(() => {
     // A subscription naming no conversation would be refused by the core as bad
@@ -113,6 +134,33 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
   }, [conversationId, views]);
 
   const reading = useSyncExternalStore(views.subscribe, () => views.getSnapshot().context);
+
+  // The same store's tab activity, read for one edge: a turn ending (streaming
+  // going false) is when the aggregate below can have moved.
+  const streaming = useSyncExternalStore(
+    views.subscribe,
+    () => views.getSnapshot().tabActivity?.streaming ?? false,
+  );
+
+  const wasStreaming = useRef(false);
+
+  useEffect(() => {
+    if (wasStreaming.current && !streaming) usageStore.refresh();
+
+    wasStreaming.current = streaming;
+  }, [streaming, usageStore]);
+
+  // Following the agent is the whole ask: the store requests the held state when
+  // it is named and releases it when the page no longer has one.
+  useEffect(() => {
+    usageStore.watch(agentId);
+
+    return () => {
+      usageStore.watch(null);
+    };
+  }, [agentId, usageStore]);
+
+  const usageReading = useSyncExternalStore(usageStore.subscribe, usageStore.get);
 
   /**
    * The same reading, in the one shape a chip can draw.
@@ -138,16 +186,19 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
   const value = useMemo<ContextPageInjection>(
     () => ({
       reading,
-      usage: { status: "hidden" },
+      usage: usageReading,
       compaction: null,
       // The page offers a retry only when the host has a verb to repeat. It has
       // one for a failed run, and it is the same re-subscribe the core's table
-      // replaces in place.
+      // replaces in place. The usage read is the other question this page asks,
+      // so the same button re-asks it rather than leaving a failed usage
+      // sentence with a button that does nothing for it.
       retry: () => {
         views.retryContext(CONTEXT_READING_INSTANCE_ID);
+        usageStore.refresh();
       },
     }),
-    [reading, views],
+    [reading, usageReading, views, usageStore],
   );
 
   return (

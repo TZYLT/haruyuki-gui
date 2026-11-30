@@ -42,6 +42,7 @@ import { fileContextWrites } from "./context-writes.js";
 import { createCommandService, type CommandService } from "./command-service.js";
 import { createFrameOutlet, type ServiceFrameOutlet } from "./frame-path.js";
 import { createPanelContent, type PanelContent } from "./panel-content.js";
+import { createUsagePort } from "./usage-port.js";
 import {
   createVSCodeHostPortProxy,
   HostPortError,
@@ -376,6 +377,10 @@ async function startEngineWiring(
     // replace it, so a background child cannot make its own conversation the
     // one a settings write is checked against.
     scope,
+    // The usage aggregate the session store holds, read on the context page's
+    // behalf: the child is the process that can reach the engine, so the page's
+    // request is answered from here.
+    usage: () => session.usage(),
     reply: (message) => {
       // The answer travels on the existing on-demand answer frame rather than
       // adding a settings-only type to the public frame table. `session.result`
@@ -705,6 +710,14 @@ function createWiring(): {
     emit: (channel, frame) => {
       current?.outlet.emit(channel, frame);
     },
+    // The engine's usage aggregate. The store holds one answer per agent and
+    // reads through this port on demand; the port resolves the current command
+    // service when the read happens, because this store outlives every engine.
+    usagePort: createUsagePort(() => {
+      const wiring = current;
+
+      return wiring === null ? null : (call) => wiring.service.invoke(call);
+    }),
   });
 
   /** @returns the proxy, once `init` has named the host's roots */
@@ -855,6 +868,12 @@ function createWiring(): {
     onSessionScope: (agentId, conversationId) => {
       confirmedScope =
         agentId === null || conversationId === null ? null : { agentId, conversationId };
+
+      // A binding is the moment a fresh reading becomes possible: the panel can
+      // open before anything has answered for this agent, and the desktop's main
+      // process refreshes on the same edge. The held state is still what a page's
+      // first read sees; this read is what turns "no reading yet" into numbers.
+      if (confirmedScope !== null) void session.usage()?.refresh(confirmedScope.agentId);
     },
     onSessionRequest: (payload) => {
       // The settings family is carried on this path because it is already the

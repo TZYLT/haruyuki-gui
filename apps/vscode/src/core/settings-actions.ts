@@ -1,6 +1,13 @@
 /**
  * The settings page's engine actions, hosted in the core child.
  *
+ * The same host answers one action the settings page never asks: the context
+ * page's usage read. The child is the process that owns the engine's session
+ * store, and that store holds the usage aggregate's per-agent state, so the read
+ * has to be answered here rather than from a page or from the extension host.
+ * The request rides the same text family for the same reason it exists: one
+ * correlated request in, one answer frame out, no second wire.
+ *
  * Why they run here rather than in the extension host
  *   A session reading is confirmed by a device-status **frame**, not by the
  *   command reply: the engine replays the status as a merger change after the
@@ -38,6 +45,7 @@ import {
   type RecallIndexStatus,
   type SessionSettingsChanges,
   type SessionSettingsReading,
+  type UsageAggregateContact,
 } from "@haruyuki/core";
 import type { CommandCall } from "@haruyuki/core";
 import type {
@@ -88,6 +96,7 @@ export const CORE_SETTINGS_ACTIONS = [
   "recallCancel",
   "hiddenList",
   "hiddenRead",
+  "readUsage",
 ] as const;
 
 /** One action this host accepts. */
@@ -112,6 +121,14 @@ export interface CoreSettingsOptions {
   readonly generation: () => number;
   /** The pair this document is bound to, or `null` before one is confirmed. */
   readonly scope: () => { readonly agentId: string; readonly conversationId: string } | null;
+  /**
+   * The usage aggregate's contact, when this build carries its command port.
+   *
+   * The state it holds is per agent and in three arms, so the answer a page gets
+   * is the engine's own reading rather than a number this host computed. Absent
+   * means the read is refused instead of answered with a zero.
+   */
+  readonly usage?: () => UsageAggregateContact | null;
   /** Post one answer to the extension host. */
   readonly reply: (message: CoreSettingsReply) => void;
 }
@@ -515,6 +532,51 @@ export function createCoreSettingsHost(options: CoreSettingsOptions): CoreSettin
   }
 
   /**
+   * The correlation ids a pushed reading travels under.
+   *
+   * A push answers no request, so it cannot reuse the id a page minted. The value
+   * is fixed and the reader matches the state inside it, which keeps a recovered
+   * reading arriving at every document drawing that agent.
+   */
+  const USAGE_PUSH_REQUEST_ID = "usage.state";
+
+  /** One unsubscribe per agent whose reading is followed; see {@link watchUsage}. */
+  const usageWatchers = new Map<string, () => void>();
+
+  /**
+   * Follow one agent's reading so a later answer reaches the page unasked.
+   *
+   * The subscription replays the held state on its first call, so a page that
+   * mounted between two reads is answered immediately. Registered on the read
+   * that named the agent: nothing is watched for one no page asked about.
+   *
+   * @param contact the store's contact
+   * @param agentId the agent the page is drawing
+   */
+  function watchUsage(contact: UsageAggregateContact, agentId: string): void {
+    if (usageWatchers.has(agentId)) return;
+
+    try {
+      const off = contact.subscribe(agentId, (state) => {
+        try {
+          options.reply({
+            kind: "settings.action.result",
+            requestId: USAGE_PUSH_REQUEST_ID,
+            value: { ok: true, state },
+          });
+        } catch {
+          // A closed pipe is the parent-loss path, which the lifecycle reports.
+        }
+      });
+
+      usageWatchers.set(agentId, off);
+    } catch {
+      // A contact that cannot be subscribed still answers the read itself; the
+      // page then lacks only the later pushes, not the reading.
+    }
+  }
+
+  /**
    * Run one action and answer with the page's value.
    *
    * @param action the validated name
@@ -820,6 +882,38 @@ export function createCoreSettingsHost(options: CoreSettingsOptions): CoreSettin
 
           return { ok: true, conversation };
         }
+
+        case "readUsage": {
+          const agentId = record === null ? null : idOf(record["agentId"]);
+          if (agentId === null) return failed("read", "An agent is required.");
+          if (!ownsAgent(agentId)) {
+            return failed("read", "This page is not bound to that agent.");
+          }
+
+          const contact = options.usage?.() ?? null;
+
+          if (contact === null) {
+            return failed("read", "The usage reading is not available in this build.");
+          }
+
+          // Following the agent before answering is what makes the next turn's
+          // refresh reach the page without a second request. The contact replays
+          // the held state on subscribe, so the answer below is the same fact.
+          watchUsage(contact, agentId);
+
+          try {
+            const state =
+              record !== null && record["refresh"] === true
+                ? await contact.refresh(agentId)
+                : contact.stateOf(agentId);
+
+            // The page narrows exactly the reply shape the desktop bridge sends,
+            // so the two shells read one vocabulary rather than two.
+            return { ok: true, state };
+          } catch {
+            return failed("read", "The usage read did not answer.");
+          }
+        }
       }
     } catch {
       return failed("save", FAILED_SENTENCE);
@@ -870,6 +964,17 @@ export function createCoreSettingsHost(options: CoreSettingsOptions): CoreSettin
 
     dispose(): void {
       recallByAgent.clear();
+
+      for (const off of usageWatchers.values()) {
+        try {
+          off();
+        } catch {
+          // One watcher's teardown must not keep the rest alive; the map is
+          // cleared below either way.
+        }
+      }
+
+      usageWatchers.clear();
     },
   };
 }

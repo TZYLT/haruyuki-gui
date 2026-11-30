@@ -510,3 +510,42 @@ it("says every subscription again when a new child reaches ready", () => {
 
   expect(sent).toEqual([]);
 });
+
+it("asks again for the usage reading when a new child reaches ready", () => {
+  const sent: string[] = [];
+  const host = createHost(async () => OK, {
+    sessionRequest: (payload) => {
+      sent.push(payload);
+
+      return true;
+    },
+  });
+  const { link } = host.open("first");
+
+  // The document's own ask, as the panel's usage store posts it.
+  link.receive({
+    kind: "usage.request",
+    requestId: "usage-1",
+    agentId: PAIR.agentId,
+    refresh: false,
+  });
+
+  const asked = sent.filter((payload) => payload.includes("readUsage"));
+
+  expect(asked).toHaveLength(1);
+  expect(JSON.parse(String(asked[0]))).toMatchObject({
+    kind: "settings.action",
+    requestId: "usage-1",
+    action: "readUsage",
+    params: { agentId: PAIR.agentId, refresh: false },
+  });
+
+  // The new child has an empty store, so the reading the document was drawing
+  // is not a fact about it; the last ask is sent again and its answer replaces
+  // the old numbers.
+  sent.length = 0;
+  for (const listener of host.statusListeners) listener({ phase: "starting" });
+  for (const listener of host.statusListeners) listener({ phase: "ready" });
+
+  expect(sent.filter((payload) => payload.includes("readUsage"))).toHaveLength(1);
+});

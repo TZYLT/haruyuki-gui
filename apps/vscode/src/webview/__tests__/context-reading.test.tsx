@@ -42,6 +42,7 @@ import { resetWebviewApi } from "../bridge.js";
 import { CONTEXT_READING_INSTANCE_ID, PanelContextReadingHost } from "../context-page-host.js";
 import { PageHost } from "../page-host.js";
 import { createSessionViews } from "../session-views.js";
+import { createPanelUsage } from "../usage-view.js";
 
 /** The panel's own registry, so the real context page is drawn. */
 function panelRegistry(): PageRegistry {
@@ -111,6 +112,9 @@ const CONTRADICTORY = {
   estimated: false,
 } as const;
 
+/** A usage store with no agent: this file grades the context reading. */
+const USAGE_STUB = createPanelUsage({ post: () => undefined, frames: () => () => undefined });
+
 /** Mount the page host under the context-reading boundary. */
 function mountShell(
   views: ReturnType<typeof createSessionViews>,
@@ -119,7 +123,12 @@ function mountShell(
 ): ReturnType<typeof render> {
   return render(
     <LocaleProvider locale="en">
-      <PanelContextReadingHost views={views} conversationId={conversationId}>
+      <PanelContextReadingHost
+        views={views}
+        conversationId={conversationId}
+        agentId={null}
+        usage={USAGE_STUB}
+      >
         <PageHost pageId="context" instanceId="context" registry={registry} />
       </PanelContextReadingHost>
     </LocaleProvider>,
@@ -174,7 +183,12 @@ describe("the panel's context-reading chain", () => {
     // has moved on.
     mounted.rerender(
       <LocaleProvider locale="en">
-        <PanelContextReadingHost views={views} conversationId="conv-2">
+        <PanelContextReadingHost
+          views={views}
+          conversationId="conv-2"
+          agentId={null}
+          usage={USAGE_STUB}
+        >
           <PageHost pageId="context" instanceId="context" registry={registry} />
         </PanelContextReadingHost>
       </LocaleProvider>,
@@ -277,7 +291,12 @@ describe("the panel's context-reading chain", () => {
 
     mounted.rerender(
       <LocaleProvider locale="en">
-        <PanelContextReadingHost views={views} conversationId="conv-2">
+        <PanelContextReadingHost
+          views={views}
+          conversationId="conv-2"
+          agentId={null}
+          usage={USAGE_STUB}
+        >
           <PageHost pageId="context" instanceId="context" registry={registry} />
         </PanelContextReadingHost>
       </LocaleProvider>,

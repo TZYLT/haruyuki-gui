@@ -33,6 +33,8 @@ import {
   type ReloadAvailability,
   type SessionFrameSink,
   type SessionWiring,
+  type UsageAggregateContact,
+  type UsageAggregatePorts,
   type WithheldPush,
 } from "@haruyuki/core";
 import type { ApprovalEntity, ContextView, Frame, FrameChannel } from "@haruyuki/protocol";
@@ -153,6 +155,16 @@ export interface SessionChannel {
    * @returns whether the store holds it
    */
   holdsConversation(conversationId: string): boolean;
+  /**
+   * The usage aggregate's contact, when this build carries its command port.
+   *
+   * `null` means the store was built without a port (a build or a test that
+   * never wired one), which is not the same as "no reading for this agent":
+   * the contact's own three states answer that question.
+   *
+   * @returns the contact, or `null`
+   */
+  usage(): UsageAggregateContact | null;
   /** Release every subscription this channel holds. Idempotent. */
   dispose(): void;
 }
@@ -215,6 +227,16 @@ export interface SessionChannelOptions {
    * conversation must not turn its advertisement back into `unknown`.
    */
   readonly onAgentUninterest?: (instanceId: string) => void;
+
+  /**
+   * The command port the usage aggregate reads through, when this build has one.
+   *
+   * Late-bound like the reload invoke: the store is built before any engine
+   * exists, and the port resolves the current command service when it is
+   * called. Absent leaves the store without a usage contact, so a page that asks
+   * is told the reading is unavailable rather than being handed a zero.
+   */
+  readonly usagePort?: UsageAggregatePorts;
 }
 
 /**
@@ -239,11 +261,31 @@ export function createSessionChannel(options: SessionChannelOptions): SessionCha
    */
   let advert: ReloadAdvertisement | null = null;
 
+  /**
+   * The usage aggregate contact, handed out once when the store is built.
+   *
+   * The same cell rule as the advertisement: the store fills it during
+   * construction, and a caller reads it long after. It is `null` when this
+   * build supplied no command port.
+   */
+  let usageContact: UsageAggregateContact | null = null;
+
   const store = createSessionStore({
     ...createBurstScheduler(),
     onReloadAdvertisement: (contact) => {
       advert = contact;
     },
+    // The engine's usage aggregate: one held answer per agent, in three states.
+    // The port is late-bound because the store exists before any engine does,
+    // and the contact is what the child's action host answers a page from.
+    ...(options.usagePort === undefined
+      ? {}
+      : {
+          usagePort: options.usagePort,
+          onUsageAggregate: (contact: UsageAggregateContact) => {
+            usageContact = contact;
+          },
+        }),
   });
 
   // The settings host files a catalogue's model window through this store and
@@ -361,6 +403,9 @@ export function createSessionChannel(options: SessionChannelOptions): SessionCha
     },
     holdsConversation(conversationId: string): boolean {
       return store.getSnapshot().conversations.get(conversationId) !== undefined;
+    },
+    usage(): UsageAggregateContact | null {
+      return usageContact;
     },
     rebase(): void {
       store.rebase();
