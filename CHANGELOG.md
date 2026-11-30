@@ -81,6 +81,8 @@ exists for it yet.
 
 - **Provider changes refresh the model list.** Connect, disconnect, or replace a key
   in Settings to see the updated model list without reopening the window.
+- **Opening a first conversation in Desktop** handles the initial connection delay
+  when the engine has yet to receive the request.
 - **Composer keyboard input.** Submitting a command with invalid arguments
   keeps the draft intact and explains the error. Chinese input method
   candidates stay in the focused composer until the reader chooses one.

@@ -69,6 +69,7 @@ import type {
 import type { SettingsContext, SettingsScope } from "../../shared/bridge.js";
 import { discardCreatedAgent } from "../command/settings-cleanup.js";
 import { createPendingAgents, type PendingAgents } from "./settings-pending.js";
+import { ensureTier, handOffIfMoved, retryUnsentBind } from "./settings-readiness.js";
 
 /** One scoped page request, before it has been authorised. */
 export interface SettingsActionScope {
@@ -543,46 +544,11 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
       : failed("read", result.error.message);
   };
 
-  /**
-   * Make a freshly created agent's tier concrete before the Composer opens.
-   *
-   * A bind that omits `mode` preserves whatever the engine stored. For an agent
-   * this shell just created, an omitted field is not "keep the choice": it can
-   * leave an empty preference that the engine reads as its own default. The bind
-   * therefore states `standard` first, and this check reads the authoritative
-   * status back. An empty or unrecognised tier is written to `standard` and
-   * confirmed again; no success is reported until the reading names a tier.
-   *
-   * @param pair the runtime the bind produced
-   * @param strict whether a missing reading is itself a failure
-   * @returns whether a concrete tier is now observable
-   */
-  const ensureTier = async (
-    pair: SettingsActionScope,
-    strict: boolean,
-    requireStandard: boolean,
-  ): Promise<{ readonly ok: true } | { readonly ok: false; readonly detail: string }> => {
-    const generation = deps.generation();
-    const scope = { agentId: pair.agentId, conversationId: pair.conversationId };
-    const read = await session.readSession({ scope, generation });
-
-    if (!read.ok) {
-      return strict
-        ? { ok: false, detail: "the new agent's permission tier could not be verified" }
-        : { ok: true };
-    }
-
-    const mode = read.value.permissionMode;
-    const acceptable =
-      mode !== null && mode !== "" && (requireStandard ? mode === "standard" : true);
-
-    if (acceptable) return { ok: true };
-
-    const write = await session.writePermissionMode({ scope, generation, mode: "standard" });
-
-    return write.ok && write.value.permissionMode === "standard"
-      ? { ok: true }
-      : { ok: false, detail: "the new agent could not be started at the standard tier" };
+  /** The shared session verbs the tier check needs, fenced to this connection. */
+  const bindSession = {
+    read: session.readSession,
+    writeMode: session.writePermissionMode,
+    generation: deps.generation,
   };
 
   return {
@@ -927,6 +893,9 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
       if (inFlight !== undefined) return inFlight;
 
       const bind = async (): ReturnType<SettingsActions["bindAgent"]> => {
+        // The connection this hand-off belongs to, captured before the first
+        // request: every step below must still be associating the pair with it.
+        const generation = deps.generation();
         const created = createdAgents.get(agentId);
         const pendingState = await pending.read(agentId);
         if (pendingState === "unreadable") {
@@ -936,18 +905,39 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
         const wasCreated = created !== undefined || pendingState === "pending";
         const mustStateTier =
           pendingState === "pending" || (created !== undefined && !created.initialized);
-        const result = await providers.bindAgent({
-          agentId,
-          // A created agent that has not been verified yet states the safe tier,
-          // even after a reconnect or a full process restart. Once verified, an
-          // existing agent is rebound without a mode field, which preserves the
-          // tier already stored for its session.
-          ...(mustStateTier ? { mode: "standard" as const } : {}),
-        });
+
+        // The marker read awaits, so the connection may already be replaced.
+        const movedBeforeSwitch = handOffIfMoved(generation, deps.generation);
+        if (movedBeforeSwitch !== null) return movedBeforeSwitch;
+
+        // On a fresh profile the agent's channel is published ahead of its
+        // socket, so the first switch can overtake the dial and be refused before
+        // it is written. That one refusal proves nothing was sent and is retried,
+        // bounded and fenced to this connection; every other refusal is returned
+        // on the first answer, because it may already have been applied.
+        const result = await retryUnsentBind(
+          () =>
+            providers.bindAgent({
+              agentId,
+              // A created agent that has not been verified yet states the safe
+              // tier, even after a reconnect or a full process restart. Once
+              // verified, an existing agent is rebound without a mode field,
+              // which preserves the tier already stored for its session.
+              ...(mustStateTier ? { mode: "standard" as const } : {}),
+            }),
+          { generation, current: deps.generation },
+        );
 
         if (!result.ok) {
           return { ok: false, detail: result.error.message };
         }
+
+        // The switch answered for the connection this bind started under. If that
+        // connection was replaced while it travelled, the pair now belongs to a
+        // host this bind never asked, so nothing is verified, cleared or
+        // remembered against it.
+        const movedAfterSwitch = handOffIfMoved(generation, deps.generation);
+        if (movedAfterSwitch !== null) return movedAfterSwitch;
 
         const pair = {
           agentId: result.value.runtime.agent_id,
@@ -958,9 +948,14 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
         // safe tier, never the engine's own default. A created agent is strict:
         // no confirmation means no Composer. An existing agent whose status cannot
         // be read keeps the engine's stored choice rather than being rewritten.
-        const tier = await ensureTier(pair, wasCreated, mustStateTier);
+        const tier = await ensureTier(pair, wasCreated, mustStateTier, bindSession);
 
         if (!tier.ok) return tier;
+
+        // Verified against this connection, so a replaced one must not have its
+        // marker cleared on the strength of that reading.
+        const movedAfterTier = handOffIfMoved(generation, deps.generation);
+        if (movedAfterTier !== null) return movedAfterTier;
 
         if (pendingState === "pending" && !(await pending.clear(agentId))) {
           return {
@@ -969,6 +964,10 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
               "the agent's safe tier was verified but its pending marker could not be cleared",
           };
         }
+
+        // The clear awaits too, and a remembered pair is what the page shows.
+        const movedAfterMarker = handOffIfMoved(generation, deps.generation);
+        if (movedAfterMarker !== null) return movedAfterMarker;
 
         if (created !== undefined) created.initialized = true;
 

@@ -13,123 +13,16 @@ import os from "node:os";
 
 import { describe, expect, it } from "vitest";
 
-import type { CommandCall, CommandReply, MergerChange } from "@haruyuki/core";
+import type { CommandCall, CommandReply } from "@haruyuki/core";
 
 import { createSettingsActions } from "../settings-actions.js";
-
-/** Build a command path from one handler and record what it was asked. */
-function recording(handler: (call: CommandCall) => CommandReply | Promise<CommandReply>): {
-  readonly calls: CommandCall[];
-  readonly invoke: (call: CommandCall) => Promise<CommandReply>;
-} {
-  const calls: CommandCall[] = [];
-
-  return {
-    calls,
-    invoke: async (call: CommandCall) => {
-      calls.push(call);
-
-      return await handler(call);
-    },
-  };
-}
-
-/** A provider catalogue with one stored row. */
-const PROVIDERS: CommandReply = {
-  ok: true,
-  completion: "answered",
-  data: {
-    target: "local",
-    providers: [
-      {
-        id: "deepseek",
-        display_name: "DeepSeek",
-        fields: [{ key: "apiKey", label: "API key", secret: true, required: true }],
-        connected: { is_connected: true },
-      },
-    ],
-  },
-};
-
-/** The shared action set over one recording port. */
-function actionsFor(
-  handler: (call: CommandCall) => CommandReply | Promise<CommandReply>,
-  overrides: {
-    readonly remember?: (pair: { agentId: string; conversationId: string }) => void;
-    readonly generation?: () => number;
-    readonly changes?: { subscribe: (callback: (change: MergerChange) => void) => () => void };
-    readonly pending?: import("../settings-pending.js").PendingAgents;
-  } = {},
-) {
-  const rig = recording(handler);
-  const token = String(Date.now());
-  const noticePath = path.join(os.tmpdir(), `haruyuki-notices-${token}.json`);
-
-  return {
-    rig,
-    actions: createSettingsActions({
-      invoke: rig.invoke,
-      changes: overrides.changes ?? { subscribe: () => () => undefined },
-      currentScope: () => ({ agentId: "agent-1", conversationId: "default" }),
-      generation: overrides.generation ?? (() => 7),
-      rememberConversation: overrides.remember ?? (() => undefined),
-      noticePath,
-      pendingPath: path.join(os.tmpdir(), `haruyuki-pending-${token}.json`),
-      ...(overrides.pending === undefined ? {} : { pending: overrides.pending }),
-    }),
-  };
-}
-
-/**
- * A device-status stream a test can drive.
- *
- * The settings actions read the tier after a bind, so a bind test needs the
- * same `state.device` change the engine would send after `conversation.sync`.
- * The stream stores the current mode and emits one authoritative change per
- * sync; `device.setState` changes the stored mode just before the emitting
- * sync, which is the order the real engine uses.
- */
-function statusStream(initial: string | null): {
-  readonly changes: { subscribe: (callback: (change: MergerChange) => void) => () => void };
-  readonly emit: () => void;
-  mode: string | null;
-} {
-  const listeners = new Set<(change: MergerChange) => void>();
-  const state = {
-    mode: initial,
-    changes: {
-      subscribe: (callback: (change: MergerChange) => void) => {
-        listeners.add(callback);
-
-        return () => {
-          listeners.delete(callback);
-        };
-      },
-    },
-    emit: () => {
-      const change = {
-        kind: "state.device",
-        value: {
-          runtime: { agent_id: "agent-1", conversation_id: "default" },
-          event_seq: 1,
-          device_status: {
-            current_permission_mode: state.mode,
-            permission_mode_locked: false,
-          },
-        },
-      } as unknown as MergerChange;
-
-      for (const listener of listeners) listener(change);
-    },
-  };
-
-  return state;
-}
-
-/** An answered command reply. */
-function answered(data: unknown): CommandReply {
-  return { ok: true, completion: "answered", data };
-}
+import {
+  actionsFor,
+  answered,
+  PROVIDERS,
+  recording,
+  statusStream,
+} from "./settings-actions-fixtures.js";
 
 describe("provider projections", () => {
   it("refreshes the model catalogue and falls back when the engine refuses the refresh", async () => {
@@ -252,17 +145,21 @@ describe("the explicit-create handoff", () => {
   });
 
   it("never creates an agent from the bind path", async () => {
-    const { actions, rig } = actionsFor((call) =>
-      call.capability === "conversation.sync"
-        ? answered({})
-        : answered({
-            runtime: { agent_id: "agent-1", conversation_id: "default" },
-            created: { agent: false, conversation: false },
-          }),
+    const status = statusStream("standard");
+    const { actions, rig } = actionsFor(
+      (call) =>
+        call.capability === "conversation.sync"
+          ? (status.emit(), answered({}))
+          : answered({
+              runtime: { agent_id: "agent-1", conversation_id: "default" },
+              created: { agent: false, conversation: false },
+            }),
+      { changes: status.changes },
     );
 
     await actions.bindAgent("agent-1");
 
+    // The switch is the only mutation; the tier read follows it.
     expect(rig.calls.map((call) => call.capability)).toEqual([
       "conversation.switch",
       "conversation.sync",
@@ -653,6 +550,227 @@ describe("the explicit-create handoff", () => {
     expect(bound.ok).toBe(true);
     expect(bodies.at(-1)).not.toHaveProperty("mode");
     expect(writes).toEqual([]);
+  });
+
+  it("retries the switch only when the refusal proves nothing was written", async () => {
+    // The first frame of a fresh profile's hand-off can overtake the agent
+    // channel's dial and be refused before it is written. That one refusal is
+    // provably unsent, so the same switch may be sent again - once the channel
+    // answers, the bind is complete and the reader never sees the race.
+    const status = statusStream("standard");
+    const switches: CommandCall[] = [];
+    let refused = false;
+
+    const { actions } = actionsFor(
+      (call) => {
+        if (call.capability === "conversation.switch") {
+          switches.push(call);
+
+          if (!refused) {
+            refused = true;
+
+            return { ok: false, code: "NOT_CONNECTED", detail: "engine has not become ready" };
+          }
+
+          return answered({
+            runtime: { agent_id: "agent-1", conversation_id: "default" },
+            created: { agent: false, conversation: false },
+          });
+        }
+
+        if (call.capability === "conversation.sync") {
+          status.emit();
+
+          return answered({});
+        }
+
+        return PROVIDERS;
+      },
+      { changes: status.changes },
+    );
+
+    const bound = await actions.bindAgent("agent-1");
+
+    expect(bound.ok).toBe(true);
+    expect(switches).toHaveLength(2);
+    // The retry is the same request, not a changed one.
+    expect(switches[1]?.body).toEqual(switches[0]?.body);
+  });
+
+  it("never repeats a switch that may already have been applied", async () => {
+    // Same code, one clause later: the channel closed while the request was in
+    // flight, so the engine may have taken it. Replaying this would bind twice.
+    const capabilities: string[] = [];
+
+    const { actions } = actionsFor((call) => {
+      capabilities.push(call.capability);
+
+      return call.capability === "conversation.switch"
+        ? {
+            ok: false,
+            code: "NOT_CONNECTED",
+            detail: "the channel closed while the request was in flight",
+          }
+        : answered({});
+    });
+
+    const bound = await actions.bindAgent("agent-1");
+
+    expect(bound.ok).toBe(false);
+    expect(capabilities.filter((name) => name === "conversation.switch")).toHaveLength(1);
+    if (bound.ok) return;
+
+    expect(bound.detail).toContain("in flight");
+  });
+
+  it("refuses a bind whose connection was replaced while the switch travelled", async () => {
+    // The switch answered, but for a connection this bind no longer owns. The
+    // result must not be used: no tier is verified against the new host, the
+    // pending marker is left alone, and the pair is not remembered.
+    let generation = 7;
+    const capabilities: string[] = [];
+    const remembered: unknown[] = [];
+
+    const { actions } = actionsFor(
+      (call) => {
+        capabilities.push(call.capability);
+
+        if (call.capability !== "conversation.switch") return answered({});
+
+        generation = 8;
+
+        return answered({
+          runtime: { agent_id: "agent-1", conversation_id: "default" },
+          created: { agent: false, conversation: false },
+        });
+      },
+      {
+        generation: () => generation,
+        remember: (pair) => {
+          remembered.push(pair);
+        },
+      },
+    );
+
+    const bound = await actions.bindAgent("agent-1");
+
+    expect(bound.ok).toBe(false);
+    if (bound.ok) return;
+
+    expect(bound.detail).toContain("connection changed");
+    // Nothing past the switch ran, and the pair was not handed over.
+    expect(capabilities).toEqual(["conversation.switch"]);
+    expect(remembered).toEqual([]);
+  });
+
+  it("sends nothing when the marker read outlives the connection", async () => {
+    // `pending.read` awaits, so the connection can be replaced before the first
+    // request. The switch must then never be sent: its channel is not this bind's.
+    let generation = 7;
+    const capabilities: string[] = [];
+
+    const { actions } = actionsFor(
+      (call) => {
+        capabilities.push(call.capability);
+
+        return answered({});
+      },
+      {
+        generation: () => generation,
+        pending: {
+          add: async () => true,
+          read: async () => {
+            generation = 8;
+
+            return "configured";
+          },
+          clear: async () => true,
+        },
+      },
+    );
+
+    const bound = await actions.bindAgent("agent-1");
+
+    expect(bound.ok).toBe(false);
+    if (bound.ok) return;
+
+    expect(bound.detail).toContain("connection changed");
+    expect(capabilities).toEqual([]);
+  });
+
+  it("does not remember the pair when the marker clear outlives the connection", async () => {
+    // The clear awaits; a connection replaced inside it must not leave the page
+    // remembering a pair from the connection this bind started on.
+    let generation = 7;
+    let cleared = 0;
+    const remembered: unknown[] = [];
+    const status = statusStream("standard");
+
+    const { actions } = actionsFor(
+      (call) => {
+        if (call.capability === "conversation.switch") {
+          return answered({
+            runtime: { agent_id: "agent-1", conversation_id: "default" },
+            created: { agent: false, conversation: false },
+          });
+        }
+
+        if (call.capability === "conversation.sync") {
+          status.emit();
+
+          return answered({});
+        }
+
+        return PROVIDERS;
+      },
+      {
+        changes: status.changes,
+        generation: () => generation,
+        remember: (pair) => {
+          remembered.push(pair);
+        },
+        pending: {
+          add: async () => true,
+          read: async () => "pending",
+          clear: async () => {
+            cleared += 1;
+            generation = 8;
+
+            return true;
+          },
+        },
+      },
+    );
+
+    const bound = await actions.bindAgent("agent-1");
+
+    expect(bound.ok).toBe(false);
+    expect(cleared).toBe(1);
+    expect(remembered).toEqual([]);
+  });
+
+  it("stops retrying when the connection is replaced while the bind waits", async () => {
+    // A rebind during the pause means the pair now belongs to another
+    // connection; the retry must not enter it under the old bind's authority.
+    let generation = 7;
+    const switches: string[] = [];
+
+    const { actions } = actionsFor(
+      (call) => {
+        if (call.capability !== "conversation.switch") return answered({});
+
+        switches.push("switch");
+        generation = 8;
+
+        return { ok: false, code: "NOT_CONNECTED", detail: "engine has not become ready" };
+      },
+      { generation: () => generation },
+    );
+
+    const bound = await actions.bindAgent("agent-1");
+
+    expect(bound.ok).toBe(false);
+    expect(switches).toHaveLength(1);
   });
 });
 
