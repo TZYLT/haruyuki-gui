@@ -519,6 +519,8 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
                     conversationId={conversationId}
                     agentId={agentId}
                     usage={panelUsage}
+                    params={params}
+                    openPage={openPage}
                   >
                     <PageHost
                       pageId={page}

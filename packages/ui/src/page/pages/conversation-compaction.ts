@@ -38,8 +38,14 @@ export interface ConversationCompaction {
   readonly phase: ReturnType<CompactionStore["getSnapshot"]>;
   /** Whether a step is in flight, for the composer's own read-only state. */
   readonly busy: boolean;
-  /** Ask for a preview. */
-  readonly prepare: () => void;
+  /**
+   * Ask for a preview, and answer whether the request was performed.
+   *
+   * A page whose conversation has not bound yet has nothing to ask about, and a
+   * caller waiting to answer a host's request must not read that no-op as the
+   * request having been served.
+   */
+  readonly prepare: () => boolean;
   /** Land the preview at one row, or at the engine's suggestion. */
   readonly commit: (blockIndex?: number) => void;
   /** Drop the pending preview. */
@@ -103,15 +109,17 @@ export function useConversationCompaction(
 
   const phase = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
 
-  const prepare = useCallback((): void => {
+  const prepare = useCallback((): boolean => {
     // Without a bound conversation there is nothing to compact. The owner is
     // resolved by the transport, which is the side that holds the window's pair:
     // the empty string here means "the host knows", not "no owner". A pane whose
     // params named a pair passes its own owner instead, so one pane's compaction
     // never asks about the window's conversation.
-    if (conversationId === null) return;
+    if (conversationId === null) return false;
 
     void store.prepare(conversationId, agentId ?? "");
+
+    return true;
   }, [agentId, conversationId, store]);
 
   const commit = useCallback(
@@ -148,23 +156,24 @@ export function useConversationCompaction(
  *   The desktop shell strips the key before a document is saved, so a restored
  *   tab never replays a request nobody made.
  *
- * Why it runs once
+ * Why it runs once, and only when it can
  *   A preview is an engine request, and a re-render, a tab switch or a frame
  *   arriving is not a second ask. The request is remembered for the life of the
  *   mount; the page does not clear it, because params are layout data the page
- *   never writes.
+ *   never writes. What the memory records is a *performed* ask: a page mounted
+ *   before its conversation binds would otherwise spend the request on nothing
+ *   and never ask again when the id arrives.
  *
  * @param request the request the host put in the page's params, if any
- * @param prepare ask the engine for a preview
+ * @param prepare ask the engine for a preview; answers whether it was performed
  */
-export function useCompactionRequest(request: "preview" | undefined, prepare: () => void): void {
+export function useCompactionRequest(request: "preview" | undefined, prepare: () => boolean): void {
   const answered = useRef(false);
 
   useEffect(() => {
     if (request !== "preview" || answered.current) return;
 
-    answered.current = true;
-    prepare();
+    answered.current = prepare();
   }, [prepare, request]);
 }
 

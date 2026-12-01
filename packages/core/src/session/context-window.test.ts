@@ -6,9 +6,9 @@
  *
  * - an absent key must not collapse into `null`, or a page that arrives without a
  *   window would clear one an earlier page stated;
- * - `llm_config.context_window` is the agent's second field and is read one step
- *   below `model_settings.context_window_limit`: skipping it reported a known
- *   window as unknown, and a 128000 there is a ceiling like any other number;
+ * - `llm_config.context_window` is not a denominator field: the engine fills it
+ *   with its own 128000 fallback, so it reads as "not stated" rather than as a
+ *   ceiling a page may divide by;
  * - a stated but unusable value must read as "no ceiling" rather than as a number
  *   coerced into one.
  *
@@ -60,7 +60,7 @@ describe("conversationWindow", () => {
 
   it("reads only the field a conversation record spells its window with", () => {
     // A conversation's own window has one spelling. `llm_config.context_window`
-    // belongs to the agent layer and is read there, not here.
+    // is the agent's resolved configuration and is never read as a denominator.
     expect(
       conversationWindow({ id: "c-1", llm_config: { context_window: FALLBACK_VALUE } }),
     ).toEqual({ stated: false });
@@ -101,10 +101,11 @@ describe("agentWindow", () => {
     });
   });
 
-  it("reads llm_config.context_window as the agent's second field", () => {
-    // The agent states its window in two fields. Model settings are the effective
-    // configuration, so they win; llm_config answers when they say nothing. This
-    // is the layer a user who never set a limit relies on.
+  it("does not read llm_config.context_window as a ceiling", () => {
+    // The engine resolves `llm_config.context_window` itself and writes its own
+    // 128000 fallback there when the user set nothing. A fallback is not a
+    // denominator, so the field answers "not stated" - in either nesting, and
+    // whether or not the model settings say anything.
     expect(
       agentWindow({
         agent: {
@@ -112,16 +113,12 @@ describe("agentWindow", () => {
           llm_config: { context_window: FALLBACK_VALUE },
         },
       }),
-    ).toEqual({ stated: true, window: FALLBACK_VALUE });
+    ).toEqual({ stated: false });
 
-    // The agent object on its own is the same reading.
-    expect(agentWindow({ llm_config: { context_window: 200_000 } })).toEqual({
-      stated: true,
-      window: 200_000,
-    });
+    expect(agentWindow({ llm_config: { context_window: 200_000 } })).toEqual({ stated: false });
   });
 
-  it("keeps model settings above llm_config when both state a window", () => {
+  it("keeps the agent's own field when llm_config states something else", () => {
     expect(
       agentWindow({
         agent: {
@@ -132,9 +129,9 @@ describe("agentWindow", () => {
     ).toEqual({ stated: true, window: 1_000_000 });
   });
 
-  it("does not fall through to llm_config when model settings stated no ceiling", () => {
-    // The engine said something about the field that outranks llm_config, and a
-    // lower field does not win just because its number looks better.
+  it("reports a stated model setting that names no ceiling as unusable", () => {
+    // The engine said something about the field that outranks everything else,
+    // and `llm_config` does not win just because its number looks better.
     expect(
       agentWindow({
         agent: {

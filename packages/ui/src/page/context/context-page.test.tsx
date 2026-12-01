@@ -50,19 +50,25 @@ const PAGE_PROPS: PageProps = {
 /**
  * A full view, as the engine reports one.
  *
- * The parts deliberately do not add up to the total: that is what a real report
- * looks like, and the page must not be tested only against arithmetic that never
- * happens.
+ * Every figure here is deliberately one the others do not agree with. The parts
+ * sum to 23,163 while the total says 30,000, which is what a real report looks
+ * like and what makes the "parts are never the strip's denominator" rule
+ * falsifiable. The view's own `percentage` says 90 while `tokens / limit` is 3,
+ * so the page can only print 3% by dividing the two figures it prints.
+ *
+ * A fixture whose three readings agreed would pass under all three
+ * implementations -- divide, sum the estimate, trust the field -- and would prove
+ * nothing about any of them.
  *
  * @param overrides fields to replace
  * @returns the view
  */
 function view(overrides: Partial<ContextPageView> = {}): ContextPageView {
   return {
-    tokens: 23163,
+    tokens: 30000,
     limit: 1000000,
     source: "agent-config",
-    percentage: 2.3163,
+    percentage: 90,
     parts: { system: 703, tools: 22400, messages: 60 },
     estimated: true,
     ...overrides,
@@ -126,9 +132,9 @@ describe("the context page", () => {
 
     expect(screen.getByRole("heading", { name: en["page.context.ratio.heading"] })).toBeTruthy();
     expect(screen.getByText(en["page.context.ratio.used"])).toBeTruthy();
-    expect(screen.getByText("23,163 tokens")).toBeTruthy();
+    expect(screen.getByText("30,000 tokens")).toBeTruthy();
     expect(screen.getByText("1,000,000 tokens")).toBeTruthy();
-    expect(screen.getByText("2.3%")).toBeTruthy();
+    expect(screen.getByText("3%")).toBeTruthy();
     expect(screen.getByText(en["page.context.source.agent"])).toBeTruthy();
   });
 
@@ -137,8 +143,22 @@ describe("the context page", () => {
 
     const meter = screen.getByRole("meter", { name: en["page.context.ratio.percentage"] });
 
-    // 23163 / 1000000, not 23163 / (703 + 22400 + 60).
-    expect(meter.getAttribute("aria-valuenow")).toBe("2.3163");
+    // 30000 / 1000000, not (703 + 22400 + 60) / 1000000 and not the view's 90.
+    expect(meter.getAttribute("aria-valuenow")).toBe("3");
+  });
+
+  it("prints the quotient of the two figures it prints, never the view's percentage", () => {
+    // The fixture's `percentage` says 90 and `tokens / limit` says 3. A page that
+    // trusted the field would print "90%" beside "30,000 tokens" and "1,000,000
+    // tokens" -- a share the reader can check and find wrong.
+    renderPage(ready());
+
+    const share = within(screen.getByTestId("context-share"));
+    const row = share.getByText(en["page.context.ratio.percentage"]).nextElementSibling;
+
+    expect(row?.textContent).toBe("3%");
+    expect(share.queryByText("90%")).toBeNull();
+    expect(screen.getByRole("meter").getAttribute("aria-valuetext")).toBe("3%");
   });
 
   it("feeds the strip and the percentage row from one figure", () => {
@@ -152,7 +172,7 @@ describe("the context page", () => {
     const row = within(screen.getByTestId("context-share"));
     const printed = row.getByText(en["page.context.ratio.percentage"]).nextElementSibling;
 
-    expect(spoken).toBe("2.3%");
+    expect(spoken).toBe("3%");
     expect(printed?.textContent).toBe(spoken);
   });
 
@@ -176,7 +196,7 @@ describe("the context page", () => {
     // ratios against the reported total and are drawn in their own section.
     expect(share.queryAllByText(/%/).length).toBe(0);
     expect(screen.queryByRole("meter")).toBeNull();
-    expect(share.getByText("23,163 tokens")).toBeTruthy();
+    expect(share.getByText("30,000 tokens")).toBeTruthy();
   });
 
   it("draws no source row for a ceiling nobody supplied", () => {
@@ -237,8 +257,25 @@ describe("the context page", () => {
     ).parentElement;
 
     expect(row?.textContent).toContain("22,400 tokens");
-    // 22400 / 23163 = 96.7%
-    expect(row?.textContent).toContain("96.7%");
+    // 22400 / 30000 = 74.7%: the reported total, never the parts' own sum.
+    expect(row?.textContent).toContain("74.7%");
+  });
+
+  it("keeps a missing part apart from the share it cannot change", () => {
+    // One component absent, the ceiling and the total present, and the view's own
+    // percentage still contradicting both. Naming the gap must not become zeroing
+    // it, and the share must stay the quotient of the two printed figures.
+    renderPage(
+      ready({
+        reading: { status: "ready", view: view({ parts: { system: 703, tools: 22400 } }) },
+      }),
+    );
+
+    const parts = screen.getByTestId("context-parts");
+
+    expect(within(parts).getAllByText(en["page.context.ratio.notReported"]).length).toBe(1);
+    expect(within(parts).queryByText(/^0 tokens$/)).toBeNull();
+    expect(within(screen.getByTestId("context-share")).getByText("3%")).toBeTruthy();
   });
 
   it("says the three parts do not add up to the total", () => {
@@ -330,20 +367,6 @@ describe("the context page", () => {
     expect(screen.queryByText(en["page.context.usage.heading"])).toBeNull();
   });
 
-  it("states the usage scope only when the host can state it", () => {
-    const { unmount } = renderPage(
-      ready({ usage: { status: "ready", total: 10, includesPerRun: null } }),
-    );
-
-    expect(screen.queryByText(en["page.context.usage.scope"])).toBeNull();
-    unmount();
-
-    renderPage(ready({ usage: { status: "ready", total: 10, includesPerRun: true } }));
-
-    expect(screen.getByText(en["page.context.usage.scope"])).toBeTruthy();
-    expect(screen.getByText(en["page.context.usage.includesPerRun"])).toBeTruthy();
-  });
-
   it("offers the compaction entry only when the host has one", () => {
     const open = vi.fn();
     const { unmount } = renderPage(ready({ compaction: { open } }));
@@ -411,6 +434,58 @@ describe("the context page's usage anchor", () => {
 
     expect(scrolled).toEqual([]);
     expect(document.activeElement).toBe(document.body);
+  });
+
+  it("lands once per request even when the pane is hidden and shown again", () => {
+    // A tab switch is not a second request. Forgetting the landing whenever the
+    // pane stopped being visible made each switch back scroll to this anchor and
+    // steal focus from the composer the reader had just left.
+    const scrolled = recordScrolls();
+    const usage: UsageState = { status: "ready", total: 39600, includesPerRun: null };
+    const draw = (visible: boolean) => (
+      <LocaleProvider locale="en">
+        <ContextPageProvider value={ready({ usage })}>
+          <ContextPage {...PAGE_PROPS} params={{ section: "usage" }} visible={visible} />
+        </ContextPageProvider>
+      </LocaleProvider>
+    );
+
+    const { rerender } = render(draw(true));
+    const section = document.getElementById(contextUsageSectionId(PAGE_PROPS.instanceId));
+
+    expect(scrolled).toEqual([section]);
+    expect(document.activeElement).toBe(section);
+
+    rerender(draw(false));
+    rerender(draw(true));
+
+    expect(scrolled).toEqual([section]);
+    expect(document.activeElement).toBe(section);
+  });
+
+  it("lands again when a new request asks for the section", () => {
+    // What is remembered is the current request, not "a landing already happened":
+    // leaving the section and asking for it again is a new event.
+    const scrolled = recordScrolls();
+    const draw = (params: PageProps["params"]) => (
+      <LocaleProvider locale="en">
+        <ContextPageProvider
+          value={ready({ usage: { status: "ready", total: 39600, includesPerRun: null } })}
+        >
+          <ContextPage {...PAGE_PROPS} params={params} />
+        </ContextPageProvider>
+      </LocaleProvider>
+    );
+
+    const { rerender } = render(draw({ section: "usage" }));
+    const section = document.getElementById(contextUsageSectionId(PAGE_PROPS.instanceId));
+
+    expect(scrolled).toEqual([section]);
+
+    rerender(draw({}));
+    rerender(draw({ section: "usage" }));
+
+    expect(scrolled).toEqual([section, section]);
   });
 
   it("gives the usage section an id that does not change across a mount", () => {
@@ -544,7 +619,7 @@ describe("the context page in the other locale", () => {
     );
 
     expect(screen.getByRole("heading", { level: 1, name: zh["page.context.title"] })).toBeTruthy();
-    expect(screen.getByText("23,163 tokens")).toBeTruthy();
+    expect(screen.getByText("30,000 tokens")).toBeTruthy();
     // The usage section's empty sentence is the one the reader meets in Chinese.
     expect(screen.getByText(zh["page.context.usage.empty"])).toBeTruthy();
     // Same claim as the English sentence: the reading belongs to the agent, so
@@ -779,7 +854,7 @@ describe("the context page's share guard", () => {
 
     // A percentage that contradicts its own numerator and denominator would be
     // the only figure on the page the reader could not check.
-    expect(shareToShow(view({ percentage: 90 }))).toBeCloseTo(2.3163, 4);
+    expect(shareToShow(view({ percentage: 90 }))).toBeCloseTo(3, 4);
   });
 
   it("refuses a percentage the view supplies without a ceiling", async () => {
@@ -787,23 +862,36 @@ describe("the context page's share guard", () => {
 
     expect(shareToShow(view({ limit: null, percentage: 42 }))).toBeNull();
     expect(shareToShow(view({ tokens: null, percentage: 42 }))).toBeNull();
-    expect(shareToShow(view())).toBeCloseTo(2.3163, 4);
+    expect(shareToShow(view())).toBeCloseTo(3, 4);
   });
 
-  it("names every missing part, in reading order", async () => {
-    const { missingParts } = await import("./contract.js");
+  it("treats a zero ceiling as absent everywhere the strip does", () => {
+    // `shareToShow`, `UsageBar` and the title-band chip all require a ceiling
+    // greater than zero. A page that tested only for `null` printed "0 tokens" as
+    // a known ceiling and named a source for it, while the percentage row, the
+    // strip and the chip all behaved as if nobody had reported a ceiling.
+    renderPage(ready({ reading: { status: "ready", view: view({ limit: 0 }) } }));
 
-    expect(missingParts({ system: 1 })).toEqual(["tools", "messages"]);
-    expect(missingParts(null)).toEqual(["system", "tools", "messages"]);
-    expect(missingParts({ system: 1, tools: 2, messages: 3 })).toEqual([]);
+    const share = within(screen.getByTestId("context-share"));
+
+    expect(share.getByText(en["page.context.ratio.limitUnknown"])).toBeTruthy();
+    expect(share.getByText("30,000 tokens")).toBeTruthy();
+    // The ceiling is not a figure, and the two rows that depend on it are absent.
+    expect(screen.queryByText("0 tokens")).toBeNull();
+    expect(share.queryByText(en["page.context.ratio.percentage"])).toBeNull();
+    expect(share.queryByText(en["page.context.ratio.source"])).toBeNull();
+    expect(share.queryByText(en["page.context.source.none"])).toBeNull();
+    // The strip agrees: with no ceiling to divide by there is no ratio to announce.
+    expect(screen.queryByRole("meter")).toBeNull();
+    expect(screen.getByTestId("context-usage-bar").getAttribute("data-known")).toBe("false");
   });
 
   it("computes a part's share from the reported total only", async () => {
     const { partShareOf } = await import("./contract.js");
 
-    expect(partShareOf(23163, 22400)).toBeCloseTo(96.7, 1);
+    expect(partShareOf(30000, 22400)).toBeCloseTo(74.7, 1);
     expect(partShareOf(null, 22400)).toBeNull();
     expect(partShareOf(0, 22400)).toBeNull();
-    expect(partShareOf(23163, null)).toBeNull();
+    expect(partShareOf(30000, null)).toBeNull();
   });
 });

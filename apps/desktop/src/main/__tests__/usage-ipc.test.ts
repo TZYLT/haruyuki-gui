@@ -34,14 +34,17 @@ class FakeIpc {
   }
 
   /** Invoke one registered handler the way `ipcRenderer.invoke` would. */
-  invoke(channel: string, payload?: unknown): Promise<unknown> {
+  invoke(channel: string, payload?: unknown, sender: unknown = { id: TRACKED }): Promise<unknown> {
     const handler = this.handlers.get(channel);
 
     if (handler === undefined) throw new Error(`no handler for ${channel}`);
 
-    return Promise.resolve(handler(undefined, payload));
+    return Promise.resolve(handler({ sender }, payload));
   }
 }
+
+/** The sender id this fake ledger tracks. */
+const TRACKED = 7;
 
 /** One reading with every counter present; the totals are the caller's. */
 function readingOf(
@@ -98,7 +101,6 @@ const READ: UsageAggregateState = {
   status: "read",
   agentId: "agent-a",
   reading: readingOf(),
-  readAt: 1,
 };
 
 /** The state before the engine has answered. */
@@ -109,7 +111,6 @@ const FAILED: UsageAggregateState = {
   status: "failed",
   agentId: "agent-a",
   failure: { code: "REJECTED", message: "the engine refused the read" },
-  attemptedAt: 2,
 };
 
 /** Build the registrar over one fake IPC and one agent. */
@@ -128,6 +129,14 @@ function setup(
     ipc,
     contact: () => contact,
     currentAgent: () => currentAgent,
+    ledger: {
+      keyOf: (sender) =>
+        typeof sender === "object" &&
+        sender !== null &&
+        (sender as { readonly id?: unknown }).id === TRACKED
+          ? String(TRACKED)
+          : null,
+    },
     broadcast: (state) => pushed.push(state),
   });
 
@@ -189,6 +198,19 @@ describe("the usage read channel", () => {
       ok: false,
       code: "usage-unavailable",
     });
+  });
+
+  it("refuses a request from a window this process does not track", async () => {
+    const contact = fakeContact(NEVER_READ);
+    const { ipc } = setup(contact);
+
+    const reply = await ipc.invoke(USAGE_CHANNELS.state, { agentId: "agent-a" }, { id: 99 });
+
+    // A devtools surface, or a frame this shell never wrote: nothing about the
+    // payload makes it this window's request, and the ledger is the only fact
+    // that could say otherwise.
+    expect(reply).toEqual({ ok: false, code: "usage-untrusted-sender" });
+    expect(contact.listeners.size).toBe(0);
   });
 
   it("forwards a held change on the same channel", async () => {

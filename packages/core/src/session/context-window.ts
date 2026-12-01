@@ -2,7 +2,7 @@
  * Where a context window is stated on the wire, and how to read it without
  * inventing one.
  *
- * The denominator a page divides by is not produced here - the four-layer
+ * The denominator a page divides by is not produced here - the three-layer
  * fallback and the question of what counts as a window live in `./context.ts`.
  * What lives here is the other half: which fields actually carry a window, and
  * what an absent field means. Without this half the resolver is correct and never
@@ -19,18 +19,14 @@
  *    newest answer and replaces what an earlier answer said, while an absent key
  *    leaves the lower-priority layers standing.
  *
- * 2. **`llm_config.context_window` is the agent's second field, and it is read.**
- *    It sits one step below `model_settings.context_window_limit` and one step
- *    above the catalog, which is the engine's own order: the model settings are
- *    the agent's effective configuration, and `llm_config` is the model
- *    configuration the engine resolved for it. A value there is a ceiling like
- *    any other, 128000 included - an earlier version of this module skipped the
- *    field on the theory that its 128000 is always a fallback, but the engine
- *    reads it as a ceiling and a user who set 128k states exactly the same
- *    number, so skipping it reported a known window as unknown. The two fields
- *    share one source label ({@link StatedContextLimitSource} has no member for
- *    `llm_config`), so the agent layer is one answer: model settings first, then
- *    `llm_config`.
+ * 2. **There are three denominator fields, and `llm_config.context_window` is
+ *    not one of them.** The ceiling is stated by `conversation.context_window_limit`
+ *    first, then by `agent.model_settings.context_window_limit`, then by the
+ *    catalogue's `updateArgs.context_window`. The agent's `llm_config.context_window`
+ *    is the engine's *resolved* configuration: when the user set nothing the
+ *    engine fills it with its own fallback (128000), so reading it would turn an
+ *    engine default into a denominator nobody stated. It is left unread on
+ *    purpose; {@link StatedContextLimitSource} has no member for it either.
  *
  * 3. **A number is a number.** A string, a negative, a zero or a non-finite
  *    value is stated but unusable: the reading says the key was there and that
@@ -60,15 +56,6 @@ import { asRecord } from "../merge/envelope.js";
  * key - the exact failure this module exists to end.
  */
 const WINDOW_FIELD = "context_window_limit";
-
-/**
- * The field the agent's `llm_config` spells its window with.
- *
- * A different name from {@link WINDOW_FIELD} on purpose: these are two different
- * fields of the engine, not two spellings of one, and one name for both would let
- * a reader silently answer with the wrong one.
- */
-const LLM_CONFIG_WINDOW_FIELD = "context_window";
 
 /** A layer a reply or a record can state, in the resolver's own vocabulary. */
 export type StatedContextLimitSource = Exclude<ContextView["source"], "none">;
@@ -154,12 +141,10 @@ export function conversationWindow(row: unknown): ContextWindowReading {
 /**
  * The window a `runtime_start` answer states for the agent it started.
  *
- * Two fields of that agent answer the agent layer, and the engine's own order
- * decides between them: `model_settings.context_window_limit` first, then
- * `llm_config.context_window`. Both are read here because the view has one label
- * for the agent layer, so a caller cannot file them as two layers - the merged
- * answer is the agent layer, and merging it here is what keeps the engine's order
- * inside that one label.
+ * The agent layer has one field: `model_settings.context_window_limit`. The
+ * agent's `llm_config.context_window` is deliberately not read, because the
+ * engine resolves that field for itself and its 128000 is a fallback rather than
+ * a ceiling anyone stated.
  *
  * A caller may hand in the whole answer or the `agent` object it carries - both
  * are the same reading, and telling them apart would be one more shape to keep in
@@ -172,8 +157,6 @@ export function agentWindow(payload: unknown): ContextWindowReading {
   const readings = [
     windowAt(payload, ["agent", "model_settings", WINDOW_FIELD]),
     windowAt(payload, ["model_settings", WINDOW_FIELD]),
-    windowAt(payload, ["agent", "llm_config", LLM_CONFIG_WINDOW_FIELD]),
-    windowAt(payload, ["llm_config", LLM_CONFIG_WINDOW_FIELD]),
   ];
 
   // The first field that was stated at all answers the layer, even when it names

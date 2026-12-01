@@ -22,13 +22,14 @@
  *   helpers return `null` for the second so a caller cannot silently render it
  *   as the first.
  *
- * Why the listing row keeps its window
+ * Why the listing row carries no window
  *   A conversation row states `context_window_limit` when that conversation was
  *   created with one, and that value is the highest-priority layer of the context
- *   denominator. Dropping it here would leave the store with nothing to divide by
- *   even though the engine answered with the number, so the projection carries it
- *   as an optional field rather than a nullable one: absent means "this row states
- *   no window", which is what the engine itself means by omitting the key.
+ *   denominator. It is read by the store's own filing path
+ *   (`session/context-window.ts`) from the raw engine row, before this projection
+ *   runs, so projecting it a second time would be a second copy of one fact -
+ *   and a copy is what drifts. The listed row keeps the fields a page draws and
+ *   nothing else.
  */
 
 import type { ConversationListRow, ConversationTarget } from "@haruyuki/protocol";
@@ -39,32 +40,21 @@ export type {
 } from "@haruyuki/protocol";
 
 import type { CommandCall, CommandReply } from "../command/types.js";
-import { conversationWindow } from "../session/context-window.js";
 
 /**
- * One listing row, plus the window the engine stated for its conversation.
+ * One listing row, as the navigation list needs it.
  *
- * The engine writes `context_window_limit` into a conversation row only when that
- * conversation was created with one, so the field is optional here rather than
- * nullable: a missing key says "this row states no window", and a `null` would be
- * a second way to say the same thing - two spellings that a consumer would
- * eventually read differently.
- *
- * A stated value that names no usable ceiling (a string, a zero) is not carried
- * either: it is not a ceiling, and offering it as one would invite a division by
- * it. The store reads the raw row when it needs to distinguish the two.
+ * The engine's row carries more than this - among it the window a conversation
+ * states - but the window is filed from the raw row by the store's own filing
+ * path, so the projection does not carry it.
  */
-export interface ListedConversationRow extends ConversationListRow {
-  /** The window this conversation's record states, when it states a usable one. */
-  readonly contextWindowLimit?: number;
-}
+export type ListedConversationRow = ConversationListRow;
 
 /**
- * One page of rows, with the window each stated row carries.
+ * One page of rows, as the navigation list needs them.
  *
  * Structural rather than a second listing contract: a caller that only draws
- * titles can keep treating this as {@link ConversationListPage}, and a caller
- * that files denominators can read the optional field.
+ * titles can keep treating this as {@link ConversationListPage}.
  */
 export type ListedConversationPage =
   | {
@@ -202,17 +192,10 @@ export async function listConversationPage(
           typeof candidate === "string" && candidate.trim() !== "",
       );
 
-      const window = conversationWindow(value);
-
       rows.push({
         agentId,
         conversationId: id,
         title: title ?? null,
-        // Only a stated, usable window becomes a key. The engine omits the field
-        // when the conversation was created without one, and this projection
-        // keeps that spelling instead of adding a `null` that a consumer would
-        // have to interpret.
-        ...(window.stated && window.window !== null ? { contextWindowLimit: window.window } : {}),
       });
     }
 

@@ -28,13 +28,19 @@
  * - **Over the ceiling is drawn as it is.** The page prints the true ratio, so a
  *   clamp here would make the two disagree exactly where the reading matters.
  *
- * ## Where it may sit
+ * ## A figure, or the control that opens its page
  *
- * The chip is text, not a control: no role, no tab stop, no click handler. A
- * `role="button"` would offer an action that does not exist. The one caller-side
- * helper is {@link contextChip}, for a surface whose toolbar is an
- * optional slot: it answers `undefined` when there is nothing to draw, so a page
- * without a reading does not grow an empty bordered row.
+ * With no destination the chip is text: no role, no tab stop and no click
+ * handler, because a `role="button"` would offer an action that does not exist.
+ * A surface that can open the context page hands `onOpen`, and the chip becomes a
+ * native `<button>` wearing the same face: Tab reaches it, Enter and Space press
+ * it, and `:focus-visible` draws the shared ring. Its visible text stays the
+ * figure, so the button's accessible name comes from the catalogue and says what
+ * pressing it opens.
+ *
+ * The one caller-side helper is {@link contextChip}, for a surface whose toolbar
+ * is an optional slot: it answers `undefined` when there is nothing to draw, so a
+ * page without a reading does not grow an empty bordered row.
  */
 
 import type { ReactElement } from "react";
@@ -48,6 +54,9 @@ import type { BaseProps } from "./types.js";
 /** The root class, named once so the stylesheet and the markup cannot drift. */
 const BASE = "ui-context-chip";
 
+/** The test id the button form carries, so a host can find the band's one control. */
+const CHIP_TEST_ID = "context-chip";
+
 /** Props of {@link ContextChip}. */
 export interface ContextChipProps extends BaseProps {
   /**
@@ -59,6 +68,15 @@ export interface ContextChipProps extends BaseProps {
    * other reading.
    */
   readonly view: ContextPageView | null;
+  /**
+   * Open the page this figure belongs to, when the surface has one.
+   *
+   * Present, the chip is a real button rather than a pill-shaped span: an
+   * affordance with no handler would be a control the reader could click, Tab to
+   * and then find inert. Absent, the chip stays the figure it was -- a host that
+   * cannot open the page must not grow a button that does nothing.
+   */
+  readonly onOpen?: () => void;
 }
 
 /**
@@ -144,11 +162,12 @@ function chipText(view: ContextPageView | null, t: ReturnType<typeof useT>): str
 /**
  * Render one conversation's context occupancy.
  *
- * @param props the reading and the usual element hooks
+ * @param props the reading, the optional destination, and the usual element hooks
  * @returns the chip, or `null` when the reading has no figure
  */
 export function ContextChip({
   view,
+  onOpen,
   className,
   style,
   "data-testid": testId,
@@ -162,10 +181,29 @@ export function ContextChip({
 
   const classes = className === undefined ? BASE : `${BASE} ${className}`;
 
+  if (onOpen === undefined) {
+    return (
+      <span className={classes} style={style} data-testid={testId}>
+        {text}
+      </span>
+    );
+  }
+
   return (
-    <span className={classes} style={style} data-testid={testId}>
+    <button
+      type="button"
+      className={`${classes} ${BASE}--button`}
+      style={style}
+      data-testid={testId ?? CHIP_TEST_ID}
+      // The figure is the visible text, and the action is what pressing it does.
+      // The name carries both: a name that only said "open" would hide the number
+      // from a reader who cannot see the band, and a name that only said the
+      // number would offer a control with no stated action.
+      aria-label={`${text} ${t("a11y.contextChip.open")}`}
+      onClick={onOpen}
+    >
       {text}
-    </span>
+    </button>
   );
 }
 
@@ -179,8 +217,14 @@ export function ContextChip({
  * rule the component uses.
  *
  * @param view the reading the host pushed, possibly absent
+ * @param onOpen opens the page this figure belongs to; absent leaves the chip text
  * @returns the chip element, or `undefined` for a page with no figure
  */
-export function contextChip(view: ContextPageView | null | undefined): ReactElement | undefined {
-  return hasContextFigure(view) ? <ContextChip view={view} /> : undefined;
+export function contextChip(
+  view: ContextPageView | null | undefined,
+  onOpen?: () => void,
+): ReactElement | undefined {
+  if (!hasContextFigure(view)) return undefined;
+
+  return <ContextChip view={view} {...(onOpen === undefined ? {} : { onOpen })} />;
 }

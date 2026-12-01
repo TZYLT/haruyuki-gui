@@ -127,13 +127,12 @@ describe("listConversationPage", () => {
     });
   });
 
-  it("keeps the window a row states and adds no key for a row that states none", async () => {
+  it("projects the fields a page draws and nothing else", async () => {
     const invoke = vi.fn().mockResolvedValueOnce(
       answered({
         conversations: [
           { id: "conversation-1", summary: "With a window", context_window_limit: 400_000 },
           { id: "conversation-2", summary: "Without one" },
-          { id: "conversation-3", summary: "Unusable", context_window_limit: "400000" },
         ],
       }),
     );
@@ -143,20 +142,23 @@ describe("listConversationPage", () => {
     expect(page.ok).toBe(true);
     if (!page.ok) return;
 
-    const [current, withWindow, withoutWindow, unusable] = page.rows;
+    const [current, withWindow, withoutWindow] = page.rows;
 
     // The primary is addressable but the listing says nothing about its window.
-    expect(current).not.toHaveProperty("contextWindowLimit");
+    expect(current).toEqual({ agentId: "agent-a", conversationId: "default", title: null });
+    // The window a row states is filed from the raw row by the store's own
+    // path, so the projection neither carries it nor invents a key for it.
     expect(withWindow).toEqual({
       agentId: "agent-a",
       conversationId: "conversation-1",
       title: "With a window",
-      contextWindowLimit: 400_000,
     });
-    // Absent, not `null`: a consumer can tell "no window stated" from a value
-    // without reading two spellings of nothing.
-    expect(withoutWindow).not.toHaveProperty("contextWindowLimit");
-    expect(unusable).not.toHaveProperty("contextWindowLimit");
+    expect(withoutWindow).toEqual({
+      agentId: "agent-a",
+      conversationId: "conversation-2",
+      title: "Without one",
+    });
+    expect(withWindow).not.toHaveProperty("context_window_limit");
   });
 });
 

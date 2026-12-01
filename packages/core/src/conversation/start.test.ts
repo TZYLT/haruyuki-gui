@@ -166,19 +166,19 @@ describe("startContextLimitWrites", () => {
     ]);
   });
 
-  it("reads the agent's llm_config as the agent layer when model settings are silent", () => {
-    // The agent states its window in two fields, and model settings are silent
-    // here, so `llm_config.context_window` answers: it is the field the engine
-    // itself reads when it resolves a ceiling, and a 128k there is an ordinary
-    // ceiling rather than a value to be refused.
+  it("does not read the agent's llm_config as the agent layer", () => {
+    // The engine resolves `llm_config.context_window` for itself and writes its
+    // own 128000 fallback there when the user set nothing. A fallback is not a
+    // ceiling, so an answer whose model settings state nothing files no agent
+    // write at all.
     const reply = answered({
       agent: { llm_config: { context_window: 128_000 }, model_settings: {} },
     });
 
-    expect(startContextLimitWrites(reply)).toEqual([{ limit: 128_000, source: "agent-config" }]);
+    expect(startContextLimitWrites(reply)).toEqual([]);
   });
 
-  it("keeps model settings above llm_config when both state a window", () => {
+  it("keeps model settings as the agent layer when llm_config also states a window", () => {
     const reply = answered({
       agent: {
         llm_config: { context_window: 200_000 },

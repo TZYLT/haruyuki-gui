@@ -20,7 +20,7 @@ import { LocaleProvider } from "../../i18n/index.js";
 import { Composer } from "../composer/index.js";
 import { createDraftShare } from "../drafts/index.js";
 import type { CompactionTransport, ConversationTransport } from "../conversation-transport.js";
-import { useConversationCompaction } from "./conversation-compaction.js";
+import { useCompactionRequest, useConversationCompaction } from "./conversation-compaction.js";
 import { useConversationLive } from "./conversation-live.js";
 import { CompactionPanel } from "../compaction/index.js";
 
@@ -270,6 +270,46 @@ describe("the compaction entry on a page", () => {
     });
   });
 });
+
+describe("the host's compaction request", () => {
+  it("is answered when the conversation binds, not spent before it exists", async () => {
+    const { transport, calls } = makeCompaction(() => Promise.resolve(PREVIEW));
+    const draw = (conversationId: string | null) => (
+      <LocaleProvider locale="en">
+        <RequestHarness transport={transport} conversationId={conversationId} />
+      </LocaleProvider>
+    );
+
+    const { rerender } = render(draw(null));
+
+    // There is nothing to compact yet, so the ask was not performed: recording it
+    // as answered here is what swallowed the request when the id arrived later.
+    expect(calls.prepare).toEqual([]);
+
+    rerender(draw("conv-1"));
+
+    await waitFor(() => {
+      expect(calls.prepare).toEqual([{ conversationId: "conv-1" }]);
+    });
+
+    rerender(draw("conv-1"));
+
+    // The request is still one event: the render after the ask is not a second.
+    expect(calls.prepare).toHaveLength(1);
+  });
+});
+
+/** A page that carries only the host's compaction request, for the late-binding case. */
+function RequestHarness(props: {
+  readonly transport: CompactionTransport;
+  readonly conversationId: string | null;
+}): React.ReactElement {
+  const compaction = useConversationCompaction(props.transport, props.conversationId);
+
+  useCompactionRequest("preview", compaction.prepare);
+
+  return <span data-testid="phase">{compaction.phase.kind}</span>;
+}
 
 /** A page whose send is observable, for the "not a message" assertion. */
 function HarnessWithSend(props: {

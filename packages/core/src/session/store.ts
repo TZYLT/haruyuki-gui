@@ -484,7 +484,6 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
       deps.onUsageAggregate(
         createUsageAggregateStore({
           ports: deps.usagePort,
-          ...(deps.now === undefined ? {} : { now: deps.now }),
         }),
       );
     } catch {

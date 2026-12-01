@@ -3,14 +3,14 @@
  *
  * Every case can fail on its own, and each one names the wrong rule it catches:
  *
- * - the ceiling comes from four layers, in order, and the first answer wins;
+ * - the ceiling comes from three layers, in order, and the first answer wins;
  * - with no ceiling the ratio is absent, not zero -- an absent denominator is
  *   not a denominator of zero;
  * - a 128k window is an ordinary ceiling: the number is never judged by its
  *   value, only by whether the layer that stated it states windows at all;
- * - the agent's `llm_config` is a layer of its own, below its model settings and
- *   above the catalogue, so a user who set nothing still gets the engine's
- *   resolved window;
+ * - the agent's `llm_config` is not a candidate: the engine resolves that field
+ *   for itself and its 128000 is a fallback, so a start answer that states
+ *   nothing else reports no ceiling;
  * - a missing numerator is absent, not zero;
  * - the three estimates arrive as one group: a partial report is absent, never
  *   zero-filled, so a reported zero stays distinguishable from a missing
@@ -102,7 +102,7 @@ const FALLBACK_TABLE: ReadonlyArray<{
     source: "model-catalog",
   },
   {
-    name: "(d) none of the four",
+    name: "(d) none of the three",
     candidates: {},
     limit: null,
     source: "none",
@@ -112,34 +112,20 @@ const FALLBACK_TABLE: ReadonlyArray<{
     candidates: {
       conversationOverride: 128_000,
       agentConfig: 128_000,
-      llmConfig: 128_000,
       modelCatalog: 128_000,
     },
     limit: 128_000,
     source: "conversation-override",
   },
   {
-    name: "(f) the agent's llm_config only",
-    candidates: { llmConfig: 300_000 },
-    limit: 300_000,
-    source: "agent-config",
-  },
-  {
-    name: "(g) every layer states a different window",
+    name: "(f) every layer states a different window",
     candidates: {
       conversationOverride: 500_000,
       agentConfig: 400_000,
-      llmConfig: 300_000,
       modelCatalog: 200_000,
     },
     limit: 500_000,
     source: "conversation-override",
-  },
-  {
-    name: "(h) llm_config above the catalogue, model settings absent",
-    candidates: { llmConfig: 300_000, modelCatalog: 200_000 },
-    limit: 300_000,
-    source: "agent-config",
   },
 ];
 
@@ -168,7 +154,6 @@ describe("the ceiling and where it came from", () => {
     for (const candidates of [
       { conversationOverride: 128_000 },
       { agentConfig: 128_000 },
-      { llmConfig: 128_000 },
       { modelCatalog: 128_000 },
     ] as const) {
       const view = deriveContextView(MEASURED, candidates);
@@ -179,7 +164,9 @@ describe("the ceiling and where it came from", () => {
     }
 
     // The source still says which layer answered: a 128k window is not a special
-    // case that collapses the provenance.
+    // case that collapses the provenance. The agent's resolved `llm_config` is
+    // not a candidate, so a candidate object carrying it resolves to "no
+    // ceiling" rather than to the engine's fallback.
     expect(resolveContextLimit({ conversationOverride: 128_000 })).toEqual({
       limit: 128_000,
       source: "conversation-override",
@@ -188,16 +175,16 @@ describe("the ceiling and where it came from", () => {
       limit: 128_000,
       source: "agent-config",
     });
-    // The agent's second field shares the agent's label: the source set has no
-    // member for `llm_config`, and the label names the agent, not the field.
-    expect(resolveContextLimit({ llmConfig: 128_000 })).toEqual({
-      limit: 128_000,
-      source: "agent-config",
-    });
     expect(resolveContextLimit({ modelCatalog: 128_000 })).toEqual({
       limit: 128_000,
       source: "model-catalog",
     });
+    // The retired field is not a candidate at all. A candidate object that
+    // carries it is only constructible by bypassing the type, and the resolver
+    // reports no ceiling for it rather than reading the engine's fallback.
+    const retired = { llmConfig: 128_000 } as unknown as ContextLimitCandidates;
+
+    expect(resolveContextLimit(retired)).toEqual({ limit: null, source: "none" });
   });
 
   it("refuses anything that is not a positive finite window", () => {

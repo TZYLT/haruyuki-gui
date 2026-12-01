@@ -48,6 +48,15 @@
  *   stated. An unreadable bound is treated as "more may exist", because claiming
  *   a complete list would mark conversations the page did not name as gone.
  *
+ * Why an agent-scoped listing is never a whole list
+ *   The conversation listing filters on `query.agent_id`, and the store has no
+ *   agent parameter: a page it reads as complete marks every conversation it does
+ *   not name gone, across every agent. A scoped answer therefore cannot speak for
+ *   the table, and the request's own scope is what says so. The cost is that a
+ *   deletion is not reported from a page that never claimed to be the table; the
+ *   cost of the alternative is a second agent's conversations disappearing from a
+ *   listing that was never about them.
+ *
  * Nothing here throws: a reply that cannot be read files nothing, which leaves
  * the previous ceilings standing instead of clearing a denominator an earlier
  * answer legitimately set.
@@ -102,6 +111,29 @@ function requestedLimit(call: CommandCall): number | null {
   const limit = (query as Record<string, unknown>)["limit"];
 
   return typeof limit === "number" && Number.isFinite(limit) && limit > 0 ? limit : null;
+}
+
+/**
+ * The agent one listing request is scoped to, or `null` when it names none.
+ *
+ * The conversation listing filters on `query.agent_id`, and both shells always
+ * send one: the answer is that agent's conversations, not the table's. The
+ * store's `ingest` has no agent parameter, so a page read as complete would mark
+ * every conversation it did not name gone -- including another agent's. The scope
+ * is therefore read off the request, because the request is the only place that
+ * says what the answer is a page of.
+ *
+ * @param call the validated command
+ * @returns the agent id, or `null` for a listing of the whole table
+ */
+function requestedAgentScope(call: CommandCall): string | null {
+  const query = call.body["query"];
+
+  if (typeof query !== "object" || query === null) return null;
+
+  const agentId = (query as Record<string, unknown>)["agent_id"];
+
+  return typeof agentId === "string" && agentId !== "" ? agentId : null;
 }
 
 /**
@@ -177,8 +209,13 @@ export function fileConversationPage(
 
   // `hasMore` decides whether the store may mark unnamed conversations as gone.
   // With no readable bound the answer is not known to be the whole list, so it
-  // says nothing about the rows it did not carry.
-  sink.ingestConversations(records, limit === null || rows.length >= limit);
+  // says nothing about the rows it did not carry. An agent-scoped listing is not
+  // the whole table either: the store's `ingest` marks every id the page omits,
+  // and the rows another agent owns are absent from this page by construction.
+  // Only a listing that names no agent may claim completeness.
+  const scoped = requestedAgentScope(call) !== null;
+
+  sink.ingestConversations(records, scoped || limit === null || rows.length >= limit);
 }
 
 /**

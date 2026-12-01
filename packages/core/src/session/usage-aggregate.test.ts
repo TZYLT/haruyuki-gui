@@ -129,9 +129,9 @@ function manualPort(): {
   };
 }
 
-/** A contact over `ports`, with a clock the case controls. */
-function contactOver(ports: UsageAggregatePorts, at = 42): UsageAggregateContact {
-  return createUsageAggregateStore({ ports, now: () => at });
+/** A contact over `ports`. */
+function contactOver(ports: UsageAggregatePorts): UsageAggregateContact {
+  return createUsageAggregateStore({ ports });
 }
 
 /** The failing arm of a state, failing the case when it is not a failure. */
@@ -175,7 +175,6 @@ describe("the held state", () => {
       throw new Error("expected a read state");
     }
 
-    expect(state.readAt).toBe(42);
     expect(state.reading.totals.turns).toBe(1);
     expect(state.reading.buckets).toEqual([{ tsHour: "2026-11-30T18", ...totalsOf() }]);
     expect(Object.isFrozen(state)).toBe(true);
@@ -394,7 +393,6 @@ describe("the session store", () => {
       onUsageAggregate: (usage) => {
         handed = usage;
       },
-      now: () => 42,
     });
 
     expect(handed).toBeDefined();

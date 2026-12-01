@@ -205,14 +205,40 @@ export function conversationInstanceKey(params: Readonly<Record<string, unknown>
 }
 
 /**
+ * The instance key the context page derives from its params.
+ *
+ * A mirror of that page's own `instanceKey`, for the same reason as the
+ * conversation's: reading the page's definition from the extension host would
+ * pull the renderer into this bundle, so the rule is restated here and
+ * `apps/vscode/src/host/__tests__` compares the two. A tab that names no
+ * conversation follows the window, and the page marks that key so it cannot
+ * collide with an engine-provided id.
+ *
+ * @param params the page's own params
+ * @returns the key of the instance they name; never null
+ */
+export function contextInstanceKey(params: Readonly<Record<string, unknown>>): string {
+  const conversationId = params["conversationId"];
+
+  return typeof conversationId === "string" && conversationId !== ""
+    ? conversationId
+    : "\u0000window#context";
+}
+
+/**
  * The identity rules this shell ships with.
  *
- * Only the conversation names instances: it is the page the panel exists for, and
- * one tab per conversation is what its key means. The other pages are either
- * declared single-instance (`nav`, `patterns`) or carry no key, which here means
- * one tab revealed rather than a second one opened.
+ * Only the pages that read one conversation name instances: the conversation
+ * page itself and the context page, which reports one conversation's pressure
+ * and cost. A context tab opened for one conversation must not be revealed by a
+ * request for another -- the document reads its params once, so revealing would
+ * leave the second reader looking at the first conversation's numbers. The
+ * remaining pages are either declared single-instance (`nav`, `patterns`) or
+ * carry no key, which here means one tab revealed rather than a second one
+ * opened.
  */
 const DEFAULT_PAGE_RULES: PanelPageRules = {
+  context: { allowMultiple: true, instanceKey: contextInstanceKey },
   conversation: { allowMultiple: true, instanceKey: conversationInstanceKey },
 };
 
@@ -406,19 +432,6 @@ type Live = {
 };
 
 /**
- * Release the subscriptions one panel installed, in the order they depend on.
- *
- * The visibility subscription goes first: it is the one that would post into a
- * document that is about to be disposed. The replay point goes next so no `boot`
- * can be posted either; then the document's subscription, so a message that
- * arrives during the teardown cannot reach a link that has already let go; the
- * link goes last, because disposing it is what clears the posters the next
- * document will install. Both teardown paths share this function so the order
- * cannot drift between the two places that release a panel.
- *
- * @param live the panel being released
- */
-/**
  * Whether two params records say the same thing.
  *
  * The keys are sorted first: the host hands the document a fresh record on every
@@ -445,6 +458,19 @@ function sameParams(
   return key(a) === key(b);
 }
 
+/**
+ * Release the subscriptions one panel installed, in the order they depend on.
+ *
+ * The visibility subscription goes first: it is the one that would post into a
+ * document that is about to be disposed. The replay point goes next so no `boot`
+ * can be posted either; then the document's subscription, so a message that
+ * arrives during the teardown cannot reach a link that has already let go; the
+ * link goes last, because disposing it is what clears the posters the next
+ * document will install. Both teardown paths share this function so the order
+ * cannot drift between the two places that release a panel.
+ *
+ * @param live the panel being released
+ */
 function releasePanel(live: Live): void {
   live.viewState?.dispose();
   live.framePath.dispose();

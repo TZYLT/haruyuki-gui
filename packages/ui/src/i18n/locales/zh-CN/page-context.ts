@@ -40,9 +40,6 @@ export const pageContext = {
   // 所以三句文案都写明范围——数字对、口径也得对。
   "page.context.usage.heading": "用量分项",
   "page.context.usage.total": "这个 agent 的累计用量",
-  "page.context.usage.scope": "统计范围",
-  "page.context.usage.includesPerRun": "含单次运行",
-  "page.context.usage.excludesPerRun": "不含单次运行",
   "page.context.usage.empty": "这个 agent 还没有用量记录",
   "page.context.usage.emptyHint": "引擎上报用量后，这里会显示这个 agent 的累计用量。",
   "page.context.usage.error": "用量没能读出来",
@@ -73,4 +70,6 @@ export const pageContext = {
   // 数字本身。千分位与百分号交给 ICU，两种语言各自排版。
   "page.context.unit.tokens": "{value, plural, other {# tokens}}",
   "page.context.unit.percent": "{value, number}%",
+  // 标题栏徽标的读屏名称。可见文字只是一个数字，所以名字要说清按下它打开什么。
+  "a11y.contextChip.open": "打开上下文与成本页",
 };

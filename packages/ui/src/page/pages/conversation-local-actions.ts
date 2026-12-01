@@ -450,13 +450,14 @@ export function useCommandDescriptions(): Partial<Record<CommandName, string>> {
     () => ({
       compact: t("page.composer.slashCompactDesc"),
       context: t("page.composer.slashContextDesc"),
+      // The two context commands are not a page: they change a window and ask the
+      // engine a question, so each sentence has to say which act it performs
+      // rather than borrow the sentence of a page it never opens.
+      "context-limit": t("page.composer.slashContextLimitDesc"),
+      "context-pending": t("page.composer.slashContextPendingDesc"),
       help: t("page.composer.slashHelpDesc"),
       reload: t("page.composer.slashReloadDesc"),
       usage: t("page.composer.slashUsageDesc"),
-      // The two context commands are in the table and therefore in the menu, and
-      // their sentences wait on their own catalogue keys. The map is partial for
-      // exactly this case: a row with no sentence is drawn with none, rather than
-      // borrowing the sentence of the page it is not.
     }),
     [t],
   );

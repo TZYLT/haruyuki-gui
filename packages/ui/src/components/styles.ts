@@ -319,10 +319,15 @@ const TAG_CSS = `
 /**
  * The context chip.
  *
- * A quiet inline figure for a page's title band, not a control: the rules carry
- * no hover or focus state because there is nothing here to hover or focus. The
- * type step is the smallest one the tokens offer, which is what keeps a status
- * figure beside a heading readable as an aside rather than as a second heading.
+ * A quiet inline figure for a page's title band. The base rule is the figure: no
+ * hover and no focus state, because a chip with no destination is not something
+ * to hover or focus. The type step is the smallest one the tokens offer, which is
+ * what keeps a status figure beside a heading readable as an aside rather than as
+ * a second heading.
+ *
+ * The `--button` form is the same face on a native `<button>`: the element's own
+ * chrome is reset so the two forms are indistinguishable at rest, and only then
+ * does the chip gain the two states a control needs.
  */
 const CONTEXT_CHIP_CSS = `
 .ui-context-chip {
@@ -339,6 +344,23 @@ const CONTEXT_CHIP_CSS = `
   line-height: var(--ui-font-lineHeight-2);
   color: var(--ui-color-neutral-2);
   white-space: nowrap;
+}
+
+.ui-context-chip--button {
+  /* The two rules a button needs that a span did not: no platform background and
+     no margin of its own, so the band's layout does not move when the chip
+     becomes a control. */
+  background: none;
+  margin: var(--ui-space-0);
+  cursor: pointer;
+}
+
+.ui-context-chip--button:hover {
+  border-color: var(--ui-color-neutral-2);
+}
+
+.ui-context-chip--button:focus-visible {
+  ${FOCUS_RING}
 }
 `;
 

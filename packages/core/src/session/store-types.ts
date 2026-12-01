@@ -45,11 +45,10 @@ export type SessionStoreDeps = {
   readonly onView?: (body: SessionViewBody) => void;
 
   /**
-   * Reading the clock, for the burst window a subscription keeps per instance and
-   * for the timestamps the usage aggregate's held states carry.
+   * Reading the clock, for the burst window a subscription keeps per instance.
    *
-   * The burst window half is only consulted when {@link schedule} is given, and
-   * only to notice a window whose timer is late. Absent, the wall clock is used.
+   * It is only consulted when {@link schedule} is given, and only to notice a
+   * window whose timer is late. Absent, the wall clock is used.
    */
   readonly now?: () => number;
 
@@ -137,10 +136,10 @@ type SelectorOutcome =
 /**
  * The denominator slots one conversation may name, keyed by the view's source set.
  *
- * Three slots for four resolver layers: the agent states its window in two fields
- * (`model_settings.context_window_limit` and `llm_config.context_window`) that share
- * the `agent-config` label, and the reader merges them in the engine's order before
- * filing, so one slot holds the agent's answer.
+ * Three slots for the resolver's three layers: the conversation's own override,
+ * the agent's effective configuration (`model_settings.context_window_limit`) and
+ * the catalogue's window. The agent's `llm_config` is deliberately not a slot -
+ * the engine resolves it for itself, and its fallback is not a denominator.
  */
 type ContextLimits = {
   readonly conversationOverride: number | null;

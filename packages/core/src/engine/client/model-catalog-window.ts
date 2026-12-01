@@ -4,7 +4,7 @@
  * Why this module exists
  *   A model's declared window is not a settings-page fact: it is the ceiling a
  *   context reading is divided by when nothing above it states one. The catalogue
- *   is the last of the four layers, and it is the layer that answers the ordinary
+ *   is the last of the three layers, and it is the layer that answers the ordinary
  *   case - the user set no limit, the agent states no window, and the model is one
  *   the catalogue knows. Without a reader for this field that case reports "no
  *   ceiling" while the engine would divide by the model's own window.

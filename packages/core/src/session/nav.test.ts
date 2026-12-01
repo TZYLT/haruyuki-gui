@@ -167,10 +167,9 @@ describe("navigation: one bad row costs one row", () => {
     });
 
     expect(ids(view.rows)).toEqual(["c-1", "c-2"]);
-    // No owner and no row-level approval count: the badge is unknown, and a 0
-    // would claim the list said "nothing is waiting".
-    expect(view.rows.map((entry) => entry.badge)).toEqual([null, null]);
-    expect(view.rows.map((entry) => entry.badgeAtLeast)).toEqual([false, false]);
+    // No owner and no row-level approval count: nothing is reported as waiting,
+    // so the figure is a determined zero rather than an invented count.
+    expect(view.rows.map((entry) => entry.badge)).toEqual([0, 0]);
     expect(view.rows.map((entry) => entry.streaming)).toEqual([false, false]);
   });
 
@@ -250,7 +249,6 @@ describe("navigation: derived figures come from their owners", () => {
     });
 
     expect(view.rows.map((entry) => entry.badge)).toEqual([3, 104]);
-    expect(view.rows.map((entry) => entry.badgeAtLeast)).toEqual([false, false]);
     expect(view.rows.map((entry) => entry.badgeCapped)).toEqual([false, true]);
   });
 
@@ -263,14 +261,12 @@ describe("navigation: derived figures come from their owners", () => {
     });
 
     expect(view.rows[0]?.badge).toBe(6);
-    expect(view.rows[0]?.badgeAtLeast).toBe(false);
     expect(view.rows[0]?.badgeCapped).toBe(false);
   });
 
-  it("reports one known part as a lower bound instead of an undercount", () => {
-    // Three approvals and an unread count nobody reported: an exact 3 would say
-    // the unknown unread turns were measured at zero, which is the wrong answer
-    // in the direction that hides work.
+  it("adds the one part the owner reported and no zero for the missing one", () => {
+    // Three approvals and no unread figure: the owned count is the approvals,
+    // not three plus an invented zero for a part nobody reported.
     const view = buildNavView({
       rows: [row("c-1")],
       pinned: [],
@@ -279,7 +275,6 @@ describe("navigation: derived figures come from their owners", () => {
     });
 
     expect(view.rows[0]?.badge).toBe(3);
-    expect(view.rows[0]?.badgeAtLeast).toBe(true);
     expect(view.rows[0]?.badgeCapped).toBe(false);
 
     const other = buildNavView({
@@ -290,12 +285,12 @@ describe("navigation: derived figures come from their owners", () => {
     });
 
     expect(other.rows[0]?.badge).toBe(5);
-    expect(other.rows[0]?.badgeAtLeast).toBe(true);
   });
 
-  it("keeps the badge absent when no source named a figure at all", () => {
-    // The owner is silent and the row names no approval count: there is no
-    // figure, and 0 would claim the conversation has nothing waiting.
+  it("reports zero when no source named a figure at all", () => {
+    // The owner is silent and the row names no approval count. The badge is a
+    // number on the signed row, so the honest reading is "nothing waiting" -
+    // which a page draws as no badge.
     const view = buildNavView({
       rows: [row("c-1")],
       pinned: [],
@@ -303,8 +298,7 @@ describe("navigation: derived figures come from their owners", () => {
       badgeOf: () => null,
     });
 
-    expect(view.rows[0]?.badge).toBeNull();
-    expect(view.rows[0]?.badgeAtLeast).toBe(false);
+    expect(view.rows[0]?.badge).toBe(0);
     expect(view.rows[0]?.badgeCapped).toBe(false);
   });
 
@@ -332,7 +326,6 @@ describe("navigation: derived figures come from their owners", () => {
     });
 
     expect(view.rows[0]?.badge).toBe(3);
-    expect(view.rows[0]?.badgeAtLeast).toBe(false);
   });
 
   it("asks the owners for both flags and defaults them", () => {
@@ -375,7 +368,6 @@ describe("navigation: the row is the protocol's row", () => {
       conversationId: "c-1",
       title: "title c-1",
       badge: 0,
-      badgeAtLeast: false,
       badgeCapped: false,
       streaming: false,
       incomplete: false,

@@ -53,14 +53,15 @@
  *   the tab-activity answer it already subscribes to. Re-reading there is what
  *   keeps an open page from drawing the previous turn's total.
  *
- * Why the compaction entry is absent
- *   The delivered panel belongs to the conversation page, and opening it means
- *   asking the host for that page with the request in its params. This webview
- *   draws one page per editor panel: the open verb is created in `main.tsx` and
- *   handed to `PageHost` for the page it draws, while the context reading host is
- *   mounted above that page host and receives no such verb. Passing the verb
- *   through `main.tsx` is its own link; until then an entry here would lead
- *   nowhere.
+ * Why the compaction entry is offered
+ *   The delivered panel is the conversation page's own state, so opening it means
+ *   asking the host for that page with the request in its params. This document
+ *   has that verb -- `main.tsx` creates it and hands it to the page host -- and
+ *   passes it here as well, so the entry names the pair of the conversation this
+ *   tab shows: the pinned one when the params name it, the window's own pair
+ *   otherwise. A tab pinned to a conversation whose owner this document cannot
+ *   name is offered no entry, because the opened page would bind to the window's
+ *   pair and the preview would promise the wrong conversation.
  */
 
 import {
@@ -75,6 +76,7 @@ import {
 import {
   ContextPageProvider,
   FrameContextViewProvider,
+  type ContextCompactionEntry,
   type ContextPageInjection,
   type FrameContextViewChannel,
 } from "@haruyuki/ui";
@@ -103,8 +105,40 @@ export interface PanelContextReadingHostProps {
   readonly agentId: string | null;
   /** The usage reading store this document owns for its lifetime. */
   readonly usage: PanelUsageStore;
+  /**
+   * The params the host filled this document with.
+   *
+   * Read for the one fact the live identity cannot supply: whether this tab pins
+   * a conversation of its own. A pinned tab reads that conversation even before
+   * the link has published its pair, because the subscription carries the id.
+   */
+  readonly params?: Readonly<Record<string, unknown>>;
+  /**
+   * The page contract's open verb, when the document has one.
+   *
+   * The compaction entry is a navigation, not an action: the panel that compacts
+   * is the conversation page's own state, so this host can only ask the host for
+   * it. Absent means no entry is offered.
+   */
+  readonly openPage?: (pageId: string, params?: Record<string, unknown>) => void;
   /** The page subtree. */
   readonly children: ReactNode;
+}
+
+/**
+ * The conversation a context document pins, or `null` when it follows the window.
+ *
+ * The page contract says an opener that names its own conversation leaves
+ * `followsWindow` unset and pins it; the same reading is what the shared page
+ * does, and the two must not disagree about which conversation a tab is about.
+ *
+ * @param params the document's params
+ * @returns the pinned conversation id, or `null`
+ */
+function pinnedConversationOf(params: Readonly<Record<string, unknown>>): string | null {
+  const named = params["conversationId"];
+
+  return typeof named === "string" && named !== "" ? named : null;
 }
 
 /**
@@ -115,15 +149,36 @@ export interface PanelContextReadingHostProps {
  */
 export function PanelContextReadingHost(props: PanelContextReadingHostProps): ReactElement {
   const { views, conversationId, agentId, usage: usageStore } = props;
+  const params = props.params ?? {};
+  const pinned = pinnedConversationOf(params);
+
+  /**
+   * The conversation this page reports on.
+   *
+   * A pinned tab reports on the conversation it names, even before the link has
+   * published a pair: the subscription carries the id and the core resolves the
+   * owner from its own store. Without this a tab pinned to one conversation would
+   * draw the window's figures until the identity happened to agree with it.
+   */
+  const shownConversationId = pinned ?? conversationId;
+
+  /**
+   * The agent this tab may draw an aggregate for.
+   *
+   * A tab pinned to a conversation the link is not serving has no owner this
+   * document can name -- the agent beside it belongs to the window's pair -- so
+   * the section stays hidden rather than drawing the window agent's total under
+   * another conversation.
+   */
+  const usageAgentId = pinned !== null && pinned !== conversationId ? null : agentId;
 
   useEffect(() => {
     // A subscription naming no conversation would be refused by the core as bad
-    // params, so nothing is asked until the identity arrives. The boundary still
-    // renders, so the document is mounted once rather than remounted when it
-    // lands.
-    if (conversationId === null) return;
+    // params, so nothing is asked until one is known. The boundary still renders,
+    // so the document is mounted once rather than remounted when it lands.
+    if (shownConversationId === null) return;
 
-    views.watchContext(CONTEXT_READING_INSTANCE_ID, conversationId);
+    views.watchContext(CONTEXT_READING_INSTANCE_ID, shownConversationId);
 
     // Released on unmount and on a conversation change: the core replaces an
     // instance's entry only when it is re-subscribed, so a subscription left open
@@ -131,7 +186,7 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
     return () => {
       views.unwatchContext(CONTEXT_READING_INSTANCE_ID);
     };
-  }, [conversationId, views]);
+  }, [shownConversationId, views]);
 
   const reading = useSyncExternalStore(views.subscribe, () => views.getSnapshot().context);
 
@@ -153,12 +208,12 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
   // Following the agent is the whole ask: the store requests the held state when
   // it is named and releases it when the page no longer has one.
   useEffect(() => {
-    usageStore.watch(agentId);
+    usageStore.watch(usageAgentId);
 
     return () => {
       usageStore.watch(null);
     };
-  }, [agentId, usageStore]);
+  }, [usageAgentId, usageStore]);
 
   const usageReading = useSyncExternalStore(usageStore.subscribe, usageStore.get);
 
@@ -183,11 +238,40 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
     [views],
   );
 
+  /**
+   * The compaction entry this tab may offer, or `null`.
+   *
+   * The delivered panel is the conversation page's own state, so the entry opens
+   * that page with the request in its params and the page asks its own engine for
+   * the preview. The request names the pair of the conversation this tab shows:
+   * the pinned one when the params pin it, the window's own pair otherwise. A
+   * pinned tab with no owner this document can name is offered no entry, because
+   * the opened page would bind to the window's pair and the preview would promise
+   * the wrong conversation.
+   */
+  const compaction = useMemo<ContextCompactionEntry | null>(() => {
+    const openPage = props.openPage;
+
+    if (openPage === undefined || shownConversationId === null || usageAgentId === null) {
+      return null;
+    }
+
+    return {
+      open: () =>
+        openPage("conversation", {
+          conversationId: shownConversationId,
+          agentId: usageAgentId,
+          followsWindow: pinned === null,
+          compaction: "preview",
+        }),
+    };
+  }, [props.openPage, pinned, shownConversationId, usageAgentId]);
+
   const value = useMemo<ContextPageInjection>(
     () => ({
       reading,
       usage: usageReading,
-      compaction: null,
+      compaction,
       // The page offers a retry only when the host has a verb to repeat. It has
       // one for a failed run, and it is the same re-subscribe the core's table
       // replaces in place. The usage read is the other question this page asks,
@@ -198,7 +282,7 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
         usageStore.refresh();
       },
     }),
-    [reading, usageReading, views, usageStore],
+    [compaction, reading, usageReading, views, usageStore],
   );
 
   return (

@@ -145,8 +145,11 @@ export type UsageState =
       /**
        * Whether the total already includes per-run figures.
        *
-       * `null` when the host cannot say: the page then states nothing about the
-       * scope rather than guessing it.
+       * `null` when the host cannot say. Nothing draws it today: the only
+       * producer always sent `null`, so the scope row it fed was unreachable in
+       * production and was removed with its three catalogue keys. The field stays
+       * at the boundary rather than being dropped, so a host that can answer is
+       * not silently stripped of the fact; no surface prints it yet.
        */
       readonly includesPerRun: boolean | null;
       /**
@@ -306,22 +309,6 @@ export function printedPercent(value: number): number {
 /** @param value a raw count @returns whether it is a usable figure */
 function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
-
-/**
- * The components the report did not carry.
- *
- * An absent component is named rather than zeroed: a bar drawn from a zero
- * would say the engine measured nothing, which is a different statement from
- * "the engine did not report it". Real reports do this -- a compaction-path usage
- * row carries a token figure but no breakdown at all -- so "no breakdown" has to
- * be a drawable state rather than an impossibility.
- *
- * @param parts the estimate, possibly partial, possibly absent
- * @returns the missing names, in reading order
- */
-export function missingParts(parts: ContextPartsReading | null): ContextPartName[] {
-  return CONTEXT_PART_NAMES.filter((name) => !isCount(parts?.[name]));
 }
 
 /**

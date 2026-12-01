@@ -840,6 +840,15 @@ export function useConversationLive(
     };
   }, [options.scrollRef]);
 
+  // Hoisted rather than written inline: the local-action caller lists it as a
+  // dependency, so a fresh arrow on every render would be an input that can never
+  // be seen as unchanged. It answers about the draft store and the key, nothing
+  // else, so those two are the whole of its dependencies.
+  const stillHolds = useCallback(
+    (submitted: string): boolean => share.get(draftKey) === submitted,
+    [draftKey, share],
+  );
+
   // The local commands' caller: which action ran, and the line the last one left.
   // It owns the deferred clear because it owns the wait that decides it.
   const localCall = useLocalActionCall({
@@ -849,7 +858,7 @@ export function useConversationLive(
     openCommandMenu: () => setOpenCommandMenuSignal((count) => count + 1),
     ...(openPage === undefined ? {} : { openPage }),
     ...(onCompaction === undefined ? {} : { onCompaction }),
-    stillHolds: (submitted: string) => share.get(draftKey) === submitted,
+    stillHolds,
   });
 
   const submit = useCallback((): void => {

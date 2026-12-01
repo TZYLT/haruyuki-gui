@@ -791,10 +791,21 @@ function ConversationPage(props: ConversationPageProps) {
     );
   }
 
+  // The title band's one control: the chip opens the page its figure is read
+  // from. The params name the conversation for the same reason the `/context`
+  // command's do, so two panes ask for two tabs; with no host verb the chip keeps
+  // its reading and offers no button that would do nothing.
+  const openContextPage =
+    typeof props.openPage === "function"
+      ? (): void => {
+          props.openPage("context", conversationId === null ? {} : { conversationId });
+        }
+      : undefined;
+
   return (
     <PageSurface
       title={t("page.conversation.title")}
-      toolbar={contextChip(props.contextView)}
+      toolbar={contextChip(props.contextView, openContextPage)}
       scroll="page"
       // The composer is the surface's footer, not part of the body: it has to stay
       // put while the conversation scrolls under it. Passing it as a child put it

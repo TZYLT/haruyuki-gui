@@ -201,6 +201,25 @@ describe("the page command", () => {
     expect(log.events.map(([code]) => code)).toContain("OPEN_PAGE_REFUSED");
   });
 
+  it("refuses params JSON cannot carry, under its own code", async () => {
+    const open = vi.fn();
+    const log = quietLog();
+
+    createOpenPageCommand({ locale: "en", open, log });
+
+    // The command is reachable from another extension, so its argument is not
+    // necessarily JSON. A cycle used to throw while the panel wrote the document,
+    // where the failure named neither the page nor the params; here it is a
+    // refusal, logged apart from an id this build does not offer.
+    const params: Record<string, unknown> = {};
+    params["self"] = params;
+
+    await invoke({ kind: "page.open", pageId: "context", params });
+
+    expect(open).not.toHaveBeenCalled();
+    expect(log.events.map(([code]) => code)).toEqual(["OPEN_PAGE_PARAMS_UNSERIALIZABLE"]);
+  });
+
   it("registers the command the palette reaches", () => {
     const disposable = createOpenPageCommand({ locale: "en", open: () => undefined });
 

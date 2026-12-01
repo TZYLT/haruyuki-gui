@@ -161,7 +161,12 @@ function ShareSection({
   const share = shareToShow(view);
   const used = view.tokens;
   const limit = view.limit;
-  const limitKnown = limit !== null;
+  // One predicate for "this reading has a ceiling", and it is the strip's own: a
+  // zero or negative ceiling is not a ceiling to divide by, which is what
+  // `UsageBar` and the chip both enforce. Testing only for `null` made this page
+  // print `0 tokens` and a source row for a view whose percentage row, bar and
+  // chip all said the ceiling was never reported.
+  const limitKnown = limit !== null && limit > 0;
   const usedKnown = used !== null;
 
   return (
@@ -197,7 +202,7 @@ function ShareSection({
         />
         <Figure
           label={t("page.context.ratio.limit")}
-          value={limit === null ? t("page.context.ratio.limitUnknown") : tokensText(t, limit)}
+          value={limitKnown ? tokensText(t, limit) : t("page.context.ratio.limitUnknown")}
           unknown={!limitKnown}
         />
         {/* No ceiling means no percentage: the row is absent rather than drawn as

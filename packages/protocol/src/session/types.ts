@@ -231,18 +231,11 @@ export type NavRow = {
   /**
    * Unread turns plus pending approvals; a page displays it and never adds.
    *
-   * `null` when no source named a figure at all -- a page draws no badge rather
-   * than the number zero, which would claim nothing is waiting.
+   * Zero is a determined count - "nothing waiting" - not a missing figure: the
+   * badge owner reports both components for every conversation it holds, and a
+   * page that draws a badge only for a positive figure draws none for zero.
    */
-  readonly badge: number | null;
-  /**
-   * True when `badge` is a lower bound: one component was not reported.
-   *
-   * The figure stays the sum of what *was* reported, so a row with three known
-   * approvals and an unknown unread count says "at least 3" rather than hiding
-   * the three or pretending the unknown part is zero.
-   */
-  readonly badgeAtLeast: boolean;
+  readonly badge: number;
   /** True when the badge exceeded its cap, so a page renders the capped form. */
   readonly badgeCapped: boolean;
   readonly streaming: boolean;
@@ -264,7 +257,10 @@ export type NavView = {
 export type ContextView = {
   /** Provider-reported usage; null when not reported. */
   readonly tokens: number | null;
-  /** The denominator, after the three-step fallback; null when none could be found. */
+  /**
+   * The denominator: the first of the conversation override, the agent's model
+   * settings and the model catalogue to state a window; null when none does.
+   */
   readonly limit: number | null;
   readonly source: "conversation-override" | "agent-config" | "model-catalog" | "none";
   /** Null when `limit` is null: with no ceiling a page shows the raw figure, not a ratio. */

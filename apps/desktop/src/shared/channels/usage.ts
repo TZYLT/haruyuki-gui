@@ -33,8 +33,17 @@ export const USAGE_CHANNELS = {
  * `not-bound` is the honest answer before the window has a conversation: the
  * aggregate is per agent, and a request naming an agent the window is not
  * showing is refused rather than answered about a stranger.
+ *
+ * `untrusted-sender` says the request did not come from a window this process
+ * tracks at all. It is its own code because the reader's situation differs: the
+ * page cannot fix it by binding a conversation, and the shell cannot attribute
+ * the request to anyone.
  */
-export type UsageRefusalCode = "usage-unavailable" | "usage-bad-payload" | "usage-not-bound";
+export type UsageRefusalCode =
+  | "usage-unavailable"
+  | "usage-bad-payload"
+  | "usage-not-bound"
+  | "usage-untrusted-sender";
 
 /** The reply both usage channels give: a held state, or the reason there is none. */
 export type UsageStateReply =

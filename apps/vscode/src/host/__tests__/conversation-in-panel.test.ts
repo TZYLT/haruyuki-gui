@@ -114,8 +114,10 @@ function createHarness(answers: Record<string, CommandReply>): Harness {
   let link: PanelLink | null = null;
 
   const panel: PanelHost = {
-    open(): void {
-      link ??= createLink({ webview } as never, "conversation", null);
+    open(pageId = "conversation", params = {}): void {
+      // One document, as this double models it: an open re-creates the link the
+      // way the host rebuilds the document for a page it is opened with.
+      link = createLink({ webview } as never, pageId, null, params);
     },
     async close(): Promise<void> {
       link = null;
@@ -248,6 +250,37 @@ describe("the conversation feed in the assembled panel", () => {
 
     expect(postedOfKind(posted, "conversation.identity")).toEqual([
       { kind: "conversation.identity", agentId: "a-first", conversationId: "default" },
+    ]);
+
+    await controller.close();
+  });
+
+  it("scopes a page to the conversation its params name, not the window's", async () => {
+    const harness = createHarness({
+      "agent.list": { ok: true, completion: "answered", data: { agents: [{ id: "a-first" }] } },
+      "conversation.list": { ok: true, completion: "answered", data: { conversations: [] } },
+    });
+
+    const { controller, posted } = harness;
+
+    // The window settles on a-first/default before the page is asked for, as it
+    // has whenever the composer that asks is on screen.
+    controller.open();
+
+    await vi.waitFor(() => {
+      expect(harness.calls).toContain("conversation.list");
+    });
+
+    // The reading command names only the conversation it was sent from: the
+    // params carry no agent. The link must take the owner from the window's pair
+    // rather than fall back to the window's feed, which would answer for default.
+    controller.open("context", { conversationId: "conv-b", section: "usage" });
+
+    posted.length = 0;
+    harness.link()?.receive(ANNOUNCEMENT);
+
+    expect(postedOfKind(posted, "conversation.identity")).toEqual([
+      { kind: "conversation.identity", agentId: "a-first", conversationId: "conv-b" },
     ]);
 
     await controller.close();

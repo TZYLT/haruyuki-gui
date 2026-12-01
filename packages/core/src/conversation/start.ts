@@ -26,13 +26,12 @@
  * Why the ceiling is read from the same answer
  *   This answer is the one place the engine states an agent's effective context
  *   window, and the conversation it echoes may state an override of its own. Both
- *   are read as layers and handed back unresolved: the store owns the four-layer
+ *   are read as layers and handed back unresolved: the store owns the three-layer
  *   fallback, and a shell that resolved here would be a second denominator for the
- *   same conversation. The agent's window is stated in two fields and both are
- *   read, in the engine's order: `model_settings.context_window_limit` first, then
- *   `llm_config.context_window`. The second one used to be skipped as a fallback,
- *   but the engine reads it as a ceiling and a user who sets 128k states the same
- *   number, so skipping it reported a known window as unknown.
+ *   same conversation. The agent's window is `model_settings.context_window_limit`;
+ *   its `llm_config.context_window` is deliberately not read, because the engine
+ *   fills that field with its own fallback and a fallback is not a ceiling the
+ *   denominator may be divided by.
  */
 
 import type { CommandErrorCode, CommandReply } from "../command/types.js";
@@ -176,10 +175,9 @@ export function mapRuntimeStart(
  * consumer can file it in sequence without re-deciding.
  *
  * The values are handed back unresolved. The agent layer is
- * `agent.model_settings.context_window_limit` when that field states a window and
- * `agent.llm_config.context_window` when it does not; the echoed conversation's
- * own field is the override layer. Which one a page ends up dividing by is the
- * store's four-layer fallback, and a copy of that rule in a shell is the drift this
+ * `agent.model_settings.context_window_limit`; the echoed conversation's own
+ * field is the override layer. Which one a page ends up dividing by is the
+ * store's three-layer fallback, and a copy of that rule in a shell is the drift this
  * function exists to prevent.
  *
  * A layer that states nothing contributes nothing: an absent key is not an

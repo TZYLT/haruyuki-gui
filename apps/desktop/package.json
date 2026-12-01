@@ -12,7 +12,7 @@
     "build": "node scripts/build-main.mjs && vite build --config vite.renderer.mts && vite build --config vite.probe.mts",
     "build:main": "node scripts/build-main.mjs",
     "build:renderer": "vite build --config vite.renderer.mts",
-    "start": "electron dist/main/main.cjs",
+    "start": "node scripts/start.mjs",
     "typecheck": "tsc --noEmit",
     "build:probe": "vite build --config vite.probe.mts",
     "package:dir": "electron-builder --config electron-builder.config.cjs --dir --win --x64",

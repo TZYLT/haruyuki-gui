@@ -58,7 +58,7 @@ const SOURCES: ReadonlySet<string> = new Set([
 const PART_NAMES = ["system", "tools", "messages"] as const;
 
 /** One `session.view` body, as far as this module reads it. */
-export interface ContextAnswerBody {
+interface ContextAnswerBody {
   /** The params the answer was asked with; a scoped selector restates its scope. */
   readonly params?: Readonly<Record<string, unknown>>;
   /** A failure code, carried by a run that produced no value. */

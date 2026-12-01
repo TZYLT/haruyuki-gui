@@ -1,6 +1,6 @@
 /**
  * The context page's desktop half: the per-tab reading, its subscription, and the
- * usage entry this build cannot fill yet.
+ * usage section the usage channels feed.
  *
  * Why a boundary rather than props threaded from the shell
  *   The page is mounted inside the frame, and `PageProps` is the signed page

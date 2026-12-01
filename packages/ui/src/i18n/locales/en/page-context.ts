@@ -48,9 +48,6 @@ export const pageContext = {
   // the page says about it.
   "page.context.usage.heading": "Usage breakdown",
   "page.context.usage.total": "This agent's cumulative usage",
-  "page.context.usage.scope": "Scope",
-  "page.context.usage.includesPerRun": "Includes per-run turns",
-  "page.context.usage.excludesPerRun": "Excludes per-run turns",
   "page.context.usage.empty": "No usage recorded for this agent yet",
   "page.context.usage.emptyHint":
     "This agent's cumulative total appears here once the engine reports usage.",
@@ -88,4 +85,7 @@ export const pageContext = {
   // Grouping and the percent sign belong to the ICU formatter, not this file.
   "page.context.unit.tokens": "{value, plural, one {# token} other {# tokens}}",
   "page.context.unit.percent": "{value, number}%",
+  // The title-band chip's accessible name. Its visible text is a figure, so the
+  // name has to say what pressing the chip opens rather than repeat the number.
+  "a11y.contextChip.open": "Open the context and cost page",
 };

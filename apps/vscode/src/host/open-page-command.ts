@@ -35,7 +35,7 @@ import * as vscode from "vscode";
 import { createTranslator, type PageId } from "@haruyuki/ui";
 
 import { COMMAND_OPEN_PAGE } from "../shared/channels.js";
-import { readOpenPageRequest } from "../shared/page-messages.js";
+import { isPageParams, readOpenPageRequest } from "../shared/page-messages.js";
 import {
   declarationOf,
   PANEL_PAGE_DECLARATIONS,
@@ -72,6 +72,31 @@ function refusedNameOf(requested: unknown): string {
   const pageId = (requested as { readonly pageId?: unknown } | null)?.pageId;
 
   return typeof pageId === "string" ? pageId : typeof requested;
+}
+
+/**
+ * The log code one refused argument is reported under.
+ *
+ * A params record JSON cannot carry is a different mistake from an id outside the
+ * list: the panel would have thrown while writing the document, and the reader
+ * would see a caught serialization failure rather than a refusal naming the page.
+ * Reporting it separately is what makes that log line diagnostic.
+ *
+ * @param requested whatever the command was invoked with
+ * @returns the code to log
+ */
+function refusalCodeOf(requested: unknown): string {
+  const params =
+    typeof requested === "object" && requested !== null
+      ? (requested as { readonly params?: unknown }).params
+      : undefined;
+
+  // Only a record that JSON cannot carry is the distinct case. An array, a
+  // string or a number is simply not a params record, which the ordinary refusal
+  // already describes.
+  const isRecord = typeof params === "object" && params !== null && !Array.isArray(params);
+
+  return isRecord && !isPageParams(params) ? "OPEN_PAGE_PARAMS_UNSERIALIZABLE" : "OPEN_PAGE_REFUSED";
 }
 
 /**
@@ -121,7 +146,7 @@ export function createOpenPageCommand(options: OpenPageCommandOptions): vscode.D
     // back to the picker: the caller asked for a page and silently offering a
     // different one would hide the mistake.
     if (request === null) {
-      options.log?.event("OPEN_PAGE_REFUSED", { page: refusedNameOf(requested) });
+      options.log?.event(refusalCodeOf(requested), { page: refusedNameOf(requested) });
 
       return;
     }

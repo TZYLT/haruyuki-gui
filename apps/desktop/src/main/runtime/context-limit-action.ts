@@ -26,9 +26,20 @@
  *   once the engine took it says both halves happened, and a caller that wanted to
  *   re-read the share would have to ask a second question about a value this route
  *   just filed.
+ *
+ * Why the request presents a pane claim
+ *   This route writes an entity the engine keys by agent or by conversation, and
+ *   the pair in the body comes from the renderer. The pair alone is an assertion:
+ *   every tab and split leaf of one window arrives over the same sender, so nothing
+ *   in a body distinguishes the pane that is showing a conversation from a pane
+ *   that is not. The binder's token does, because it names a record the main
+ *   process wrote after verifying that pair against this engine. The token is
+ *   resolved against the sending window's current generation, and a token that
+ *   does not name this request's pair, or was issued to another window, is refused
+ *   before any capability is called.
  */
 
-import type { IpcMain } from "electron";
+import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 import type { SessionStore } from "@haruyuki/protocol";
 
@@ -37,6 +48,7 @@ import type {
   ContextLimitWriteReply,
   ContextLimitWriteRequest,
 } from "../../shared/channels/conversation.js";
+import type { PaneBindingRegistry } from "./conversation.js";
 
 /**
  * The capability that owns an agent's own window.
@@ -72,18 +84,25 @@ export interface ContextLimitActionDeps {
   readonly log?: (code: string, detail?: Record<string, unknown>) => void;
 }
 
-/** The IPC half: the same dependencies plus the registry. */
+/** The IPC half: the same dependencies plus the registry and the claims. */
 export interface ContextLimitIpcDeps extends ContextLimitActionDeps {
   readonly ipc: IpcMain;
+  /** The claims a pane's token has to name. */
+  readonly bindings: PaneBindingRegistry;
+  /** The sender ledger: a window this process does not track gets no write. */
+  readonly ledger: {
+    keyOf(sender: unknown): string | null;
+    generationOf(sender: unknown): number;
+  };
 }
 
 /**
  * Read one write request, or `null` when it is not one.
  *
  * The renderer is a boundary like any other: a body that names no conversation, no
- * owner, or a window that is not a positive whole number is refused rather than
- * repaired. `reset` and `override` are read as booleans so a dropped field cannot
- * be mistaken for the reader having lifted the floor.
+ * owner, no pane claim, or a window that is not a positive whole number is refused
+ * rather than repaired. `reset` and `override` are read as booleans so a dropped
+ * field cannot be mistaken for the reader having lifted the floor.
  *
  * @param raw the untrusted request body
  * @returns the request, when every field it needs is the right kind
@@ -94,16 +113,18 @@ export function readContextLimitRequest(raw: unknown): ContextLimitWriteRequest 
   const record = raw as Record<string, unknown>;
   const conversationId = record["conversationId"];
   const agentId = record["agentId"];
+  const token = record["token"];
   const tokens = record["tokens"];
   const reset = record["reset"];
   const override = record["override"];
 
   if (typeof conversationId !== "string" || conversationId === "") return null;
   if (typeof agentId !== "string" || agentId === "") return null;
+  if (typeof token !== "string" || token === "") return null;
   if (typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens <= 0) return null;
   if (typeof reset !== "boolean" || typeof override !== "boolean") return null;
 
-  return { conversationId, agentId, tokens, reset, override };
+  return { conversationId, agentId, token, tokens, reset, override };
 }
 
 /**
@@ -184,17 +205,64 @@ export async function writeContextWindow(
 /**
  * Register the one channel that writes a context window.
  *
- * @param deps the IPC registry, the dispatcher, the store and the log sink
+ * The claim is resolved before the request is acted on. The token names a record
+ * this process wrote when a pane proved the pair against the live engine, and
+ * `resolve` checks the three things that make that proof still this pane's: the
+ * token exists, it was issued to this sender, and it belongs to this window's
+ * current document generation. A body that states a different pair than the claim
+ * is refused rather than retargeted, because retargeting would make the claim and
+ * the request disagree without either of them being wrong.
+ *
+ * @param deps the IPC registry, the dispatcher, the store, the claims and the log sink
  * @returns an idempotent disposer
  */
 export function registerContextLimitIpc(deps: ContextLimitIpcDeps): () => void {
-  deps.ipc.handle(BRIDGE_CHANNEL_NAMES.contextLimit, async (_event, raw) => {
+  deps.ipc.handle(BRIDGE_CHANNEL_NAMES.contextLimit, async (event: IpcMainInvokeEvent, raw) => {
     const request = readContextLimitRequest(raw);
 
     if (request === null) {
       return {
         ok: false,
-        reason: "the request did not name a conversation, its owner and a window",
+        reason: "the request did not name a conversation, its owner, a pane claim and a window",
+      };
+    }
+
+    const sender = event.sender;
+    const senderKey = deps.ledger.keyOf(sender);
+
+    if (senderKey === null) {
+      deps.log?.("context-limit.sender-refused");
+      return {
+        ok: false,
+        reason: "the request did not come from a window this process tracks",
+      };
+    }
+
+    const binding = deps.bindings.resolve(
+      senderKey,
+      deps.ledger.generationOf(sender),
+      request.token,
+    );
+
+    if (binding === null) {
+      deps.log?.("context-limit.claim-refused", {
+        agentId: request.agentId,
+        conversationId: request.conversationId,
+      });
+      return {
+        ok: false,
+        reason: "the pane's claim is no longer current, so there is no conversation to write",
+      };
+    }
+
+    if (binding.agentId !== request.agentId || binding.conversationId !== request.conversationId) {
+      deps.log?.("context-limit.claim-mismatch", {
+        agentId: request.agentId,
+        conversationId: request.conversationId,
+      });
+      return {
+        ok: false,
+        reason: "the request names a conversation this pane has not claimed",
       };
     }
 

@@ -472,6 +472,5 @@ describe("the package surface", () => {
     const root = await import("../../index.js");
 
     expect(root.createUsageAggregateReader).toBe(createUsageAggregateReader);
-    expect(root.decodeUsageAggregate).toBe(decodeUsageAggregate);
   });
 });

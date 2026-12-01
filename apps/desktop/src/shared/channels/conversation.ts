@@ -55,8 +55,9 @@ export const CONVERSATION_CHANNEL_NAMES = Object.freeze({
    * writes an agent's settings is one the renderer is not allowed to name: the
    * settings guard refuses it on the command channel, and it must,
    * because that capability rewrites an agent rather than a window. The narrow
-   * action in the main process issues it instead, after checking that the
-   * conversation this pane claims is the one the write is for.
+   * action in the main process issues it instead, after resolving the pane claim
+   * the request presents: a write whose claim does not name the same pair, or
+   * does not belong to the sending window, is refused rather than performed.
    *
    * The conversation-update capability -- the other half of the same rule -- is not
    * guarded, and still comes through here rather than the command channel: the
@@ -164,6 +165,12 @@ export interface TopicBoundariesReply {
  * fact about this engine's model of a conversation, so the main process decides;
  * it needs both ids to write either.
  *
+ * `token` is the claim the pane's own bind channel issued for that pair. The pair
+ * alone is an assertion the main process cannot attribute to a pane, because
+ * every tab of one window arrives over the same sender; the token names one
+ * verified claim, so the route can refuse a write aimed at a conversation the
+ * sending pane has not claimed -- or one presented by another window.
+ *
  * `tokens` is already judged: the floor and the model ceiling are the page's
  * policy, applied where the reader's words were read. The two flags travel because
  * they are what the write means rather than how it is performed -- a reset is the
@@ -175,6 +182,8 @@ export interface ContextLimitWriteRequest {
   readonly conversationId: string;
   /** The engine's id for the agent that owns it. */
   readonly agentId: string;
+  /** The pane claim that names this pair, as the bind channel issued it. */
+  readonly token: string;
   /** The window to write, in tokens. */
   readonly tokens: number;
   /** Whether the number is the model's own default rather than one typed. */

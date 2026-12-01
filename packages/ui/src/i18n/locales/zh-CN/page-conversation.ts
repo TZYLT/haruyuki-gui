@@ -27,6 +27,8 @@ export const pageConversation = {
   "page.composer.commandMenu": "命令",
   "page.composer.slashCompactDesc": "压缩此会话",
   "page.composer.slashContextDesc": "打开上下文与成本页",
+  "page.composer.slashContextLimitDesc": "设置或重置本会话的上下文窗口",
+  "page.composer.slashContextPendingDesc": "查看已登记但尚未应用的上下文变更",
   "page.composer.slashHelpDesc": "列出当前可用命令",
   "page.composer.slashReloadDesc": "重载设置与本地 mods",
   "page.composer.slashUsageDesc": "打开上下文与成本页的用量一节",

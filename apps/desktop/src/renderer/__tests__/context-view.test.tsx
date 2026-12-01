@@ -490,14 +490,6 @@ describe("the desktop context page", () => {
     // must not move the total.
     expect(screen.getAllByText("19 tokens").length).toBeGreaterThan(0);
     expect(screen.queryByText("109 tokens")).toBeNull();
-
-    // The aggregate cannot answer the per-run question -- the ledger records no
-    // run id, so `runs` is empty in practice -- and this build sends
-    // `includesPerRun: null`. The page must stay silent about the scope then,
-    // rather than falling through to "excludes per-run turns".
-    expect(screen.queryByText(en["page.context.usage.scope"])).toBeNull();
-    expect(screen.queryByText(en["page.context.usage.includesPerRun"])).toBeNull();
-    expect(screen.queryByText(en["page.context.usage.excludesPerRun"])).toBeNull();
   });
 
   it("draws no figure before the usage read answers", async () => {

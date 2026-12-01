@@ -104,14 +104,14 @@ export const CONTEXT_PAGE_CSS = `
   color: var(--ui-color-neutral-1);
 }
 
-/* A figure that is not a figure: "not reported" and "upper limit unknown" are
-   set in the secondary tone so they cannot be mistaken for a measured count. */
 /* A non-numeric value is a name, not a count: the code face would make
    "model catalog" read like an identifier. */
 .hz-context__figure[data-numeric="false"] .hz-context__value {
   font-family: var(--ui-font-family-body);
 }
 
+/* A figure that is not a figure: "not reported" and "upper limit unknown" are
+   set in the secondary tone so they cannot be mistaken for a measured count. */
 .hz-context__value[data-unknown="true"] {
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-3);

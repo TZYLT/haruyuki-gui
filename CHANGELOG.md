@@ -120,8 +120,47 @@ exists for it yet.
   conversation mirror the focused panel's draft. An accepted send clears the
   draft, and a refused send preserves the text.
 
+### Changed
+
+- **The Desktop developer start works on a workspace the Electron runtime cannot
+  start from.** On some protected trees the installed runtime exits with
+  `STATUS_BREAKPOINT` before any application code runs, while the same binary
+  started from a copy elsewhere works. The start command now retries once from a
+  cached copy of the runtime kept outside the checkout; the build, its data paths
+  and the engine stay where they were, and a normal machine keeps the single
+  launch it had.
+
 ### Fixed
 
+- **The context page's "open the compaction panel" entry opens the panel and it
+  stays open.** It used to flash and vanish: opening the conversation page
+  activated its tab, the shell saved that as a layout change, and the frame
+  rebuilt the whole dock from the saved document, which remounted the page and
+  dropped the one-shot request. Bringing a tab to the front no longer rebuilds
+  the dock, so a page keeps its state when its tab is activated.
+- **The "context x%" figure in a conversation's title band opens the context
+  page.** It is a real control now: Tab reaches it, it draws the shared focus
+  ring, Enter or Space works, and it carries both the figure and the action as
+  its accessible name. It used to be a bordered figure that looked pressable and
+  did nothing.
+- **The usage section keeps up with the conversation.** A turn ending is the
+  moment the engine's ledger row is written, and the read issued on that edge
+  could reach the engine first and show the previous total. One follow-up read a
+  moment later closes the gap, so an open context page shows a finished turn's
+  usage without reopening it.
+- **In the editor extension, the context page belongs to the conversation it was
+  opened from.** `/context` and `/usage` typed in a second conversation's tab used
+  to show the window's primary conversation's figures; each conversation now gets
+  its own context tab and its own reading. The page also offers the compaction
+  entry, and hides the usage section when the shell cannot read the aggregate
+  instead of drawing an untranslated error.
+- **A context-window write is refused unless the pane asking for it is the pane
+  bound to that conversation.** The route used to validate only the shape of the
+  request.
+- **A context share is never divided by an engine fallback.** The ceiling now
+  comes only from a conversation's own setting, the agent's model settings, or the
+  model catalogue; the engine's `llm_config` default (128000) is no longer read,
+  so a known window is not replaced by a number nobody set.
 - **Provider changes refresh the model list.** Connect, disconnect, or replace a key
   in Settings to see the updated model list without reopening the window.
 - **Opening a first conversation in Desktop** handles the initial connection delay

@@ -77,6 +77,7 @@ import {
   installConversationListStore,
 } from "./runtime/page-channels.js";
 import { registerUsageIpc } from "./usage/ipc.js";
+import { createTurnEndRefresh } from "./usage/turn-refresh.js";
 import { registerContextLimitIpc } from "./runtime/context-limit-action.js";
 import { registerContextPendingIpc } from "./runtime/context-pending.js";
 
@@ -256,14 +257,8 @@ function requestedConversationOf(call: unknown): string | null {
  * @param store the session store the page reads through
  * @param call the command call the reply answers
  * @param reply the command's answer
- * @param log the diagnostic sink
  */
-function fileContextLimits(
-  store: SessionStore,
-  call: unknown,
-  reply: CommandReply,
-  log: LogSink,
-): void {
+function fileContextLimits(store: SessionStore, call: unknown, reply: CommandReply): void {
   const writes = startContextLimitWrites(reply);
 
   if (writes.length === 0) return;
@@ -316,7 +311,7 @@ function observeContextAnswer(
   void answer.then(
     (reply) => {
       try {
-        fileContextLimits(store, call, reply, log);
+        fileContextLimits(store, call, reply);
       } catch (error: unknown) {
         log("context.limit.failed", {
           detail: error instanceof Error ? error.message : String(error),
@@ -494,10 +489,9 @@ export async function createShellServices(options: {
   // store's `setContextLimit` is the one place a denominator is filed.
   // The usage contact, for the same reason as the advertisement above: it is
   // handed out while the store is being built, and the command path it reads
-  // through is built below. Nothing in this window draws the reading yet -- it
-  // is held here and no channel carries it into the renderer -- but the store has
-  // to be built with the port so the state is actually held when that transport
-  // lands, instead of the section being wired against a promise nobody kept.
+  // through is built below. The contact is held here for the two IPC channels
+  // that answer from it and for the turn-end refresh; nothing else in this
+  // module reads it.
   const usageCell: { current: UsageAggregateContact | null } = { current: null };
 
   const store = createSessionStore({
@@ -532,6 +526,17 @@ export async function createShellServices(options: {
     onUsageAggregate: (usage) => {
       usageCell.current = usage;
     },
+  });
+
+  // One read per turn end, plus one follow-up after the engine has had time to
+  // file the ledger row. The follow-up is not a poll: the engine writes the row
+  // at about the same instant it publishes the turn-end frame, so the immediate
+  // read can win that race and hold the previous aggregate -- which is exactly
+  // what a live window showed -- while a manual refresh a moment later answered
+  // with the new totals.
+  const turnRefresh = createTurnEndRefresh({
+    refresh: (agentId) => usageCell.current?.refresh(agentId) ?? Promise.resolve(),
+    log: options.log,
   });
 
   const session = createSessionWiring({
@@ -597,6 +602,18 @@ export async function createShellServices(options: {
    * the disposer is filled once the registrar has run.
    */
   const usageChannel: { current: (() => void) | null } = { current: null };
+
+  /**
+   * The context-window write channel's disposer.
+   *
+   * The same cell and the same reason: its route is registered after the
+   * lifecycle that hosts the dispatcher, so the teardown hook written with the
+   * lifecycle has to read the disposer through a cell rather than capture it.
+   */
+  const contextLimitChannel: { current: (() => void) | null } = { current: null };
+
+  /** The pending-prefix report channel's disposer; a cell for the same reason. */
+  const contextPendingChannel: { current: (() => void) | null } = { current: null };
 
   const bindings = createPaneBindingRegistry({
     invoke: (call) => commandCell.invoke?.(call) ?? Promise.resolve(COMMAND_UNAVAILABLE),
@@ -677,13 +694,17 @@ export async function createShellServices(options: {
       content.applyPendingApprovals(waiting);
 
       // A turn ending is the first moment the ledger roll-up can have moved, so
-      // this is the one refresh per turn. The aggregate is per agent and this
-      // process serves one window, so the window's agent is the one to ask; an
-      // agent with no held conversation is no request at all.
+      // this is the one refresh per turn -- issued now and once more after a
+      // short grace, because the engine files the row at about the same instant
+      // it publishes this frame and the immediate read can otherwise keep the
+      // previous aggregate. The scheduler replaces a pending follow-up rather
+      // than stacking one. The aggregate is per agent and this process serves one
+      // window, so the window's agent is the one to ask; an agent with no held
+      // conversation is no request at all.
       if (isTurnEnd(change)) {
         const agentId = currentShellConversation()?.agentId ?? null;
 
-        if (agentId !== null) void usageCell.current?.refresh(agentId);
+        if (agentId !== null) turnRefresh.afterTurn(agentId);
       }
     },
     onContentChange: content.ingest,
@@ -753,6 +774,7 @@ export async function createShellServices(options: {
     // hosts their authorisation hook has to exist first.
     onDispose: () => {
       session.dispose();
+      turnRefresh.dispose();
       ledger.dispose();
       claimChannel.current?.();
       claimChannel.current = null;
@@ -760,6 +782,10 @@ export async function createShellServices(options: {
       settingsChannel.current = null;
       usageChannel.current?.();
       usageChannel.current = null;
+      contextLimitChannel.current?.();
+      contextLimitChannel.current = null;
+      contextPendingChannel.current?.();
+      contextPendingChannel.current = null;
     },
   });
 
@@ -799,6 +825,7 @@ export async function createShellServices(options: {
     ipc: options.ipc,
     contact: () => usageCell.current,
     currentAgent: () => currentShellConversation()?.agentId ?? null,
+    ledger,
     broadcast: (state) => {
       for (const window of BrowserWindow.getAllWindows()) {
         if (window.isDestroyed() || window.webContents.isLoading()) continue;
@@ -835,13 +862,18 @@ export async function createShellServices(options: {
   });
 
   // The context window's one write, mounted beside the settings verbs it shares a
-  // dispatcher with. Its own route rather than one more settings action because
-  // The agent-update capability is settings-only on the renderer's channel, while
-  // reachable from an ordinary conversation pane.
-  registerContextLimitIpc({
+  // dispatcher with. It is its own route rather than one more settings action
+  // because the agent-update capability is settings-only on the renderer's
+  // channel, while the write is reachable from an ordinary conversation pane --
+  // and because the store has to be given the same number the engine took. The
+  // pane claim travels with the request, so the route writes only a conversation
+  // the sending pane has already had verified.
+  contextLimitChannel.current = registerContextLimitIpc({
     ipc: options.ipc,
     invoke: (call) => command.invoke(call),
     store,
+    bindings,
+    ledger,
     log: options.log,
   });
 
@@ -849,7 +881,7 @@ export async function createShellServices(options: {
   // It is a route of its own because the engine's refusal (a backend without a
   // frozen prefix answers `not_supported`) must reach the page as "nobody could
   // answer", and an empty payload would read as "nothing is waiting".
-  registerContextPendingIpc({
+  contextPendingChannel.current = registerContextPendingIpc({
     ipc: options.ipc,
     invoke: (call) => command.invoke(call),
   });

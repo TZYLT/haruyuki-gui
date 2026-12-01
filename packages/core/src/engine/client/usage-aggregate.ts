@@ -93,7 +93,7 @@ export const USAGE_AGGREGATE_MAX_BOUND_CHARS = 64;
  * generous so a future key with seconds still decodes, while a runaway string
  * does not become a table cell.
  */
-export const USAGE_AGGREGATE_MAX_HOUR_CHARS = 32;
+const USAGE_AGGREGATE_MAX_HOUR_CHARS = 32;
 
 /* ------------------------------------------------------------------------- */
 /* What the caller reads                                                     */
@@ -165,7 +165,7 @@ export interface UsageAggregateReading {
  * already the most precise thing a caller can branch on, so it is passed through
  * rather than flattened into one.
  */
-export const USAGE_AGGREGATE_FAILURE_CODES = [
+const USAGE_AGGREGATE_FAILURE_CODES = [
   /** The request named no agent, or a filter that cannot be forwarded. */
   "invalid-request",
   /** The reply arrived but this build could not read it. */

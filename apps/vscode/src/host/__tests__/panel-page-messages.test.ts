@@ -247,6 +247,26 @@ describe("the page vocabulary a panel speaks", () => {
     expect(editor.panels[0]?.writes).toBe(1);
   });
 
+  it("gives each named conversation its own context tab", () => {
+    const { host } = createHost();
+
+    host.open("context", { conversationId: "conv-1", section: "usage" });
+    host.open("context", { conversationId: "conv-2", section: "usage" });
+
+    // A context tab reports one conversation's figures and its document reads its
+    // params once. Revealing the first tab for a request naming another
+    // conversation would leave the reader looking at the first conversation's
+    // numbers, so the second conversation is a second tab.
+    expect(editor.panels).toHaveLength(2);
+
+    host.open("context", { conversationId: "conv-1", section: "usage" });
+
+    // And a second request for a conversation already on screen is still a pure
+    // reveal of that conversation's tab.
+    expect(editor.panels).toHaveLength(2);
+    expect(editor.panels[0]?.writes).toBe(1);
+  });
+
   it("runs the page command for a request a document posted", () => {
     const { host, received } = createHost();
 

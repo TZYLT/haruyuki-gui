@@ -3,17 +3,20 @@
  *
  * The chip only counts as delivered if the title band actually grows one, so
  * these cases mount the page and read the surface's toolbar slot: present and
- * carrying the figure when the host supplied a reading, absent entirely when it
- * did not. The absent case is the one worth pinning -- an empty toolbar strip is
- * a bordered row around nothing, which is why the slot takes `undefined` rather
- * than a component that renders `null`.
+ * carrying the figure when the host supplied a reading, a button that opens the
+ * context page when the host can open one, and absent entirely when it did not.
+ * The absent case is the one worth pinning -- an empty toolbar strip is a bordered
+ * row around nothing, which is why the slot takes `undefined` rather than a
+ * component that renders `null`.
  */
 
 // @vitest-environment jsdom
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider } from "../../i18n/index.js";
+import { en } from "../../i18n/locales/en.js";
 import { ConversationFeedProvider, type ConversationFeedValue } from "../conversation-feed.js";
 import {
   ConversationTransportProvider,
@@ -39,9 +42,13 @@ const EMPTY_FEED: ConversationFeedValue = {
  * The props a host hands one conversation tab.
  *
  * @param contextView the reading the host pushed, when it has one
+ * @param openPage the host's page verb, when a test needs to record it
  * @returns the page props
  */
-function pageProps(contextView?: ContextPageView | null): PageProps<ConversationPageParams> {
+function pageProps(
+  contextView?: ContextPageView | null,
+  openPage: PageProps["openPage"] = () => "next",
+): PageProps<ConversationPageParams> {
   return {
     instanceId: "conversation-1",
     params: {},
@@ -49,7 +56,7 @@ function pageProps(contextView?: ContextPageView | null): PageProps<Conversation
     visible: true,
     setTitle: () => undefined,
     setBadge: () => undefined,
-    openPage: () => "next",
+    openPage,
     close: () => undefined,
     ...(contextView === undefined ? {} : { contextView }),
   };
@@ -111,5 +118,34 @@ describe("the conversation page's context chip", () => {
 
     expect(container.querySelector(".hz-surface__toolbar")).toBeNull();
     expect(screen.queryByTestId("conversation-scroller")).toBeTruthy();
+  });
+
+  it("opens the context page for this conversation when the chip is pressed", async () => {
+    const user = userEvent.setup();
+    const openPage = vi.fn(pageProps().openPage);
+
+    renderPage(pageProps(reading(), openPage));
+
+    // The one control in the title band: a tab stop whose name is the action.
+    const chip = screen.getByRole("button", { name: new RegExp(en["a11y.contextChip.open"]) });
+
+    await user.click(chip);
+
+    // The same params shape the `/context` command builds: the conversation, so
+    // two panes request two tabs rather than one.
+    expect(openPage).toHaveBeenCalledWith("context", { conversationId: "conv-1" });
+  });
+
+  it("leaves the chip a figure when the host has no page verb", () => {
+    const props = pageProps(reading());
+
+    // A host that cannot open a page must not be given a button that does
+    // nothing; the page's guard is what keeps the chip text in that case.
+    delete (props as { openPage?: PageProps["openPage"] }).openPage;
+
+    const { container } = renderPage(props);
+
+    expect(screen.queryByRole("button", { name: new RegExp(en["a11y.contextChip.open"]) })).toBeNull();
+    expect(container.querySelector(".ui-context-chip")?.textContent).toBe("84k/128k(65.6%)");
   });
 });

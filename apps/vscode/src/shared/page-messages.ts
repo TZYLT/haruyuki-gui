@@ -27,6 +27,7 @@
 
 import type { PageId } from "@haruyuki/ui";
 
+import { isJsonValue } from "./json-value.js";
 import { declarationOf } from "./panel-pages.js";
 
 /**
@@ -68,6 +69,11 @@ export interface OpenPageRequest {
  * array, a string or a number is not a params record at all, and reading one as
  * an empty record would quietly drop what the caller meant.
  *
+ * A record is not enough either: the document carries those values as JSON and a
+ * re-open compares them by the same encoding, so a value JSON cannot carry is
+ * refused here rather than left to throw in the panel host, where the failure
+ * would name neither the page nor the params.
+ *
  * @param value one untrusted params value
  * @returns the record, or `null` when the value is not one
  */
@@ -75,7 +81,23 @@ function plainParamsOf(value: unknown): Record<string, unknown> | null {
   if (value === undefined) return {};
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
 
-  return value as Record<string, unknown>;
+  return isJsonValue(value) ? (value as Record<string, unknown>) : null;
+}
+
+/**
+ * Whether one untrusted value may be carried as a page's params.
+ *
+ * The same rule {@link readOpenPageRequest} applies, exposed because the page
+ * command has to tell a request whose params cannot travel from an id that is not
+ * a page: those are two different refusals, logged under two codes, and a second
+ * copy of the rule in the command would be a second answer to whether a record
+ * fits.
+ *
+ * @param value the candidate
+ * @returns whether it is a params record this shell can carry
+ */
+export function isPageParams(value: unknown): value is Record<string, unknown> {
+  return plainParamsOf(value) !== null;
 }
 
 /**
@@ -84,8 +106,8 @@ function plainParamsOf(value: unknown): Record<string, unknown> | null {
  * A bare page id is accepted because that is what the command palette and a
  * sidebar row pass; an object is accepted because that is what a document
  * posts. Everything else -- an id this build does not offer, a params value that
- * is not a record, a kind from another family -- is `null`, which the caller
- * refuses rather than guessing at.
+ * is not a record JSON can carry, a kind from another family -- is `null`, which
+ * the caller refuses rather than guessing at.
  *
  * @param raw whatever arrived: a command argument or a document message
  * @returns the request, or `null` when the value is not one

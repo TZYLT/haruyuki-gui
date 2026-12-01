@@ -234,12 +234,14 @@ export type {
 } from "./provider-settings";
 
 /**
- * The catalogue's context window: the last of the four denominator layers.
+ * The catalogue's context window: the last of the three denominator layers.
  *
  * Exported beside the catalogue decode because the window is a property of a
- * catalogue entry, and the layer only exists if a caller can file it.
+ * catalogue entry, and the layer only exists if a caller can file it. The
+ * single-entry and single-model readings stay in their own module: only filing
+ * has a caller outside it.
  */
-export { catalogEntryWindow, catalogWindow, fileCatalogWindow } from "./model-catalog-window";
+export { catalogEntryWindow, fileCatalogWindow } from "./model-catalog-window";
 export type { CatalogWindowReading, CatalogWindowWriter } from "./model-catalog-window";
 
 /**
@@ -250,14 +252,7 @@ export type { CatalogWindowReading, CatalogWindowWriter } from "./model-catalog-
  * breakdowns apart, because the hourly `buckets` and the per-run `runs` are
  * different cuts of the same rows and an empty one is an answer, not a failure.
  */
-export {
-  USAGE_AGGREGATE_FAILURE_CODES,
-  USAGE_AGGREGATE_MAX_BOUND_CHARS,
-  USAGE_AGGREGATE_MAX_HOUR_CHARS,
-  USAGE_AGGREGATE_MAX_ID_CHARS,
-  createUsageAggregateReader,
-  decodeUsageAggregate,
-} from "./usage-aggregate";
+export { USAGE_AGGREGATE_MAX_ID_CHARS, createUsageAggregateReader } from "./usage-aggregate";
 export type {
   UsageAggregateDecodeProblem,
   UsageAggregateDecoded,

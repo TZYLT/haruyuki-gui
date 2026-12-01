@@ -54,12 +54,7 @@
 
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import {
-  asPermissionMode,
-  listConversationPage,
-  type ConversationTarget,
-  type PermissionMode,
-} from "@haruyuki/core";
+import { listConversationPage } from "@haruyuki/core";
 import { decideHomeSelection, type HomeDiscovery } from "@haruyuki/core/engine";
 
 import { createPageLink } from "./page-link.js";
@@ -101,6 +96,7 @@ import type { Controller, ControllerOptions, HomeSelectionOutcome } from "./cont
 import { createControllerStart } from "./controller-start.js";
 import type { PanelHost, PanelLink, PanelLinkFactory } from "./panel.js";
 import { createPanelPrefsStore } from "./prefs.js";
+import { pageTargetOf, type PageTarget } from "./page-target.js";
 import {
   createBindFence,
   createSettingsCoordinator,
@@ -251,9 +247,6 @@ export function createController(options: ControllerOptions): Controller {
   // showing one conversation have to agree, and this process is where they meet.
   const reloadSync = createPanelReloadSync((code) => log.event(code, {}));
 
-  /** One conversation target, with an optional first-bind tier. */
-  type PanelTarget = ConversationTarget & { readonly permissionMode?: PermissionMode };
-
   const firstTiers = createFirstTierBank(options.storageRoot);
   const firstTier = firstTiers.follow(() => servedHome());
   const verifyMode = createTierVerifier(core, () => settings.context().generation);
@@ -262,7 +255,7 @@ export function createController(options: ControllerOptions): Controller {
     () => settings.context().generation,
   );
 
-  function makeChat(target: PanelTarget | null): PanelChat {
+  function makeChat(target: PageTarget | null): PanelChat {
     return createPanelChat({
       sender: createPanelSender({
         invoke: (call) => core.invoke(call),
@@ -290,7 +283,7 @@ export function createController(options: ControllerOptions): Controller {
   let primaryChat = makeChat(null);
   const selectedChats = new Map<string, PanelChat>();
 
-  function chatFor(target: PanelTarget | null): PanelChat {
+  function chatFor(target: PageTarget | null): PanelChat {
     const primary = conversation.identity;
     if (
       target === null ||
@@ -517,20 +510,11 @@ export function createController(options: ControllerOptions): Controller {
     }
 
     const pageHome = servedHome();
-    const agentId = params?.["agentId"];
-    const conversationId = params?.["conversationId"];
-    const permissionMode = asPermissionMode(params?.["permissionMode"]);
-    const target: PanelTarget | null =
-      typeof agentId === "string" &&
-      agentId !== "" &&
-      typeof conversationId === "string" &&
-      conversationId !== ""
-        ? {
-            agentId,
-            conversationId,
-            ...(permissionMode === null ? {} : { permissionMode }),
-          }
-        : null;
+    // A params record that names only a conversation still binds the page to it,
+    // taking the agent from the window's served pair -- see `./page-target.js`.
+    // Passing no target is what shared the window's feed with a page that named
+    // another conversation, so its figures came from the wrong one.
+    const target: PageTarget | null = pageTargetOf(params, conversation.identity);
     const feed =
       target === null
         ? conversation

@@ -1,6 +1,5 @@
 /**
- * The usage section's one place for its meaning: the grain, the total, and the
- * copy the page draws with.
+ * The usage section's arithmetic: the total, and the narrowing of one reading.
  *
  * ## Why this module exists
  *
@@ -16,23 +15,19 @@
  * from the same reading, and two copies of the sum would eventually print two
  * different totals for one engine.
  *
- * ## The grain is agent-cumulative, and that is a temporary decision
+ * ## The figure is agent-cumulative, and the catalogue says so
  *
  * The reading the main process holds is one agent's ledger roll-up, not one
  * conversation's: the engine's aggregate is filtered by `agent_id`, and a
  * conversation page that printed it as "this conversation" would be stating a
  * scope the receipt never had. The page therefore states the agent's cumulative
- * usage.
+ * usage, and the sentences that say so are the catalogue's: `usage.total` names
+ * the agent, and the empty arm reads "no usage recorded for this agent yet",
+ * which is the grain the reading actually has.
  *
- * This grain is recorded as {@link USAGE_GRAIN} rather than written into the
- * page: the upstream terminal client is the authority on how the figure is
- * labelled and scoped, and its reading has not been compared yet. When it lands,
- * this constant and {@link USAGE_COPY} are the two things to change.
- *
- * The page component itself has no grain row today; its copy keys are listed in
- * {@link USAGE_COPY} and the locale owner words them. In particular, the key
- * behind the `never-read` arm still reads as a conversation scope and has to be
- * reworded to the agent scope by whoever owns the catalogue.
+ * If the upstream terminal client's comparison changes that grain, the keys to
+ * change are those sentences rather than a constant here: this module carries no
+ * grain it cannot draw.
  *
  * ## The total, and why `reasoning` is not in it
  *
@@ -41,8 +36,9 @@
  * `reasoning` is a subset of `completion`, not a fourth bucket, so adding it
  * would count those tokens twice. The formula matches the engine's own context
  * figure on real frames: `context_tokens == total_tokens == prompt + cached +
- * cacheWrite + completion`. The counter list is a constant so a test can pin it
- * and a later grain change edits one array.
+ * cacheWrite + completion`. The counter list is the contract's
+ * `USAGE_BUCKET_NAMES`, one array for both the total and the composition, so the
+ * two cannot name different buckets.
  *
  * ## The buckets cross to the page, and the total is still this module's
  *
@@ -55,20 +51,6 @@
  */
 
 import type { UsageState } from "./contract.js";
-
-/** The scope this build labels the figure with. Temporary until upstream is compared. */
-export type UsageGrain = "agent";
-
-/** One agent's cumulative usage, not one conversation's. */
-export const USAGE_GRAIN: UsageGrain = "agent";
-
-/**
- * The counters that make up the total, in receipt order.
- *
- * `reasoning` is deliberately absent: it is already counted inside `completion`.
- * The engine's context figure agrees with exactly this sum on a real frame.
- */
-export const USAGE_TOTAL_COUNTERS = ["prompt", "cachedInput", "cacheWrite", "completion"] as const;
 
 /** The counters this module needs from one reading. */
 export interface UsageCounterReading {
@@ -102,41 +84,10 @@ export type UsageSnapshot =
   | { readonly status: "read"; readonly agentId: string; readonly totals: UsageCounterReading }
   | { readonly status: "failed"; readonly agentId: string; readonly message: string };
 
-/**
- * The i18n keys the page draws with.
- *
- * Listed here so the copy the section depends on is one table rather than
- * literals in the host: the locale files own the wording, this module owns which
- * keys the section needs. No key for an agent scope exists yet; see the module
- * note.
- */
-export const USAGE_COPY = {
-  heading: "page.context.usage.heading",
-  total: "page.context.usage.total",
-  empty: "page.context.usage.empty",
-  emptyHint: "page.context.usage.emptyHint",
-  error: "page.context.usage.error",
-  tokens: "page.context.unit.tokens",
-  // The four billed buckets, in receipt order: the composition bar's legend names
-  // the counters the engine charges for.
-  chart: "page.context.usage.chart",
-  prompt: "page.context.usage.prompt",
-  cachedInput: "page.context.usage.cachedInput",
-  cacheWrite: "page.context.usage.cacheWrite",
-  completion: "page.context.usage.completion",
-  // The money figure and its estimate marker.
-  cost: "page.context.usage.cost",
-  costNote: "page.context.usage.costNote",
-} as const;
-
-/** What the host injects, plus the two decisions above it. */
+/** What the host injects: the arm the page draws. */
 export interface UsagePresentation {
   /** The arm the page draws. `hidden` until the transport holds a reading. */
   readonly usage: UsageState;
-  /** The scope the number is stated in. */
-  readonly grain: UsageGrain;
-  /** The keys the page draws the section with. */
-  readonly copy: typeof USAGE_COPY;
 }
 
 /**
@@ -160,36 +111,32 @@ export function usageTotalOf(totals: UsageCounterReading): number {
  * section has not earned a place on the page until a reading exists.
  *
  * @param snapshot the narrowed reading, or `null`
- * @returns the page's arm and the two decisions beside it
+ * @returns the page's arm
  */
 export function usagePresentationOf(snapshot: UsageSnapshot | null): UsagePresentation {
   if (snapshot === null) {
-    return { usage: { status: "hidden" }, grain: USAGE_GRAIN, copy: USAGE_COPY };
+    return { usage: { status: "hidden" } };
   }
 
   if (snapshot.status === "never-read") {
     // The engine has not answered for this agent yet. This is not zero usage, so
     // it draws the page's "no reading" arm and no figure.
-    return { usage: { status: "empty" }, grain: USAGE_GRAIN, copy: USAGE_COPY };
+    return { usage: { status: "empty" } };
   }
 
   if (snapshot.status === "failed") {
     // The engine's own sentence is the detail: it is the only text that can say
     // why the read was refused, and the page offers a retry beside it.
-    return {
-      usage: { status: "error", detail: snapshot.message },
-      grain: USAGE_GRAIN,
-      copy: USAGE_COPY,
-    };
+    return { usage: { status: "error", detail: snapshot.message } };
   }
 
   return {
     usage: {
       status: "ready",
       total: usageTotalOf(snapshot.totals),
-      // The aggregate is a roll-up, not a per-run selection. The page's scope row
-      // answers "does this include per-run turns", which this reading never
-      // claimed either way, so it says nothing rather than guessing.
+      // The aggregate is a roll-up, not a per-run selection. The reading never
+      // claimed either way, and no surface draws the scope today, so it says
+      // nothing rather than guessing.
       includesPerRun: null,
       // The same reading, kept split: the page draws the composition and never
       // adds these up itself. Sending the four is what makes the bar and the
@@ -204,7 +151,5 @@ export function usagePresentationOf(snapshot: UsageSnapshot | null): UsagePresen
       // cost row at all rather than a zero it would have to explain.
       cost: snapshot.totals.cost,
     },
-    grain: USAGE_GRAIN,
-    copy: USAGE_COPY,
   };
 }

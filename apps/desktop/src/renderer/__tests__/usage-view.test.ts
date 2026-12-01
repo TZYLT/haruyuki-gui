@@ -188,29 +188,74 @@ describe("the usage view store", () => {
     );
   });
 
-  it("hides the section when the read is refused or the channel rejects", async () => {
+  it("hides the section only when the capability is not there", async () => {
     const bridge = new FakeBridge();
 
-    bridge.replies.set(USAGE_CHANNELS.state, { ok: false, code: "usage-not-bound" });
+    bridge.replies.set(USAGE_CHANNELS.state, { ok: false, code: "usage-unavailable" });
 
     const store = storeOf(bridge);
 
     store.watch("agent-a");
 
-    // A refusal leaves the arm hidden rather than inventing an error sentence.
+    // A shell without the capability looks exactly as it did before this section
+    // existed; that is the one refusal that may hide it.
     await vi.waitFor(() => expect(bridge.calls).toHaveLength(1));
     expect(store.get()).toEqual({ status: "hidden" });
+  });
 
-    const broken = new FakeBridge();
+  it("draws a refused read as a retryable error instead of losing the section", async () => {
+    const bridge = new FakeBridge();
 
-    broken.replies.set(USAGE_CHANNELS.state, new Error("ipc failed"));
+    bridge.replies.set(USAGE_CHANNELS.state, { ok: false, code: "usage-not-bound" });
+    bridge.replies.set(USAGE_CHANNELS.refresh, { ok: true, state: readState() });
 
-    const other = storeOf(broken);
+    const store = storeOf(bridge);
 
-    other.watch("agent-a");
+    store.watch("agent-a");
 
-    await vi.waitFor(() => expect(broken.calls).toHaveLength(1));
-    expect(other.get()).toEqual({ status: "hidden" });
+    await vi.waitFor(() =>
+      expect(store.get()).toEqual({
+        status: "error",
+        detail: "This window is no longer showing the agent whose usage was asked for.",
+      }),
+    );
+
+    // The error arm is the one the page draws a retry beside, and retrying is the
+    // only way out of a refusal: hiding here would remove the control with it.
+    store.retry();
+
+    await vi.waitFor(() => expect(store.get()).toEqual(READY));
+  });
+
+  it("draws a thrown transport as the error it was", async () => {
+    const bridge = new FakeBridge();
+
+    bridge.replies.set(USAGE_CHANNELS.state, new Error("ipc failed"));
+
+    const store = storeOf(bridge);
+
+    store.watch("agent-a");
+
+    await vi.waitFor(() =>
+      expect(store.get()).toEqual({ status: "error", detail: "ipc failed" }),
+    );
+  });
+
+  it("draws an unreadable answer as an error rather than as a zero", async () => {
+    const bridge = new FakeBridge();
+
+    bridge.replies.set(USAGE_CHANNELS.state, { ok: true, state: { status: "loading" } });
+
+    const store = storeOf(bridge);
+
+    store.watch("agent-a");
+
+    await vi.waitFor(() =>
+      expect(store.get()).toEqual({
+        status: "error",
+        detail: "The shell answered the usage read without a reading.",
+      }),
+    );
   });
 
   it("hides the section when the preload cannot subscribe", () => {
@@ -292,6 +337,19 @@ describe("the usage view store", () => {
     store.retry();
 
     await vi.waitFor(() => expect(store.get()).toEqual({ status: "hidden" }));
+
+    // Any other refusal keeps the retry, for the reason the read's own refusal
+    // does: the reader has to be able to ask again.
+    bridge.replies.set(USAGE_CHANNELS.refresh, { ok: false, code: "usage-bad-payload" });
+
+    store.retry();
+
+    await vi.waitFor(() =>
+      expect(store.get()).toEqual({
+        status: "error",
+        detail: "The shell refused the usage request as malformed.",
+      }),
+    );
   });
 
   it("releases the push subscription on dispose", () => {

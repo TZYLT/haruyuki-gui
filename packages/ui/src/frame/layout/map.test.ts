@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import type { LayoutDoc } from "@haruyuki/protocol";
+import type { LayoutDoc, LayoutNode } from "@haruyuki/protocol";
 
-import { docEquals, toDockview, toLayoutDoc } from "./map.js";
+import {
+  docEquals,
+  sameSelection,
+  tabsToActivate,
+  toDockview,
+  toLayoutDoc,
+  withoutSelection,
+} from "./map.js";
 
 /** The smallest layout that still exercises a panel and a tab. */
 function singlePanel(): LayoutDoc {
@@ -179,5 +186,70 @@ describe("layout mapping", () => {
     };
 
     expect(docEquals(a, b)).toBe(true);
+  });
+});
+
+/** @param node a document node @returns it with every panel's first tab in front */
+function firstTabInFront(node: LayoutNode): LayoutNode {
+  if (node.type === "panel") return { ...node, activeTabId: node.tabs[0]?.tabId ?? "" };
+
+  return { ...node, children: node.children.map(firstTabInFront) };
+}
+
+describe("document selection", () => {
+  it("drops the active tab and panel without touching the document", () => {
+    const doc = complexDoc();
+    const bare = withoutSelection(doc);
+
+    expect(bare.activePanelId).toBeUndefined();
+    expect(JSON.stringify(bare)).not.toContain("activeTabId");
+    // The original still names its selection: the helper is a comparison view.
+    expect(doc.activePanelId).toBe("top-left");
+    expect(JSON.stringify(doc)).toContain('"activeTabId":"future"');
+  });
+
+  it("treats two documents that only move the selection as the same layout", () => {
+    const a = complexDoc();
+    const b: LayoutDoc = { ...complexDoc(), activePanelId: "right", root: firstTabInFront(a.root) };
+
+    expect(docEquals(a, b)).toBe(false);
+    expect(sameSelection(a, b)).toBe(true);
+  });
+
+  it("does not treat a props change as a selection change", () => {
+    const a = singlePanel();
+    const root = a.root;
+    const tab = root.type === "panel" ? root.tabs[0] : undefined;
+
+    if (root.type !== "panel" || tab === undefined) return;
+
+    const b: LayoutDoc = {
+      ...a,
+      root: { ...root, tabs: [{ ...tab, props: { seed: 7 } }] },
+    };
+
+    expect(sameSelection(a, b)).toBe(false);
+  });
+
+  it("activates the active panel's tab last", () => {
+    // Reading order is top-left ("future"), bottom, right ("settings-right").
+    expect(tabsToActivate(complexDoc())).toEqual(["settings-bottom", "settings-right", "future"]);
+  });
+
+  it("activates nothing for a panel that names no tab", () => {
+    const doc: LayoutDoc = {
+      version: 1,
+      root: {
+        type: "split",
+        orientation: "horizontal",
+        children: [
+          { type: "panel", id: "empty", tabs: [] },
+          { type: "panel", id: "main", tabs: [{ tabId: "one", pageId: "conversation" }] },
+        ],
+      },
+      activePanelId: "empty",
+    };
+
+    expect(tabsToActivate(doc)).toEqual([]);
   });
 });

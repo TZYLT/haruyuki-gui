@@ -32,6 +32,9 @@ export const pageConversation = {
   "page.composer.commandMenu": "Commands",
   "page.composer.slashCompactDesc": "Compact this conversation",
   "page.composer.slashContextDesc": "Open the context and cost page",
+  "page.composer.slashContextLimitDesc": "Set or reset the context window of this conversation",
+  "page.composer.slashContextPendingDesc":
+    "Check for registered context changes that are not applied yet",
   "page.composer.slashHelpDesc": "List the commands available here",
   "page.composer.slashReloadDesc": "Reload settings and local mods",
   "page.composer.slashUsageDesc": "Open the context and cost page at its usage section",

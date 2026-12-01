@@ -35,7 +35,6 @@ function readState(agentId = "agent-a"): unknown {
       runs: [],
       buckets: [],
     },
-    readAt: 1,
   };
 }
 
@@ -143,6 +142,17 @@ describe("the panel usage store", () => {
     expect(asks(rig.posted)).toHaveLength(0);
   });
 
+  it("hides the section when no agent is named, rather than promising a reading", () => {
+    const rig = harness();
+
+    rig.store.watch(null);
+
+    // A skeleton would claim a reading no subscription is asking for; a section
+    // with no agent behind it is the capability not being ready, which the page
+    // draws as nothing at all.
+    expect(rig.store.get()).toEqual({ status: "hidden" });
+  });
+
   it("draws the total from a read state, with its buckets and its price", () => {
     const rig = harness();
 
@@ -195,7 +205,6 @@ describe("the panel usage store", () => {
       status: "failed",
       agentId: "agent-a",
       failure: { code: "REJECTED", message: "the engine refused the read" },
-      attemptedAt: 2,
     };
 
     expect(settle(rig, { ok: true, state })).toEqual({
@@ -204,27 +213,24 @@ describe("the panel usage store", () => {
     });
   });
 
-  it("draws an unreadable answer as an error about the path, not as empty", () => {
+  it("hides the section when the child refuses the read", () => {
     const rig = harness();
 
     rig.store.watch("agent-a");
 
-    expect(settle(rig, { ok: false, code: "refused" })).toEqual({
-      status: "error",
-      detail: "The usage reading could not be loaded.",
-    });
+    // The refusal means the capability is not available in this build, not that
+    // the agent's usage is zero. The page contract's arm for that is `hidden`:
+    // no section, no disabled control, and no sentence invented here.
+    expect(settle(rig, { ok: false, code: "refused" })).toEqual({ status: "hidden" });
   });
 
-  it("draws a post that cannot leave as an error", () => {
+  it("hides the section when the post cannot leave", () => {
     const rig = harness();
 
     rig.failPost();
     rig.store.watch("agent-a");
 
-    expect(rig.store.get()).toEqual({
-      status: "error",
-      detail: "The usage reading could not be loaded.",
-    });
+    expect(rig.store.get()).toEqual({ status: "hidden" });
   });
 
   it("asks again on retry, and on a turn's end", () => {
@@ -288,7 +294,7 @@ describe("the panel usage store", () => {
     expect(rig.store.get()).toEqual({ status: "loading" });
   });
 
-  it("tells the page when no answer arrives, instead of waiting forever", () => {
+  it("hides the section when no answer arrives, instead of waiting forever", () => {
     vi.useFakeTimers();
 
     try {
@@ -297,10 +303,7 @@ describe("the panel usage store", () => {
       rig.store.watch("agent-a");
       vi.advanceTimersByTime(30_000);
 
-      expect(rig.store.get()).toEqual({
-        status: "error",
-        detail: "The usage reading could not be loaded.",
-      });
+      expect(rig.store.get()).toEqual({ status: "hidden" });
     } finally {
       vi.useRealTimers();
     }

@@ -1,20 +1,24 @@
 /**
  * The panel's usage reading: ask the child, narrow its answer, hand the page an arm.
  *
- * Why the reading starts at `loading` and never at `hidden`
- *   The desktop window hides the section until a reading exists, because its
- *   preload may not carry the channel at all. This panel always has the path --
- *   it mounts under a page link that forwards to the child -- so "we are asking"
- *   is a fact the page can draw as its own skeleton. A hidden section here would
- *   say the capability is missing, which is no longer true.
+ * Why the reading starts at `loading` and hides when the path answers nothing
+ *   This panel always has a path -- it mounts under a page link that forwards to
+ *   the child -- so "we are asking" is a fact the page can draw as its own
+ *   skeleton rather than as a hidden section. What it cannot always have is an
+ *   answer: the child may refuse because the usage read is not available in this
+ *   build, the post may reach no document, or the answer may not be one this
+ *   store can narrow. Those are all "the capability is not ready", and the page
+ *   contract's arm for that is `hidden` -- no section, no disabled control, and no
+ *   sentence invented here. A sentence would have to be a literal, and the
+ *   catalogue owns every user-visible word; an engine that answered with its own
+ *   failure is drawn from that answer instead, so its sentence is the engine's.
  *
  * Why the three "no number" cases stay apart
  *   A request that has not answered yet is `loading`. An answer this store cannot
- *   read, or a request the child refused, is `error` with a fixed sentence: it is
- *   about the path, not about the agent. The store's own `never-read` arm is
- *   `empty` -- the engine has not answered for that agent -- and a successful
- *   all-zero read is `ready` with a total of zero, because that is a
- *   measurement. None of the four is ever spelled as a zero figure.
+ *   read, or a request the child refused, hides the section. The store's own
+ *   `never-read` arm is `empty` -- the engine has not answered for that agent --
+ *   and a successful all-zero read is `ready` with a total of zero, because that
+ *   is a measurement. None of the four is ever spelled as a zero figure.
  *
  * Why the narrow and the presentation are imported, not restated
  *   Both shells receive the same three-state state from the same core store.
@@ -31,9 +35,6 @@ import { webviewTransport } from "./transport.js";
 
 /** How long one ask may stay unanswered before the page is told. */
 const USAGE_TIMEOUT_MS = 30_000;
-
-/** The sentence a refused or unreadable answer draws; it names the path, not usage. */
-const USAGE_UNAVAILABLE = "The usage reading could not be loaded.";
 
 /** One routed frame, as much of it as this store reads. */
 export interface UsageFrame {
@@ -100,6 +101,8 @@ export function createPanelUsage(options: PanelUsageOptions = {}): PanelUsageSto
 
   let usage: UsageState = { status: "loading" };
   let agentId: string | null = null;
+  /** Whether `watch` has been called at all, so a first `null` is not a no-op. */
+  let watching = false;
   let pending: Pending | null = null;
   let disposed = false;
 
@@ -126,10 +129,18 @@ export function createPanelUsage(options: PanelUsageOptions = {}): PanelUsageSto
     pending = null;
   }
 
-  /** Tell the page the path did not answer. */
-  function unavailable(): void {
+  /**
+   * Tell the page the path did not answer.
+   *
+   * `hidden` rather than an error sentence: a refusal from the child, a post that
+   * reached no document and a timeout all mean the capability is not ready for
+   * this section, and the page contract draws nothing for that -- no disabled
+   * control and no promise of one. Any sentence here would be a literal English
+   * one, which the catalogue's ownership of user-visible words forbids.
+   */
+  function hide(): void {
     settle();
-    set({ status: "error", detail: USAGE_UNAVAILABLE });
+    set({ status: "hidden" });
   }
 
   /** Apply one narrowed reading, and settle the request it answers when it is ours. */
@@ -164,9 +175,11 @@ export function createPanelUsage(options: PanelUsageOptions = {}): PanelUsageSto
 
     // A push answers no request of this document's and still carries a genuine
     // state: it is applied for the agent this page draws, and ignored when it is
-    // about another agent (the read already refused that one).
+    // about another agent (the read already refused that one). An answer to this
+    // document's own request that names no reading is a refusal: the child is
+    // saying the capability is not available here, so the section hides.
     if (snapshot === null) {
-      if (mine) unavailable();
+      if (mine) hide();
 
       return;
     }
@@ -191,7 +204,7 @@ export function createPanelUsage(options: PanelUsageOptions = {}): PanelUsageSto
       log("usage.request.failed", {
         detail: error instanceof Error ? error.message : String(error),
       });
-      unavailable();
+      hide();
 
       return;
     }
@@ -202,7 +215,7 @@ export function createPanelUsage(options: PanelUsageOptions = {}): PanelUsageSto
         if (pending?.requestId !== requestId) return;
 
         log("usage.request.timeout");
-        unavailable();
+        hide();
       }, USAGE_TIMEOUT_MS),
     };
   }
@@ -223,16 +236,25 @@ export function createPanelUsage(options: PanelUsageOptions = {}): PanelUsageSto
     },
 
     watch(next) {
-      if (disposed || next === agentId) return;
+      if (disposed) return;
+      if (watching && next === agentId) return;
 
+      watching = true;
       settle();
 
       // One agent's reading under another agent's name is the mistake this store
       // exists to prevent, so the old arm goes before the new ask.
       agentId = next;
-      set({ status: "loading" });
 
-      if (next === null) return;
+      // No agent, nothing to draw: a skeleton would promise a reading no
+      // subscription is asking for.
+      if (next === null) {
+        set({ status: "hidden" });
+
+        return;
+      }
+
+      set({ status: "loading" });
 
       ask(false);
     },

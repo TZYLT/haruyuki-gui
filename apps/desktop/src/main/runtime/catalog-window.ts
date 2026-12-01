@@ -91,7 +91,7 @@ function conversationsOf(store: SessionStore, agentId: string): readonly string[
  * @param entries the catalogue's entries, as the read answered them
  * @returns how many conversations were filed
  */
-export async function fileAgentCatalogWindow(
+async function fileAgentCatalogWindow(
   agents: AgentReader,
   store: SessionStore | null,
   scope: CatalogWindowScope | null,

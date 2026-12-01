@@ -14,7 +14,8 @@
 
 // @vitest-environment jsdom
 import { render, screen, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider } from "../i18n/index.js";
 import { en } from "../i18n/locales/en.js";
@@ -24,6 +25,7 @@ import { ContextPageProvider } from "../page/context/provider.js";
 import type { PageProps } from "../page/types.js";
 
 import { ContextChip, contextChip, hasContextFigure } from "./ContextChip.js";
+import { COMPONENT_CSS } from "./styles.js";
 
 /** The props the frame would pass to the context page; it reads only params. */
 const PAGE_PROPS: PageProps = {
@@ -190,5 +192,76 @@ describe("ContextChip", () => {
     expect(contextChip(undefined)).toBeUndefined();
     expect(contextChip(view({ tokens: 0 }))).toBeUndefined();
     expect(contextChip(view())).toBeTruthy();
+  });
+});
+
+describe("the context chip as a control", () => {
+  it("is a real button that Tab reaches and Enter runs", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+
+    render(
+      <LocaleProvider locale="en">
+        <ContextChip view={view()} onOpen={onOpen} />
+      </LocaleProvider>,
+    );
+
+    const chip = screen.getByRole("button", { name: new RegExp(en["a11y.contextChip.open"]) });
+
+    // A native button, not a span wearing a pill: that is what gives the band a
+    // tab stop and an Enter/Space activation.
+    expect(chip.getAttribute("type")).toBe("button");
+    expect(chip.getAttribute("data-testid")).toBe("context-chip");
+    // The visible text stays the figure, and the accessible name carries it too:
+    // a name that dropped the number would hide the band's one fact from a reader
+    // who cannot see it.
+    expect(chip.textContent).toBe("84k/128k(65.6%)");
+    expect(chip.getAttribute("aria-label")).toContain("84k/128k(65.6%)");
+    expect(chip.getAttribute("aria-label")).toContain(en["a11y.contextChip.open"]);
+
+    await user.tab();
+
+    expect(document.activeElement).toBe(chip);
+
+    await user.keyboard("{Enter}");
+
+    expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays a figure when the surface has nowhere to open", () => {
+    const { container } = render(
+      <LocaleProvider locale="en">
+        <ContextChip view={view()} />
+      </LocaleProvider>,
+    );
+
+    // No role, no tab stop and no click handler: a button that does nothing is
+    // worse than a span that promises nothing.
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(container.querySelector(".ui-context-chip--button")).toBeNull();
+    expect(container.querySelector(".ui-context-chip")?.getAttribute("data-testid")).toBeNull();
+  });
+
+  it("draws the shared focus ring for the control form", () => {
+    // A tab stop whose focus is invisible is a tab stop the reader cannot use.
+    expect(COMPONENT_CSS).toContain(".ui-context-chip--button:focus-visible");
+    expect(COMPONENT_CSS).toMatch(
+      /\.ui-context-chip--button:focus-visible \{[^}]*outline: 2px solid var\(--ui-color-accent-1\)/,
+    );
+    // The figure form must not gain a hover or focus state it has nothing behind.
+    expect(COMPONENT_CSS).not.toMatch(/\.ui-context-chip:hover/);
+  });
+
+  it("forwards the destination through the toolbar helper", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+
+    render(<LocaleProvider locale="en">{contextChip(view(), onOpen)}</LocaleProvider>);
+
+    await user.click(screen.getByRole("button", { name: new RegExp(en["a11y.contextChip.open"]) }));
+
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(contextChip(view(), onOpen)).toBeTruthy();
+    expect(contextChip(null, onOpen)).toBeUndefined();
   });
 });

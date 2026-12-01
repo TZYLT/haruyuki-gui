@@ -23,6 +23,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createShellServices } from "../services.js";
 import type { EngineHost } from "../supervision/engine-host.js";
 import type { BridgeWiring } from "../bridge/wire.js";
+import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
+import { CONTEXT_PENDING_CHANNEL } from "../../shared/channels/context-pending.js";
 
 const created: string[] = [];
 
@@ -42,16 +44,19 @@ afterEach(async () => {
   }
 });
 
-/** An `ipcMain` that only records what the two registrations asked it to hold. */
-function createFakeIpc(): IpcMain {
+/** An `ipcMain` that records the handlers it is given and the ones removed. */
+function createFakeIpc(): IpcMain & { readonly handlers: Map<string, unknown> } {
+  const handlers = new Map<string, unknown>();
+
   return {
-    handle(): void {
-      // The handlers are exercised elsewhere; this file is about teardown.
+    handlers,
+    handle(channel: string, listener: unknown): void {
+      handlers.set(channel, listener);
     },
-    removeHandler(): void {
-      // Same.
+    removeHandler(channel: string): void {
+      handlers.delete(channel);
     },
-  } as unknown as IpcMain;
+  } as unknown as IpcMain & { readonly handlers: Map<string, unknown> };
 }
 
 /** A `BridgeWiring` stand-in; the sink records and the hook is a spy. */
@@ -145,6 +150,30 @@ describe("createShellServices", () => {
 
     expect(services.session.onControlFrame(SUBSCRIBE)).toBe(false);
     expect(frames.filter((frame) => frame.t === "session.view")).toHaveLength(1);
+  });
+
+  it("removes the context-window and pending-report channels on teardown", async () => {
+    const userData = await tempDir();
+    const { host } = createFakeHost();
+    const ipc = createFakeIpc();
+
+    const services = await createShellServices({
+      userData,
+      ipc,
+      host,
+      log: () => undefined,
+    });
+
+    // Both registrars answer a disposer, and the shell's one teardown call is the
+    // only place that can run them: a handler left installed after teardown would
+    // answer on a channel whose dependencies are gone.
+    expect(ipc.handlers.has(BRIDGE_CHANNEL_NAMES.contextLimit)).toBe(true);
+    expect(ipc.handlers.has(CONTEXT_PENDING_CHANNEL)).toBe(true);
+
+    services.command.dispose();
+
+    expect(ipc.handlers.has(BRIDGE_CHANNEL_NAMES.contextLimit)).toBe(false);
+    expect(ipc.handlers.has(CONTEXT_PENDING_CHANNEL)).toBe(false);
   });
 
   it("re-primes the open panes when a new engine host begins", async () => {

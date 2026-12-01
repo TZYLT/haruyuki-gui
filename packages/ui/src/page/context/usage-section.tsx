@@ -119,9 +119,12 @@ export function UsageSection({
   // changed moves the reader once.
   //
   // The ref holds the identity of the last request that landed. `null` means no
-  // request has landed yet; a render whose params ask for no landing forgets the
-  // previous one, so a reader who leaves this section and asks for it again gets
-  // a new landing, while merely drawing the page again does not.
+  // request has landed yet. The comparison runs before the request's `focus` is
+  // consulted, because that flag folds in whether the pane is on screen: hiding a
+  // pane is not a new request, and forgetting the landing on every hide made each
+  // tab switch scroll to this anchor and steal focus again. A *different* request
+  // that asks for no landing here does forget the previous one, so leaving this
+  // section and asking for it again remains a new event.
   const landed = useRef<string | null>(null);
 
   // No dependency list on purpose: whether a render is a new request is what the
@@ -130,12 +133,17 @@ export function UsageSection({
   // yet -- the landing must still happen when it appears, which is why this
   // effect also watches `usage.status` by running after every render.
   useEffect(() => {
+    // The same request drawn again -- a second render, a tab switched to, a pane
+    // shown again -- was already honoured, and moving the reader twice for one
+    // request is the defect this guard exists to prevent.
+    if (landed.current === landing.request) return;
+
     if (!landing.focus) {
+      // A different request that asks for no landing here: none was performed, so
+      // nothing is remembered, and the next request that does ask is new.
       landed.current = null;
       return;
     }
-
-    if (landed.current === landing.request) return;
 
     const target = section.current;
 
@@ -219,17 +227,6 @@ function UsageReady({ usage }: { readonly usage: ReadyUsage }): ReactElement {
     <>
       <dl className="hz-context__figures">
         <Figure label={t("page.context.usage.total")} value={tokensText(t, usage.total)} />
-        {usage.includesPerRun === null ? null : (
-          <Figure
-            label={t("page.context.usage.scope")}
-            value={
-              usage.includesPerRun
-                ? t("page.context.usage.includesPerRun")
-                : t("page.context.usage.excludesPerRun")
-            }
-            numeric={false}
-          />
-        )}
       </dl>
 
       {/* No breakdown, no bar: a host that read only the aggregate has nothing to

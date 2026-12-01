@@ -37,7 +37,6 @@ const READ: UsageAggregateState = {
     runs: [],
     buckets: [],
   },
-  readAt: 1,
 };
 
 /** The store's contact, with the listener bookkeeping a case asserts on. */

@@ -347,3 +347,112 @@ function stable(value: unknown): string {
 export function docEquals(a: LayoutDoc, b: LayoutDoc): boolean {
   return stable(a) === stable(b);
 }
+
+/**
+ * @param node a document node
+ * @returns the same node without the tab it remembers as active
+ */
+function withoutActiveTab(node: LayoutNode): LayoutNode {
+  if (node.type === "panel") {
+    const panel: LayoutPanel = { ...node };
+
+    delete panel.activeTabId;
+
+    return panel;
+  }
+
+  return { ...node, children: node.children.map(withoutActiveTab) };
+}
+
+/**
+ * The document without the tab or the panel it selects.
+ *
+ * A selection is not a structure. Activating a tab writes
+ * `LayoutPanel.activeTabId` and activating a panel writes
+ * `LayoutDoc.activePanelId`; nothing else in the document moves. Two documents
+ * that agree on everything except those two fields are the same layout with a
+ * different tab in front, which is the distinction the frame uses to activate a
+ * panel instead of rebuilding the dock for it.
+ *
+ * For comparison only: the result is a copy, and the document is not mutated.
+ *
+ * @param doc a layout document
+ * @returns the document with every selection removed
+ */
+export function withoutSelection(doc: LayoutDoc): LayoutDoc {
+  const next: LayoutDoc = { ...doc, root: withoutActiveTab(doc.root) };
+
+  delete next.activePanelId;
+
+  return next;
+}
+
+/**
+ * @param a a document
+ * @param b another document
+ * @returns whether they differ only in the tab or panel they select
+ */
+export function sameSelection(a: LayoutDoc, b: LayoutDoc): boolean {
+  return docEquals(withoutSelection(a), withoutSelection(b));
+}
+
+/** What a document selects: every panel's active tab, and the active panel's own. */
+interface DocumentSelection {
+  /** The active tab of each panel that names one, in reading order. */
+  readonly tabIds: readonly string[];
+  /** The active tab of the panel `activePanelId` names, activated last. */
+  readonly activeTabId?: string;
+}
+
+/**
+ * Read the selections a document names.
+ *
+ * `activePanelId` is a *group* id, so the tab that belongs to it is found by
+ * walking the tree rather than by looking that id up as a tab.
+ *
+ * @param doc a layout document
+ * @returns the tabs the document selects, and its active panel's own
+ */
+function selectionOf(doc: LayoutDoc): DocumentSelection {
+  const tabIds: string[] = [];
+  let activeTabId: string | undefined;
+
+  const visit = (node: LayoutNode): void => {
+    if (node.type === "panel") {
+      if (node.activeTabId !== undefined) {
+        tabIds.push(node.activeTabId);
+
+        if (node.id === doc.activePanelId) activeTabId = node.activeTabId;
+      }
+
+      return;
+    }
+
+    for (const child of node.children) visit(child);
+  };
+
+  visit(doc.root);
+
+  return { tabIds, ...(activeTabId === undefined ? {} : { activeTabId }) };
+}
+
+/**
+ * The tabs to activate, in order, to make the dock show what a document selects.
+ *
+ * One per panel, with the tab of the panel `activePanelId` names last:
+ * activating a tab also brings its group to the front, so the document's active
+ * panel ends up in front only if its tab goes last.
+ *
+ * @param doc a layout document
+ * @returns tab ids in activation order
+ */
+export function tabsToActivate(doc: LayoutDoc): readonly string[] {
+  const selection = selectionOf(doc);
+
+  if (selection.activeTabId === undefined) return selection.tabIds;
+
+  return [
+    ...selection.tabIds.filter((tabId) => tabId !== selection.activeTabId),
+    selection.activeTabId,
+  ];
+}

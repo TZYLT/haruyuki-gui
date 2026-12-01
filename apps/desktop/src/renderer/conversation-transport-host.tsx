@@ -623,6 +623,13 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
   // refusal rather than a write against the default one, because a window filed
   // under the wrong owner is a number the context page would then draw for a
   // conversation nobody changed.
+  //
+  // The presentation is the pane's claim as well. The pair alone is an assertion
+  // the main process cannot attribute to a pane -- every tab of one window arrives
+  // over the same sender -- so the route resolves the token this pane was issued
+  // and refuses a write whose claim names another conversation or another window.
+  // The token is read at write time, like the reload's, because the claim may
+  // arrive after this component last rendered.
   const contextLimit = useMemo<ContextLimitTransport | undefined>(() => {
     if (bridge === null) return undefined;
 
@@ -636,10 +643,20 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
           };
         }
 
+        const held = claimRef.current;
+
+        if (held === null) {
+          return {
+            kind: "refused",
+            reason: "This pane has not finished binding to its conversation.",
+          };
+        }
+
         try {
           const reply = await bridge.invoke(BRIDGE_CHANNEL_NAMES.contextLimit, {
             conversationId,
             agentId,
+            token: held.token,
             tokens: change.tokens,
             reset: change.reset,
             override: change.override,

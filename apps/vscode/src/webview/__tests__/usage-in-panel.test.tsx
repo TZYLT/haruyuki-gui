@@ -23,7 +23,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createPageRegistry, LocaleProvider, type PageRegistry } from "@haruyuki/ui";
+import { createPageRegistry, createTranslator, LocaleProvider, type PageRegistry } from "@haruyuki/ui";
 
 import { resetWebviewApi } from "../bridge.js";
 import { CONTEXT_READING_INSTANCE_ID, PanelContextReadingHost } from "../context-page-host.js";
@@ -118,7 +118,6 @@ const READ_STATE = {
     runs: [],
     buckets: [],
   },
-  readAt: 1,
 } as const;
 
 /**
@@ -198,5 +197,31 @@ describe("the panel's usage section", () => {
     expect(await screen.findByTestId("context-usage-buckets-bar")).toBeTruthy();
     expect(screen.getByTestId("context-usage-buckets")).toBeTruthy();
     expect(screen.getByTestId("context-usage-cost")).toBeTruthy();
+  });
+
+  it("hides the section when the child refuses the usage capability", async () => {
+    const { posted, views, push } = await mountShell();
+
+    await waitFor(() => expect(usageRequests(posted)).toHaveLength(1));
+
+    act(() => {
+      views.receive(contextFrame());
+    });
+
+    const requestId = String(usageRequests(posted)[0]?.["requestId"]);
+
+    act(() => {
+      // The shaped answer the settings action sends when this build carries no
+      // usage contact. Its sentence is never drawn: the arm is `hidden`.
+      push(answer(requestId, { ok: false, failure: { phase: "read", detail: null } }));
+    });
+
+    const t = createTranslator("en");
+
+    // A capability that is not ready hides the entry -- no section, no disabled
+    // control, and no sentence the shell would have had to write in English.
+    await waitFor(() => expect(screen.queryByTestId("context-usage-skeleton")).toBeNull());
+    expect(screen.queryByTestId("context-usage-error")).toBeNull();
+    expect(document.body.textContent).not.toContain(t("page.context.usage.heading"));
   });
 });

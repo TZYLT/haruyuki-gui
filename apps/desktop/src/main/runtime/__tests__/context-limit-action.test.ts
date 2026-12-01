@@ -10,12 +10,19 @@
  * the share of it.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 import { createSessionStore } from "@haruyuki/core";
+import type { IpcMain } from "electron";
 
-import { readContextLimitRequest, writeContextWindow } from "../context-limit-action.js";
+import { BRIDGE_CHANNEL_NAMES } from "../../../shared/bridge.js";
+import type { PaneBinding, PaneBindingRegistry } from "../conversation.js";
+import {
+  readContextLimitRequest,
+  registerContextLimitIpc,
+  writeContextWindow,
+} from "../context-limit-action.js";
 
 /** A store holding one agent and one conversation with a report already filed. */
 function seeded() {
@@ -65,7 +72,13 @@ function accepting() {
   };
 }
 
-const BASE = { agentId: "agent-a", tokens: 200_000, reset: false, override: false } as const;
+const BASE = {
+  agentId: "agent-a",
+  token: "claim-token-1",
+  tokens: 200_000,
+  reset: false,
+  override: false,
+} as const;
 
 describe("a window written at the engine", () => {
   it("goes to the agent when the conversation is the agent's own", async () => {
@@ -176,6 +189,7 @@ describe("the request the renderer may send", () => {
   const valid = {
     conversationId: "c-1",
     agentId: "agent-a",
+    token: "claim-token-1",
     tokens: 200_000,
     reset: false,
     override: false,
@@ -196,10 +210,222 @@ describe("the request the renderer may send", () => {
     expect(readContextLimitRequest({ ...valid, tokens: "200000" })).toBeNull();
   });
 
+  it("is refused when it names no pane claim", () => {
+    // The pair alone is an assertion: without a claim the route cannot tell this
+    // pane from any other tab of the same window, so the request is malformed
+    // rather than merely unclaimed.
+    expect(readContextLimitRequest({ ...valid, token: undefined })).toBeNull();
+    expect(readContextLimitRequest({ ...valid, token: "" })).toBeNull();
+    expect(readContextLimitRequest({ ...valid, token: 7 })).toBeNull();
+  });
+
   it("is refused when a flag is missing rather than assumed", () => {
     // A dropped `override` would otherwise read as "the reader did not lift the
     // floor", which is the opposite of what they asked for.
     expect(readContextLimitRequest({ ...valid, override: undefined })).toBeNull();
     expect(readContextLimitRequest({ ...valid, reset: undefined })).toBeNull();
+  });
+});
+
+describe("the channel that carries one write", () => {
+  /** One `ipcMain` handler, as the registrar installs it. */
+  type Handler = (event: unknown, ...args: unknown[]) => unknown;
+
+  /** The `handle`/`removeHandler` slice of `ipcMain`, recorded instead of spoken to. */
+  class FakeIpc {
+    readonly handlers = new Map<string, Handler>();
+
+    handle(channel: string, listener: Handler): void {
+      this.handlers.set(channel, listener);
+    }
+
+    removeHandler(channel: string): void {
+      this.handlers.delete(channel);
+    }
+
+    /** Invoke the write handler the way `ipcRenderer.invoke` would. */
+    invoke(payload?: unknown): Promise<unknown> {
+      const handler = this.handlers.get(BRIDGE_CHANNEL_NAMES.contextLimit);
+
+      if (handler === undefined) throw new Error("no context-limit handler");
+
+      return Promise.resolve(handler({ sender: { id: 7 } }, payload));
+    }
+  }
+
+  /** The sender the fake ledger tracks. */
+  const TRACKED = 7;
+
+  /** A ledger that tracks one sender id and one generation. */
+  function ledgerOf(): {
+    readonly keyOf: (sender: unknown) => string | null;
+    readonly generationOf: (sender: unknown) => number;
+  } {
+    return {
+      keyOf: (sender) =>
+        typeof sender === "object" &&
+        sender !== null &&
+        (sender as { readonly id?: unknown }).id === TRACKED
+          ? String(TRACKED)
+          : null,
+      generationOf: () => 3,
+    };
+  }
+
+  /** A registry whose one claim is the given binding, and which records resolution. */
+  function bindingsOf(binding: PaneBinding | null): PaneBindingRegistry & {
+    readonly resolve: ReturnType<typeof vi.fn>;
+  } {
+    return {
+      resolve: vi.fn(() => binding),
+      claim: async () => ({ ok: false, reason: "unverified-target" }),
+      release: () => undefined,
+      releaseSender: () => undefined,
+      revokeAll: () => undefined,
+      pairs: () => [],
+    };
+  }
+
+  /** The claim this pane holds over the conversation the request names. */
+  const HELD: PaneBinding = {
+    token: "claim-token-1",
+    agentId: "agent-a",
+    conversationId: "c-1",
+    generation: 3,
+    tabId: "pane-1",
+  };
+
+  /**
+   * Register the channel over a store, a dispatcher and one claim.
+   *
+   * @param binding the claim a token resolves to, or `null`
+   * @returns the fake IPC, the dispatcher's calls and the registrar's teardown
+   */
+  function setup(binding: PaneBinding | null = HELD): {
+    readonly ipc: FakeIpc;
+    readonly calls: CommandCall[];
+    readonly bindings: ReturnType<typeof bindingsOf>;
+    readonly dispose: () => void;
+  } {
+    const ipc = new FakeIpc();
+    const calls: CommandCall[] = [];
+    const bindings = bindingsOf(binding);
+
+    const dispose = registerContextLimitIpc({
+      ipc: ipc as unknown as IpcMain,
+      bindings,
+      ledger: ledgerOf(),
+      invoke: async (call: CommandCall): Promise<CommandReply> => {
+        calls.push(call);
+
+        return { ok: true, completion: "answered", data: {} };
+      },
+      store: seeded(),
+    });
+
+    return { ipc, calls, bindings, dispose };
+  }
+
+  const REQUEST = {
+    conversationId: "c-1",
+    agentId: "agent-a",
+    token: "claim-token-1",
+    tokens: 200_000,
+    reset: false,
+    override: false,
+  };
+
+  it("writes a conversation the pane's claim names", async () => {
+    const { ipc, calls, bindings, dispose } = setup();
+
+    const reply = await ipc.invoke(REQUEST);
+
+    expect(reply).toEqual({ ok: true, tokens: 200_000 });
+    // The token is resolved against the sender this window is filed under and the
+    // generation it is currently in: a claim from another generation is not this
+    // document's claim.
+    expect(bindings.resolve).toHaveBeenCalledWith("7", 3, "claim-token-1");
+    expect(calls.map((call) => call.capability)).toEqual(["conversation.update"]);
+
+    dispose();
+  });
+
+  it("refuses a request that carries no claim, before any capability is named", async () => {
+    const { ipc, calls, dispose } = setup();
+
+    const reply = await ipc.invoke({ ...REQUEST, token: undefined });
+
+    expect(reply).toMatchObject({ ok: false });
+    expect(calls).toEqual([]);
+
+    dispose();
+  });
+
+  it("refuses a token that names no current claim", async () => {
+    const { ipc, calls, dispose } = setup(null);
+
+    const reply = await ipc.invoke(REQUEST);
+
+    expect(reply).toEqual({
+      ok: false,
+      reason: "the pane's claim is no longer current, so there is no conversation to write",
+    });
+    expect(calls).toEqual([]);
+
+    dispose();
+  });
+
+  it("refuses a claim that names another conversation", async () => {
+    const { ipc, calls, dispose } = setup({ ...HELD, conversationId: "c-2" });
+
+    const reply = await ipc.invoke(REQUEST);
+
+    // Not retargeted to the claim: a write the reader aimed at one conversation
+    // must not land on another just because both were once on screen.
+    expect(reply).toEqual({
+      ok: false,
+      reason: "the request names a conversation this pane has not claimed",
+    });
+    expect(calls).toEqual([]);
+
+    dispose();
+  });
+
+  it("refuses a sender this process does not track", async () => {
+    const ipc = new FakeIpc();
+    const calls: CommandCall[] = [];
+
+    const dispose = registerContextLimitIpc({
+      ipc: ipc as unknown as IpcMain,
+      bindings: bindingsOf(HELD),
+      // A window this process has never seen: its key is `null`, and a claim
+      // could not have been issued to it.
+      ledger: { keyOf: () => null, generationOf: () => 0 },
+      invoke: async (call: CommandCall): Promise<CommandReply> => {
+        calls.push(call);
+
+        return { ok: true, completion: "answered", data: {} };
+      },
+      store: seeded(),
+    });
+
+    const reply = await ipc.invoke(REQUEST);
+
+    expect(reply).toEqual({
+      ok: false,
+      reason: "the request did not come from a window this process tracks",
+    });
+    expect(calls).toEqual([]);
+
+    dispose();
+  });
+
+  it("removes its handler when disposed, and a second call removes nothing", async () => {
+    const { ipc, dispose } = setup();
+
+    dispose();
+
+    expect(ipc.handlers.has(BRIDGE_CHANNEL_NAMES.contextLimit)).toBe(false);
+    expect(() => dispose()).not.toThrow();
   });
 });

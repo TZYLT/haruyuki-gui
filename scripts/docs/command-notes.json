@@ -286,8 +286,8 @@
       },
       "start": {
         "purpose": {
-          "zh": "用本机构建产物直接开窗（开发者路径）",
-          "en": "open the window from a local build (developer path)"
+          "zh": "用本机构建产物开窗；安装的运行时若无法从本检出启动，自动改用检出之外的运行时副本再试一次（开发者路径）",
+          "en": "open the window from a local build; when the installed runtime cannot start from this checkout, retry once from a copy outside it (developer path)"
         },
         "exit": {
           "zh": "Electron 进程的退出码",

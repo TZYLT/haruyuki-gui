@@ -65,7 +65,7 @@ import { FrameHostProvider, type FrameHost } from "./host-context.js";
 import { firstInstanceOf, instanceOf, pageIdOfPanel, pageParamsOf } from "./instance.js";
 import { hiddenTabCount, hideTab as hideTabInDoc } from "./layout/hidden.js";
 import { swapSidePanels } from "./layout/sides.js";
-import { docEquals, toDockview, toLayoutDoc } from "./layout/map.js";
+import { docEquals, sameSelection, tabsToActivate, toDockview, toLayoutDoc } from "./layout/map.js";
 import { PageHost } from "./PageHost.js";
 import { PageTab } from "./PageTab.js";
 import { PagePicker } from "./PagePicker.js";
@@ -162,6 +162,10 @@ export function AppFrame(props: AppFrameProps): ReactElement {
   }, [dockTheme]);
 
   const latest = useRef<LayoutDoc>(props.doc);
+  // The document the effect below applied, in the caller's shape: `latest` is the
+  // frame's view of the grid and can hold a prop the caller strips from the save
+  // it echoes back.
+  const applied = useRef<LayoutDoc>(props.doc);
   const applying = useRef(false);
   const frame = useRef<HTMLDivElement | null>(null);
   const compactRef = useRef(false);
@@ -649,7 +653,32 @@ export function AppFrame(props: AppFrameProps): ReactElement {
   useEffect(() => {
     const api = apiRef.current;
 
-    if (api === null || docEquals(props.doc, latest.current)) return;
+    if (api === null) return;
+
+    if (docEquals(props.doc, latest.current)) {
+      applied.current = props.doc;
+      return;
+    }
+
+    // Activating a tab or a panel is a selection, not a structure: dockview has
+    // already applied it locally, and rebuilding the grid for it remounts every
+    // page and discards the state inside them. The caller's document is compared
+    // too, because `latest` is the frame's grid and can hold a prop the caller
+    // strips from the save it echoes back.
+    if (sameSelection(props.doc, latest.current) || sameSelection(props.doc, applied.current)) {
+      applying.current = true;
+
+      try {
+        // The active panel's tab last, so its group is the one left in front.
+        for (const tabId of tabsToActivate(props.doc)) api.getPanel(tabId)?.api.setActive();
+      } finally {
+        applying.current = false;
+      }
+
+      latest.current = props.doc;
+      applied.current = props.doc;
+      return;
+    }
 
     applying.current = true;
     const { serialized } = toDockview(props.doc, size());
@@ -657,6 +686,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
     applyPanelTitles(api);
     applying.current = false;
     latest.current = props.doc;
+    applied.current = props.doc;
 
     // `fromJSON` rebuilds the grid, which drops the maximised view.
     if (compactRef.current) applyCompact(api);

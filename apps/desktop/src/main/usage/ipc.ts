@@ -25,6 +25,14 @@
  * shows, and a mismatch is refused as `usage-not-bound` rather than answered
  * about a stranger.
  *
+ * ## Why the sender is checked too
+ *
+ * The pair check answers "is this the window's agent", not "did this window ask".
+ * A request from a `WebContents` this process does not track -- a devtools
+ * surface, or a frame this shell never wrote -- is refused before any read, for
+ * the reason every other page-facing channel refuses an untracked sender: the
+ * identity a request is attributed to has to be a fact the main process holds.
+ *
  * ## Why no timer and no second reader
  *
  * The contact never polls, and this module does not add a poll on top of it: a
@@ -62,6 +70,8 @@ export interface UsageIpcDeps {
   readonly contact: () => UsageAggregateContact | null;
   /** The agent the window currently shows, or `null` before one is bound. */
   readonly currentAgent: () => string | null;
+  /** The sender ledger: a window this process does not track gets no reading. */
+  readonly ledger: { keyOf(sender: unknown): string | null };
   /** Deliver one state change to every window that may be drawing this section. */
   readonly broadcast: (state: UsageAggregateState) => void;
   /** Diagnostic sink; codes only. */
@@ -93,6 +103,26 @@ function refusal(code: UsageRefusalCode): UsageStateReply {
 interface ResolvedRequest {
   readonly contact: UsageAggregateContact;
   readonly agentId: string;
+}
+
+/**
+ * The tracked sender's key, or `null` when this process does not track it.
+ *
+ * Structurally the same read every other page-facing channel performs: the
+ * sender comes from the IPC event, never from the payload, so a renderer cannot
+ * name its own identity.
+ *
+ * @param deps the handlers' dependencies
+ * @param event the IPC event
+ * @returns the key, or `null`
+ */
+function senderKeyOf(deps: UsageIpcDeps, event: unknown): string | null {
+  const sender =
+    typeof event === "object" && event !== null
+      ? (event as { readonly sender?: unknown }).sender
+      : null;
+
+  return deps.ledger.keyOf(sender);
 }
 
 /**
@@ -185,7 +215,12 @@ export function registerUsageIpc(deps: UsageIpcDeps): () => void {
     watchers.set(agentId, off);
   };
 
-  deps.ipc.handle(USAGE_CHANNELS.state, (_event, raw): UsageStateReply => {
+  deps.ipc.handle(USAGE_CHANNELS.state, (event, raw): UsageStateReply => {
+    if (senderKeyOf(deps, event) === null) {
+      log("usage.sender-refused");
+      return refusal("usage-untrusted-sender");
+    }
+
     const resolved = resolve(raw, deps);
 
     if (isRefusal(resolved)) return resolved;
@@ -195,7 +230,12 @@ export function registerUsageIpc(deps: UsageIpcDeps): () => void {
     return { ok: true, state: resolved.contact.stateOf(resolved.agentId) };
   });
 
-  deps.ipc.handle(USAGE_CHANNELS.refresh, async (_event, raw): Promise<UsageStateReply> => {
+  deps.ipc.handle(USAGE_CHANNELS.refresh, async (event, raw): Promise<UsageStateReply> => {
+    if (senderKeyOf(deps, event) === null) {
+      log("usage.sender-refused");
+      return refusal("usage-untrusted-sender");
+    }
+
     const resolved = resolve(raw, deps);
 
     if (isRefusal(resolved)) return resolved;

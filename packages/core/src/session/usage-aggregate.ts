@@ -79,8 +79,6 @@ export type UsageAggregateState =
       readonly agentId: string;
       /** Totals, per-run entries and per-hour buckets, as the engine sent them. */
       readonly reading: UsageAggregateReading;
-      /** When this answer was held, on the store's clock (millisecond epoch). */
-      readonly readAt: number;
     }
   | {
       /** The read produced no aggregate. */
@@ -88,8 +86,6 @@ export type UsageAggregateState =
       readonly agentId: string;
       /** The classification, and the engine's own sentence when it wrote one. */
       readonly failure: UsageAggregateFailure;
-      /** When the failed attempt answered, on the store's clock. */
-      readonly attemptedAt: number;
     };
 
 /**
@@ -145,9 +141,6 @@ export interface UsageAggregateOptions {
    * channel when called is the expected shape.
    */
   readonly ports: UsageAggregatePorts;
-
-  /** The clock the held timestamps are taken from; the wall clock by default. */
-  readonly now?: () => number;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -166,12 +159,11 @@ function frozen<T extends object>(state: T): T {
  * `refresh` call, so two surfaces reading the same agent cannot disagree by
  * refreshing at different rates.
  *
- * @param options the command port and the clock
+ * @param options the command port
  * @returns the contact, with the read, the subscription and the one action
  */
 export function createUsageAggregateStore(options: UsageAggregateOptions): UsageAggregateContact {
   const { ports } = options;
-  const now = options.now ?? Date.now;
   const reader = createUsageAggregateReader(ports);
 
   /** The held state per agent, `never-read` included once it has been asked for. */
@@ -296,8 +288,8 @@ export function createUsageAggregateStore(options: UsageAggregateOptions): Usage
       }
 
       const state: UsageAggregateState = settled.ok
-        ? frozen({ status: "read", agentId, reading: settled.value, readAt: now() })
-        : frozen({ status: "failed", agentId, failure: settled.failure, attemptedAt: now() });
+        ? frozen({ status: "read", agentId, reading: settled.value })
+        : frozen({ status: "failed", agentId, failure: settled.failure });
 
       held.set(agentId, state);
       emit(agentId);

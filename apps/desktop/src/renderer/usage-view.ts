@@ -12,13 +12,23 @@
  * the shared `usage-presentation` module both shells consume, beside the
  * narrowing every shell applies to the payload it receives.
  *
- * ## Why a failed transport hides the section
+ * ## Which refusals hide the section, and which become an error
  *
- * The section is allowed on the page only when the channel works and a reading
- * exists. A rejected `invoke`, a refusal from the main process, or a payload
- * this module cannot narrow is therefore `null` -- hidden -- rather than an
- * error sentence invented here. The engine's own failure is different: it does
- * travel as a `failed` snapshot, and the page draws that sentence with a retry.
+ * The section belongs on the page only when the capability exists. A shell with
+ * no usage channel -- a preload without it, an allowlist that omits it, or a main
+ * process that has not built the contact yet -- is therefore `null`, hidden, and
+ * the page looks exactly as it did before the section landed.
+ *
+ * A refusal from a channel that does exist is not that. A request this window
+ * could not bind, a payload the main process judged malformed, a transport that
+ * threw and a failed send are verdicts about one attempt, not statements about
+ * the capability -- and hiding on them would remove the section with no way
+ * back, because the store re-asks only when the agent changes, which is not
+ * something the reader can do. They are mapped to the page's error arm, which
+ * the shared presentation already draws with a retry, and they carry the
+ * engine's or the transport's own sentence where one was given. Only a
+ * `usage-unavailable` refusal keeps `hidden`, because that is the one answer
+ * that says the capability itself is not there.
  *
  * ## Why nothing is cached across agents
  *
@@ -45,6 +55,83 @@ import {
 
 import { USAGE_CHANNELS } from "../shared/bridge.js";
 
+/**
+ * The refusal code one reply carries, or `null` when it is not a refusal.
+ *
+ * @param reply the untrusted answer
+ * @returns the code, when the main process refused the request
+ */
+function refusalCodeOf(reply: unknown): string | null {
+  if (typeof reply !== "object" || reply === null) return null;
+
+  const record = reply as { readonly ok?: unknown; readonly code?: unknown };
+
+  return record.ok === false && typeof record.code === "string" && record.code !== ""
+    ? record.code
+    : null;
+}
+
+/**
+ * The sentence for an answer that was neither a reading nor a coded refusal.
+ *
+ * Also the fallback for a transport that threw without a message: the page needs
+ * one sentence it can draw beside the retry, and inventing "no usage" here would
+ * be the zero this store exists to avoid.
+ */
+const UNREADABLE_USAGE = "The shell answered the usage read without a reading.";
+
+/**
+ * The sentence the page draws for a refusal that carried none of its own.
+ *
+ * A refusal reply is a code, unlike a failed reading: the engine's sentence
+ * travels in the held state, and a request the channel itself refused has no
+ * engine text to pass on. The page still offers a retry, so the sentence says
+ * what the attempt was, not what the capability is.
+ *
+ * @param code the refusal code
+ * @returns the sentence for the page's error arm
+ */
+function refusalDetailOf(code: string): string {
+  if (code === "usage-not-bound") {
+    return "This window is no longer showing the agent whose usage was asked for.";
+  }
+
+  if (code === "usage-bad-payload") {
+    return "The shell refused the usage request as malformed.";
+  }
+
+  if (code === "usage-untrusted-sender") {
+    return "The shell did not recognize the window that asked for this usage.";
+  }
+
+  return UNREADABLE_USAGE;
+}
+
+/**
+ * The message a caught value carries, or the fallback when it carries none.
+ *
+ * @param error the thrown value
+ * @returns the sentence to draw
+ */
+function messageOf(error: unknown): string {
+  return error instanceof Error && error.message !== "" ? error.message : UNREADABLE_USAGE;
+}
+
+/**
+ * A reading the page draws as a failure with a retry.
+ *
+ * The shared presentation maps `failed` to the error arm and carries the
+ * message through unchanged, so this is the one shape a store-side refusal has
+ * to wear to become a retryable page state rather than a hidden section.
+ *
+ * @param agentId the agent the attempt was about
+ * @param message the sentence to draw
+ * @returns the snapshot to hand to the presentation
+ */
+function failedSnapshot(agentId: string, message: string): UsageSnapshot {
+  return { status: "failed", agentId, message };
+}
+
 /** The slice of the preload surface this module uses. */
 export interface UsageBridgeSurface {
   invoke(channel: string, payload?: unknown): Promise<unknown>;
@@ -61,7 +148,7 @@ export interface UsageViewStoreOptions {
 
 /** The store the context page host reads and mounts. */
 export interface UsageViewStore {
-  /** The arm the page draws; `hidden` until a reading exists. */
+  /** The arm the page draws; `hidden` until a reading exists or when the capability is absent. */
   get(): UsageState;
   /** Subscribe to changes of that arm. */
   subscribe(listener: () => void): () => void;
@@ -160,20 +247,33 @@ export function createUsageViewStore(options: UsageViewStoreOptions): UsageViewS
 
       const snapshot = readUsageReply(reply, target);
 
-      if (snapshot === null) {
-        log("usage.state.refused");
+      if (snapshot !== null) {
+        set(snapshot);
+        return;
+      }
+
+      const code = refusalCodeOf(reply);
+
+      // The capability's own absence is the one refusal this store hides for: a
+      // shell without a usage channel must look exactly as it did before this
+      // section existed.
+      if (code === "usage-unavailable") {
+        log("usage.state.unavailable");
         set(null);
         return;
       }
 
-      set(snapshot);
+      log("usage.state.refused", { code: code ?? "unreadable" });
+      set(failedSnapshot(target, code === null ? UNREADABLE_USAGE : refusalDetailOf(code)));
     } catch (error: unknown) {
       if (disposed || generation !== attempt) return;
 
-      log("usage.state.failed", {
-        detail: error instanceof Error ? error.message : String(error),
-      });
-      set(null);
+      const detail = messageOf(error);
+
+      log("usage.state.failed", { detail });
+      // A transport that threw is one attempt failing, not the capability going
+      // away: the page draws it with a retry rather than losing the section.
+      set(failedSnapshot(target, detail));
     }
   };
 
@@ -227,20 +327,31 @@ export function createUsageViewStore(options: UsageViewStoreOptions): UsageViewS
 
           const snapshot = readUsageReply(reply, target);
 
-          if (snapshot === null) {
-            log("usage.refresh.refused");
+          if (snapshot !== null) {
+            set(snapshot);
+            return;
+          }
+
+          const code = refusalCodeOf(reply);
+
+          // The same rule as the read: only "the capability is not here" hides.
+          if (code === "usage-unavailable") {
+            log("usage.refresh.unavailable");
             set(null);
             return;
           }
 
-          set(snapshot);
+          log("usage.refresh.refused", { code: code ?? "unreadable" });
+          set(failedSnapshot(target, code === null ? UNREADABLE_USAGE : refusalDetailOf(code)));
         } catch (error: unknown) {
           if (disposed || generation !== attempt) return;
 
-          log("usage.refresh.failed", {
-            detail: error instanceof Error ? error.message : String(error),
-          });
-          set(null);
+          const detail = messageOf(error);
+
+          log("usage.refresh.failed", { detail });
+          // A throw keeps the section and the retry: the reader can ask again,
+          // and hiding would take away the only control that exists.
+          set(failedSnapshot(target, detail));
         }
       })();
     },

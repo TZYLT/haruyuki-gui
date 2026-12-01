@@ -13,13 +13,12 @@
 
 import { describe, expect, it } from "vitest";
 
+import { USAGE_BUCKET_NAMES } from "./contract.js";
 import {
-  USAGE_COPY,
-  USAGE_GRAIN,
-  USAGE_TOTAL_COUNTERS,
+  usagePresentationOf,
+  usageTotalOf,
   type UsageCounterReading,
 } from "./usage-presentation.js";
-import { usagePresentationOf, usageTotalOf } from "./usage-presentation.js";
 import { readUsageReply, readUsageSnapshot } from "./usage-reading.js";
 
 /** One reading with the four billed buckets, the reasoning counter and a price. */
@@ -72,18 +71,21 @@ function readState(agentId = "agent-a", counters: UsageCounterReading = COUNTERS
 
 describe("the usage total", () => {
   it("is the four billed buckets and excludes reasoning", () => {
-    expect(USAGE_TOTAL_COUNTERS).toEqual(["prompt", "cachedInput", "cacheWrite", "completion"]);
+    // The contract's list, not a second copy here: one array names the buckets the
+    // total is the sum of and the composition bar is drawn from.
+    expect(USAGE_BUCKET_NAMES).toEqual(["prompt", "cachedInput", "cacheWrite", "completion"]);
     expect(usageTotalOf(COUNTERS)).toBe(19);
-  });
-
-  it("states the agent grain and names the copy it draws with", () => {
-    expect(USAGE_GRAIN).toBe("agent");
-    expect(USAGE_COPY.empty).toBe("page.context.usage.empty");
-    expect(USAGE_COPY.total).toBe("page.context.usage.total");
   });
 });
 
 describe("the usage presentation", () => {
+  it("hands the page the arm and nothing it cannot draw", () => {
+    // The presentation used to carry a grain and the copy keys beside the arm.
+    // No shell read either -- both read `.usage` -- so they were removed rather
+    // than left to drift away from the catalogue.
+    expect(Object.keys(usagePresentationOf(null))).toEqual(["usage"]);
+  });
+
   it("hides the section when the transport holds nothing", () => {
     expect(usagePresentationOf(null).usage).toEqual({ status: "hidden" });
   });

@@ -37,10 +37,11 @@ interface TrayEntry {
 /**
  * The fixed entries, in the order the product fixes them.
  *
- * The terminal's glyph is the one its page definition already uses, so the tray
- * icon and the tab icon are the same shape. The context page declares no
- * definition in the desktop shell yet; its glyph is the generic one rather than
- * a placeholder invented for the tray.
+ * The glyphs are the pages' own: the terminal's definition declares `refresh`,
+ * the context page's `info` and settings' `settings`, so a tray entry and the tab
+ * it opens show the same shape. The list is written out rather than read from a
+ * registry, because the tray is a fixed product order and not a view of whatever
+ * a host happened to register.
  */
 const TRAY_ENTRIES: readonly TrayEntry[] = [
   { pageId: "terminal", icon: "refresh", key: "page.frame.tray.terminal" },

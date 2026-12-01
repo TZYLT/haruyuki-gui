@@ -115,19 +115,32 @@ const CONTRADICTORY = {
 /** A usage store with no agent: this file grades the context reading. */
 const USAGE_STUB = createPanelUsage({ post: () => undefined, frames: () => () => undefined });
 
+/** The seams a case may inject into the boundary beyond the reading itself. */
+interface MountOptions {
+  /** The params the document was filled with. */
+  readonly params?: Readonly<Record<string, unknown>>;
+  /** The page contract's open verb. */
+  readonly openPage?: (pageId: string, params?: Record<string, unknown>) => void;
+  /** The agent the document's live identity names. */
+  readonly agentId?: string | null;
+}
+
 /** Mount the page host under the context-reading boundary. */
 function mountShell(
   views: ReturnType<typeof createSessionViews>,
   conversationId: string | null,
   registry: PageRegistry,
+  options: MountOptions = {},
 ): ReturnType<typeof render> {
   return render(
     <LocaleProvider locale="en">
       <PanelContextReadingHost
         views={views}
         conversationId={conversationId}
-        agentId={null}
+        agentId={options.agentId ?? null}
         usage={USAGE_STUB}
+        {...(options.params === undefined ? {} : { params: options.params })}
+        {...(options.openPage === undefined ? {} : { openPage: options.openPage })}
       >
         <PageHost pageId="context" instanceId="context" registry={registry} />
       </PanelContextReadingHost>
@@ -409,5 +422,118 @@ describe("the panel's context-reading chain", () => {
     mountShell(views, "conv-1", registry);
 
     await waitFor(() => expect(screen.queryByTestId("context-unavailable")).not.toBeNull());
+  });
+
+  it("offers the compaction entry for the pinned conversation, and names its pair", async () => {
+    installApi();
+
+    const views = createSessionViews(() => "req-1");
+    const registry = await realRegistry();
+    const opened: { pageId: string; params: Record<string, unknown> | undefined }[] = [];
+
+    mountShell(views, "conv-1", registry, {
+      params: { conversationId: "conv-1", section: "usage" },
+      agentId: "agent-a",
+      openPage: (pageId, params) => opened.push({ pageId, params }),
+    });
+
+    act(() => {
+      views.receive(viewFrame({ value: CONTRADICTORY }));
+    });
+
+    await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
+
+    const t = createTranslator("en");
+
+    act(() => {
+      screen.getByRole("button", { name: t("page.context.compaction.open") }).click();
+    });
+
+    // The delivered panel belongs to the conversation page, so the entry opens
+    // that page for the conversation this tab shows -- with its owner, or the page
+    // would bind to the window's pair and promise the wrong conversation.
+    expect(opened).toEqual([
+      {
+        pageId: "conversation",
+        params: {
+          conversationId: "conv-1",
+          agentId: "agent-a",
+          followsWindow: false,
+          compaction: "preview",
+        },
+      },
+    ]);
+  });
+
+  it("offers the compaction entry to a follows-the-window tab as the window's pair", async () => {
+    installApi();
+
+    const views = createSessionViews(() => "req-1");
+    const registry = await realRegistry();
+    const opened: { pageId: string; params: Record<string, unknown> | undefined }[] = [];
+
+    mountShell(views, "conv-1", registry, {
+      agentId: "agent-a",
+      openPage: (pageId, params) => opened.push({ pageId, params }),
+    });
+
+    act(() => {
+      views.receive(viewFrame({ value: CONTRADICTORY }));
+    });
+
+    await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
+
+    const t = createTranslator("en");
+
+    act(() => {
+      screen.getByRole("button", { name: t("page.context.compaction.open") }).click();
+    });
+
+    // A tab with no pin follows the window, so the page it opens must follow it
+    // too -- otherwise the compaction preview would be pinned to whichever
+    // conversation was in front when it was clicked.
+    expect(opened).toEqual([
+      {
+        pageId: "conversation",
+        params: {
+          conversationId: "conv-1",
+          agentId: "agent-a",
+          followsWindow: true,
+          compaction: "preview",
+        },
+      },
+    ]);
+  });
+
+  it("offers no compaction entry for a pinned conversation this tab cannot own", async () => {
+    installApi();
+
+    const views = createSessionViews(() => "req-1");
+    const registry = await realRegistry();
+    const opened: unknown[] = [];
+
+    mountShell(views, "conv-1", registry, {
+      params: { conversationId: "conv-2" },
+      agentId: "agent-a",
+      openPage: (pageId, params) => opened.push({ pageId, params }),
+    });
+
+    act(() => {
+      // The figures are the pinned conversation's: the subscription names it, so
+      // the reading itself is right. What is missing is the owner the compaction
+      // page would need.
+      views.receive(viewFrame({ value: CONTRADICTORY, conversationId: "conv-2" }));
+    });
+
+    await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
+
+    const t = createTranslator("en");
+
+    // The tab pins conv-2 while the document's pair is conv-1's: opening the
+    // compaction panel for conv-2 would need its owner, and naming it without one
+    // would bind the opened page to the window's pair. Hiding the entry is the one
+    // arm that cannot do that.
+    expect(screen.queryByRole("button", { name: t("page.context.compaction.open") })).toBeNull();
+    expect(opened).toEqual([]);
   });
 });

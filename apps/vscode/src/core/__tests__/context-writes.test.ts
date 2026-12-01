@@ -11,10 +11,10 @@
  *
  * What every case is guarding against
  *   - The agent's second field: a start answer that carries `llm_config.context_window`
- *     and no model setting does state the agent's window, so it is filed as the
- *     agent layer. The field is read one step below the model settings and one step
- *     above the catalogue, which is the engine's own order; refusing it would report
- *     a known window as unknown.
+ *     and no model setting does not state a ceiling. The engine resolves that
+ *     field itself and writes its own fallback there, so the shared reader
+ *     refuses it and this shell files nothing rather than dividing by a
+ *     substituted number.
  *   - An unanswered start: `accepted` means the command was written, not that the
  *     engine answered. Filing `null` there would erase a ceiling an earlier answer
  *     legitimately set, so nothing is filed at all.
@@ -98,6 +98,11 @@ function listCall(limit: number | undefined): CommandCall {
   };
 }
 
+/** One listing request scoped to an agent, as both shells build it. */
+function scopedListCall(agentId: string, limit: number): CommandCall {
+  return { capability: "conversation.list", body: { query: { agent_id: agentId, limit } } };
+}
+
 /** The recorded start answer, reduced to the fields a ceiling is stated in. */
 const START_REPLY = answered({
   runtime: { agent_id: "agent-a", conversation_id: "conv-1" },
@@ -153,17 +158,16 @@ describe("the start answer's ceiling writes", () => {
     expect(writes.every((write) => write.kind === "limit")).toBe(true);
   });
 
-  it("files the agent's llm_config as the agent layer when model settings are silent", () => {
+  it("files nothing for a llm_config window, which the engine substitutes itself", () => {
     const { sink, writes } = recorder(["conv-1"]);
 
     fileRuntimeStart(sink, START_CALL, NO_SETTING_REPLY);
 
-    // Model settings state nothing, so `llm_config.context_window` answers as the
-    // agent layer. A 128k there is an ordinary ceiling: the engine reads this field
-    // when it resolves a window, and a user who set 128k states the same number.
-    expect(writes).toEqual([
-      { kind: "limit", conversationId: "conv-1", limit: 128_000, source: "agent-config" },
-    ]);
+    // Model settings state nothing, and `llm_config.context_window` is not a
+    // denominator: the engine fills it with its own fallback, so a page dividing
+    // by it would report a share against a number no user chose. The shared
+    // reader refuses the field and this shell files nothing.
+    expect(writes).toEqual([]);
   });
 
   it("files nothing when the engine refused or the start was only written", () => {
@@ -318,7 +322,63 @@ describe("the two writes through the real store", () => {
       source: "conversation-override",
     });
   });
+
+  it("does not read another agent's conversations as gone from a scoped listing", () => {
+    const { store, sink } = realSink();
+
+    store.ingestAgents([{ id: "agent-b", name: "Agent B" }]);
+
+    // A listing that names no agent speaks for the table, so both agents' rows
+    // are filed and both are held as present.
+    fileConversationPage(
+      sink,
+      listCall(50),
+      answered({
+        conversations: [
+          { id: "conv-a", agent_id: "agent-a" },
+          { id: "conv-b", agent_id: "agent-b" },
+        ],
+      }),
+    );
+
+    expect(rowStateOf(store, "conv-a")).toBe("ok");
+    expect(rowStateOf(store, "conv-b")).toBe("ok");
+
+    // The picker's own listing is scoped to one agent and shorter than the
+    // request, which used to read as "the whole table". The store has no agent
+    // column, so a page filed as complete marks every id it omits gone -- and
+    // the other agent's conversation is absent by construction, not deleted.
+    fileConversationPage(
+      sink,
+      scopedListCall("agent-a", 50),
+      answered({ conversations: [{ id: "conv-a", agent_id: "agent-a" }] }),
+    );
+
+    expect(rowStateOf(store, "conv-a")).toBe("ok");
+    expect(rowStateOf(store, "conv-b")).toBe("ok");
+  });
 });
 
 /** The row the second real-store case files. */
 const ROW_WITH_WINDOW = { id: "conv-1", agent_id: "agent-a", context_window_limit: 4000 };
+
+/**
+ * One conversation's row state, as a page reads it.
+ *
+ * Read through the selector rather than through a test-only accessor: the state
+ * is what the conversation row draws, and a `gone` row is the visible effect of
+ * a listing claiming completeness it does not have.
+ *
+ * @param store the session store
+ * @param conversationId the conversation to read
+ * @returns the row's state
+ */
+function rowStateOf(store: ReturnType<typeof createSessionStore>, conversationId: string) {
+  const selection = store.select({
+    instanceId: "context-writes-test",
+    selector: "view.conversationRow",
+    params: { conversationId },
+  });
+
+  return (selection.value as { readonly state: string }).state;
+}
