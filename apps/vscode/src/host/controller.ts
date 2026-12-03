@@ -2,25 +2,12 @@
  * The composition root: the one place the parts in this directory are assembled
  * into a running shell.
  *
- * Every other module in `host/` takes its collaborators as injected arguments,
- * which is what makes each of them testable and none of them runnable alone.
- * This file supplies the arguments. It adds no capability of its own; its whole
- * value is the order things are created in, and one step of that order is a hard
- * constraint rather than a preference.
- *
  * A panel that starts the child installs its outbox and frame forwarder first.
  * The child can emit frames before replying `ready`. A panel attached to an
  * already running child requests replay for the bound conversation.
  *
  * The first workspace entry starts the child. Concurrent entries join that start.
  * The panel and sidebar share its status and start failures.
- *
- * What this file does not own
- *
- *   - Teardown order and the shutdown budget: `./lifecycle.ts`.
- *   - The editor's API: `../extension.ts` builds this assembly and passes the
- *     answers in, so nothing here imports `vscode`.
- *   - The engine's argv and environment: `./host-port.ts`.
  */
 
 import { homedir } from "node:os";
@@ -80,6 +67,7 @@ import {
   selectedConversation,
 } from "./settings-coordinator.js";
 import { createSecureInboundAnswerer } from "./secrets.js";
+import { createWorkspaceActionFence } from "./workspace-conversation-action-fence.js";
 import { createWorkspaceRuntime } from "./workspace-runtime.js";
 
 export type {
@@ -96,13 +84,13 @@ const CORE_ENTRY_RELATIVE = join("dist", "core.mjs");
 /** Where the assembly is in its own lifecycle. */
 type Phase = "idle" | "started" | "closed";
 
-/** Build the assembly; nothing starts until its `open` is called. */
 export function createController(options: ControllerOptions): WorkspaceController {
   const { log } = options;
 
   /** The next child's home; start paths read it at use, never capture it. */
   const defaultHome = defaultEngineHome(options.storageRoot);
   let activeHome = defaultHome;
+  let initialHome = defaultHome;
 
   /** The home a trial is probing, before adoption and while status reports it. */
   let trialHome: string | null = null;
@@ -151,7 +139,9 @@ export function createController(options: ControllerOptions): WorkspaceControlle
 
   /** @returns a promise that settles once the persisted choice was read */
   function ensureHomeLoaded(): Promise<void> {
-    homeLoad ??= loadHomeSetting();
+    homeLoad ??= loadHomeSetting().then(() => {
+      initialHome = activeHome;
+    });
 
     return homeLoad;
   }
@@ -208,17 +198,27 @@ export function createController(options: ControllerOptions): WorkspaceControlle
   // Which conversation the panel shows: one resolution per ready child.
   const conversation = createConversationFeed({
     invoke: (call) => core.invoke(call),
+    generation: () => settings.context().generation,
     log: (code, detail) => log.event(code, detail),
   });
 
-  // The drafts live under the extension's global storage, beside the display
-  // preferences and for the same reason: they have to outlive the panel.
   const drafts = createPanelDrafts({
     globalStorage: options.storageRoot,
+    home: () => initialHome,
     log: (code, detail) => log.event(code, detail),
   });
 
-  const draftSync = createPanelDraftSync(drafts, (code) => log.event(code, {}));
+  const draftActivation = () => ({
+    home: canonicalHomeKey(servedHome()),
+    generation: settings.context().generation,
+  });
+  const draftSync = createPanelDraftSync(drafts, (code) => log.event(code, {}), {
+    activation: () => (homeTransition ? null : draftActivation()),
+  });
+  const actionFence = createWorkspaceActionFence({
+    scope: () => (workspaceConnection().phase === "connected" ? draftActivation() : null),
+    log: (code, detail) => log.event(code, detail),
+  });
 
   // The reload state, one per conversation for the whole window. Kept beside the
   // drafts because it is the same problem in a different vocabulary: two documents
@@ -255,6 +255,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
           agentId,
         ),
       drafts,
+      draftScope: ({ agentId }) => ({ home: servedHome(), agentId }),
       log: (code, detail) => log.event(code, detail),
     });
   }
@@ -524,6 +525,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
             createConversationFeed({
               target,
               invoke: (call) => core.invoke(call),
+              generation: () => settings.context().generation,
               log: (code, detail) => log.event(code, detail),
             }),
           );
@@ -549,6 +551,11 @@ export function createController(options: ControllerOptions): WorkspaceControlle
           ? {}
           : {
               draftSync,
+              draftActivation: () =>
+                canonicalHomeKey(pageHome) === canonicalHomeKey(servedHome())
+                  ? draftActivation()
+                  : null,
+              actionFence,
               reloadSync,
               writable: () => concrete.active !== false,
             }),

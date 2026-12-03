@@ -8,6 +8,7 @@ import type { SendOutcome } from "@haruyuki/ui";
 
 import type { PageLinkDeps } from "./page-link.js";
 import type { PanelConversation, PanelSender } from "./conversation-send.js";
+import type { PanelDraftScope } from "./panel-drafts.js";
 
 /** What one panel page needs in order to talk. */
 export interface PanelChat {
@@ -38,9 +39,19 @@ export interface PanelChatDeps {
   readonly abort: (conversationId: string, agentId?: string) => Promise<void>;
   /** The draft store, shared with the desktop shell's file format. */
   readonly drafts: {
-    load(conversationId: string): Promise<string | null>;
-    save(conversationId: string, text: string): Promise<void>;
+    load(conversationId: string, scope?: PanelDraftScope): Promise<string | null>;
+    save(conversationId: string, text: string, scope?: PanelDraftScope): Promise<void>;
   };
+  /**
+   * The home and agent a draft read or write belongs to, for the conversation
+   * this panel is showing.
+   *
+   * The panel's own four verbs are the fallback path: when the host supplies a
+   * draft mirror, the mirror writes the scoped key and this never runs. Absent
+   * keeps the legacy unscoped key -- the conversation id alone -- because a host
+   * that cannot name the home must not guess one.
+   */
+  readonly draftScope?: (target: PanelConversation) => PanelDraftScope | null;
   /**
    * Take the pair this panel bound.
    *
@@ -86,6 +97,18 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
     boundHome !== null &&
     deps.boundHome !== undefined &&
     !deps.boundHome.current(boundHome);
+
+  /**
+   * The scope a draft belongs to, or `undefined` to keep the legacy key.
+   *
+   * Read at the call, not captured: the home a pair belongs to is the host's to
+   * name, and this module never invents one.
+   *
+   * @param target the conversation the draft is for
+   * @returns the home and agent, or `undefined` when the host named none
+   */
+  const scopeOf = (target: PanelConversation): PanelDraftScope | undefined =>
+    deps.draftScope?.(target) ?? undefined;
 
   return {
     async send(text: string): Promise<SendOutcome> {
@@ -222,12 +245,12 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
     async readDraft(): Promise<string | null> {
       if (homeStale()) return null;
 
-      const conversationId = bound?.conversationId ?? deps.knownPair()?.conversationId ?? null;
+      const pair = bound ?? deps.knownPair();
 
-      if (conversationId === null) return null;
+      if (pair === null) return null;
 
       try {
-        return await deps.drafts.load(conversationId);
+        return await deps.drafts.load(pair.conversationId, scopeOf(pair));
       } catch {
         // No draft is the ordinary case for a new conversation.
         return null;
@@ -237,11 +260,11 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
     async writeDraft(text: string): Promise<void> {
       if (homeStale()) return;
 
-      const conversationId = bound?.conversationId ?? deps.knownPair()?.conversationId ?? null;
+      const pair = bound ?? deps.knownPair();
 
-      if (conversationId === null) return;
+      if (pair === null) return;
 
-      await deps.drafts.save(conversationId, text);
+      await deps.drafts.save(pair.conversationId, text, scopeOf(pair));
     },
   };
 }

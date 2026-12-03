@@ -165,13 +165,38 @@ export function createConversationFeed(options: {
   readonly invoke: ConversationInvoker;
   readonly log?: ConversationLog;
   readonly target?: ConversationIdentity;
+  /**
+   * The child activation this feed's answers belong to.
+   *
+   * A restart or a home adoption moves it. An answer that arrives after the move
+   * was produced by a process this panel is no longer showing, so it is dropped
+   * rather than settled: the same ids in a new home are different conversations,
+   * and a page that drew the old one would be showing one home's history under
+   * another home's tab. Absent means the feed never goes stale.
+   */
+  readonly generation?: () => number;
 }): ConversationFeed {
   const log = options.log ?? ((): void => undefined);
+  const generation = options.generation ?? ((): number => 0);
 
   let identity: ConversationIdentity | null = options.target ?? null;
   let settled = options.target !== undefined;
 
+  /**
+   * Which resolution may still speak.
+   *
+   * A second `resolve` replaces the first answer instead of layering on it, and
+   * the first one may still be waiting on the child. The epoch is what lets the
+   * late answer be discarded instead of overwriting the newer one.
+   */
+  let epoch = 0;
+
   const listeners = new Set<ConversationListener>();
+
+  /** Whether one resolution is still the one this feed is waiting for. */
+  function current(mine: number, startedIn: number): boolean {
+    return mine === epoch && startedIn === generation();
+  }
 
   /**
    * Publish one settled answer, and tell whoever is listening.
@@ -207,6 +232,9 @@ export function createConversationFeed(options: {
       return;
     }
 
+    // The bind is newer news than any resolution still in flight: a late listing
+    // must not replace the pair the engine just confirmed.
+    epoch += 1;
     identity = pair;
     settled = true;
 
@@ -219,10 +247,15 @@ export function createConversationFeed(options: {
     // from the old one would point the page at a conversation this engine does
     // not have. Nothing is announced for the cleared cell: "not known yet" is
     // not an answer a page can draw.
+    const mine = ++epoch;
+    const startedIn = generation();
+
     identity = null;
     settled = false;
 
     const agents = await ask(options.invoke, AGENT_LIST, {});
+
+    if (!current(mine, startedIn)) return;
 
     const agentId = agents === null ? null : firstListedAgent(agents);
 
@@ -236,6 +269,8 @@ export function createConversationFeed(options: {
     const conversations = await ask(options.invoke, CONVERSATION_LIST, {
       query: { agent_id: agentId },
     });
+
+    if (!current(mine, startedIn)) return;
 
     if (conversations === null || listedConversations(conversations) === null) {
       log("CONVERSATION_NONE", { reason: "the agent's conversations could not be listed" });
@@ -258,6 +293,12 @@ export function createConversationFeed(options: {
 
     if (pair === null) return refused("the engine named no conversation to read");
 
+    // A page of history is about the conversation this feed is showing. When
+    // either the binding or the child activation moves before the answer lands,
+    // the page describes something the reader is no longer looking at.
+    const mine = epoch;
+    const startedIn = generation();
+
     // A read that names a conversation reads exactly that one. When it cannot be
     // read the answer is a refusal, never the panel's own conversation: the
     // reader asked for one run's transcript, and handing them the conversation
@@ -268,6 +309,9 @@ export function createConversationFeed(options: {
         : { agentId: pair.agentId, conversationId };
 
     const reply = await ask(options.invoke, MESSAGE_LIST, requestBody(target, before));
+
+    if (!current(mine, startedIn))
+      return refused("the conversation changed while this page was read");
 
     // A page that comes back empty is indistinguishable from one the engine
     // refused unless the answer is written down: an empty conversation is a real

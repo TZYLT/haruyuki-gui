@@ -31,7 +31,6 @@
 import type { ConversationTarget } from "@haruyuki/core";
 import type { PageId, SendOutcome } from "@haruyuki/ui";
 
-import { answerPanelApproval } from "./approval-answer.js";
 import {
   authorizeReload,
   createCommandPath,
@@ -40,12 +39,13 @@ import {
 } from "./command-path.js";
 import type { HostOutbox } from "./command-path.js";
 import { createConversationChannel } from "./conversation-channel.js";
-import { createCompactionChannel } from "./compaction-channel.js";
 import { createTopicChannel } from "./topic-channel.js";
 import { createPanelSessionChannel } from "./session-channel.js";
 import { createUsageChannel } from "./usage-channel.js";
 import type { CoreHost } from "./core-host.js";
-import type { PanelDraftSync } from "./draft-sync.js";
+import type { DraftActivation, DraftReader, PanelDraftSync } from "./draft-sync.js";
+import { createPageLinkActions } from "./page-link-actions.js";
+import type { WorkspaceActionFence } from "./workspace-conversation-action-fence.js";
 import type { PanelLink } from "./panel.js";
 import type { PagePosters } from "./page-posters.js";
 import { instanceSlot } from "./page-posters.js";
@@ -95,6 +95,30 @@ export interface PageLinkDeps {
    * one: the page still gets its own reply, and no mirror is told about it.
    */
   readonly reloadSync?: PanelReloadSync;
+  /**
+   * The engine activation this document's link belongs to, or `null` once the
+   * home it was opened against is no longer the one this host serves.
+   *
+   * The draft mirror files this document's text under the same activation, and
+   * the three action paths read it as the answer to "may this document still
+   * act": a document left over from an old home must not stop, answer or compact
+   * anything in the engine that replaced it.
+   *
+   * Absent is the legacy single-home build, where every document is current.
+   */
+  readonly draftActivation?: () => DraftActivation | null;
+  /**
+   * The one fence every document of this window submits its actions through.
+   *
+   * Two documents can show one conversation, so one press of "stop", one answer
+   * to one approval request and one compaction step are each a single action
+   * however many buttons asked for it. The fence decides that before the command
+   * is built.
+   *
+   * Absent is the legacy build: each path takes the route it had before two
+   * documents could press the same action at once.
+   */
+  readonly actionFence?: WorkspaceActionFence;
   readonly writable?: () => boolean;
   readonly chat?: {
     send(text: string): Promise<SendOutcome>;
@@ -146,13 +170,34 @@ export function createPageLink(
     concrete.webview.postMessage(message);
   };
 
-  const draftReader = { target: () => deps.conversation.identity, post };
+  /**
+   * This document's slot in the page map and in the action fence.
+   *
+   * The panel host's own instance key, threaded through the factory rather than
+   * re-derived here; `null` for a page that has only one.
+   */
+  const slot = instanceSlot(instanceKey);
+
+  // The mirror writes this document's text under the activation the assembly
+  // supplies, and tracks it by the panel host's own instance key: the activation
+  // is what keeps two homes' drafts apart, and the key is what lets a closing
+  // document flush only the text it accepted.
+  const draftReader: DraftReader = {
+    target: () => deps.conversation.identity,
+    post,
+    ...(instanceKey === null ? {} : { instanceId: instanceKey }),
+    ...(deps.draftActivation === undefined ? {} : { activation: deps.draftActivation }),
+  };
   const undraft = deps.draftSync?.connect(draftReader);
 
   // The reload receipt this document listens for. Connected before anything can
   // post, so a document opened while a reload is running is told so on arrival
-  // rather than drawing an idle command.
-  const unreload = deps.reloadSync?.connect(draftReader);
+  // rather than drawing an idle command. Its reader is the same pair of facts as
+  // the draft mirror's; only the messages it is handed differ.
+  const unreload = deps.reloadSync?.connect({
+    target: () => deps.conversation.identity,
+    post,
+  });
 
   /**
    * The reload attempts this document started, by the call id it will hear about.
@@ -271,12 +316,20 @@ export function createPageLink(
     log: pathLog,
   });
 
-  // 7. The summarizer's three steps. Its own channel rather than the command
-  //    path because the three share a handle: `prepare` mints it and `commit` or
-  //    `cancel` spends it, so the sequence belongs to one module -- and because
-  //    the family's ceiling is three minutes, well past the command path's own.
-  const compactionChannel = createCompactionChannel({
+  // 7. The three actions two documents can press at once, and the summarizer's
+  //    channel in front of which the fence sits. Its own channel rather than the
+  //    command path because the three steps share a handle: `prepare` mints it and
+  //    `commit` or `cancel` spends it -- and because the family's ceiling is three
+  //    minutes, well past the command path's own. The stop, the approval answer and
+  //    the compaction step each submit through the one shared fence before any
+  //    command is built.
+  const actions = createPageLinkActions({
+    ...(deps.actionFence === undefined ? {} : { fence: deps.actionFence }),
+    ...(deps.draftActivation === undefined ? {} : { activation: deps.draftActivation }),
+    target: () => deps.conversation.identity,
+    instanceId: slot,
     invoke: (call) => deps.core.invoke(call),
+    stop: () => deps.chat?.stop(),
     post,
     log: pathLog,
   });
@@ -289,8 +342,6 @@ export function createPageLink(
   // instance is replaced, and a different instance of that page keeps its own.
   // Replacing by page alone disposed a second conversation's neighbour and left
   // the first tab connected-looking and deaf.
-  const slot = instanceSlot(instanceKey);
-
   deps.links.get(pageId)?.get(slot)?.dispose();
 
   // The one message the outbox's shape has no room for. Bound per document: a
@@ -353,7 +404,7 @@ export function createPageLink(
     }
 
     if (isKind(raw, "conversation.stop")) {
-      deps.chat?.stop();
+      actions.stopTurn();
 
       return;
     }
@@ -512,7 +563,8 @@ export function createPageLink(
       topicChannel.receive(raw);
 
       // A page asks to compact a conversation: prepare, then commit or cancel.
-      compactionChannel.receive(raw);
+      // The fence in front of the channel decides which document submits it.
+      actions.receiveCompaction(raw);
 
       // Then the chat half: send, stop and the draft it is typing into.
       chat(raw);
@@ -520,13 +572,7 @@ export function createPageLink(
       // One waiting request answered. It is routed through the same command
       // path the rest of the page's calls use, so the answer travels as the
       // envelope the engine reads rather than as a second wire vocabulary.
-      void answerPanelApproval(
-        {
-          invoke: (call) => deps.core.invoke(call),
-          log: (code, detail) => deps.log.event(code, detail),
-        },
-        raw,
-      );
+      void actions.answerApproval(raw);
 
       const action = readers.actionOf(raw);
 
@@ -567,7 +613,7 @@ export function createPageLink(
       conversationChannel.dispose();
       unstatus?.();
       sessionChannel.dispose();
-      compactionChannel.dispose();
+      actions.compaction.dispose();
     },
   };
 

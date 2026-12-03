@@ -189,3 +189,75 @@ describe("a conversation panel across a home change", () => {
     expect(sender.start).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("a panel's draft verbs and the home they belong to", () => {
+  /**
+   * @param draftScope the scope the assembly names, when it can name one
+   * @returns the chat, its sender double and the draft store double
+   */
+  function chatWithScope(
+    draftScope?: (target: { agentId: string; conversationId: string }) => {
+      home: string;
+      agentId: string;
+    } | null,
+  ) {
+    const sender = senderDouble();
+    const drafts = {
+      load: vi.fn(async () => "kept"),
+      save: vi.fn(async () => undefined),
+    };
+
+    const chat = createPanelChat({
+      sender,
+      knownPair: () => ({ agentId: "agent-a", conversationId: "conversation-a" }),
+      abort: vi.fn(async () => undefined),
+      drafts,
+      ...(draftScope === undefined ? {} : { draftScope }),
+      log: vi.fn(),
+    });
+
+    return { chat, drafts };
+  }
+
+  it("reads and writes under the home and agent the assembly names", async () => {
+    const { chat, drafts } = chatWithScope((target) => ({
+      home: "home-a",
+      agentId: target.agentId,
+    }));
+
+    await expect(chat.readDraft()).resolves.toBe("kept");
+    await chat.writeDraft("half a sentence");
+
+    // The fallback verbs file the text under the same key the draft mirror
+    // writes, so a build without a mirror does not lose the sentence into
+    // another home's conversation with the same id.
+    expect(drafts.load).toHaveBeenCalledWith("conversation-a", {
+      home: "home-a",
+      agentId: "agent-a",
+    });
+    expect(drafts.save).toHaveBeenCalledWith("conversation-a", "half a sentence", {
+      home: "home-a",
+      agentId: "agent-a",
+    });
+  });
+
+  it("keeps the legacy key when the assembly cannot name a home", async () => {
+    const { chat, drafts } = chatWithScope();
+
+    await chat.readDraft();
+    await chat.writeDraft("half a sentence");
+
+    // No scope is not an empty scope: the page gets the old key exactly, rather
+    // than a guessed one that would strand the text.
+    expect(drafts.load).toHaveBeenCalledWith("conversation-a", undefined);
+    expect(drafts.save).toHaveBeenCalledWith("conversation-a", "half a sentence", undefined);
+  });
+
+  it("keeps the legacy key when the assembly names no scope for this pair", async () => {
+    const { chat, drafts } = chatWithScope(() => null);
+
+    await chat.writeDraft("half a sentence");
+
+    expect(drafts.save).toHaveBeenCalledWith("conversation-a", "half a sentence", undefined);
+  });
+});
