@@ -174,17 +174,20 @@ describe("the world covers the workspace matrix", () => {
     ).toEqual([HIDDEN_CONVERSATION_ID]);
   });
 
-  it("answers a deleted target with no conversation and a refused read", async () => {
+  it("refuses a read of a deleted target and of an unknown id", async () => {
     const engine = createEngine(createWorld(1));
 
-    expect(
-      payload(
-        await engine.invoke({
-          capability: "conversation.get",
-          body: { conversation_id: DELETED_CONVERSATION_ID },
-        }),
-      ),
-    ).toEqual({ conversation: null });
+    for (const conversationId of [DELETED_CONVERSATION_ID, "conversation-unknown"]) {
+      const answer = await engine.invoke({
+        capability: "conversation.get",
+        body: { conversation_id: conversationId },
+      });
+
+      expect(answer.ok).toBe(false);
+      if (answer.ok) return;
+      expect(answer.code).toBe("REJECTED");
+      expect(answer.engineText).toBe("conversation not found");
+    }
 
     const refused = await engine.invoke({
       capability: "message.list",
@@ -268,11 +271,15 @@ describe("the world covers the workspace matrix", () => {
 describe("the replies name the capability's fields", () => {
   it("answers the six engine shapes", () => {
     const world = createWorld(1);
+    const row = world.conversations[0];
+
+    if (row === undefined) throw new Error("the world is empty");
 
     expect(payload(agentListReply(world.agents))).toEqual({ agents: world.agents });
     expect(payload(conversationListReply(world.conversations))).toEqual({
       conversations: world.conversations,
     });
+    expect(payload(conversationGetReply(row))).toEqual({ conversation: row });
     expect(payload(conversationGetReply(null))).toEqual({ conversation: null });
     expect(payload(conversationUpdateReply(null))).toEqual({ conversation: null });
     expect(payload(conversationDeleteReply("conversation-0001"))).toEqual({

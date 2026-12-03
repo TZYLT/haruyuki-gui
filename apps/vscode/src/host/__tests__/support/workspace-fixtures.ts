@@ -80,7 +80,7 @@ export interface FixtureAgentRow {
 export interface FixtureWorld {
   readonly agents: readonly FixtureAgentRow[];
   readonly conversations: readonly FixtureConversationRow[];
-  /** Ids the engine used to know and no longer does. Reads for them are refused or empty. */
+  /** Ids the engine used to know and no longer does. Reads for them are refused. */
   readonly deleted: readonly string[];
 }
 
@@ -392,7 +392,16 @@ export function conversationListReply(rows: readonly FixtureConversationRow[]): 
   return answered({ conversations: rows });
 }
 
-/** The `conversation.get` answer; `null` is the engine's answer for an unknown id. */
+/**
+ * The `conversation.get` answer: the row the engine knows, or the explicit empty
+ * arm when it answers successfully with no record.
+ *
+ * The capability's output type allows `null`, so the fixture keeps an arm for
+ * it: a reader that separates "answered with no record" from "refused the read"
+ * needs both answers to exist and to stay distinguishable. The engine harness
+ * still refuses an unknown or deleted id, because the engine does; the two arms
+ * are different facts, and the empty one is not a substitute for the refusal.
+ */
 export function conversationGetReply(row: FixtureConversationRow | null): CommandReply {
   return answered({ conversation: row });
 }
@@ -523,7 +532,18 @@ export function createEngine(seed: FixtureWorld = smallWorld()): FixtureEngine {
         );
 
       case "conversation.get": {
-        const row = world.conversations.find((item) => item.id === conversationId) ?? null;
+        const row = world.conversations.find((item) => item.id === conversationId);
+
+        // A named conversation the engine cannot produce is a failed read. The
+        // answer is a failure value, not `{ conversation: null }`: the deletion
+        // path tells a lost target apart from an empty engine by the refusal.
+        if (row === undefined) {
+          return refused(
+            "REJECTED",
+            `the engine refused a read of ${conversationId ?? "a conversation with no id"}`,
+            "conversation not found",
+          );
+        }
 
         return conversationGetReply(row);
       }
