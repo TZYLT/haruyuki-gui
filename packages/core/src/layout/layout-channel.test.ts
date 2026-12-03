@@ -20,7 +20,10 @@
  *   - a throwing `send` never rolls back a durable save;
  *   - a failed or throwing `store.save` answers instead of stranding the caller;
  *   - draft get/set/clear delegate, and are not throttled;
- *   - `flush` and `close` write the open window exactly once.
+ *   - `flush` and `close` write the open window exactly once;
+ *   - an internal write joins the same serial queue: behind the write that is
+ *     in flight, ahead of the save queued after it, reading the revision when
+ *     it runs, and never poisoning the chain when it rejects.
  */
 
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -543,6 +546,164 @@ describe("flush and close", () => {
     });
     await channel.close(); // idempotent
     expect(fake.saved).toHaveLength(1);
+  });
+});
+
+/**
+ * The internal write-queue seam.
+ *
+ * It exists so a second owner of the file -- the startup migration's
+ * write-back -- cannot save outside the serial chain. These cases pin the two
+ * properties the migration depends on: a joined task runs after the write that
+ * is already in flight and before anything queued behind it, and it sees the
+ * revision that exists when it runs, not the one its caller read earlier.
+ */
+describe("enqueueWrite", () => {
+  /** Let the queue start whichever task the previous step unblocked. */
+  async function turn(): Promise<void> {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
+
+  it("waits for the save in flight and reads the revision when it runs", async () => {
+    const fake = createFakeStore();
+    let release: (result: LayoutSaveResult) => void = () => undefined;
+    fake.setSave(
+      () =>
+        new Promise<LayoutSaveResult>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const { send } = collector();
+    const channel = createLayoutChannel({
+      store: fake.store,
+      draftStore: createFakeDraftStore().store,
+      send,
+    });
+
+    // A renderer save is queued and has reached the store: its write is in flight.
+    const first = channel.handleSave({ baseRevision: 0, doc: tabDoc("tab-1") });
+    const flushed = channel.flush();
+    await turn();
+    expect(fake.saved).toEqual([tabDoc("tab-1")]);
+
+    const order: string[] = [];
+    const joined = channel.enqueueWrite(async () => {
+      order.push("joined");
+      return fake.store.getRevision();
+    });
+
+    // Nothing runs while the batch is still writing: the task is behind it.
+    await turn();
+    expect(order).toEqual([]);
+    expect(fake.saved).toHaveLength(1);
+
+    // The user's write completes and advances the revision.
+    fake.state.doc = tabDoc("tab-1");
+    fake.state.revision = 1;
+    release({ ok: true, revision: 1 });
+
+    // The joined task therefore reads revision 1, not the 0 it was queued with.
+    await expect(joined).resolves.toBe(1);
+    await expect(first).resolves.toEqual({ ok: true, revision: 1 });
+    expect(order).toEqual(["joined"]);
+    expect(fake.saved).toHaveLength(1);
+    await flushed;
+  });
+
+  it("holds a save queued behind an internal write until that write settles", async () => {
+    const fake = createFakeStore();
+    const { send } = collector();
+    const channel = createLayoutChannel({
+      store: fake.store,
+      draftStore: createFakeDraftStore().store,
+      send,
+    });
+
+    let release: () => void = () => undefined;
+    const joined = channel.enqueueWrite(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+
+    const ack = channel.handleSave({ baseRevision: 0, doc: tabDoc("tab-2") });
+    const flushed = channel.flush();
+    await turn();
+    expect(fake.saved).toHaveLength(0); // the batch may not start yet
+
+    release();
+    await joined;
+    await flushed;
+    await expect(ack).resolves.toEqual({ ok: true, revision: 1 });
+    expect(fake.saved).toEqual([tabDoc("tab-2")]);
+  });
+
+  it("keeps the queue running after an internal write rejects", async () => {
+    const fake = createFakeStore();
+    const { send } = collector();
+    const channel = createLayoutChannel({
+      store: fake.store,
+      draftStore: createFakeDraftStore().store,
+      send,
+    });
+
+    const failed = channel.enqueueWrite(async () => {
+      throw new Error("the migration write-back failed");
+    });
+    // Queued behind the failing task, in the same turn, so a poisoned chain
+    // would strand this save instead of writing it.
+    const ack = channel.handleSave({ baseRevision: 0, doc: tabDoc("tab-3") });
+    const flushed = channel.flush();
+
+    await expect(failed).rejects.toThrow("the migration write-back failed");
+    await flushed;
+    await expect(ack).resolves.toEqual({ ok: true, revision: 1 });
+    expect(fake.saved).toEqual([tabDoc("tab-3")]);
+  });
+
+  it("drains a running internal write before flush resolves", async () => {
+    const fake = createFakeStore();
+    const channel = createLayoutChannel({
+      store: fake.store,
+      draftStore: createFakeDraftStore().store,
+      send: collector().send,
+    });
+
+    let release: () => void = () => undefined;
+    const joined = channel.enqueueWrite(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    let flushed = false;
+    const flushing = channel.flush().then(() => {
+      flushed = true;
+    });
+
+    await turn();
+    expect(flushed).toBe(false);
+
+    release();
+    await joined;
+    await flushing;
+    expect(flushed).toBe(true);
+  });
+
+  it("refuses an internal write after close, exactly as it refuses a save", async () => {
+    const fake = createFakeStore();
+    const channel = createLayoutChannel({
+      store: fake.store,
+      draftStore: createFakeDraftStore().store,
+      send: collector().send,
+    });
+
+    await channel.close();
+
+    await expect(channel.enqueueWrite(async () => 1)).rejects.toThrow(
+      "the layout channel is closed",
+    );
   });
 });
 

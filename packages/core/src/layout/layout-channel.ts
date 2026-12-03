@@ -39,6 +39,17 @@
  *   serialized on one promise chain, so two batches never write the same file
  *   at once.
  *
+ * The queue is shared, not private
+ *   {@link LayoutChannel.enqueueWrite} is that same serial chain, opened to the
+ *   one other owner of the file: the startup migration's write-back. It is not
+ *   renderer protocol -- nothing over IPC may reach it -- and it exists because
+ *   a caller that saved directly would bypass the queue: its write could start
+ *   after the store's revision check had passed but while a batch was already
+ *   writing, and land on top of the user's document. A task appended through
+ *   this seam runs after every batch queued before it and before every batch
+ *   queued after it, so its own revision check reads the revision at the moment
+ *   the write would actually happen.
+ *
  * Delivery is not durability
  *   If `send` throws after a successful save, the document stays on disk, the
  *   ack is still `ok: true`, and the failure is logged: the renderer can recover
@@ -118,6 +129,24 @@ export type LayoutChannel = {
   handleDraftSet(conversationId: string, text: string): Promise<DraftAck>;
   /** ui -> core: remove one conversation's draft. */
   handleDraftClear(conversationId: string): Promise<DraftAck>;
+  /**
+   * Internal write-queue seam: run `task` on the same serial chain as
+   * `handleSave`. Not part of the renderer protocol; the desktop bridge never
+   * calls it.
+   *
+   * `task` starts only after every batch queued before it has settled -- a
+   * save that is already writing included -- and every batch queued after it
+   * waits for `task` to settle. That ordering is what lets a second owner of
+   * the layout file (the startup migration's write-back) re-read the store's
+   * revision when it actually runs instead of checking the one it saw before an
+   * unrelated save landed.
+   *
+   * A rejected `task` rejects its own caller; the queue survives it exactly as
+   * it survives a batch that throws. A closed channel refuses, like
+   * `handleSave`, because its owner has already drained and shut down the
+   * stores.
+   */
+  enqueueWrite<T>(task: () => Promise<T>): Promise<T>;
   /** Write whatever the window is holding, then drain the stores. */
   flush(): Promise<void>;
   /** Normal quit: cancel the window, flush, refuse later saves. */
@@ -259,6 +288,34 @@ export function createLayoutChannel(options: LayoutChannelOptions): LayoutChanne
     );
   }
 
+  /**
+   * Append a task to the same serial chain the batches use.
+   *
+   * The chain holds `.then(task, task)` rather than `.then(task)`: a previous
+   * task that rejected must not strand this one, and the chain is reassigned to
+   * an always-resolved hook so one rejection cannot poison every later save.
+   */
+  function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+    if (closed) {
+      // Matches `handleSave`: after `close` the queue has been drained and the
+      // stores are being shut down, so an internal writer is refused rather
+      // than resurrecting a subsystem its owner believes is gone.
+      return Promise.reject(new Error("the layout channel is closed"));
+    }
+
+    const started = writeTail.then(
+      () => task(),
+      () => task(),
+    );
+
+    writeTail = started.then(
+      () => undefined,
+      () => undefined,
+    );
+
+    return started;
+  }
+
   /** The window expired: detach the batch and let the queue write it. */
   function fireWindow(): void {
     timer = null;
@@ -337,6 +394,7 @@ export function createLayoutChannel(options: LayoutChannelOptions): LayoutChanne
     handleDraftClear(conversationId) {
       return draftStore.clearDraft(conversationId);
     },
+    enqueueWrite,
     flush,
     async close() {
       if (closed) return;
