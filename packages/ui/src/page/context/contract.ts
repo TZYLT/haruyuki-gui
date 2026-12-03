@@ -177,28 +177,11 @@ export interface ContextCompactionEntry {
 }
 
 /**
- * Which arrangement of the context page a host asked to draw.
- *
- * `classic` is the shared default: the qualifiers -- the sentence about what the
- * total counts, and the layer that supplied the ceiling -- share a grid with the
- * three figures, and the estimate marker sits beside them.
- *
- * `grouped` is the opt-in reading: the strip and the three figures it measures
- * form one group, the qualifiers move below it, and the estimate marker sits
- * beside the three-part breakdown it qualifies. A host that wants it names it;
- * one that says nothing gets exactly the layout this page always had, so a shell
- * that has not asked for the new arrangement cannot be moved by a page change.
- */
-export type ContextPagePresentation = "classic" | "grouped";
-
-/**
  * Everything a host must supply for this page.
  *
  * `retry` is optional because a host with no re-read has nothing to offer: the
  * error block then carries the engine's own text and no button that would do
- * nothing. `presentation` is optional for the same kind of reason: absent means
- * the shared classic arrangement, which is what every host drew before the
- * grouped one existed.
+ * nothing.
  */
 export interface ContextPageInjection {
   readonly reading: ContextReading;
@@ -206,8 +189,6 @@ export interface ContextPageInjection {
   /** `null` hides the compaction entry, for a host whose capability is not ready. */
   readonly compaction: ContextCompactionEntry | null;
   readonly retry?: () => void;
-  /** The arrangement to draw; absent means `classic`. */
-  readonly presentation?: ContextPagePresentation;
 }
 
 /**

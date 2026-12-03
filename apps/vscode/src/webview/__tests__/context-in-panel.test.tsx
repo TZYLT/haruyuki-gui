@@ -61,9 +61,10 @@ describe("the context page in the panel", () => {
       // body throws during render and the frame replaces it with its retry surface.
       expect(container.querySelector('[data-testid="context-unavailable"]')).not.toBeNull();
 
-      // The page's own name reached the surface, so this is the shared page and
-      // not a placeholder that happened to draw the same sentence.
-      expect(container.textContent).toContain(t("page.context.title"));
+      // The shared body's own sentence reached the surface, so this is the shared
+      // page and not a placeholder that happened to draw the same state. The body
+      // draws no title of its own: the editor tab names the page instead.
+      expect(container.textContent).toContain(t("page.context.unavailable.description"));
 
       // Neither failure arm is on screen: no mount error, and no claim that the
       // engine reported nothing.

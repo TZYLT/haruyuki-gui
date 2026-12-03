@@ -387,8 +387,6 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
       reading,
       usage,
       compaction,
-      // This shell draws the grouped arrangement; the shared default stays classic.
-      presentation: "grouped",
       retry: () => {
         // One retry for both sections: the page has one button per error block,
         // and the usage read is the other question this page asks. A retry that

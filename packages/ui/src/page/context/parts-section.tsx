@@ -16,15 +16,9 @@
  * the total. It appears only beside figures, since with nothing reported there is
  * nothing that could fail to add up.
  *
- * ## One breakdown, two arrangements
- *
- * The rows, the slices and the qualifiers are computed once; both arrangements
- * share the same markup. Only in `grouped` -- the presentation a host opts into
- * -- is the estimate marker and its sentence drawn under the legend, beside the
- * rows they describe. In `classic`, the default, the share section places that
- * marker beside the figures, and this section draws the breakdown alone. The
- * branch only decides whether that one block is present, so the two arrangements
- * cannot disagree about a figure, a share or a wording.
+ * The estimate marker belongs to these rows, not to the engine's total: it is the
+ * breakdown above that is estimated, so the badge and the sentence stay in the
+ * same block as the breakdown they qualify.
  */
 
 import { useId, type ReactElement } from "react";
@@ -33,22 +27,16 @@ import { StackedBar, Tag } from "../../components/index.js";
 import { useT } from "../../i18n/index.js";
 
 import { compositionSummary, partRows } from "./composition.js";
-import type { ContextPagePresentation, ContextPageView } from "./contract.js";
+import type { ContextPageView } from "./contract.js";
 import { CompositionLegend } from "./legend.js";
 
 /**
  * The three-way breakdown of a context reading.
  *
- * @param props the view the page is drawing and the chosen arrangement
+ * @param props the view the page is drawing
  * @returns the section
  */
-export function PartsSection({
-  view,
-  presentation,
-}: {
-  readonly view: ContextPageView;
-  readonly presentation: ContextPagePresentation;
-}): ReactElement {
+export function PartsSection({ view }: { readonly view: ContextPageView }): ReactElement {
   const t = useT();
   const headingId = useId();
   const { parts, tokens, estimated } = view;
@@ -97,10 +85,8 @@ export function PartsSection({
 
           {/* The estimate marker belongs to these rows, not to the engine's
               total: it is the breakdown above that is estimated, so the badge and
-              the sentence stay in the same block as the breakdown they qualify.
-              Only the grouped arrangement draws it here; in the classic one the
-              share section places it beside the figures. */}
-          {presentation === "grouped" && estimated && hasFigures ? (
+              the sentence stay in the same block as the breakdown they qualify. */}
+          {estimated && hasFigures ? (
             <div className="hz-context__notes" data-testid="context-parts-estimate">
               <Tag text={t("page.context.ratio.estimated")} data-testid="context-estimated-tag" />
               <p className="hz-context__note">{t("page.context.ratio.estimatedNote")}</p>

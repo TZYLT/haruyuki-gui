@@ -618,7 +618,9 @@ describe("the context page in the other locale", () => {
       </LocaleProvider>,
     );
 
-    expect(screen.getByRole("heading", { level: 1, name: zh["page.context.title"] })).toBeTruthy();
+    expect(
+      screen.getByRole("heading", { level: 2, name: zh["page.context.ratio.heading"] }),
+    ).toBeTruthy();
     expect(screen.getByText("30,000 tokens")).toBeTruthy();
     // The usage section's empty sentence is the one the reader meets in Chinese.
     expect(screen.getByText(zh["page.context.usage.empty"])).toBeTruthy();
@@ -663,11 +665,12 @@ describe("the context page in the other locale", () => {
 });
 
 describe("the context page's outline", () => {
-  it("gives the page one h1 and its sections h2s", () => {
+  it("gives its sections h2 headings and draws no page title", () => {
     renderPage(ready({ compaction: { open: vi.fn() } }));
 
-    // Two titles would leave a screen reader with two pages.
-    expect(screen.getAllByRole("heading", { level: 1 }).length).toBe(1);
+    // The body draws no title: the native tab that holds it already names the
+    // page, and a heading here would say the same words twice.
+    expect(screen.queryAllByRole("heading", { level: 1 })).toHaveLength(0);
 
     const level2 = screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent);
 
