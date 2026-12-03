@@ -41,10 +41,11 @@
  * Why the creation, normal-open and reconnect work is injected
  *   All three read the current agent, the adopted engine home and the live
  *   connection generation -- state this command layer does not own. The shell
- *   hands in three narrow functions; this module validates the arguments, calls
- *   them, and turns their answers into the same log lines and unavailable-reason
- *   reports every other entry uses. A build without them says so instead of
- *   opening the wrong conversation.
+ *   hands in three narrow functions and, optionally, the announcement of a
+ *   confirmed create; this module validates the arguments, calls them, and turns
+ *   their answers into the same log lines and unavailable-reason reports every
+ *   other entry uses. A build without them says so instead of opening the wrong
+ *   conversation.
  *
  * Why the page entries live here
  *   The sidebar provider draws the rows, the page command refuses the unavailable
@@ -316,6 +317,15 @@ export type WorkspaceReconnectResult =
 export interface WorkspaceConversationSeams {
   /** Create or reuse the current agent's conversation. */
   readonly create: () => Promise<WorkspaceCreationResult>;
+  /**
+   * Announce that the creation seam confirmed a conversation.
+   *
+   * Called only for a `created` answer, after the engine accepted the write and
+   * before the panel opens: the scope's native list was read before the row
+   * existed and has to re-read it. A failure here is logged, never turned into
+   * a refusal -- the conversation exists whether or not the list caught up.
+   */
+  readonly created?: (target: WorkspaceConversationTarget) => void | Promise<void>;
   /** Ask the engine connection to come up again. */
   readonly reconnect: () => Promise<WorkspaceReconnectResult>;
   /**
@@ -748,6 +758,18 @@ export function createWorkspaceCommands(options: WorkspaceCommandOptions): Works
       options.unavailable?.(result.reason);
 
       return { kind: "unavailable", reason: result.reason };
+    }
+
+    // The engine confirmed a conversation the loaded list predates. Re-read the
+    // scope's list through the shell's seam so the native tree draws the row
+    // without a visibility toggle or a reload; the create is already real, so a
+    // failed refresh is logged rather than reported as a failed creation.
+    if (options.conversations?.created !== undefined) {
+      try {
+        await options.conversations.created(result.target);
+      } catch (error) {
+        log?.failure("NEW_CONVERSATION_REFRESH_FAILED", error);
+      }
     }
 
     // No group: a new request means "show me this conversation", and a second

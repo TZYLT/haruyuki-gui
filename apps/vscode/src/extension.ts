@@ -564,6 +564,11 @@ export function activate(context: vscode.ExtensionContext): void {
           reason: { code: result.code, reasonKey: "page.workspace.createFailed" },
         };
       },
+      // The engine confirmed a row the loaded list predates; read the scope's
+      // page again so the native tree draws it without a toggle or a reload.
+      async created() {
+        await workspace.scopes.navigation.refresh();
+      },
       async reconnect() {
         const connection = await controller.workspace.connect(true);
         return connection.phase === "connected"

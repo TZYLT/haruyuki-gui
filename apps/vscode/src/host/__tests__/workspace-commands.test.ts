@@ -705,6 +705,60 @@ describe("the workspace command surface", () => {
     expect(htmlOf()).toContain("conv-new");
   });
 
+  it("re-reads the scope's list once the engine confirmed a conversation", async () => {
+    const created = vi.fn();
+    const create = vi.fn(async (): Promise<WorkspaceCreationResult> => {
+      return { kind: "created", target: { agentId: "agent-1", conversationId: "conv-new" } };
+    });
+
+    harness({ create, created, reconnect: async () => ({ kind: "connected" }) });
+
+    await press(COMMAND_NEW_CONVERSATION);
+
+    expect(created).toHaveBeenCalledTimes(1);
+    expect(created).toHaveBeenCalledWith({ agentId: "agent-1", conversationId: "conv-new" });
+    expect(editor.panels).toHaveLength(1);
+  });
+
+  it("does not re-read the list when no conversation was confirmed", async () => {
+    const created = vi.fn();
+    const reason: UnavailableReason = {
+      code: "NEW_CONVERSATION_NO_AGENT",
+      reasonKey: "page.conversation.unavailable",
+    };
+
+    harness({
+      create: async () => ({ kind: "unavailable", reason }),
+      created,
+      reconnect: async () => ({ kind: "connected" }),
+    });
+
+    await press(COMMAND_NEW_CONVERSATION);
+
+    expect(created).not.toHaveBeenCalled();
+    expect(editor.panels).toHaveLength(0);
+  });
+
+  it("keeps the opened conversation when the list refresh fails", async () => {
+    const { log } = harness({
+      create: async () => ({
+        kind: "created",
+        target: { agentId: "agent-1", conversationId: "conv-new" },
+      }),
+      created: () => {
+        throw new Error("the listing refused");
+      },
+      reconnect: async () => ({ kind: "connected" }),
+    });
+
+    await expect(press(COMMAND_NEW_CONVERSATION)).resolves.toEqual({
+      kind: "opened",
+      target: { agentId: "agent-1", conversationId: "conv-new" },
+    });
+    expect(editor.panels).toHaveLength(1);
+    expect(codes(log)).toContain("NEW_CONVERSATION_REFRESH_FAILED");
+  });
+
   it("reports a creation refusal with the seam's reason and opens nothing", async () => {
     const reason: UnavailableReason = {
       code: "NEW_CONVERSATION_NO_AGENT",
