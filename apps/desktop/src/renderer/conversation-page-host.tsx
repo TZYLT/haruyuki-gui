@@ -18,7 +18,7 @@
  *   widening the shared page's signed props.
  */
 
-import { useEffect, type ComponentProps, type ReactElement } from "react";
+import { useEffect, useRef, type ComponentProps, type ReactElement } from "react";
 
 import {
   conversationPage as sharedConversationPage,
@@ -26,8 +26,22 @@ import {
   type PageProps,
 } from "@haruyuki/ui";
 
-import { runtimeConversationIdentity, consumeTransientConversationParams } from "./stores.js";
+import {
+  runtimeConversationIdentity,
+  runtimeDraftHome,
+  consumeTransientConversationParams,
+} from "./stores.js";
 import type { WorkspaceConversationPair } from "./workspace-agent-layout.js";
+import {
+  recallScroll,
+  rememberScroll,
+  restoreScroll,
+  scrollMemoryKey,
+} from "./workspace-scroll-memory.js";
+
+/** The page's own scroll container, marked by the shared page. */
+const SCROLLER_SELECTOR = '[data-testid="conversation-scroller"]';
+
 /** The props the shared conversation page is declared with. */
 type SharedPageProps = ComponentProps<typeof sharedConversationPage.component>;
 
@@ -73,15 +87,23 @@ function conversationPairOf(props: PageProps): WorkspaceConversationPair | null 
 /**
  * Render one conversation page in the desktop presentation.
  *
+ * The wrapper exists for one reading position. The layout restores the tabs and
+ * their splits when the workspace moves between agents, but the scroll offset
+ * lives in the mounted scroller, so this host remembers it per home/agent/
+ * conversation and puts it back after the remount. A capture listener rather
+ * than a page change keeps the shared page free of a desktop-only seam.
+ *
  * @param props the frame's page props
- * @returns the shared page, opted into `desktop`
+ * @returns the shared page, opted into `desktop`, inside its scroll-memory host
  */
 function DesktopConversationPage(props: PageProps): ReactElement {
   // The frame's contract is the open-record shape; the shared page names its own
   // params. The cast is the seam between the two, not a widening of the page's
   // own type.
   const shared = props as unknown as SharedPageProps;
+  const host = useRef<HTMLDivElement | null>(null);
   const pair = conversationPairOf(props);
+  const memoryKey = pair === null ? null : scrollMemoryKey(runtimeDraftHome?.home ?? null, pair);
   const request = props.params["compaction"];
 
   // The page's own effect answers a host request from its params (a preview the
@@ -96,7 +118,43 @@ function DesktopConversationPage(props: PageProps): ReactElement {
     consumeTransientConversationParams();
   }, [request, pair]);
 
-  return <SharedConversationPage {...shared} presentation="desktop" />;
+  useEffect(() => {
+    const node = host.current;
+
+    if (node === null || memoryKey === null) return;
+
+    const onScroll = (event: Event): void => {
+      const target = event.target;
+
+      if (!(target instanceof HTMLElement)) return;
+      if (target.getAttribute("data-testid") !== "conversation-scroller") return;
+
+      rememberScroll(memoryKey, target.scrollTop);
+    };
+
+    node.addEventListener("scroll", onScroll, true);
+
+    return () => node.removeEventListener("scroll", onScroll, true);
+  }, [memoryKey]);
+
+  useEffect(() => {
+    if (memoryKey === null) return;
+
+    const saved = recallScroll(memoryKey);
+
+    if (saved === null) return;
+
+    return restoreScroll(
+      () => host.current?.querySelector<HTMLElement>(SCROLLER_SELECTOR) ?? null,
+      saved,
+    );
+  }, [memoryKey]);
+
+  return (
+    <div ref={host} style={{ display: "contents" }}>
+      <SharedConversationPage {...shared} presentation="desktop" />
+    </div>
+  );
 }
 
 /**
