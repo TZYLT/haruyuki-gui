@@ -135,3 +135,31 @@ describe("scoping an answer to a conversation", () => {
     expect(isContextAnswerOf({ conversationId: "" }, "conv-1")).toBe(true);
   });
 });
+
+describe("scoping an answer to the pair a panel shows", () => {
+  it("accepts the agent and conversation it names", () => {
+    expect(
+      isContextAnswerOf({ conversationId: "default", agentId: "agent-1" }, "default", "agent-1"),
+    ).toBe(true);
+  });
+
+  it("refuses another agent's conversation under the same id", () => {
+    // Every agent calls its primary conversation `default`; the id alone cannot
+    // prove whose reading this is, and the owner half is what does.
+    expect(
+      isContextAnswerOf({ conversationId: "default", agentId: "agent-2" }, "default", "agent-1"),
+    ).toBe(false);
+  });
+
+  it("refuses an answer that names no agent when the panel asked with one", () => {
+    expect(isContextAnswerOf({ conversationId: "default" }, "default", "agent-1")).toBe(false);
+    expect(isContextAnswerOf(undefined, "default", "agent-1")).toBe(false);
+  });
+
+  it("keeps the id-only rule when the panel names no agent", () => {
+    expect(isContextAnswerOf({ conversationId: "default" }, "default", null)).toBe(true);
+    expect(
+      isContextAnswerOf({ conversationId: "default", agentId: "agent-2" }, "default", null),
+    ).toBe(true);
+  });
+});

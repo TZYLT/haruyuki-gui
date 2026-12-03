@@ -582,3 +582,242 @@ describe("the reload advertisement a panel reads", () => {
     expect(views.unwatchReload("reload")).toBeUndefined();
   });
 });
+
+/** One `view.context` value, as the core's selector pushes it. */
+function contextValue(tokens: number): Record<string, unknown> {
+  return {
+    tokens,
+    limit: 100_000,
+    source: "agent-config",
+    percentage: tokens / 1000,
+    parts: null,
+    estimated: false,
+  };
+}
+
+/** One `view.context` body, with only the scope a case states. */
+function contextView(options: {
+  readonly instanceId: string;
+  readonly revision: number;
+  readonly epoch: number;
+  readonly value: unknown;
+  readonly conversationId?: string;
+  readonly agentId?: string;
+}): unknown {
+  return {
+    instanceId: options.instanceId,
+    selector: "view.context",
+    params: {
+      ...(options.conversationId === undefined ? {} : { conversationId: options.conversationId }),
+      ...(options.agentId === undefined ? {} : { agentId: options.agentId }),
+    },
+    revision: options.revision,
+    epoch: options.epoch,
+    value: options.value,
+  };
+}
+
+describe("the context reading a panel subscribes to", () => {
+  it("subscribes the pair it shows, and re-subscribes it when the pair moves", () => {
+    const posted = installApi();
+    const views = createSessionViews(() => "req-1");
+
+    views.watchContext("context", "default", "agent-1");
+    views.watchContext("context", "default", "agent-2");
+
+    const sent = posted.map(
+      (message) =>
+        JSON.parse((message as { payload: string }).payload) as {
+          t: string;
+          body: { instanceId: string; params: Record<string, unknown> };
+        },
+    );
+
+    expect(sent.map((frame) => frame.t)).toEqual(["session.subscribe", "session.subscribe"]);
+    expect(sent[0]?.body.instanceId).toBe("context");
+    // The same conversation id under two agents is two conversations, so the
+    // owner travels with the id on every request.
+    expect(sent[0]?.body.params).toEqual({ conversationId: "default", agentId: "agent-1" });
+    expect(sent[1]?.body.params).toEqual({ conversationId: "default", agentId: "agent-2" });
+  });
+
+  it("keeps an id-only request unchanged for a caller that names no agent", () => {
+    const posted = installApi();
+    const views = createSessionViews(() => "req-1");
+
+    views.watchContext("context", "default");
+
+    const frame = JSON.parse((posted[0] as { payload: string }).payload) as {
+      body: { params: Record<string, unknown> };
+    };
+
+    expect(frame.body.params).toEqual({ conversationId: "default" });
+  });
+
+  it("applies an answer for the pair it shows and drops another agent's", () => {
+    installApi();
+    const views = createSessionViews(() => "req-1");
+
+    views.watchContext("context", "default", "agent-1");
+
+    // The answer names the other agent's `default`: applying it would put one
+    // agent's figure on a page that cannot claim it.
+    views.receive(
+      viewFrame(
+        contextView({
+          instanceId: "context",
+          revision: 1,
+          epoch: 1,
+          value: contextValue(90_000),
+          conversationId: "default",
+          agentId: "agent-2",
+        }),
+      ),
+    );
+
+    expect(views.getSnapshot().context).toMatchObject({ status: "loading" });
+
+    views.receive(
+      viewFrame(
+        contextView({
+          instanceId: "context",
+          revision: 2,
+          epoch: 1,
+          value: contextValue(10_000),
+          conversationId: "default",
+          agentId: "agent-1",
+        }),
+      ),
+    );
+
+    expect(views.getSnapshot().context).toMatchObject({
+      status: "ready",
+      view: { tokens: 10_000 },
+    });
+  });
+
+  it("drops an answer that names no owner when the panel asked with a pair", () => {
+    installApi();
+    const views = createSessionViews(() => "req-1");
+
+    views.watchContext("context", "default", "agent-1");
+    views.receive(
+      viewFrame(
+        contextView({
+          instanceId: "context",
+          revision: 1,
+          epoch: 1,
+          value: contextValue(10_000),
+          conversationId: "default",
+        }),
+      ),
+    );
+
+    expect(views.getSnapshot().context).toMatchObject({ status: "loading" });
+  });
+
+  it("keeps an id-only subscription working when the answer names no agent", () => {
+    installApi();
+    const views = createSessionViews(() => "req-1");
+
+    views.watchContext("context", "default");
+    views.receive(
+      viewFrame(
+        contextView({
+          instanceId: "context",
+          revision: 1,
+          epoch: 1,
+          value: contextValue(10_000),
+          conversationId: "default",
+        }),
+      ),
+    );
+
+    expect(views.getSnapshot().context).toMatchObject({
+      status: "ready",
+      view: { tokens: 10_000 },
+    });
+  });
+
+  it("reopens the revision floor on a newer connection and never goes back to the old one", () => {
+    installApi();
+    const views = createSessionViews(() => "req-1");
+
+    views.watchContext("context", "default", "agent-1");
+
+    const push = (epoch: number, revision: number, tokens: number): void => {
+      views.receive(
+        viewFrame(
+          contextView({
+            instanceId: "context",
+            revision,
+            epoch,
+            value: contextValue(tokens),
+            conversationId: "default",
+            agentId: "agent-1",
+          }),
+        ),
+      );
+    };
+
+    push(1, 5, 10_000);
+    expect(views.getSnapshot().context).toMatchObject({ view: { tokens: 10_000 } });
+
+    // The new connection numbers its snapshots independently: a lower revision is
+    // still the newest answer on the link that is now open.
+    push(2, 1, 20_000);
+    expect(views.getSnapshot().context).toMatchObject({ view: { tokens: 20_000 } });
+
+    // A late frame from the connection this panel has left never reaches the page,
+    // however new its own revision is.
+    push(1, 9, 30_000);
+    expect(views.getSnapshot().context).toMatchObject({ view: { tokens: 20_000 } });
+
+    // Nor does a lower revision inside the connection already applied.
+    push(2, 0, 40_000);
+    expect(views.getSnapshot().context).toMatchObject({ view: { tokens: 20_000 } });
+  });
+
+  it("forgets the previous owner's reading when only the agent half moves", () => {
+    installApi();
+    const views = createSessionViews(() => "req-1");
+
+    views.watchContext("context", "default", "agent-1");
+    views.receive(
+      viewFrame(
+        contextView({
+          instanceId: "context",
+          revision: 5,
+          epoch: 1,
+          value: contextValue(10_000),
+          conversationId: "default",
+          agentId: "agent-1",
+        }),
+      ),
+    );
+
+    expect(views.getSnapshot().context).toMatchObject({ view: { tokens: 10_000 } });
+
+    // The conversation id did not move; the pair did. The figures on screen
+    // belong to the agent the panel just left.
+    views.watchContext("context", "default", "agent-2");
+
+    expect(views.getSnapshot().context).toMatchObject({ status: "loading" });
+
+    // A late answer for the previous owner is not this pair's reading.
+    views.receive(
+      viewFrame(
+        contextView({
+          instanceId: "context",
+          revision: 6,
+          epoch: 1,
+          value: contextValue(10_000),
+          conversationId: "default",
+          agentId: "agent-1",
+        }),
+      ),
+    );
+
+    expect(views.getSnapshot().context).toMatchObject({ status: "loading" });
+  });
+});

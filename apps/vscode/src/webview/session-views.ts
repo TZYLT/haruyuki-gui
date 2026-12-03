@@ -100,7 +100,11 @@ export interface SessionViewsSnapshot {
    */
   readonly subagents: readonly SubagentEntity[] | null;
   /**
-   * The context pressure of the conversation on screen, as the core published it.
+   * The context pressure of the conversation on screen, for the agent showing it.
+   *
+   * Scoped by the pair rather than the id: every agent calls its primary
+   * conversation `default`, so the id alone does not say whose reading an answer
+   * carries, and an answer naming another owner is dropped.
    *
    * A reading rather than a nullable view, because the page tells five states
    * apart and this store can too: `loading` until the first answer arrives,
@@ -198,15 +202,22 @@ export interface SessionViewsStore {
   /** Release the queue-count subscription, by the id it was opened with. */
   unwatchQueueCount(instanceId: string): void;
   /**
-   * Subscribe the context pressure of the conversation on screen.
+   * Subscribe the context pressure of the conversation on screen, for the agent
+   * that shows it.
    *
    * Its own instance id again, for the same reason the approvals and queue ones
-   * have theirs. A different conversation replaces the subscription, clears the
-   * reading back to `loading`, and only then asks: the figures on screen belong to
-   * the conversation the reader just left, and carrying them over would make an
-   * old reading look like a fresh one.
+   * have theirs. Every agent calls its primary conversation `default`, so the id
+   * alone does not say whose reading an answer carries: the agent travels with
+   * it, and an answer that names another owner is dropped. A caller that names no
+   * agent keeps the id-only request it had before the pair existed.
+   *
+   * A different pair replaces the subscription and clears the reading back to
+   * `loading`, then asks: the figures on screen belong to the pair the reader just
+   * left, and carrying them over would make an old reading look like a fresh one.
+   * The connection epoch is compared as well as the revision, so a frame from a
+   * connection this panel has left never becomes the reading on screen.
    */
-  watchContext(instanceId: string, conversationId: string): void;
+  watchContext(instanceId: string, conversationId: string, agentId?: string): void;
   /** Release the context subscription and forget its reading, by instance id. */
   unwatchContext(instanceId: string): void;
   /** Ask for the reading again, after a failed run. A no-op when unwatched. */
@@ -424,6 +435,25 @@ export function createSessionViews(
    */
   let shownContext: string | null = null;
   /**
+   * The agent the context reading is scoped to, or `null` when the subscription
+   * names none.
+   *
+   * Every agent calls its primary conversation `default`, so the conversation id
+   * alone does not say whose reading an answer carries. A subscription that names
+   * an agent requires the answer to restate it.
+   */
+  let shownContextAgent: string | null = null;
+  /**
+   * The highest revision applied for the context reading, within one connection.
+   *
+   * Kept apart from the per-selector table because the context branch also tracks
+   * the connection epoch: a revision only compares within one connection, and a
+   * reconnect reopens the floor.
+   */
+  let contextSeen = -1;
+  /** The connection generation the newest applied context answer was read in. */
+  let contextEpoch = -1;
+  /**
    * One-shot reads this panel is waiting on, by the id it minted.
    *
    * A map rather than a slot because two reads can be in flight -- a subagent
@@ -533,6 +563,38 @@ export function createSessionViews(
     });
   }
 
+  /**
+   * Apply one pushed context reading, if it answers the pair on screen.
+   *
+   * Two things have to line up: the answer is about the conversation and agent
+   * this panel shows, and it is not older than the answer already applied. The
+   * generation is compared before the revision because the two connections number
+   * their snapshots independently: a late frame from the connection this panel
+   * has left is not news about the reading on screen, however new its own revision
+   * looks, and a first answer from a newer connection reopens the revision floor.
+   *
+   * @param view the narrowed `session.view` body
+   */
+  function applyContext(view: SessionViewBody): void {
+    if (!isContextAnswerOf(view.params, shownContext, shownContextAgent)) return;
+
+    // A frame with no readable generation is read as the generation already
+    // applied, which leaves the revision floor deciding it.
+    const frameEpoch = typeof view.epoch === "number" ? view.epoch : contextEpoch;
+
+    if (frameEpoch < contextEpoch) return;
+    if (frameEpoch === contextEpoch && view.revision < contextSeen) return;
+
+    if (frameEpoch > contextEpoch) {
+      contextEpoch = frameEpoch;
+      contextSeen = -1;
+    }
+
+    contextSeen = view.revision;
+
+    commit({ ...snapshot, context: readContextReading(view) });
+  }
+
   /** Publish a new snapshot, but only when it differs. */ function commit(
     next: SessionViewsSnapshot,
   ): void {
@@ -622,6 +684,16 @@ export function createSessionViews(
         if (owner === null || view.instanceId !== scoped(owner)) return;
       }
 
+      // The context reading is the one branch that also tracks the connection
+      // generation, so it is applied before the per-selector revision floor: an
+      // answer from a newer connection carries a lower revision, and the shared
+      // floor would read that as a reordering.
+      if (view.selector === CONTEXT_VIEW_SELECTOR) {
+        applyContext(view);
+
+        return;
+      }
+
       // A frame older than one already applied is a reordering, not news. The
       // core numbers its frames, but a withheld push and a later one can arrive
       // out of order across a rebuild, and applying the older value would show
@@ -634,18 +706,6 @@ export function createSessionViews(
 
       if (view.selector === RELOAD_SELECTOR) {
         applyReload(view);
-
-        return;
-      }
-
-      if (view.selector === CONTEXT_VIEW_SELECTOR) {
-        // An answer scoped to a conversation this panel has left is one that
-        // overtook the switch. It is dropped, not committed: the figures belong
-        // to a page the reader can no longer see, and they would look exactly
-        // like a fresh reading for the new one.
-        if (!isContextAnswerOf(view.params, shownContext)) return;
-
-        commit({ ...snapshot, context: readContextReading(view) });
 
         return;
       }
@@ -823,22 +883,29 @@ export function createSessionViews(
       });
     },
 
-    watchContext(instanceId: string, conversationId: string): void {
-      const moved = shownContext !== conversationId;
+    watchContext(instanceId: string, conversationId: string, agentId?: string): void {
+      const nextAgentId = agentId ?? null;
+      const moved = shownContext !== conversationId || shownContextAgent !== nextAgentId;
 
       watchedContext = instanceId;
       shownContext = conversationId;
+      shownContextAgent = nextAgentId;
 
-      // A different conversation starts from "no answer yet". Leaving the last
-      // reading in place while the new subscription is answered would show this
-      // reader figures belonging to a conversation they can no longer see, and
-      // they would look exactly like fresh ones.
-      if (moved) commit({ ...snapshot, context: CONTEXT_LOADING });
+      // A different pair starts from "no answer yet": the same conversation id
+      // under another agent is another conversation, and a revision is only
+      // comparable within one subscription. Leaving the last reading in place
+      // while the new subscription is answered would show this reader figures
+      // belonging to a pair they can no longer see, and they would look exactly
+      // like fresh ones.
+      if (moved) {
+        contextSeen = -1;
+        commit({ ...snapshot, context: CONTEXT_LOADING });
+      }
 
       const sent = post("session.subscribe", {
         instanceId,
         selector: CONTEXT_VIEW_SELECTOR,
-        params: { conversationId },
+        params: { conversationId, ...(agentId === undefined ? {} : { agentId }) },
         active: true,
         reqId: newRequestId(),
       });
@@ -854,6 +921,8 @@ export function createSessionViews(
 
       watchedContext = null;
       shownContext = null;
+      shownContextAgent = null;
+      contextSeen = -1;
 
       // Nothing is reporting on a conversation any more, so nothing is known:
       // the skeleton would claim a subscription that is no longer there.
@@ -869,6 +938,7 @@ export function createSessionViews(
     retryContext(instanceId: string): void {
       if (watchedContext !== instanceId || shownContext === null) return;
 
+      contextSeen = -1;
       commit({ ...snapshot, context: CONTEXT_LOADING });
 
       // Re-subscribing the same instance replaces the earlier entry in the core,
@@ -876,7 +946,10 @@ export function createSessionViews(
       const sent = post("session.subscribe", {
         instanceId,
         selector: CONTEXT_VIEW_SELECTOR,
-        params: { conversationId: shownContext },
+        params: {
+          conversationId: shownContext,
+          ...(shownContextAgent === null ? {} : { agentId: shownContextAgent }),
+        },
         active: true,
         reqId: newRequestId(),
       });

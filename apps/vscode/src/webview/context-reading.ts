@@ -83,29 +83,41 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Whether an answer is about the conversation this panel is showing.
+ * Whether an answer is about the conversation, and the agent, this panel shows.
  *
  * The selector is scoped by conversation, so an answer restates the params it was
  * asked with. A frame naming a different conversation is an answer that overtook
  * a switch: applying it would put a stranger's figures on this page, and a wrong
- * number looks exactly like a right one. An answer with no readable scope is left
- * to the value check rather than invented into a mismatch.
+ * number looks exactly like a right one.
+ *
+ * Every agent calls its primary conversation `default`, so the conversation id
+ * alone cannot say whose reading arrived. A caller that names an agent therefore
+ * requires the answer to restate it; an answer with no readable owner is not
+ * applied, because accepting it would attribute a figure the pair never proved.
+ * A caller that names no agent keeps the older id-only rule, so a request written
+ * before the pair existed behaves exactly as it did.
  *
  * @param params the answer's params, as the frame carried them
  * @param conversationId the conversation this panel is showing, or `null`
+ * @param agentId the agent this panel is showing, when it names one
  * @returns whether the answer may be applied
  */
 export function isContextAnswerOf(
   params: Readonly<Record<string, unknown>> | undefined,
   conversationId: string | null,
+  agentId: string | null = null,
 ): boolean {
-  if (params === undefined) return true;
+  if (params === undefined) return agentId === null;
 
   const named = params["conversationId"];
 
-  if (typeof named !== "string" || named === "") return true;
+  if (typeof named === "string" && named !== "" && named !== conversationId) return false;
 
-  return named === conversationId;
+  if (agentId === null) return true;
+
+  const namedAgent = params["agentId"];
+
+  return typeof namedAgent === "string" && namedAgent !== "" && namedAgent === agentId;
 }
 
 /**
