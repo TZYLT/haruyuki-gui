@@ -51,6 +51,7 @@ import type { CommandReply } from "@haruyuki/core";
 import { classifyReloadReply } from "../shared/reload-result.js";
 import { webviewApi } from "./bridge.js";
 import { createPanelCompaction } from "./panel-compaction.js";
+import { createPanelContextPending } from "./panel-context-pending.js";
 import { createPanelModel } from "./panel-model.js";
 import type { SessionViewsSnapshot, SessionViewsStore } from "./session-views.js";
 import { webviewTransport } from "./transport.js";
@@ -313,6 +314,27 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
 
   useEffect(() => () => model?.dispose(), [model]);
 
+  /**
+   * This document's pending-prefix reader, once the host resolved a binding.
+   *
+   * Built per binding rather than per document for the same reason as the model
+   * control: a different agent or conversation is a different scope, and a late
+   * answer to the previous pair's request must not settle a request made for the
+   * new one. With no binding there is no reader, and the page says it has no
+   * route rather than drawing an empty report nobody produced.
+   */
+  const contextPending = useMemo(() => {
+    if (agentId === null || props.conversationId === null) return undefined;
+
+    return createPanelContextPending({
+      post: postRaw,
+      agentId,
+      conversationId: props.conversationId,
+    });
+  }, [agentId, props.conversationId]);
+
+  useEffect(() => () => contextPending?.dispose(), [contextPending]);
+
   useEffect(() => {
     // The answer to a send, or to a draft read. One listener for both because a
     // panel has one page and the kinds do not overlap. Compaction replies are
@@ -329,6 +351,10 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
 
         return;
       }
+
+      // The pending-prefix family names one of its own requests or nothing, so the
+      // reader is offered every message and refuses the ones it does not own.
+      contextPending?.receive(data);
 
       if (
         kind === "conversation.model.result" ||
@@ -422,7 +448,7 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
     return () => {
       globalThis.removeEventListener?.("message", onMessage);
     };
-  }, [compaction, model, share]);
+  }, [compaction, contextPending, model, share]);
 
   useEffect(() => () => compaction.dispose(), [compaction]);
 
@@ -627,10 +653,22 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
       compact,
       reload,
       ...(model === undefined ? {} : { model: model.transport }),
+      ...(contextPending === undefined ? {} : { contextPending: contextPending.transport }),
       ...(files === undefined ? {} : { files }),
       liveDrafts: true,
     }),
-    [props.conversationId, send, stop, readDraft, writeDraft, compact, reload, model, files],
+    [
+      props.conversationId,
+      send,
+      stop,
+      readDraft,
+      writeDraft,
+      compact,
+      reload,
+      model,
+      contextPending,
+      files,
+    ],
   );
 
   return (
