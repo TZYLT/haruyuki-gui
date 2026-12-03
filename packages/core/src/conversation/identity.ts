@@ -124,14 +124,13 @@ const CONVERSATION_LIST_PAGE_SIZE = 50;
 /**
  * Read one page from the engine. The extra row is the lookahead; the last
  * displayed row is the cursor, so the lookahead also appears on the next page.
+ * A scope that only specifies an agent uses the listed conversations directly.
  */
 export async function listConversationPage(
   invoke: (call: CommandCall) => Promise<CommandReply>,
-  primary: ConversationTarget | null,
+  primary: ConversationTarget | { readonly agentId: string } | null,
   after: string | null,
 ): Promise<ListedConversationPage> {
-  const pageSize = after === null ? CONVERSATION_LIST_PAGE_SIZE - 1 : CONVERSATION_LIST_PAGE_SIZE;
-
   try {
     let target = primary;
 
@@ -151,6 +150,11 @@ export async function listConversationPage(
     }
 
     const { agentId } = target;
+    const legacyTarget = "conversationId" in target ? target : null;
+    const pageSize =
+      legacyTarget !== null && after === null
+        ? CONVERSATION_LIST_PAGE_SIZE - 1
+        : CONVERSATION_LIST_PAGE_SIZE;
     const reply = await invoke({
       capability: "conversation.list",
       body: {
@@ -185,7 +189,10 @@ export async function listConversationPage(
       const id = value["id"];
       lastId = id;
 
-      if (id === target.conversationId) continue;
+      if (legacyTarget !== null && id === legacyTarget.conversationId) continue;
+      if (legacyTarget === null && value["agent_id"] !== agentId) {
+        return { ok: false, reason: "The engine returned a conversation for another agent." };
+      }
 
       const title = [value["title"], value["summary"]].find(
         (candidate): candidate is string =>
@@ -200,7 +207,7 @@ export async function listConversationPage(
     }
 
     // Agent-direct mode is addressable even though the engine omits it from the listing.
-    if (after === null) rows.unshift({ ...target, title: null });
+    if (legacyTarget !== null && after === null) rows.unshift({ ...legacyTarget, title: null });
 
     return {
       ok: true,
