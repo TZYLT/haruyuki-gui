@@ -51,7 +51,7 @@ exists for it yet.
   and four text files. Image limits are 4 MiB per image, 8 MiB combined and
   2,000 pixels per side. The combined text limit is 128 KiB.
 
-- **Two composer commands that act on the context window.** In Desktop,
+- **Two composer commands that act on the context window, in both shells.**
   `/context-limit <tokens> [--override]` sets this conversation's maximum
   context window: it changes the engine's setting, writes the result back to
   local state, and the context page shows the new limit without a restart. With
@@ -61,7 +61,9 @@ exists for it yet.
   has not applied. When a question cannot be answered the page says which of the
   four reasons applies — this build cannot ask, the engine did not answer, the
   engine says it does not offer the report, or the memory part could not be read
-  — so none of them is reported as "no changes".
+  — so none of them is reported as "no changes". The desktop shell answers both
+  from its main process, and the VS Code panel now answers both through its core
+  child instead of reporting that this build has no route.
 
 - **The context and cost page shows shapes, not only numbers.** The share of the
   limit is drawn as a bar; the three-part split of the context is drawn as a
