@@ -40,14 +40,35 @@ export interface ConversationStopRequest {
   readonly kind: "conversation.stop";
 }
 
-/** Webview to host: read the draft this panel is typing into. */
+/**
+ * Webview to host: read the draft this panel is typing into.
+ *
+ * Why the ask names itself
+ *   A page can have two reads in flight: a restore still waiting on the disk when
+ *   the reader switches conversation, or a re-render that asks again. The answer
+ *   is a separate message and arrives whenever the disk is done with it, so
+ *   without a name the page can only keep one slot -- and the older answer then
+ *   settles the newer ask. That is how one conversation gets marked "no draft"
+ *   because another conversation had none, and its sentence never comes back.
+ */
 export interface DraftReadRequest {
   readonly kind: "draft.read";
+  /** The ask this is; the answer carries the same name. */
+  readonly requestId: string;
 }
 
-/** Host to webview: the stored draft, `null` for an empty slot, or no text on failure. */
+/**
+ * Host to webview: the answer to one read.
+ *
+ * `text` is the stored draft, `null` for a completed read of none, and absent
+ * when the host could not answer at all. `requestId` names the ask it belongs
+ * to; it is absent only for a read the host could not pair, which is answered
+ * with no text -- the failure shape -- so the page keeps its slot unread and can
+ * ask again instead of recording a claim it never made.
+ */
 export interface DraftReadResult {
   readonly kind: "draft.read.result";
+  readonly requestId?: string;
   readonly text?: string | null;
 }
 
@@ -59,6 +80,9 @@ export interface DraftWriteRequest {
 
 /** The longest draft this host carries; longer text is a panel bug. */
 export const DRAFT_TEXT_LIMIT = 64 * 1024;
+
+/** The longest name a page may give one draft read; longer is a panel bug too. */
+export const DRAFT_READ_ID_LIMIT = 128;
 
 /** The longest message a page may send; the engine's own limits are lower. */
 export const MESSAGE_TEXT_LIMIT = 64 * 1024;
@@ -99,6 +123,32 @@ export function readSendRequest(raw: unknown): ConversationSendRequest | null {
   if (text.length > MESSAGE_TEXT_LIMIT) return null;
 
   return { kind: "conversation.send", text };
+}
+
+/**
+ * Read a draft read request, or `null` when it is not one this host can answer.
+ *
+ * The name is not decoration: it is the only thing that pairs an answer with the
+ * ask it belongs to. A request without a usable one is therefore not a question
+ * the host can answer, and is refused here rather than answered into the dark --
+ * the page has no slot to put such an answer in.
+ *
+ * @param raw the untrusted message
+ * @returns the request, when it carries a name
+ */
+export function readDraftRead(raw: unknown): DraftReadRequest | null {
+  if (typeof raw !== "object" || raw === null) return null;
+
+  const record = raw as Record<string, unknown>;
+
+  if (record["kind"] !== "draft.read") return null;
+
+  const requestId = record["requestId"];
+
+  if (typeof requestId !== "string" || requestId === "") return null;
+  if (requestId.length > DRAFT_READ_ID_LIMIT) return null;
+
+  return { kind: "draft.read", requestId };
 }
 
 /**

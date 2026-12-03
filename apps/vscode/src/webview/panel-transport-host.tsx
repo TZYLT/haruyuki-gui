@@ -8,10 +8,14 @@
  *   itself would have to know that vocabulary, and it would be the only page that
  *   did.
  *
- * Why the answers are matched by kind and not by a request id
- *   There is at most one draft and at most one send in flight per panel: the
- *   composer disables itself while sending, and the box holds one draft. A
- *   correlation id would be a second way to lose an answer.
+ * Why the draft read names itself and the send does not
+ *   The composer disables itself while sending, so at most one send is in flight
+ *   per panel and its answer can be matched by kind. A draft read cannot make that
+ *   promise: a restore that is still on the disk when the reader switches
+ *   conversation, or a re-render that asks again, leaves two asks in flight. A
+ *   single slot then hands the older answer to the newer ask -- one conversation
+ *   marked "no draft" because another had none -- so each read is named and its
+ *   answer carries the name back.
  *
  * Why a missing send answer is not a timeout
  *   The host may legitimately never answer a send -- the panel can be closed while
@@ -101,10 +105,14 @@ const NO_VIEWS: Pick<SessionViewsStore, "getSnapshot" | "subscribe"> = {
 type ChatMessage =
   | { readonly kind: "conversation.send"; readonly text: string }
   | { readonly kind: "conversation.stop" }
-  | { readonly kind: "draft.read" }
+  | { readonly kind: "draft.read"; readonly requestId: string }
   | { readonly kind: "draft.write"; readonly text: string }
   | { readonly kind: "conversation.send.result"; readonly outcome: SendOutcome }
-  | { readonly kind: "draft.read.result"; readonly text: string | null };
+  | {
+      readonly kind: "draft.read.result";
+      readonly requestId?: string;
+      readonly text?: string | null;
+    };
 
 /** Props of {@link PanelTransportHost}. */
 export interface PanelTransportHostProps {
@@ -138,6 +146,27 @@ function post(message: ChatMessage): void {
 }
 
 /**
+ * The last number this document gave a draft read.
+ *
+ * A document's reads are what the names have to be unique among, and the counter
+ * outlives a remount of the provider so a name is never handed out twice in the
+ * same document -- an answer to the first mount's ask must not settle the second
+ * mount's.
+ */
+let draftReadSeq = 0;
+
+/**
+ * Name one draft read.
+ *
+ * @returns a name no earlier read in this document used
+ */
+function mintDraftReadId(): string {
+  draftReadSeq += 1;
+
+  return `draft-read-${draftReadSeq}`;
+}
+
+/**
  * Provide the conversation page's transport inside a panel.
  *
  * @param props the conversation and the subtree
@@ -157,17 +186,28 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
   const pendingSend = useRef<((outcome: SendOutcome) => void)[]>([]);
 
   /**
-   * The draft read that is waiting, if one is.
+   * The draft reads this page is waiting on, by the name each ask gave itself.
+   *
+   * A map rather than one slot: a restore can still be on the disk when the
+   * reader switches conversation, so two asks can be in flight. One slot let the
+   * older answer settle the newer ask -- a conversation marked as having no draft
+   * because a different one had none, and the newer answer then thrown away
+   * because the slot it belonged to was already spent.
    *
    * Both halves are kept because "the host could not read the store" is not
    * "there is no stored draft": the page records the second as a fact about the
    * conversation, and a failure recorded that way would keep a sentence the
    * reader still has on disk from ever being handed back.
    */
-  const pendingDraft = useRef<{
-    readonly resolve: (text: string | null) => void;
-    readonly reject: (error: Error) => void;
-  } | null>(null);
+  const pendingReads = useRef<
+    Map<
+      string,
+      {
+        readonly resolve: (text: string | null) => void;
+        readonly reject: (error: Error) => void;
+      }
+    >
+  >(new Map());
 
   /** The store the advertisement arrives through; a no-op one when absent. */
   const views = props.sessionViews ?? NO_VIEWS;
@@ -268,10 +308,22 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
       }
 
       if (kind === "draft.read.result") {
-        const loaded = (data as { text?: unknown }).text;
-        const settle = pendingDraft.current;
+        const { requestId, text: loaded } = data as {
+          readonly requestId?: unknown;
+          readonly text?: unknown;
+        };
 
-        pendingDraft.current = null;
+        // An answer that names no ask this document made is not this document's
+        // answer: the ask was cancelled by a re-bind, or belongs to a page that is
+        // gone. Dropping it is what keeps it from filling the box the reader is
+        // typing in now, and is why the name is read before the text is.
+        if (typeof requestId !== "string") return;
+
+        const settle = pendingReads.current.get(requestId);
+
+        if (settle === undefined) return;
+
+        pendingReads.current.delete(requestId);
 
         // A string is the stored text and `null` is a completed read of none.
         // Anything else -- including a message that lost its `text` entirely, or
@@ -279,8 +331,8 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
         // could not answer. Rejecting leaves the page's slot unread, which is the
         // truth, and keeps the draft that is still on disk restorable; resolving
         // `null` here would mark the conversation as having no draft at all.
-        if (typeof loaded === "string" || loaded === null) settle?.resolve(loaded);
-        else settle?.reject(new Error("the panel could not read the stored draft"));
+        if (typeof loaded === "string" || loaded === null) settle.resolve(loaded);
+        else settle.reject(new Error("the panel could not read the stored draft"));
       }
     };
 
@@ -321,8 +373,12 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
     if (api === null) return Promise.resolve(null);
 
     return new Promise<string | null>((resolve, reject) => {
-      pendingDraft.current = { resolve, reject };
-      api.postMessage({ kind: "draft.read" });
+      const requestId = mintDraftReadId();
+
+      // Registered before the ask leaves, so an answer that comes back in the
+      // same tick already has its slot.
+      pendingReads.current.set(requestId, { resolve, reject });
+      api.postMessage({ kind: "draft.read", requestId });
     });
   }, []);
 

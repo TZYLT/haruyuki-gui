@@ -41,6 +41,34 @@ function fromHost(data: unknown): void {
   });
 }
 
+/**
+ * The draft reads this page posted, in order.
+ *
+ * @returns each ask, with the name it gave itself
+ */
+function draftAsks(): { readonly requestId?: string }[] {
+  return posted.filter(
+    (message): message is { readonly requestId?: string } =>
+      typeof message === "object" &&
+      message !== null &&
+      (message as { kind?: unknown }).kind === "draft.read",
+  );
+}
+
+/**
+ * Let everything an answer scheduled run.
+ *
+ * A promise's callbacks are microtasks; this waits one macrotask turn, which is
+ * after all of them, without depending on a timer inside the provider.
+ *
+ * @returns a promise settled after the queued callbacks
+ */
+function settleQueued(): Promise<void> {
+  return new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
 /** A child that exposes the transport's four verbs as buttons. */
 function Probe(props: {
   readonly onSend: (text: string) => Promise<SendOutcome>;
@@ -195,10 +223,12 @@ describe("the panel's transport", () => {
     const verbs = mount();
 
     const pending = verbs.read("conv-1");
+    const ask = draftAsks()[0];
 
-    expect(posted).toEqual([{ kind: "draft.read" }]);
+    // The ask names itself, and the name is what pairs the answer with it.
+    expect(typeof ask?.requestId).toBe("string");
 
-    fromHost({ kind: "draft.read.result", text: "half a sentence" });
+    fromHost({ kind: "draft.read.result", requestId: ask?.requestId, text: "half a sentence" });
 
     await expect(pending).resolves.toBe("half a sentence");
   });
@@ -208,7 +238,7 @@ describe("the panel's transport", () => {
 
     const pending = verbs.read("conv-1");
 
-    fromHost({ kind: "draft.read.result", text: null });
+    fromHost({ kind: "draft.read.result", requestId: draftAsks()[0]?.requestId, text: null });
 
     await expect(pending).resolves.toBeNull();
   });
@@ -222,7 +252,7 @@ describe("the panel's transport", () => {
     // is `text: null`, so this must stay apart from it: the page records `null`
     // as a fact and would never ask again, which is how a stored sentence stays
     // lost while it is still on disk.
-    fromHost({ kind: "draft.read.result" });
+    fromHost({ kind: "draft.read.result", requestId: draftAsks()[0]?.requestId });
 
     await expect(pending).rejects.toThrow("could not read");
   });
@@ -243,6 +273,131 @@ describe("the panel's transport", () => {
     // Nothing to wait for: the turn ends when the engine says so, and the page
     // learns that from the frames it receives.
     expect(posted).toEqual([{ kind: "conversation.stop" }]);
+  });
+});
+
+/**
+ * Two reads started from one page, as a reader switching conversations makes.
+ *
+ * @returns both promises and the names the two asks posted
+ */
+function twoReads(): {
+  readonly first: Promise<string | null>;
+  readonly second: Promise<string | null>;
+  readonly firstName: string | undefined;
+  readonly secondName: string | undefined;
+} {
+  const verbs = mount();
+  const first = verbs.read("conv-a");
+  const second = verbs.read("conv-b");
+  const asks = draftAsks();
+
+  return {
+    first,
+    second,
+    firstName: asks[0]?.requestId,
+    secondName: asks[1]?.requestId,
+  };
+}
+
+describe("a draft read that is still in flight", () => {
+  it("keeps the newer read waiting when the older ask's answer lands", async () => {
+    const { first, second, firstName, secondName } = twoReads();
+    let secondAnswer: string | null | undefined;
+
+    void second.then((text) => {
+      secondAnswer = text;
+    });
+
+    // The reader moved to another conversation, and the answer to the read it
+    // left behind arrives. It is the previous slot's sentence; handing it to the
+    // slot the page is showing now would fill one conversation's box with
+    // another's text.
+    fromHost({ kind: "draft.read.result", requestId: firstName, text: "A's sentence" });
+
+    await settleQueued();
+
+    expect(secondAnswer).toBeUndefined();
+
+    fromHost({ kind: "draft.read.result", requestId: secondName, text: "B's sentence" });
+
+    await expect(second).resolves.toBe("B's sentence");
+    await expect(first).resolves.toBe("A's sentence");
+  });
+
+  it("does not record the newer read as having no draft when the older one found none", async () => {
+    const { second, firstName, secondName } = twoReads();
+    let secondAnswer: string | null | undefined;
+
+    void second.then((text) => {
+      secondAnswer = text;
+    });
+
+    // An empty answer to the old ask is a fact about the old slot. Recording it
+    // against the new one marks that conversation as read-and-empty, and the
+    // sentence still on disk for it is then never handed back.
+    fromHost({ kind: "draft.read.result", requestId: firstName, text: null });
+
+    await settleQueued();
+
+    expect(secondAnswer).toBeUndefined();
+
+    fromHost({ kind: "draft.read.result", requestId: secondName, text: "B's sentence" });
+
+    await expect(second).resolves.toBe("B's sentence");
+  });
+
+  it("does not turn the older ask's failed read into the newer ask's failure", async () => {
+    const { first, second, firstName, secondName } = twoReads();
+    let failed = false;
+
+    // Both halves are observed from the moment the answers can arrive: the old
+    // read's rejection belongs to the old read, and must not be left as an
+    // unhandled one while the new read waits.
+    void second.catch(() => {
+      failed = true;
+    });
+    const firstAnswered = expect(first).rejects.toThrow("could not read");
+
+    // The host could not answer the old ask: no text at all. That rejection is
+    // the old read's, and B's own answer still has to arrive and fill the box.
+    fromHost({ kind: "draft.read.result", requestId: firstName });
+
+    await settleQueued();
+
+    expect(failed).toBe(false);
+
+    fromHost({ kind: "draft.read.result", requestId: secondName, text: "B's sentence" });
+
+    await expect(second).resolves.toBe("B's sentence");
+    await firstAnswered;
+  });
+
+  it("ignores an answer that names no ask this document made", async () => {
+    const verbs = mount();
+    const pending = verbs.read("conv-1");
+    const ask = draftAsks()[0];
+    let answer: string | null | undefined;
+
+    void pending.then((text) => {
+      answer = text;
+    });
+
+    // Neither an unknown name nor no name at all is this document's answer.
+    fromHost({
+      kind: "draft.read.result",
+      requestId: "a-read-from-another-document",
+      text: "not mine",
+    });
+    fromHost({ kind: "draft.read.result", text: "still not mine" });
+
+    await settleQueued();
+
+    expect(answer).toBeUndefined();
+
+    fromHost({ kind: "draft.read.result", requestId: ask?.requestId, text: "mine" });
+
+    await expect(pending).resolves.toBe("mine");
   });
 });
 

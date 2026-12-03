@@ -52,7 +52,7 @@ import { instanceSlot } from "./page-posters.js";
 import type { ShellLog } from "./log.js";
 import type { DisplayPrefsPublished, StatusMessage } from "./panel-messages.js";
 import { reloadStateOf, type PanelReloadSync } from "./reload-sync.js";
-import { isKind, readDraftWrite, readSendRequest } from "./chat-messages.js";
+import { isKind, readDraftRead, readDraftWrite, readSendRequest } from "./chat-messages.js";
 
 /** What the assembly hands over; none of it belongs to one page. */
 export interface PageLinkDeps {
@@ -410,17 +410,33 @@ export function createPageLink(
     }
 
     if (isKind(raw, "draft.read")) {
+      const ask = readDraftRead(raw);
+
+      // A read this host cannot name is a read it cannot answer: the page pairs
+      // answers by name, so a text posted here would land in whichever slot the
+      // page happens to be waiting on. The failure shape is the honest answer --
+      // no text, so the page keeps its slot unread and can ask again.
+      if (ask === null) {
+        post({ kind: "draft.read.result" });
+
+        return;
+      }
+
       const target = deps.conversation.identity;
       const reading =
         deps.draftSync === undefined
           ? deps.chat?.readDraft()
           : deps.draftSync.read(target, draftReader);
+      // Every answer names the ask it belongs to, including the one that could
+      // not be answered: a document can have two reads in flight across a
+      // re-bind, and an answer that arrived after the reader moved on must be
+      // recognizable as the old ask's rather than taken for the new one's.
       void reading
         ?.then((text) => {
-          if (!closed) post({ kind: "draft.read.result", text });
+          if (!closed) post({ kind: "draft.read.result", requestId: ask.requestId, text });
         })
         .catch(() => {
-          if (!closed) post({ kind: "draft.read.result" });
+          if (!closed) post({ kind: "draft.read.result", requestId: ask.requestId });
         });
 
       return;

@@ -147,6 +147,30 @@ function draftAnswers(panel: FakePanel): unknown[] {
   return postedOf(panel, "draft.read.result").map((message) => message["text"]);
 }
 
+/** The names those answers carried back, in order. */
+function draftAnswerNames(panel: FakePanel): unknown[] {
+  return postedOf(panel, "draft.read.result").map((message) => message["requestId"]);
+}
+
+/** How many reads this file has asked under, so every name is fresh. */
+let draftReadSeq = 0;
+
+/**
+ * Ask one document for its draft, under a name the answer has to carry back.
+ *
+ * @param panel the editor's panel double
+ * @returns the name the ask was posted with
+ */
+function askDraftRead(panel: FakePanel): string {
+  draftReadSeq += 1;
+
+  const requestId = `read-${draftReadSeq}`;
+
+  panel.fireMessage({ kind: "draft.read", requestId });
+
+  return requestId;
+}
+
 /** The state a document would have kept for the restored conversation. */
 function savedState(): Record<string, unknown> {
   return {
@@ -352,11 +376,15 @@ describe("the draft a restored panel reads back", () => {
     expect(postedOf(panel, "panel.restoreRefused")).toHaveLength(0);
     expect(lines).not.toContain("PANEL_LINK_FAILED");
 
-    panel.fireMessage({ kind: "draft.read" });
+    const ask = askDraftRead(panel);
 
     await vi.waitFor(() => {
       expect(draftAnswers(panel)).toEqual([FIXTURE_DRAFT]);
     });
+
+    // The answer names the ask it belongs to, which is what lets the page keep
+    // two reads apart.
+    expect(draftAnswerNames(panel)).toEqual([ask]);
 
     // The read is a read: the file is byte-for-byte the entry it answered from.
     expect(draftsOnDisk(file).drafts[key]?.text).toBe(FIXTURE_DRAFT);
@@ -391,7 +419,7 @@ describe("the draft a restored panel reads back", () => {
     // The reconnect reached the shell's own command, then the original target.
     expect(commands.calls.map((call) => call.command)).toContain(COMMAND_RECONNECT);
 
-    panel.fireMessage({ kind: "draft.read" });
+    askDraftRead(panel);
 
     await vi.waitFor(() => {
       expect(draftAnswers(panel)).toEqual([FIXTURE_DRAFT]);
@@ -408,14 +436,14 @@ describe("the draft a restored panel reads back", () => {
 
     await restore.serializer.deserializeWebviewPanel(panel as never, savedState());
 
-    panel.fireMessage({ kind: "draft.read" });
+    askDraftRead(panel);
 
     await vi.waitFor(() => {
       expect(draftAnswers(panel)).toEqual([FIXTURE_DRAFT]);
     });
 
     panel.fireMessage({ kind: "ready" });
-    panel.fireMessage({ kind: "draft.read" });
+    askDraftRead(panel);
 
     // A `ready` re-sends the identity; it does not touch the stored draft.
     await vi.waitFor(() => {
@@ -439,7 +467,7 @@ describe("the draft a restored panel reads back", () => {
 
     await restore.serializer.deserializeWebviewPanel(panel as never, savedState());
 
-    panel.fireMessage({ kind: "draft.read" });
+    askDraftRead(panel);
 
     await vi.waitFor(() => {
       expect(draftAnswers(panel)).toEqual([null]);
@@ -456,7 +484,7 @@ describe("the draft a restored panel reads back", () => {
 
     await restore.serializer.deserializeWebviewPanel(panel as never, savedState());
 
-    panel.fireMessage({ kind: "draft.read" });
+    askDraftRead(panel);
 
     await vi.waitFor(() => {
       expect(draftAnswers(panel)).toEqual([FIXTURE_DRAFT]);
@@ -465,7 +493,7 @@ describe("the draft a restored panel reads back", () => {
     // History and the draft are two reads of one document; a page that read its
     // conversation first must still find the box it left behind.
     panel.fireMessage({ kind: "conversation.history.request", requestId: "h-1", before: null });
-    panel.fireMessage({ kind: "draft.read" });
+    askDraftRead(panel);
 
     await vi.waitFor(() => {
       expect(draftAnswers(panel)).toEqual([FIXTURE_DRAFT, FIXTURE_DRAFT]);
@@ -482,7 +510,7 @@ describe("the draft a restored panel reads back", () => {
 
     await restore.serializer.deserializeWebviewPanel(panel as never, savedState());
 
-    panel.fireMessage({ kind: "draft.read" });
+    const failedAsk = askDraftRead(panel);
 
     // The read reached the store and could not be answered. The file itself is
     // untouched: the sentence is still the reader's, and the next read hands it
@@ -491,13 +519,20 @@ describe("the draft a restored panel reads back", () => {
       expect(postedOf(panel, "draft.read.result")).toHaveLength(1);
     });
 
+    // The failure is still this ask's answer, and still not a claim that the
+    // conversation has no draft: no text, but the name it was asked under.
+    expect(draftAnswers(panel)).toEqual([undefined]);
+    expect(draftAnswerNames(panel)).toEqual([failedAsk]);
+
     expect(draftsOnDisk(file).drafts[key]?.text).toBe(FIXTURE_DRAFT);
 
-    panel.fireMessage({ kind: "draft.read" });
+    const retry = askDraftRead(panel);
 
     await vi.waitFor(() => {
       expect(draftAnswers(panel).at(-1)).toBe(FIXTURE_DRAFT);
     });
+
+    expect(draftAnswerNames(panel).at(-1)).toBe(retry);
   });
 
   it("drops a disk answer when the host moved to another home while reading", async () => {
@@ -520,13 +555,17 @@ describe("the draft a restored panel reads back", () => {
     // before the store answers. The answer names the previous home, so it must
     // not settle into a document that now belongs to the new one -- the same
     // conversation id names a different conversation there.
-    panel.fireMessage({ kind: "draft.read" });
+    const ask = askDraftRead(panel);
     home = `${HOME}/other-home`;
     releaseLoad();
 
     await vi.waitFor(() => {
       expect(draftAnswers(panel)).toEqual([null]);
     });
+
+    // The dropped answer is still this ask's answer, and still says nothing
+    // against the disk: the page keeps its slot unread and can ask again.
+    expect(draftAnswerNames(panel)).toEqual([ask]);
 
     expect(draftsOnDisk(file).drafts[key]?.text).toBe(FIXTURE_DRAFT);
   });
@@ -543,7 +582,7 @@ describe("the draft a restored panel reads back", () => {
 
     await restore.serializer.deserializeWebviewPanel(panel as never, savedState());
 
-    panel.fireMessage({ kind: "draft.read" });
+    const ask = askDraftRead(panel);
 
     // The panel moves to another agent's conversation while the store is busy.
     // The answer was keyed for the pair the read started on, so it belongs to a
@@ -554,6 +593,8 @@ describe("the draft a restored panel reads back", () => {
     await vi.waitFor(() => {
       expect(draftAnswers(panel)).toEqual([null]);
     });
+
+    expect(draftAnswerNames(panel)).toEqual([ask]);
 
     expect(draftsOnDisk(file).drafts[key]?.text).toBe(FIXTURE_DRAFT);
   });
@@ -574,7 +615,7 @@ describe("the draft a restored panel reads back", () => {
 
     await restore.serializer.deserializeWebviewPanel(panel as never, savedState());
 
-    panel.fireMessage({ kind: "draft.read" });
+    const ask = askDraftRead(panel);
 
     // A child restart moves the generation inside the same home and leaves the
     // file alone: the read that outlived it is still this conversation's draft.
@@ -584,6 +625,8 @@ describe("the draft a restored panel reads back", () => {
     await vi.waitFor(() => {
       expect(draftAnswers(panel)).toEqual([FIXTURE_DRAFT]);
     });
+
+    expect(draftAnswerNames(panel)).toEqual([ask]);
 
     expect(draftsOnDisk(file).drafts[key]?.text).toBe(FIXTURE_DRAFT);
   });
@@ -596,12 +639,65 @@ describe("the draft a restored panel reads back", () => {
 
     await restore.serializer.deserializeWebviewPanel(panel as never, savedState());
 
-    panel.fireMessage({ kind: "draft.read" });
+    const ask = askDraftRead(panel);
 
     await vi.waitFor(() => {
       expect(draftAnswers(panel)).toEqual([null]);
     });
 
+    expect(draftAnswerNames(panel)).toEqual([ask]);
+
     expect(draftsOnDisk(file).drafts[key]?.text).toBe(FIXTURE_DRAFT);
+  });
+
+  it("names each answer when two reads are in flight at once", async () => {
+    const root = makeRoot();
+    const file = seedDraft(root, key);
+    let releaseLoad: () => void = () => undefined;
+    const holdLoad = new Promise<void>((resolve) => {
+      releaseLoad = resolve;
+    });
+    const { restore } = harness(root, { holdLoad });
+    const panel = makeRestoredPanel();
+
+    await restore.serializer.deserializeWebviewPanel(panel as never, savedState());
+
+    // The page re-binds while its first read is still on the disk, so two asks
+    // are in flight. The store answers both, and each answer has to name the ask
+    // it belongs to: an answer the reader has already left must not be read as
+    // the answer to the read that replaced it.
+    const first = askDraftRead(panel);
+    const second = askDraftRead(panel);
+
+    releaseLoad();
+
+    await vi.waitFor(() => {
+      expect(postedOf(panel, "draft.read.result")).toHaveLength(2);
+    });
+
+    expect([...draftAnswerNames(panel)].sort()).toEqual([first, second].sort());
+    expect(draftAnswers(panel)).toEqual([FIXTURE_DRAFT, FIXTURE_DRAFT]);
+    expect(draftsOnDisk(file).drafts[key]?.text).toBe(FIXTURE_DRAFT);
+  });
+
+  it("answers a read that cannot name itself with the failure shape", async () => {
+    const root = makeRoot();
+    seedDraft(root, key);
+    const { restore } = harness(root);
+    const panel = makeRestoredPanel();
+
+    await restore.serializer.deserializeWebviewPanel(panel as never, savedState());
+
+    // A read with no name cannot be paired with anything the page is waiting on,
+    // so the only honest answer is the failure shape: no text, which leaves the
+    // page's slot unread and retriable rather than filled from nowhere.
+    panel.fireMessage({ kind: "draft.read" });
+
+    await vi.waitFor(() => {
+      expect(postedOf(panel, "draft.read.result")).toHaveLength(1);
+    });
+
+    expect(draftAnswers(panel)).toEqual([undefined]);
+    expect(draftAnswerNames(panel)).toEqual([undefined]);
   });
 });
