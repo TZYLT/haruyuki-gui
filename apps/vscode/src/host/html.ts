@@ -72,8 +72,8 @@ export function createWebviewCsp(cspSource: string): string {
   ].join("; ");
 }
 
-/** The relative reference the bundler writes for its own assets. */
-const RELATIVE_ASSET = /(\b(?:src|href))="\.\/([^"]+)"/g;
+/** Vite's references from root and nested HTML entries to the shared asset directory. */
+const RELATIVE_ASSET = /(\b(?:src|href))="\.\.?\/(assets\/[^"]+)"/g;
 
 /** The document's opening element, which is where the injected attributes go. */
 const DOCUMENT_OPEN = /<html(\s[^>]*)?>/i;

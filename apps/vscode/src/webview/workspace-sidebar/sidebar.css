@@ -1,0 +1,296 @@
+/*
+ * The mixed sidebar's layout.
+ *
+ * This file is the document's own sheet, so it may lay the surface out but not
+ * invent a theme: every colour, size, space and radius comes from the shared
+ * token layer, which the entry installs and the VS Code adapter fills from the
+ * editor's variables. A literal here would be a second palette that a theme
+ * switch cannot reach.
+ *
+ * The four layouts the component documents are visible in the rules below:
+ * loading (`aria-busy` skeletons), ready, empty (a status sentence instead of an
+ * identity), and error (the shared error block). The narrow rule at the end is
+ * not a second layout: it stacks the band so the same content keeps its reading
+ * order in a view dragged to its minimum width.
+ */
+
+.hz-workspace-sidebar {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  min-width: var(--ui-space-0);
+  padding: var(--ui-space-3);
+  color: var(--ui-color-neutral-1);
+  background-color: var(--ui-color-surface-1);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+}
+
+/* --------------------------------------------------------------- agent --- */
+
+.hz-workspace-sidebar__agent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-width: var(--ui-space-0);
+}
+
+.hz-workspace-sidebar__agent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  min-width: var(--ui-space-0);
+}
+
+.hz-workspace-sidebar__agent-heading {
+  margin: var(--ui-space-0);
+  color: var(--ui-color-neutral-1);
+  font-size: var(--ui-font-size-3);
+  font-weight: var(--ui-font-weight-3);
+}
+
+.hz-workspace-sidebar__agent-name {
+  margin: var(--ui-space-0);
+  min-width: var(--ui-space-0);
+  overflow: hidden;
+  color: var(--ui-color-neutral-1);
+  font-size: var(--ui-font-size-3);
+  font-weight: var(--ui-font-weight-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hz-workspace-sidebar__agent-description {
+  margin: var(--ui-space-0);
+  overflow: hidden;
+  color: var(--ui-color-neutral-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hz-workspace-sidebar__status {
+  margin: var(--ui-space-0);
+  color: var(--ui-color-neutral-2);
+}
+
+.hz-workspace-sidebar__switch {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: var(--ui-space-1);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-2);
+  color: var(--ui-color-neutral-2);
+  background-color: transparent;
+  cursor: pointer;
+}
+
+.hz-workspace-sidebar__switch:hover {
+  color: var(--ui-color-neutral-1);
+  background-color: var(--ui-color-surface-2);
+}
+
+.hz-workspace-sidebar__switch:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: 2px;
+}
+
+.hz-workspace-sidebar__failure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-width: var(--ui-space-0);
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-color-danger-1);
+  border-radius: var(--ui-radius-2);
+  color: var(--ui-color-neutral-1);
+  background-color: var(--ui-color-danger-2);
+}
+
+.hz-workspace-sidebar__failure-title {
+  margin: var(--ui-space-0);
+  font-weight: var(--ui-font-weight-3);
+}
+
+.hz-workspace-sidebar__failure-detail {
+  margin: var(--ui-space-0);
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+  overflow-wrap: anywhere;
+}
+
+/* ---------------------------------------------------------------- band --- */
+
+.hz-workspace-sidebar__band {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ui-space-2) var(--ui-space-4);
+  margin: var(--ui-space-0);
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-2);
+  background-color: var(--ui-color-surface-2);
+}
+
+.hz-workspace-sidebar__band-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-0);
+  min-width: var(--ui-space-0);
+}
+
+.hz-workspace-sidebar__band-label {
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+}
+
+.hz-workspace-sidebar__band-value {
+  margin: var(--ui-space-0);
+  overflow: hidden;
+  color: var(--ui-color-neutral-1);
+  font-size: var(--ui-font-size-2);
+  font-weight: var(--ui-font-weight-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The permission cell can carry a sentence explaining why it has no control, so
+   it wraps where the other cells truncate a single figure. */
+.hz-workspace-sidebar__band-value--permission {
+  white-space: normal;
+}
+
+.hz-workspace-sidebar__permission {
+  justify-content: flex-start;
+  padding-inline: var(--ui-space-0);
+}
+
+/* The host's own sentence when a permission request could not open its target.
+   It sits below the band, at the cell it belongs to, rather than in a dialog or
+   a second page. */
+.hz-workspace-sidebar__receipt {
+  margin: var(--ui-space-0);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border-inline-start: 1px solid var(--ui-color-warning-1);
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+  overflow-wrap: anywhere;
+}
+
+/* --------------------------------------------------------------- pages --- */
+
+.hz-workspace-sidebar__pages,
+.hz-workspace-sidebar__external {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-width: var(--ui-space-0);
+}
+
+.hz-workspace-sidebar__section-title {
+  margin: var(--ui-space-0);
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+  font-weight: var(--ui-font-weight-2);
+  text-transform: uppercase;
+  letter-spacing: var(--ui-font-letterSpacing-2);
+}
+
+.hz-workspace-sidebar__entry-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  margin: var(--ui-space-0);
+  padding: var(--ui-space-0);
+  list-style: none;
+}
+
+.hz-workspace-sidebar__entry-item {
+  min-width: var(--ui-space-0);
+}
+
+.hz-workspace-sidebar__entry {
+  display: flex;
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-1) var(--ui-space-2);
+  width: 100%;
+  min-width: var(--ui-space-0);
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-2);
+  color: var(--ui-color-neutral-1);
+  background-color: transparent;
+  font: inherit;
+  text-align: start;
+}
+
+button.hz-workspace-sidebar__entry {
+  cursor: pointer;
+}
+
+button.hz-workspace-sidebar__entry:hover {
+  background-color: var(--ui-color-surface-2);
+}
+
+button.hz-workspace-sidebar__entry:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: 2px;
+}
+
+.hz-workspace-sidebar__entry-item--unavailable .hz-workspace-sidebar__entry {
+  color: var(--ui-color-neutral-2);
+}
+
+.hz-workspace-sidebar__entry-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--ui-color-neutral-2);
+}
+
+.hz-workspace-sidebar__entry-title {
+  flex: 1 1 auto;
+  min-width: var(--ui-space-0);
+  overflow-wrap: anywhere;
+}
+
+.hz-workspace-sidebar__entry-reason {
+  box-sizing: border-box;
+  width: 100%;
+  margin: var(--ui-space-0);
+  padding-inline-start: var(--ui-space-6);
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+  overflow-wrap: anywhere;
+}
+
+/* The external action sits below a rule rather than in the page list: it is an
+   action the host performs, not a page the panel draws. */
+.hz-workspace-sidebar__external {
+  padding-top: var(--ui-space-3);
+  border-top: 1px solid var(--ui-color-neutral-3);
+}
+
+/* -------------------------------------------------------------- narrow --- */
+
+/*
+ * A sidebar dragged to its minimum width. The band becomes one column so its
+ * labels and figures keep their reading order instead of being squeezed into
+ * two cells narrower than their content; everything else already truncates.
+ */
+@media (max-width: 15rem) {
+  .hz-workspace-sidebar {
+    gap: var(--ui-space-3);
+    padding: var(--ui-space-3);
+  }
+
+  .hz-workspace-sidebar__band {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

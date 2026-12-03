@@ -31,7 +31,13 @@ export default defineConfig({
     minify: true,
     sourcemap: true,
     rollupOptions: {
-      input: path.resolve(import.meta.dirname, "src/webview/index.html"),
+      input: {
+        panel: path.resolve(import.meta.dirname, "src/webview/index.html"),
+        workspaceSidebar: path.resolve(
+          import.meta.dirname,
+          "src/webview/workspace-sidebar/index.html",
+        ),
+      },
       output: {
         entryFileNames: "assets/[name]-[hash].js",
         chunkFileNames: "assets/[name]-[hash].js",

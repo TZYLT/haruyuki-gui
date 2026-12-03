@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-contrast="normal">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Haruyuki</title>
+    <!--
+      The sidebar webview's HTML template. The bundler treats this file as one
+      entry among the panel's entries, and the extension host serves it into a
+      webview view; everything visible comes from the bundle, so the document has
+      no inline script and no inline style of its own.
+
+      No CSP meta tag here on purpose. The view's Content-Security-Policy is
+      injected by the host side that resolves the view, because that is the only
+      place that knows the view's origin and its resource roots; a second copy
+      written here would silently diverge from it.
+
+      The asset references are relative and the host rewrites them: a nested
+      template is emitted under `workspace-sidebar/`, so its hashed script and
+      stylesheet live one directory up under `assets/`. The host resolves both
+      `./assets` and `../assets` against the shared webview root, never against a
+      path supplied by a message.
+
+      The `#root` id is the contract with the entry module (`main.tsx`); it is
+      the only element this document names.
+
+      The two theme attributes are the light/normal default, not a decision: the
+      entry module overwrites them from the editor's own class before the first
+      paint. Declaring them here only means a document that somehow renders
+      before that code runs is still a themed one rather than an unstyled view.
+    -->
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

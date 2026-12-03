@@ -218,6 +218,15 @@ describe("panel document", () => {
     expect(opening.match(/\blang=/g)).toHaveLength(1);
   });
 
+  it("resolves assets from a nested entry against the same webview resource root", () => {
+    const template = TEMPLATE.replaceAll('"./assets/', '"../assets/');
+    const html = createWebviewHtml({ ...OPTIONS, template, pageId: "workspace" });
+
+    expect(html).toContain(`src="${CSP_SOURCE}/dist/webview/assets/index-abcdef12.js"`);
+    expect(html).toContain(`href="${CSP_SOURCE}/dist/webview/assets/index-abcdef12.css"`);
+    expect(html).not.toContain('"../assets/');
+  });
+
   it("refuses a template it cannot render instead of shipping a blank panel", () => {
     expect(() => createWebviewHtml({ ...OPTIONS, template: "<html><body></body></html>" })).toThrow(
       /#root/,
