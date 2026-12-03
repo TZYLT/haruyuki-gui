@@ -75,7 +75,7 @@ import {
 
 import { DesktopPageScope } from "../boundaries.js";
 import { desktopContextPage } from "../context-page-host.js";
-import { deliverConversationFrame } from "../stores.js";
+import { deliverConversationFrame, publishRuntimeConversation } from "../stores.js";
 
 /** The fixture's two implicit targets: one conversation id, two owners. */
 const FIRST = CONTEXT_HORIZONTAL_FIXTURE.first;
@@ -239,6 +239,10 @@ function deliverPressure(options: {
 beforeEach(() => {
   wire.frames.length = 0;
   wire.invoke.mockClear();
+  // A follows-the-window tab reads the runtime pair, which is process-wide.
+  act(() => {
+    publishRuntimeConversation(null);
+  });
 });
 
 describe("the desktop shell's grouped context entry", () => {
@@ -297,6 +301,35 @@ describe("the desktop shell's grouped context entry", () => {
 
     expect(within(firstTab.container).getByTestId("context-empty")).toBeTruthy();
     expect(readContextDrawing(firstTab.container).figures).toEqual([]);
+  });
+
+  it("withdraws the reading when the window switches to another agent", () => {
+    // A tab with no params follows the window. The id stays `default` across an
+    // agent switch, so only the owner half of the pair moves -- the case an id
+    // alone cannot describe.
+    const tab = mountTab(TAB, {});
+
+    act(() => {
+      publishRuntimeConversation(FIRST);
+    });
+    deliverDirectory([FIRST.agentId]);
+    deliverPressure({
+      instanceId: `${TAB}:context`,
+      conversationId: FIRST.conversationId,
+      value: CONTEXT_HORIZONTAL_FIXTURE.reading,
+    });
+
+    expect(readContextDrawing(tab.container)).toEqual(EXPECTED);
+
+    // The window now shows the second agent's `default`. The frame that proved
+    // the first owner's reading is not evidence for the second, so the figures
+    // are withdrawn rather than printed under the new owner.
+    act(() => {
+      publishRuntimeConversation(SECOND);
+    });
+
+    expect(within(tab.container).getByTestId("context-empty")).toBeTruthy();
+    expect(readContextDrawing(tab.container).figures).toEqual([]);
   });
 
   it("drops a late answer from a replaced connection and an older revision", () => {
