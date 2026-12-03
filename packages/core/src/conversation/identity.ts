@@ -198,11 +198,15 @@ export async function listConversationPage(
         (candidate): candidate is string =>
           typeof candidate === "string" && candidate.trim() !== "",
       );
+      const activityAt = value["last_message_at"] ?? value["updated_at"] ?? value["created_at"];
 
       rows.push({
         agentId,
         conversationId: id,
         title: title ?? null,
+        ...(typeof activityAt === "string" && Number.isFinite(Date.parse(activityAt))
+          ? { activityAt }
+          : {}),
       });
     }
 

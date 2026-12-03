@@ -127,6 +127,46 @@ describe("listConversationPage", () => {
     });
   });
 
+  it("projects the engine activity timestamp without changing its row order", async () => {
+    const lastMessageAt = "2026-10-22T09:00:00Z";
+    const updatedAt = "2026-10-23T12:00:00Z";
+    const createdAt = "2026-10-21T09:00:00Z";
+    const invoke = vi.fn().mockResolvedValue(
+      answered({
+        conversations: [
+          {
+            id: "last-message",
+            agent_id: "agent-a",
+            summary: "Renamed",
+            last_message_at: lastMessageAt,
+            updated_at: updatedAt,
+          },
+          { id: "updated", agent_id: "agent-a", last_message_at: null, updated_at: lastMessageAt },
+          { id: "created", agent_id: "agent-a", created_at: createdAt },
+          { id: "unknown", agent_id: "agent-a", created_at: "unknown" },
+        ],
+      }),
+    );
+
+    const page = await listConversationPage(invoke, { agentId: "agent-a" }, null);
+
+    expect(page).toEqual({
+      ok: true,
+      rows: [
+        {
+          agentId: "agent-a",
+          conversationId: "last-message",
+          title: "Renamed",
+          activityAt: lastMessageAt,
+        },
+        { agentId: "agent-a", conversationId: "updated", title: null, activityAt: lastMessageAt },
+        { agentId: "agent-a", conversationId: "created", title: null, activityAt: createdAt },
+        { agentId: "agent-a", conversationId: "unknown", title: null },
+      ],
+      next: null,
+    });
+  });
+
   it("projects the fields a page draws and nothing else", async () => {
     const invoke = vi.fn().mockResolvedValueOnce(
       answered({

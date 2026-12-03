@@ -109,7 +109,8 @@ export interface ConversationSyncInput {
 
 export interface ConversationUpdateInput {
   readonly conversation_id: string;
-  readonly body: ConversationUpdateParams;
+  /** The local engine also accepts a visibility update on its forwarded body. */
+  readonly body: ConversationUpdateParams & { readonly hidden?: boolean };
 }
 
 export interface ConversationCreateOutput {

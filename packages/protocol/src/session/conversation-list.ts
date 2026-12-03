@@ -7,6 +7,8 @@ export interface ConversationTarget {
 /** The title can be absent for a conversation that has no summary yet. */
 export interface ConversationListRow extends ConversationTarget {
   readonly title: string | null;
+  /** Timestamp used by the engine for its default activity order. */
+  readonly activityAt?: string;
 }
 
 export type ConversationListPage =
