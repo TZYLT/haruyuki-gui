@@ -20,9 +20,9 @@
 
 import { createElement } from "react";
 
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider, settingsPage, type PageDefinition, type PageProps } from "@haruyuki/ui";
 import {
@@ -34,7 +34,7 @@ import {
 } from "@haruyuki/ui/testing";
 
 import { resetWebviewApi } from "../bridge.js";
-import { withSettingsHome } from "../settings-page-host.js";
+import { ROUTE_READ_TIMEOUT_MS, withSettingsHome } from "../settings-page-host.js";
 
 /** One answered document: what it posted, and a way to answer one action. */
 interface DocumentDouble {
@@ -47,7 +47,7 @@ interface DocumentDouble {
  *
  * @returns the document recorder
  */
-async function mountDocument(): Promise<DocumentDouble> {
+async function setupDocument(): Promise<DocumentDouble> {
   const posted: Record<string, unknown>[] = [];
 
   Reflect.set(globalThis, "acquireVsCodeApi", () => ({
@@ -88,11 +88,22 @@ async function mountDocument(): Promise<DocumentDouble> {
     </LocaleProvider>,
   );
 
+  return { posted, answer: answerAction };
+}
+
+/**
+ * Mount the real wrapper and select the ordinary page with the fixture's agent.
+ *
+ * @returns the document recorder
+ */
+async function mountDocument(): Promise<DocumentDouble> {
+  const panel = await setupDocument();
+
   // The wrapper asks for the engine's agent list to choose between the guide and
   // the ordinary page; the fixture's one agent selects the ordinary page.
-  await answerAction("readAgents", { ok: true, value: SETTINGS_HORIZONTAL_FIXTURE.agents });
+  await panel.answer("readAgents", { ok: true, value: SETTINGS_HORIZONTAL_FIXTURE.agents });
 
-  return { posted, answer: answerAction };
+  return panel;
 }
 
 afterEach(() => {
@@ -189,5 +200,97 @@ describe("the editor shell's grouped settings entry", () => {
     expect(drawing.heading).toBe("Engine home");
     expect(drawing.headingCount).toBe(1);
     expect(drawing.scrollCount).toBe(1);
+  });
+});
+
+describe("the editor shell's first-run route", () => {
+  it("draws the host's engine-home controls inside the guide, once, and reaches the native setting", async () => {
+    const user = userEvent.setup();
+    const panel = await setupDocument();
+
+    // The engine reports no agent, so the wrapper draws the setup guide rather
+    // than the grouped page.
+    await panel.answer("readAgents", { ok: true, value: [] });
+
+    const guide = await screen.findByTestId("settings-first-run");
+
+    expect(screen.queryByTestId("settings-page")).toBeNull();
+    // The host's recovery controls are the guide's own section, not a strip that
+    // also exists on the ordinary page: the two are never mounted together.
+    const engineHome = within(guide).getByTestId("settings-first-run-engine-home");
+
+    expect(within(engineHome).getByTestId("settings-home")).toBeTruthy();
+    expect(screen.getAllByTestId("settings-home")).toHaveLength(1);
+    // The guide's own setup body is still drawn below the host section.
+    expect(within(guide).getByTestId("settings-main-first-run")).toBeTruthy();
+
+    // A reader whose engine has no agent keeps the native setting entry the
+    // shell used to draw beside the guide.
+    await user.click(within(engineHome).getByTestId("settings-home-native-enginePath"));
+
+    await waitFor(() => {
+      const request = panel.posted.find(
+        (message) =>
+          message["kind"] === "settings.action" && message["action"] === "openNativeSetting",
+      );
+
+      expect(request?.["params"]).toEqual({ key: "enginePath" });
+    });
+  });
+
+  it("stops waiting for the agent list after the bound and offers the ordinary page", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const panel = await setupDocument();
+
+      // The host never answers the agent list. A page that waited forever would
+      // be the spinner a reader experiences as a hang.
+      await act(async () => {
+        vi.advanceTimersByTime(ROUTE_READ_TIMEOUT_MS);
+        await Promise.resolve();
+      });
+
+      // The ordinary page is drawn with an explicit notice naming what could not
+      // be read, and its Engine route is the repair path a home change needs.
+      expect(screen.getByTestId("settings-route-failure")).toBeTruthy();
+      expect(screen.getByText("The settings could not be read.")).toBeTruthy();
+      expect(screen.getByTestId("settings-page")).toBeTruthy();
+
+      const before = panel.posted.filter((message) => message["action"] === "readAgents").length;
+
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+      await act(async () => {
+        vi.advanceTimersByTime(0);
+        await Promise.resolve();
+      });
+
+      // The retry starts a fresh check rather than trusting the wait that
+      // expired; the host's answer then selects the ordinary page normally.
+      const retried = panel.posted.filter((message) => message["action"] === "readAgents");
+
+      expect(retried.length).toBe(before + 1);
+
+      act(() => {
+        globalThis.dispatchEvent(
+          new MessageEvent("message", {
+            data: {
+              kind: "settings.action.result",
+              requestId: retried.at(-1)?.["requestId"],
+              value: { ok: true, value: SETTINGS_HORIZONTAL_FIXTURE.agents },
+            },
+          }),
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(screen.queryByTestId("settings-route-failure")).toBeNull();
+      expect(screen.getByTestId("settings-page")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

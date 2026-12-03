@@ -29,7 +29,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { LocaleProvider, type PageProps } from "@haruyuki/ui";
+import { LocaleProvider, SettingsFirstRunSurface, type PageProps } from "@haruyuki/ui";
 import {
   readSettingsDrawing,
   SETTINGS_CONNECTABLE_PROVIDER,
@@ -96,6 +96,17 @@ function answerSettings(): void {
         return { ok: true };
     }
   });
+}
+
+/** Mount the shared first-run guide under the real provider host. */
+function mountFirstRun(): void {
+  render(
+    <LocaleProvider locale="en">
+      <SettingsPageHost locale="en" scope={PAIR} onOpenConversation={() => undefined}>
+        <SettingsFirstRunSurface />
+      </SettingsPageHost>
+    </LocaleProvider>,
+  );
 }
 
 /** Mount the real registration under the real provider host. */
@@ -177,5 +188,20 @@ describe("the desktop shell's grouped settings entry", () => {
     expect(drawing.heading).toBe("Engine home");
     expect(drawing.headingCount).toBe(1);
     expect(drawing.scrollCount).toBe(1);
+  });
+});
+
+describe("the desktop shell's first-run route", () => {
+  it("draws the guide without adding a second engine-home location", async () => {
+    mountFirstRun();
+
+    // The guide is the setup surface, not the grouped page, and the desktop host
+    // supplies no guide-only home slot: its one engine-home location stays inside
+    // the grouped layout's Engine route.
+    expect(await screen.findByTestId("settings-first-run")).toBeTruthy();
+    expect(await screen.findByTestId("settings-main-first-run")).toBeTruthy();
+    expect(screen.queryByTestId("settings-page")).toBeNull();
+    expect(screen.queryByTestId("settings-first-run-engine-home")).toBeNull();
+    expect(screen.queryByTestId("settings-home")).toBeNull();
   });
 });
