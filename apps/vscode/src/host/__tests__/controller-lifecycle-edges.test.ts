@@ -455,6 +455,36 @@ describe("a second start asked for while the first is in flight", () => {
 });
 
 describe("controller: workspace runtime", () => {
+  it("keeps workspace reads waiting until the child accepts commands", async () => {
+    const parent = makeRoot();
+    const engine = makeEngine(parent);
+    const status = createStatusBar({
+      item: { text: "", tooltip: undefined, command: undefined, show: vi.fn(), hide: vi.fn() },
+    });
+    let acceptCommands!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      acceptCommands = resolve;
+    });
+    const controller = createController(
+      options({
+        settings: { read: async () => engine, write: async () => undefined },
+        storageRoot: parent,
+        status,
+        core: core.double({ hold }),
+      }),
+    );
+
+    const started = controller.workspace.connect();
+    await until(() => core.startCalls === 1);
+    expect(core.startCalls).toBe(1);
+    core.emitStatus({ phase: "ready" });
+    expect(controller.workspace.connection().phase).toBe("starting");
+
+    acceptCommands();
+    await expect(started).resolves.toMatchObject({ phase: "connected" });
+    await controller.close();
+  });
+
   it("discards a reply from the prior child after reconnecting over the same home", async () => {
     const parent = makeRoot();
     const engine = makeEngine(parent);

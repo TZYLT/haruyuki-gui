@@ -50,7 +50,7 @@ import {
 import { createPanelDraftSync } from "./draft-sync.js";
 import { createPanelReloadSync } from "./reload-sync.js";
 import { homeRefusalOf } from "./engine-failure.js";
-import { isHomeClaimed } from "./home-claim.js";
+import { isHomeClaimed, waitForHomeRelease } from "./home-claim.js";
 import { createVSCodeHostPort, defaultEngineHome } from "./host-port.js";
 import {
   actionOf,
@@ -330,15 +330,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     workspace.notify();
   };
 
-  /**
-   * Tell the panel that is open what display preference is stored.
-   *
-   * A panel is a fresh document on every open and every reload, so this is the
-   * only message that carries a choice from an earlier session. Posted when a
-   * document announces itself -- the one moment it is certainly listening -- and
-   * again when the store's load settles, because that load starts with the
-   * assembly and a panel opened first can speak before the file is read.
-   */
+  /** Replay display preferences on document readiness and on the initial disk read. */
   function publishDisplayPrefs(): void {
     prefsPosters.post(storedDisplayPrefs((key) => prefs.get(key)));
   }
@@ -348,15 +340,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
   /** Subscriptions this file installed, unwound by `close`. */
   const installed: { dispose(): void }[] = [];
 
-  /**
-   * The open panels' directions, one per page and one per instance of it.
-   *
-   * Keyed rather than singular because the panel host can show several pages at
-   * once, and keyed by instance as well because it can now show two documents of
-   * one page. A single slot per page would let the second document's link replace
-   * the first's, and the first tab would then be a connected document nobody was
-   * posting to -- it would sit on a stale status forever.
-   */
+  /** A link per page instance, so closing one document leaves its siblings live. */
   const links = new Map<PageId, Map<string, PanelLink>>();
 
   /**
@@ -371,7 +355,14 @@ export function createController(options: ControllerOptions): WorkspaceControlle
   let lastStatus: StatusMessage | null = null;
 
   const start = createControllerStart({
-    options,
+    options: {
+      ...options,
+      onStarted(host, dir) {
+        coreStarted = true;
+        options.onStarted?.(host, dir);
+        workspace.notify();
+      },
+    },
     core,
     conversation,
     paths: port.paths,
@@ -399,7 +390,17 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     starting = ensureHomeLoaded()
       .then(() => (state === "disconnected" ? core.stop() : undefined))
       .then(() => start.startOnce())
-      .then((started) => {
+      .then(async (started) => {
+        const heldHome = lastStatus?.failure?.homeInUse?.homeDir;
+        if (
+          !started &&
+          heldHome !== undefined &&
+          (await waitForHomeRelease(
+            heldHome,
+            () => !isClosed() && !homeTransition && heldHome === servedHome(),
+          ))
+        )
+          started = await start.startOnce();
         coreStarted = started;
       })
       .finally(() => {
@@ -411,10 +412,11 @@ export function createController(options: ControllerOptions): WorkspaceControlle
 
   function workspaceConnection(): WorkspaceConnection {
     const detail = lastStatus?.failure?.detail;
+    const state = options.status.state;
     return {
       home: canonicalHomeKey(activeHome),
       generation: settings.context().generation,
-      phase: homeTransition ? "starting" : options.status.state,
+      phase: homeTransition || (state === "connected" && !coreStarted) ? "starting" : state,
       ...(homeTransition || detail === undefined ? {} : { detail }),
     };
   }

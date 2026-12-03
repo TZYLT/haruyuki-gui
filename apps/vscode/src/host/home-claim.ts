@@ -21,6 +21,7 @@
 
 import { statSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 
 /** The claim directory the engine creates inside the home it owns. */
 export const ENGINE_HOME_CLAIM_DIR = ".haruyuki-engine-home-lock";
@@ -42,4 +43,11 @@ export function isHomeClaimed(home: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Allow the previous extension host to release its home during a window reload. */
+export async function waitForHomeRelease(home: string, current: () => boolean): Promise<boolean> {
+  const deadline = Date.now() + 6_000;
+  while (current() && isHomeClaimed(home) && Date.now() < deadline) await setTimeout(150);
+  return current() && !isHomeClaimed(home);
 }
