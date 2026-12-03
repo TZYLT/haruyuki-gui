@@ -38,11 +38,17 @@ import {
   type PageRegistry,
 } from "@haruyuki/ui";
 
+import {
+  CONTEXT_VIEW_FIXTURE,
+  CONTEXT_VIEW_FIXTURE_LIMIT,
+  CONTEXT_VIEW_FIXTURE_SHARE,
+  CONTEXT_VIEW_FIXTURE_TOKENS,
+} from "../../../../../packages/ui/src/page/context/test-fixtures.js";
 import { resetWebviewApi } from "../bridge.js";
 import { CONTEXT_READING_INSTANCE_ID, PanelContextReadingHost } from "../context-page-host.js";
 import { PageHost } from "../page-host.js";
 import { createSessionViews } from "../session-views.js";
-import { createPanelUsage } from "../usage-view.js";
+import { createPanelUsage, type PanelUsageStore } from "../usage-view.js";
 
 /** The panel's own registry, so the real context page is drawn. */
 function panelRegistry(): PageRegistry {
@@ -98,22 +104,106 @@ afterEach(() => {
 });
 
 /**
- * One reading whose wire percentage contradicts its own figures.
+ * The one reading both shell tests are driven from.
  *
- * 120 of 400 is 30%, and the frame claims 90. The page divides the two; nothing
- * on the surface may echo the claimed number.
+ * It is the shared fixture, not a panel-local copy: the desktop page test mounts
+ * the same data through its own host, and the two drawings must print the same
+ * share for it. Its wire percentage contradicts its own figures, so a shell that
+ * forwarded the field would draw a different page from one that lets the body
+ * divide what it printed.
  */
-const CONTRADICTORY = {
-  tokens: 120,
-  limit: 400,
-  source: "agent-config",
-  percentage: 90,
-  parts: { system: 40, tools: 10, messages: 60 },
-  estimated: false,
-} as const;
+const REPORTED = CONTEXT_VIEW_FIXTURE;
 
-/** A usage store with no agent: this file grades the context reading. */
+/** A usage store with no agent: the cases that grade only the reading use it. */
 const USAGE_STUB = createPanelUsage({ post: () => undefined, frames: () => () => undefined });
+
+/** A usage store whose asks and answers a case can drive. */
+interface UsageHarness {
+  readonly store: PanelUsageStore;
+  readonly posted: Record<string, unknown>[];
+  /** Deliver one routed `session.result` frame to the store. */
+  readonly push: (payload: string) => void;
+}
+
+/**
+ * Build a usage store over recorders rather than the editor bridge.
+ *
+ * @returns the store, the requests it posted and a frame injector
+ */
+function usageHarness(): UsageHarness {
+  const posted: Record<string, unknown>[] = [];
+  const listeners = new Set<(frame: { type: string; payload: string }) => void>();
+
+  const store = createPanelUsage({
+    post: (message) => posted.push(message as Record<string, unknown>),
+    frames: (listener) => {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  });
+
+  return {
+    store,
+    posted,
+    push: (payload) => {
+      for (const listener of listeners) listener({ type: "session.result", payload });
+    },
+  };
+}
+
+/** One `session.result` frame carrying a usage answer. */
+function usageAnswer(requestId: string, value: unknown): string {
+  return JSON.stringify({
+    v: 1,
+    ch: "control",
+    seq: 0,
+    t: "session.result",
+    body: { kind: "settings.action.result", requestId, value },
+  });
+}
+
+/** A usage state that reports 19 tokens for one agent. */
+function usageState(agentId: string): unknown {
+  return {
+    status: "read",
+    agentId,
+    reading: {
+      totals: {
+        prompt: 10,
+        cachedInput: 2,
+        cacheWrite: 3,
+        completion: 4,
+        reasoning: 90,
+        cost: null,
+      },
+      runs: [],
+      buckets: [],
+    },
+  };
+}
+
+/** A usage store that records which agent it was told to follow. */
+function usageRecorder(): {
+  readonly store: PanelUsageStore;
+  readonly watches: (string | null)[];
+} {
+  // One object, returned every time: `useSyncExternalStore` compares snapshots by
+  // identity, and a fresh "hidden" arm on every read is an endless re-render.
+  const hidden = { status: "hidden" } as const;
+  const watches: (string | null)[] = [];
+  const store: PanelUsageStore = {
+    get: () => hidden,
+    subscribe: () => () => undefined,
+    watch: (agentId) => watches.push(agentId),
+    refresh: () => undefined,
+    dispose: () => undefined,
+  };
+
+  return { store, watches };
+}
 
 /** The seams a case may inject into the boundary beyond the reading itself. */
 interface MountOptions {
@@ -123,6 +213,8 @@ interface MountOptions {
   readonly openPage?: (pageId: string, params?: Record<string, unknown>) => void;
   /** The agent the document's live identity names. */
   readonly agentId?: string | null;
+  /** The usage store the boundary reads; a fresh stub when omitted. */
+  readonly usage?: PanelUsageStore;
 }
 
 /** Mount the page host under the context-reading boundary. */
@@ -138,7 +230,7 @@ function mountShell(
         views={views}
         conversationId={conversationId}
         agentId={options.agentId ?? null}
-        usage={USAGE_STUB}
+        usage={options.usage ?? USAGE_STUB}
         {...(options.params === undefined ? {} : { params: options.params })}
         {...(options.openPage === undefined ? {} : { openPage: options.openPage })}
       >
@@ -225,7 +317,7 @@ describe("the panel's context-reading chain", () => {
     mountShell(views, "conv-1", registry);
 
     act(() => {
-      views.receive(viewFrame({ value: CONTRADICTORY }));
+      views.receive(viewFrame({ value: REPORTED }));
     });
 
     await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
@@ -255,7 +347,7 @@ describe("the panel's context-reading chain", () => {
     act(() => {
       views.receive(
         viewFrame({
-          value: { ...CONTRADICTORY, limit: null, percentage: null, source: "none" },
+          value: { ...REPORTED, limit: null, percentage: null, source: "none" },
         }),
       );
     });
@@ -279,7 +371,7 @@ describe("the panel's context-reading chain", () => {
     mountShell(views, "conv-1", registry);
 
     act(() => {
-      views.receive(viewFrame({ value: CONTRADICTORY, conversationId: "conv-2" }));
+      views.receive(viewFrame({ value: REPORTED, conversationId: "conv-2" }));
     });
 
     // The panel is still waiting on conv-1, so the skeleton is what it shows.
@@ -297,7 +389,7 @@ describe("the panel's context-reading chain", () => {
     const mounted = mountShell(views, "conv-1", registry);
 
     act(() => {
-      views.receive(viewFrame({ value: CONTRADICTORY }));
+      views.receive(viewFrame({ value: REPORTED }));
     });
 
     await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
@@ -438,7 +530,7 @@ describe("the panel's context-reading chain", () => {
     });
 
     act(() => {
-      views.receive(viewFrame({ value: CONTRADICTORY }));
+      views.receive(viewFrame({ value: REPORTED }));
     });
 
     await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
@@ -478,7 +570,7 @@ describe("the panel's context-reading chain", () => {
     });
 
     act(() => {
-      views.receive(viewFrame({ value: CONTRADICTORY }));
+      views.receive(viewFrame({ value: REPORTED }));
     });
 
     await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
@@ -522,7 +614,7 @@ describe("the panel's context-reading chain", () => {
       // The figures are the pinned conversation's: the subscription names it, so
       // the reading itself is right. What is missing is the owner the compaction
       // page would need.
-      views.receive(viewFrame({ value: CONTRADICTORY, conversationId: "conv-2" }));
+      views.receive(viewFrame({ value: REPORTED, conversationId: "conv-2" }));
     });
 
     await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
@@ -535,5 +627,156 @@ describe("the panel's context-reading chain", () => {
     // arm that cannot do that.
     expect(screen.queryByRole("button", { name: t("page.context.compaction.open") })).toBeNull();
     expect(opened).toEqual([]);
+  });
+});
+
+describe("the pair a context panel reports on", () => {
+  it("asks the agent its params name and asks nothing for an implicit conversation it cannot attribute", async () => {
+    const posted = installApi();
+    const usage = usageHarness();
+    const views = createSessionViews(() => "req-1");
+    const registry = await realRegistry();
+
+    mountShell(views, "default", registry, {
+      agentId: "agent-a",
+      params: { agentId: "agent-b", conversationId: "default" },
+      usage: usage.store,
+    });
+
+    // The usage section is the agent's, and the target names agent-b, so that is
+    // the agent the read asks about.
+    await waitFor(() => expect(usage.posted).toHaveLength(1));
+    expect(usage.posted[0]).toMatchObject({ kind: "usage.request", agentId: "agent-b" });
+
+    // Agent-a's `default` and agent-b's `default` are different conversations
+    // under one string, and an answer would name only the string. Nothing is
+    // asked, and the page draws its own no-figures arm.
+    expect(postedRequests(posted)).toHaveLength(0);
+    await waitFor(() => expect(screen.queryByTestId("context-empty")).not.toBeNull());
+    expect(screen.queryByTestId("context-share")).toBeNull();
+  });
+
+  it("opens the reading when the panel rebinds to the agent the params name", async () => {
+    const posted = installApi();
+    const usage = usageHarness();
+    const views = createSessionViews(() => "req-1");
+    const registry = await realRegistry();
+
+    const mounted = mountShell(views, "default", registry, {
+      agentId: "agent-a",
+      params: { agentId: "agent-b", conversationId: "default" },
+      usage: usage.store,
+    });
+
+    await waitFor(() => expect(screen.queryByTestId("context-empty")).not.toBeNull());
+    expect(postedRequests(posted)).toHaveLength(0);
+
+    // The link rebinds to the agent the params already named. The pair is now
+    // attributable, so the same id may be subscribed again.
+    mounted.rerender(
+      <LocaleProvider locale="en">
+        <PanelContextReadingHost
+          views={views}
+          conversationId="default"
+          agentId="agent-b"
+          usage={usage.store}
+          params={{ agentId: "agent-b", conversationId: "default" }}
+        >
+          <PageHost pageId="context" instanceId="context" registry={registry} />
+        </PanelContextReadingHost>
+      </LocaleProvider>,
+    );
+
+    await waitFor(() => expect(postedRequests(posted)).toHaveLength(1));
+    expect(postedRequests(posted)[0]?.body.params).toEqual({ conversationId: "default" });
+
+    act(() => {
+      views.receive(viewFrame({ value: REPORTED, conversationId: "default" }));
+    });
+
+    await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
+    expect(document.body.textContent).toContain(CONTEXT_VIEW_FIXTURE_SHARE);
+    expect(document.body.textContent).toContain(CONTEXT_VIEW_FIXTURE_TOKENS);
+    expect(document.body.textContent).toContain(CONTEXT_VIEW_FIXTURE_LIMIT);
+  });
+
+  it("draws the target agent's usage and refuses a late answer for another agent", async () => {
+    installApi();
+
+    const usage = usageHarness();
+    const views = createSessionViews(() => "req-1");
+    const registry = await realRegistry();
+
+    mountShell(views, "conv-1", registry, {
+      agentId: "agent-a",
+      params: { agentId: "agent-b", conversationId: "conv-1" },
+      usage: usage.store,
+    });
+
+    act(() => {
+      views.receive(viewFrame({ value: REPORTED }));
+    });
+
+    await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
+
+    await waitFor(() => expect(usage.posted).toHaveLength(1));
+
+    const request = usage.posted[0];
+
+    expect(request).toMatchObject({ kind: "usage.request", agentId: "agent-b" });
+
+    // A late answer for the agent the panel used to name. It answers no request
+    // this document is waiting on, and its state names another agent, so the
+    // shared read-back refuses it and the body keeps waiting.
+    usage.push(usageAnswer("usage.state", { ok: true, state: usageState("agent-a") }));
+
+    expect(screen.queryByText("19 tokens")).toBeNull();
+
+    usage.push(
+      usageAnswer(String(request?.["requestId"]), { ok: true, state: usageState("agent-b") }),
+    );
+
+    await waitFor(() => expect(screen.queryByText("19 tokens")).not.toBeNull());
+  });
+
+  it("releases an implicit conversation when a rebind leaves it unattributable", async () => {
+    const posted = installApi();
+    const usage = usageRecorder();
+    const views = createSessionViews(() => "req-1");
+    const registry = await realRegistry();
+
+    const mounted = mountShell(views, "default", registry, {
+      agentId: "agent-a",
+      params: { agentId: "agent-a", conversationId: "default" },
+      usage: usage.store,
+    });
+
+    await waitFor(() => expect(postedRequests(posted)).toHaveLength(1));
+    expect(usage.watches).toContain("agent-a");
+
+    // The panel rebinds to another agent while its params still name the first.
+    // The id now names two different conversations, so the reading must not stay
+    // on screen. The usage section is still about the agent the params name, so
+    // no other agent's ledger is asked for.
+    mounted.rerender(
+      <LocaleProvider locale="en">
+        <PanelContextReadingHost
+          views={views}
+          conversationId="default"
+          agentId="agent-b"
+          usage={usage.store}
+          params={{ agentId: "agent-a", conversationId: "default" }}
+        >
+          <PageHost pageId="context" instanceId="context" registry={registry} />
+        </PanelContextReadingHost>
+      </LocaleProvider>,
+    );
+
+    await waitFor(() => expect(screen.queryByTestId("context-empty")).not.toBeNull());
+    expect(postedRequests(posted).map((request) => request.t)).toEqual([
+      "session.subscribe",
+      "session.unsubscribe",
+    ]);
+    expect(usage.watches).toEqual(["agent-a"]);
   });
 });

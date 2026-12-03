@@ -37,6 +37,16 @@ import type { ContextPageView, ContextReading } from "@haruyuki/ui";
 /** The selector this shell reads the context pressure from. */
 export const CONTEXT_VIEW_SELECTOR = "view.context";
 
+/**
+ * The engine's implicit conversation id, which every agent shares.
+ *
+ * Every agent calls its primary conversation `default`, so an answer about this
+ * id names no owner on its own. Every other id is allocated once for the home and
+ * is therefore unique across agents, which is why only this one needs its owner
+ * beside it before a reading may be drawn.
+ */
+export const IMPLICIT_CONVERSATION_ID = "default";
+
 /** The reading before any answer: this panel is not reporting on a conversation. */
 export const CONTEXT_UNAVAILABLE: ContextReading = Object.freeze({ status: "unavailable" });
 
