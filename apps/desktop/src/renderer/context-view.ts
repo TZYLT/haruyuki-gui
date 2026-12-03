@@ -184,6 +184,13 @@ interface SessionViewBody {
   /** The params the answer was asked with; a scoped selector restates its scope. */
   readonly params?: Readonly<Record<string, unknown>>;
   readonly revision?: unknown;
+  /**
+   * The connection generation the answer was read in.
+   *
+   * The core advances it when the link is replaced, so two answers from two
+   * connections are not comparable by revision alone.
+   */
+  readonly epoch?: unknown;
   /** Present only on a failed selector run; a success carries none. */
   readonly code?: unknown;
   readonly value?: unknown;
@@ -673,6 +680,16 @@ export function createContextViewStore(options: ContextViewStoreOptions): Contex
   let scopeAgentId: string | null = options.scopeAgentId ?? null;
   /** The highest revision applied, so a late frame cannot go back. */
   let seen = -1;
+  /**
+   * The connection generation the newest applied answer was read in.
+   *
+   * A revision is only comparable within one connection: a reconnect continues
+   * the store's numbering, but an answer already in flight when the link was
+   * replaced belongs to the link that asked and may carry a revision the new
+   * one has not reached. The epoch is the core's own boundary between the two,
+   * so an older generation is dropped before its revision is even read.
+   */
+  let epoch = -1;
 
   const listeners = new Set<() => void>();
 
@@ -772,12 +789,25 @@ export function createContextViewStore(options: ContextViewStoreOptions): Contex
       // exactly like a right one.
       if (!isContextAnswerOf(view.params, watched)) return;
 
+      // The connection generation is the first thing compared: an answer from a
+      // link this window has since replaced is not news about the reading on
+      // screen, however new its revision looks. A first answer from a newer
+      // generation reopens the revision floor, because the two connections
+      // number their snapshots independently.
+      const frameEpoch = typeof view.epoch === "number" ? view.epoch : epoch;
+
+      if (frameEpoch < epoch) return;
+      if (frameEpoch === epoch && view.revision < seen) return;
+
+      if (frameEpoch > epoch) {
+        epoch = frameEpoch;
+        seen = -1;
+      }
+
       // A frame older than one already applied is a reordering, not news: the
       // core numbers its frames, but a withheld push and a later one can arrive
       // out of order, and applying the older value would put a stale reading on a
       // page that has since moved.
-      if (view.revision < seen) return;
-
       seen = view.revision;
 
       // A failed selector run carries a code and no usable value. Reading its

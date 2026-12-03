@@ -95,6 +95,7 @@ function viewFrame(
   revision: number,
   conversationId = "conv-1",
   code?: string,
+  epoch = 0,
 ): string {
   return JSON.stringify({
     v: 1,
@@ -106,7 +107,7 @@ function viewFrame(
       selector: "view.context",
       params: { conversationId },
       revision,
-      epoch: 0,
+      epoch,
       ...(code === undefined ? {} : { code }),
       value,
     },
@@ -270,6 +271,59 @@ describe("the context view store", () => {
       "session.unsubscribe",
       "session.subscribe",
     ]);
+  });
+
+  it("drops a reading from a connection the window has left", () => {
+    const store = storeOf();
+
+    store.watch("conv-1");
+
+    act(() => {
+      store.receive(viewFrame({ ...VIEW, tokens: 5 }, 3, "conv-1", undefined, 1));
+    });
+
+    const first = store.get();
+
+    expect(first.status).toBe("ready");
+    if (first.status !== "ready") return;
+
+    expect(first.view.tokens).toBe(5);
+
+    // A late answer from the link that was replaced. Its revision is higher, so
+    // a revision-only guard would let it overwrite the current connection's
+    // reading with a number read over a dead socket.
+    act(() => {
+      store.receive(viewFrame({ ...VIEW, tokens: 99 }, 40, "conv-1", undefined, 0));
+    });
+
+    const second = store.get();
+
+    expect(second.status).toBe("ready");
+    if (second.status !== "ready") return;
+
+    expect(second.view.tokens).toBe(5);
+  });
+
+  it("accepts the first answer of a newer connection, whose revision starts lower", () => {
+    const store = storeOf();
+
+    store.watch("conv-1");
+
+    act(() => {
+      store.receive(viewFrame({ ...VIEW, tokens: 5 }, 40, "conv-1", undefined, 1));
+    });
+    act(() => {
+      store.receive(viewFrame({ ...VIEW, tokens: 7 }, 1, "conv-1", undefined, 2));
+    });
+
+    const reading = store.get();
+
+    expect(reading.status).toBe("ready");
+    if (reading.status !== "ready") return;
+
+    // The two connections number their snapshots independently; the newer
+    // generation's first answer is authoritative even at a lower revision.
+    expect(reading.view.tokens).toBe(7);
   });
 
   it("reads the engine's empty answer as empty, not as an error", () => {
@@ -548,6 +602,37 @@ describe("the desktop context page", () => {
           .length,
       ).toBe(refreshes + 1),
     );
+  });
+
+  it("keeps a late answer from the previous connection off the page", async () => {
+    publishRuntimeConversation({ agentId: "agent-a", conversationId: "conv-1" });
+
+    mountPage();
+
+    await waitFor(() => expect(requests()).toHaveLength(1));
+
+    act(() => {
+      deliverConversationFrame(viewFrame(VIEW, 1, "conv-1", undefined, 1));
+    });
+
+    await waitFor(() => expect(screen.getAllByText("30%").length).toBeGreaterThan(0));
+
+    // The link was replaced and the new connection's first answer arrived with
+    // its own numbering: 400 of 400 is the whole ceiling.
+    act(() => {
+      deliverConversationFrame(viewFrame({ ...VIEW, tokens: 400 }, 2, "conv-1", undefined, 2));
+    });
+
+    await waitFor(() => expect(screen.getAllByText("100%").length).toBeGreaterThan(0));
+
+    // The previous connection's answer was still in flight. It carries a far
+    // higher revision, and it belongs to a link nobody is reading any more.
+    act(() => {
+      deliverConversationFrame(viewFrame({ ...VIEW, tokens: 120 }, 50, "conv-1", undefined, 1));
+    });
+
+    expect(screen.getAllByText("100%").length).toBeGreaterThan(0);
+    expect(screen.queryAllByText("30%")).toHaveLength(0);
   });
 
   it("moves to the new conversation, and the previous one's late answer is ignored", async () => {
