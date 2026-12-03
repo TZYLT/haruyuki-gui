@@ -1,94 +1,124 @@
 // @vitest-environment jsdom
 /**
- * The attachment send path, from the editor panel's real transport, against the
- * shared attachment and draft fixtures.
+ * The attachment send path, from the editor panel's real entry (the module that
+ * mounts the whole webview), against the shared attachment and draft fixtures.
  *
  * What this file grades
- *   The shared page's attach control, the panel's real file transport, and the
- *   receipt's two facts: a send that was stored clears the tray, and a send the
- *   engine refused keeps both the attachment and the draft. The desktop
- *   regression drives the same fixture through its own transport; both compare
- *   the same visible names and the same retained state.
+ *   A fresh panel's document names no pair; the owner arrives as a host message
+ *   when the hosting window adopts one. The attach control needs that owner, the
+ *   chosen file must cross the posted channel, and the receipt decides whether
+ *   the tray and the draft are cleared or kept. The desktop regression drives the
+ *   same fixture through its own transport; both compare the same visible name
+ *   and the same retained state.
+ *
+ * Why the real entry rather than a mounted provider
+ *   The owner is exactly the fact the shell supplies, so a case that handed the
+ *   provider an agent could not tell a shell that wires the owner from one that
+ *   does not.
  *
  * The chain every case walks
- *   chosen `File` -> the page's attachment memory -> the posted
- *   `conversation.send` payload -> the host's receipt -> the visible tray and
- *   composer.
+ *   no page params -> host publishes the trusted pair -> attach control -> a real
+ *   `File` -> the posted `conversation.send` payload -> the host's receipt ->
+ *   the visible tray and composer. Each case uses its own conversation id, so the
+ *   document's attachment memory cannot carry one case's files into the next.
  */
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
-import {
-  ConversationFeedProvider,
-  conversationPage,
-  LiveFeedProvider,
-  LocaleProvider,
-  type ConversationFeedValue,
-  type LiveFeedValue,
-  type PageProps,
-} from "@haruyuki/ui";
 import { ATTACHMENT_FIXTURE, CONVERSATION_FIXTURE, DRAFT_FIXTURE } from "@haruyuki/ui/testing";
 
-import { PanelTransportHost } from "../panel-transport-host.js";
+import { resetWebviewApi } from "../bridge.js";
+import { PAGE_PARAMS_ATTRIBUTE } from "../../shared/page-messages.js";
+import { PAGE_ID_ATTRIBUTE } from "../page-host.js";
 
-/** The props the frame hands every page instance. */
-function pageProps(params: Readonly<Record<string, unknown>>): PageProps {
-  return {
-    instanceId: "conversation-horizontal-files",
-    params,
-    active: true,
-    visible: true,
-    setTitle: () => undefined,
-    setBadge: () => undefined,
-    openPage: () => "next",
-    close: () => undefined,
-  };
+/** A no-op observer: jsdom never resizes anything, so nothing has to fire. */
+class StubResizeObserver implements ResizeObserver {
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
 }
-
-/** The pair a panel restored with its target carries in the document's params. */
-const RESTORED_PAIR = {
-  agentId: CONVERSATION_FIXTURE.agentId,
-  conversationId: CONVERSATION_FIXTURE.conversationId,
-};
-
-/** A ready feed holding the conversation both shells render. */
-const FEED: ConversationFeedValue = {
-  status: "ready",
-  blocks: CONVERSATION_FIXTURE.blocks,
-  hasMore: false,
-  loadOlder: async () => undefined,
-  reload: async () => undefined,
-  error: null,
-};
-
-/** The live store every case starts from. */
-const LIVE: LiveFeedValue = {
-  blocks: [],
-  streaming: false,
-  late: 0,
-  apply: () => undefined,
-  reset: () => undefined,
-};
 
 /** Every message this page posted towards the host. */
 const posted: Record<string, unknown>[] = [];
 
-/** A page handle in place of `acquireVsCodeApi()`. */
-const api = {
-  postMessage(message: unknown): void {
-    posted.push(message as Record<string, unknown>);
-  },
-  getState: () => ({}),
-  setState: () => undefined,
-};
+/** The panel's root container, once the entry mounted into it. */
+let root: HTMLElement;
 
-/** Deliver one message the way the extension host would. */
-function fromHost(data: unknown): void {
-  act(() => {
-    window.dispatchEvent(new MessageEvent("message", { data }));
-  });
+/** The history and draft requests already answered, by request id. */
+const answered = new Set<unknown>();
+
+/** Install the page handle the entry acquires on its first send. */
+function installPageHandle(): void {
+  Reflect.set(globalThis, "acquireVsCodeApi", () => ({
+    postMessage(message: unknown): void {
+      posted.push(message as Record<string, unknown>);
+    },
+    getState: () => ({}),
+    setState: () => undefined,
+  }));
+  resetWebviewApi();
+}
+
+/** Deliver one host message to the panel. */
+function deliver(data: unknown): void {
+  window.dispatchEvent(new MessageEvent("message", { data }));
+}
+
+/** Answer every unanswered history request with an empty settled page. */
+function answerHistory(): void {
+  for (const message of posted) {
+    if (message["kind"] !== "conversation.history.request") continue;
+
+    const requestId = message["requestId"];
+
+    if (answered.has(requestId)) continue;
+
+    answered.add(requestId);
+    deliver({
+      kind: "conversation.history",
+      requestId,
+      blocks: [],
+      hasMore: false,
+      cursor: null,
+      error: null,
+    });
+  }
+}
+
+/** Answer every unanswered draft read with the shared draft. */
+function answerDrafts(): void {
+  for (const message of posted) {
+    if (message["kind"] !== "draft.read") continue;
+
+    const requestId = message["requestId"];
+
+    if (answered.has(requestId)) continue;
+
+    answered.add(requestId);
+    deliver({ kind: "draft.read.result", requestId, text: DRAFT_FIXTURE });
+  }
+}
+
+/** The sends the panel posted, in order. */
+function sends(): Record<string, unknown>[] {
+  return posted.filter((message) => message["kind"] === "conversation.send");
+}
+
+/** The page's own native file input, once the attach control is drawn. */
+function fileInput(): HTMLInputElement | null {
+  return root.querySelector('input[type="file"]');
+}
+
+/** The composer's box. */
+function textarea(): HTMLTextAreaElement | null {
+  return root.querySelector("textarea");
+}
+
+/** The composer's send button. */
+function sendButton(): HTMLButtonElement | null {
+  return root.querySelector('button[aria-label="Send"]');
 }
 
 /** One text file, as the shared fixture spells it. */
@@ -98,114 +128,118 @@ function fixtureFile(): File {
   });
 }
 
-/** Mount the registered shared page under the real panel transport. */
-function mount(
-  conversationId: string,
-  params: Readonly<Record<string, unknown>> = RESTORED_PAIR,
-): ReturnType<typeof render> {
-  return render(
-    <LocaleProvider locale="en">
-      <PanelTransportHost agentId={CONVERSATION_FIXTURE.agentId} conversationId={conversationId}>
-        <ConversationFeedProvider value={FEED}>
-          <LiveFeedProvider value={LIVE}>
-            <conversationPage.component {...pageProps(params)} />
-          </LiveFeedProvider>
-        </ConversationFeedProvider>
-      </PanelTransportHost>
-    </LocaleProvider>,
-  );
+/**
+ * Publish the trusted pair and settle the reads the page's first paint makes.
+ *
+ * @param conversationId the conversation this case's panel shows
+ */
+async function open(conversationId: string): Promise<void> {
+  deliver({
+    kind: "conversation.identity",
+    agentId: CONVERSATION_FIXTURE.agentId,
+    conversationId,
+  });
+
+  await waitFor(() => {
+    expect(fileInput()).not.toBeNull();
+  });
+  await waitFor(() => {
+    expect(textarea()).not.toBeNull();
+  });
+
+  answerHistory();
+  answerDrafts();
+
+  await waitFor(() => {
+    expect(textarea()?.disabled).toBe(false);
+  });
 }
 
 /** Choose the shared file through the page's own native control. */
-async function chooseFile(
-  panel: ReturnType<typeof render>,
-  user: ReturnType<typeof userEvent.setup>,
-): Promise<HTMLInputElement> {
-  const input = panel.container.querySelector<HTMLInputElement>('input[type="file"]');
+async function chooseFile(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  const input = fileInput();
 
-  if (input === null) throw new Error("the page drew no attach control");
+  if (input === null) throw new Error("the attach control was not drawn");
 
   await user.upload(input, fixtureFile());
-  await screen.findByText(ATTACHMENT_FIXTURE.name);
-
-  return input;
+  await waitFor(() => {
+    expect(root.textContent).toContain(ATTACHMENT_FIXTURE.name);
+  });
 }
 
-/** Confirm the text attachment's previewed body, then type the draft. */
-async function prepareDraft(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await user.click(screen.getByRole("checkbox"));
-  await user.type(screen.getByTestId("composer-input"), DRAFT_FIXTURE);
+/** Confirm the text attachment's previewed body. */
+async function confirmFile(user: ReturnType<typeof userEvent.setup>): Promise<void> {
+  await user.click(root.querySelector<HTMLElement>('input[type="checkbox"]') ?? root);
 }
 
-/** Answer the newest posted send with one receipt. */
-async function answerSend(
-  outcome: Record<string, unknown>,
-  attachmentStored: boolean,
-): Promise<Record<string, unknown>> {
-  let request: Record<string, unknown> | undefined;
+beforeAll(async () => {
+  Reflect.set(globalThis, "ResizeObserver", StubResizeObserver);
+
+  root = document.createElement("div");
+  root.id = "root";
+  document.body.append(root);
+  installPageHandle();
+
+  // An ordinary fresh open: the host named the page and wrote no pair on the
+  // document. The pair arrives later, as a host message.
+  document.documentElement.setAttribute(PAGE_ID_ATTRIBUTE, "conversation");
+  document.documentElement.removeAttribute(PAGE_PARAMS_ATTRIBUTE);
+
+  await import("../main.js");
 
   await waitFor(() => {
-    request = posted
-      .filter((message) => message["kind"] === "conversation.send")
-      .filter((message) => !message["__answered"])
-      .at(-1);
-    expect(request).toBeDefined();
+    expect(root.querySelector("section")).not.toBeNull();
   });
-
-  const callId = String(request?.["callId"]);
-
-  act(() => {
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        data: { kind: "conversation.send.result", callId, outcome, attachmentStored },
-      }),
-    );
-  });
-
-  return request ?? {};
-}
-
-beforeEach(() => {
-  posted.length = 0;
-  Object.defineProperty(globalThis, "acquireVsCodeApi", {
-    value: () => api,
-    configurable: true,
-    writable: true,
-  });
-});
-
-afterEach(() => {
-  Reflect.deleteProperty(globalThis, "acquireVsCodeApi");
 });
 
 describe("the editor shell's attachment send", () => {
-  /*
-   * PENDING (reported): the panel transport states no agent for the page to key
-   * its attachment memory with, so an ordinary window-following panel -- one
-   * whose document params name no pair -- draws no attach control at all, while
-   * the desktop page does. This case states the gap rather than hiding it: it is
-   * inverted so the suite stays green on this baseline, and must be flipped back
-   * to a plain case once the transport states its agent.
-   */
-  it.fails("offers the attach control to a panel whose document names no pair", () => {
-    const panel = mount(`${CONVERSATION_FIXTURE.conversationId}-ordinary`, {});
+  it("draws the attach control once the host publishes the trusted pair, with no page params", async () => {
+    // The document names no pair, so no owner is known yet and the control that
+    // needs one is not drawn. This is the ordinary fresh panel.
+    expect(document.documentElement.getAttribute(PAGE_PARAMS_ATTRIBUTE)).toBeNull();
+    expect(fileInput()).toBeNull();
 
-    expect(panel.container.querySelector('input[type="file"]')).not.toBeNull();
+    await open(`${CONVERSATION_FIXTURE.conversationId}-control`);
+
+    // The host's published pair is the owner the control attaches files to.
+    expect(fileInput()?.type).toBe("file");
+    expect(sendButton()).not.toBeNull();
   });
 
-  it("posts the shared file with the message and clears the tray when it was stored", async () => {
-    const user = userEvent.setup();
-    const panel = mount(`${CONVERSATION_FIXTURE.conversationId}-stored`);
+  it("carries the shared file to the host and clears the tray on a stored receipt", async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    const conversationId = `${CONVERSATION_FIXTURE.conversationId}-stored`;
 
-    await chooseFile(panel, user);
-    await prepareDraft(user);
-    await user.click(screen.getByTestId("composer-send"));
+    await open(conversationId);
+    await chooseFile(user);
+    await confirmFile(user);
 
-    const request = await answerSend({ kind: "accepted" }, true);
+    const box = textarea();
+
+    if (box === null) throw new Error("the composer was not drawn");
+
+    fireEvent.change(box, { target: { value: DRAFT_FIXTURE } });
+
+    const button = sendButton();
+
+    if (button === null) throw new Error("the send button was not drawn");
+
+    const before = sends().length;
+
+    await user.click(button);
+
+    await waitFor(() => {
+      expect(sends().length).toBe(before + 1);
+    });
+
+    const request = sends()[before];
+
+    if (request === undefined) throw new Error("the send was not posted");
 
     // The payload names the file the reader chose, with the body the preview
     // showed: the host stores what it was sent, not what the page happened to
     // draw.
+    expect(request["text"]).toBe(DRAFT_FIXTURE);
     expect(request["attachments"]).toEqual([
       {
         kind: "text",
@@ -215,33 +249,66 @@ describe("the editor shell's attachment send", () => {
       },
     ]);
 
-    await waitFor(() => {
-      expect(screen.queryByText(ATTACHMENT_FIXTURE.name)).toBeNull();
+    deliver({
+      kind: "conversation.send.result",
+      callId: request["callId"],
+      outcome: { kind: "accepted" },
+      attachmentStored: true,
     });
 
-    // The tray is cleared by the receipt, not by the press: this shell writes
-    // drafts itself and the host publishes the cleared draft afterwards, which is
-    // covered by the shell's own draft-sync cases.
-    expect(screen.queryByText(ATTACHMENT_FIXTURE.name)).toBeNull();
+    // The host owns the stored draft when the page is live, so the clear the
+    // reader sees is the host's empty snapshot after the accepted send.
+    deliver({ kind: "draft.snapshot", conversationId, revision: 1, text: "" });
+
+    await waitFor(() => {
+      expect(textarea()?.value).toBe("");
+      expect(root.textContent).not.toContain(ATTACHMENT_FIXTURE.name);
+    });
   });
 
-  it("keeps the attachment and the draft when the engine refused the send", async () => {
-    const user = userEvent.setup();
-    const panel = mount(`${CONVERSATION_FIXTURE.conversationId}-refused`);
+  it("keeps the file and the draft when the send is refused", async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    const conversationId = `${CONVERSATION_FIXTURE.conversationId}-refused`;
     const reason = "the engine refused the message";
 
-    await chooseFile(panel, user);
-    await prepareDraft(user);
-    await user.click(screen.getByTestId("composer-send"));
+    await open(conversationId);
+    await chooseFile(user);
+    await confirmFile(user);
 
-    await answerSend({ kind: "failed", reason }, false);
+    const box = textarea();
+
+    if (box === null) throw new Error("the composer was not drawn");
+
+    fireEvent.change(box, { target: { value: DRAFT_FIXTURE } });
+
+    const button = sendButton();
+
+    if (button === null) throw new Error("the send button was not drawn");
+
+    const before = sends().length;
+
+    await user.click(button);
+
+    await waitFor(() => {
+      expect(sends().length).toBe(before + 1);
+    });
+
+    const request = sends()[before];
+
+    if (request === undefined) throw new Error("the send was not posted");
+
+    deliver({
+      kind: "conversation.send.result",
+      callId: request["callId"],
+      outcome: { kind: "failed", reason },
+    });
 
     // A refusal is not a send: the file and the text the reader chose are still
     // theirs, and the reason is on screen.
     await waitFor(() => {
-      expect(screen.getByText(reason)).toBeTruthy();
+      expect(root.textContent).toContain(reason);
     });
-    expect(screen.getByText(ATTACHMENT_FIXTURE.name)).toBeTruthy();
-    expect(screen.getByTestId<HTMLTextAreaElement>("composer-input").value).toBe(DRAFT_FIXTURE);
+    expect(root.textContent).toContain(ATTACHMENT_FIXTURE.name);
+    expect(textarea()?.value).toBe(DRAFT_FIXTURE);
   });
 });
