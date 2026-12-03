@@ -15,29 +15,49 @@
  * The sentence under the rows explains the difference between the estimate and
  * the total. It appears only beside figures, since with nothing reported there is
  * nothing that could fail to add up.
+ *
+ * ## One breakdown, two arrangements
+ *
+ * The rows, the slices and the qualifiers are computed once; both arrangements
+ * share the same markup. Only in `grouped` -- the presentation a host opts into
+ * -- is the estimate marker and its sentence drawn under the legend, beside the
+ * rows they describe. In `classic`, the default, the share section places that
+ * marker beside the figures, and this section draws the breakdown alone. The
+ * branch only decides whether that one block is present, so the two arrangements
+ * cannot disagree about a figure, a share or a wording.
  */
 
 import { useId, type ReactElement } from "react";
 
-import { StackedBar } from "../../components/index.js";
+import { StackedBar, Tag } from "../../components/index.js";
 import { useT } from "../../i18n/index.js";
 
 import { compositionSummary, partRows } from "./composition.js";
-import type { ContextPageView } from "./contract.js";
+import type { ContextPagePresentation, ContextPageView } from "./contract.js";
 import { CompositionLegend } from "./legend.js";
 
 /**
  * The three-way breakdown of a context reading.
  *
- * @param props the view the page is drawing
+ * @param props the view the page is drawing and the chosen arrangement
  * @returns the section
  */
-export function PartsSection({ view }: { readonly view: ContextPageView }): ReactElement {
+export function PartsSection({
+  view,
+  presentation,
+}: {
+  readonly view: ContextPageView;
+  readonly presentation: ContextPagePresentation;
+}): ReactElement {
   const t = useT();
   const headingId = useId();
-  const { parts, tokens } = view;
+  const { parts, tokens, estimated } = view;
   const rows = partRows(t, parts, tokens);
   const reported = rows.filter((row) => row.value !== null);
+  // A figure that arrived is measured, and a missing one is named. Both
+  // qualifiers below describe reported figures: with no figure there is nothing
+  // that could be an estimate and nothing whose sum could miss the total.
+  const hasFigures = reported.length > 0;
   // A slice needs a figure *and* a tone, and the two arrive together: `partRows`
   // gives an unreported component no tone. Filtering instead of coercing keeps
   // that invariant in one expression rather than behind a fallback colour that
@@ -74,15 +94,25 @@ export function PartsSection({ view }: { readonly view: ContextPageView }): Reac
             data-testid="context-parts-bar"
           />
           <CompositionLegend rows={rows} data-testid="context-parts" />
+
+          {/* The estimate marker belongs to these rows, not to the engine's
+              total: it is the breakdown above that is estimated, so the badge and
+              the sentence stay in the same block as the breakdown they qualify.
+              Only the grouped arrangement draws it here; in the classic one the
+              share section places it beside the figures. */}
+          {presentation === "grouped" && estimated && hasFigures ? (
+            <div className="hz-context__notes" data-testid="context-parts-estimate">
+              <Tag text={t("page.context.ratio.estimated")} data-testid="context-estimated-tag" />
+              <p className="hz-context__note">{t("page.context.ratio.estimatedNote")}</p>
+            </div>
+          ) : null}
         </>
       )}
 
       {/* The difference sentence only makes sense beside the three figures: with
           no breakdown there is nothing that could fail to add up, and showing it
           would explain an absence instead of stating it. */}
-      {reported.length === 0 ? null : (
-        <p className="hz-context__note">{t("page.context.parts.difference")}</p>
-      )}
+      {hasFigures ? <p className="hz-context__note">{t("page.context.parts.difference")}</p> : null}
     </section>
   );
 }
