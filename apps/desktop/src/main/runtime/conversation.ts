@@ -44,6 +44,7 @@ import {
   firstListedAgent,
   isReloadCommand,
   listedConversations,
+  soleLegacyDefaultDraftAgent,
   type CommandCall,
   type CommandReply,
   type RuntimeScope,
@@ -71,6 +72,26 @@ export type ConversationCommandInvoker = (call: CommandCall) => Promise<CommandR
  * re-exported under the name this module's callers already import.
  */
 export { firstListedAgent };
+
+/**
+ * The agent the engine lists, when it lists exactly one.
+ *
+ * The draft read path may attribute an unowned `default` draft only when the
+ * host knows a single real agent, so this is the fact provider for that
+ * judgement rather than a second copy of it: whether one agent is enough is
+ * decided by {@link soleLegacyDefaultDraftAgent}, which the verdict reads too.
+ *
+ * @param invoke the one command client the shell has
+ * @returns the sole agent's id, or `null` when the listing names none or several
+ */
+export async function readOnlyAgentId(invoke: ConversationCommandInvoker): Promise<string | null> {
+  const reply = await ask(invoke, "agent.list", {});
+  if (reply === null || !reply.ok || reply.completion !== "answered") return null;
+  const data = reply.data;
+  const agents = typeof data === "object" && data !== null && "agents" in data ? data.agents : null;
+  if (!Array.isArray(agents)) return null;
+  return soleLegacyDefaultDraftAgent(agents.length, firstListedAgent(reply));
+}
 
 /**
  * Map the two replies to the pair the shell shows.
@@ -662,6 +683,19 @@ export function createPaneBindingRegistry(options: {
       shell.conversationId === DEFAULT_CONVERSATION_ID
     ) {
       known.add(DEFAULT_CONVERSATION_ID);
+    }
+
+    if (conversationId === DEFAULT_CONVERSATION_ID && !known.has(conversationId)) {
+      const history = await ask(invoke, "message.list", {
+        conversation_id: conversationId,
+        query: { agent_id: agentId, limit: 1 },
+      });
+      if (history?.ok && history.completion === "answered") {
+        const data = history.data;
+        const messages =
+          typeof data === "object" && data !== null && "messages" in data ? data.messages : null;
+        if (Array.isArray(messages) && messages.length > 0) known.add(conversationId);
+      }
     }
 
     confirmed.set(agentId, known);

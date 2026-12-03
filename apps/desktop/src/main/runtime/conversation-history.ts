@@ -177,7 +177,7 @@ export async function readConversationHistoryPage(
   let reply: CommandReply;
 
   try {
-    reply = await invoke({ capability: MESSAGE_LIST, body: requestBody(request) });
+    reply = await askMessageHistory(invoke, request);
   } catch (error) {
     return refused(messageOf(error, "the history request failed"));
   }
@@ -226,6 +226,13 @@ export function registerConversationHistoryIpc(deps: ConversationHistoryIpcDeps)
     disposed = true;
     deps.ipc.removeHandler(CONVERSATION_HISTORY_CHANNEL);
   };
+}
+
+export function askMessageHistory(
+  invoke: ConversationCommandInvoker,
+  request: ConversationHistoryRequest,
+): Promise<CommandReply> {
+  return invoke({ capability: MESSAGE_LIST, body: requestBody(request) });
 }
 
 /** The page request body; the agent is named in the query. */

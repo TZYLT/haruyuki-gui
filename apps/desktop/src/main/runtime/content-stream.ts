@@ -34,6 +34,7 @@ import {
   type ContentStreamOptions as SharedContentStreamOptions,
 } from "@haruyuki/core";
 import type { Frame } from "@haruyuki/protocol";
+import { workspaceDraftKey } from "../../shared/workspace-draft-key.js";
 
 /**
  * The handle the composition root keeps.
@@ -45,6 +46,7 @@ export type ContentStream = SharedContentStream;
 
 /** The one consumer this shell adds to the shared module's options. */
 export interface ContentStreamOptions {
+  readonly scopeLegacyDefault?: boolean;
   /** The bridge sink. Every frame this module produces leaves through exactly this. */
   readonly send: (frame: Frame) => void;
   /** Diagnostic sink: codes and counters, never block text. */
@@ -79,7 +81,15 @@ export function createContentStream(options: ContentStreamOptions): ContentStrea
       // conversation's blocks under another's id, or drop them once a window shows
       // both. The merger always fills the id, and the shared stream is what drops a
       // null or empty one, so this answer needs no fallback of its own.
-      conversationIdOf: (change) => change.conversationId,
+      conversationIdOf: (change) =>
+        options.scopeLegacyDefault === true && change.conversationId === "default"
+          ? change.runtimeAgentId === ""
+            ? null
+            : workspaceDraftKey({
+                agentId: change.runtimeAgentId,
+                conversationId: change.conversationId,
+              })
+          : change.conversationId,
       closeGuard: { placement: "before", countRefusedChanges: true },
     },
     ...(options.log === undefined ? {} : { log: options.log }),

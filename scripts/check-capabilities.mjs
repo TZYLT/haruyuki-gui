@@ -37,7 +37,16 @@ const ALLOWLIST = new Map([
   // conversation to show is a product decision, not a generic dispatch, so the
   // shell has to say what it asks for. The exception is per file, and the names
   // are still checked against `capabilities.json`, so a misspelling stays red.
-  ["apps/desktop/src/main/runtime/conversation.ts", ["agent.list", "conversation.list"]],
+  // The message read checks whether the selected agent has legacy history that
+  // its conversation list omits.
+  [
+    "apps/desktop/src/main/runtime/conversation.ts",
+    ["agent.list", "conversation.list", "message.list"],
+  ],
+  // Reading one conversation's message page is a product read path: the page the
+  // renderer draws is the engine's page for that conversation, not a generic
+  // dispatch target, so the module that issues the call is the one place the
+  // name belongs. The name is still checked against the table like every other.
   ["apps/desktop/src/main/runtime/conversation-history.ts", ["message.list"]],
   // Creating a conversation and recognising the empty one an agent already has
   // is one product write path -- a create followed by the listing and message

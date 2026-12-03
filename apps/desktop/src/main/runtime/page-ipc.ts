@@ -30,6 +30,7 @@ import {
   registerDiagIpc,
   registerDraftIpc,
 } from "./page-channels.js";
+import { readOnlyAgentId } from "./conversation.js";
 import type { HomeSettings } from "./home-settings.js";
 import { registerHomeSettingsIpc, showHomeDirectoryDialog } from "./settings-home-ipc.js";
 
@@ -49,6 +50,7 @@ export interface PageIpcDeps {
   readonly drafts?: {
     handleDraftGet(conversationId: string): Promise<{ text: string | null }>;
     handleDraftSet(conversationId: string, text: string): Promise<unknown>;
+    handleDraftClear?(conversationId: string): Promise<unknown>;
   };
 }
 
@@ -102,7 +104,15 @@ export function registerPageIpc(deps: PageIpcDeps): void {
     onDelivered: deps.resolveApproval ?? (() => undefined),
   });
 
-  if (deps.drafts !== undefined) registerDraftIpc({ ipc: deps.ipc, channel: deps.drafts });
+  const commands = deps.commands;
+  if (deps.drafts !== undefined) {
+    registerDraftIpc({
+      ipc: deps.ipc,
+      channel: deps.drafts,
+      readOnlyAgentId: () =>
+        commands === undefined ? Promise.resolve(null) : readOnlyAgentId(commands),
+    });
+  }
 
   registerRuntimeChannels(deps.ipc, deps.runtime);
 }

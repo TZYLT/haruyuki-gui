@@ -17,8 +17,10 @@
 
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import {
+  legacyDefaultDraftVerdict,
   listedConversations,
   listConversationPage,
+  UNOWNED_DEFAULT_CONVERSATION,
   type ListedConversationPage,
   type ConversationTarget,
 } from "@haruyuki/core";
@@ -31,6 +33,7 @@ import {
 } from "./conversation.js";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
+import { scopedDefaultDraftOwner } from "../../shared/workspace-draft-key.js";
 
 /** What the send channel needs from the runtime. */
 export interface ConversationSendDeps {
@@ -49,10 +52,12 @@ export interface ConversationSendDeps {
  */
 export interface DraftDeps {
   readonly ipc: IpcMain;
+  readonly readOnlyAgentId?: () => Promise<string | null>;
   /** The layout channel's own draft verbs. */
   readonly channel: {
     handleDraftGet(conversationId: string): Promise<{ text: string | null }>;
     handleDraftSet(conversationId: string, text: string): Promise<unknown>;
+    handleDraftClear?(conversationId: string): Promise<unknown>;
   };
 }
 
@@ -403,7 +408,38 @@ export function registerDraftIpc(deps: DraftDeps): () => void {
     if (conversationId === null) return UNAVAILABLE;
 
     try {
-      return deps.channel.handleDraftGet(conversationId);
+      const { channel } = deps;
+      const scoped = await channel.handleDraftGet(conversationId);
+      if (scoped.text !== null) return scoped;
+
+      // The layout key for an implicit `default` conversation names its owner;
+      // a named conversation is stored under its own id and has no unowned
+      // ancestor to adopt.
+      const owner = scopedDefaultDraftOwner(conversationId);
+      if (owner === null) return scoped;
+
+      // `readOnlyAgentId` answers `null` for both "no agent" and "several
+      // agents". The verdict treats both as `leave`, so a draft nobody can name
+      // stays where it is; a host that lists one agent hands over that list.
+      const only = (await deps.readOnlyAgentId?.()) ?? null;
+      const verdict = legacyDefaultDraftVerdict({
+        conversationId: UNOWNED_DEFAULT_CONVERSATION,
+        agentId: owner,
+        agents: only === null ? [] : [only],
+      });
+
+      if (verdict !== "adopt") return scoped;
+
+      const legacy = await channel.handleDraftGet(UNOWNED_DEFAULT_CONVERSATION);
+      const current = await channel.handleDraftGet(conversationId);
+      if (legacy.text === null || current.text !== null) return current;
+
+      const saved = await channel.handleDraftSet(conversationId, legacy.text);
+      if (typeof saved !== "object" || saved === null || !("ok" in saved) || saved.ok !== true) {
+        return current;
+      }
+      await channel.handleDraftClear?.(UNOWNED_DEFAULT_CONVERSATION);
+      return legacy;
     } catch (thrown: unknown) {
       return {
         ok: false,
