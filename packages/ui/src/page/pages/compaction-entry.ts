@@ -32,20 +32,6 @@
 /** What a composer input asks the page to do. */
 export type CompactionEntry = "prepare";
 
-/**
- * What a host said when the page asked for a preview.
- *
- * A value rather than a throw, matching every other verb on the transport: a
- * window with no engine yet is an ordinary state the page already draws, and a
- * rejected promise there would be a crash rather than a sentence.
- *
- * `accepted` means the request left this window. It does not mean a preview
- * exists -- the phase arrives from the host that owns the engine, and a page that
- * drew a preview on `accepted` would be claiming an effect it cannot see.
- */
-export type CompactionEntryOutcome =
-  { readonly kind: "accepted" } | { readonly kind: "failed"; readonly reason: string };
-
 /** The one input that is a command. */
 const COMPACT_COMMAND = "/compact";
 

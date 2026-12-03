@@ -136,7 +136,6 @@ export type {
 } from "./session-state.js";
 
 export {
-  asScope,
   beginRead,
   beginWrite,
   cwdWriteRequest,

@@ -147,20 +147,6 @@ function sameScope(left: SessionScope, right: SessionScope): boolean {
   return left.agentId === right.agentId && left.conversationId === right.conversationId;
 }
 
-/** A scope with both ids present and non-empty, or `null`. */
-export function asScope(value: unknown): SessionScope | null {
-  if (typeof value !== "object" || value === null) return null;
-
-  const record = value as Record<string, unknown>;
-  const agentId = record["agentId"];
-  const conversationId = record["conversationId"];
-
-  if (typeof agentId !== "string" || agentId === "") return null;
-  if (typeof conversationId !== "string" || conversationId === "") return null;
-
-  return { agentId, conversationId };
-}
-
 /**
  * Point the section at one session, bumping the local epoch when anything moves.
  *
