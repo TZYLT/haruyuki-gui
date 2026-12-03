@@ -155,6 +155,7 @@ export interface ModelCatalog {
 export interface AgentSummary {
   readonly id: string;
   readonly name: string;
+  readonly description?: string;
   /** The handle the agent was created with, or `null` when not reported. */
   readonly model: string | null;
 }
@@ -518,10 +519,12 @@ export function decodeAgentList(data: unknown): Decoded<readonly AgentSummary[]>
       return { ok: false, problem: "agents" };
     }
     const legacyModel = readText(asRecord(agent["llm_config"])?.["model"]);
+    const description = readText(agent["description"]);
     agents.push({
       id,
       name: readText(agent["name"]) ?? id,
       model: readText(agent["model"]) ?? legacyModel,
+      ...(description === null ? {} : { description }),
     });
   }
 
