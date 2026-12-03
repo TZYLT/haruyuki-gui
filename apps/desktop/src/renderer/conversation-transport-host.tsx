@@ -47,6 +47,8 @@ import {
 
 import { BRIDGE_CHANNEL_NAMES } from "../shared/bridge.js";
 import { CONTEXT_PENDING_CHANNEL } from "../shared/channels/context-pending.js";
+import { draftKeyOfForScope, parseDraftHomeRendererKey } from "../shared/draft-home.js";
+import type { RuntimeDraftHome } from "../shared/runtime.js";
 import { workspaceDraftKey } from "../shared/workspace-draft-key.js";
 import { claimPane, releasePane, runReload } from "./reload-command.js";
 import { engineReady } from "./runtime-wiring.js";
@@ -82,6 +84,14 @@ export interface ConversationTransportHostProps {
    * supplies it rather than asking the page to learn it.
    */
   readonly agentId: string | null;
+  /**
+   * The engine home the window is reading drafts from.
+   *
+   * `null` is "no ready runtime has named one yet": the page keys its draft the
+   * way it did before homes existed, and the main process refuses to store it
+   * rather than guessing which home the text belongs to.
+   */
+  readonly draftHome?: RuntimeDraftHome | null;
   /** An explicitly chosen conversation must carry its identity on writes. */
   readonly selected?: boolean;
   /**
@@ -124,6 +134,16 @@ function failureOf(reply: unknown): string | null {
   // The engine's sentence first, then this side's log line, then the code: the
   // reader can paste a code even when nobody wrote prose.
   return record.engineText ?? record.detail ?? record.code ?? "the shell refused the request";
+}
+
+/**
+ * Whether the main process refused the request rather than answering it.
+ *
+ * @param reply an untrusted answer
+ * @returns whether the answer is a refusal
+ */
+export function isDraftRefusal(reply: unknown): boolean {
+  return typeof reply === "object" && reply !== null && (reply as { ok?: unknown }).ok === false;
 }
 
 /**
@@ -396,30 +416,56 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
     );
   }, [agentId, bridge, conversationId]);
 
+  /**
+   * The request one draft key stands for.
+   *
+   * The page's key carries the activation it was composed under, and the main
+   * process needs the two halves apart: the conversation the store has always
+   * keyed, and the home that decides which copy of it. A late write therefore
+   * still names the home its text belongs to, instead of the one now in force.
+   *
+   * @param id the page's key
+   * @returns the IPC body
+   */
+  const draftRequest = useCallback((id: string): Record<string, unknown> => {
+    const split = parseDraftHomeRendererKey(id);
+
+    return split === null
+      ? { conversationId: id }
+      : { conversationId: split.hostKey, draftHome: split.scope };
+  }, []);
+
   const readDraft = useCallback(
     async (id: string): Promise<string | null> => {
       if (bridge === null) return null;
 
-      try {
-        const reply = await bridge.invoke(BRIDGE_CHANNEL_NAMES.draftRead, { conversationId: id });
+      let reply: unknown;
 
-        return readDraftReply(reply);
+      try {
+        reply = await bridge.invoke(BRIDGE_CHANNEL_NAMES.draftRead, draftRequest(id));
       } catch {
         // No draft is the ordinary case for a new conversation; a failed read
         // must not stop the page from opening.
         return null;
       }
+
+      // A scope the main process could not place is not "this conversation has
+      // no draft": recording an answer here would make the slot permanently
+      // empty, so the read fails and the page keeps it unread.
+      if (isDraftRefusal(reply)) throw new Error("the draft scope was refused");
+
+      return readDraftReply(reply);
     },
-    [bridge],
+    [bridge, draftRequest],
   );
 
   const writeDraft = useCallback(
     async (id: string, text: string): Promise<void> => {
       if (bridge === null) return;
 
-      await bridge.invoke(BRIDGE_CHANNEL_NAMES.draftWrite, { conversationId: id, text });
+      await bridge.invoke(BRIDGE_CHANNEL_NAMES.draftWrite, { ...draftRequest(id), text });
     },
-    [bridge],
+    [bridge, draftRequest],
   );
 
   // The three compaction steps. Each one posts the conversation the page draws
@@ -739,11 +785,27 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
     };
   }, [agentId, bridge]);
 
+  /**
+   * The key mapping one activation's drafts are stored under.
+   *
+   * With no scope yet the page keys its draft the way it always did; the main
+   * process refuses to store an unscoped request, and the scope arrives with the
+   * first ready status. Once it does, the key names the home and the activation,
+   * so two homes' slots and a reloaded home's slots are three different things.
+   */
+  const draftKeyOf = useMemo(
+    () =>
+      props.draftHome === null || props.draftHome === undefined
+        ? workspaceDraftKey
+        : draftKeyOfForScope(props.draftHome),
+    [props.draftHome],
+  );
+
   const value = useMemo<ConversationTransport>(
     () => ({
       conversationId,
       ...(agentId === null ? {} : { agentId }),
-      draftKeyOf: workspaceDraftKey,
+      draftKeyOf,
       ...(files === undefined ? {} : { files }),
       send,
       stop,
@@ -757,6 +819,7 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
     [
       conversationId,
       agentId,
+      draftKeyOf,
       files,
       send,
       stop,

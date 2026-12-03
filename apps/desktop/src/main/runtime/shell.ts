@@ -48,6 +48,7 @@ import {
   type ConversationStarter,
 } from "./conversation-start.js";
 import { openLogsDirectory } from "./log.js";
+import * as draftHome from "./draft-home-runtime.js";
 import {
   HomeSettings,
   homeSwitchDetail,
@@ -222,12 +223,14 @@ export class RuntimeController implements RuntimeChannelHost {
     this.layout = layout;
     this.deps = deps;
     this.statusValue = { phase: "starting", appVersion: deps.appVersion };
+    draftHome.installDraftHomeRuntime(deps, () => this.statusValue);
     this.homes = new HomeSettings({
       statePath: layout.statePath,
       defaultHome: path.join(deps.userData, ENGINE_HOME_DIR),
       explicit: () => this.homeDir,
       remember: (home) => {
         this.homeDir = home;
+        if (home !== undefined) draftHome.noteDraftHomeCommit(home);
       },
       start: (home) => this.startAt(home),
       restore: (home) => this.restoreAt(home),
@@ -262,8 +265,7 @@ export class RuntimeController implements RuntimeChannelHost {
     // that took it would have nothing to ask history about and no second reason to ask
     // again, so it waits here instead of polling for a second ready.
     if (this.settling !== null) await this.settling;
-
-    return this.statusValue;
+    return { ...this.statusValue, ...draftHome.draftHomeStatusField() };
   }
 
   /** @returns whether the log directory opened */
@@ -367,7 +369,7 @@ export class RuntimeController implements RuntimeChannelHost {
 
     if (current.phase === "ready") {
       this.statusValue = { ...current, conversation: pair };
-      pushStatus(this.deps.window, this.statusValue);
+      pushStatus(this.deps.window, { ...this.statusValue, ...draftHome.draftHomeStatusField() });
     }
 
     try {
@@ -621,6 +623,7 @@ export class RuntimeController implements RuntimeChannelHost {
     // flight gets no pair rather than the last engine's.
     rememberShellConversation(null);
 
+    draftHome.noteDraftHomeReady(this.homes.current());
     const generation = (this.settleGeneration += 1);
 
     this.publishReady(externalNotice);
@@ -651,7 +654,7 @@ export class RuntimeController implements RuntimeChannelHost {
       source: this.source,
       ...(this.engineVersion === undefined ? {} : { engineVersion: this.engineVersion }),
     };
-    pushStatus(this.deps.window, this.statusValue);
+    pushStatus(this.deps.window, { ...this.statusValue, ...draftHome.draftHomeStatusField() });
   }
 
   /** Publish the ready status, with whichever pair is known at this moment. */
@@ -762,7 +765,7 @@ export class RuntimeController implements RuntimeChannelHost {
     // The pair is settled here and nowhere else for a ready engine, so this is the
     // push that ends the window's wait: a restart or a first send that resolved on
     // this path needs no reload to read the new conversation.
-    pushStatus(this.deps.window, this.statusValue);
+    pushStatus(this.deps.window, { ...this.statusValue, ...draftHome.draftHomeStatusField() });
   }
 
   /** Start or restart through D4 and publish the outcome. */

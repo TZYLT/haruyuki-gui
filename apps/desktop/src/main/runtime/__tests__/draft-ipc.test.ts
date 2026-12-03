@@ -9,12 +9,22 @@
  * has no unowned ancestor, so its answer is the stored one, untouched.
  */
 
-import type { IpcMain } from "electron";
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { BrowserWindow, IpcMain } from "electron";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../../shared/bridge.js";
 import { workspaceDraftKey } from "../../../shared/workspace-draft-key.js";
 import { readOnlyAgentId, type ConversationCommandInvoker } from "../conversation.js";
+import {
+  installDraftHomeRuntime,
+  noteDraftHomeReady,
+  publishedDraftHome,
+  resetDraftHomeRuntime,
+} from "../draft-home-runtime.js";
 import { registerDraftIpc } from "../page-channels.js";
 
 type Handler = (event: unknown, request: unknown) => Promise<unknown>;
@@ -165,4 +175,137 @@ describe("the draft read channel", () => {
     expect(writes).toEqual([]);
     expect(clears).toEqual([]);
   });
+});
+
+/** User-data roots created by the scope cases, removed after each test. */
+const roots: string[] = [];
+
+/**
+ * Register the draft pair with the runtime cell installed.
+ *
+ * With a cell installed the pair's adapter adds the home dimension, which is the
+ * production path: the scope the renderer carried becomes the disk key, a request
+ * without one is refused, and the store only ever sees scoped keys.
+ */
+async function scopedHarness(): Promise<{
+  readonly read: (request: unknown) => Promise<unknown>;
+  readonly write: (request: unknown) => Promise<unknown>;
+  readonly drafts: Map<string, string>;
+  readonly scope: { readonly home: string; readonly generation: number } | null;
+}> {
+  const root = mkdtempSync(join(tmpdir(), "draft-ipc-home-"));
+
+  roots.push(root);
+  mkdirSync(join(root, "layout"), { recursive: true });
+
+  installDraftHomeRuntime(
+    { userData: root, window: { webContents: {} } as unknown as BrowserWindow },
+    () => ({ phase: "starting", appVersion: "test" }),
+  );
+  noteDraftHomeReady(join(root, "engine-home"));
+
+  const drafts = new Map<string, string>();
+  const channel = {
+    async handleDraftGet(conversationId: string): Promise<{ text: string | null }> {
+      return { text: drafts.get(conversationId) ?? null };
+    },
+    async handleDraftSet(conversationId: string, text: string): Promise<unknown> {
+      drafts.set(conversationId, text);
+
+      return { ok: true };
+    },
+    async handleDraftClear(conversationId: string): Promise<unknown> {
+      drafts.delete(conversationId);
+
+      return { ok: true };
+    },
+  };
+
+  const handlers = new Map<string, Handler>();
+  const ipc = {
+    handle(name: string, handler: Handler): void {
+      handlers.set(name, handler);
+    },
+    removeHandler(): void {},
+  } as unknown as IpcMain;
+
+  registerDraftIpc({ ipc, channel });
+
+  const invoke = (name: string) => {
+    return async (request: unknown): Promise<unknown> => {
+      const handler = handlers.get(name);
+
+      if (handler === undefined) throw new Error(`channel not registered: ${name}`);
+
+      return handler({}, request);
+    };
+  };
+
+  return {
+    read: invoke(BRIDGE_CHANNEL_NAMES.draftRead),
+    write: invoke(BRIDGE_CHANNEL_NAMES.draftWrite),
+    drafts,
+    scope: publishedDraftHome(),
+  };
+}
+
+describe("the draft scope seam", () => {
+  it("turns the scope the renderer carried into the disk key", async () => {
+    const { read, write, drafts, scope } = await scopedHarness();
+
+    if (scope === null) throw new Error("the runtime did not issue a scope");
+
+    await write({ conversationId: "conv-7", text: "typed", draftHome: scope });
+
+    expect([...drafts.keys()]).toEqual([`${scope.home}\u0000conv-7`]);
+    await expect(read({ conversationId: "conv-7", draftHome: scope })).resolves.toEqual({
+      text: "typed",
+    });
+  });
+
+  it("refuses a request without a scope instead of routing it to the home in force", async () => {
+    const { read, write, drafts } = await scopedHarness();
+
+    expect(await read({ conversationId: "conv-7" })).toMatchObject({
+      ok: false,
+      code: "DRAFT_INVALID",
+    });
+    expect(await write({ conversationId: "conv-7", text: "typed" })).toMatchObject({
+      ok: false,
+      code: "DRAFT_INVALID",
+    });
+    expect(drafts.size).toBe(0);
+  });
+
+  it("refuses a malformed scope without touching the channel", async () => {
+    const { read, write, drafts } = await scopedHarness();
+
+    for (const draftHome of [
+      { home: "not-a-token", generation: 1 },
+      { home: "dh-0123456789abcdef", generation: 0 },
+      { home: "dh-0123456789abcdef", generation: "1" },
+      null,
+      "dh-0123456789abcdef",
+    ]) {
+      await expect(read({ conversationId: "conv-7", draftHome })).resolves.toEqual({
+        ok: false,
+        code: "DRAFT_INVALID",
+        detail: "the draft scope is malformed",
+      });
+      await expect(write({ conversationId: "conv-7", text: "typed", draftHome })).resolves.toEqual({
+        ok: false,
+        code: "DRAFT_INVALID",
+        detail: "the draft scope is malformed",
+      });
+    }
+
+    expect(drafts.size).toBe(0);
+  });
+});
+
+afterEach(() => {
+  resetDraftHomeRuntime();
+  while (roots.length > 0) {
+    rmSync(roots.pop() as string, { recursive: true, force: true });
+  }
 });

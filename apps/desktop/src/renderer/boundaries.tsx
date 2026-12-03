@@ -8,6 +8,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactElement,
@@ -19,10 +20,12 @@ import {
   createDraftShare,
   DraftShareProvider,
   LiveFeedProvider,
+  useOptionalDraftShare,
   type FramePageScopeProps,
   type LiveFeedValue,
 } from "@haruyuki/ui";
 
+import { draftUnconnectedSlots } from "../shared/draft-home.js";
 import { workspaceDraftKey } from "../shared/workspace-draft-key.js";
 import { ApprovalsHost } from "./approvals-host.js";
 import { createApprovalsStore } from "./approvals.js";
@@ -44,8 +47,10 @@ import { createTopicBoundariesStore } from "./topics.js";
 import {
   liveFeed,
   runtimeConversationIdentity,
+  runtimeDraftHome,
   subscribeConversationFrames,
   subscribeRuntimeConversation,
+  subscribeRuntimeDraftHome,
 } from "./stores.js";
 
 /** Validate a pushed failure instead of trusting a channel payload. */
@@ -80,6 +85,7 @@ function ConversationFeedBoundary({
   );
 
   const ready = useSyncExternalStore(engineReady.subscribe, engineReady.get, engineReady.get);
+  const draftHome = useSyncExternalStore(subscribeRuntimeDraftHome, () => runtimeDraftHome);
   const fallback = live === undefined ? boot.identity : live;
   const { agentId, conversationId, followsWindow } = params;
   const selected = followsWindow === false;
@@ -194,9 +200,11 @@ function ConversationFeedBoundary({
               selected={selected}
               conversationId={resolved?.conversationId ?? null}
               agentId={resolved?.agentId ?? null}
+              draftHome={draftHome}
               tabId={instanceId}
               reload={reload}
             >
+              <DraftScopeSweep agentId={resolved?.agentId ?? null} />
               {/* The live half, inside both, so a frame and a send agree about
                   which conversation the page is showing. The session facts sit
                   inside it for the same reason and one of their own: the turn-end
@@ -218,6 +226,38 @@ function ConversationFeedBoundary({
       </ApprovalsHost>
     </ConversationFeedHost>
   );
+}
+
+/**
+ * Revoke the pre-conversation drafts when the engine home changes.
+ *
+ * A page that is not showing a conversation keeps its text in a placeholder slot
+ * that names no home. Text typed there before a switch was typed into an identity
+ * that is gone, so the switch clears it instead of letting the next conversation
+ * of the new home adopt somebody else's sentence. The first scope to arrive is
+ * not a change (`previous` is `null`): the text typed while the engine was still
+ * starting belongs to the home that is about to be published.
+ *
+ * @param props the owner the page knows, when it knows one
+ * @returns nothing
+ */
+function DraftScopeSweep({ agentId }: { readonly agentId: string | null }): null {
+  const share = useOptionalDraftShare();
+  const scope = useSyncExternalStore(subscribeRuntimeDraftHome, () => runtimeDraftHome);
+  const previous = useRef<typeof scope>(null);
+
+  useEffect(() => {
+    const before = previous.current;
+
+    previous.current = scope;
+
+    if (share === null || share === undefined || before === null || before.home === scope?.home)
+      return;
+
+    for (const slot of draftUnconnectedSlots(agentId)) share.clear(slot);
+  }, [agentId, scope, share]);
+
+  return null;
 }
 
 /**

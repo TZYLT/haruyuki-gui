@@ -17,6 +17,7 @@
 import type { LayoutDoc, LayoutNode, LayoutTab } from "@haruyuki/protocol";
 
 import type { ConversationIdentity } from "./conversation-feed-host.js";
+import type { RuntimeDraftHome } from "../shared/runtime.js";
 import { DEFAULT_LAYOUT } from "./default-layout.js";
 import { reportDiagnostic } from "./diagnostics.js";
 import { createLiveFeedStore } from "./live-feed-store.js";
@@ -90,6 +91,32 @@ export function subscribeRuntimeConversation(listener: () => void): () => void {
 
   return () => {
     runtimeConversationListeners.delete(listener);
+  };
+}
+
+/**
+ * The engine home a draft belongs to, as the status channel last reported it.
+ *
+ * `null` means no ready runtime has named one yet. The renderer cannot derive
+ * this itself -- the token is the main process's answer about the home the
+ * running engine was started with -- and it is what keeps two homes' slots and
+ * two homes' disk keys apart.
+ */
+export let runtimeDraftHome: RuntimeDraftHome | null = null;
+const runtimeDraftHomeListeners = new Set<() => void>();
+
+/** Replace the scope and wake every draft page. */
+export function publishRuntimeDraftHome(scope: RuntimeDraftHome | null): void {
+  runtimeDraftHome = scope;
+  for (const listener of runtimeDraftHomeListeners) listener();
+}
+
+/** @param listener called after each scope update @returns unsubscribe */
+export function subscribeRuntimeDraftHome(listener: () => void): () => void {
+  runtimeDraftHomeListeners.add(listener);
+
+  return () => {
+    runtimeDraftHomeListeners.delete(listener);
   };
 }
 

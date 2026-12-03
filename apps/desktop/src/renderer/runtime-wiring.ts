@@ -10,7 +10,7 @@
  */
 
 import type { RuntimeFailure } from "../shared/runtime.js";
-import { publishRuntimeConversation } from "./stores.js";
+import { publishRuntimeConversation, publishRuntimeDraftHome } from "./stores.js";
 import { createEngineReadyStore, createRuntimeGate } from "./runtime-gate.js";
 
 /**
@@ -35,6 +35,7 @@ export const engineReady = createEngineReadyStore();
 export const runtimeGate = createRuntimeGate({
   engineReady,
   conversation: publishRuntimeConversation,
+  draftHome: publishRuntimeDraftHome,
 });
 
 /**

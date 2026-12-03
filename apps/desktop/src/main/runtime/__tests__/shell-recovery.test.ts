@@ -200,11 +200,14 @@ describe("a runtime that fails and then starts", () => {
     controller.ready(asHost());
 
     // The renderer's watch asks again after a failure; this is the answer it must
-    // find, pair included, or it would start no terminal and read no history.
+    // find, pair included, or it would start no terminal and read no history. The
+    // first ready runtime also activates the home its spawn spec used, so the
+    // answer names a draft scope as well; the token itself is directory-derived.
     await expect(controller.status()).resolves.toEqual({
       phase: "ready",
       appVersion: "0.1.0",
       source: "bundled",
+      draftHome: expect.objectContaining({ generation: 1 }),
       conversation: { agentId: "agent-a", conversationId: "default" },
     });
 

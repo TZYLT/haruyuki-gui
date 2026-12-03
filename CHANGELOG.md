@@ -156,8 +156,11 @@ exists for it yet.
 
 - **Desktop first chat.** After setup opens a conversation, the guide closes
   and focus moves to its composer. Tabs show conversation names when available,
-  and context readings stay with the selected conversation and agent.
+  and context readings stay with the selected conversation and agent. Startup
+  waits for the initial settings reads when the engine is still connecting.
+  Setup and Settings use the same compact provider list.
 - **Desktop drafts and attachments.** A normal quit saves the latest draft edit.
+  Switching engine homes keeps each home's drafts separate.
   Text files accepted by the file picker can be previewed before sending, and an
   attachment still loading is cleared when its conversation's last view closes.
 - **Conversation controls.** A delayed send acknowledgement leaves Stop

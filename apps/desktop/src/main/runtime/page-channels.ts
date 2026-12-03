@@ -33,8 +33,10 @@ import {
 } from "./conversation.js";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
+import { isDraftHomeScope, type DraftHomeScope } from "../../shared/draft-home.js";
 import type { WorkspaceMessageAttachments } from "../../shared/workspace-attachments.js";
 import { scopedDefaultDraftOwner } from "../../shared/workspace-draft-key.js";
+import { scopedDraftChannelFor } from "./draft-home-runtime.js";
 import { readWorkspaceAttachments } from "./workspace-message-attachments.js";
 
 /** What the send channel needs from the runtime. */
@@ -55,11 +57,16 @@ export interface ConversationSendDeps {
  * what keeps one writer: that channel already owns the store's version check and
  * its refusal shapes, and a second reader of the same file would be a second
  * answer to what a readable draft is.
+ *
+ * The scope argument is the activation the request named. The adapter it is bound
+ * to adds the home dimension before anything reaches the store; this module keeps
+ * working in the keys the shell has always written, so the implicit `default`
+ * adoption below stays a same-home rule.
  */
 export interface DraftDeps {
   readonly ipc: IpcMain;
   readonly readOnlyAgentId?: () => Promise<string | null>;
-  /** The layout channel's own draft verbs. */
+  /** The layout channel's own draft verbs, scoped by the runtime controller. */
   readonly channel: {
     handleDraftGet(conversationId: string): Promise<{ text: string | null }>;
     handleDraftSet(conversationId: string, text: string): Promise<unknown>;
@@ -97,6 +104,34 @@ function textOf(raw: unknown): string | null {
 
   return typeof text === "string" ? text : null;
 }
+
+/**
+ * The draft scope a request names.
+ *
+ * Three answers, not two: a request with no scope is a page that has not learned
+ * its scope yet, and it is refused rather than routed to whichever home is in
+ * force (a write queued under one activation must not land in the next); a
+ * request whose scope is present but unreadable is a page this build cannot
+ * place -- writing it anywhere would be writing into a home nobody named.
+ *
+ * @param raw the untrusted request body
+ * @returns the scope, `undefined` when none was sent, or `null` when it is malformed
+ */
+function draftHomeOf(raw: unknown): DraftHomeScope | undefined | null {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  if (!("draftHome" in raw)) return undefined;
+
+  const value = (raw as Record<string, unknown>)["draftHome"];
+
+  return isDraftHomeScope(value) ? value : null;
+}
+
+/** The refusal for a scope this build cannot read, in the protocol's own code. */
+const DRAFT_SCOPE_MALFORMED = Object.freeze({
+  ok: false,
+  code: "DRAFT_INVALID",
+  detail: "the draft scope is malformed",
+});
 
 /**
  * Register the send channel.
@@ -415,14 +450,24 @@ function fileConversationPage(
  * @returns an idempotent disposer
  */
 export function registerDraftIpc(deps: DraftDeps): () => void {
+  // One adapter for both verbs: the layout channel's keys are the shell's own,
+  // and the home dimension is added here, above the store, for every request.
+  const channel = scopedDraftChannelFor(deps.channel);
+
   deps.ipc.handle(BRIDGE_CHANNEL_NAMES.draftRead, async (_event, raw) => {
     const conversationId = conversationIdOf(raw);
+    const scope = draftHomeOf(raw);
 
     if (conversationId === null) return UNAVAILABLE;
+    if (scope === null) return DRAFT_SCOPE_MALFORMED;
 
     try {
-      const { channel } = deps;
-      const scoped = await channel.handleDraftGet(conversationId);
+      const scoped = await channel.handleDraftGet(conversationId, scope);
+
+      // A scope the ledger refused is not "no draft stored": the page must keep its
+      // slot unread rather than record an empty conversation as a fact.
+      if (!("text" in scoped)) return scoped;
+
       if (scoped.text !== null) return scoped;
 
       // The layout key for an implicit `default` conversation names its owner;
@@ -443,15 +488,16 @@ export function registerDraftIpc(deps: DraftDeps): () => void {
 
       if (verdict !== "adopt") return scoped;
 
-      const legacy = await channel.handleDraftGet(UNOWNED_DEFAULT_CONVERSATION);
-      const current = await channel.handleDraftGet(conversationId);
+      const legacy = await channel.handleDraftGet(UNOWNED_DEFAULT_CONVERSATION, scope);
+      const current = await channel.handleDraftGet(conversationId, scope);
+      if (!("text" in legacy) || !("text" in current)) return current;
       if (legacy.text === null || current.text !== null) return current;
 
-      const saved = await channel.handleDraftSet(conversationId, legacy.text);
+      const saved = await channel.handleDraftSet(conversationId, legacy.text, scope);
       if (typeof saved !== "object" || saved === null || !("ok" in saved) || saved.ok !== true) {
         return current;
       }
-      await channel.handleDraftClear?.(UNOWNED_DEFAULT_CONVERSATION);
+      await channel.handleDraftClear?.(UNOWNED_DEFAULT_CONVERSATION, scope);
       return legacy;
     } catch (thrown: unknown) {
       return {
@@ -465,11 +511,13 @@ export function registerDraftIpc(deps: DraftDeps): () => void {
   deps.ipc.handle(BRIDGE_CHANNEL_NAMES.draftWrite, async (_event, raw) => {
     const conversationId = conversationIdOf(raw);
     const text = textOf(raw);
+    const scope = draftHomeOf(raw);
 
     if (conversationId === null || text === null) return UNAVAILABLE;
+    if (scope === null) return DRAFT_SCOPE_MALFORMED;
 
     try {
-      return deps.channel.handleDraftSet(conversationId, text);
+      return channel.handleDraftSet(conversationId, text, scope);
     } catch (thrown: unknown) {
       return {
         ok: false,

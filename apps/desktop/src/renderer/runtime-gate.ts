@@ -68,8 +68,10 @@
  *   pass per engine rather than three reads per poll.
  */
 
+import { isDraftHomeScope } from "../shared/draft-home.js";
 import type {
   RuntimeConversation,
+  RuntimeDraftHome,
   RuntimeFailure,
   RuntimeSource,
   RuntimeStatus,
@@ -207,6 +209,13 @@ export interface RuntimeGateDeps {
    * reports as unavailable rather than asking about a conversation nobody named.
    */
   readonly conversation: (pair: RuntimeConversation | null) => void;
+  /**
+   * Publish the engine home a draft read or write belongs to, when an answer
+   * names one. A status without the field is a restart notice or a failure, and
+   * it leaves whatever scope the window already has standing: a trial that is
+   * rolled back must not move a page off the home its text belongs to.
+   */
+  readonly draftHome?: (scope: RuntimeDraftHome | null) => void;
 }
 
 /**
@@ -307,11 +316,13 @@ export function readRuntimeStatus(value: unknown): RuntimeStatus | null {
   const externalNotice =
     typeof record["externalNotice"] === "string" ? record["externalNotice"] : undefined;
 
+  const draftHome = readDraftHome(record["draftHome"]);
   const settled = {
     appVersion,
     ...(source === undefined ? {} : { source }),
     ...(engineVersion === undefined ? {} : { engineVersion }),
     ...(externalNotice === undefined ? {} : { externalNotice }),
+    ...(draftHome === undefined ? {} : { draftHome }),
   };
 
   if (record["phase"] === "failed") {
@@ -332,6 +343,22 @@ export function readRuntimeStatus(value: unknown): RuntimeStatus | null {
   const pair = readConversation(conversation);
 
   return pair === null ? null : { phase: "ready", ...settled, conversation: pair };
+}
+
+/**
+ * Read one status's draft scope, or `undefined` when the field is absent or bad.
+ *
+ * A scope this build cannot read is treated as absent rather than as a refusal of
+ * the whole status: the pair and the phase are still usable, and the window keeps
+ * the scope it already had instead of moving drafts on a value it cannot name.
+ *
+ * @param value the scope field of a status
+ * @returns the scope, or `undefined`
+ */
+function readDraftHome(value: unknown): RuntimeDraftHome | undefined {
+  if (!isDraftHomeScope(value)) return undefined;
+
+  return { home: value.home, generation: value.generation };
 }
 
 /**
@@ -519,6 +546,10 @@ export function createRuntimeGate(deps: RuntimeGateDeps): RuntimeGate {
         // An absent field means the producer did not settle the pair, so whatever
         // the window already shows keeps standing; `null` is the settled "none".
         if (status.conversation !== undefined) deps.conversation(status.conversation);
+
+        // The scope moves only when the answer names one: a restart notice and a
+        // failure both leave the window on the home its drafts belong to.
+        if (status.draftHome !== undefined) deps.draftHome?.(status.draftHome);
 
         // The reads belong to the engine this answer is about. They are made when
         // that engine becomes reachable, not on every later answer: nothing about

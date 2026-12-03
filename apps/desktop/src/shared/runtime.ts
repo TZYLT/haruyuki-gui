@@ -79,6 +79,16 @@ export type RuntimeStatus =
       /** Set when an external pick was invalid but the app recovered. */
       readonly externalNotice?: string;
       /**
+       * The engine home a draft read or write belongs to, once one is active.
+       *
+       * A scope, not a path: the main process derives the token from the home the
+       * running engine was actually started with, and the renderer only carries it
+       * back. It is absent while the runtime is starting (a restart is a notice,
+       * not a new identity) and while the runtime is failing, which is what keeps a
+       * page on the previous home's drafts until a change is committed.
+       */
+      readonly draftHome?: RuntimeDraftHome;
+      /**
        * The pair the shell should read history for.
        *
        * `null` is a settled answer: the engine listed no agent, or the question
@@ -94,6 +104,18 @@ export type RuntimeStatus =
       readonly appVersion: string;
       readonly externalNotice?: string;
     };
+
+/**
+ * One activation of one engine home, as the renderer names its draft scope.
+ *
+ * `home` is opaque and `generation` numbers the committed activations, so a page
+ * holding an older scope is holding a request the main process can place rather
+ * than mis-attribute. Neither value is a path, and neither reaches the disk key.
+ */
+export interface RuntimeDraftHome {
+  readonly home: string;
+  readonly generation: number;
+}
 
 /** A directory choice, kept as a named shape for the picker payload. */
 export interface RuntimeChoice {
