@@ -171,6 +171,11 @@ exists for it yet.
   The dropdown labels its purpose and marks the selected agent.
 - **Desktop agent layouts.** Tabs, splits and sidebar arrangements are saved
   for each agent in each engine home. A card's arrow points to its destination.
+- **The conversation, settings and context pages are one body in both shells.**
+  The VS Code panel now draws the same reading column as Desktop for a
+  conversation, the same grouped App & engine / Current agent / Current
+  conversation settings page, and the same grouped context reading. A page is
+  changed in one place instead of two drawings kept in step by hand.
 
 ### Fixed
 
@@ -250,6 +255,14 @@ exists for it yet.
   tab follows the window it is in rather than the one before it.
 - **Shared drafts are bounded**, so a long session no longer holds every
   conversation it ever showed.
+
+### Removed
+
+- **The editor panel's separate page bodies.** The flat settings page, the
+  classic conversation list and the classic context arrangement it used to draw
+  are gone; both shells mount the shared body for those pages. The same provider
+  form, conversation actions and context figures remain reachable; only the
+  second drawing was removed.
 
 ## [0.1.0] — unreleased
 
