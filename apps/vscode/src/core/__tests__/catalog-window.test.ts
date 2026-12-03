@@ -38,6 +38,7 @@ type LimitWrite = {
   readonly conversationId: string;
   readonly limit: number | null;
   readonly source: ContextView["source"];
+  readonly agentId: string | undefined;
 };
 
 /** One answered command reply. */
@@ -93,10 +94,10 @@ function seeded(): SessionStore {
 function recording(store: SessionStore, writes: LimitWrite[]): SessionStore {
   return {
     ...store,
-    setContextLimit(conversationId, limit, source) {
-      writes.push({ conversationId, limit, source });
+    setContextLimit(conversationId, limit, source, agentId) {
+      writes.push({ conversationId, limit, source, agentId });
 
-      store.setContextLimit(conversationId, limit, source);
+      store.setContextLimit(conversationId, limit, source, agentId);
     },
   };
 }
@@ -178,7 +179,12 @@ describe("a catalogue read files the window it states", () => {
       value: { ok: true },
     });
     expect(writes).toEqual([
-      { conversationId: SCOPE.conversationId, limit: WINDOW, source: "model-catalog" },
+      {
+        conversationId: SCOPE.conversationId,
+        limit: WINDOW,
+        source: "model-catalog",
+        agentId: SCOPE.agentId,
+      },
     ]);
     expect(store.getSnapshot().conversations.get(SCOPE.conversationId)?.context).toMatchObject({
       limit: WINDOW,

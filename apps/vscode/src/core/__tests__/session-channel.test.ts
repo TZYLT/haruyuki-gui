@@ -283,6 +283,50 @@ describe("the core child's session channel", () => {
     channel.dispose();
   });
 
+  it("divides each agent's shared default by the ceiling that agent stated", async () => {
+    const frames: Frame[] = [];
+
+    const channel = createSessionChannel({
+      emit: (_which, frame) => {
+        frames.push(frame);
+      },
+    });
+
+    // Both agents call their primary conversation `default`; the row names the
+    // agent whose conversation the store holds.
+    channel.ingestConversations([{ id: "default", agent_id: "a1" }], false);
+
+    // The other agent's start answer states its own ceiling for the same id. It
+    // arrives before the page mounts, so the first answer is the whole reading.
+    channel.setContextLimit("default", 200_000, "agent-config", "a2");
+
+    // The page reads the pair it is showing, not the id alone.
+    channel.onControlFrame(
+      subscribePayload(
+        "view.context",
+        "req-ctx",
+        { conversationId: "default", agentId: "a1" },
+        "context",
+      ),
+    );
+
+    // The subscribed pair has stated nothing: its view carries no denominator
+    // rather than borrowing the other agent's number.
+    expect(contextValues(frames)).toHaveLength(0);
+
+    // The pair's own answer is the one it divides by.
+    channel.setContextLimit("default", 100_000, "agent-config", "a1");
+
+    await vi.waitFor(() => {
+      expect(contextValues(frames).at(-1)).toMatchObject({
+        limit: 100_000,
+        source: "agent-config",
+      });
+    });
+
+    channel.dispose();
+  });
+
   it("leaves a frame it does not own to whoever does", () => {
     const frames: Frame[] = [];
 

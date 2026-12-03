@@ -123,14 +123,21 @@ export interface SessionChannel {
    * The store owns the three-layer fallback and the clamp recognition, so a
    * caller that resolved a ceiling itself would be a second rule.
    *
+   * The bound pair is passed with every write: two agents' primary conversations
+   * share the id `default`, and a ceiling filed by id alone would answer for the
+   * other agent's row. A caller that omits the owner keeps the old id-only call,
+   * which the store answers only for a conversation id that names one agent.
+   *
    * @param conversationId the conversation the answer is about
    * @param limit the ceiling this layer states, or `null` to clear it
    * @param source which layer said it
+   * @param agentId the agent the answer was read for, when the caller proved one
    */
   setContextLimit(
     conversationId: string,
     limit: number | null,
     source: ContextView["source"],
+    agentId?: string,
   ): void;
   /**
    * File one page of conversation rows.
@@ -389,8 +396,9 @@ export function createSessionChannel(options: SessionChannelOptions): SessionCha
       conversationId: string,
       limit: number | null,
       source: ContextView["source"],
+      agentId?: string,
     ): void {
-      store.setContextLimit(conversationId, limit, source);
+      store.setContextLimit(conversationId, limit, source, agentId);
     },
     ingestConversations(
       rows: readonly Readonly<Record<string, unknown>>[],
