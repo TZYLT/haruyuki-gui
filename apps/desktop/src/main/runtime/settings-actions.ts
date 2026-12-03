@@ -69,8 +69,8 @@ import type {
 import type { SettingsContext, SettingsScope } from "../../shared/bridge.js";
 import { discardCreatedAgent } from "../command/settings-cleanup.js";
 import { readModelCatalogue } from "./catalog-window.js";
+import { createFirstConversation } from "./first-conversation.js";
 import { createPendingAgents, type PendingAgents } from "./settings-pending.js";
-import { ensureTier, handOffIfMoved, retryUnsentBind } from "./settings-readiness.js";
 import { createDeviceReads } from "./settings-reads.js";
 
 /** One scoped page request, before it has been authorised. */
@@ -152,6 +152,20 @@ export interface SettingsActions {
   ) => Promise<HiddenReadResult>;
   readonly bindAgent: (
     agentId: string,
+  ) => Promise<
+    | { readonly ok: true; readonly pair: SettingsScope }
+    | { readonly ok: false; readonly detail: string }
+  >;
+  /**
+   * Initialize a conversation an ordinary entry created, when its agent needs it.
+   *
+   * The steps are the hand-off `bindAgent` runs, bound to the created pair rather
+   * than to the agent's direct conversation.
+   */
+  readonly initializeConversation: (
+    agentId: string,
+    conversationId: string,
+    zeroHistory: boolean,
   ) => Promise<
     | { readonly ok: true; readonly pair: SettingsScope }
     | { readonly ok: false; readonly detail: string }
@@ -468,18 +482,6 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
    * bind still states the safe starting tier instead of omitting the field and
    * letting an empty preference become the engine's default.
    */
-  const createdAgents = new Map<string, { initialized: boolean }>();
-  const bindingAgents = new Map<string, ReturnType<SettingsActions["bindAgent"]>>();
-  /**
-   * Different agents must not bind at the same time.
-   *
-   * Each bind ends with `rememberConversation`, and the settings page treats that
-   * remembered pair as what it is showing. Two concurrent binds for different
-   * agents would each verify their own tier and then race the remembered pair, so
-   * one handoff would leave the page on a pair whose tier was never verified.
-   */
-  let handoffTail: Promise<void> = Promise.resolve();
-
   const port = {
     send: async (request: CommandRequest): Promise<CommandResult> => {
       try {
@@ -555,6 +557,17 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
     writeMode: session.writePermissionMode,
     generation: deps.generation,
   };
+
+  // The first-conversation hand-off is shared with the ordinary entries, so a
+  // conversation the rail creates is initialized by exactly the steps the
+  // settings page runs. Its marker store is the one the send path reads.
+  const first = createFirstConversation({
+    bind: providers.bindAgent,
+    pending,
+    generation: deps.generation,
+    bindSession,
+    rememberConversation: deps.rememberConversation,
+  });
 
   return {
     context() {
@@ -649,7 +662,7 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
         // durable record once. If that retry also fails, the id was never shown:
         // the only residual path is a later launch listing an agent this run
         // could not initialize, which is reported rather than hidden.
-        createdAgents.set(result.value.agentId, { initialized: false });
+        first.noteCreated(result.value.agentId);
         const recorded = await pending.add(result.value.agentId);
 
         deps.log?.("settings.pending.unrecorded", { recorded });
@@ -662,7 +675,7 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
         );
       }
 
-      createdAgents.set(result.value.agentId, { initialized: false });
+      first.noteCreated(result.value.agentId);
 
       return {
         ok: true,
@@ -884,101 +897,11 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
     },
 
     bindAgent(agentId) {
-      const inFlight = bindingAgents.get(agentId);
-      if (inFlight !== undefined) return inFlight;
+      return first.bind(agentId);
+    },
 
-      const bind = async (): ReturnType<SettingsActions["bindAgent"]> => {
-        // The connection this hand-off belongs to, captured before the first
-        // request: every step below must still be associating the pair with it.
-        const generation = deps.generation();
-        const created = createdAgents.get(agentId);
-        const pendingState = await pending.read(agentId);
-        if (pendingState === "unreadable") {
-          return { ok: false, detail: "the agent's starting tier marker could not be read" };
-        }
-
-        const wasCreated = created !== undefined || pendingState === "pending";
-        const mustStateTier =
-          pendingState === "pending" || (created !== undefined && !created.initialized);
-
-        // The marker read awaits, so the connection may already be replaced.
-        const movedBeforeSwitch = handOffIfMoved(generation, deps.generation);
-        if (movedBeforeSwitch !== null) return movedBeforeSwitch;
-
-        // On a fresh profile the agent's channel is published ahead of its
-        // socket, so the first switch can overtake the dial and be refused before
-        // it is written. That one refusal proves nothing was sent and is retried,
-        // bounded and fenced to this connection; every other refusal is returned
-        // on the first answer, because it may already have been applied.
-        const result = await retryUnsentBind(
-          () =>
-            providers.bindAgent({
-              agentId,
-              // A created agent that has not been verified yet states the safe
-              // tier, even after a reconnect or a full process restart. Once
-              // verified, an existing agent is rebound without a mode field,
-              // which preserves the tier already stored for its session.
-              ...(mustStateTier ? { mode: "standard" as const } : {}),
-            }),
-          { generation, current: deps.generation },
-        );
-
-        if (!result.ok) {
-          return { ok: false, detail: result.error.message };
-        }
-
-        // The switch answered for the connection this bind started under. If that
-        // connection was replaced while it travelled, the pair now belongs to a
-        // host this bind never asked, so nothing is verified, cleared or
-        // remembered against it.
-        const movedAfterSwitch = handOffIfMoved(generation, deps.generation);
-        if (movedAfterSwitch !== null) return movedAfterSwitch;
-
-        const pair = {
-          agentId: result.value.runtime.agent_id,
-          conversationId: result.value.runtime.conversation_id,
-        };
-
-        // Re-read even after a reconnect: an empty preference must become the
-        // safe tier, never the engine's own default. A created agent is strict:
-        // no confirmation means no Composer. An existing agent whose status cannot
-        // be read keeps the engine's stored choice rather than being rewritten.
-        const tier = await ensureTier(pair, wasCreated, mustStateTier, bindSession);
-
-        if (!tier.ok) return tier;
-
-        // Verified against this connection, so a replaced one must not have its
-        // marker cleared on the strength of that reading.
-        const movedAfterTier = handOffIfMoved(generation, deps.generation);
-        if (movedAfterTier !== null) return movedAfterTier;
-
-        if (pendingState === "pending" && !(await pending.clear(agentId))) {
-          return {
-            ok: false,
-            detail:
-              "the agent's safe tier was verified but its pending marker could not be cleared",
-          };
-        }
-
-        // The clear awaits too, and a remembered pair is what the page shows.
-        const movedAfterMarker = handOffIfMoved(generation, deps.generation);
-        if (movedAfterMarker !== null) return movedAfterMarker;
-
-        if (created !== undefined) created.initialized = true;
-
-        deps.rememberConversation(pair);
-
-        return { ok: true, pair };
-      };
-
-      const result = handoffTail.then(bind);
-      handoffTail = result.then(
-        () => undefined,
-        () => undefined,
-      );
-      const tracked = result.finally(() => bindingAgents.delete(agentId));
-      bindingAgents.set(agentId, tracked);
-      return tracked;
+    initializeConversation(agentId, conversationId, zeroHistory) {
+      return first.initialize(agentId, conversationId, zeroHistory);
     },
   };
 }

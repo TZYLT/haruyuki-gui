@@ -155,6 +155,15 @@ export type ConversationCreateResult =
       readonly conversationId: string;
       /** Whether an existing empty conversation was adopted. */
       readonly reused: boolean;
+      /**
+       * Whether this agent had no history at all before this request.
+       *
+       * Present only when it was established: a home from before the created-agent
+       * marker existed can hold an agent that was never initialized, and the
+       * caller needs that fact to run the same first-conversation hand-off. Absent
+       * means the question was not answered, never that history exists.
+       */
+      readonly zeroHistory?: boolean;
     }
   | {
       readonly ok: false;
@@ -522,6 +531,59 @@ export function createWorkspaceConversationCreator(
   }
 
   /**
+   * Ask the agent-direct conversation whether it has ever held a message.
+   *
+   * The marker store says whether this process still owes an agent its first
+   * hand-off. A home from before that store existed holds agents with no marker,
+   * and for those the only evidence of "never initialized" is that the agent has
+   * no history anywhere. The direct conversation is the one history source the
+   * listing omits, so it is asked separately -- and only after the listing
+   * already came back empty, which is why this costs one read on a first chat
+   * rather than on every new conversation.
+   *
+   * @param agentId the agent whose direct conversation is asked
+   * @returns whether it is empty, or `null` when the engine did not answer
+   */
+  async function directHistoryIsEmpty(agentId: string): Promise<boolean | null> {
+    let reply: CommandReply;
+
+    try {
+      reply = await options.invoke({
+        capability: MESSAGE_LIST,
+        body: {
+          conversation_id: DEFAULT_CONVERSATION_ID,
+          query: { agent_id: agentId, limit: EMPTY_PROBE_LIMIT },
+        },
+      });
+    } catch {
+      return null;
+    }
+
+    if (!reply.ok || reply.completion !== "answered") return null;
+
+    const data = isRecord(reply.data) ? reply.data : null;
+    const messages = data === null ? null : data["messages"];
+
+    return Array.isArray(messages) ? messages.length === 0 : null;
+  }
+
+  /**
+   * The evidence a returned conversation carries about a first chat.
+   *
+   * @param agentId the agent whose conversation was just resolved
+   * @param visibleBefore the visible conversations that predated the request
+   * @returns the result fields to add
+   */
+  async function firstConversationEvidence(
+    agentId: string,
+    visibleBefore: number,
+  ): Promise<{ readonly zeroHistory?: boolean }> {
+    if (visibleBefore > 0) return {};
+
+    return (await directHistoryIsEmpty(agentId)) === true ? { zeroHistory: true } : {};
+  }
+
+  /**
    * Look for a conversation this attempt may adopt instead of creating one.
    *
    * The listing is newest first and its order is kept: the newest empty
@@ -698,7 +760,12 @@ export function createWorkspaceConversationCreator(
 
     openQuestions.delete(agentId);
 
-    return { ok: true, conversationId: only.id, reused: false };
+    return {
+      ok: true,
+      conversationId: only.id,
+      reused: false,
+      ...(await firstConversationEvidence(agentId, before.size)),
+    };
   }
 
   /**
@@ -753,7 +820,12 @@ export function createWorkspaceConversationCreator(
     const outcome = await create(agentId);
 
     if (outcome.kind === "created") {
-      return { ok: true, conversationId: outcome.id, reused: false };
+      return {
+        ok: true,
+        conversationId: outcome.id,
+        reused: false,
+        ...(await firstConversationEvidence(agentId, baseline.rows.length)),
+      };
     }
 
     return reconcile(agentId, before, outcome.detail);

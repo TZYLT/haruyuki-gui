@@ -515,11 +515,18 @@ describe("settling a create whose answer was lost", () => {
 
     const result = await creatorOf(engine, true).createOrReuse("agent-a");
 
-    expect(result).toEqual({ ok: true, conversationId: "conv-1", reused: false });
+    expect(result).toEqual({
+      ok: true,
+      conversationId: "conv-1",
+      reused: false,
+      zeroHistory: true,
+    });
     expect(engine.creates).toBe(1);
     // The row was adopted after its history page confirmed it is empty, not on
-    // the strength of "one row appeared".
-    expect(askedConversations(engine)).toEqual(["conv-1"]);
+    // the strength of "one row appeared". The direct conversation is asked too,
+    // because the listing cannot report it and a home from before the marker
+    // needs "no history anywhere" as evidence.
+    expect(askedConversations(engine)).toEqual(["conv-1", "default"]);
   });
 
   it("does not adopt a lone new conversation when the writer set is not proven", async () => {
@@ -638,7 +645,8 @@ describe("settling a create whose answer was lost", () => {
     expect(conversationOf(a)).toBe("conv-1");
     // The waiting request took part in the reconciliation instead of issuing a
     // create of its own: the conversation it received is the one that appeared.
-    expect(askedConversations(engine)).toEqual(["conv-1"]);
+    // The direct conversation is asked as well, for the zero-history evidence.
+    expect(askedConversations(engine)).toEqual(["conv-1", "default"]);
   });
 
   it("does not adopt a row after the creation claim was given away", async () => {

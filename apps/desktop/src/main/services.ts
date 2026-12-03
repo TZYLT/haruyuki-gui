@@ -152,6 +152,14 @@ export function serviceDeps(): {
   readonly onConversation: (pair: { readonly conversationId: string }) => void;
   readonly resolveApproval?: (requestId: string, approved: boolean) => boolean;
   readonly isAgentPending?: (agentId: string) => Promise<boolean>;
+  /**
+   * The first-conversation hand-off a normal entry's new conversation needs.
+   *
+   * The settings actions own the only route to the bind action
+   * (`CONVERSATION_ACTION_CAPABILITIES.bind`), so this is the same path the
+   * settings page's explicit bind takes.
+   */
+  readonly initializeConversation?: SettingsActions["initializeConversation"];
   readonly drafts?: {
     handleDraftGet(conversationId: string): Promise<{ text: string | null }>;
     handleDraftSet(conversationId: string, text: string): Promise<unknown>;
@@ -170,6 +178,13 @@ export function serviceDeps(): {
       : {
           isAgentPending: (agentId: string): Promise<boolean> =>
             built.current?.isAgentPending(agentId) ?? Promise.resolve(false),
+          initializeConversation: (agentId, conversationId, zeroHistory) => {
+            const held = built.current;
+
+            return held === null
+              ? Promise.resolve({ ok: false as const, detail: "the settings route is unavailable" })
+              : held.settings.initializeConversation(agentId, conversationId, zeroHistory);
+          },
           resolveApproval: (requestId: string, approved: boolean): boolean => {
             const held = built.current;
 

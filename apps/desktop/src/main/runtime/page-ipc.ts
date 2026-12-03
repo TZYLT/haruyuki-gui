@@ -15,6 +15,7 @@ import type { BrowserWindow, IpcMain } from "electron";
 import type { ConversationTarget } from "@haruyuki/core";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
+import type { FirstConversationResult } from "./first-conversation.js";
 import { createWorkspaceConversationCreator } from "./workspace-conversation-create.js";
 import type { WorkspaceMessageAttachments } from "../../shared/workspace-attachments.js";
 import type { RuntimeChannelHost } from "../../shared/runtime-channels.js";
@@ -44,6 +45,18 @@ export interface PageIpcDeps {
   /** The home transaction, owned by the runtime controller. */
   readonly homes: HomeSettings;
   readonly commands: ConversationCommandInvoker | undefined;
+  /**
+   * The first-conversation hand-off a normal entry's new conversation needs.
+   *
+   * Absent means the composition root supplied no settings surface; a creation
+   * then stays uninitialized exactly as before, and the send path's marker guard
+   * is the only thing that answers for it.
+   */
+  readonly initializeConversation?: (
+    agentId: string,
+    conversationId: string,
+    zeroHistory: boolean,
+  ) => Promise<FirstConversationResult>;
   readonly send: (
     text: string,
     target?: ConversationTarget,
@@ -84,7 +97,7 @@ export function registerPageIpc(deps: PageIpcDeps): void {
     deps.commands === undefined
       ? null
       : createWorkspaceConversationCreator({ invoke: deps.commands });
-  deps.ipc.handle(BRIDGE_CHANNEL_NAMES.conversationCreate, (event, request: unknown) => {
+  deps.ipc.handle(BRIDGE_CHANNEL_NAMES.conversationCreate, async (event, request: unknown) => {
     if (
       event.sender !== deps.window.webContents ||
       typeof request !== "object" ||
@@ -98,7 +111,25 @@ export function registerPageIpc(deps: PageIpcDeps): void {
     if (creator === null)
       return { ok: false, code: "failed", detail: "The engine is unavailable." };
     if ("retry" in request && request.retry === true) creator.refresh(request.agentId);
-    return creator.createOrReuse(request.agentId);
+
+    const created = await creator.createOrReuse(request.agentId);
+
+    if (!created.ok) return created;
+    if (deps.initializeConversation === undefined) return created;
+
+    // An ordinary entry created this conversation, so its agent's first hand-off
+    // is run here -- before the Composer opens -- rather than left for the send
+    // path to refuse. The conversation exists at this point: a refusal below is
+    // reported and leaves it in place, and a retry reuses it (the creator adopts
+    // the empty conversation it already made) so the hand-off runs again instead
+    // of a second conversation appearing.
+    const ready = await deps.initializeConversation(
+      request.agentId,
+      created.conversationId,
+      created.zeroHistory === true,
+    );
+
+    return ready.ok ? created : { ok: false, code: "failed", detail: ready.detail };
   });
 
   registerDiagIpc({ ipc: deps.ipc, log: deps.log });

@@ -12,8 +12,6 @@ import { app, dialog, shell, type BrowserWindow, type IpcMain } from "electron";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
-import type { CommandErrorCode } from "@haruyuki/core";
-
 import type { CrashRecord } from "../crash/records.js";
 import { classifyStartFailure, type EngineStartFailureFacts } from "../home-conflict.js";
 import { desktopPaths, buildSpawnSpec, ensurePaths } from "../host-port.js";
@@ -38,7 +36,6 @@ import type {
 import {
   currentShellConversation,
   rememberShellConversation,
-  resolveShellConversation,
   type ConversationCommandInvoker,
 } from "./conversation.js";
 import { sendMessage, type SendResult } from "./conversation-send.js";
@@ -57,41 +54,15 @@ import {
   type HomeStartOutcome,
 } from "./home-settings.js";
 import { computeRuntimeLayout, type RuntimeLayout } from "./layout.js";
+import { resolveConversationWhileDialling } from "./pair-resolution.js";
 import type { WorkspaceMessageAttachments } from "../../shared/workspace-attachments.js";
-import { registerPageIpc } from "./page-ipc.js";
+import { registerPageIpc, type PageIpcDeps } from "./page-ipc.js";
 import { showHomeDirectoryDialog } from "./settings-home-ipc.js";
 import { selectBundle } from "./selection.js";
 import { readRuntimeState, writeRuntimeState } from "./state.js";
 import { pushFailure, pushStatus } from "./status-push.js";
 import { prepareRuntime, type RuntimePlan } from "./startup.js";
 import { confirmUntestedVersion } from "./version-warning.js";
-
-/**
- * How long the pair resolution keeps asking while the command channel dials.
- *
- * The command service connects to a newly published host asynchronously and refuses
- * calls made before the connection opens. Six attempts 120 ms apart cover a local
- * dial with room to spare, and an engine with no agent still settles as soon as its
- * first answered reply arrives, so the ready status is never held back for the full
- * budget on that path.
- */
-const CHANNEL_ATTEMPTS = 6;
-const CHANNEL_RETRY_MS = 120;
-
-/**
- * The codes a call gets while the command path has no open connection.
- *
- * `COMMAND_CHANNEL_UNAVAILABLE` is the command layer's answer for a pool that does
- * not exist (or was closed); `NOT_CONNECTED` is the channel's for a socket that has
- * not finished dialling, or that dropped. Neither is the engine answering the
- * question, so the pair resolution treats both as "ask again".
- *
- * @param code the reply's failure code
- * @returns whether the call failed for want of a connection
- */
-function isDiallingCode(code: CommandErrorCode): boolean {
-  return code === "COMMAND_CHANNEL_UNAVAILABLE" || code === "NOT_CONNECTED";
-}
 
 /** Everything `main.ts` has to provide; no Electron reads inside the caller. */
 export interface RuntimeShellDeps {
@@ -127,6 +98,13 @@ export interface RuntimeShellDeps {
   readonly resolveApproval?: (requestId: string, approved: boolean) => boolean;
   /** Whether an agent still needs its first verified settings bind. */
   readonly isAgentPending?: (agentId: string) => Promise<boolean>;
+  /**
+   * The first-conversation hand-off a normal entry's new conversation needs.
+   *
+   * Absent means the composition root assembled no settings surface, and a
+   * creation keeps the behavior it had before this seam existed.
+   */
+  readonly initializeConversation?: PageIpcDeps["initializeConversation"];
   /**
    * Told the moment a send has bound a runtime.
    *
@@ -693,54 +671,13 @@ export class RuntimeController implements RuntimeChannelHost {
       return Promise.resolve();
     }
 
-    return this.resolvePair(generation, invoke).then(
+    return resolveConversationWhileDialling(invoke, generation, () => this.settleGeneration).then(
       (pair) => this.recordConversation(generation, pair),
       // Failure is a value in the resolver, so a rejection here is a bug; recording "no
       // conversation" is still the answer a page can show, and the alternative is a
       // status promise that never settles.
       () => this.recordConversation(generation, null),
     );
-  }
-
-  /**
-   * Resolve the pair, asking again while the command channel is still dialling.
-   *
-   * The command service is built for the new host and connects to it
-   * asynchronously, so a call made in the same turn is refused with a "no
-   * connection" code -- and this ready transition resolves the pair only once, so
-   * that refusal would otherwise be reported as "the engine lists no conversation"
-   * for the rest of the session. Only those codes are retried: an answered reply,
-   * including an empty agent list, is the engine's final answer and settles at
-   * once.
-   *
-   * @param generation the ready transition this answer belongs to
-   * @param invoke the command path
-   * @returns the pair, or `null` once the attempts are spent or a later readiness
-   *   owns the status
-   */
-  private async resolvePair(
-    generation: number,
-    invoke: ConversationCommandInvoker,
-  ): Promise<RuntimeConversation | null> {
-    /** The command path, retrying while the command channel reports no connection. */
-    const retrying: ConversationCommandInvoker = async (call) => {
-      for (let attempt = 1; ; attempt += 1) {
-        const reply = await invoke(call);
-
-        if (
-          reply.ok ||
-          !isDiallingCode(reply.code) ||
-          attempt >= CHANNEL_ATTEMPTS ||
-          generation !== this.settleGeneration
-        ) {
-          return reply;
-        }
-
-        await new Promise<void>((resolve) => setTimeout(resolve, CHANNEL_RETRY_MS));
-      }
-    };
-
-    return resolveShellConversation(retrying);
   }
 
   /** Publish and remember a settled pair, unless a later readiness owns the status. */
@@ -941,6 +878,9 @@ export async function startRuntimeShell(deps: RuntimeShellDeps): Promise<void> {
     commands: deps.commands,
     send: (text, target, files) => controller.send(text, target, files),
     log: deps.onLog,
+    ...(deps.initializeConversation === undefined
+      ? {}
+      : { initializeConversation: deps.initializeConversation }),
     ...(deps.resolveApproval === undefined ? {} : { resolveApproval: deps.resolveApproval }),
     ...(deps.drafts === undefined ? {} : { drafts: deps.drafts }),
   });
