@@ -137,12 +137,39 @@ function rememberReply(cache: Map<string, CommandReply>, key: string, reply: Com
  *
  * `ok: false` is a refusal owed to the page before the channel reads the message:
  * refusing after the channel had built the call would already have sent the
- * command. `null` means the message is not one the fence can key, and the channel
- * keeps it with its own refusal wording.
+ * command. `null` means the message cannot be keyed at all -- another family, or
+ * a call the channel itself has to refuse -- and the channel keeps it with its
+ * own refusal wording.
  */
 type CompactionClaim =
   | { readonly ok: true; readonly callId: string; readonly request: WorkspaceActionRequest }
   | { readonly ok: false; readonly callId: string; readonly detail: string };
+
+/**
+ * The one field an operation cannot do without.
+ *
+ * A call that lacks it is the channel's own refusal to word -- the fence answers
+ * targets, not gaps -- so the reader returns `null` for it and lets the channel
+ * say why.
+ *
+ * @param operation the step the message names
+ * @param raw the untrusted message
+ * @returns the field that step requires, or `null` when the message lacks it
+ */
+function requiredField(
+  operation: "prepare" | "commit" | "cancel",
+  raw: Record<string, unknown>,
+): { readonly agentId: string } | { readonly prepareId: string } | null {
+  if (operation === "prepare") {
+    const agentId = raw["agentId"];
+
+    return typeof agentId === "string" && agentId !== "" ? { agentId } : null;
+  }
+
+  const prepareId = raw["prepareId"];
+
+  return typeof prepareId === "string" && prepareId !== "" ? { prepareId } : null;
+}
 
 /**
  * Read the fence request one compaction message names.
@@ -152,6 +179,11 @@ type CompactionClaim =
  * document's to send. The steps that spend a handle carry no agent, so the
  * binding is also where the owner of that handle has to come from -- the fence
  * key must be the same in both documents pressing it.
+ *
+ * A feed that has not resolved a binding yet is not a binding to compare
+ * against: the message's target is then the only target there is, and the
+ * channel would build the call straight from it. Such a step is refused here
+ * rather than handed on.
  *
  * @param raw the untrusted message
  * @param instanceId this document's fence identity
@@ -177,9 +209,24 @@ function readCompactionClaim(
 
   if (typeof conversationId !== "string" || conversationId === "") return null;
 
-  // No confirmed binding: the host cannot vouch for the target yet, and the
-  // channel keeps the route it always had.
-  if (binding === null) return null;
+  // Read before the binding below, so a message missing the field its operation
+  // needs keeps the channel's own wording and is still answered without a
+  // command.
+  const field = requiredField(operation, raw);
+
+  if (field === null) return null;
+
+  // No confirmed binding: this document cannot vouch for the target the message
+  // names, and the channel would build the call from the message alone. The page
+  // is answered here with the channel's own reply shape, so it is not left
+  // waiting for an answer that must not come from the engine.
+  if (binding === null) {
+    return {
+      ok: false,
+      callId,
+      detail: "the compaction step names a target this panel has not confirmed",
+    };
+  }
 
   if (conversationId !== binding.conversationId) {
     return {
@@ -191,13 +238,8 @@ function readCompactionClaim(
 
   const target = { agentId: binding.agentId, conversationId };
 
-  if (operation === "prepare") {
-    const agentId = raw["agentId"];
-
-    // A prepare with no owner is the channel's refusal to word, not this file's.
-    if (typeof agentId !== "string" || agentId === "") return null;
-
-    if (agentId !== binding.agentId) {
+  if ("agentId" in field) {
+    if (field.agentId !== binding.agentId) {
       return {
         ok: false,
         callId,
@@ -214,15 +256,15 @@ function readCompactionClaim(
     };
   }
 
-  const prepareId = raw["prepareId"];
-
-  // A missing handle is the channel's refusal to word.
-  if (typeof prepareId !== "string" || prepareId === "") return null;
-
   return {
     ok: true,
     callId,
-    request: { kind: "compaction", instanceId, target, subject: `${operation}:${prepareId}` },
+    request: {
+      kind: "compaction",
+      instanceId,
+      target,
+      subject: `${operation}:${field.prepareId}`,
+    },
   };
 }
 
