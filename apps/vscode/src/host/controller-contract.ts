@@ -7,17 +7,17 @@
  * pulling in the other.
  */
 
-import type { ConversationListPage } from "@haruyuki/core";
+import type { CommandCall, CommandReply, ConversationListPage } from "@haruyuki/core";
 import type { HomeDiscovery, HomeRefusal } from "@haruyuki/core/engine";
 import type { PageId } from "@haruyuki/ui";
 
-import type { CoreHost } from "./core-host.js";
+import type { CoreHost, FrameListener } from "./core-host.js";
 import type { EngineResolution } from "./engine-source.js";
 import type { HomeSettingsPort } from "./home-settings.js";
 import type { ShellLog } from "./log.js";
 import type { PanelHost, PanelLinkFactory } from "./panel.js";
 import type { PanelPrefsStore } from "./prefs.js";
-import type { StatusBar } from "./status.js";
+import type { StatusBar, StatusState } from "./status.js";
 
 /** One resolved engine, as the success arm of the resolver reports it. */
 export type FoundEngine = Extract<EngineResolution, { ok: true }>;
@@ -193,6 +193,28 @@ export type HomeSelectionOutcome =
  * the command, drawing the picker and deciding when to ask belong to the entry
  * that binds them.
  */
+export interface WorkspaceConnection {
+  readonly home: string;
+  readonly generation: number;
+  readonly phase: StatusState;
+  readonly detail?: string;
+}
+
+/** The existing child and its adopted home, for extension-owned workspace surfaces. */
+export interface WorkspaceRuntime {
+  connection(): WorkspaceConnection;
+  connect(retry?: boolean): Promise<WorkspaceConnection>;
+  invoke(home: string, call: CommandCall): Promise<CommandReply>;
+  onConnectionChanged(listener: () => void): () => void;
+  onFrame(
+    listener: (frame: Parameters<FrameListener>[0], connection: WorkspaceConnection) => void,
+  ): () => void;
+}
+
+export interface WorkspaceController extends Controller {
+  readonly workspace: WorkspaceRuntime;
+}
+
 export interface Controller {
   /**
    * The panel's preferences, by key.

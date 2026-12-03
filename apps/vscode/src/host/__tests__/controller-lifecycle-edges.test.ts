@@ -17,7 +17,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 
@@ -26,6 +26,7 @@ import type { CoreHost } from "../core-host.js";
 import { createController, type ControllerEditor, type ControllerOptions } from "../controller.js";
 import type { PanelHost, PanelLink, PanelLinkFactory } from "../panel.js";
 import { TESTED_ENGINE_VERSION } from "../../shared/version.js";
+import { createStatusBar } from "../status.js";
 
 /** Every message the assembly posted into a panel, in order. */
 const posted: Record<string, unknown>[] = [];
@@ -450,5 +451,65 @@ describe("a second start asked for while the first is in flight", () => {
     await until(() => core.startCalls > 0);
 
     expect(core.startCalls).toBe(1);
+  });
+});
+
+describe("controller: workspace runtime", () => {
+  it("discards a reply from the prior child after reconnecting over the same home", async () => {
+    const parent = makeRoot();
+    const engine = makeEngine(parent);
+    const status = createStatusBar({
+      item: { text: "", tooltip: undefined, command: undefined, show: vi.fn(), hide: vi.fn() },
+    });
+    const child = core.double();
+    const read = { capability: "conversation.get", body: { conversation_id: "a-conversation" } };
+    let answer!: (reply: CommandReply) => void;
+    const deferredReply = new Promise<CommandReply>((resolve) => {
+      answer = resolve;
+    });
+    const invoke = vi.fn((call: CommandCall) => {
+      return call === read ? deferredReply : child.invoke(call);
+    });
+    const controller = createController(
+      options({
+        settings: { read: async () => engine, write: async () => undefined },
+        storageRoot: parent,
+        status,
+        core: { ...child, invoke },
+      }),
+    );
+    const { workspace } = controller;
+    const states = vi.fn();
+    const unsubscribe = workspace.onConnectionChanged(states);
+
+    await workspace.connect();
+    core.emitStatus({ phase: "ready" });
+    const first = workspace.connection();
+    const pending = workspace.invoke(first.home, read);
+    expect(invoke).toHaveBeenLastCalledWith(read);
+
+    const otherHome = join(parent, "another-home");
+    await expect(workspace.invoke(otherHome, read)).resolves.toEqual({
+      ok: false,
+      code: "COMMAND_CHANNEL_UNAVAILABLE",
+    });
+    expect(invoke.mock.calls.filter(([call]) => call === read)).toHaveLength(1);
+
+    core.emitStatus({ phase: "stopped" });
+    expect(workspace.connection().phase).toBe("disconnected");
+    await Promise.all([workspace.connect(true), workspace.connect(true)]);
+    core.emitStatus({ phase: "ready" });
+    expect(workspace.connection()).toMatchObject({
+      home: first.home,
+      generation: first.generation + 1,
+      phase: "connected",
+    });
+    expect(core.startCalls).toBe(2);
+    expect(states).toHaveBeenCalled();
+
+    answer({ ok: true, completion: "answered", data: { conversation: {} } });
+    await expect(pending).resolves.toEqual({ ok: false, code: "COMMAND_CHANNEL_UNAVAILABLE" });
+    unsubscribe();
+    await controller.close();
   });
 });

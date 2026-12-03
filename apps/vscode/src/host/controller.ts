@@ -8,41 +8,12 @@
  * value is the order things are created in, and one step of that order is a hard
  * constraint rather than a preference.
  *
- * The order, and why only this one works
+ * A panel that starts the child installs its outbox and frame forwarder first.
+ * The child can emit frames before replying `ready`. A panel attached to an
+ * already running child requests replay for the bound conversation.
  *
- *   1. The panel exists -- it owns the only message sink this host has.
- *   2. The outbox is bound to that panel's `postMessage`.
- *   3. The frame forwarder subscribes to the core's frames THROUGH the outbox.
- *   4. The command path is created over the same core and outbox.
- *   5. Only now is the child started.
- *
- *   Step 3 before step 5 is the constraint. The core subscribes to its engine and
- *   emits its first frame batch while it starts, before it answers `ready`; a
- *   forwarder installed afterwards therefore loses that batch, and the symptom is
- *   a panel that reports itself connected and then renders nothing. It was
- *   measured, not reasoned about, so a test here records the call order rather
- *   than the end state -- an end-state assertion cannot see this mistake.
- *
- * Lazy, then exactly once
- *
- *   `open()` starts the child at most once per activation, and a second call only
- *   reveals the panel that is already open. This is what keeps a window where
- *   nobody opened the panel free of a forked process and a spawned engine, which
- *   is the cost the lazy-activation design exists to avoid; a second start would
- *   also be a second engine over the same user data.
- *
- * Refusals are shown in the panel, never announced
- *
- *   A shell that cannot find an engine, has no tested build of one, or has no
- *   workspace folder still opens its panel and says so there. The editor's
- *   notification surface is deliberately unused: a toast that appears once and
- *   cannot be reopened is a worse home for "pick an engine directory" than a page
- *   that stays.
- *
- *   The wire message is `status`, which the panel already reads, and its phase
- *   word is the one the status bar rendered -- after that render it is the single
- *   spelling of the state in this process, so no second table here decides how a
- *   phase is named.
+ * The first workspace entry starts the child. Concurrent entries join that start.
+ * The panel and sidebar share its status and start failures.
  *
  * What this file does not own
  *
@@ -61,7 +32,7 @@ import { createPageLink } from "./page-link.js";
 import { createPagePosters } from "./page-posters.js";
 import { createSettingsLink, type SettingsPanelDeps } from "./settings-panel.js";
 import { createSettingsBackend } from "./settings-backend.js";
-import { createFirstTierBank } from "./settings-first-tier.js";
+import { canonicalHomeKey, createFirstTierBank } from "./settings-first-tier.js";
 import { createTierVerifier } from "./settings-tier-verify.js";
 import { createConversationChannel } from "./conversation-channel.js";
 import { createHomeScopedChat, createHomeScopedFeed } from "./home-scoped-chat.js";
@@ -92,7 +63,13 @@ import {
 } from "./panel-messages.js";
 import type { PageId } from "@haruyuki/ui";
 
-import type { Controller, ControllerOptions, HomeSelectionOutcome } from "./controller-contract.js";
+import type {
+  Controller,
+  ControllerOptions,
+  HomeSelectionOutcome,
+  WorkspaceConnection,
+  WorkspaceController,
+} from "./controller-contract.js";
 import { createControllerStart } from "./controller-start.js";
 import type { PanelHost, PanelLink, PanelLinkFactory } from "./panel.js";
 import { createPanelPrefsStore } from "./prefs.js";
@@ -103,6 +80,7 @@ import {
   selectedConversation,
 } from "./settings-coordinator.js";
 import { createSecureInboundAnswerer } from "./secrets.js";
+import { createWorkspaceRuntime } from "./workspace-runtime.js";
 
 export type {
   Controller,
@@ -119,7 +97,7 @@ const CORE_ENTRY_RELATIVE = join("dist", "core.mjs");
 type Phase = "idle" | "started" | "closed";
 
 /** Build the assembly; nothing starts until its `open` is called. */
-export function createController(options: ControllerOptions): Controller {
+export function createController(options: ControllerOptions): WorkspaceController {
   const { log } = options;
 
   /** The next child's home; start paths read it at use, never capture it. */
@@ -337,11 +315,19 @@ export function createController(options: ControllerOptions): Controller {
    */
   const statusPosters = createPagePosters<StatusMessage>();
   const prefsPosters = createPagePosters<DisplayPrefsPublished>();
+  const workspace = createWorkspaceRuntime({
+    connection: workspaceConnection,
+    connect: startForEntry,
+    available: () => !homeTransition && !isClosed(),
+    core,
+    log,
+  });
 
   /** Tell every open page's document; nothing happens while none is open. */
   const postStatus = (message: StatusMessage): void => {
     lastStatus = message;
     statusPosters.post(message);
+    workspace.notify();
   };
 
   /**
@@ -403,13 +389,15 @@ export function createController(options: ControllerOptions): Controller {
   function startForEntry(retry = false): Promise<void> {
     if (phase === "closed") return Promise.resolve();
     if (starting !== null) return starting;
-    if (phase === "started" && (!retry || options.status.state !== "failed")) {
+    const state = options.status.state;
+    if (phase === "started" && (!retry || (state !== "failed" && state !== "disconnected"))) {
       return Promise.resolve();
     }
 
     phase = "started";
     log.event("HOST_START_BEGIN", {});
     starting = ensureHomeLoaded()
+      .then(() => (state === "disconnected" ? core.stop() : undefined))
       .then(() => start.startOnce())
       .then((started) => {
         coreStarted = started;
@@ -419,6 +407,16 @@ export function createController(options: ControllerOptions): Controller {
       });
 
     return starting;
+  }
+
+  function workspaceConnection(): WorkspaceConnection {
+    const detail = lastStatus?.failure?.detail;
+    return {
+      home: canonicalHomeKey(activeHome),
+      generation: settings.context().generation,
+      phase: homeTransition ? "starting" : options.status.state,
+      ...(homeTransition || detail === undefined ? {} : { detail }),
+    };
   }
 
   /**
@@ -631,8 +629,9 @@ export function createController(options: ControllerOptions): Controller {
   installed.push({ dispose: core.onLog(onLog) });
   installed.push({ dispose: conversation.subscribe(settings.notify) });
 
-  const controllerHandle: Controller = {
+  const controllerHandle: WorkspaceController = {
     prefs,
+    workspace,
     onConversationChanged: conversation.subscribe,
     activeConversation: () => panel?.activeConversation?.(),
 
@@ -718,6 +717,7 @@ export function createController(options: ControllerOptions): Controller {
         const hadChild = coreStarted;
 
         homeTransition = true;
+        workspace.notify();
         settings.notify();
 
         try {
@@ -870,7 +870,10 @@ export function createController(options: ControllerOptions): Controller {
         } finally {
           homeTransition = false;
 
-          if (!isClosed()) settings.notify();
+          if (!isClosed()) {
+            settings.notify();
+            workspace.notify();
+          }
         }
       } finally {
         homeSelecting = false;
@@ -950,6 +953,7 @@ export function createController(options: ControllerOptions): Controller {
       links.clear();
       statusPosters.clear();
       prefsPosters.clear();
+      workspace.dispose();
 
       for (const subscription of installed.splice(0)) {
         try {
