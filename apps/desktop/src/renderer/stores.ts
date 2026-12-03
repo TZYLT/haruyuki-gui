@@ -38,6 +38,18 @@ export let layoutView: { readonly doc: LayoutDoc; readonly revision: number } = 
   revision: 0,
 };
 const layoutListeners = new Set<() => void>();
+let layoutReceiver = publishLayout;
+
+export function receiveLayout(doc: LayoutDoc, revision: number): void {
+  layoutReceiver(doc, revision);
+}
+
+export function installLayoutReceiver(receiver: typeof publishLayout): () => void {
+  layoutReceiver = receiver;
+  return () => {
+    if (layoutReceiver === receiver) layoutReceiver = publishLayout;
+  };
+}
 
 /** Replace the view and wake the frame; identical docs only move the revision. */
 export function publishLayout(doc: LayoutDoc, revision: number): void {

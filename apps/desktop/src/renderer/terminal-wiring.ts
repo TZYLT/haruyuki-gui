@@ -24,7 +24,7 @@ import { createRendererBridge } from "./bridge.js";
 import { createCommandClient } from "./command.js";
 import { frameRegistry } from "./frame-registry.js";
 import { engineReady } from "./runtime-wiring.js";
-import { deliverConversationFrame, liveFeed, publishLayout } from "./stores.js";
+import { deliverConversationFrame, liveFeed, receiveLayout } from "./stores.js";
 import { createTerminalCommandSender } from "./terminal-command.js";
 import { createBridgeFrameSource } from "./terminal-frame-source.js";
 import { terminalNotices } from "./terminal-notices.js";
@@ -156,7 +156,7 @@ if (bridge !== undefined && terminalRouter !== null) {
     onLayoutSnapshot: (body: LayoutSnapshotBody) => {
       const doc = body.items[0];
 
-      if (doc !== undefined) publishLayout(doc, body.revision);
+      if (doc !== undefined) receiveLayout(doc, body.revision);
     },
   });
 }

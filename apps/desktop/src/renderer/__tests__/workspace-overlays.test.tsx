@@ -31,7 +31,7 @@ import {
   type WorkspaceOverlayContent,
   type WorkspaceOverlayLabels,
 } from "../workspace-overlays.js";
-import { publishLayout } from "../stores.js";
+import { publishLayout, receiveLayout } from "../stores.js";
 
 /*
  * The layout stores are the only way this renderer can save or show a layout, so
@@ -40,6 +40,7 @@ import { publishLayout } from "../stores.js";
  */
 const layoutStores = vi.hoisted(() => ({
   publishLayout: vi.fn(),
+  receiveLayout: vi.fn(),
 }));
 
 vi.mock("../stores.js", () => layoutStores);
@@ -498,8 +499,9 @@ describe("WorkspaceOverlays", () => {
     expect(document.activeElement).toBe(trigger);
   });
 
-  it("renders every overlay without publishing a layout", () => {
+  it("renders every overlay without saving or showing a layout", () => {
     expect(vi.isMockFunction(publishLayout)).toBe(true);
+    expect(vi.isMockFunction(receiveLayout)).toBe(true);
 
     const overlays: readonly WorkspaceOverlay[] = [
       { kind: "first-run", status: MISSING, canSkip: true },
@@ -517,5 +519,6 @@ describe("WorkspaceOverlays", () => {
     }
 
     expect(publishLayout).not.toHaveBeenCalled();
+    expect(receiveLayout).not.toHaveBeenCalled();
   });
 });
