@@ -62,13 +62,6 @@ export const SETTINGS_MAIN_CSS = `
   line-height: var(--ui-font-lineHeight-1);
 }
 
-.hz-settings-main__intro {
-  margin: var(--ui-space-0);
-  color: var(--ui-color-neutral-2);
-  font-size: var(--ui-font-size-2);
-  line-height: var(--ui-font-lineHeight-2);
-}
-
 .hz-settings-main__section {
   display: flex;
   flex-direction: column;

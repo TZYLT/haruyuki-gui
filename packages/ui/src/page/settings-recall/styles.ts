@@ -138,8 +138,7 @@ export const SETTINGS_RECALL_CSS = `
   font-size: var(--ui-font-size-2);
 }
 
-.hz-recall-panel__section,
-.hz-hidden-records__section {
+.hz-recall-panel__section {
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-3);
