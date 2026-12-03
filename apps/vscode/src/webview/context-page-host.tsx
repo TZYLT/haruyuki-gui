@@ -55,13 +55,14 @@
  *
  * Why the target is a pair, not a conversation id
  *   Every agent calls its primary conversation `default`, so two agents' primary
- *   conversations are two conversations under one string. The params an opener
- *   writes name both halves, and this host judges a reading against them: a named
- *   id names its own owner, while an implicit id may be drawn only when the
- *   params and the document agree on the agent. The usage section follows the
- *   target's agent, and a rebind is a new target even when the id did not move --
- *   the subscription is re-opened so a late answer for the previous owner cannot
- *   stand while the new one is asked.
+ *   conversations are two conversations under one string. The subscription
+ *   therefore carries both halves and the store drops an answer naming another
+ *   owner; the params an opener writes name both halves, and this host judges
+ *   whether it may ask at all: a named id names its own owner, while an implicit
+ *   id may be asked about only when the params and the document agree on the
+ *   agent. The usage section follows the target's agent, and a rebind is a new
+ *   target even when the id did not move - the subscription is re-opened so a late
+ *   answer for the previous owner cannot stand while the new one is asked.
  *
  * Why the compaction entry is offered
  *   The delivered panel is the conversation page's own state, so opening it means
@@ -249,14 +250,21 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
     // shared id, so there would be no way to tell which agent's figures arrived.
     if (shownConversationId === null || !attributable) return;
 
-    views.watchContext(CONTEXT_READING_INSTANCE_ID, shownConversationId);
+    // The pair travels with the subscription: every agent calls its primary
+    // conversation `default`, and an answer that names another owner is dropped by
+    // the store. A target that names no agent asks by the id alone, which the core
+    // answers only where the row proves one owner - a named conversation id.
+    if (targetAgentId === null) {
+      views.watchContext(CONTEXT_READING_INSTANCE_ID, shownConversationId);
+    } else {
+      views.watchContext(CONTEXT_READING_INSTANCE_ID, shownConversationId, targetAgentId);
+    }
 
     // Released on unmount and on a conversation or owner change: the core
     // replaces an instance's entry only when it is re-subscribed, so a
     // subscription left open would keep pushing another target's figures at a
     // page that moved on. A rebind that keeps the conversation id but changes its
-    // owner is a different target, which is why `targetAgentId` is a dependency
-    // even though the subscription itself carries only the id.
+    // owner is a different target, which is why `targetAgentId` is a dependency.
     return () => {
       views.unwatchContext(CONTEXT_READING_INSTANCE_ID);
     };

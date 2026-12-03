@@ -23,7 +23,12 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { createPageRegistry, createTranslator, LocaleProvider, type PageRegistry } from "@haruyuki/ui";
+import {
+  createPageRegistry,
+  createTranslator,
+  LocaleProvider,
+  type PageRegistry,
+} from "@haruyuki/ui";
 
 import { resetWebviewApi } from "../bridge.js";
 import { CONTEXT_READING_INSTANCE_ID, PanelContextReadingHost } from "../context-page-host.js";
@@ -76,7 +81,7 @@ function contextFrame(): string {
     body: {
       instanceId: CONTEXT_READING_INSTANCE_ID,
       selector: "view.context",
-      params: { conversationId: "conv-1" },
+      params: { conversationId: "conv-1", agentId: "agent-a" },
       revision: 1,
       epoch: 0,
       value: {

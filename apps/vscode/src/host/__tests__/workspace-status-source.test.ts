@@ -268,6 +268,14 @@ describe("the workspace facts' live session source", () => {
     // further pages, and no write back to the engine's ordering.
     expect(subscribes[2]?.params).toMatchObject({ agentId: "agent-a", pinned: [], hasMore: false });
 
+    // The context question names the pair, because every agent calls its primary
+    // conversation `default`: the selector answers a figure only when the row
+    // proves the id belongs to this agent.
+    expect(subscribes[4]?.params).toMatchObject({
+      conversationId: "conversation-a",
+      agentId: "agent-a",
+    });
+
     // A subscription to a turn or subagent selector would never push, so both are
     // asked as one-shot reads instead.
     expect(selects.map((entry) => entry.selector)).toEqual(["entity.turns", "entity.subagents"]);
@@ -322,6 +330,23 @@ describe("the workspace facts' live session source", () => {
       "context",
       "permission",
     ]);
+  });
+
+  it("keeps the context figure unknown when the selector refused to attribute it", () => {
+    const pipe = pipeThatAccepts();
+    const source = sourceOver(pipe);
+
+    source.read({ scope: PAIR, generation: 1 });
+
+    // The selector answers `null` when the row cannot prove the pair - the same
+    // conversation id under two agents. The sidebar reports no figure rather than
+    // borrowing one, and the line that would draw it states nothing.
+    pipe.deliver("view.context", null);
+
+    const reading = source.read({ scope: PAIR, generation: 1 });
+
+    expect(reading?.context.size).toBe(0);
+    expect(reading?.available.has("context")).toBe(false);
   });
 
   it("reports nothing until at least one answer, then only the groups that answered", () => {

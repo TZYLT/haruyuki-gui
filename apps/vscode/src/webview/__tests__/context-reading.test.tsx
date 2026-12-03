@@ -27,7 +27,7 @@
  * here posts to an editor.
  */
 
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { SESSION_UNAVAILABLE } from "@haruyuki/protocol";
@@ -64,6 +64,8 @@ function viewFrame(options: {
   readonly value?: unknown;
   readonly revision?: number;
   readonly conversationId?: string;
+  readonly agentId?: string;
+  readonly epoch?: number;
   readonly code?: string;
 }): string {
   return JSON.stringify({
@@ -74,9 +76,12 @@ function viewFrame(options: {
     body: {
       instanceId: CONTEXT_READING_INSTANCE_ID,
       selector: "view.context",
-      params: { conversationId: options.conversationId ?? "conv-1" },
+      params: {
+        conversationId: options.conversationId ?? "conv-1",
+        ...(options.agentId === undefined ? {} : { agentId: options.agentId }),
+      },
       revision: options.revision ?? 1,
-      epoch: 0,
+      epoch: options.epoch ?? 0,
       ...(options.code === undefined ? {} : { code: options.code }),
       ...("value" in options ? { value: options.value } : {}),
     },
@@ -530,7 +535,7 @@ describe("the panel's context-reading chain", () => {
     });
 
     act(() => {
-      views.receive(viewFrame({ value: REPORTED }));
+      views.receive(viewFrame({ value: REPORTED, agentId: "agent-a" }));
     });
 
     await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
@@ -570,7 +575,7 @@ describe("the panel's context-reading chain", () => {
     });
 
     act(() => {
-      views.receive(viewFrame({ value: REPORTED }));
+      views.receive(viewFrame({ value: REPORTED, agentId: "agent-a" }));
     });
 
     await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
@@ -688,10 +693,13 @@ describe("the pair a context panel reports on", () => {
     );
 
     await waitFor(() => expect(postedRequests(posted)).toHaveLength(1));
-    expect(postedRequests(posted)[0]?.body.params).toEqual({ conversationId: "default" });
+    expect(postedRequests(posted)[0]?.body.params).toEqual({
+      conversationId: "default",
+      agentId: "agent-b",
+    });
 
     act(() => {
-      views.receive(viewFrame({ value: REPORTED, conversationId: "default" }));
+      views.receive(viewFrame({ value: REPORTED, conversationId: "default", agentId: "agent-b" }));
     });
 
     await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
@@ -714,7 +722,7 @@ describe("the pair a context panel reports on", () => {
     });
 
     act(() => {
-      views.receive(viewFrame({ value: REPORTED }));
+      views.receive(viewFrame({ value: REPORTED, agentId: "agent-b" }));
     });
 
     await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
@@ -749,10 +757,13 @@ describe("the pair a context panel reports on", () => {
     // A follows-the-window tab is the window's own pair, so its implicit
     // conversation is the one it is serving; the reading is drawn.
     await waitFor(() => expect(postedRequests(posted)).toHaveLength(1));
-    expect(postedRequests(posted)[0]?.body.params).toEqual({ conversationId: "default" });
+    expect(postedRequests(posted)[0]?.body.params).toEqual({
+      conversationId: "default",
+      agentId: "agent-a",
+    });
 
     act(() => {
-      views.receive(viewFrame({ value: REPORTED, conversationId: "default" }));
+      views.receive(viewFrame({ value: REPORTED, conversationId: "default", agentId: "agent-a" }));
     });
 
     await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
@@ -798,5 +809,87 @@ describe("the pair a context panel reports on", () => {
       "session.unsubscribe",
     ]);
     expect(usage.watches).toEqual(["agent-a"]);
+  });
+
+  it("does not draw another agent's reading for the same conversation id", async () => {
+    const posted = installApi();
+    const views = createSessionViews(() => "req-1");
+    const registry = await realRegistry();
+
+    mountShell(views, "default", registry, { agentId: "agent-a" });
+
+    await waitFor(() => expect(postedRequests(posted)).toHaveLength(1));
+    // The subscription names the pair this document serves.
+    expect(postedRequests(posted)[0]?.body.params).toEqual({
+      conversationId: "default",
+      agentId: "agent-a",
+    });
+
+    // Agent B's `default` is another conversation under the same string. The
+    // answer names its owner, and that owner is not this page's.
+    act(() => {
+      views.receive(
+        viewFrame({
+          value: { ...REPORTED, tokens: 240 },
+          conversationId: "default",
+          agentId: "agent-b",
+        }),
+      );
+    });
+
+    expect(screen.queryByTestId("context-share")).toBeNull();
+
+    // Agent A's own answer is the reading this pair may draw.
+    act(() => {
+      views.receive(viewFrame({ value: REPORTED, conversationId: "default", agentId: "agent-a" }));
+    });
+
+    await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
+    expect(document.body.textContent).toContain(CONTEXT_VIEW_FIXTURE_SHARE);
+  });
+
+  it("keeps the newest connection's reading when the previous one's frame arrives late", async () => {
+    installApi();
+    const views = createSessionViews(() => "req-1");
+    const registry = await realRegistry();
+
+    mountShell(views, "conv-1", registry, { agentId: "agent-a" });
+
+    act(() => {
+      views.receive(viewFrame({ value: REPORTED, revision: 5, epoch: 1, agentId: "agent-a" }));
+    });
+
+    await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
+    expect(
+      within(screen.getByTestId("context-share")).getByText(CONTEXT_VIEW_FIXTURE_SHARE),
+    ).toBeTruthy();
+
+    // The reconnected link numbers its snapshots independently, so its first
+    // answer carries a lower revision and is still the newest reading.
+    act(() => {
+      views.receive(
+        viewFrame({
+          value: { ...REPORTED, tokens: 300, limit: 400 },
+          revision: 1,
+          epoch: 2,
+          agentId: "agent-a",
+        }),
+      );
+    });
+
+    await waitFor(() =>
+      expect(within(screen.getByTestId("context-share")).getByText("75%")).toBeTruthy(),
+    );
+
+    // A frame still in flight when the link was replaced never reaches the body,
+    // however new its own revision looks.
+    act(() => {
+      views.receive(viewFrame({ value: REPORTED, revision: 9, epoch: 1, agentId: "agent-a" }));
+    });
+
+    expect(within(screen.getByTestId("context-share")).getByText("75%")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("context-share")).queryByText(CONTEXT_VIEW_FIXTURE_SHARE),
+    ).toBeNull();
   });
 });

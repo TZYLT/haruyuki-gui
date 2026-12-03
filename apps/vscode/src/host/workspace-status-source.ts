@@ -278,7 +278,9 @@ function slotSpecs(agentId: string, conversationId: string | null): readonly Slo
 
   specs.push(
     { selector: SELECTOR_CONVERSATION, params: { conversationId }, onDemand: false },
-    { selector: SELECTOR_CONTEXT, params: { conversationId }, onDemand: false },
+    // The pair: every agent calls its primary conversation `default`, so the
+    // selector answers only when the row proves the id belongs to this agent.
+    { selector: SELECTOR_CONTEXT, params: { conversationId, agentId }, onDemand: false },
     // A trigger, not a figure: the subagent tree moves when a run's status moves,
     // which is when the running count has to be read again.
     { selector: SELECTOR_SUBAGENT_TREE, params: { conversationId }, onDemand: false },
