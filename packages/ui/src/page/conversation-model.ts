@@ -1,32 +1,42 @@
-import type { REASONING_EFFORTS, CapabilityInput } from "@haruyuki/protocol";
+/**
+ * The model control the conversation page renders, as a narrow transport.
+ *
+ * Why the reading types live in the core package
+ *   Which field of which entity states a model is a property of the wire, not
+ *   of this renderer: both shells must read the engine's three places the same
+ *   way. `@haruyuki/core` owns that reading and its types; this module re-exports
+ *   them so page code keeps importing one module, and keeps the transport
+ *   interface, which is this renderer's own contract with whichever shell
+ *   mounted it.
+ *
+ * Why the subpath rather than the package root
+ *   The root entry also publishes the supervision and engine surfaces, whose
+ *   modules need Node's globals. A renderer type-check would then have to know
+ *   them for a page that only names a model. The subpath is the reading alone.
+ *
+ * Why the selection type is renamed on the way out
+ *   The core package already publishes a `ModelSelection` for the provider
+ *   settings picker, which is a different value (an answer about a provider's
+ *   model list). The conversation's selection keeps its page-facing name here so
+ *   the page contract did not move when the implementation did.
+ */
 
-export type ModelEffort = (typeof REASONING_EFFORTS)[number];
-export type ModelSelection = Pick<
-  CapabilityInput<"model.update">["payload"],
-  "reasoning_effort"
-> & {
-  readonly model_id: string;
-  readonly model_handle: string;
-};
+import type {
+  ConversationModel,
+  ConversationModelOption,
+  ConversationModelResult,
+  ConversationModelSelection as ModelSelection,
+} from "@haruyuki/core/conversation/model";
 
-export interface ConversationModel {
-  readonly handle: string | null;
-  readonly effort: ModelEffort | null;
-  readonly scope: "agent" | "conversation";
-}
+export type {
+  ConversationModel,
+  ConversationModelOption,
+  ConversationModelResult,
+  ModelEffort,
+  ConversationModelSelection as ModelSelection,
+} from "@haruyuki/core/conversation/model";
 
-export interface ConversationModelOption {
-  readonly id: string;
-  readonly handle: string;
-  readonly label: string;
-  readonly effort: ModelEffort | null;
-  readonly effortOverrides: readonly (ModelEffort | null)[];
-  readonly isDefault: boolean;
-}
-
-export type ConversationModelResult<T> =
-  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string };
-
+/** The verbs a model picker calls, answered by the shell that mounted it. */
 export interface ConversationModelTransport {
   readonly read: () => Promise<ConversationModelResult<ConversationModel>>;
   readonly list: () => Promise<ConversationModelResult<readonly ConversationModelOption[]>>;
