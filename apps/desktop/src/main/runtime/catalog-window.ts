@@ -111,7 +111,10 @@ async function fileAgentCatalogWindow(
       : null;
 
     return fileCatalogWindow(entries, model, conversations, (id, limit, source) =>
-      store.setContextLimit(id, limit, source),
+      // The conversation ids come from this agent's own entity, so the page's
+      // agent is the owner by construction. Naming it keeps two agents' shared
+      // `default` from dividing by each other's catalogue window.
+      store.setContextLimit(id, limit, source, scope.agentId),
     );
   } catch {
     // A denominator is bookkeeping beside a catalogue read the page did ask

@@ -21,7 +21,7 @@ import type { CommandLifecycle } from "../command/lifecycle.js";
 import { withContextWrites } from "../services.js";
 
 /** One ceiling write, as the fake store recorded it. */
-type Write = readonly [string, number | null, string];
+type Write = readonly [string, number | null, string, string];
 
 /** The store the wrapper files into, and what it recorded. */
 function fakeStore(): {
@@ -35,9 +35,11 @@ function fakeStore(): {
   const held = new Map<string, unknown>();
 
   const store = {
-    setContextLimit: vi.fn((conversationId: string, limit: number | null, source: string) => {
-      writes.push([conversationId, limit, source]);
-    }),
+    setContextLimit: vi.fn(
+      (conversationId: string, limit: number | null, source: string, agentId: string) => {
+        writes.push([conversationId, limit, source, agentId]);
+      },
+    ),
     ingestConversations: vi.fn((rows: readonly Readonly<Record<string, unknown>>[]) => {
       ingested.push([...rows]);
       for (const row of rows) held.set(String(row["id"]), row);
@@ -94,8 +96,8 @@ describe("the command path's context writes", () => {
     await expect(answer).resolves.toBe(START);
 
     expect(writes).toEqual([
-      ["conv-9", 2000, "conversation-override"],
-      ["conv-9", 1000, "agent-config"],
+      ["conv-9", 2000, "conversation-override", "agent-a"],
+      ["conv-9", 1000, "agent-config", "agent-a"],
     ]);
 
     // The bound conversation is filed as a row so the snapshot has an entity for

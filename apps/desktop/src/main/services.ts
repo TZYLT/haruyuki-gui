@@ -301,7 +301,11 @@ function fileContextLimits(store: SessionStore, call: unknown, reply: CommandRep
   }
 
   for (const write of writes) {
-    store.setContextLimit(bound.pair.conversationId, write.limit, write.source);
+    // The answer named the pair it bound. Filing the ceiling for the agent as well
+    // as the conversation keeps it on that pair: two agents' `default` share one
+    // conversation id, and an id-only write would let one start's ceiling answer
+    // for the other agent's page.
+    store.setContextLimit(bound.pair.conversationId, write.limit, write.source, bound.pair.agentId);
   }
 }
 
