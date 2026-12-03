@@ -50,6 +50,7 @@ import type { CommandReply } from "@haruyuki/core";
 import { classifyReloadReply } from "../shared/reload-result.js";
 import { webviewApi } from "./bridge.js";
 import { createPanelCompaction } from "./panel-compaction.js";
+import { createPanelModel } from "./panel-model.js";
 import type { SessionViewsSnapshot, SessionViewsStore } from "./session-views.js";
 import { webviewTransport } from "./transport.js";
 
@@ -145,6 +146,19 @@ export interface PanelTransportHostProps {
  * @param message the message to post
  */
 function post(message: ChatMessage): void {
+  postRaw(message);
+}
+
+/**
+ * Post one message of any vocabulary this document speaks.
+ *
+ * The model family has its own message shape in `../shared/model-messages.js`;
+ * posting it through the chat-typed wrapper would mean casting a value the two
+ * modules already agree on, so the raw poster is what that family uses.
+ *
+ * @param message the message to post
+ */
+function postRaw(message: unknown): void {
   webviewApi()?.postMessage(message);
 }
 
@@ -267,6 +281,27 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
     [],
   );
 
+  /**
+   * This document's model control, once the host resolved a binding.
+   *
+   * Built per binding rather than per document: a different agent or conversation
+   * is a different scope, and a late answer to the previous pair's request must
+   * not settle a request made for the new one. With no binding there is no
+   * transport, and the page draws no model control rather than one that would
+   * have to guess which conversation it acts on.
+   */
+  const model = useMemo(() => {
+    if (agentId === null || props.conversationId === null) return undefined;
+
+    return createPanelModel({
+      post: postRaw,
+      agentId,
+      conversationId: props.conversationId,
+    });
+  }, [agentId, props.conversationId]);
+
+  useEffect(() => () => model?.dispose(), [model]);
+
   useEffect(() => {
     // The answer to a send, or to a draft read. One listener for both because a
     // panel has one page and the kinds do not overlap. Compaction replies are
@@ -280,6 +315,16 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
 
       if (kind === "compaction.reply") {
         compaction.receive(data);
+
+        return;
+      }
+
+      if (
+        kind === "conversation.model.result" ||
+        kind === "conversation.model.writing" ||
+        kind === "conversation.model.reset"
+      ) {
+        model?.receive(data);
 
         return;
       }
@@ -363,7 +408,7 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
     return () => {
       globalThis.removeEventListener?.("message", onMessage);
     };
-  }, [compaction, share]);
+  }, [compaction, model, share]);
 
   useEffect(() => () => compaction.dispose(), [compaction]);
 
@@ -528,9 +573,10 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
       writeDraft,
       compact,
       reload,
+      ...(model === undefined ? {} : { model: model.transport }),
       liveDrafts: true,
     }),
-    [props.conversationId, send, stop, readDraft, writeDraft, compact, reload],
+    [props.conversationId, send, stop, readDraft, writeDraft, compact, reload, model],
   );
 
   return (
