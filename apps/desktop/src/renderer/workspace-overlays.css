@@ -1,0 +1,224 @@
+/* The workspace overlays' frame only: the scrim, the dialog box, its header and
+   action row, and the command list. Colours, spacing, radii and the layer order
+   come from the design tokens the frame already maps, so this file adds no
+   palette of its own and no second z-index scale.
+
+   The backdrop is deliberately fixed rather than absolute: an overlay is not a
+   panel in the dock and must not be clipped by one. The dialog owns the only
+   scroll area (the body), so a long setup guide cannot push its actions off the
+   window. */
+
+.hz-workspace-overlay__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ui-z-overlay);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ui-space-6);
+  background: var(--ui-color-scrim);
+}
+
+.hz-workspace-overlay__dialog {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-5);
+  inline-size: min(640px, 100%);
+  max-block-size: 100%;
+  padding: var(--ui-space-6);
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-3);
+  background: var(--ui-color-surface-1);
+  color: var(--ui-color-neutral-1);
+  box-shadow: 0 12px 32px var(--ui-color-shadow);
+}
+
+/* The dialog is focused only when it has no control to focus; the ring tells a
+   keyboard reader where focus went. Mouse focus does not draw it. */
+.hz-workspace-overlay__dialog:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: 2px;
+}
+
+.hz-workspace-overlay__header {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-4);
+}
+
+.hz-workspace-overlay__title {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  margin: 0;
+  font-size: var(--ui-font-size-5);
+  font-weight: 600;
+  line-height: var(--ui-font-lineHeight-1);
+}
+
+.hz-workspace-overlay__close-hint {
+  flex: 0 0 auto;
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+}
+
+.hz-workspace-overlay__close {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  inline-size: var(--ui-space-8);
+  block-size: var(--ui-space-8);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-1);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--ui-font-size-4);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.hz-workspace-overlay__close:hover {
+  background: var(--ui-color-surface-3);
+}
+
+.hz-workspace-overlay__close:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: 1px;
+}
+
+/* One scroll area: the injected node is as tall as it needs and the header and
+   actions stay put. `min-block-size: 0` lets the flex item actually shrink. */
+.hz-workspace-overlay__body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
+}
+
+.hz-workspace-overlay__content {
+  min-inline-size: 0;
+}
+
+/* A failure's sentence is kept verbatim, including its line breaks, and may be a
+   path or a URL, so it wraps anywhere rather than overflowing the box. */
+.hz-workspace-overlay__detail {
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--ui-space-4) var(--ui-space-5);
+  border-inline-start: 3px solid var(--ui-color-danger-1);
+  border-radius: var(--ui-radius-1);
+  background: var(--ui-color-danger-2);
+  font-size: var(--ui-font-size-3);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.hz-workspace-overlay__actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--ui-space-4);
+}
+
+.hz-workspace-overlay__button {
+  box-sizing: border-box;
+  min-block-size: var(--ui-space-9);
+  padding: var(--ui-space-2) var(--ui-space-6);
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-2);
+  background: var(--ui-color-surface-2);
+  color: var(--ui-color-neutral-1);
+  font: inherit;
+  font-size: var(--ui-font-size-3);
+  cursor: pointer;
+}
+
+.hz-workspace-overlay__button:hover {
+  background: var(--ui-color-surface-3);
+}
+
+.hz-workspace-overlay__button:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: 1px;
+}
+
+.hz-workspace-overlay__button--primary {
+  border-color: var(--ui-color-accent-1);
+  background: var(--ui-color-accent-1);
+  color: var(--ui-color-static-1);
+}
+
+.hz-workspace-overlay__button--primary:hover {
+  border-color: var(--ui-color-accent-2);
+  background: var(--ui-color-accent-2);
+}
+
+/* The listbox holds focus while one option is named through
+   `aria-activedescendant`, so the rows themselves are not focus targets. */
+.hz-workspace-overlay__listbox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  max-block-size: 50vh;
+  overflow: auto;
+  border-radius: var(--ui-radius-2);
+}
+
+.hz-workspace-overlay__listbox:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: 2px;
+}
+
+.hz-workspace-overlay__command {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border-radius: var(--ui-radius-1);
+  cursor: pointer;
+}
+
+.hz-workspace-overlay__command[aria-selected="true"] {
+  background: var(--ui-color-accent-3);
+}
+
+/* A disabled entry is still listed -- the shell decided it exists -- but it is
+   not a target: the arrows skip it and a press does nothing. */
+.hz-workspace-overlay__command[aria-disabled="true"] {
+  color: var(--ui-color-neutral-3);
+  cursor: default;
+}
+
+.hz-workspace-overlay__command-label {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.hz-workspace-overlay__command-hint {
+  flex: 0 0 auto;
+  color: var(--ui-color-neutral-3);
+  font-size: var(--ui-font-size-1);
+}
+
+.hz-workspace-overlay__empty {
+  margin: 0;
+  padding: var(--ui-space-8) var(--ui-space-4);
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-3);
+  text-align: center;
+}
+
+.hz-workspace-overlay__command-search {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--ui-space-2);
+  margin-block-end: var(--ui-space-2);
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-1);
+  background: var(--ui-color-surface-1);
+  color: inherit;
+  font: inherit;
+}
