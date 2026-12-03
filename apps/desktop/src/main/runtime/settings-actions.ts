@@ -71,6 +71,7 @@ import { discardCreatedAgent } from "../command/settings-cleanup.js";
 import { readModelCatalogue } from "./catalog-window.js";
 import { createPendingAgents, type PendingAgents } from "./settings-pending.js";
 import { ensureTier, handOffIfMoved, retryUnsentBind } from "./settings-readiness.js";
+import { createDeviceReads } from "./settings-reads.js";
 
 /** One scoped page request, before it has been authorised. */
 export interface SettingsActionScope {
@@ -496,6 +497,9 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
   };
 
   const providers: ProviderSettingsActions = createProviderSettingsActions(port);
+  // The three device-wide reads can meet a command channel that is still
+  // dialling; only those reads are wrapped, never a write. See `settings-reads.ts`.
+  const reads = createDeviceReads(providers, { generation: deps.generation });
   const session: SessionSettingsActions = createSessionSettings({
     send: port.send,
     changes: deps.changes,
@@ -538,7 +542,7 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
 
   /** Read the provider catalogue and project it for the page. */
   const readProviders = async (): Promise<Settled<readonly ProviderRow[]>> => {
-    const result = await providers.listConnected();
+    const result = await reads.listConnected();
 
     return result.ok
       ? { ok: true, value: providerRowsOf(result.value.providers) }
@@ -595,11 +599,11 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
     },
 
     readModels() {
-      return readModelCatalogue(providers, deps.currentScope());
+      return readModelCatalogue(reads, deps.currentScope());
     },
 
     async readAgents() {
-      const result = await providers.listAgents();
+      const result = await reads.listAgents();
 
       if (!result.ok) return failed("read", result.error.message);
 

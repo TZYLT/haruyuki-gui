@@ -22,6 +22,11 @@
  * is not up inside this window is reported as unreachable, and because nothing
  * was sent the reader can ask again without a duplicate.
  *
+ * The settings surface's first device-wide reads reuse this loop unchanged
+ * (`settings-reads.ts`): they are refused by the same publication-before-dial
+ * ordering, and a read carries no effect to duplicate. Only reads are wrapped;
+ * a write keeps the bind's rule.
+ *
  * Every attempt is fenced to the generation captured when the bind began: a
  * rebind during the pause means the pair now belongs to another connection, and
  * the refusal is returned rather than retried against the new one.
@@ -65,9 +70,9 @@ export interface BindRefusal {
   readonly message: string;
 }
 
-/** What one bind attempt answers. */
-export type BindAttempt<T> =
-  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: BindRefusal };
+/** One attempt's answer, with its own failure type kept intact. */
+export type BindAttempt<T, E extends BindRefusal = BindRefusal> =
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: E };
 
 /** What the retry needs from the process that owns the connection. */
 export interface UnsentRetryDeps {
@@ -85,19 +90,25 @@ function nothingWasSent(refusal: BindRefusal): boolean {
 }
 
 /**
- * Send the bind's switch, retrying only a refusal that proves nothing was sent.
+ * Send one request, retrying only a refusal that proves nothing was sent.
+ *
+ * The bind's switch is the caller this rule was written for. Any reader whose
+ * request cannot duplicate an effect may use it too, and the settings surface's
+ * first device-wide reads do (`settings-reads.ts`); the failure type is kept
+ * generic so a caller that carries more than the two fields this rule reads gets
+ * its own answer back unchanged.
  *
  * The same request is sent again, not a new one: an attempt made after a pre-send
  * refusal cannot duplicate an effect, because the first never reached the engine.
  *
- * @param attempt one attempt at the switch
+ * @param attempt one attempt at the request
  * @param deps the generation fence and an optional pause
- * @returns the last answer, which is the one the bind reports
+ * @returns the last answer, which is the one the caller reports
  */
-export async function retryUnsentBind<T>(
-  attempt: () => Promise<BindAttempt<T>>,
+export async function retryUnsentBind<T, E extends BindRefusal = BindRefusal>(
+  attempt: () => Promise<BindAttempt<T, E>>,
   deps: UnsentRetryDeps,
-): Promise<BindAttempt<T>> {
+): Promise<BindAttempt<T, E>> {
   const { generation } = deps;
   const sleep =
     deps.sleep ??

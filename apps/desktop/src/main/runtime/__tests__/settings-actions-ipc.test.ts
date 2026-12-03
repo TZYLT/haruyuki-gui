@@ -10,7 +10,11 @@
 
 import { describe, expect, it, vi } from "vitest";
 
+import os from "node:os";
+import path from "node:path";
+
 import type { SettingsActions } from "../settings-actions.js";
+import { createSettingsActions } from "../settings-actions.js";
 import {
   bumpSettingsGeneration,
   currentSettingsGeneration,
@@ -343,6 +347,42 @@ describe("recall and hidden-record scope", () => {
 
     expect(reply).toMatchObject({ ok: false });
     expect(actions.dismissAllowAllNotice).not.toHaveBeenCalled();
+  });
+});
+
+describe("a device-wide read while the command channel dials", () => {
+  it("answers the roster read on the settings IPC route", async () => {
+    // The route the renderer uses: one settings action, over the same production
+    // action set, with the command path refusing its first frame because the
+    // control socket is still dialling.
+    const calls: string[] = [];
+    let refused = false;
+
+    const actions = createSettingsActions({
+      invoke: async (call) => {
+        calls.push(call.capability);
+
+        if (!refused) {
+          refused = true;
+
+          return { ok: false, code: "NOT_CONNECTED", detail: "engine has not become ready" };
+        }
+
+        return { ok: true, completion: "answered", data: { agents: [] } };
+      },
+      changes: { subscribe: () => () => undefined },
+      currentScope: () => SCOPE,
+      generation: () => 3,
+      rememberConversation: () => undefined,
+      noticePath: path.join(os.tmpdir(), `haruyuki-notices-ipc-${String(Date.now())}.json`),
+      pendingPath: path.join(os.tmpdir(), `haruyuki-pending-ipc-${String(Date.now())}.json`),
+    });
+    const { ipc } = mount(actions);
+
+    const reply = await ipc.invoke({ action: "readAgents" });
+
+    expect(reply).toEqual({ ok: true, value: [] });
+    expect(calls).toEqual(["agent.list", "agent.list"]);
   });
 });
 
