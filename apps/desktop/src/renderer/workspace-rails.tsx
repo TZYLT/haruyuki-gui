@@ -387,9 +387,14 @@ interface RailCardViewProps {
  */
 function RailCardView(props: RailCardViewProps): ReactElement {
   const { card, title, labels } = props;
-  const otherSide: WorkspaceRailSide = props.side === "left" ? "right" : "left";
+  // The control means "move this card to the other side", so its wording and its
+  // arrow both point from the side it is on. Reading the label from the current
+  // side (rather than from the destination id) keeps the three things that say
+  // direction -- glyph, accessible name and tooltip -- one statement.
+  const movesToRight = props.side === "left";
+  const otherSide: WorkspaceRailSide = movesToRight ? "right" : "left";
   const moveLabel = workspaceRailLabel(
-    otherSide === "left" ? labels.moveCardLeft : labels.moveCardRight,
+    movesToRight ? labels.moveCardRight : labels.moveCardLeft,
     title,
   );
 
@@ -484,13 +489,14 @@ function RailCardView(props: RailCardViewProps): ReactElement {
             type="button"
             className="hz-workspace-rail__card-action"
             data-testid={`workspace-rails-move-${card.id}`}
+            data-move-to={otherSide}
             aria-label={moveLabel}
             title={moveLabel}
             onClick={() => {
               props.onMove(otherSide);
             }}
           >
-            {"⇄"}
+            {movesToRight ? "→" : "←"}
           </button>
           {card.kind === "info" && (
             <button
