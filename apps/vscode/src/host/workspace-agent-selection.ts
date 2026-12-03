@@ -34,6 +34,8 @@
  *     are not evidence about the scope it is about to publish;
  *   - the connection drops: the pipe that would answer those reads is gone and
  *     the agent is kept but can no longer be confirmed;
+ *   - the connection moves to another home: ids name agents of one engine, so
+ *     the choice is forgotten and the new home's listing supplies the target;
  *   - the owner is disposed.
  *
  *   A plain re-read of the same agent is one of those refreshes, so a surface
@@ -441,6 +443,8 @@ export function createWorkspaceAgentSelection(options: AgentScopeOptions): Works
   let agentId = normalizeId(options.initialAgentId);
   let disposed = false;
   let lastPhase = options.source.connection().phase;
+  /** The home the held choice belongs to; a different home drops that choice. */
+  let lastHome = options.source.connection().home;
   let snapshot: AgentScopeSnapshot = {
     scope: { agentId, generation: scopeGeneration },
     state: { status: "idle" },
@@ -575,7 +579,12 @@ export function createWorkspaceAgentSelection(options: AgentScopeOptions): Works
     const detail = connectionDetail(connection);
     const current = snapshot.state;
 
-    if (current.status === "unknown" && current.detail === detail) return;
+    if (
+      current.status === "unknown" &&
+      current.detail === detail &&
+      snapshot.scope.agentId === agentId
+    )
+      return;
 
     scopeGeneration += 1;
     readSerial += 1;
@@ -772,13 +781,28 @@ export function createWorkspaceAgentSelection(options: AgentScopeOptions): Works
 
     lastPhase = connection.phase;
 
+    // A different home is a different engine, not a reconnect. The ids the
+    // previous home listed name agents of that engine, and the new one may reuse
+    // an id for another agent. The choice is forgotten here, before any read can
+    // answer for it; the refresh or the unknown publication that follows moves
+    // the generation, so a read issued against the previous home is late by the
+    // time it lands. A same-home reconnect keeps the reader's choice.
+    const movedHome = connection.home !== lastHome;
+
+    if (movedHome) {
+      lastHome = connection.home;
+      agentId = null;
+
+      log("AGENT_SCOPE_HOME_CHANGED", { home: connection.home });
+    }
+
     if (connection.phase === "connected") {
-      if (was !== "connected") void refresh();
+      if (movedHome || was !== "connected") void refresh();
 
       return;
     }
 
-    if (was === "connected") markUnknown(connection);
+    if (was === "connected" || movedHome) markUnknown(connection);
   });
 
   return {

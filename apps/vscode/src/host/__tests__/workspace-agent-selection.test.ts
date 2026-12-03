@@ -563,3 +563,84 @@ describe("subscriptions", () => {
     expect(rig.selection.snapshot().scope.generation).toBe(2);
   });
 });
+
+/**
+ * A home switch is a different engine, not a reconnect.
+ *
+ * Conversation ids and agent ids only mean something inside one engine home, and
+ * a new home may list different agents -- or reuse an id for another agent. The
+ * old home's choice therefore cannot survive the move, while a same-home
+ * reconnect must still keep it.
+ */
+describe("switching to another engine home", () => {
+  const HOME_A = "/engine-home-a";
+  const HOME_B = "/engine-home-b";
+
+  it("isolates the previous home's agent and adopts the new home's first agent", async () => {
+    let listing = agentListReply([AGENT_A_ROW]);
+    const rig = createRig({
+      connection: { home: HOME_A },
+      handlers: { "agent.list": () => listing },
+    });
+
+    await rig.selection.refresh();
+
+    expect(rig.selection.snapshot()).toMatchObject({
+      scope: { agentId: AGENT_A_ID },
+      state: { status: "ready" },
+    });
+
+    // The engine the window now serves lists another agent, and not the row the
+    // previous home had selected.
+    listing = agentListReply([AGENT_B_ROW]);
+
+    rig.connection({ home: HOME_B, generation: 2, phase: "starting" });
+    rig.announce();
+    rig.connection({ phase: "connected" });
+    rig.announce();
+
+    await vi.waitFor(() => {
+      expect(rig.selection.snapshot().state).toMatchObject({ status: "ready" });
+    });
+
+    expect(rig.selection.snapshot()).toMatchObject({
+      scope: { agentId: AGENT_B_ID },
+      state: { status: "ready", agents: [{ id: AGENT_B_ID }] },
+    });
+    expect(rig.calls.at(-1)?.home).toBe(HOME_B);
+  });
+
+  it("drops a listing issued for the previous home when it lands after the switch", async () => {
+    const rig = createRig({
+      connection: { home: HOME_A },
+      handlers: { "agent.list": () => agentListReply([AGENT_A_ROW]) },
+    });
+
+    await rig.selection.refresh();
+
+    const gate = deferred<CommandReply>();
+    rig.answer({ "agent.list": () => gate.promise });
+
+    const issuedAtTheOldHome = rig.selection.refresh();
+
+    rig.connection({ home: HOME_B, generation: 2, phase: "starting" });
+    rig.announce();
+
+    rig.answer({ "agent.list": () => agentListReply([AGENT_B_ROW]) });
+    rig.connection({ phase: "connected" });
+    rig.announce();
+
+    await vi.waitFor(() => {
+      expect(rig.selection.snapshot().state).toMatchObject({ status: "ready" });
+    });
+
+    gate.resolve(agentListReply([AGENT_A_ROW]));
+    await issuedAtTheOldHome;
+
+    expect(rig.selection.snapshot()).toMatchObject({
+      scope: { agentId: AGENT_B_ID },
+      state: { status: "ready", agents: [{ id: AGENT_B_ID }] },
+    });
+    expect(codes(rig)).toContain("AGENT_SCOPE_ANSWER_DROPPED");
+  });
+});
