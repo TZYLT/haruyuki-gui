@@ -457,19 +457,29 @@ export interface DrawnFigure {
   readonly value: string;
 }
 
+/** One row of the estimate's legend. */
+export interface DrawnPart {
+  /** The fixture's category key, from the row's own marker. */
+  readonly category: string;
+  /** The category's visible name. */
+  readonly label: string;
+  /** The category's printed figure. */
+  readonly value: string;
+}
+
 /** What the grouped context body drew, read from the shell's document. */
 export interface ContextDrawing {
   /** The figures the share section printed, in document order. */
   readonly figures: readonly DrawnFigure[];
   /** The source sentence, when the reading named a ceiling. */
   readonly source: string | null;
-  /** The figures the estimate section printed, in document order. */
-  readonly parts: readonly DrawnFigure[];
+  /** The estimate's legend rows, in document order. */
+  readonly parts: readonly DrawnPart[];
   /** Whether the page drew its "could not ask" arm instead of figures. */
   readonly unavailable: boolean;
   /** Whether the page drew its "nothing reported" arm. */
   readonly empty: boolean;
-  /** The level-two section headings the grouped body drew, in order. */
+  /** The level-two headings of the two sections read above, in order. */
   readonly headings: readonly string[];
 }
 
@@ -481,20 +491,44 @@ export interface ContextDrawing {
  * that printed the engine's contradictory `percentage` instead of `tokens/limit`
  * draws a different pair for the same fixture and fails.
  *
+ * The usage section is deliberately not read: each shell supplies its own usage
+ * store, and this file grades the reading the engine reported for one target, not
+ * the shell's billing route.
+ *
  * @param root the document or container the shell mounted the page into
  * @returns what the page drew
  */
 export function readContextDrawing(root: ParentNode): ContextDrawing {
+  const share = root.querySelector('[data-testid="context-share"]');
+  const parts = root.querySelector('[data-testid="context-parts-section"]');
+
   return {
-    figures: readFigures(root.querySelector('[data-testid="context-share"]')),
+    figures: readFigures(share),
     source: compact(root.querySelector('[data-testid="context-share-source"]')?.textContent),
-    parts: readFigures(root.querySelector('[data-testid="context-parts-section"]')),
+    parts: readParts(parts),
     unavailable: root.querySelector('[data-testid="context-unavailable"]') !== null,
     empty: root.querySelector('[data-testid="context-empty"]') !== null,
-    headings: Array.from(root.querySelectorAll(".hz-context__heading")).map(
-      (heading) => compact(heading.textContent) ?? "",
-    ),
+    headings: [share, parts].flatMap((section) => {
+      const heading = compact(section?.querySelector(".hz-context__heading")?.textContent);
+
+      return heading === null ? [] : [heading];
+    }),
   };
+}
+
+/** @param section the estimate section @returns its legend rows */
+function readParts(section: Element | null): DrawnPart[] {
+  if (section === null) return [];
+
+  return Array.from(section.querySelectorAll(".hz-context__legend-row")).flatMap((row) => {
+    const category = row.getAttribute("data-category");
+    const label = compact(row.querySelector(".hz-context__legend-label")?.textContent);
+    const value = compact(row.querySelector(".hz-context__legend-value")?.textContent);
+
+    return category === null || label === null || value === null
+      ? []
+      : [{ category, label, value }];
+  });
 }
 
 /** @param section one context section @returns its printed figures */
@@ -521,9 +555,9 @@ export const CONTEXT_HORIZONTAL_FIGURES: readonly DrawnFigure[] = [
   { label: "Share of the limit", value: CONTEXT_VIEW_FIXTURE_SHARE },
 ];
 
-/** The estimate section's figures for the same reading. */
-export const CONTEXT_HORIZONTAL_PARTS: readonly DrawnFigure[] = [
-  { label: "System (including memory)", value: "40 tokens" },
-  { label: "Tools", value: "10 tokens" },
-  { label: "Messages", value: "60 tokens" },
+/** The estimate section's rows for the same reading. */
+export const CONTEXT_HORIZONTAL_PARTS: readonly DrawnPart[] = [
+  { category: "system", label: "System (including memory)", value: "40 tokens" },
+  { category: "tools", label: "Tools", value: "10 tokens" },
+  { category: "messages", label: "Messages", value: "60 tokens" },
 ];

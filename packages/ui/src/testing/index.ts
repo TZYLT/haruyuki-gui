@@ -46,6 +46,7 @@ export type {
   ConversationFixture,
   ConversationModelFixture,
   DrawnFigure,
+  DrawnPart,
   DrawnProviderRow,
   SettingsDrawing,
   SettingsFixture,
