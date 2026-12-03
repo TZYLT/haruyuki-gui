@@ -35,7 +35,7 @@ import {
   type StatusListener,
 } from "./core-host.js";
 import { createPanelDraftSync } from "./draft-sync.js";
-import { createPanelReloadSync } from "./reload-sync.js";
+import { createPanelWindowSyncs } from "./window-syncs.js";
 import { homeRefusalOf } from "./engine-failure.js";
 import { isHomeClaimed, waitForHomeRelease } from "./home-claim.js";
 import { createVSCodeHostPort, defaultEngineHome } from "./host-port.js";
@@ -221,10 +221,8 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     log: (code, detail) => log.event(code, detail),
   });
 
-  // The reload state, one per conversation for the whole window. Kept beside the
-  // drafts because it is the same problem in a different vocabulary: two documents
-  // showing one conversation have to agree, and this process is where they meet.
-  const reloadSync = createPanelReloadSync((code) => log.event(code, {}));
+  const windowSyncs = createPanelWindowSyncs((code) => log.event(code, {}));
+  const { reload: reloadSync } = windowSyncs;
 
   const firstTiers = createFirstTierBank(options.storageRoot);
   const firstTier = firstTiers.follow(() => servedHome());
@@ -567,6 +565,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
                   : null,
               actionFence,
               reloadSync,
+              model: windowSyncs.model,
               writable: () => concrete.active !== false,
             }),
         chat: createHomeScopedChat(() => servedHome(), pageHome, {
@@ -598,7 +597,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     // Every command waiting on the child that just ended is now unanswerable, and
     // the panels must stop showing it as running. A settled result is left alone:
     // it is a fact about a process that already answered, not a request.
-    if (snapshot.phase === "failed" || snapshot.phase === "stopped") reloadSync.failAll();
+    if (snapshot.phase === "failed" || snapshot.phase === "stopped") windowSyncs.failAll();
 
     // A ready edge changes the generation; a failure or stop changes what the
     // next start will answer. Either way an open settings document must not keep
@@ -768,7 +767,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
             // and any receipt that was waiting on the old command channel.
             primaryChat = makeChat(null);
             selectedChats.clear();
-            reloadSync.failAll();
+            windowSyncs.failAll();
           }
 
           if (isClosed()) {
@@ -987,7 +986,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
       // After the documents, not before: a receipt published while the links are
       // still installed reaches panels that are about to be disposed, and one of
       // them could post into a document the host no longer owns.
-      reloadSync.dispose();
+      windowSyncs.dispose();
 
       await panel?.close();
     },

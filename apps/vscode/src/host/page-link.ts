@@ -51,6 +51,8 @@ import type { PagePosters } from "./page-posters.js";
 import { instanceSlot } from "./page-posters.js";
 import type { ShellLog } from "./log.js";
 import type { DisplayPrefsPublished, StatusMessage } from "./panel-messages.js";
+import { createModelChannel } from "./model-channel.js";
+import type { PanelModelSync } from "./model-sync.js";
 import { reloadStateOf, type PanelReloadSync } from "./reload-sync.js";
 import {
   isKind,
@@ -101,6 +103,13 @@ export interface PageLinkDeps {
    * one: the page still gets its own reply, and no mirror is told about it.
    */
   readonly reloadSync?: PanelReloadSync;
+  /**
+   * The window's one model write table, when this page can change a model.
+   *
+   * Absent means this build exposes no model control: the page's transport offers
+   * none, and nothing here answers a model message that could only half work.
+   */
+  readonly modelSync?: PanelModelSync;
   /**
    * The engine activation this document's link belongs to, or `null` once the
    * home it was opened against is no longer the one this host serves.
@@ -339,6 +348,25 @@ export function createPageLink(
     post,
     log: pathLog,
   });
+
+  // 8. The model family: a reading, the catalogue, and one write per binding.
+  //
+  // Only when the window supplied the shared write table. The command path is
+  // deliberately not used for these: the model catalogue and the conversation
+  // read are settings-route capabilities a generic dispatch would refuse, and the
+  // write has to be single-flight across every mirror of the conversation, which
+  // is what the table decides before any command is built.
+  const modelChannel =
+    deps.modelSync === undefined
+      ? null
+      : createModelChannel({
+          invoke: (call) => deps.core.invoke(call),
+          target: () => deps.conversation.identity,
+          ...(deps.draftActivation === undefined ? {} : { activation: deps.draftActivation }),
+          sync: deps.modelSync,
+          post,
+          log: pathLog,
+        });
 
   // Released BEFORE the new poster is installed, because the previous handle's
   // `dispose` clears its own poster as part of letting go. The other order looks
@@ -631,6 +659,9 @@ export function createPageLink(
       // The fence in front of the channel decides which document submits it.
       actions.receiveCompaction(raw);
 
+      // A page asks about the model this conversation uses, or writes it.
+      modelChannel?.receive(raw);
+
       // Then the chat half: send, stop and the draft it is typing into.
       chat(raw);
 
@@ -678,6 +709,7 @@ export function createPageLink(
       conversationChannel.dispose();
       unstatus?.();
       sessionChannel.dispose();
+      modelChannel?.dispose();
       actions.compaction.dispose();
     },
   };
