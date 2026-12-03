@@ -1,5 +1,5 @@
 /**
- * The two command replies that complete a conversation's denominator.
+ * The command replies that complete a conversation's denominator.
  *
  * What this file proves
  *   The shared readers are graded where they live; what is graded here is the
@@ -51,6 +51,8 @@ type Write =
       readonly conversationId: string;
       readonly limit: number | null;
       readonly source: ContextView["source"];
+      /** The owner the pair-scoped layer was filed under, when one was stated. */
+      readonly agentId?: string;
     }
   | {
       readonly kind: "rows";
@@ -59,7 +61,10 @@ type Write =
     };
 
 /** A sink that records instead of filing. */
-function recorder(held: readonly string[] = []): { sink: ContextWriteSink; writes: Write[] } {
+function recorder(
+  held: readonly string[] = [],
+  ownerOf: (conversationId: string) => string | null = () => null,
+): { sink: ContextWriteSink; writes: Write[] } {
   const writes: Write[] = [];
 
   return {
@@ -68,8 +73,15 @@ function recorder(held: readonly string[] = []): { sink: ContextWriteSink; write
       holdsConversation(conversationId) {
         return held.includes(conversationId);
       },
-      setContextLimit(conversationId, limit, source) {
-        writes.push({ kind: "limit", conversationId, limit, source });
+      conversationAgentOf: ownerOf,
+      setContextLimit(conversationId, limit, source, agentId) {
+        writes.push({
+          kind: "limit",
+          conversationId,
+          limit,
+          source,
+          ...(agentId === undefined ? {} : { agentId }),
+        });
       },
       ingestConversations(rows, hasMore) {
         writes.push({ kind: "rows", rows, hasMore });
@@ -382,3 +394,95 @@ function rowStateOf(store: ReturnType<typeof createSessionStore>, conversationId
 
   return (selection.value as { readonly state: string }).state;
 }
+
+/** One context-window write, as the narrow route builds it. */
+function windowCall(
+  conversationId: string,
+  tokens: number,
+  extra: Record<string, unknown> = {},
+): CommandCall {
+  return conversationId === "default"
+    ? {
+        capability: "agent.update",
+        body: { agent_id: "agent-a", body: { context_window_limit: tokens, ...extra } },
+      }
+    : {
+        capability: "conversation.update",
+        body: {
+          conversation_id: conversationId,
+          body: { context_window_limit: tokens, ...extra },
+        },
+      };
+}
+
+describe("the confirmed window write", () => {
+  it("files the number under the conversation and the owner the store knows", () => {
+    const { sink, writes } = recorder(["conv-1"], () => "agent-a");
+
+    fileContextWrites(sink, windowCall("conv-1", 200_000), answered({}));
+
+    // Nothing to ingest: the store already holds the row, so its activity time is
+    // kept rather than replaced by the minimal row this write could build.
+    expect(writes).toEqual([
+      {
+        kind: "limit",
+        conversationId: "conv-1",
+        limit: 200_000,
+        source: "conversation-override",
+        agentId: "agent-a",
+      },
+    ]);
+  });
+
+  it("files the agent's own window under the default conversation and its agent", () => {
+    const { sink, writes } = recorder();
+
+    fileContextWrites(sink, windowCall("default", 200_000), answered({}));
+
+    // The engine never lists the implicit conversation, so the write has to add
+    // the row the page reads its figures off; it carries the pair the call named.
+    expect(writes).toEqual([
+      { kind: "rows", rows: [{ id: "default", agent_id: "agent-a" }], hasMore: true },
+      {
+        kind: "limit",
+        conversationId: "default",
+        limit: 200_000,
+        source: "conversation-override",
+        agentId: "agent-a",
+      },
+    ]);
+  });
+
+  it("files nothing for a write the engine never answered", () => {
+    const { sink, writes } = recorder(["conv-1"], () => "agent-a");
+
+    fileContextWrites(sink, windowCall("conv-1", 200_000), {
+      ok: true,
+      completion: "accepted",
+    });
+
+    expect(writes).toEqual([]);
+  });
+
+  it("files nothing for a broader patch through the same capability", () => {
+    const { sink, writes } = recorder(["conv-1"], () => "agent-a");
+
+    fileContextWrites(sink, windowCall("conv-1", 200_000, { title: "renamed" }), answered({}));
+
+    // A settings write that also changes a name is not this write: its number is
+    // not the reader's override, and filing it would claim a window nobody set.
+    expect(writes).toEqual([]);
+  });
+
+  it("refuses to file the shared default id without an owner", () => {
+    const { sink, writes } = recorder();
+
+    fileContextWrites(
+      sink,
+      { capability: "agent.update", body: { body: { context_window_limit: 200_000 } } },
+      answered({}),
+    );
+
+    expect(writes).toEqual([]);
+  });
+});

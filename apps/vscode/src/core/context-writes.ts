@@ -1,5 +1,5 @@
 /**
- * The two command replies that complete a conversation's denominator.
+ * The command replies that complete a conversation's denominator.
  *
  * Why this is a shell module and not part of the store
  *   The store never sees a command. It folds merged engine changes and pages, and
@@ -63,23 +63,35 @@
  */
 
 import {
+  CONTEXT_LIMIT_WRITE_SOURCE,
   listedConversations,
   mapRuntimeStart,
+  readContextWindowWrite,
   startContextLimitWrites,
   type CommandCall,
   type CommandReply,
 } from "@haruyuki/core";
 import type { ContextView } from "@haruyuki/protocol";
 
-/** What the two writes need from the store they file into. */
+/** What the three writes need from the store they file into. */
 export interface ContextWriteSink {
   /** Whether the store already holds this conversation as an entity. */
   holdsConversation(conversationId: string): boolean;
-  /** File one layer of one conversation's context ceiling. */
+  /**
+   * The agent that owns one conversation, when the store has learned it.
+   *
+   * A window write files its number under the pair, not the id alone: the
+   * implicit `default` conversation exists once per agent, so an unowned row is
+   * another agent's denominator. The store's own membership rule answers this;
+   * rebuilding it from the conversation table would be a second rule.
+   */
+  conversationAgentOf?(conversationId: string): string | null;
+  /** File one layer of one conversation's context ceiling, under its owner. */
   setContextLimit(
     conversationId: string,
     limit: number | null,
     source: ContextView["source"],
+    agentId?: string,
   ): void;
   /** File one page of raw engine conversation rows. */
   ingestConversations(rows: readonly Readonly<Record<string, unknown>>[], hasMore: boolean): void;
@@ -219,7 +231,58 @@ export function fileConversationPage(
 }
 
 /**
- * Offer one command reply to both completion paths.
+ * File the window one confirmed context write stated.
+ *
+ * The engine's answer proves the engine moved; the store is what the context page
+ * divides by, so the number the call carried is filed under the layer the reader
+ * wrote and the conversation's owner. A reply that was not answered proves
+ * nothing and files nothing, and a call of another shape is not this write at all.
+ *
+ * The owner of a conversation write is the store's own knowledge, because the
+ * engine's update body does not carry it and guessing would file another agent's
+ * `default`. The agent's own conversation is the reverse: it is never listed, so
+ * the call itself names the agent it was written for.
+ *
+ * @param sink the store's writing entries
+ * @param call the command the reply answers
+ * @param reply the engine's answer
+ */
+export function fileContextWindowWrite(
+  sink: ContextWriteSink,
+  call: CommandCall,
+  reply: CommandReply,
+): void {
+  if (!reply.ok || reply.completion !== "answered") return;
+
+  const write = readContextWindowWrite(call);
+
+  if (write === null) return;
+
+  const conversationId = write.agentOwned ? "default" : write.conversationId;
+  const agentId = write.agentOwned
+    ? write.agentId
+    : (sink.conversationAgentOf?.(write.conversationId) ?? undefined);
+
+  // The shared `default` id is only meaningful with its owner. Filing it unowned
+  // would hand one agent's window to whichever agent's page read the id next,
+  // which is the misattribution the pair-scoped denominator exists to prevent.
+  if (conversationId === "default" && agentId === undefined) return;
+
+  // The page reads its figures off the conversation entity, so a ceiling filed
+  // for a conversation the store has never been shown would be stored and never
+  // drawn. A listing may not have arrived yet; the write itself names the pair.
+  if (!sink.holdsConversation(conversationId)) {
+    sink.ingestConversations(
+      [{ id: conversationId, ...(agentId === undefined ? {} : { agent_id: agentId }) }],
+      true,
+    );
+  }
+
+  sink.setContextLimit(conversationId, write.tokens, CONTEXT_LIMIT_WRITE_SOURCE, agentId);
+}
+
+/**
+ * Offer one command reply to all three completion paths.
  *
  * @param sink the store's writing entries
  * @param call the command the reply answers
@@ -232,4 +295,5 @@ export function fileContextWrites(
 ): void {
   fileRuntimeStart(sink, call, reply);
   fileConversationPage(sink, call, reply);
+  fileContextWindowWrite(sink, call, reply);
 }

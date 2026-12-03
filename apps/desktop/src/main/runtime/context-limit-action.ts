@@ -2,15 +2,13 @@
  * Writing one conversation's context window.
  *
  * Why this is a narrow action and not a command call from the renderer
- *   The engine keeps a window on two entities. An agent's own conversation -- the
- *   one the engine calls `default` -- inherits the agent's window, so writing it
- *   means rewriting the agent; every other conversation carries its own. Which one
- *   applies is a fact about this engine's model of a conversation, and the
- *   agent-update capability is on the settings-only list: the command channel
- *   refuses it by
- *   design, because that capability rewrites an agent rather than one window. So
- *   the decision and the call both live here, behind one route that names the two
- *   capabilities in exactly one place.
+ *   The engine keeps a window on two entities, and which one applies is a fact
+ *   about this engine's model of a conversation. The agent-update capability is
+ *   on the settings-only list: the command channel refuses it by design, because
+ *   that capability rewrites an agent rather than one window. So the decision and
+ *   the call both live here, behind one route, while the call itself is built by
+ *   the shared core module both shells use -- a shell that rebuilt it would be a
+ *   second answer to which entity a window belongs to.
  *
  * Why the store is written here and not by the caller
  *   The engine's answer proves the engine moved. The context page divides by the
@@ -19,7 +17,10 @@
  *   inconsistency a reader notices immediately, because the number is printed next
  *   to the share of it. Writing both here is what makes "the engine took it" and
  *   "the page shows it" the same event: the store's publication is the frame the
- *   page redraws from, and it happens before this route answers.
+ *   page redraws from, and it happens before this route answers. The number is
+ *   filed under the conversation's owner as well as its id, because the implicit
+ *   `default` id exists once per agent and an unowned row is another agent's
+ *   number.
  *
  * Why the reply carries the number rather than a reading
  *   The caller already knows the number it asked for. Answering with that number
@@ -40,8 +41,15 @@
  */
 
 import type { IpcMain, IpcMainInvokeEvent } from "electron";
+
+import {
+  CONTEXT_LIMIT_WRITE_SOURCE,
+  contextLimitChangeOf,
+  writeConversationContextWindow,
+  type ConversationContextLimitChange,
+} from "@haruyuki/core";
 import type { CommandCall, CommandReply } from "@haruyuki/core";
-import type { SessionStore } from "@haruyuki/protocol";
+import type { ContextView, SessionStore } from "@haruyuki/protocol";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
 import type {
@@ -51,28 +59,22 @@ import type {
 import type { PaneBindingRegistry } from "./conversation.js";
 
 /**
- * The capability that owns an agent's own window.
+ * The store entry this route files through, with the owner the pair-scoped
+ * denominator interface adds.
  *
- * Named here rather than derived: the settings guard's list says which
- * capabilities are settings-only, not which one writes a window, and a route that
- * inferred the second from the first would write an agent for a conversation that
- * is not the agent's.
+ * The owner argument is optional on the store's own signature and absent from a
+ * build whose store predates it, so this route names the shape it calls rather
+ * than casting the whole store: a build with the older signature receives the
+ * extra argument and ignores it, which is its documented id-scoped behaviour.
  */
-const AGENT_UPDATE = "agent.update";
-
-/** The capability that owns a listed conversation's window. */
-const CONVERSATION_UPDATE = "conversation.update";
-
-/**
- * The conversation id the engine gives the agent's own conversation.
- *
- * Not an id any listing returns: the default conversation is keyed per agent and
- * is never listed, which is why a write to it has to name the agent instead.
- */
-const DEFAULT_CONVERSATION_ID = "default";
-
-/** The layer a reader's own write belongs to. */
-const OVERRIDE_SOURCE = "conversation-override";
+interface OwnerAwareStore {
+  setContextLimit(
+    conversationId: string,
+    limit: number | null,
+    source: ContextView["source"],
+    agentId?: string,
+  ): void;
+}
 
 /** What the action needs from the process that owns it. */
 export interface ContextLimitActionDeps {
@@ -101,8 +103,9 @@ export interface ContextLimitIpcDeps extends ContextLimitActionDeps {
  *
  * The renderer is a boundary like any other: a body that names no conversation, no
  * owner, no pane claim, or a window that is not a positive whole number is refused
- * rather than repaired. `reset` and `override` are read as booleans so a dropped
- * field cannot be mistaken for the reader having lifted the floor.
+ * rather than repaired. The change's fields are read by the shared reader, so a
+ * dropped boolean cannot be mistaken for the reader having lifted the floor in
+ * either shell.
  *
  * @param raw the untrusted request body
  * @returns the request, when every field it needs is the right kind
@@ -114,17 +117,56 @@ export function readContextLimitRequest(raw: unknown): ContextLimitWriteRequest 
   const conversationId = record["conversationId"];
   const agentId = record["agentId"];
   const token = record["token"];
-  const tokens = record["tokens"];
-  const reset = record["reset"];
-  const override = record["override"];
+  const change = contextLimitChangeOf(record);
 
   if (typeof conversationId !== "string" || conversationId === "") return null;
   if (typeof agentId !== "string" || agentId === "") return null;
   if (typeof token !== "string" || token === "") return null;
-  if (typeof tokens !== "number" || !Number.isSafeInteger(tokens) || tokens <= 0) return null;
-  if (typeof reset !== "boolean" || typeof override !== "boolean") return null;
+  if (change === null) return null;
 
-  return { conversationId, agentId, token, tokens, reset, override };
+  return {
+    conversationId,
+    agentId,
+    token,
+    tokens: change.tokens,
+    reset: change.reset,
+    override: change.override,
+  };
+}
+
+/**
+ * File one window in the store the page reads its denominator from.
+ *
+ * The engine lists conversations, and the agent-direct one is addressable without
+ * ever appearing in that listing. The context page reads a conversation entity's
+ * context, so a write to a conversation nothing has listed has to file the row as
+ * well -- otherwise the store holds the new ceiling where no selector can find it
+ * and the page keeps printing the old one, which is the failure this route exists
+ * to prevent. Only when nothing is held: a listed row carries the activity time a
+ * pair cannot supply, and replacing it would erase that.
+ *
+ * @param deps the store and the log sink
+ * @param request the validated write
+ */
+function fileWindow(deps: ContextLimitActionDeps, request: ContextLimitWriteRequest): void {
+  if (deps.store.getSnapshot().conversations.get(request.conversationId) === undefined) {
+    deps.store.ingestConversations(
+      [{ id: request.conversationId, agent_id: request.agentId }],
+      // Not a listing page: there may be more behind it, so nothing absent from
+      // this one row may be read as gone.
+      { hasMore: true },
+    );
+  }
+
+  // The engine moved, so the page's denominator has to move with it. The store's
+  // publication is the frame the context page redraws from, which is why the page
+  // shows the new window without a restart or a reopen.
+  (deps.store as unknown as OwnerAwareStore).setContextLimit(
+    request.conversationId,
+    request.tokens,
+    CONTEXT_LIMIT_WRITE_SOURCE,
+    request.agentId,
+  );
 }
 
 /**
@@ -144,70 +186,30 @@ export async function writeContextWindow(
   deps: ContextLimitActionDeps,
   request: ContextLimitWriteRequest,
 ): Promise<ContextLimitWriteReply> {
-  const agentOwned = request.conversationId === DEFAULT_CONVERSATION_ID;
-  const body = agentOwned
-    ? { agent_id: request.agentId, body: { context_window_limit: request.tokens } }
-    : { conversation_id: request.conversationId, body: { context_window_limit: request.tokens } };
+  const change: ConversationContextLimitChange = {
+    tokens: request.tokens,
+    reset: request.reset,
+    override: request.override,
+  };
 
-  let reply: CommandReply;
-
-  try {
-    reply = await deps.invoke({
-      capability: agentOwned ? AGENT_UPDATE : CONVERSATION_UPDATE,
-      body,
-    });
-  } catch (thrown: unknown) {
-    return {
-      ok: false,
-      reason: thrown instanceof Error ? thrown.message : String(thrown),
-    };
-  }
-
-  if (!reply.ok) {
-    return {
-      ok: false,
-      reason: reply.engineText ?? reply.detail ?? `the engine refused the write (${reply.code})`,
-    };
-  }
-
-  // The engine lists conversations, and the agent-direct one is addressable
-  // without ever appearing in that listing. The context page reads a conversation
-  // entity's context, so a write to a conversation nothing has listed has to file
-  // the row as well -- otherwise the store holds the new ceiling where no selector
-  // can find it and the page keeps printing the old one, which is the failure this
-  // route exists to prevent. Only when nothing is held: a listed row carries the
-  // activity time a pair cannot supply, and replacing it would erase that.
-  if (deps.store.getSnapshot().conversations.get(request.conversationId) === undefined) {
-    deps.store.ingestConversations(
-      [{ id: request.conversationId, agent_id: request.agentId }],
-      // Not a listing page: there may be more behind it, so nothing absent from
-      // this one row may be read as gone.
-      { hasMore: true },
-    );
-  }
-
-  // The engine moved, so the page's denominator has to move with it. The store's
-  // publication is the frame the context page redraws from, which is why the page
-  // shows the new window without a restart or a reopen. The request names its
-  // owner - the claimed pane vouched for it above - so the ceiling stays on that
-  // pair: two agents' `default` share one conversation id, and an id-only write
-  // would let one agent's window answer for the other's page.
-  deps.store.setContextLimit(
-    request.conversationId,
-    request.tokens,
-    OVERRIDE_SOURCE,
-    request.agentId,
+  const written = await writeConversationContextWindow(
+    deps.invoke,
+    { agentId: request.agentId, conversationId: request.conversationId },
+    change.tokens,
   );
+
+  if (!written.ok) return { ok: false, reason: written.reason };
+
+  fileWindow(deps, request);
 
   deps.log?.("context-limit.written", {
     conversationId: request.conversationId,
-    tokens: request.tokens,
-    agentOwned,
+    tokens: written.tokens,
     reset: request.reset,
     override: request.override,
   });
 
-  return { ok: true, tokens: request.tokens };
+  return { ok: true, tokens: written.tokens };
 }
 
 /**
