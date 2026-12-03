@@ -356,10 +356,34 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
         return BAD_PARAMS;
       }
 
+      // A request may name the agent beside the conversation. A pair whose owner
+      // half is present but cannot be an id is not the declared shape: answering
+      // it as if nobody had been named would attribute a figure the caller never
+      // proved.
+      const namesAgent = bag !== null && Object.hasOwn(bag, "agentId");
+      const namedAgentId = bag === null ? null : readId(bag["agentId"]);
+
+      if (namesAgent && namedAgentId === null) {
+        return BAD_PARAMS;
+      }
+
       // Published, not recomputed: the denominator rule runs where the usage
       // report is folded in, and a second call to it here would let two
       // percentages disagree about one conversation.
       const conversation = snapshot.conversations.get(conversationId) ?? null;
+
+      // The pair is answered only when the row proves it. The conversation map is
+      // keyed by id alone, and every agent calls its primary conversation
+      // `default`: one key then holds one row while two agents name it, so a
+      // figure the row does not own is another agent's reading. The owner resolves
+      // the way every other pair-scoped row resolves it - the named agent wins,
+      // otherwise the row's own - and a mismatch answers "no reading" rather than
+      // borrowing the value.
+      const ownerId = ownerAgentOf(bag, conversationId, snapshot);
+
+      if (conversation !== null && ownerId !== null && conversation.agentId !== ownerId) {
+        return { ok: true, value: null };
+      }
 
       return { ok: true, value: conversation?.context ?? null };
     },

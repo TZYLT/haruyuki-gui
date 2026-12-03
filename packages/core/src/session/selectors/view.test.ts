@@ -34,7 +34,14 @@ import {
   type SelectorOutcome,
   type ViewSelectors,
 } from "./view.js";
-import { AGENT, FULL, selectorsOver } from "./view-test-support.js";
+import {
+  AGENT,
+  CONTEXT,
+  FULL,
+  conversation,
+  selectorsOver,
+  snapshot,
+} from "./view-test-support.js";
 
 /** Run one selector, requiring it to have answered rather than refused. */
 function valueOf(selectors: ViewSelectors, selector: string, params = {}): unknown {
@@ -255,6 +262,44 @@ describe("view.context", () => {
     expect(valueOf(selectors, "view.context", { conversationId: "conv-3" })).toBeNull();
     expect(valueOf(selectors, "view.context", { conversationId: "conv-missing" })).toBeNull();
   });
+
+  it("answers a named pair only when the row proves that agent owns the id", () => {
+    // Two agents, and the implicit id both of them call `default`: the map can
+    // hold only the row the last page named, so one of the two pairs has no
+    // reading the map can prove.
+    const other = { ...AGENT, agentId: "agent-2", name: "Agent Two", conversations: ["default"] };
+    const shared = snapshot({
+      agents: [AGENT, other],
+      conversations: [conversation("default", { agentId: AGENT.agentId })],
+    });
+    const selectors = selectorsOver(shared);
+
+    expect(
+      valueOf(selectors, "view.context", { conversationId: "default", agentId: AGENT.agentId }),
+    ).toBe(CONTEXT);
+    // The row names the other agent, so this pair cannot claim its figure.
+    expect(
+      valueOf(selectors, "view.context", { conversationId: "default", agentId: other.agentId }),
+    ).toBeNull();
+    // An id-only request keeps the answer it had before the pair existed.
+    expect(valueOf(selectors, "view.context", { conversationId: "default" })).toBe(CONTEXT);
+  });
+
+  it("keeps a named conversation id's answer, and refuses another agent's claim to it", () => {
+    const selectors = selectorsOver(FULL);
+
+    // A named id is allocated once, so its row proves its owner.
+    expect(
+      valueOf(selectors, "view.context", { conversationId: "conv-1", agentId: AGENT.agentId }),
+    ).toBe(CONTEXT);
+    expect(
+      valueOf(selectors, "view.context", { conversationId: "conv-1", agentId: "agent-2" }),
+    ).toBeNull();
+    // A row that never reported anything is still no reading for its own pair.
+    expect(
+      valueOf(selectors, "view.context", { conversationId: "conv-3", agentId: AGENT.agentId }),
+    ).toBeNull();
+  });
 });
 
 describe("failures are codes, not exceptions", () => {
@@ -280,6 +325,8 @@ describe("failures are codes, not exceptions", () => {
       ["view.conversationRow", {}],
       ["view.conversationRow", { conversationId: 42 }],
       ["view.context", {}],
+      ["view.context", { conversationId: "conv-1", agentId: 7 }],
+      ["view.context", { conversationId: "conv-1", agentId: "" }],
       ["view.tabActivity", { instanceId: "tab-1" }],
       ["view.subagentTree", { conversationId: [] }],
       ["view.capabilities", { agentId: null }],

@@ -55,6 +55,14 @@ function row(conversationId: string, agentId: string): Record<string, unknown> {
   return { id: conversationId, agent_id: agentId, context_window_limit: 100_000 };
 }
 
+/** Ask the selector the pages ask, ignoring the refusal arm's code. */
+function contextFor(
+  store: ReturnType<typeof createSessionStore>,
+  params: Record<string, unknown>,
+): unknown {
+  return store.select({ instanceId: "context-identity", selector: "view.context", params }).value;
+}
+
 describe("a conversation id two agents share", () => {
   it("never lets one agent's report become the other's reading", () => {
     const store = createSessionStore();
@@ -80,6 +88,15 @@ describe("a conversation id two agents share", () => {
     store.ingestConversations([row("default", "agent-b")], { hasMore: false });
     expect(store.getSnapshot().conversations.get("default")?.agentId).toBe("agent-b");
     expect(tokensOn(store.getSnapshot(), "default")).toBe(90_000);
+
+    // Through the selector, each pair is answered from its own report: the row on
+    // screen is B's, and A's figure is not provable for it any more.
+    expect(contextFor(store, { conversationId: "default", agentId: "agent-b" })).toMatchObject({
+      tokens: 90_000,
+    });
+    expect(contextFor(store, { conversationId: "default", agentId: "agent-a" })).toBeNull();
+    // An id-only caller keeps the answer it had, read through the row's owner.
+    expect(contextFor(store, { conversationId: "default" })).toMatchObject({ tokens: 90_000 });
   });
 
   it("keeps a row with no report of its own free of another agent's figure", () => {
