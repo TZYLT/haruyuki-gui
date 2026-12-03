@@ -275,12 +275,18 @@ export function registerConversationBindIpc(deps: ConversationBindDeps): () => v
   };
 }
 
-/** Read the active agent's conversations through the same command client as history. */
+/** Read a workspace agent or the existing picker scope through the history command client. */
 export function registerConversationListIpc(
   ipc: IpcMain,
   invoke: ConversationCommandInvoker | undefined,
 ): void {
-  ipc.handle(BRIDGE_CHANNEL_NAMES.conversationList, async (_event, after: unknown) => {
+  ipc.handle(BRIDGE_CHANNEL_NAMES.conversationList, async (_event, request: unknown) => {
+    const scoped = typeof request === "object" && request !== null;
+    const agentId = scoped && "agentId" in request ? request.agentId : undefined;
+    const after = scoped && "after" in request ? request.after : request;
+    if (scoped && (typeof agentId !== "string" || agentId.trim() === "")) {
+      return { ok: false, reason: "Invalid conversation list agent." };
+    }
     if (after !== null && (typeof after !== "string" || after === "")) {
       return { ok: false, reason: "Invalid conversation list cursor." };
     }
@@ -304,9 +310,9 @@ export function registerConversationListIpc(
       return reply;
     };
 
-    const page = await listConversationPage(observed, currentShellConversation(), after);
-
-    fileConversationPage(page, raw);
+    const scope = typeof agentId === "string" ? { agentId } : currentShellConversation();
+    const page = await listConversationPage(observed, scope, after);
+    fileConversationPage(page, raw, typeof agentId === "string" ? agentId : null);
 
     return page;
   });
@@ -355,13 +361,27 @@ export function installedSessionStore(): SessionStore | null {
  * @param page the answer about to be returned to the renderer
  * @param rows the raw rows the engine answered with, or `null` for none
  */
-function fileConversationPage(page: ListedConversationPage, rows: readonly unknown[] | null): void {
+function fileConversationPage(
+  page: ListedConversationPage,
+  rows: readonly unknown[] | null,
+  scopedAgentId: string | null,
+): void {
   if (sessionStore === null || !page.ok || rows === null) return;
 
   try {
     // The store narrows every row itself and never throws on one it cannot read,
     // so the assertion only says "these are the untrusted rows it expects".
-    sessionStore.ingestConversations(rows as readonly Readonly<Record<string, unknown>>[], {
+    const accepted =
+      scopedAgentId === null
+        ? rows
+        : rows.filter(
+            (row) =>
+              typeof row === "object" &&
+              row !== null &&
+              "agent_id" in row &&
+              row.agent_id === scopedAgentId,
+          );
+    sessionStore.ingestConversations(accepted as readonly Readonly<Record<string, unknown>>[], {
       hasMore: page.next !== null,
     });
   } catch {

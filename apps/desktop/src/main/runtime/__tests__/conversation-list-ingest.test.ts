@@ -30,6 +30,7 @@ function row(id: string, extra: Record<string, unknown> = {}): Record<string, un
 function harness(reply: unknown): {
   handle: (after: unknown) => Promise<unknown>;
   ingest: ReturnType<typeof vi.fn>;
+  invoke: ReturnType<typeof vi.fn>;
 } {
   const handlers = new Map<string, (event: unknown, after: unknown) => Promise<unknown>>();
   const ipc = {
@@ -49,7 +50,7 @@ function harness(reply: unknown): {
 
   if (handler === undefined) throw new Error("the listing channel was not registered");
 
-  return { handle: (after) => handler({}, after), ingest };
+  return { handle: (after) => handler({}, after), ingest, invoke };
 }
 
 beforeEach(() => {
@@ -99,6 +100,37 @@ describe("the conversation listing's store half", () => {
     expect(page.next).not.toBeNull();
     expect(ingest).toHaveBeenCalledTimes(1);
     expect(ingest.mock.calls[0]?.[1]).toEqual({ hasMore: true });
+  });
+
+  it("uses the requested agent and only lists conversations confirmed by the engine", async () => {
+    const listing = [row("conv-b", { agent_id: "agent-b" })];
+    const { handle, ingest, invoke } = harness({
+      ok: true,
+      completion: "answered",
+      data: { conversations: listing },
+    });
+
+    await expect(handle({ agentId: "agent-b", after: null })).resolves.toEqual({
+      ok: true,
+      rows: [{ agentId: "agent-b", conversationId: "conv-b", title: "conv-b" }],
+      next: null,
+    });
+    expect(invoke).toHaveBeenCalledWith({
+      capability: "conversation.list",
+      body: { query: { agent_id: "agent-b", include_hidden: false, limit: 51, order: "desc" } },
+    });
+    expect(ingest).toHaveBeenCalledWith(listing, { hasMore: false });
+  });
+
+  it("keeps a mismatched engine reply out of the scoped view and session store", async () => {
+    const { handle, ingest } = harness({
+      ok: true,
+      completion: "answered",
+      data: { conversations: [row("conv-a")] },
+    });
+
+    await expect(handle({ agentId: "agent-b", after: null })).resolves.toMatchObject({ ok: false });
+    expect(ingest).not.toHaveBeenCalled();
   });
 
   it("files nothing when the listing was refused", async () => {
