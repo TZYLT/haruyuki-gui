@@ -58,6 +58,29 @@ function limitOf(
     : {};
 }
 
+/**
+ * The denominator the context page would draw for one pair.
+ *
+ * The page asks for `view.context` with the agent and conversation it is showing;
+ * this asks the same question, so a case that passes here is a case the page
+ * would draw for that pair.
+ */
+function limitOfPair(
+  store: ReturnType<typeof createSessionStore>,
+  conversationId: string,
+  agentId: string,
+): { readonly limit?: unknown; readonly source?: unknown } {
+  const value = store.select({
+    instanceId: "context-limit-probe",
+    selector: "view.context",
+    params: { conversationId, agentId },
+  }).value;
+
+  return typeof value === "object" && value !== null
+    ? (value as { readonly limit?: unknown; readonly source?: unknown })
+    : {};
+}
+
 /** A dispatcher that answers yes and records exactly what it was asked. */
 function accepting() {
   const calls: CommandCall[] = [];
@@ -146,6 +169,39 @@ describe("a window written at the engine", () => {
     // The default conversation is never listed, so nothing else would ever give it
     // a denominator: only this write can make the page print one.
     expect(limitOf(store, "default")).toMatchObject({
+      limit: 64_000,
+      source: "conversation-override",
+    });
+  });
+
+  it("keeps a write for one agent's default off the other agent's row", async () => {
+    const store = createSessionStore();
+
+    store.ingestAgents([{ id: "agent-a" }, { id: "agent-b" }]);
+    store.ingestConversations([{ id: "default", agent_id: "agent-a" }], { hasMore: false });
+    store.ingestUsage("default", { contextTokens: 10_000 }, null);
+
+    const { invoke } = accepting();
+
+    // Agent B writes its own default. The published row is Agent A's, and A has
+    // stated no ceiling, so the page showing A must not divide by B's number.
+    await writeContextWindow(
+      { invoke, store },
+      { ...BASE, agentId: "agent-b", conversationId: "default", tokens: 200_000 },
+    );
+
+    expect(limitOfPair(store, "default", "agent-a")).toMatchObject({
+      limit: null,
+      source: "none",
+    });
+
+    // Agent A's own write is the ceiling its row divides by.
+    await writeContextWindow(
+      { invoke, store },
+      { ...BASE, agentId: "agent-a", conversationId: "default", tokens: 64_000 },
+    );
+
+    expect(limitOfPair(store, "default", "agent-a")).toMatchObject({
       limit: 64_000,
       source: "conversation-override",
     });

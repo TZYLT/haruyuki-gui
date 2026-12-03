@@ -188,8 +188,16 @@ export async function writeContextWindow(
 
   // The engine moved, so the page's denominator has to move with it. The store's
   // publication is the frame the context page redraws from, which is why the page
-  // shows the new window without a restart or a reopen.
-  deps.store.setContextLimit(request.conversationId, request.tokens, OVERRIDE_SOURCE);
+  // shows the new window without a restart or a reopen. The request names its
+  // owner - the claimed pane vouched for it above - so the ceiling stays on that
+  // pair: two agents' `default` share one conversation id, and an id-only write
+  // would let one agent's window answer for the other's page.
+  deps.store.setContextLimit(
+    request.conversationId,
+    request.tokens,
+    OVERRIDE_SOURCE,
+    request.agentId,
+  );
 
   deps.log?.("context-limit.written", {
     conversationId: request.conversationId,
