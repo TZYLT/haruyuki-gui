@@ -45,6 +45,8 @@ export function registerWorkspaceSidebarView(
       loading: t("page.workspace.agentLoading"),
       empty: t("page.workspace.agentEmpty"),
       errorTitle: t("page.workspace.agentFailed"),
+      reconnectTitle: t("page.workspace.sidebar.reconnectFailed"),
+      reconnectAction: t("page.workspace.restore.reconnect"),
       unavailable: t("page.workspace.sidebar.unavailable"),
     },
     executeCommand: (id, args) => vscode.commands.executeCommand(id, ...args),

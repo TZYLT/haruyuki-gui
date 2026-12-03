@@ -68,6 +68,8 @@ const COPY: WorkspaceSidebarCopy = {
   loading: "Loading",
   empty: "No agent",
   errorTitle: "The sidebar could not load",
+  reconnectTitle: "Could not reconnect to Haruyuki. Open the conversation panel for details.",
+  reconnectAction: "Reconnect",
   unavailable: "Unavailable",
 };
 
@@ -502,6 +504,40 @@ describe("the sidebar provider's state", () => {
 
     // A reported tier with no focused conversation keeps the existing sentence.
     expect(ready.view.states()[0]?.band.permissionReason).toBe(COPY.permissionReadOnly);
+  });
+
+  it("keeps a lost connection and a listing failure on separate failure arms", () => {
+    const lost = harness({ phase: "failed" });
+    const listingFailure: WorkspaceSidebarSelectionReading = {
+      agent: null,
+      agentId: null,
+      conversationId: null,
+      phase: "error",
+      detail: "the agent listing failed",
+      recovery: "retry",
+    };
+
+    // The selection still remembers a listing failure, but the connection is the
+    // newer fact: the state names the connection's detail and asks to reconnect.
+    lost.selection.set(listingFailure);
+    lost.runtime.set(connection("failed", "the pipe closed"));
+    lost.selection.fire();
+    lost.view.send({ kind: WORKSPACE_SIDEBAR_READY });
+
+    const lostState = lost.view.states().at(-1);
+
+    expect(lostState?.error).toBe("the pipe closed");
+    expect(lostState?.recovery).toBe("reconnect");
+
+    const listing = harness();
+
+    listing.selection.set(listingFailure);
+    listing.view.send({ kind: WORKSPACE_SIDEBAR_READY });
+
+    // A connected engine whose listing failed keeps the selection's own arm:
+    // its sentence, and a retry rather than a reconnect.
+    expect(listing.view.states().at(-1)?.error).toBe("the agent listing failed");
+    expect(listing.view.states().at(-1)?.recovery).toBe("retry");
   });
 
   it("stays loading while the agent listing resolves, even on a connected engine", () => {

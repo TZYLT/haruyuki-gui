@@ -59,6 +59,8 @@ import type { WorkspaceSidebarPageEntry } from "../../shared/workspace-sidebar.j
   loading: "Loading",
   empty: "No agent",
   errorTitle: "The sidebar could not load",
+  reconnectTitle: "Could not reconnect to Haruyuki. Open the conversation panel for details.",
+  reconnectAction: "Reconnect",
   unavailable: "Unavailable",
 };
 
@@ -475,6 +477,63 @@ describe("the mixed sidebar's other layouts", () => {
 
     expect(screen.getAllByText("Unknown")).toHaveLength(4);
     expect(screen.getByText(COPY.permissionNoConnection)).toBeTruthy();
+  });
+
+  it("draws a reconnectable failure with the reconnect words and action", async () => {
+    const user = userEvent.setup();
+    const drawn = draw(
+      readyState({
+        phase: "error",
+        agent: null,
+        band: {
+          permissionMode: null,
+          permissionWritable: false,
+          permissionReason: null,
+          context: null,
+          pendingApprovals: null,
+          concurrency: null,
+        },
+        error: "the pipe closed",
+        recovery: "reconnect",
+      }),
+    );
+
+    // A lost connection is not a failed agent listing: the heading names the
+    // connection and the one control asks for a reconnection, not another read.
+    expect(screen.getByText(COPY.reconnectTitle)).toBeTruthy();
+    expect(screen.getByText("the pipe closed")).toBeTruthy();
+    expect(screen.queryByText(COPY.errorTitle)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: COPY.reconnectAction }));
+
+    // The host's retry verb is what reconnects: it calls connect(true), pinned
+    // by the host suite. The document names the action, not the wire spelling.
+    expect(drawn.commands).toEqual([{ kind: WORKSPACE_SIDEBAR_COMMAND, command: "retry" }]);
+  });
+
+  it("keeps an agent loading failure on the retry words and control", () => {
+    draw(
+      readyState({
+        phase: "error",
+        agent: null,
+        band: {
+          permissionMode: null,
+          permissionWritable: false,
+          permissionReason: null,
+          context: null,
+          pendingApprovals: null,
+          concurrency: null,
+        },
+        error: "the agent listing failed",
+        recovery: "retry",
+      }),
+    );
+
+    expect(screen.getByText(COPY.errorTitle)).toBeTruthy();
+    expect(screen.getByText("the agent listing failed")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.queryByText(COPY.reconnectTitle)).toBeNull();
   });
 });
 

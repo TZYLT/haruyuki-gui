@@ -564,16 +564,24 @@ export function createWorkspaceSidebarProvider(
         : (textOf(resolve(read.permissionReasonKey)) ?? textOf(options.copy.permissionReadOnly))
       : null;
 
-    const error =
-      phase === "error" ? (textOf(selection.detail) ?? textOf(connection.detail)) : null;
-
-    const recovery =
-      phase === "error"
-        ? (selection.recovery ??
-          (connection.phase === "failed" || connection.phase === "disconnected"
-            ? "reconnect"
-            : "retry"))
-        : null;
+    // A lost connection is its own arm: name its detail and ask for a
+    // reconnection even when the selection still remembers a listing failure.
+    // A connected engine's listing failure keeps the selection's arm and retry.
+    const lost = connection.phase === "failed" || connection.phase === "disconnected";
+    const failure =
+      phase !== "error"
+        ? null
+        : lost
+          ? {
+              detail: textOf(connection.detail) ?? textOf(selection.detail),
+              recovery: "reconnect" as const,
+            }
+          : {
+              detail: textOf(selection.detail) ?? textOf(connection.detail),
+              recovery: selection.recovery ?? "retry",
+            };
+    const error = failure === null ? null : failure.detail;
+    const recovery = failure === null ? null : failure.recovery;
 
     return {
       kind: WORKSPACE_SIDEBAR_STATE,

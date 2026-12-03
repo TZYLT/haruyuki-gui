@@ -143,6 +143,10 @@ function AgentHeader({
 
   if (state.phase === "error") {
     const reselect = state.recovery === "reselect";
+    // A lost connection is not a failed agent listing: the heading names the
+    // connection and the one control asks the runtime to connect again, which
+    // is the retry command's own behaviour.
+    const reconnect = state.recovery === "reconnect";
 
     return (
       <section
@@ -164,6 +168,22 @@ function AgentHeader({
               }}
             >
               {copy.switchAgent}
+            </Button>
+          </div>
+        ) : reconnect ? (
+          <div className="hz-workspace-sidebar__failure" role="alert">
+            <p className="hz-workspace-sidebar__failure-title">{copy.reconnectTitle}</p>
+            {state.error === null ? null : (
+              <p className="hz-workspace-sidebar__failure-detail">{state.error}</p>
+            )}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                onCommand({ kind: WORKSPACE_SIDEBAR_COMMAND, command: "retry" });
+              }}
+            >
+              {copy.reconnectAction}
             </Button>
           </div>
         ) : (

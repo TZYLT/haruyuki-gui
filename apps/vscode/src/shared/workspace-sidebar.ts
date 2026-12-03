@@ -95,6 +95,10 @@ export interface WorkspaceSidebarCopy {
   readonly empty: string;
   /** Heading of the failure layout. */
   readonly errorTitle: string;
+  /** Heading of the failure layout when the reader can only reconnect. */
+  readonly reconnectTitle: string;
+  /** Visible label of the control that asks the engine to connect again. */
+  readonly reconnectAction: string;
   /** Chip text on an entry this build cannot open. */
   readonly unavailable: string;
 }
@@ -457,6 +461,8 @@ function readCopy(value: unknown): WorkspaceSidebarCopy | null {
     "loading",
     "empty",
     "errorTitle",
+    "reconnectTitle",
+    "reconnectAction",
     "unavailable",
   ] as const;
 
