@@ -145,6 +145,8 @@ export type PrefsStore = {
   delete(key: string): void;
   /** Land any pending write; resolves once the attempt is over, success or not. */
   flush(): Promise<void>;
+  /** Whether the store is writable and its pending changes reached disk. */
+  flushPersisted(): Promise<boolean>;
   /** Flush and release the timer. Mutations are refused afterwards. */
   close(): Promise<void>;
 };
@@ -492,6 +494,10 @@ export function createPrefsStore(options: PrefsStoreOptions): PrefsStore {
     set,
     delete: remove,
     flush,
+    async flushPersisted() {
+      await flush();
+      return loaded && !closed && readOnly === null && !dirty;
+    },
     close,
   };
 }
