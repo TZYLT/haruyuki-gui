@@ -33,13 +33,19 @@ import {
 } from "./conversation.js";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
+import type { WorkspaceMessageAttachments } from "../../shared/workspace-attachments.js";
 import { scopedDefaultDraftOwner } from "../../shared/workspace-draft-key.js";
+import { readWorkspaceAttachments } from "./workspace-message-attachments.js";
 
 /** What the send channel needs from the runtime. */
 export interface ConversationSendDeps {
   readonly ipc: IpcMain;
   /** The controller's own send, or `null` while the runtime is not started. */
-  readonly send: (text: string, target?: ConversationTarget) => Promise<unknown>;
+  readonly send: (
+    text: string,
+    target?: ConversationTarget,
+    files?: WorkspaceMessageAttachments,
+  ) => Promise<unknown>;
 }
 
 /**
@@ -101,17 +107,23 @@ function textOf(raw: unknown): string | null {
 export function registerConversationSendIpc(deps: ConversationSendDeps): () => void {
   deps.ipc.handle(BRIDGE_CHANNEL_NAMES.conversationSend, async (_event, raw) => {
     const text = textOf(raw);
+    const hasFiles = typeof raw === "object" && raw !== null && "attachments" in raw;
+    const files = hasFiles ? readWorkspaceAttachments(raw) : null;
+    if (hasFiles && files === null)
+      return { ok: false, code: "COMMAND_BAD_PAYLOAD", detail: "the attachments are invalid" };
 
     // An empty or whitespace-only message is not a message. Refusing it here
     // costs nothing and keeps the engine's queue free of blanks.
-    if (text === null || text.trim() === "") {
+    if (text === null || (text.trim() === "" && files === null)) {
       return { ok: false, code: "COMMAND_BAD_PAYLOAD", detail: "the message is empty" };
     }
 
     try {
       const target = (raw as Record<string, unknown>)["target"];
 
-      if (target === undefined) return await deps.send(text);
+      if (target === undefined) {
+        return files === null ? await deps.send(text) : { ok: false, code: "COMMAND_BAD_PAYLOAD" };
+      }
 
       if (typeof target !== "object" || target === null) {
         return { ok: false, code: "COMMAND_BAD_PAYLOAD" };
@@ -124,7 +136,8 @@ export function registerConversationSendIpc(deps: ConversationSendDeps): () => v
         return { ok: false, code: "COMMAND_BAD_PAYLOAD" };
       }
 
-      return await deps.send(text, { agentId, conversationId });
+      const scope = { agentId, conversationId };
+      return files === null ? await deps.send(text, scope) : await deps.send(text, scope, files);
     } catch (thrown: unknown) {
       return {
         ok: false,

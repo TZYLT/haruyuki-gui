@@ -56,6 +56,7 @@ import {
   type HomeStartOutcome,
 } from "./home-settings.js";
 import { computeRuntimeLayout, type RuntimeLayout } from "./layout.js";
+import type { WorkspaceMessageAttachments } from "../../shared/workspace-attachments.js";
 import { registerPageIpc } from "./page-ipc.js";
 import { showHomeDirectoryDialog } from "./settings-home-ipc.js";
 import { selectBundle } from "./selection.js";
@@ -273,19 +274,14 @@ export class RuntimeController implements RuntimeChannelHost {
   /**
    * Send one reader turn into the conversation this runtime shows.
    *
-   * The bind is lazy and happens here, not on the ready transition: a runtime start
-   * that creates an agent writes to the engine's home, and opening the window must
-   * not create one. The two calls still land in order, because this awaits the
-   * first before issuing the second.
-   *
-   * Every outcome is a value: a caller wiring a button needs the engine's own
-   * sentence to show when a message did not go out, and a rejection would make that
-   * sentence the first thing a `catch` throws away.
-   *
-   * @param text the reader's text, verbatim
-   * @returns the acknowledgement, or the refusal
+   * Binding happens before dispatch, so opening the window alone creates no agent.
+   * Refusals remain values the composer can show.
    */
-  async send(text: string, target?: ConversationPair): Promise<SendResult> {
+  async send(
+    text: string,
+    target?: ConversationPair,
+    files?: WorkspaceMessageAttachments,
+  ): Promise<SendResult> {
     const invoke = this.deps.commands;
 
     if (invoke === undefined) {
@@ -346,6 +342,7 @@ export class RuntimeController implements RuntimeChannelHost {
       agentId: started.pair.agentId,
       conversationId: started.pair.conversationId,
       text,
+      ...(files === undefined ? {} : { files }),
     });
   }
 
@@ -939,7 +936,7 @@ export async function startRuntimeShell(deps: RuntimeShellDeps): Promise<void> {
     runtime: controller,
     homes: controller.homes,
     commands: deps.commands,
-    send: (text, target) => controller.send(text, target),
+    send: (text, target, files) => controller.send(text, target, files),
     log: deps.onLog,
     ...(deps.resolveApproval === undefined ? {} : { resolveApproval: deps.resolveApproval }),
     ...(deps.drafts === undefined ? {} : { drafts: deps.drafts }),

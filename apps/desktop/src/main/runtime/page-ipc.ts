@@ -16,7 +16,7 @@ import type { ConversationTarget } from "@haruyuki/core";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
 import { createWorkspaceConversationCreator } from "./workspace-conversation-create.js";
-
+import type { WorkspaceMessageAttachments } from "../../shared/workspace-attachments.js";
 import type { RuntimeChannelHost } from "../../shared/runtime-channels.js";
 import { registerRuntimeChannels } from "../../shared/runtime-channels.js";
 import type { ConversationCommandInvoker } from "./conversation.js";
@@ -44,7 +44,11 @@ export interface PageIpcDeps {
   /** The home transaction, owned by the runtime controller. */
   readonly homes: HomeSettings;
   readonly commands: ConversationCommandInvoker | undefined;
-  readonly send: (text: string, target?: ConversationTarget) => Promise<unknown>;
+  readonly send: (
+    text: string,
+    target?: ConversationTarget,
+    files?: WorkspaceMessageAttachments,
+  ) => Promise<unknown>;
   readonly log: (code: string, detail?: Record<string, unknown>) => void;
   readonly resolveApproval?: (requestId: string, approved: boolean) => boolean;
   readonly drafts?: {
@@ -73,7 +77,7 @@ export function registerPageIpc(deps: PageIpcDeps): void {
 
   registerConversationSendIpc({
     ipc: deps.ipc,
-    send: (text, target) => deps.send(text, target),
+    send: deps.send,
   });
   registerConversationListIpc(deps.ipc, deps.commands);
   const creator =

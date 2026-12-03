@@ -41,6 +41,10 @@ import {
   type SendDisposition,
   type SendResult,
 } from "@haruyuki/core";
+import type { WorkspaceMessageAttachments } from "../../shared/workspace-attachments.js";
+import type { ConversationCommandInvoker } from "./conversation.js";
+import { attachmentReceipt } from "./workspace-attachment-receipt.js";
+import { workspaceMessagePayload } from "./workspace-message-attachments.js";
 
 /**
  * The capability this module is the one to name.
@@ -76,13 +80,6 @@ const RETRY_AFTER_NOT_READY_MS = 250;
 export { dispositionOf, mapInputAccepted };
 export type { SendDisposition, SendResult };
 
-/** The one call a send makes. */
-export type SendInvoker = (call: {
-  readonly capability: string;
-  readonly body: Record<string, unknown>;
-  readonly runtime: { readonly agent_id: string | null; readonly conversation_id: string };
-}) => Promise<CommandReply>;
-
 /** What to send, and where. */
 export interface SendMessageRequest {
   /** The engine's id for the agent whose conversation this is. */
@@ -91,6 +88,7 @@ export interface SendMessageRequest {
   readonly conversationId: string;
   /** The reader's text, verbatim. Surrounding whitespace is not trimmed away. */
   readonly text: string;
+  readonly files?: WorkspaceMessageAttachments;
 }
 
 /**
@@ -101,14 +99,14 @@ export interface SendMessageRequest {
  * @returns the acknowledgement, or the refusal; never rejects
  */
 export async function sendMessage(
-  invoke: SendInvoker,
+  invoke: ConversationCommandInvoker,
   request: SendMessageRequest,
-): Promise<SendResult> {
+): Promise<SendResult & { readonly attachmentStored?: boolean }> {
   const text = request.text;
 
   // Whitespace-only is the same as empty: it would send a turn whose only input
   // is spacing, which many engines answer -- with an answer to nothing.
-  if (text.trim() === "") {
+  if (text.trim() === "" && request.files === undefined) {
     return {
       ok: false,
       code: "COMMAND_BAD_PAYLOAD",
@@ -117,13 +115,21 @@ export async function sendMessage(
     };
   }
 
+  const receipt =
+    request.files === undefined ? null : await attachmentReceipt(invoke, request, request.files);
+
   /** One attempt at handing the message over. */
   const attempt = async (): Promise<CommandReply> =>
     invoke({
       capability: MESSAGE_SEND,
       // `payload` is the whole body: the ids travel as the call's scope, and a
       // body naming them is refused by the command layer as envelope work.
-      body: { payload: createMessagePayload(text) },
+      body: {
+        payload:
+          request.files === undefined
+            ? createMessagePayload(text)
+            : workspaceMessagePayload(text, request.files),
+      },
       runtime: { agent_id: request.agentId, conversation_id: request.conversationId },
     });
 
@@ -159,7 +165,8 @@ export async function sendMessage(
     };
   }
 
-  return mapInputAccepted(reply);
+  const result = mapInputAccepted(reply);
+  return result.ok && receipt !== null ? { ...result, attachmentStored: await receipt() } : result;
 }
 
 /**
