@@ -121,4 +121,10 @@ export const pageFrame = {
     "The engine home changed. Choose a conversation from the current home.",
   "page.conversation.homeUnconfirmed":
     "The engine home could not be confirmed. Reconnect and try again.",
+  "page.workspace.restore.connection": "Haruyuki could not connect to restore this conversation.",
+  "page.workspace.restore.missing": "This conversation is no longer available.",
+  "page.workspace.restore.hidden": "This conversation is hidden.",
+  "page.workspace.restore.home": "This tab belongs to another Haruyuki home.",
+  "page.workspace.restore.unknown": "The saved identity for this tab could not be read.",
+  "page.workspace.restore.reconnect": "Reconnect",
 };

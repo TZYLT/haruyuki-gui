@@ -115,4 +115,10 @@ export const pageFrame = {
   "page.memory.unavailable": "当前版本暂不能在 VS Code 中打开记忆文件夹。",
   "page.conversation.homeChanged": "引擎目录已切换，请从当前目录选择会话。",
   "page.conversation.homeUnconfirmed": "无法确认引擎目录，请重连后再试。",
+  "page.workspace.restore.connection": "Haruyuki 无法连接，因此暂时不能恢复此会话。",
+  "page.workspace.restore.missing": "此会话已不可用。",
+  "page.workspace.restore.hidden": "此会话已隐藏。",
+  "page.workspace.restore.home": "此标签页属于另一个 Haruyuki 主目录。",
+  "page.workspace.restore.unknown": "无法读取此标签页保存的会话身份。",
+  "page.workspace.restore.reconnect": "重新连接",
 };

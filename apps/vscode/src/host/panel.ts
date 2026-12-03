@@ -85,11 +85,27 @@ import * as vscode from "vscode";
 import { FRAME_PROTOCOL_VERSION } from "@haruyuki/protocol";
 import type { PageId } from "@haruyuki/ui";
 
-import { createFramePath, type FramePath } from "./frame-path.js";
+import { assemblePanel, type AssembledPanel } from "./panel-assembly.js";
 import { createWebviewHtml } from "./html.js";
-import { COMMAND_OPEN_PAGE } from "../shared/channels.js";
-import { isPageOpenRequest } from "../shared/page-messages.js";
+import {
+  adoptRestoredPanel,
+  openedIdentity,
+  retainConversationRefusal,
+  type PanelAdoptTarget,
+  type PanelAdoption,
+  type PanelConversationScope,
+} from "./panel-recovery-view.js";
+import { canonicalHomeKey } from "./settings-first-tier.js";
+import type { PanelRestoreState } from "../shared/panel-restore-state.js";
 import { APP_VERSION, BRIDGE_VERSION } from "../shared/version.js";
+
+export type { PanelLink, PanelLinkFactory, PanelLog } from "./panel-assembly.js";
+export type {
+  PanelAdoptTarget,
+  PanelAdoption,
+  PanelConversationScope,
+} from "./panel-recovery-view.js";
+import type { PanelLink, PanelLinkFactory, PanelLog } from "./panel-assembly.js";
 
 /**
  * The panel type the editor registers this document under.
@@ -242,9 +258,6 @@ const DEFAULT_PAGE_RULES: PanelPageRules = {
   conversation: { allowMultiple: true, instanceKey: conversationInstanceKey },
 };
 
-/** Diagnostic sink: codes and counters, never a document or a payload. */
-export type PanelLog = (code: string, detail?: Record<string, unknown>) => void;
-
 /**
  * The tab title of each page, by page id.
  *
@@ -328,8 +341,37 @@ export interface PanelHost {
     column?: number,
     home?: string,
   ): void;
-  /** The selected conversation in the front panel, when there is one. */
+  /**
+   * The selected conversation in the front panel, when there is one.
+   *
+   * Kept for the callers that read the params record itself; the scope below is
+   * the one a reader must use to decide what the window is showing now.
+   */
   activeConversation?(): Readonly<Record<string, unknown>> | undefined;
+  /**
+   * The confirmed binding of the front conversation panel, when there is one.
+   *
+   * Only an explicit pair qualifies, and only together with the home it was
+   * opened in: a panel that follows the window has no binding of its own, and a
+   * home switch can leave a panel on screen whose conversation id (`default` is
+   * the usual one) also exists in the new engine. A reader that took that id as
+   * current would be reading another home's conversation.
+   */
+  activeConversationScope?(): PanelConversationScope | null;
+  /**
+   * Mark the panels of one conversation as no longer readable, without closing
+   * them.
+   *
+   * Used when a read after the conversation was deleted or hidden says so: the
+   * tabs stay where the user put them, their engine subscriptions are released,
+   * and each document is told an identity it refuses, which is the recovery
+   * notice it already draws for a refused restore. Removing the tab would hide
+   * where the reader was; showing another conversation would be a different one.
+   *
+   * @param scope the home and pair the conversation belonged to
+   * @param detail the read's own sentence, for the caller's log
+   */
+  invalidateConversation?(scope: PanelConversationScope, detail: string): void;
   /**
    * Dispose every open panel of one page, leaving the other pages alone.
    *
@@ -337,99 +379,24 @@ export interface PanelHost {
    * not receive the candidate child's frames.
    */
   closePage?(pageId: PageId): void;
+  /**
+   * Adopt a panel the editor handed back, without creating one.
+   *
+   * A restore is the only caller: the editor builds the panel from its own
+   * memory of the window and gives it back with the state it kept, so the host
+   * must not call `createWebviewPanel` again. The assembly is the same one
+   * {@link open} uses -- document, replay point, disposal hook -- except that the
+   * link is deferred until {@link PanelAdoption.bind}, because the engine behind
+   * a restored panel has not started yet.
+   *
+   * @param panel the panel the editor restored
+   * @param target the page, params, home and instance the state named
+   * @returns the adoption, or `null` when the state cannot be honoured
+   */
+  adopt?(panel: vscode.WebviewPanel, target: PanelAdoptTarget): PanelAdoption | null;
   /** Dispose every panel and everything they own. Idempotent. */
   close(): Promise<void>;
 }
-
-/**
- * The two directions between one panel and the core.
- *
- * This host creates the panel and its document; it does not create the core or
- * the paths to it. The composition root builds those and hands one link back for
- * the panel it just created, so the module that owns the pipe is also the module
- * that knows a panel exists to speak through it.
- */
-export interface PanelLink {
-  /** Take one raw message from the document. Never throws. */
-  receive(raw: unknown): void;
-  /** Release both directions. Idempotent. */
-  dispose(): void;
-}
-
-/**
- * Build the two directions for one panel.
- *
- * The page id and its instance key are passed rather than captured because one
- * factory serves every panel: a caller that kept its own id would have to be
- * rebuilt per page, and there would then be as many factories as pages. The key
- * is what lets a composition root keep one link per *panel* rather than one per
- * page -- two tabs of one page are two documents, and a single link between them
- * would let the second tab's link silence the first.
- */
-export type PanelLinkFactory = (
-  panel: vscode.WebviewPanel,
-  pageId: PageId,
-  instanceKey: string | null,
-  params?: Readonly<Record<string, unknown>>,
-) => PanelLink;
-
-/**
- * The one message this host posts about a panel's own state.
- *
- * Declared structurally, like the `boot` message in `./frame-path.ts`: the
- * document's reader (`../webview/page-host.ts`) is the authority on the shape,
- * and importing it here would put the renderer into the extension's bundle. The
- * two flags are the page contract's `active` and `visible`, nothing else, because
- * a document that received more would be receiving a layout it cannot use.
- */
-interface PanelVisibilityMessage {
-  readonly kind: "page.visibility";
-  readonly active: boolean;
-  readonly visible: boolean;
-}
-
-/**
- * One open panel and everything it owns.
- *
- * The page id and the instance key travel with the panel because every teardown
- * needs both back: the disposal listener and `close` both have to remove exactly
- * the entry they released, and a panel cannot tell you which instance it is.
- */
-type Live = {
-  readonly pageId: PageId;
-  /** The instance this panel holds, or `null` for the page's only one. */
-  readonly instanceKey: string | null;
-  /** The engine home this panel was opened against, when it names one. */
-  readonly home: string | null;
-  /** The page's own instance identity, without the selected-tab suffix. */
-  readonly targetKey: string | null;
-  readonly panel: vscode.WebviewPanel;
-  /**
-   * The params the document currently carries.
-   *
-   * A reveal may name new ones, and the document reads them once, on mount, so
-   * delivering a later open's params means filling the document again (see
-   * {@link Live.applyParams}); this field follows that replacement.
-   */
-  readonly params: Readonly<Record<string, unknown>>;
-  readonly framePath: FramePath;
-  readonly link: PanelLink | null;
-  readonly inbound: { dispose(): void } | null;
-  /** The subscription that reports this panel's visibility into its document. */
-  readonly viewState: { dispose(): void } | null;
-  /**
-   * Fill this panel's document again with new params.
-   *
-   * Revealing an open tab is the whole of a second open of one instance, and the
-   * document it reveals was filled with the params of the first one. A request
-   * that names a place inside the page -- the usage section of the context page
-   * -- would otherwise only bring the tab forward and leave the reader where the
-   * earlier open put them.
-   *
-   * @param params the params the document is filled with
-   */
-  readonly applyParams: (params: Readonly<Record<string, unknown>>) => void;
-};
 
 /**
  * Whether two params records say the same thing.
@@ -456,26 +423,6 @@ function sameParams(
     );
 
   return key(a) === key(b);
-}
-
-/**
- * Release the subscriptions one panel installed, in the order they depend on.
- *
- * The visibility subscription goes first: it is the one that would post into a
- * document that is about to be disposed. The replay point goes next so no `boot`
- * can be posted either; then the document's subscription, so a message that
- * arrives during the teardown cannot reach a link that has already let go; the
- * link goes last, because disposing it is what clears the posters the next
- * document will install. Both teardown paths share this function so the order
- * cannot drift between the two places that release a panel.
- *
- * @param live the panel being released
- */
-function releasePanel(live: Live): void {
-  live.viewState?.dispose();
-  live.framePath.dispose();
-  live.inbound?.dispose();
-  live.link?.dispose();
 }
 
 /**
@@ -509,8 +456,10 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
    * being the same tab, and a joined key would have to be un-joined at every
    * lookup.
    */
-  const panels = new Map<PageId, Map<string, Live>>();
+  const panels = new Map<PageId, Map<string, AssembledPanel>>();
   let nextSelected = 0;
+  /** Mints the instance id of a panel this host created rather than restored. */
+  let nextInstance = 0;
 
   /** The two roots, resolved on first use so activation joins nothing. */
   let roots: { readonly webview: vscode.Uri; readonly media: vscode.Uri } | null = null;
@@ -571,35 +520,6 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
   }
 
   /**
-   * Tell one panel's document whether it is on screen and in front.
-   *
-   * The two flags a page receives are properties of the panel, and the document
-   * cannot read them: inside a webview `document.visibilityState` stays
-   * `"visible"` even while the tab is hidden. The host therefore posts them
-   * whenever the editor reports a change, and once at creation, because a panel
-   * can be created in a column that is not the front one.
-   *
-   * @param panel the panel whose document is being told
-   * @param pageId the page it shows, for the diagnostic
-   */
-  function postVisibility(panel: vscode.WebviewPanel, pageId: PageId): void {
-    const message: PanelVisibilityMessage = {
-      kind: "page.visibility",
-      active: panel.active,
-      visible: panel.visible,
-    };
-
-    try {
-      // Not awaited: the answer only says whether the message reached a document,
-      // and a hidden panel's document is still the one that has to hear it.
-      panel.webview.postMessage(message);
-    } catch {
-      // A disposed panel refuses the message; there is nothing to retry.
-      log("PANEL_VISIBILITY_POST_FAILED", { page: pageId });
-    }
-  }
-
-  /**
    * Fill one panel's document.
    *
    * The params go in beside the page id because they are the other half of what
@@ -634,54 +554,58 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
     });
   }
 
-  /**
-   * Run the page command for one request a document posted.
-   *
-   * A document cannot create an editor tab, so "open this page" is a request the
-   * extension side answers -- and it answers it with the command the palette and
-   * the sidebar row already use, rather than with a second opener that would
-   * have its own idea of which pages exist. The command is where an id this
-   * build cannot draw is refused and logged, so this hands over the message as
-   * it arrived instead of pre-judging it.
-   *
-   * @param raw one message from the document
-   * @returns whether the message was this request, and is therefore answered
-   */
-  function requestOpenPage(raw: unknown): boolean {
-    if (!isPageOpenRequest(raw)) return false;
-
-    /**
-     * Report a request that could not even be handed to the command.
-     *
-     * The command's own refusals are logged where they happen; this is the one
-     * failure with no other witness, because nothing was opened.
-     *
-     * @param error what the command registry answered with
-     */
-    const failed = (error: unknown): void => {
-      log("PANEL_OPEN_PAGE_FAILED", {
-        reason: error instanceof Error ? error.name : "unknown",
-      });
-    };
-
-    try {
-      void Promise.resolve(vscode.commands.executeCommand(COMMAND_OPEN_PAGE, raw)).catch(failed);
-    } catch (error) {
-      // A registry that throws rather than rejecting still must not take the
-      // document's message handler down with it: every later message would be
-      // lost with it.
-      failed(error);
-    }
-
-    return true;
-  }
-
   return {
     activeConversation() {
       const active = [...(panels.get(DEFAULT_PAGE_ID)?.values() ?? [])].find(
         (live) => live.panel.active,
       );
       return active?.params["conversationId"] === undefined ? undefined : active.params;
+    },
+
+    activeConversationScope(): PanelConversationScope | null {
+      const active = [...(panels.get(DEFAULT_PAGE_ID)?.values() ?? [])].find(
+        (live) => live.panel.active,
+      );
+
+      if (active === undefined || active.home === null) return null;
+
+      const agentId = active.params["agentId"];
+      const conversationId = active.params["conversationId"];
+
+      // Only a confirmed pair is a fact about the window; a panel that follows
+      // the window has none, and answering with the pair beside it would claim a
+      // binding nobody made.
+      if (
+        typeof agentId !== "string" ||
+        agentId === "" ||
+        typeof conversationId !== "string" ||
+        conversationId === ""
+      ) {
+        return null;
+      }
+
+      return { home: active.home, agentId, conversationId };
+    },
+
+    invalidateConversation(scope: PanelConversationScope, detail: string): void {
+      const home = canonicalHomeKey(scope.home);
+      let invalidated = 0;
+
+      for (const [pageId, byInstance] of panels) {
+        for (const [slot, live] of byInstance) {
+          if (live.home === null || canonicalHomeKey(live.home) !== home) continue;
+          if (live.params["agentId"] !== scope.agentId) continue;
+          if (live.params["conversationId"] !== scope.conversationId) continue;
+
+          byInstance.delete(slot);
+          live.release();
+          retainConversationRefusal(live.panel, detail === "hidden" ? "hidden" : "missing", log);
+          invalidated += 1;
+        }
+        if (byInstance.size === 0) panels.delete(pageId);
+      }
+
+      if (invalidated > 0) log("PANEL_CONVERSATION_INVALIDATED", { panels: invalidated });
     },
 
     open(
@@ -760,143 +684,36 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
         },
       );
 
-      // The document first: a message posted to a panel with no document has
-      // nothing listening for it, and the announcement below is a message.
-      showDocument(panel, pageId, params);
-
-      // Then the two directions, before anything can be posted: a frame that
-      // arrives while no outbox exists is a frame the document cannot receive,
-      // and the panel would look connected while rendering nothing.
-      let link: PanelLink | null = null;
-
-      try {
-        // The params are how an explicit target reaches the link; dropping them
-        // on a plain open is what left the conversation page with no feed.
-        link = options.createLink?.(panel, pageId, instanceKey, params) ?? null;
-      } catch (error) {
-        // A link that cannot be built is the same state as a build that ships no
-        // core: the panel still opens, and the log says what is missing. Throwing
-        // here would leave a created panel with no document and no handle.
-        log("PANEL_LINK_FAILED", {
-          page: pageId,
-          reason: error instanceof Error ? error.name : "unknown",
-        });
-      }
-
-      // Then the replay point, immediately: it must exist before the first frame
-      // can arrive, and its initial announcement is what tells the document which
-      // protocol versions it is speaking. Constructed before the entry is written
-      // so a failure here leaves no half-built handle behind.
-      const framePath = createFramePath(panel, {
-        appVersion: APP_VERSION,
-        bridgeVersion: BRIDGE_VERSION,
-        frameProtocolVersion: FRAME_PROTOCOL_VERSION,
-        log,
-      });
-
-      // The one subscription the document's messages arrive through. Installed
-      // before the announcement for the same reason the frame path is: the
-      // document posts `ready` as soon as it sees `boot`, and a `ready` nobody
-      // subscribed to is a panel that never becomes connected.
-      let inbound: { dispose(): void } | null = null;
-
-      if (link !== null) {
-        try {
-          inbound = panel.webview.onDidReceiveMessage((raw: unknown) => {
-            // A request for another page is this host's, not the link's: it is
-            // answered by the editor creating a tab, and the link speaks to the
-            // engine. The message is consumed here so a page request never
-            // reaches the command path, which would have to refuse a family it
-            // does not own.
-            if (requestOpenPage(raw)) return;
-
-            link.receive(raw);
-          });
-        } catch (error) {
-          log("PANEL_INBOUND_SUBSCRIBE_FAILED", {
-            page: pageId,
-            reason: error instanceof Error ? error.name : "unknown",
-          });
-        }
-      }
-
-      // The flags the page contract hands a page belong to this panel, and the
-      // editor is the only side that can see them change. The last pair this
-      // document was told is kept, so an event that did not move either flag --
-      // an active-tab change inside the group, a redundant notification -- does
-      // not become a message.
-      let told: { readonly active: boolean; readonly visible: boolean } | null = null;
-
-      /**
-       * Tell this document the flags it now has.
-       *
-       * Read from the panel at call time rather than from the event: the panel is
-       * the state, and the event's payload carries only the visibility edge.
-       */
-      const tellVisibility = (): void => {
-        const next = { active: panel.active, visible: panel.visible };
-
-        if (told !== null && told.active === next.active && told.visible === next.visible) return;
-
-        told = next;
-        postVisibility(panel, pageId);
-      };
-
-      /**
-       * Fill this document again with new params; see {@link Live.applyParams}.
-       *
-       * The replacement document starts from scratch: it waits for `boot` before
-       * it renders anything, and it assumes it is on screen until told the two
-       * flags. Both are sent again because the document that received them is
-       * gone with the old html.
-       */
-      const paramsCell = { current: params };
-
-      const applyParams = (next: Readonly<Record<string, unknown>>): void => {
-        showDocument(panel, pageId, next);
-        paramsCell.current = next;
-        told = null;
-        framePath.announce();
-        tellVisibility();
-      };
-
-      // Subscribed before the entry is written, so a panel that is already
-      // disposing installs nothing that outlives it.
-      let viewState: { dispose(): void } | null = null;
-
-      try {
-        viewState = panel.onDidChangeViewState(() => {
-          tellVisibility();
-        });
-      } catch (error) {
-        // A panel with no view-state event still opens; its page then keeps the
-        // two flags it started with, which is the state before the first change.
-        log("PANEL_VIEW_STATE_SUBSCRIBE_FAILED", {
-          page: pageId,
-          reason: error instanceof Error ? error.name : "unknown",
-        });
-      }
-
-      const byInstance = panels.get(pageId) ?? new Map<string, Live>();
-
-      byInstance.set(slot, {
+      const byInstance = panels.get(pageId) ?? new Map<string, AssembledPanel>();
+      const live = assemblePanel({
+        panel,
         pageId,
+        params,
         instanceKey,
         home: homeKey,
         targetKey,
-        panel,
-        // A getter, because a reveal may fill this document again with a new
-        // record; see `applyParams` above.
-        get params() {
-          return paramsCell.current;
-        },
-        framePath,
-        link,
-        inbound,
-        viewState,
-        applyParams,
+        log,
+        fillDocument: showDocument,
+        ...(options.createLink === undefined ? {} : { createLink: options.createLink }),
       });
+
+      byInstance.set(slot, live);
       panels.set(pageId, byInstance);
+
+      // A panel this host created has no saved identity to restore, but its
+      // document still needs the one fact the host can confirm about it: the
+      // page, the home it was opened in, and the binding it was opened on. The
+      // settings page carries no binding, which is a real answer and not an
+      // absence.
+      const identity = openedIdentity({
+        pageId,
+        params,
+        home: homeKey,
+        instanceKey,
+        mintedInstanceId: `open-${String(++nextInstance)}`,
+      });
+
+      if (identity !== null) live.identify(identity);
 
       // One subscription, and it removes this instance's entry rather than only
       // the frame path: the next open of this instance must build a new document,
@@ -913,19 +730,29 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
 
         if (open !== undefined && open.size === 0) panels.delete(pageId);
 
-        releasePanel(current);
+        current.release();
 
         log("PANEL_DISPOSED", { page: pageId });
       });
 
-      framePath.announce();
-
-      // The first snapshot after the versions: the document is a live listener by
-      // the time it answers `ready`, and a page that rendered before learning it
-      // was in a background tab would draw the wrong state once.
-      tellVisibility();
+      live.activate();
 
       log("PANEL_OPENED", { page: pageId });
+    },
+
+    adopt(panel: vscode.WebviewPanel, target: PanelAdoptTarget): PanelAdoption | null {
+      return adoptRestoredPanel(
+        {
+          panels,
+          assemble: (input) => assemblePanel(input),
+          instanceKeyOf,
+          fillDocument: showDocument,
+          ...(options.createLink === undefined ? {} : { createLink: options.createLink }),
+          log,
+        },
+        panel,
+        target,
+      );
     },
 
     closePage(pageId: PageId): void {
@@ -935,7 +762,7 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
 
       for (const live of [...byInstance.values()]) {
         byInstance.delete(live.instanceKey ?? SINGLE_INSTANCE);
-        releasePanel(live);
+        live.release();
         live.panel.dispose();
         log("PANEL_CLOSED", { page: pageId });
       }
@@ -963,7 +790,7 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
         // subscriptions go first so nothing is posted into a panel that is about
         // to be disposed, and the disposal itself is what tears the document
         // down.
-        releasePanel(live);
+        live.release();
         live.panel.dispose();
 
         log("PANEL_CLOSED", { page: live.pageId });
