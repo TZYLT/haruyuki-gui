@@ -76,10 +76,14 @@ export const BRIDGE_VERSION_MISMATCH = "BRIDGE_VERSION_MISMATCH";
 /** The channels a frame can arrive on, in a fixed order. */
 const CHANNELS = ["control", "stream", "bulk"] as const satisfies readonly FrameChannel[];
 
-/** The one ability this module needs from the host page. */
+/** What this module needs from the host page: the channel, and the saved state. */
 export interface VsCodeApi {
   /** Hand one message to the extension host. */
   postMessage(message: unknown): void;
+  /** The state the host saved for this panel, when the host page offers it. */
+  getState?(): unknown;
+  /** Replace that state; the host applies its own serialization rules. */
+  setState?(state: unknown): void;
 }
 
 /**
@@ -133,6 +137,34 @@ export function webviewApi(): VsCodeApi | null {
  */
 export function resetWebviewApi(): void {
   acquired = undefined;
+}
+
+/** The state the host saved for this panel, or `undefined` when it saved none. */
+export function readPersistedState(): unknown {
+  const api = webviewApi();
+
+  if (api === null || typeof api.getState !== "function") return undefined;
+  try {
+    return api.getState();
+  } catch {
+    return undefined;
+  }
+}
+
+/** Replace that state; only a JSON value may travel. @returns whether it was accepted. */
+export function writePersistedState(state: unknown): boolean {
+  if (state === undefined || !isJsonValue(state)) return false;
+
+  const api = webviewApi();
+
+  if (api === null || typeof api.setState !== "function") return false;
+  try {
+    api.setState(state);
+
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** One `term.output` slice body, with the fields a sink writes. */

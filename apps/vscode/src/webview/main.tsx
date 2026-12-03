@@ -38,10 +38,12 @@ import { createRoot } from "react-dom/client";
 
 import {
   Banner,
+  Button,
   ConversationFeedProvider,
   DisplayPrefsProvider,
   LiveFeedProvider,
   LocaleProvider,
+  useT,
   type ConversationFeedValue,
   type DisplayPrefs,
   type LiveFeedValue,
@@ -55,7 +57,15 @@ import { applyElementLocale } from "../shared/i18n.js";
 import { openPageRequestMessage } from "../shared/page-messages.js";
 import { createRegistry } from "./registry.js";
 import { PageHost, resolvePageId, resolvePageParams } from "./page-host.js";
-import { webviewApi } from "./bridge.js";
+import { readPersistedState, webviewApi, writePersistedState } from "./bridge.js";
+import {
+  createRestoreIdentityStore,
+  createRestoreRecovery,
+  panelRestoreStateOf,
+  restoreContextOf,
+  type RestoreIdentityStore,
+  type RestoreRefusalReason,
+} from "./restore-state.js";
 import { PanelApprovalsHost } from "./approvals-host.js";
 import { PanelContextReadingHost } from "./context-page-host.js";
 import { PanelQueueCountHost } from "./queue-count-host.js";
@@ -88,6 +98,29 @@ import {
 
 /** The id the HTML template has to provide, and the only thing it provides. */
 export const WEBVIEW_ROOT_ID = "root";
+
+/** One row for the recovery notice's two buttons, under its message. */
+const RESTORE_ACTIONS_STYLE = {
+  display: "flex",
+  gap: "8px",
+  marginTop: "8px",
+} as const;
+
+function restoreNotice(reason: RestoreRefusalReason | null, t: ReturnType<typeof useT>): string {
+  switch (reason) {
+    case "engine":
+    case "disconnected":
+      return t("page.workspace.restore.connection");
+    case "missing":
+      return t("page.workspace.restore.missing");
+    case "hidden":
+      return t("page.workspace.restore.hidden");
+    case "home":
+      return t("page.workspace.restore.home");
+    default:
+      return t("page.workspace.restore.unknown");
+  }
+}
 
 /**
  * Paint a pair on the document and keep it there.
@@ -233,6 +266,14 @@ export interface WebviewAppProps {
    * to know the default; {@link resolvePageId} answers it when absent.
    */
   readonly pageId?: string;
+  /**
+   * The restore session the mount built.
+   *
+   * Optional because the tree still draws without one: a caller that renders this
+   * component directly gets a session for the document it is over, while
+   * {@link mountWebview} passes the one its own message listener feeds.
+   */
+  readonly restore?: RestoreIdentityStore;
 }
 
 /**
@@ -318,21 +359,59 @@ function postOpenPageRequest(pageId: string, params: Record<string, unknown> | u
 }
 
 /**
+ * The panel instance this document belongs to.
+ *
+ * A document that names one keeps it, so a reload of the same panel is the same
+ * instance; a document that names none gets a fresh id, because two panels
+ * showing the same page are still two instances and the id must not be the page.
+ *
+ * @returns the instance id for this document
+ */
+function panelInstanceId(): string {
+  const named = new URLSearchParams(globalThis.location?.search ?? "").get("id");
+
+  if (named !== null && named !== "") return named;
+
+  return globalThis.crypto?.randomUUID?.() ?? `panel-${String(Date.now())}`;
+}
+
+/**
  * The panel: one page, wired to the session.
  *
  * @param props the document's locale tag and, optionally, which page to draw
  * @returns the page inside its providers
  */
-export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
+export function WebviewApp({ locale, pageId, restore }: WebviewAppProps): ReactElement {
   const banner = useBridgeNotice();
   const fault = useShellFault();
   const registry = createRegistry();
   const page = pageId ?? resolvePageId();
+  const t = useT();
 
   // The params the host wrote on the document. Read once, because they are the
   // document's own: a panel that changed them would be a reload, and this page
   // was mounted from the HTML that carried them.
   const params = useMemo(() => resolvePageParams(), []);
+
+  // The restore session for a tree mounted without one. The mount normally
+  // builds it next to the listener that feeds it; this keeps a direct mount
+  // honest, and the two sessions are interchangeable because both are built
+  // from the same document facts.
+  const localRestore = useMemo(
+    () =>
+      createRestoreIdentityStore({
+        context: restoreContextOf(page, params, panelInstanceId()),
+        saved: readPersistedState(),
+        persist: writePersistedState,
+      }),
+    [page, params],
+  );
+  const restoreSession = restore ?? localRestore;
+  const restoreState = useSyncExternalStore(
+    restoreSession.subscribe,
+    restoreSession.getSnapshot,
+    restoreSession.getSnapshot,
+  );
 
   /**
    * Ask the host for another page.
@@ -368,6 +447,30 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
 
   const transport = webviewTransport();
 
+  // The two recovery buttons a refused restore offers, sharing one send guard.
+  // The actions are names the host already handles; this side never builds a
+  // command. `refused` is read through a ref so a press after the notice went
+  // away sends nothing rather than reaching the previous tab's failure.
+  const restoreRef = useRef(restoreState);
+
+  restoreRef.current = restoreState;
+
+  const recovery = useMemo(
+    () =>
+      createRestoreRecovery({
+        // Also require a bridge that can still speak: a panel whose handshake was
+        // refused has no host to recover into, and its own notice explains why.
+        available: () =>
+          restoreRef.current.refused && transport.bridge.snapshot().state !== "rejected",
+        // The notice offers only the actions the host named for this refusal.
+        allows: (action) => restoreRef.current.actions.includes(action),
+        post: (message) => {
+          transport.bridge.sendAction(message.action);
+        },
+      }),
+    [transport],
+  );
+
   // One subscription per panel, for the same reason the live feed is one: the
   // store it writes into is what every frame from the core is applied to, and a
   // second instance would fold the same frames twice.
@@ -382,6 +485,23 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
   const panelUsage = useMemo(() => createPanelUsage(), []);
 
   session.current = transport;
+
+  // The binding first, then everything that asks about it. The plan carries the
+  // identity the host confirmed -- its message on a restore, or the document's
+  // own params on a first open -- so applying it is not a guess. Applying it
+  // after a first history request would let that request name no conversation
+  // and read the window's instead.
+  useEffect(() => {
+    const target = restoreState.plan.target;
+
+    if (!restoreState.plan.restored || target === null) return;
+
+    transport.conversation.adoptIdentity({
+      kind: "conversation.identity",
+      agentId: target.agentId,
+      conversationId: target.conversationId,
+    });
+  }, [restoreState, transport]);
 
   // The frame subscription belongs to the document, not to the page it draws:
   // released on unmount so a detached panel leaves no listener on the transport.
@@ -439,6 +559,38 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
     () => transport.conversation.identity()?.agentId ?? null,
   );
 
+  // Whether the conversation's history has answered. A binding is written only
+  // after the host confirmed the identity or after this answered: a request that
+  // is still in flight is not a confirmed binding.
+  const feedStatus = useSyncExternalStore(
+    transport.conversation.subscribe,
+    () => transport.conversation.getSnapshot().status,
+  );
+
+  // Remember the binding only once the host has published it: a control whose
+  // answer the host has not accepted must not outlive the document. The session
+  // writes the identity the host delivered itself; this path covers a panel that
+  // was never told one, once its history has answered and bound the conversation.
+  // The settings page never writes a conversation binding.
+  useEffect(() => {
+    if (agentId === null || conversationId === null) return;
+    if (restoreState.authoritative) return;
+    if (feedStatus !== "ready" && feedStatus !== "empty") return;
+
+    const plan = restoreState.plan;
+
+    if (plan.pageId === "settings") return;
+
+    const state = panelRestoreStateOf({
+      pageId: plan.pageId,
+      home: plan.home,
+      instanceId: plan.instanceId,
+      target: { agentId, conversationId },
+    });
+
+    if (state !== null) writePersistedState(state);
+  }, [agentId, conversationId, feedStatus, restoreState]);
+
   // The reload action's advertisement, subscribed the moment the agent is known.
   //
   // The subscription is also the panel telling the child which runtime it shows:
@@ -480,6 +632,44 @@ export function WebviewApp({ locale, pageId }: WebviewAppProps): ReactElement {
             <Banner {...banner} />
           </div>
         )}
+        {/*
+          A restore identity that could not be applied keeps the page on its
+          skeleton and offers the two recovery actions the host already answers:
+          reconnect this panel, or start a new conversation. The notice never
+          replaces the page for the same reason the bridge notice does not: a tab
+          that was refused should still be able to show where it is.
+        */}
+        {restoreState.refused ? (
+          <div
+            className="hz-panel-notice"
+            data-testid="restore-notice"
+            data-reason={restoreState.reason ?? undefined}
+          >
+            <Banner tone="warning" message={restoreNotice(restoreState.reason, t)} />
+            <div style={RESTORE_ACTIONS_STYLE}>
+              {restoreState.actions.includes("reconnect") ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => recovery.send("reconnect")}
+                  data-testid="restore-reconnect"
+                >
+                  {t("page.workspace.restore.reconnect")}
+                </Button>
+              ) : null}
+              {restoreState.actions.includes("newConversation") ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => recovery.send("newConversation")}
+                  data-testid="restore-new-conversation"
+                >
+                  {t("page.workspace.newConversation")}
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
         <ConversationFeedShell session={transport}>
           {/*
             No `setTitle` is wired past the document and no `close` disposes a
@@ -561,18 +751,40 @@ export function mountWebview(
   container: HTMLElement,
   options: { readonly pageId?: string } = {},
 ): () => void {
-  const documentElement = container.ownerDocument.documentElement;
-  const locale = applyElementLocale(documentElement);
-  const pageId = options.pageId ?? resolvePageId(container.ownerDocument);
+  const document = container.ownerDocument;
+  const locale = applyElementLocale(document.documentElement);
+  const pageId = options.pageId ?? resolvePageId(document);
+  const params = resolvePageParams(document);
+
+  // The restore session, and the listener that feeds it, exist before the tree
+  // mounts: the host posts the identity when it adopts the panel and again in
+  // answer to `ready`, and a message with no listener yet would leave the panel
+  // on its skeleton forever. The transport attaches its own listener during the
+  // first render, which is later than this one.
+  const restore = createRestoreIdentityStore({
+    context: restoreContextOf(pageId, params, panelInstanceId()),
+    saved: readPersistedState(),
+    persist: writePersistedState,
+  });
+  const view = document.defaultView;
+  const onMessage = (event: MessageEvent): void => {
+    restore.receive(event.data);
+  };
+
+  view?.addEventListener("message", onMessage);
+
   const root = createRoot(container);
 
   root.render(
     <StrictMode>
-      <WebviewApp locale={locale} pageId={pageId} />
+      <WebviewApp locale={locale} pageId={pageId} restore={restore} />
     </StrictMode>,
   );
 
-  return () => root.unmount();
+  return () => {
+    view?.removeEventListener("message", onMessage);
+    root.unmount();
+  };
 }
 
 /**

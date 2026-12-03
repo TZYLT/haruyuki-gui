@@ -48,3 +48,8 @@ body {
 .hz-panel-notice {
   flex: 0 0 auto;
 }
+
+/* The editor tab already names this conversation. */
+[data-page-id="conversation"] .hz-surface__title {
+  display: none;
+}
