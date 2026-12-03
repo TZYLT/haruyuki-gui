@@ -14,7 +14,7 @@
  * top of it, which is the one thing the command exists to avoid.
  */
 
-import { fireEvent, waitFor } from "@testing-library/react";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resetWebviewApi } from "../bridge.js";
@@ -89,9 +89,15 @@ async function mountConversation(conversationId: string): Promise<HTMLElement> {
   // The module mounts on import, which is the behaviour under test.
   await import("../main.js");
 
-  // The box has to exist before anything can be delivered to it: the panel's
-  // transport is created by the first render, and a message sent before that has
-  // no listener.
+  // The import only schedules the mount. Wait for the mount's passive effects to
+  // flush before anything is delivered: the listener that answers a host message
+  // is installed in an effect, so a message sent in between is dropped rather
+  // than deferred, and the draft it carried never reaches the composer.
+  await act(async () => {});
+
+  // The box also has to exist before anything can be delivered to it. This poll
+  // only proves the render committed; a box in the DOM is not the same as the
+  // effect listener being installed, so the flush above has to come first.
   await waitFor(() => {
     expect(container.querySelector('[data-testid="composer-input"]')).not.toBeNull();
   });
