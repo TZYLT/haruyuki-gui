@@ -37,6 +37,7 @@ import type {
 } from "./contract.js";
 import { openIdAfterWrite } from "./provider-section.js";
 import { SettingsBody } from "./settings-body.js";
+import { SETTINGS_MAIN_CSS } from "./styles.js";
 import { actions, copy, ok, provider } from "./test-fixtures.js";
 
 /** A provider the reader still has to configure. */
@@ -616,5 +617,87 @@ describe("two settings panes at once", () => {
       expect(container.querySelector(`[id="${controls}"]`)).not.toBeNull();
       expect(other.querySelector(`[id="${controls}"]`)).toBeNull();
     }
+  });
+});
+
+describe("the compact list's open row", () => {
+  it("closes the open form when a catalogue answer no longer lists its provider", async () => {
+    const user = userEvent.setup();
+    const actionSet = actions({
+      readProviders: vi.fn(async () =>
+        ok([provider, unconfigured, local] as readonly ProviderRow[]),
+      ),
+      disconnectProvider: vi.fn(async () => ok([unconfigured] as readonly ProviderRow[])),
+    });
+    renderCompactBody(actionSet);
+
+    await user.click(
+      await screen.findByRole("button", { name: `${local.displayName}: ${collapsedAction}` }),
+    );
+    expect(screen.getByTestId("settings-main-connect-form-local")).toBeDefined();
+
+    // Disconnecting the stored provider answers with a catalogue that no longer
+    // lists the open row. Keeping its id would silently reopen that form if the
+    // provider came back as connectable later.
+    await user.click(screen.getByRole("button", { name: copy.disconnect }));
+    await user.click(screen.getByRole("button", { name: copy.disconnectConfirm }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("settings-main-connect-form-local")).toBeNull();
+    });
+  });
+});
+
+describe("the compact presentation's layout scope", () => {
+  it("marks the provider section only for the compact presentation", async () => {
+    const compact = renderCompactBody(
+      actions({ readProviders: vi.fn(async () => ok([unconfigured])) }),
+    );
+    const compactSection = await screen.findByTestId("settings-main-providers");
+
+    expect(compactSection.classList.contains("hz-settings-main__section--provider-compact")).toBe(
+      true,
+    );
+
+    compact.unmount();
+
+    renderDefaultBody(actions({ readProviders: vi.fn(async () => ok([unconfigured])) }));
+    const defaultSection = await screen.findByTestId("settings-main-providers");
+
+    expect(defaultSection.classList.contains("hz-settings-main__section--provider-compact")).toBe(
+      false,
+    );
+  });
+
+  it("puts the compact row's action at the end of a bounded readable measure", () => {
+    // jsdom lays nothing out, so this pins the declarations and their scope, not
+    // pixels. The measure keeps a wide settings card from stranding the action a
+    // thousand pixels from the name it belongs to.
+    const scoped =
+      SETTINGS_MAIN_CSS.match(/\.hz-settings-main__section--provider-compact[^{]*\{[^}]*\}/g) ?? [];
+
+    const controls = scoped.find(
+      (rule) =>
+        rule.includes(".hz-settings-main__row") &&
+        rule.includes("> .hz-settings-main__value") &&
+        rule.includes("> .hz-settings-main__controls"),
+    );
+
+    expect(controls).toBeDefined();
+    expect(controls).toContain("justify-content: flex-end");
+
+    const measure = scoped.find(
+      (rule) => rule.includes(".hz-settings-main__row") && /max-width:\s*[0-9.]+rem/.test(rule),
+    );
+
+    expect(measure).toBeDefined();
+  });
+
+  it("leaves the base controls rule unaligned, so the forms presentation keeps its layout", () => {
+    const base = SETTINGS_MAIN_CSS.match(/(^|\n)\.hz-settings-main__controls \{[^}]*\}/);
+
+    expect(base).not.toBeNull();
+    expect(base?.[0]).not.toContain("justify-content");
+    expect(base?.[0]).not.toContain("margin-inline-start");
   });
 });

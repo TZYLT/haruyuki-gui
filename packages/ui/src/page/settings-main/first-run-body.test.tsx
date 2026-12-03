@@ -151,10 +151,14 @@ function baseActions(overrides: Partial<SettingsMainActions> = {}): SettingsMain
   };
 }
 
-function renderBody(actions: SettingsMainActions) {
+function renderBody(actions: SettingsMainActions, presentation?: "forms" | "compact") {
   return render(
     <LocaleProvider locale="en">
-      <FirstRunBody actions={actions} copy={copy} />
+      <FirstRunBody
+        actions={actions}
+        copy={copy}
+        {...(presentation === undefined ? {} : { providerPresentation: presentation })}
+      />
     </LocaleProvider>,
   );
 }
@@ -524,5 +528,115 @@ describe("the agent step", () => {
     renderBody(actions);
 
     expect(screen.queryByText(/started|connected/i)).toBeNull();
+  });
+});
+
+describe("the compact provider step", () => {
+  const compatible: ProviderRow = {
+    id: "openai-compatible",
+    displayName: "OpenAI compatible",
+    fields: [{ key: "baseUrl", secret: false, required: true }],
+    configured: false,
+    verification: "unchecked",
+  };
+
+  function twoUnconfigured(): SettingsMainActions {
+    return baseActions({
+      readProviders: vi.fn(async () => ok([deepseek, compatible] as readonly ProviderRow[])),
+    });
+  }
+
+  it("draws one collapsed row per provider and no credential form", async () => {
+    renderBody(twoUnconfigured(), "compact");
+
+    // The desktop's first run draws the same compact list as its settings page:
+    // one disclosure row per connectable provider, and no form until it is opened.
+    const deepseekToggle = await screen.findByRole("button", { name: "DeepSeek: Connect" });
+
+    expect(deepseekToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.getByRole("button", { name: "OpenAI compatible: Connect" })).toBeDefined();
+    expect(screen.queryByTestId("settings-main-connect-form-deepseek")).toBeNull();
+    expect(screen.queryByTestId("settings-main-connect-form-openai-compatible")).toBeNull();
+  });
+
+  it("keeps one form open at a time", async () => {
+    const user = userEvent.setup();
+    renderBody(twoUnconfigured(), "compact");
+
+    await user.click(await screen.findByRole("button", { name: "DeepSeek: Connect" }));
+
+    expect(screen.getByTestId("settings-main-connect-form-deepseek")).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "OpenAI compatible: Connect" }));
+
+    expect(screen.queryByTestId("settings-main-connect-form-deepseek")).toBeNull();
+    expect(screen.getByTestId("settings-main-connect-form-openai-compatible")).toBeDefined();
+    expect(
+      screen.getByRole("button", { name: "DeepSeek: Connect" }).getAttribute("aria-expanded"),
+    ).toBe("false");
+  });
+
+  it("keeps the secret in a password box that starts empty and clears after success", async () => {
+    const user = userEvent.setup();
+    const actions = baseActions({
+      readModels: vi
+        .fn()
+        .mockResolvedValueOnce(ok([] as readonly ModelEntry[]))
+        .mockResolvedValue(ok([model] as readonly ModelEntry[])),
+    });
+    renderBody(actions, "compact");
+
+    await user.click(await screen.findByRole("button", { name: "DeepSeek: Connect" }));
+
+    const field = screen.getByLabelText("API key");
+
+    expect(field).toHaveProperty("type", "password");
+    expect(field).toHaveProperty("value", "");
+
+    await user.type(field, "typed-key");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    // The row closes through the stored connection the host returned, and the
+    // catalogue is read again for the connection that now exists.
+    expect(await screen.findByText("Stored")).toBeDefined();
+    expect(screen.queryByTestId("settings-main-connect-form-deepseek")).toBeNull();
+    await waitFor(() => {
+      expect(actions.readModels).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("keeps another row open when a write it did not start from finishes", async () => {
+    const user = userEvent.setup();
+    let settleConnect: ((value: Settled<readonly ProviderRow[]>) => void) | null = null;
+    const actions = baseActions({
+      readProviders: vi.fn(async () => ok([deepseek, compatible] as readonly ProviderRow[])),
+      connectProvider: vi.fn(
+        () =>
+          new Promise<Settled<readonly ProviderRow[]>>((resolve) => {
+            settleConnect = resolve;
+          }),
+      ),
+    });
+    renderBody(actions, "compact");
+
+    await user.click(await screen.findByRole("button", { name: "DeepSeek: Connect" }));
+    await user.type(screen.getByLabelText("API key"), "typed-key");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    // Move to the other row while the first write is still travelling.
+    await user.click(screen.getByRole("button", { name: "OpenAI compatible: Connect" }));
+
+    await act(async () => {
+      settleConnect?.(
+        ok([{ ...deepseek, configured: true }, compatible] as readonly ProviderRow[]),
+      );
+    });
+
+    // The finished write closes only the row it started from; the row the reader
+    // moved to keeps its form and its contract.
+    expect(screen.getByTestId("settings-main-connect-form-openai-compatible")).toBeDefined();
+    expect(
+      screen.getByRole("button", { name: "OpenAI compatible: Keep" }).getAttribute("aria-expanded"),
+    ).toBe("true");
   });
 });

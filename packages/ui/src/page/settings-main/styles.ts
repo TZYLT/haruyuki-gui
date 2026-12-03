@@ -219,6 +219,23 @@ export const SETTINGS_MAIN_CSS = `
   min-width: var(--ui-space-0);
 }
 
+/* The compact provider rows are bounded by a form-sized measure, and their action
+   sits at the end of it. A settings card can be much wider than a form wants to
+   be; a row stretched across the whole card would leave the action a screen away
+   from the name it belongs to and turn the row into a mostly empty band. The
+   measure is the row's own, so a narrow panel still fills it. The selector is the
+   row's direct controls, not the connect form nested in the region below it. */
+.hz-settings-main__section--provider-compact .hz-settings-main__row {
+  max-width: 40rem;
+}
+
+.hz-settings-main__section--provider-compact
+  .hz-settings-main__row
+  > .hz-settings-main__value
+  > .hz-settings-main__controls {
+  justify-content: flex-end;
+}
+
 .hz-settings-main__field {
   flex: 1 1 14rem;
   min-width: var(--ui-space-0);

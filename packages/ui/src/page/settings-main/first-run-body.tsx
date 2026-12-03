@@ -67,6 +67,7 @@ import {
 } from "./first-run.js";
 import { failureSentence } from "./failure-copy.js";
 import { ProviderConnectForm } from "./provider-connect-form.js";
+import { CompactProviderList, type ProviderPresentation } from "./provider-section.js";
 import { ensureSettingsMainStyles } from "./styles.js";
 
 /** Props of {@link FirstRunBody}. */
@@ -83,6 +84,16 @@ export interface FirstRunBodyProps {
    * create path that produces one.
    */
   readonly scope?: SessionScope;
+  /**
+   * How the connectable providers are drawn.
+   *
+   * Omitted keeps the presentation this body has always drawn: one credential
+   * form per connectable provider, all open. `compact` draws the same disclosure
+   * list the settings section draws, so a shell whose settings panel is compact
+   * does not present a second, different provider list during first run. The
+   * steps, the hint and the stored connection row are the same either way.
+   */
+  readonly providerPresentation?: ProviderPresentation;
 }
 
 /**
@@ -223,7 +234,11 @@ function ConfiguredProvider({
  * @param props the injected actions, wording and optional scope
  * @returns the body
  */
-export function FirstRunBody({ actions, copy }: FirstRunBodyProps): ReactElement {
+export function FirstRunBody({
+  actions,
+  copy,
+  providerPresentation = "forms",
+}: FirstRunBodyProps): ReactElement {
   ensureSettingsMainStyles();
 
   const t = useT();
@@ -369,7 +384,14 @@ export function FirstRunBody({ actions, copy }: FirstRunBodyProps): ReactElement
         </section>
       ) : null}
 
-      <section className="hz-settings-main__section" data-testid="settings-main-step-provider">
+      <section
+        className={
+          providerPresentation === "compact"
+            ? "hz-settings-main__section hz-settings-main__section--provider-compact"
+            : "hz-settings-main__section"
+        }
+        data-testid="settings-main-step-provider"
+      >
         <h3 className="hz-settings-main__section-title">{copy.providerTitle}</h3>
         <p className="hz-settings-main__hint">{copy.providerHint}</p>
 
@@ -403,19 +425,39 @@ export function FirstRunBody({ actions, copy }: FirstRunBodyProps): ReactElement
               />
             )}
 
-            {unconfigured.map((row) => (
-              <ProviderConnectForm
-                key={row.id}
-                row={row}
-                copy={copy}
-                actions={actions}
-                onConnected={(rows) => {
-                  setState((current) => settleProviders(current, { ok: true, value: rows }));
-                  // A different key can list a different catalogue.
-                  refreshModels();
-                }}
-              />
-            ))}
+            {providerPresentation === "compact" ? (
+              unconfigured.length === 0 ? null : (
+                // The same list the settings section draws: one disclosure row per
+                // provider, one form open at a time. A settled connect still takes
+                // the path above -- the rows are replaced and the catalogue is read
+                // again, so the compact path invents no second connection rule.
+                <CompactProviderList
+                  rows={unconfigured}
+                  copy={copy}
+                  actions={actions}
+                  commitRows={(next) => {
+                    setState((current) => settleProviders(current, { ok: true, value: next }));
+                    // A different key can list a different catalogue.
+                    refreshModels();
+                    return true;
+                  }}
+                />
+              )
+            ) : (
+              unconfigured.map((row) => (
+                <ProviderConnectForm
+                  key={row.id}
+                  row={row}
+                  copy={copy}
+                  actions={actions}
+                  onConnected={(rows) => {
+                    setState((current) => settleProviders(current, { ok: true, value: rows }));
+                    // A different key can list a different catalogue.
+                    refreshModels();
+                  }}
+                />
+              ))
+            )}
           </>
         )}
       </section>

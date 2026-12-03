@@ -51,7 +51,10 @@ export function SettingsFirstRunSurface(): ReactElement {
   const t = useT();
   const pack = useMemo(() => settingsMainCopy(t), [t]);
   const copy = injection.copy ?? pack;
-  const { scope } = injection;
+  // The provider presentation is the shell's choice about the settings surface;
+  // the guide is the same surface before the ordinary page is worth opening, so it
+  // reads the same value. Omitting it keeps the forms presentation.
+  const { scope, providerPresentation } = injection;
 
   return (
     <PageSurface scroll="surface">
@@ -60,6 +63,7 @@ export function SettingsFirstRunSurface(): ReactElement {
           actions={injection.actions.main}
           copy={copy}
           {...(scope === null ? {} : { scope })}
+          {...(providerPresentation === undefined ? {} : { providerPresentation })}
         />
       </div>
     </PageSurface>

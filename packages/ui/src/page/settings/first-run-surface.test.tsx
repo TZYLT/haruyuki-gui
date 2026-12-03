@@ -93,7 +93,7 @@ function mainActions(overrides: Partial<SettingsMainActions> = {}): SettingsMain
   };
 }
 
-function surface(main: SettingsMainActions): ReactElement {
+function surface(main: SettingsMainActions, presentation?: "forms" | "compact"): ReactElement {
   return (
     <LocaleProvider locale="en">
       <SettingsPageProvider
@@ -101,6 +101,7 @@ function surface(main: SettingsMainActions): ReactElement {
           actions: { main },
           scope: { agentId: "agent-a", conversationId: "conversation-1" },
           generation: 2,
+          ...(presentation === undefined ? {} : { providerPresentation: presentation }),
         }}
       >
         <SettingsFirstRunSurface />
@@ -161,5 +162,42 @@ describe("the first-run surface", () => {
     expect(await screen.findByLabelText("API key")).toBeTruthy();
     expect(screen.queryByTestId("composer-input")).toBeNull();
     expect(screen.queryByTestId("composer-send")).toBeNull();
+  });
+
+  it("draws the compact rows the injection asks for", async () => {
+    const user = userEvent.setup();
+    const main = mainActions({
+      readProviders: vi.fn(async () =>
+        ok([{ ...provider, configured: false }] as readonly ProviderRow[]),
+      ),
+    });
+
+    render(surface(main, "compact"));
+
+    // The injected presentation belongs to the shell, and the surface passes it
+    // through: an unconfigured provider is one disclosure row, not an open form.
+    const toggle = await screen.findByRole("button", { name: "DeepSeek: Connect" });
+
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("settings-main-connect-form-deepseek")).toBeNull();
+
+    await user.click(toggle);
+
+    expect(screen.getByTestId("settings-main-connect-form-deepseek")).toBeDefined();
+  });
+
+  it("keeps the default forms when the injection names no presentation", async () => {
+    const main = mainActions({
+      readProviders: vi.fn(async () =>
+        ok([{ ...provider, configured: false }] as readonly ProviderRow[]),
+      ),
+    });
+
+    render(surface(main));
+
+    // A shell that has not opted in gets the surface it has always had: the form
+    // is open from the first render and there is no disclosure control to open.
+    expect(await screen.findByLabelText("API key")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "DeepSeek: Connect" })).toBeNull();
   });
 });
