@@ -28,6 +28,11 @@ exists for it yet.
 
 ### Added
 
+- **VS Code workspace.** Switch agents from the Haruyuki activity-bar view and
+  manage their conversations in a native tree. Open a conversation in another
+  editor group to read it beside the original. Window reload restores the
+  conversation tabs, and the focused view edits the shared draft. Search,
+  scheduling, and the memory-folder entry explain their availability in place.
 - **Desktop workspace.** Choose an agent in the top bar, then open its history
   or create a conversation in the sidebar. Use the sidebar handles to show or
   hide the sidebars. Drag cards by their titles to place them or use their move
