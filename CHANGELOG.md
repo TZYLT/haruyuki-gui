@@ -174,6 +174,13 @@ exists for it yet.
 
 ### Fixed
 
+- **Workspace unread badges.** Desktop and VS Code keep unread counts separate
+  when agents have legacy conversations with the same identifier.
+- **VS Code conversation tree.** Pinned conversations count toward the 500-row
+  limit, keep their priority, and leave a search availability explanation when
+  more conversations exist.
+- **VS Code conversation drafts.** Rejected sends preserve the draft, and a
+  delayed draft response cannot replace the text of another conversation.
 - **Desktop first message.** Creating a conversation from the workspace
   initializes a new agent's first conversation before opening the composer.
 - **Desktop settings.** The model list shows each model the engine offers once,
