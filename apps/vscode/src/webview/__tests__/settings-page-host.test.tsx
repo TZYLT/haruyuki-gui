@@ -187,6 +187,9 @@ describe("the settings host entry", () => {
     const engineRoute = await screen.findByTestId("settings-route-engine");
     expect(within(engineRoute).getByTestId("settings-home")).toBeTruthy();
     expect(screen.getAllByTestId("settings-home")).toHaveLength(1);
+    // The guide's slot is a first-run route body; it must not also leak into the
+    // ordinary grouped page.
+    expect(screen.queryByTestId("settings-first-run-engine-home")).toBeNull();
 
     await document.answerHome({
       current: { path: "/home/current", status: "ready" },
@@ -256,6 +259,62 @@ describe("the settings host entry", () => {
 
     expect(await screen.findByTestId("settings-first-run")).toBeTruthy();
     expect(screen.queryByTestId("settings-page")).toBeNull();
-    expect(screen.queryByTestId("settings-home")).toBeNull();
+    // The guide also carries this shell's native home controls, so a reader whose
+    // engine never produced an agent still has the recovery entry.
+    expect(screen.getByTestId("settings-home")).toBeTruthy();
+    expect(screen.getByTestId("settings-first-run-engine-home")).toBeTruthy();
+  });
+
+  it("adopts the terminal home from inside the first-run guide", async () => {
+    const user = userEvent.setup();
+    const document = await mountDocument([]);
+
+    const guide = await screen.findByTestId("settings-first-run");
+
+    await document.answerHome({
+      current: { path: "/home/current", status: "ready" },
+      standard: { path: "/home/terminal", status: "ready", isCurrent: false, adoptable: true },
+    });
+
+    expect(await within(guide).findByTestId("settings-home-current")).toBeTruthy();
+    await user.click(within(guide).getByTestId("settings-home-adopt-standard"));
+
+    // The real action reached the host, not a button that only changes local
+    // state: the adoption request names the candidate the host reported.
+    await waitFor(() => {
+      expect(
+        document.posted
+          .filter((message) => message["kind"] === "settings.home.adopt")
+          .map((message) => message["home"]),
+      ).toEqual(["/home/terminal"]);
+    });
+  });
+
+  it("opens the native home picker and the editor's engine-path setting from the guide", async () => {
+    const user = userEvent.setup();
+    const document = await mountDocument([]);
+
+    const guide = await screen.findByTestId("settings-first-run");
+
+    await document.answerHome({
+      current: { path: "/home/current", status: "ready" },
+      standard: null,
+    });
+
+    await user.click(within(guide).getByTestId("settings-home-choose"));
+    // The editor setting entry is a host surface rather than an engine verb, so
+    // it stays usable while the home picker is waiting on its answer.
+    await user.click(within(guide).getByTestId("settings-home-native-enginePath"));
+
+    await waitFor(() => {
+      expect(document.posted.some((message) => message["kind"] === "settings.home.choose")).toBe(
+        true,
+      );
+      expect(
+        document.posted
+          .filter((message) => message["action"] === "openNativeSetting")
+          .map((message) => message["params"]),
+      ).toEqual([{ key: "enginePath" }]);
+    });
   });
 });

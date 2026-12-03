@@ -26,6 +26,16 @@
  * surface title would repeat the heading, so the surface supplies only the
  * bounded box and the one scrollbar -- the same contract the settings page
  * follows.
+ *
+ * ## Why the guide may carry a host section
+ *
+ * A fresh engine can answer its agent list with nothing while setup still cannot
+ * finish; the native home controls are how a reader changes where the engine
+ * starts. Only the shell owns that picker and the editor setting behind it, so
+ * the host passes the controls through `firstRunEngineHomeSection` and this
+ * surface draws them above the steps without inventing a control of its own.
+ * The ordinary grouped page keeps its own engine-home route body, so the two
+ * are never mounted together.
  */
 
 import { useMemo, type ReactElement } from "react";
@@ -56,10 +66,19 @@ export function SettingsFirstRunSurface(): ReactElement {
   // presentation. Omitting the value keeps the forms presentation.
   const { firstRunProviderPresentation } = injection;
   const scope = injection.firstRunScope === undefined ? injection.scope : injection.firstRunScope;
+  // The host's native home controls are opaque here: the shell owns the picker,
+  // the confirmation and the editor setting behind them, and the guide only
+  // decides where the surface sits. Omitted keeps the guide exactly as it was.
+  const engineHomeSection = injection.firstRunEngineHomeSection;
 
   return (
     <PageSurface scroll="surface">
       <div className="hz-settings-page" data-testid="settings-first-run">
+        {engineHomeSection === undefined ? null : (
+          <div className="hz-settings-page__section" data-testid="settings-first-run-engine-home">
+            {engineHomeSection}
+          </div>
+        )}
         <FirstRunBody
           actions={injection.actions.main}
           copy={copy}

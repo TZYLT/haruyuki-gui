@@ -160,10 +160,30 @@ export interface SettingsPageInjection {
    *
    * Absent means the host has no engine route to offer, and the layout does not
    * draw the entry at all rather than opening a route with nothing behind it.
-   * The first-run surface does not draw it, because the guide's own steps are
-   * what come before a pair exists.
+   * The first-run surface does not draw it: that surface is not a route and has
+   * no group to put a route body in. A host that wants its native home controls
+   * in the guide supplies {@link firstRunEngineHomeSection} instead.
    */
   readonly engineSection?: ReactNode;
+  /**
+   * The host's own engine-home controls, drawn inside the first-run guide.
+   *
+   * The same host fact as {@link engineSection} and deliberately a second slot
+   * rather than that node reused: a host draws the guide or the ordinary page,
+   * never both, so the two nodes are never mounted together. The guide is shown
+   * before the ordinary page has an agent to describe, and that is exactly when
+   * an engine may have answered its agent list with nothing while being unable
+   * to finish setup: a reader then needs to adopt the terminal home or pick
+   * another one. Only the host owns that picker and the native editor setting
+   * behind it, so this package supplies the slot and no button of its own.
+   *
+   * The guide draws the node above its steps and states nothing about what is
+   * inside it. Absent draws nothing, which is the desktop shell's unchanged
+   * guide. A host that supplies it keeps `engineSection` for the grouped page,
+   * so the ordinary layout still has exactly one engine-home location, inside
+   * its Engine group.
+   */
+  readonly firstRunEngineHomeSection?: ReactNode;
 }
 
 /**

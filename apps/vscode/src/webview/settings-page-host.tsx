@@ -736,7 +736,9 @@ function useSettingsRoute(
  * same `PageProps`, and this shell adds no page id, title or icon of its own. The
  * engine home is injected into the grouped layout's engine route rather than
  * drawn above the page, so there is exactly one set of home controls and the
- * route scrolls with the rest of the layout.
+ * route scrolls with the rest of the layout. The same controls also reach the
+ * first-run guide through the surface's own slot, so a reader whose engine has
+ * no agent yet keeps the recovery entry the shell used to draw beside it.
  *
  * @param shared the shared settings page definition
  * @returns the definition this shell registers
@@ -749,13 +751,18 @@ export function withSettingsHome(shared: PageDefinition): PageDefinition {
     // The engine route body is built here, once per injection, rather than
     // inside the shared page: the home is this shell's fact and the page states
     // nothing about it.
-    const value = useMemo<SettingsPageInjection>(
-      () => ({
+    const value = useMemo<SettingsPageInjection>(() => {
+      const engineHome = <SettingsHomeSection onOpenNativeSetting={openNativeSetting} />;
+
+      return {
         ...injection,
-        engineSection: <SettingsHomeSection onOpenNativeSetting={openNativeSetting} />,
-      }),
-      [injection, openNativeSetting],
-    );
+        engineSection: engineHome,
+        // The guide is not a route, so the same controls reach it through the
+        // surface's own slot. Only one of the two nodes is mounted at a time,
+        // because this wrapper draws the guide or the page and never both.
+        firstRunEngineHomeSection: engineHome,
+      };
+    }, [injection, openNativeSetting]);
     const route = useSettingsRoute(injection.actions.main.readAgents, injection.generation ?? 0);
     const t = useT();
 

@@ -26,6 +26,7 @@ import type {
   Settled,
 } from "../settings-main/index.js";
 
+import type { SettingsPageInjection } from "./contract.js";
 import { SettingsFirstRunSurface } from "./first-run-surface.js";
 import { SettingsPageProvider } from "./provider.js";
 
@@ -93,7 +94,11 @@ function mainActions(overrides: Partial<SettingsMainActions> = {}): SettingsMain
   };
 }
 
-function surface(main: SettingsMainActions, presentation?: "forms" | "compact"): ReactElement {
+function surface(
+  main: SettingsMainActions,
+  presentation?: "forms" | "compact",
+  extra: Partial<SettingsPageInjection> = {},
+): ReactElement {
   return (
     <LocaleProvider locale="en">
       <SettingsPageProvider
@@ -102,6 +107,7 @@ function surface(main: SettingsMainActions, presentation?: "forms" | "compact"):
           scope: { agentId: "agent-a", conversationId: "conversation-1" },
           generation: 2,
           ...(presentation === undefined ? {} : { firstRunProviderPresentation: presentation }),
+          ...extra,
         }}
       >
         <SettingsFirstRunSurface />
@@ -199,5 +205,30 @@ describe("the first-run surface", () => {
     // is open from the first render and there is no disclosure control to open.
     expect(await screen.findByLabelText("API key")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "DeepSeek: Connect" })).toBeNull();
+  });
+
+  it("draws the host's engine-home controls inside the guide", () => {
+    render(
+      surface(mainActions(), undefined, {
+        firstRunEngineHomeSection: <button type="button">Choose another engine home</button>,
+      }),
+    );
+
+    // The controls belong to the guide itself, not to a strip drawn beside it:
+    // the surface is the only thing a shell mounts on its first-run route, so a
+    // slot that escaped `settings-first-run` would not be visible at all.
+    const guide = screen.getByTestId("settings-first-run");
+    const slot = within(guide).getByTestId("settings-first-run-engine-home");
+
+    expect(within(slot).getByRole("button", { name: "Choose another engine home" })).toBeTruthy();
+  });
+
+  it("draws no engine-home slot when the host supplies none", () => {
+    render(surface(mainActions()));
+
+    // Desktop keeps its guide exactly as it was: no slot, no empty box where the
+    // controls would be.
+    expect(screen.getByTestId("settings-first-run")).toBeTruthy();
+    expect(screen.queryByTestId("settings-first-run-engine-home")).toBeNull();
   });
 });
