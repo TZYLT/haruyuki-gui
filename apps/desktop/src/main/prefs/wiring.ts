@@ -34,12 +34,23 @@ import {
   isPrefFontScale,
 } from "../../shared/bridge.js";
 import { DEFAULT_RAIL_VISIBILITY, type RailVisibility } from "../../shared/channels/settings.js";
+import type { RailPreferenceScope } from "../../shared/channels/settings.js";
 import { registerPrefsIpc, type IpcMainLike, type PrefsChannelLike } from "../bridge/register.js";
 
 /** This shell's fixed key; the two shells never share a preferences file. */
 const SHELL = "desktop" as const;
 const LEFT_RAIL_KEY = "rail.leftHidden";
 const RIGHT_RAIL_KEY = "rail.rightHidden";
+/** The prefix one agent's rail values are stored under, beside the legacy pair. */
+const AGENT_RAIL_PREFIX = "rail.agents.";
+/**
+ * The prefix one home-and-agent pair's rail values are stored under.
+ *
+ * Beside the legacy pair and the old per-agent prefix rather than replacing
+ * them: an upgraded file has neither the new key nor a canonical home to write,
+ * so the two old shapes stay the fallback its first keyed read lands on.
+ */
+const RAIL_SCOPE_PREFIX = "rail.scopes.";
 
 /** What the composition root supplies. */
 export interface PrefsWiringOptions {
@@ -55,10 +66,16 @@ export interface PrefsWiringOptions {
 
 /** What the composition root keeps: the read, the write and the lifecycle. */
 export interface PrefsWiring extends PrefsChannelLike {
-  rails(): RailVisibility;
-  setRails(value: RailVisibility): Promise<boolean>;
-  /** Copy legacy rail values only when the corresponding preference is missing. */
-  migrateRails(value: Partial<RailVisibility>): Promise<boolean>;
+  rails(scope?: RailPreferenceScope): RailVisibility;
+  setRails(value: RailVisibility, scope?: RailPreferenceScope): Promise<boolean>;
+  /**
+   * Copy legacy rail values only when the corresponding preference is missing.
+   *
+   * The source is a document written before homes and agents had their own rail
+   * arrangement, so this writes the global pair; a keyed read adopts it into the
+   * pair that is active.
+   */
+  migrateRails(value: Partial<RailVisibility>, scope?: RailPreferenceScope): Promise<boolean>;
   /** The boot URL parameters this preference contributes, or none. */
   bootParams(): Record<string, string>;
   /** Remove the handlers, then land a pending write and refuse later ones. */
@@ -92,18 +109,173 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
     const value = store.get(key);
     return typeof value === "boolean" ? value : undefined;
   };
-  const rails = (): RailVisibility => ({
-    leftHidden: readRail(LEFT_RAIL_KEY) ?? DEFAULT_RAIL_VISIBILITY.leftHidden,
-    rightHidden: readRail(RIGHT_RAIL_KEY) ?? DEFAULT_RAIL_VISIBILITY.rightHidden,
+  /**
+   * The key one agent's rail side is stored under, in the shape a build before
+   * the home split wrote.
+   *
+   * Encoded rather than concatenated raw: an agent id is the engine's own string
+   * and this file's keys are flat, so an id containing the separator would
+   * otherwise be able to name another agent's entry.
+   *
+   * @param agentId the agent the value belongs to
+   * @param field which side
+   * @returns the stored key
+   */
+  const agentRailKey = (agentId: string, field: "leftHidden" | "rightHidden"): string =>
+    `${AGENT_RAIL_PREFIX}${encodeURIComponent(agentId)}.${field}`;
+
+  /**
+   * The key one home-and-agent pair's rail side is stored under, or null when the
+   * scope does not name both halves.
+   *
+   * The two halves are encoded and separated by `/`, which neither encoding
+   * produces: a home or agent containing a dot could otherwise spell another
+   * pair's key, and the two strings are opaque engine values this file must not
+   * assume are free of separators. A scope without a home stays on the old keys
+   * rather than inventing a home-shaped key: the home token only exists once the
+   * main process has activated one.
+   *
+   * @param scope the pair the value belongs to, if it names both halves
+   * @param field which side
+   * @returns the stored key, or null when there is no pair to key by
+   */
+  const scopedRailKey = (
+    scope: RailPreferenceScope | undefined,
+    field: "leftHidden" | "rightHidden",
+  ): string | null => {
+    const home = scope?.home;
+    const agentId = scope?.agentId;
+
+    if (home === undefined || agentId === undefined) return null;
+
+    return `${RAIL_SCOPE_PREFIX}${encodeURIComponent(home)}/${encodeURIComponent(agentId)}.${field}`;
+  };
+
+  /**
+   * The stored value one side resolves to for a scope, or undefined when nothing
+   * is stored for it.
+   *
+   * The order is the migration: the pair's own key first, then the per-agent key
+   * a build before the home split wrote, then the global pair a build before the
+   * agent split wrote. A file from either older build therefore keeps the
+   * arrangement the reader had, and a pair diverges only once somebody changes it.
+   *
+   * @param scope the pair to read for
+   * @param field which side
+   * @returns the stored visibility for that side, if any
+   */
+  const storedRail = (
+    scope: RailPreferenceScope | undefined,
+    field: "leftHidden" | "rightHidden",
+  ): boolean | undefined => {
+    const keyed = scopedRailKey(scope, field);
+    const keyedValue = keyed === null ? undefined : readRail(keyed);
+
+    if (keyedValue !== undefined) return keyedValue;
+
+    const agentId = scope?.agentId;
+    const agentValue = agentId === undefined ? undefined : readRail(agentRailKey(agentId, field));
+
+    if (agentValue !== undefined) return agentValue;
+
+    return readRail(field === "leftHidden" ? LEFT_RAIL_KEY : RIGHT_RAIL_KEY);
+  };
+
+  /**
+   * Adopt the value a scope inherits, once, into its own key.
+   *
+   * This is the "home activation owns the existing value" half of the migration:
+   * the first keyed read of a pair writes what it resolved -- the old per-agent
+   * value or the global one -- under the pair's key, so a later build has one
+   * place to write and a different home can never inherit this pair's choice. It
+   * is a memory write only (the store is memory-first and debounced), so the file
+   * gains the key with the next write rather than one per read, and a pair with
+   * nothing stored is left alone: the defaults belong to the token layer.
+   *
+   * @param scope the pair to read and adopt for
+   * @param field which side
+   * @returns the visibility for that side
+   */
+  const adoptRail = (
+    scope: RailPreferenceScope | undefined,
+    field: "leftHidden" | "rightHidden",
+  ): boolean => {
+    const stored = storedRail(scope, field);
+
+    if (stored === undefined) return DEFAULT_RAIL_VISIBILITY[field];
+
+    const keyed = scopedRailKey(scope, field);
+
+    if (keyed !== null && readRail(keyed) === undefined) store.set(keyed, stored);
+
+    return stored;
+  };
+
+  /**
+   * The visibility one scope sees.
+   *
+   * A scope without a home is the legacy read: its agent's old key, then the
+   * global pair. Nothing is keyed for it, because there is no canonical home to
+   * key by.
+   *
+   * @param scope the home and agent to read for, or undefined for the legacy value
+   * @returns both sides' visibility
+   */
+  const rails = (scope?: RailPreferenceScope): RailVisibility => ({
+    leftHidden: adoptRail(scope, "leftHidden"),
+    rightHidden: adoptRail(scope, "rightHidden"),
   });
-  function persistRails(value: Partial<RailVisibility>, migrate = false): Promise<boolean> {
+
+  /**
+   * The keys one write lands on: the pair's own keys when the scope names both
+   * halves, the old per-agent keys when it names only the agent, and the global
+   * pair otherwise.
+   *
+   * @param scope the pair the write belongs to
+   * @returns the key each side is stored under
+   */
+  const railWriteKeys = (
+    scope: RailPreferenceScope | undefined,
+  ): { readonly left: string; readonly right: string } => {
+    const left = scopedRailKey(scope, "leftHidden");
+    const right = scopedRailKey(scope, "rightHidden");
+
+    if (left !== null && right !== null) return { left, right };
+
+    const agentId = scope?.agentId;
+
+    if (agentId !== undefined) {
+      return {
+        left: agentRailKey(agentId, "leftHidden"),
+        right: agentRailKey(agentId, "rightHidden"),
+      };
+    }
+
+    return { left: LEFT_RAIL_KEY, right: RIGHT_RAIL_KEY };
+  };
+
+  /**
+   * Write rail visibility for one scope.
+   *
+   * The legacy migration writes the global keys, because its source is a
+   * document written before homes and agents had their own rail arrangement; a
+   * keyed read adopts that value afterwards.
+   */
+  function persistRails(
+    value: Partial<RailVisibility>,
+    migrate = false,
+    scope?: RailPreferenceScope,
+  ): Promise<boolean> {
     if (closed) return Promise.resolve(false);
+    const target = migrate ? { left: LEFT_RAIL_KEY, right: RIGHT_RAIL_KEY } : railWriteKeys(scope);
+    const leftKey = target.left;
+    const rightKey = target.right;
     const result = railWrites.then(async () => {
-      if (value.leftHidden !== undefined && (!migrate || readRail(LEFT_RAIL_KEY) === undefined)) {
-        store.set(LEFT_RAIL_KEY, value.leftHidden);
+      if (value.leftHidden !== undefined && (!migrate || readRail(leftKey) === undefined)) {
+        store.set(leftKey, value.leftHidden);
       }
-      if (value.rightHidden !== undefined && (!migrate || readRail(RIGHT_RAIL_KEY) === undefined)) {
-        store.set(RIGHT_RAIL_KEY, value.rightHidden);
+      if (value.rightHidden !== undefined && (!migrate || readRail(rightKey) === undefined)) {
+        store.set(rightKey, value.rightHidden);
       }
       return store.flushPersisted();
     });
@@ -116,7 +288,7 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
 
   const prefs: PrefsChannelLike = {
     rails,
-    setRails: persistRails,
+    setRails: (value, scope) => persistRails(value, false, scope),
     fontScale() {
       const value = store.get(PREF_FONT_SCALE_KEY);
 
@@ -150,8 +322,8 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
 
   return {
     rails,
-    setRails: persistRails,
-    migrateRails: (value) => persistRails(value, true),
+    setRails: (value, scope) => persistRails(value, false, scope),
+    migrateRails: (value, scope) => persistRails(value, true, scope),
     fontScale: prefs.fontScale,
     setFontScale: prefs.setFontScale,
     theme: prefs.theme,

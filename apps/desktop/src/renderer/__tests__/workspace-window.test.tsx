@@ -440,7 +440,7 @@ describe("WorkspaceWindow rails", () => {
   it("boots from the stored visibility and shows the rail it names", async () => {
     await mountFor(documentWith(withRails(defaultWorkspaceRailLayout())));
 
-    expect(wire.payloads(READ)).toEqual([{ rails: true }]);
+    expect(wire.payloads(READ)).toEqual([{ rails: true, agentId: "agent-alpha" }]);
     expect(railVisible("left")).toBe(true);
     expect(railVisible("right")).toBe(false);
     expect(savedRails()).toEqual([]);

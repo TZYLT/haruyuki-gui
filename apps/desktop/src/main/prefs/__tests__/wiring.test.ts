@@ -358,3 +358,128 @@ describe("the preferences wiring's log", () => {
     await wiring.close();
   });
 });
+
+describe("the preferences wiring's rail arrangements", () => {
+  const LEFT_ONLY = { leftHidden: true, rightHidden: false } as const;
+  const RIGHT_ONLY = { leftHidden: false, rightHidden: true } as const;
+
+  it("keeps the same agent id in two homes on two arrangements", async () => {
+    const userData = temporaryUserData();
+    const wiring = await createPrefsWiring({ userData, ipc: createFakeIpc().ipc });
+    const file = prefsPath(userData, "desktop");
+
+    await wiring.setRails(LEFT_ONLY, { home: "home-a", agentId: "shared" });
+    await wiring.setRails(RIGHT_ONLY, { home: "home-b", agentId: "shared" });
+
+    // The pair, not the agent alone, is the key: reading one home must never
+    // answer with the other home's choice, even though both name `shared`.
+    expect(wiring.rails({ home: "home-a", agentId: "shared" })).toEqual(LEFT_ONLY);
+    expect(wiring.rails({ home: "home-b", agentId: "shared" })).toEqual(RIGHT_ONLY);
+    expect(readValues(file)).toMatchObject({
+      "rail.scopes.home-a/shared.leftHidden": true,
+      "rail.scopes.home-a/shared.rightHidden": false,
+      "rail.scopes.home-b/shared.leftHidden": false,
+      "rail.scopes.home-b/shared.rightHidden": true,
+    });
+
+    // The restart reads the file: the two arrangements are still separate, so the
+    // separation is stored rather than kept in this process's memory.
+    await wiring.close();
+    const reopened = await createPrefsWiring({ userData, ipc: createFakeIpc().ipc });
+
+    expect(reopened.rails({ home: "home-a", agentId: "shared" })).toEqual(LEFT_ONLY);
+    expect(reopened.rails({ home: "home-b", agentId: "shared" })).toEqual(RIGHT_ONLY);
+
+    await reopened.close();
+  });
+
+  it("keeps a late legacy write for one home away from an answer already keyed by its pair", async () => {
+    const userData = temporaryUserData();
+    const { ipc } = createFakeIpc();
+    const wiring = await createPrefsWiring({ userData, ipc });
+
+    await wiring.setRails(LEFT_ONLY, { home: "home-a", agentId: "shared" });
+    // A write from a build that has no home token -- or from a surface that lost
+    // it -- lands on the old per-agent key. It must not replace the pair's value,
+    // because those are two different arrangements as far as this file is
+    // concerned.
+    await wiring.setRails(RIGHT_ONLY, { agentId: "shared" });
+
+    expect(wiring.rails({ home: "home-a", agentId: "shared" })).toEqual(LEFT_ONLY);
+
+    // The legacy key is still the fallback for a read that names no home.
+    expect(wiring.rails({ agentId: "shared" })).toEqual(RIGHT_ONLY);
+
+    await wiring.close();
+  });
+
+  it("adopts the global arrangement for the first pair that is read", async () => {
+    const userData = temporaryUserData();
+    const file = prefsPath(userData, "desktop");
+
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        values: { "rail.leftHidden": true, "rail.rightHidden": false },
+      }),
+      "utf8",
+    );
+
+    const wiring = await createPrefsWiring({ userData, ipc: createFakeIpc().ipc });
+
+    // The first keyed read is the home activation: what the reader had is the
+    // arrangement that home and agent inherit, not the defaults.
+    expect(wiring.rails({ home: "home-a", agentId: "shared" })).toEqual(LEFT_ONLY);
+
+    await wiring.close();
+    expect(readValues(file)).toMatchObject({
+      "rail.leftHidden": true,
+      "rail.rightHidden": false,
+      "rail.scopes.home-a/shared.leftHidden": true,
+      "rail.scopes.home-a/shared.rightHidden": false,
+    });
+  });
+
+  it("keys by the agent alone while no home is active", async () => {
+    const userData = temporaryUserData();
+    const wiring = await createPrefsWiring({ userData, ipc: createFakeIpc().ipc });
+    const file = prefsPath(userData, "desktop");
+
+    await wiring.setRails(LEFT_ONLY, { agentId: "shared" });
+
+    // No canonical home token exists yet, so there is nothing to key by; the old
+    // per-agent shape is what this build can still write, and the pair inherits
+    // it once a home is activated.
+    expect(readValues(file)).toMatchObject({
+      "rail.agents.shared.leftHidden": true,
+      "rail.agents.shared.rightHidden": false,
+    });
+    expect(Object.keys(readValues(file)).some((key) => key.startsWith("rail.scopes."))).toBe(false);
+    expect(wiring.rails({ home: "home-a", agentId: "shared" })).toEqual(LEFT_ONLY);
+
+    await wiring.close();
+  });
+
+  it("treats a blank home token as no home rather than as its own key", async () => {
+    const userData = temporaryUserData();
+    const { ipc, handlers } = createFakeIpc();
+    const wiring = await createPrefsWiring({ userData, ipc });
+    const file = prefsPath(userData, "desktop");
+
+    await handlers.get(PREFS_SAVE)?.(null, {
+      rails: LEFT_ONLY,
+      home: "   ",
+      agentId: "shared",
+    });
+
+    expect(readValues(file)).toMatchObject({
+      "rail.agents.shared.leftHidden": true,
+      "rail.agents.shared.rightHidden": false,
+    });
+    expect(Object.keys(readValues(file)).some((key) => key.startsWith("rail.scopes."))).toBe(false);
+
+    await wiring.close();
+  });
+});

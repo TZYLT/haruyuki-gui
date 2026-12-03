@@ -301,6 +301,90 @@ export function readRailVisibility(value: unknown): RailVisibility | null {
   return { leftHidden: value.leftHidden, rightHidden: value.rightHidden };
 }
 
+/**
+ * The agent a rail preference request names, if it names one this build can use.
+ *
+ * Rail visibility is per agent: two agents in one engine home have two rail
+ * arrangements, and a request that names no agent is the legacy global value a
+ * build before the split wrote. The agent is only half of the pair -- the
+ * canonical home travels beside it -- but it is read on its own because an
+ * upgraded file keeps its old per-agent keys as the fallback a keyed read lands
+ * on. A blank or oversized id names no agent we could have stored, so it is
+ * treated the same as an absent one rather than becoming a key of its own.
+ *
+ * @param value any request body
+ * @returns the trimmed agent id, or undefined when the request names none
+ */
+export function readRailAgentId(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+
+  const agentId = (value as Record<string, unknown>)["agentId"];
+
+  if (typeof agentId !== "string") return undefined;
+
+  const trimmed = agentId.trim();
+
+  return trimmed === "" || trimmed.length > 256 ? undefined : trimmed;
+}
+
+/**
+ * The canonical home a rail preference request names, if it names one this build
+ * can use.
+ *
+ * The token is the main process's opaque name for the engine home it activated.
+ * It travels beside the agent id because two homes can each host an agent with
+ * the same id, and a rail arrangement belongs to the pair: keying by the agent
+ * alone would let one home's choice overwrite the other home's. A request from a
+ * build before the home split -- or one made while no home is active yet -- names
+ * none, and stays on the legacy keys.
+ *
+ * @param value any request body
+ * @returns the trimmed home token, or undefined when the request names none
+ */
+export function readRailHomeToken(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+
+  const home = (value as Record<string, unknown>)["home"];
+
+  if (typeof home !== "string") return undefined;
+
+  const trimmed = home.trim();
+
+  return trimmed === "" || trimmed.length > 256 ? undefined : trimmed;
+}
+
+/**
+ * The pair a rail preference request belongs to.
+ *
+ * Both halves are optional: an absent `home` is the legacy global value a build
+ * before the home split wrote, and an absent `agentId` is the same value read
+ * for a run whose agent is not chosen yet. A request that names both is keyed by
+ * the pair.
+ */
+export interface RailPreferenceScope {
+  /** The canonical home the request was made under, when one is active. */
+  readonly home?: string;
+  /** The agent the request was made for, when one is chosen. */
+  readonly agentId?: string;
+}
+
+/**
+ * Read the pair out of an untrusted rail preference request.
+ *
+ * @param value any request body
+ * @returns the scope the request names; an absent half is left absent rather than
+ *   invented, because the main process falls back to the legacy keys for it
+ */
+export function readRailScope(value: unknown): RailPreferenceScope {
+  const home = readRailHomeToken(value);
+  const agentId = readRailAgentId(value);
+
+  return {
+    ...(home === undefined ? {} : { home }),
+    ...(agentId === undefined ? {} : { agentId }),
+  };
+}
+
 export type PrefsStateReply =
   | {
       readonly ok: true;

@@ -36,7 +36,12 @@ import {
   type PrefsSaveReply,
   type PrefsStateReply,
 } from "../../shared/bridge.js";
-import { readRailVisibility, type RailVisibility } from "../../shared/channels/settings.js";
+import {
+  readRailScope,
+  readRailVisibility,
+  type RailPreferenceScope,
+  type RailVisibility,
+} from "../../shared/channels/settings.js";
 import { APP_PING, FRAME_SUBMIT, LAYOUT_SAVE, TERMINAL_ACK } from "./channels.js";
 import type { BridgeSessionHost } from "./types.js";
 
@@ -92,8 +97,20 @@ export interface PrefsChannelLike {
   theme(): PrefTheme | null;
   /** Store a mode and a contrast; the store decides when the file lands. */
   setTheme(value: PrefTheme): void;
-  rails?(): RailVisibility;
-  setRails?(value: RailVisibility): Promise<boolean>;
+  /**
+   * The stored rail visibility for the pair a request names.
+   *
+   * The scope carries the canonical home token beside the agent id: two homes
+   * can host an agent with the same id, so the pair -- not the agent alone -- is
+   * what a rail arrangement belongs to. A request that names no home is the
+   * legacy read an upgraded file falls back on.
+   *
+   * @param scope the home and agent the request named
+   * @returns both sides' visibility
+   */
+  rails?(scope?: RailPreferenceScope): RailVisibility;
+  /** Store one rail arrangement for the pair a request names. */
+  setRails?(value: RailVisibility, scope?: RailPreferenceScope): Promise<boolean>;
 }
 
 /** What the preferences registrar takes. */
@@ -229,7 +246,7 @@ export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
       request !== null &&
       "rails" in request &&
       request.rails === true;
-    const rails = wantsRails ? prefs.rails?.() : undefined;
+    const rails = wantsRails ? prefs.rails?.(readRailScope(request)) : undefined;
 
     // An absent field rather than `"m"` or `"light"`: the defaults are the token
     // layer's, and a second copy here would be a default that drifts from the
@@ -252,7 +269,7 @@ export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
       }
       if (prefs.setRails === undefined) return { ok: false, code: PREFS_UNAVAILABLE };
       return prefs
-        .setRails(rails)
+        .setRails(rails, readRailScope(request))
         .then((saved) => (saved ? { ok: true } : { ok: false, code: "PREFS_WRITE_FAILED" }));
     }
 

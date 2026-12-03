@@ -321,3 +321,160 @@ describe("useRailPreferences", () => {
     expect(hook.result.current.visibility).toEqual({ leftHidden: true, rightHidden: true });
   });
 });
+
+describe("useRailPreferences across two homes", () => {
+  /** One scope the hook is rendered with; the bridge answers by the pair it names. */
+  interface Scoped {
+    readonly agentId: string | null;
+    readonly home: string | null;
+  }
+
+  /**
+   * @param pair the home and agent a request named, as the payload spells them
+   * @returns the key a case uses to answer that pair
+   */
+  function pairKey(pair: unknown): string {
+    const scope = pair as { readonly home?: string; readonly agentId?: string };
+
+    return `${scope.home ?? ""}\u0000${scope.agentId ?? ""}`;
+  }
+
+  it("keeps the same agent id in two homes on two arrangements, and restores the first on a switch back", async () => {
+    const storedByPair = new Map<string, RailVisibility>([
+      ["home-a\u0000shared", { leftHidden: false, rightHidden: true }],
+      ["home-b\u0000shared", { leftHidden: true, rightHidden: false }],
+    ]);
+    const writes: unknown[] = [];
+    const wire = {
+      calls: writes,
+      bridge: {
+        invoke(channel: string, payload?: unknown): Promise<unknown> {
+          writes.push({ channel, payload });
+
+          if (channel === READ) {
+            return Promise.resolve(
+              stored(storedByPair.get(pairKey(payload)) ?? DEFAULT_RAIL_VISIBILITY),
+            );
+          }
+
+          if (channel === SAVE) {
+            const body = payload as { readonly rails: RailVisibility };
+            storedByPair.set(pairKey(payload), body.rails);
+
+            return Promise.resolve(written());
+          }
+
+          return Promise.resolve({ ok: false, reason: "not wired" });
+        },
+      },
+    };
+    const hook = renderHook(
+      (props: Scoped) => useRailPreferences(wire.bridge, props.agentId, props.home),
+      { initialProps: { agentId: "shared", home: "home-a" } },
+    );
+    await flush();
+
+    expect(
+      writes
+        .filter((call) => (call as { channel: string }).channel === READ)
+        .map((call) => pairKey((call as { payload: unknown }).payload)),
+    ).toEqual(["home-a\u0000shared"]);
+
+    // Home A's arrangement: the left rail is hidden, the right one shown.
+    await act(async () => {
+      await hook.result.current.toggle("left");
+    });
+
+    expect(hook.result.current.visibility).toEqual({ leftHidden: true, rightHidden: true });
+    expect(writes.filter((call) => (call as { channel: string }).channel === SAVE)).toEqual([
+      {
+        channel: SAVE,
+        payload: {
+          rails: { leftHidden: true, rightHidden: true },
+          home: "home-a",
+          agentId: "shared",
+        },
+      },
+    ]);
+
+    // Home B names the same agent, so only the home half tells the two apart.
+    hook.rerender({ agentId: "shared", home: "home-b" });
+    await flush();
+
+    expect(hook.result.current.visibility).toEqual({ leftHidden: true, rightHidden: false });
+    expect(
+      writes
+        .filter((call) => (call as { channel: string }).channel === READ)
+        .map((call) => pairKey((call as { payload: unknown }).payload)),
+    ).toEqual(["home-a\u0000shared", "home-b\u0000shared"]);
+
+    // Back to home A: the arrangement it had is what is shown again, and the
+    // switch itself writes nothing over either home's stored value.
+    hook.rerender({ agentId: "shared", home: "home-a" });
+    await flush();
+
+    expect(hook.result.current.visibility).toEqual({ leftHidden: true, rightHidden: true });
+    expect(storedByPair.get("home-b\u0000shared")).toEqual({
+      leftHidden: true,
+      rightHidden: false,
+    });
+    expect(hook.result.current.status).toBe("idle");
+  });
+
+  it("drops a read reply that lands after the window moved to the other home", async () => {
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    const answers: Record<string, () => Promise<unknown>> = {
+      "home-a\u0000shared": () => first.promise,
+      "home-b\u0000shared": () => second.promise,
+    };
+    const wire = fakeBridge({
+      [READ]: (payload) => (answers[pairKey(payload)] ?? (() => Promise.resolve({ ok: true })))(),
+    });
+    const hook = renderHook(
+      (props: Scoped) => useRailPreferences(wire.bridge, props.agentId, props.home),
+      { initialProps: { agentId: "shared", home: "home-a" } },
+    );
+
+    hook.rerender({ agentId: "shared", home: "home-b" });
+    second.resolve(stored({ leftHidden: false, rightHidden: false }));
+    await flush();
+
+    // The first home's answer arrives after the switch. It belongs to a scope the
+    // window no longer shows, so it must not paint the second home's rails.
+    first.resolve(stored({ leftHidden: true, rightHidden: true }));
+    await flush();
+
+    expect(hook.result.current.visibility).toEqual({ leftHidden: false, rightHidden: false });
+    expect(wire.payloads(SAVE)).toEqual([]);
+  });
+
+  it("does not report the old home's late save on the new home's rails", async () => {
+    const save = deferred<unknown>();
+    const wire = fakeBridge({
+      [READ]: () => Promise.resolve(stored({ leftHidden: false, rightHidden: true })),
+      [SAVE]: () => save.promise,
+    });
+    const hook = renderHook(
+      (props: Scoped) => useRailPreferences(wire.bridge, props.agentId, props.home),
+      { initialProps: { agentId: "shared", home: "home-a" } },
+    );
+    await flush();
+
+    let pending: Promise<boolean> | undefined;
+    act(() => {
+      pending = hook.result.current.toggle("left");
+    });
+    expect(hook.result.current.status).toBe("saving");
+
+    hook.rerender({ agentId: "shared", home: "home-b" });
+    await flush();
+
+    save.resolve(written(false));
+    expect(await pending).toBe(false);
+
+    // The write belonged to home A. Its refusal must not turn home B's fresh read
+    // into a failure banner.
+    expect(hook.result.current.status).toBe("idle");
+  });
+});

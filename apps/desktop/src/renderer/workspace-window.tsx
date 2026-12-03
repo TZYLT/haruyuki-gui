@@ -174,7 +174,7 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
   // first render, before the activation effect has keyed the layout: reading the
   // global value once and then the agent's own would be a second answer for a
   // scope the window is not showing yet.
-  const prefs = useRailPreferences(shellBridge);
+  const prefs = useRailPreferences(shellBridge, fence.agentId ?? agentId, fence.home);
   /**
    * Store one layout change under the workspace that is active *now*.
    *
