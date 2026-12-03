@@ -20,11 +20,10 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { createPageRegistry, LocaleProvider, type PageRegistry } from "@haruyuki/ui";
 import {
+  CONTEXT_HORIZONTAL_DRAWING,
   CONTEXT_HORIZONTAL_FIGURES,
   CONTEXT_HORIZONTAL_FIXTURE,
-  CONTEXT_HORIZONTAL_PARTS,
   readContextDrawing,
-  type ContextDrawing,
 } from "@haruyuki/ui/testing";
 
 import { resetWebviewApi } from "../bridge.js";
@@ -37,16 +36,6 @@ import { createPanelUsage, type PanelUsageStore } from "../usage-view.js";
 const FIRST = CONTEXT_HORIZONTAL_FIXTURE.first;
 const SECOND = CONTEXT_HORIZONTAL_FIXTURE.second;
 const NAMED = CONTEXT_HORIZONTAL_FIXTURE.named;
-
-/** The drawing the grouped body must produce for the fixture's reading. */
-const EXPECTED: ContextDrawing = {
-  figures: CONTEXT_HORIZONTAL_FIGURES,
-  source: "Limit from·Agent configuration",
-  parts: CONTEXT_HORIZONTAL_PARTS,
-  unavailable: false,
-  empty: false,
-  headings: ["Context (engine-reported)", "Where it goes"],
-};
 
 /** A usage store with no agent: this file grades the reading, not billing. */
 const USAGE_STUB = createPanelUsage({ post: () => undefined, frames: () => () => undefined });
@@ -190,7 +179,7 @@ describe("the editor shell's grouped context entry", () => {
     );
 
     // The share is `tokens / limit` (30%), never the wire's own 90%.
-    expect(readContextDrawing(panel.container)).toEqual(EXPECTED);
+    expect(readContextDrawing(panel.container)).toEqual(CONTEXT_HORIZONTAL_DRAWING);
     expect(panel.container.textContent).not.toContain("90%");
   });
 
@@ -227,7 +216,7 @@ describe("the editor shell's grouped context entry", () => {
       }),
     );
 
-    expect(readContextDrawing(firstPanel.container)).toEqual(EXPECTED);
+    expect(readContextDrawing(firstPanel.container)).toEqual(CONTEXT_HORIZONTAL_DRAWING);
     expect(secondPanel.container.textContent).not.toContain(CONTEXT_HORIZONTAL_FIGURES[0]?.value);
 
     // The second agent's own answer is the one its panel may draw.
@@ -241,7 +230,7 @@ describe("the editor shell's grouped context entry", () => {
       }),
     );
 
-    expect(readContextDrawing(secondPanel.container)).toEqual(EXPECTED);
+    expect(readContextDrawing(secondPanel.container)).toEqual(CONTEXT_HORIZONTAL_DRAWING);
   });
 
   it("drops a late answer from a replaced connection and an older revision", async () => {
@@ -261,7 +250,7 @@ describe("the editor shell's grouped context entry", () => {
         epoch: CONTEXT_HORIZONTAL_FIXTURE.epoch,
       }),
     );
-    expect(readContextDrawing(panel.container)).toEqual(EXPECTED);
+    expect(readContextDrawing(panel.container)).toEqual(CONTEXT_HORIZONTAL_DRAWING);
 
     // An answer already in flight when the connection was replaced belongs to the
     // old link, whatever revision it claims.
@@ -275,7 +264,7 @@ describe("the editor shell's grouped context entry", () => {
         revision: 9,
       }),
     );
-    expect(readContextDrawing(panel.container)).toEqual(EXPECTED);
+    expect(readContextDrawing(panel.container)).toEqual(CONTEXT_HORIZONTAL_DRAWING);
 
     // A reordered frame from the same connection and an answer about another
     // conversation are both stale news for this page.
@@ -299,6 +288,6 @@ describe("the editor shell's grouped context entry", () => {
         revision: 5,
       }),
     );
-    expect(readContextDrawing(panel.container)).toEqual(EXPECTED);
+    expect(readContextDrawing(panel.container)).toEqual(CONTEXT_HORIZONTAL_DRAWING);
   });
 });

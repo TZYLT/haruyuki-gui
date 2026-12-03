@@ -66,11 +66,10 @@ import {
   type PageRegistry,
 } from "@haruyuki/ui";
 import {
+  CONTEXT_HORIZONTAL_DRAWING,
   CONTEXT_HORIZONTAL_FIGURES,
   CONTEXT_HORIZONTAL_FIXTURE,
-  CONTEXT_HORIZONTAL_PARTS,
   readContextDrawing,
-  type ContextDrawing,
 } from "@haruyuki/ui/testing";
 
 import { DesktopPageScope } from "../boundaries.js";
@@ -84,16 +83,6 @@ const NAMED = CONTEXT_HORIZONTAL_FIXTURE.named;
 
 /** One tab's panel id; the boundary derives its instance ids from it. */
 const TAB = "context-tab";
-
-/** The drawing the grouped body must produce for the fixture's reading. */
-const EXPECTED: ContextDrawing = {
-  figures: CONTEXT_HORIZONTAL_FIGURES,
-  source: "Limit from·Agent configuration",
-  parts: CONTEXT_HORIZONTAL_PARTS,
-  unavailable: false,
-  empty: false,
-  headings: ["Context (engine-reported)", "Where it goes"],
-};
 
 /** @param body a frame body @returns the envelope the bridge delivers */
 function frame(body: Readonly<Record<string, unknown>>): string {
@@ -264,7 +253,7 @@ describe("the desktop shell's grouped context entry", () => {
     });
 
     // The share is `tokens / limit` (30%), never the wire's own 90%.
-    expect(readContextDrawing(tab.container)).toEqual(EXPECTED);
+    expect(readContextDrawing(tab.container)).toEqual(CONTEXT_HORIZONTAL_DRAWING);
     expect(tab.container.textContent).not.toContain("90%");
   });
 
@@ -291,7 +280,7 @@ describe("the desktop shell's grouped context entry", () => {
       value: CONTEXT_HORIZONTAL_FIXTURE.reading,
     });
 
-    expect(readContextDrawing(firstTab.container)).toEqual(EXPECTED);
+    expect(readContextDrawing(firstTab.container)).toEqual(CONTEXT_HORIZONTAL_DRAWING);
     expect(within(secondTab.container).getByTestId("context-empty")).toBeTruthy();
     expect(secondTab.container.textContent).not.toContain(CONTEXT_HORIZONTAL_FIGURES[0]?.value);
 
@@ -319,7 +308,7 @@ describe("the desktop shell's grouped context entry", () => {
       value: CONTEXT_HORIZONTAL_FIXTURE.reading,
     });
 
-    expect(readContextDrawing(tab.container)).toEqual(EXPECTED);
+    expect(readContextDrawing(tab.container)).toEqual(CONTEXT_HORIZONTAL_DRAWING);
 
     // The window now shows the second agent's `default`. The frame that proved
     // the first owner's reading is not evidence for the second, so the figures
@@ -342,7 +331,7 @@ describe("the desktop shell's grouped context entry", () => {
       value: CONTEXT_HORIZONTAL_FIXTURE.reading,
       epoch: CONTEXT_HORIZONTAL_FIXTURE.epoch,
     });
-    expect(readContextDrawing(tab.container)).toEqual(EXPECTED);
+    expect(readContextDrawing(tab.container)).toEqual(CONTEXT_HORIZONTAL_DRAWING);
 
     // An answer that was in flight when the connection was replaced belongs to
     // the old link: its higher revision must not put another reading on screen.
@@ -353,7 +342,7 @@ describe("the desktop shell's grouped context entry", () => {
       epoch: CONTEXT_HORIZONTAL_FIXTURE.staleEpoch,
       revision: 9,
     });
-    expect(readContextDrawing(tab.container)).toEqual(EXPECTED);
+    expect(readContextDrawing(tab.container)).toEqual(CONTEXT_HORIZONTAL_DRAWING);
 
     // A reordered frame from the same connection and an answer about another
     // conversation are both stale news for this page.
@@ -371,6 +360,6 @@ describe("the desktop shell's grouped context entry", () => {
       epoch: CONTEXT_HORIZONTAL_FIXTURE.epoch,
       revision: 5,
     });
-    expect(readContextDrawing(tab.container)).toEqual(EXPECTED);
+    expect(readContextDrawing(tab.container)).toEqual(CONTEXT_HORIZONTAL_DRAWING);
   });
 });

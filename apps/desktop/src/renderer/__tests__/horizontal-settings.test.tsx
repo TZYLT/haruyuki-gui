@@ -34,6 +34,7 @@ import {
   readSettingsDrawing,
   SETTINGS_CONNECTABLE_PROVIDER,
   SETTINGS_CONNECT_VALUES,
+  SETTINGS_HORIZONTAL_DRAWING,
   SETTINGS_HORIZONTAL_FIXTURE,
 } from "@haruyuki/ui/testing";
 
@@ -122,22 +123,7 @@ describe("the desktop shell's grouped settings entry", () => {
       expect(screen.getByTestId("settings-main-provider-fixture-stored")).toBeTruthy();
     });
 
-    expect(readSettingsDrawing(globalThis.document.body)).toEqual({
-      page: true,
-      scrollCount: 1,
-      heading: "Providers",
-      headingCount: 1,
-      workspaceRoutes: ["Providers", "Engine home", "Manage agents"],
-      providers: [
-        {
-          id: SETTINGS_HORIZONTAL_FIXTURE.providers[0]?.id,
-          label: "Fixture Stored",
-          state: "Stored configuration · Not checked by the host",
-        },
-        { id: SETTINGS_CONNECTABLE_PROVIDER.id, label: "Fixture Connectable", state: null },
-      ],
-      engineHomeCount: 0,
-    });
+    expect(readSettingsDrawing(globalThis.document.body)).toEqual(SETTINGS_HORIZONTAL_DRAWING);
   });
 
   it("connects the fixture provider and draws the catalogue the host answered with", async () => {

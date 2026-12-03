@@ -363,6 +363,34 @@ export function readSettingsDrawing(root: ParentNode): SettingsDrawing {
   };
 }
 
+/**
+ * The grouped settings drawing both shells must produce for
+ * {@link SETTINGS_HORIZONTAL_FIXTURE}, on the route the page opens on.
+ *
+ * The stored row states what the host's own check said, which is the sentence a
+ * shell that invented its own copy would misspell.
+ */
+export const SETTINGS_HORIZONTAL_DRAWING: SettingsDrawing = {
+  page: true,
+  scrollCount: 1,
+  heading: "Providers",
+  headingCount: 1,
+  workspaceRoutes: ["Providers", "Engine home", "Manage agents"],
+  providers: [
+    {
+      id: SETTINGS_STORED_PROVIDER.id,
+      label: SETTINGS_STORED_PROVIDER.displayName,
+      state: "Stored configuration · Not checked by the host",
+    },
+    {
+      id: SETTINGS_CONNECTABLE_PROVIDER.id,
+      label: SETTINGS_CONNECTABLE_PROVIDER.displayName,
+      state: null,
+    },
+  ],
+  engineHomeCount: 0,
+};
+
 /** @param root the document @returns how many engine-home sections it drew */
 function countEngineHome(root: ParentNode): number {
   const marked = root.querySelectorAll('[data-testid="settings-home"]').length;
@@ -560,3 +588,18 @@ export const CONTEXT_HORIZONTAL_PARTS: readonly DrawnPart[] = [
   { category: "tools", label: "Tools", value: "10 tokens" },
   { category: "messages", label: "Messages", value: "60 tokens" },
 ];
+
+/**
+ * The grouped context drawing both shells must produce for the fixture's
+ * reading: the figures, the estimate rows, the source line and the two section
+ * headings. The usage section is the shell's own route and is not part of this
+ * comparison.
+ */
+export const CONTEXT_HORIZONTAL_DRAWING: ContextDrawing = {
+  figures: CONTEXT_HORIZONTAL_FIGURES,
+  source: "Limit from·Agent configuration",
+  parts: CONTEXT_HORIZONTAL_PARTS,
+  unavailable: false,
+  empty: false,
+  headings: ["Context (engine-reported)", "Where it goes"],
+};
