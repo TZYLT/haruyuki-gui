@@ -40,6 +40,7 @@ import {
 } from "./command-path.js";
 import type { HostOutbox } from "./command-path.js";
 import { createConversationChannel } from "./conversation-channel.js";
+import { createContextPendingChannel } from "./context-pending-channel.js";
 import { createTopicChannel } from "./topic-channel.js";
 import { createPanelSessionChannel } from "./session-channel.js";
 import { createUsageChannel } from "./usage-channel.js";
@@ -372,6 +373,18 @@ export function createPageLink(
           log: pathLog,
         });
 
+  // 9. The pending-prefix family: one read per request, asked from the pair this
+  //    link's feed resolved and fenced by the activation the link belongs to. No
+  //    shared table: two documents asking is two reads, and neither blocks the
+  //    other.
+  const contextPendingChannel = createContextPendingChannel({
+    invoke: (call) => deps.core.invoke(call),
+    target: () => deps.conversation.identity,
+    ...(deps.draftActivation === undefined ? {} : { activation: deps.draftActivation }),
+    post,
+    log: pathLog,
+  });
+
   // Released BEFORE the new poster is installed, because the previous handle's
   // `dispose` clears its own poster as part of letting go. The other order looks
   // identical and silently leaves every later status with nowhere to go.
@@ -696,6 +709,9 @@ export function createPageLink(
       // A page asks about the model this conversation uses, or writes it.
       modelChannel?.receive(raw);
 
+      // A page asks what its frozen prefix registered but did not apply.
+      contextPendingChannel.receive(raw);
+
       // Then the chat half: send, stop and the draft it is typing into.
       chat(raw);
 
@@ -744,6 +760,7 @@ export function createPageLink(
       unstatus?.();
       sessionChannel.dispose();
       modelChannel?.dispose();
+      contextPendingChannel.dispose();
       actions.compaction.dispose();
     },
   };
