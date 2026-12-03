@@ -262,7 +262,7 @@ export const CONTEXT_HORIZONTAL_FIXTURE: ContextFixture = {
   reading: CONTEXT_VIEW_FIXTURE,
   otherReading: Object.freeze({
     tokens: 80,
-    limit: 400,
+    limit: 200,
     source: "conversation-override",
     percentage: 20,
     parts: Object.freeze({ system: 10, tools: 10, messages: 60 }),
@@ -595,6 +595,31 @@ export const CONTEXT_HORIZONTAL_PARTS: readonly DrawnPart[] = [
  * headings. The usage section is the shell's own route and is not part of this
  * comparison.
  */
+/**
+ * The other agent's drawing for {@link CONTEXT_HORIZONTAL_FIXTURE}'s second
+ * reading.
+ *
+ * The ceilings differ on purpose (400 against 200), so a shell that drew one
+ * pair's denominator under the other's conversation fails on the figure rather
+ * than only on the label.
+ */
+export const CONTEXT_HORIZONTAL_OTHER_DRAWING: ContextDrawing = {
+  figures: [
+    { label: "Reported total", value: "80 tokens" },
+    { label: "Upper limit", value: "200 tokens" },
+    { label: "Share of the limit", value: "40%" },
+  ],
+  source: "Limit from·Conversation override",
+  parts: [
+    { category: "system", label: "System (including memory)", value: "10 tokens" },
+    { category: "tools", label: "Tools", value: "10 tokens" },
+    { category: "messages", label: "Messages", value: "60 tokens" },
+  ],
+  unavailable: false,
+  empty: false,
+  headings: ["Context (engine-reported)", "Where it goes"],
+};
+
 export const CONTEXT_HORIZONTAL_DRAWING: ContextDrawing = {
   figures: CONTEXT_HORIZONTAL_FIGURES,
   source: "Limit from·Agent configuration",

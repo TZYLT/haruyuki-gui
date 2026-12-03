@@ -69,6 +69,7 @@ import {
   CONTEXT_HORIZONTAL_DRAWING,
   CONTEXT_HORIZONTAL_FIGURES,
   CONTEXT_HORIZONTAL_FIXTURE,
+  CONTEXT_HORIZONTAL_OTHER_DRAWING,
   readContextDrawing,
 } from "@haruyuki/ui/testing";
 
@@ -290,6 +291,19 @@ describe("the desktop shell's grouped context entry", () => {
 
     expect(within(firstTab.container).getByTestId("context-empty")).toBeTruthy();
     expect(readContextDrawing(firstTab.container).figures).toEqual([]);
+
+    // The engine's evidence now proves the second agent instead, and the second
+    // agent's own reading is divided by its own ceiling: the two implicit
+    // conversations share an id, never a denominator.
+    deliverDirectory([SECOND.agentId], 3);
+    deliverPressure({
+      instanceId: "context-second:context",
+      conversationId: SECOND.conversationId,
+      value: CONTEXT_HORIZONTAL_FIXTURE.otherReading,
+    });
+
+    expect(readContextDrawing(secondTab.container)).toEqual(CONTEXT_HORIZONTAL_OTHER_DRAWING);
+    expect(within(firstTab.container).getByTestId("context-empty")).toBeTruthy();
   });
 
   it("withdraws the reading when the window switches to another agent", () => {

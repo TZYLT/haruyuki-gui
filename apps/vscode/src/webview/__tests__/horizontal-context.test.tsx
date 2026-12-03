@@ -23,6 +23,7 @@ import {
   CONTEXT_HORIZONTAL_DRAWING,
   CONTEXT_HORIZONTAL_FIGURES,
   CONTEXT_HORIZONTAL_FIXTURE,
+  CONTEXT_HORIZONTAL_OTHER_DRAWING,
   readContextDrawing,
 } from "@haruyuki/ui/testing";
 
@@ -219,18 +220,23 @@ describe("the editor shell's grouped context entry", () => {
     expect(readContextDrawing(firstPanel.container)).toEqual(CONTEXT_HORIZONTAL_DRAWING);
     expect(secondPanel.container.textContent).not.toContain(CONTEXT_HORIZONTAL_FIGURES[0]?.value);
 
-    // The second agent's own answer is the one its panel may draw.
+    // The second agent's own answer is the one its panel may draw, and it is a
+    // different reading divided by a different ceiling: the two panels share the
+    // conversation id but not the denominator, so neither may borrow the other's
+    // figure.
     deliver(
       secondViews,
       viewFrame({
-        value: CONTEXT_HORIZONTAL_FIXTURE.reading,
+        value: CONTEXT_HORIZONTAL_FIXTURE.otherReading,
         conversationId: SECOND.conversationId,
         agentId: SECOND.agentId,
         epoch: CONTEXT_HORIZONTAL_FIXTURE.epoch,
       }),
     );
 
-    expect(readContextDrawing(secondPanel.container)).toEqual(CONTEXT_HORIZONTAL_DRAWING);
+    expect(readContextDrawing(secondPanel.container)).toEqual(CONTEXT_HORIZONTAL_OTHER_DRAWING);
+    // The first agent's panel still draws its own denominator.
+    expect(readContextDrawing(firstPanel.container)).toEqual(CONTEXT_HORIZONTAL_DRAWING);
   });
 
   it("drops a late answer from a replaced connection and an older revision", async () => {
