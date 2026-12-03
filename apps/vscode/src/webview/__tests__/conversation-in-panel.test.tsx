@@ -20,7 +20,7 @@ import { fireEvent, waitFor } from "@testing-library/react";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { createTranslator } from "@haruyuki/ui";
-import type { Block } from "@haruyuki/protocol";
+import { CONVERSATION_FIXTURE } from "@haruyuki/ui/testing";
 
 import { resetWebviewApi } from "../bridge.js";
 import { PAGE_ID_ATTRIBUTE } from "../page-host.js";
@@ -50,18 +50,6 @@ function installPageHandle(): Record<string, unknown>[] {
 
   return posted;
 }
-
-/** The one prose block the host parses out of a page. */
-const BLOCK: Block = {
-  id: "block-1",
-  messageId: "m-1",
-  runId: null,
-  role: "assistant",
-  type: "text",
-  text: "the engine says hello",
-  flavor: "markdown",
-  status: "complete",
-};
 
 /**
  * Deliver one host message to the panel.
@@ -161,15 +149,44 @@ describe("the conversation page in the panel", () => {
     deliver({
       kind: "conversation.history",
       requestId: requests()[1]?.["requestId"],
-      blocks: [BLOCK],
+      blocks: CONVERSATION_FIXTURE.blocks,
       hasMore: true,
-      cursor: "m-1",
+      cursor: "message-answer",
       error: null,
     });
 
     await waitFor(() => {
-      expect(container.textContent).toContain("the engine says hello");
+      expect(container.textContent).toContain(
+        "One reading column, shared by the desktop dock and the editor panel.",
+      );
     });
+
+    // The panel draws the same body the desktop dock does, with the same fixture
+    // blocks: one reading column, the end-aligned question, the start-aligned
+    // answer and the folded tool card. A panel that mounted a second drawing
+    // would show different DOM for the same conversation.
+    const reading = container.querySelector<HTMLElement>('[data-testid="conversation-reading"]');
+
+    expect(reading).not.toBeNull();
+    expect(reading?.className).toBe("hz-reading");
+    // The editor tab names the page, so the body draws no visible title band; the
+    // heading stays in the accessibility tree as the shared page's hidden one.
+    expect(container.querySelector(".hz-surface__title")).toBeNull();
+    expect(container.querySelector(".hz-surface__toolbar")).toBeNull();
+    expect(container.querySelector("h1.hz-conversation__screen-reader-title")?.textContent).toBe(
+      t("page.conversation.title"),
+    );
+    expect(
+      container.querySelector('[data-block-id="message-question"]')?.getAttribute("data-align"),
+    ).toBe("end");
+    expect(
+      container.querySelector('[data-block-id="message-answer"]')?.getAttribute("data-align"),
+    ).toBe("start");
+
+    const card = container.querySelector<HTMLElement>('[data-testid="message-block-tool_call"]');
+
+    expect(card?.getAttribute("data-collapsible")).toBe("true");
+    expect(card?.querySelector("pre")).toBeNull();
 
     // The load-older control is drawn from `hasMore`, not inferred from the
     // blocks: a page that reasoned from the block list would offer it on the last
@@ -188,7 +205,7 @@ describe("the conversation page in the panel", () => {
 
     // The next request asks for what precedes the cursor the previous page
     // returned, which is the whole of the paging contract.
-    expect(requests()[2]?.["before"]).toBe("m-1");
+    expect(requests()[2]?.["before"]).toBe("message-answer");
 
     deliver({
       kind: "conversation.history",
@@ -205,6 +222,8 @@ describe("the conversation page in the panel", () => {
       expect(container.textContent).toContain("the older page failed");
     });
 
-    expect(container.textContent).toContain("the engine says hello");
+    expect(container.textContent).toContain(
+      "One reading column, shared by the desktop dock and the editor panel.",
+    );
   });
 });
