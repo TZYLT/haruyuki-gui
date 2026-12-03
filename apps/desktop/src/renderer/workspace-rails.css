@@ -409,30 +409,23 @@
   outline-offset: -2px;
 }
 
-.hz-workspace-agent-switcher__icon {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-}
-
-.hz-workspace-agent-switcher__text {
-  display: grid;
-  min-width: 0;
-}
-
 .hz-workspace-agent-switcher__name {
+  min-width: 0;
   overflow: hidden;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.hz-workspace-agent-switcher__description {
-  overflow: hidden;
+.hz-workspace-agent-switcher__menu-title {
+  margin: 2px var(--ui-space-2);
   color: var(--ui-color-neutral-2);
   font-size: var(--ui-font-size-1);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-weight: 600;
+}
+
+.hz-workspace-agent-switcher__check {
+  margin-inline-start: auto;
 }
 
 .hz-workspace-agent-switcher__chevron {

@@ -255,10 +255,7 @@ export interface WorkspaceAgentSwitcherProps {
  * The workspace's current agent in the top bar, and the agent list under it.
  *
  * The card draws exactly what the directory holds for the chosen agent: its name
- * (the id when the engine sent no name, the same fallback the rail header uses),
- * its description and its icon when the data carries them. An absent field draws
- * nothing rather than a placeholder sentence, and the only non-data word on the
- * card is the catalogue's own selection prompt, drawn when nothing is chosen.
+ * with the id as a fallback. The structure card holds the agent details.
  *
  * The panel is the switcher: one row per agent, `aria-pressed` on the chosen
  * one, and the engine's own detail plus a retry entry when the read failed. A
@@ -274,6 +271,7 @@ export interface WorkspaceAgentSwitcherProps {
 export function WorkspaceAgentSwitcher(props: WorkspaceAgentSwitcherProps): ReactElement {
   const { snapshot, copy } = props;
   const [open, setOpen] = useState(false);
+  const panelId = useId();
   const root = useRef<HTMLDivElement | null>(null);
   const card = useRef<HTMLButtonElement | null>(null);
   const { state, currentAgentId } = snapshot;
@@ -316,8 +314,6 @@ export function WorkspaceAgentSwitcher(props: WorkspaceAgentSwitcherProps): Reac
             : currentAgentId !== null
               ? currentAgentId
               : copy.selectLabel;
-  const description = current?.description?.trim() ?? "";
-  const icon = current?.icon ?? null;
   const canRetry =
     state.status === "failed" && state.failure.retryable && props.onRetry !== undefined;
 
@@ -334,23 +330,16 @@ export function WorkspaceAgentSwitcher(props: WorkspaceAgentSwitcherProps): Reac
         data-testid="workspace-agent-switcher-card"
         data-agent-id={currentAgentId ?? ""}
         aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        aria-label={name === copy.selectLabel ? name : `${copy.selectLabel} · ${name}`}
+        title={copy.selectLabel}
         aria-busy={state.status === "loading"}
         ref={card}
         onClick={() => {
           setOpen((previous) => !previous);
         }}
       >
-        {icon === null ? null : (
-          <span className="hz-workspace-agent-switcher__icon" aria-hidden="true">
-            {icon}
-          </span>
-        )}
-        <span className="hz-workspace-agent-switcher__text">
-          <span className="hz-workspace-agent-switcher__name">{name}</span>
-          {description === "" ? null : (
-            <span className="hz-workspace-agent-switcher__description">{description}</span>
-          )}
-        </span>
+        <span className="hz-workspace-agent-switcher__name">{name}</span>
         <span className="hz-workspace-agent-switcher__chevron" aria-hidden="true">
           {"▾"}
         </span>
@@ -361,9 +350,11 @@ export function WorkspaceAgentSwitcher(props: WorkspaceAgentSwitcherProps): Reac
           className="hz-workspace-agent-switcher__panel"
           data-testid="workspace-agent-switcher-panel"
           data-status={state.status}
+          id={panelId}
           role="group"
           aria-label={copy.label}
         >
+          <p className="hz-workspace-agent-switcher__menu-title">{copy.selectLabel}</p>
           {state.status === "loading" ? (
             <p className="hz-workspace-agent-switcher__status" role="status">
               {copy.loading}
@@ -400,7 +391,6 @@ export function WorkspaceAgentSwitcher(props: WorkspaceAgentSwitcherProps): Reac
             <ul className="hz-workspace-agent-switcher__agents" aria-label={copy.selectLabel}>
               {state.agents.map((agent) => {
                 const agentName = agent.name ?? agent.id;
-                const agentDescription = agent.description?.trim() ?? "";
 
                 return (
                   <li key={agent.id}>
@@ -419,17 +409,12 @@ export function WorkspaceAgentSwitcher(props: WorkspaceAgentSwitcherProps): Reac
                         card.current?.focus();
                       }}
                     >
-                      {agent.icon === undefined ? null : (
-                        <span className="hz-workspace-agent-switcher__icon" aria-hidden="true">
-                          {agent.icon}
-                        </span>
-                      )}
                       <span className="hz-workspace-agent-switcher__name">{agentName}</span>
-                      {agentDescription === "" ? null : (
-                        <span className="hz-workspace-agent-switcher__description">
-                          {agentDescription}
+                      {agent.id === currentAgentId ? (
+                        <span className="hz-workspace-agent-switcher__check" aria-hidden="true">
+                          ✓
                         </span>
-                      )}
+                      ) : null}
                     </button>
                   </li>
                 );

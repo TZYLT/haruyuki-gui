@@ -151,8 +151,7 @@ describe("WorkspaceAgentSwitcher", () => {
     mount({ snapshot: ready([A], "agent-a") });
 
     expect(card().textContent).toContain("Agent A");
-    // Its description is real data and is drawn under the name.
-    expect(card().textContent).toContain("Writes recipes");
+    expect(card().textContent).not.toContain("Writes recipes");
 
     await user.click(card());
     const panel = screen.getByTestId("workspace-agent-switcher-panel");
@@ -161,17 +160,20 @@ describe("WorkspaceAgentSwitcher", () => {
     expect(within(panel).getAllByRole("listitem")).toHaveLength(1);
   });
 
-  it("shows the chosen agent, its description and its icon, and switches with one press", async () => {
+  it("keeps the switcher compact and explains what the dropdown selects", async () => {
     const user = userEvent.setup();
     const onSelect = vi.fn();
     mount({ snapshot: ready([{ ...A, icon: <span>◎</span> }, B], "agent-a"), onSelect });
 
     expect(card().textContent).toContain("Agent A");
-    expect(card().textContent).toContain("Writes recipes");
-    expect(card().querySelector("[aria-hidden='true']")?.textContent).toBe("◎");
+    expect(card().textContent).not.toContain("Writes recipes");
+    expect(card().textContent).not.toContain("◎");
+    expect(card().getAttribute("aria-label")).toContain(COPY.selectLabel);
 
     await user.click(card());
     const panel = screen.getByTestId("workspace-agent-switcher-panel");
+    expect(within(panel).getByText(COPY.selectLabel)).toBeTruthy();
+    expect(panel.textContent).not.toContain("Writes recipes");
     const second = within(panel).getByTestId("workspace-agent-switcher-agent-agent-b");
     expect(second.getAttribute("aria-pressed")).toBe("false");
 
