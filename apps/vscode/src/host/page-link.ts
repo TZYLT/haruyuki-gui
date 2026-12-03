@@ -40,6 +40,7 @@ import {
 } from "./command-path.js";
 import type { HostOutbox } from "./command-path.js";
 import { createConversationChannel } from "./conversation-channel.js";
+import { createContextLimitChannel } from "./context-limit-channel.js";
 import { createContextPendingChannel } from "./context-pending-channel.js";
 import { createTopicChannel } from "./topic-channel.js";
 import { createPanelSessionChannel } from "./session-channel.js";
@@ -385,6 +386,19 @@ export function createPageLink(
     log: pathLog,
   });
 
+  // 10. The context-window write: its own channel for the same reason as the
+  //     pending read, and because the pair it acts on is this link's binding. The
+  //     engine write is the shared core call, so the two shells cannot disagree
+  //     about which entity a window belongs to; the session store's filing is the
+  //     core child's, beside the other completions it already files.
+  const contextLimitChannel = createContextLimitChannel({
+    invoke: (call) => deps.core.invoke(call),
+    target: () => deps.conversation.identity,
+    ...(deps.draftActivation === undefined ? {} : { activation: deps.draftActivation }),
+    post,
+    log: pathLog,
+  });
+
   // Released BEFORE the new poster is installed, because the previous handle's
   // `dispose` clears its own poster as part of letting go. The other order looks
   // identical and silently leaves every later status with nowhere to go.
@@ -712,6 +726,9 @@ export function createPageLink(
       // A page asks what its frozen prefix registered but did not apply.
       contextPendingChannel.receive(raw);
 
+      // A page asks to write this conversation's context window.
+      contextLimitChannel.receive(raw);
+
       // Then the chat half: send, stop and the draft it is typing into.
       chat(raw);
 
@@ -761,6 +778,7 @@ export function createPageLink(
       sessionChannel.dispose();
       modelChannel?.dispose();
       contextPendingChannel.dispose();
+      contextLimitChannel.dispose();
       actions.compaction.dispose();
     },
   };
