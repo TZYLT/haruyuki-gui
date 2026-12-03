@@ -144,7 +144,6 @@ export const CONVERSATION_MODEL_FIXTURE: ConversationModelFixture = {
   selection: {
     model_id: "fixture-reasoning",
     model_handle: "fixture-reasoning-1",
-    reasoning_effort: "high",
   },
   written: { handle: "fixture-reasoning-1", effort: "high", scope: "conversation" },
 };
