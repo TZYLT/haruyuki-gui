@@ -49,7 +49,7 @@ import {
   type ConversationContextLimitChange,
 } from "@haruyuki/core";
 import type { CommandCall, CommandReply } from "@haruyuki/core";
-import type { ContextView, SessionStore } from "@haruyuki/protocol";
+import type { SessionStore } from "@haruyuki/protocol";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
 import type {
@@ -57,24 +57,6 @@ import type {
   ContextLimitWriteRequest,
 } from "../../shared/channels/conversation.js";
 import type { PaneBindingRegistry } from "./conversation.js";
-
-/**
- * The store entry this route files through, with the owner the pair-scoped
- * denominator interface adds.
- *
- * The owner argument is optional on the store's own signature and absent from a
- * build whose store predates it, so this route names the shape it calls rather
- * than casting the whole store: a build with the older signature receives the
- * extra argument and ignores it, which is its documented id-scoped behaviour.
- */
-interface OwnerAwareStore {
-  setContextLimit(
-    conversationId: string,
-    limit: number | null,
-    source: ContextView["source"],
-    agentId?: string,
-  ): void;
-}
 
 /** What the action needs from the process that owns it. */
 export interface ContextLimitActionDeps {
@@ -161,7 +143,7 @@ function fileWindow(deps: ContextLimitActionDeps, request: ContextLimitWriteRequ
   // The engine moved, so the page's denominator has to move with it. The store's
   // publication is the frame the context page redraws from, which is why the page
   // shows the new window without a restart or a reopen.
-  (deps.store as unknown as OwnerAwareStore).setContextLimit(
+  deps.store.setContextLimit(
     request.conversationId,
     request.tokens,
     CONTEXT_LIMIT_WRITE_SOURCE,
