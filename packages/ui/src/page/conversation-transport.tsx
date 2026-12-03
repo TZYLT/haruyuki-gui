@@ -25,6 +25,7 @@ import { createContext, useContext, type ReactElement, type ReactNode } from "re
 import type { CompactionFailure, CompactionPhase } from "@haruyuki/core/compaction";
 
 import type { CommandSupport } from "./conversation-commands.js";
+import type { DraftKeyOf } from "./drafts/workspace-drafts.js";
 import type { SendOutcome } from "./use-composer.js";
 
 /**
@@ -183,6 +184,8 @@ export interface ContextPendingTransport {
 
 /** The verbs a conversation page calls. */
 export interface ConversationTransport {
+  readonly agentId?: string;
+  readonly draftKeyOf?: DraftKeyOf;
   /**
    * The conversation this page shows, or `null` before a runtime is bound.
    *

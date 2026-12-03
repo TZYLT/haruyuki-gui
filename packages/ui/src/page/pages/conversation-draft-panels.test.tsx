@@ -13,6 +13,11 @@
  * marked rather than drawn as an empty box, a composing string never reaches the
  * store, and a send clears the shared text at once instead of after the typing
  * debounce.
+ *
+ * Which slot a draft lives in -- the host's key mapping, the owner on a scoped
+ * key, and the editor's bare id -- is a separate concern with its own file,
+ * `conversation-draft-panels-scope.test.tsx`. The harness below carries the
+ * owner and mapping options so both files mount the same panel.
  */
 
 import { act, render, screen, waitFor, within } from "@testing-library/react";
@@ -24,6 +29,7 @@ import type { Block } from "@haruyuki/protocol";
 import { LocaleProvider } from "../../i18n/index.js";
 import { Composer } from "../composer/index.js";
 import { createDraftShare, DraftShareProvider, type DraftShare } from "../drafts/index.js";
+import type { DraftKeyOf } from "../drafts/workspace-drafts.js";
 import type { SendOutcome } from "../use-composer.js";
 
 import { UNCONNECTED_DRAFT_KEY, useConversationLive } from "./conversation-live.js";
@@ -90,6 +96,10 @@ interface PanelProps {
   readonly active: boolean;
   readonly conversationId: string | null;
   readonly shell: Shell;
+  /** The owner of the conversation, when this case names one. */
+  readonly agentId?: string | null;
+  /** The host's key mapping, when this case is the desktop shell's. */
+  readonly draftKeyOf?: DraftKeyOf;
 }
 
 /**
@@ -98,7 +108,8 @@ interface PanelProps {
  * @param props the identity, the shared store and the focus flag
  * @returns the panel element
  */
-function Panel({ id, share, active, conversationId, shell: verbs }: PanelProps): ReactElement {
+function Panel(props: PanelProps): ReactElement {
+  const { id, share, active, conversationId, shell: verbs } = props;
   const live = useConversationLive(
     {
       conversationId,
@@ -109,6 +120,10 @@ function Panel({ id, share, active, conversationId, shell: verbs }: PanelProps):
       active,
       drafts: share ?? undefined,
       draftDelayMs: DRAFT_DELAY_MS,
+      // `undefined` is the page that has not been told about owners: the editor's
+      // panel. A case that names an owner is the desktop's path.
+      agentId: props.agentId,
+      ...(props.draftKeyOf === undefined ? {} : { draftKeyOf: props.draftKeyOf }),
     },
     NO_BLOCKS,
   );
@@ -123,6 +138,7 @@ function Panel({ id, share, active, conversationId, shell: verbs }: PanelProps):
         onStop={live.composer.stop}
         state={live.composer.state}
         locked={live.locked}
+        error={live.composer.error}
       />
     </section>
   );
