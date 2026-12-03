@@ -22,6 +22,13 @@ export interface ConversationSendRequest {
   readonly kind: "conversation.send";
   /** The text, already trimmed by the page. */
   readonly text: string;
+  /**
+   * The page's own name for this ask, so the answer can be matched to it.
+   *
+   * Optional because the page and the host are not always the same build: a page
+   * that predates ids posts none, and the host then answers in ask order.
+   */
+  readonly callId?: string;
 }
 
 /**
@@ -29,9 +36,16 @@ export interface ConversationSendRequest {
  *
  * The page does not get to decide that a message left: only the engine can say
  * whether it started or queued, and only the host hears it.
+ *
+ * A refusal carries the same `callId` the ask did. That is not decoration: the
+ * page cannot leave its `sending` state without an answer, so an ask the host
+ * declines to pass to the engine is still an ask it owes an answer to, in the
+ * failure arm and with the reader's text untouched.
  */
 export interface ConversationSendResult {
   readonly kind: "conversation.send.result";
+  /** The id the ask carried, echoed so the page can settle exactly that ask. */
+  readonly callId?: string;
   readonly outcome: SendOutcome;
 }
 
@@ -105,12 +119,48 @@ export function isKind(raw: unknown, kind: string): boolean {
 }
 
 /**
+ * Read the id a send request carries, or `null` when it carries no usable one.
+ *
+ * Kept apart from {@link readSendRequest} because the two answer different
+ * questions -- "which ask is this" and "may this text be sent" -- and the refusal
+ * needs the first before the second can say no. A message that is not a send, or
+ * one whose id is not a non-empty string, has no id to answer.
+ *
+ * @param raw the untrusted message
+ * @returns the id, when one can be echoed
+ */
+export function readSendCallId(raw: unknown): string | null {
+  if (typeof raw !== "object" || raw === null) return null;
+
+  const record = raw as Record<string, unknown>;
+
+  if (record["kind"] !== "conversation.send") return null;
+
+  const callId = record["callId"];
+
+  if (typeof callId !== "string" || callId === "") return null;
+
+  return callId;
+}
+
+/**
+ * What reading a send request found.
+ *
+ * A refusal is a value rather than `null`, because "this is not a send" and
+ * "this is a send whose text cannot leave" are different answers: only the first
+ * leaves the message to the rest of the page's vocabulary, and only the second
+ * owes the page a failure.
+ */
+export type SendRequestRead =
+  ConversationSendRequest | { readonly kind: "refused"; readonly reason: string };
+
+/**
  * Read a send request, or `null` when it is not one.
  *
  * @param raw the untrusted message
- * @returns the request, when it carries usable text
+ * @returns the request, the reason its text cannot leave, or `null` for another kind
  */
-export function readSendRequest(raw: unknown): ConversationSendRequest | null {
+export function readSendRequest(raw: unknown): SendRequestRead | null {
   if (typeof raw !== "object" || raw === null) return null;
 
   const record = raw as Record<string, unknown>;
@@ -119,8 +169,16 @@ export function readSendRequest(raw: unknown): ConversationSendRequest | null {
 
   const text = record["text"];
 
-  if (typeof text !== "string" || text.trim() === "") return null;
-  if (text.length > MESSAGE_TEXT_LIMIT) return null;
+  // The engine's own limits are lower, but this is the one this host holds: a
+  // page that posts more than this has a bug, and the reader still deserves to be
+  // told their message did not leave.
+  if (typeof text !== "string" || text.trim() === "") {
+    return { kind: "refused", reason: "A message must carry text." };
+  }
+
+  if (text.length > MESSAGE_TEXT_LIMIT) {
+    return { kind: "refused", reason: "A message must be at most 64 KiB of text." };
+  }
 
   return { kind: "conversation.send", text };
 }

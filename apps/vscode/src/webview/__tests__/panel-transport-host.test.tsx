@@ -176,9 +176,13 @@ describe("the panel's transport", () => {
 
     const pending = verbs.send("hello");
 
-    expect(posted).toEqual([{ kind: "conversation.send", text: "hello" }]);
+    expect(posted).toEqual([{ kind: "conversation.send", callId: "panel-send-1", text: "hello" }]);
 
-    fromHost({ kind: "conversation.send.result", outcome: { kind: "queued" } });
+    fromHost({
+      kind: "conversation.send.result",
+      callId: "panel-send-1",
+      outcome: { kind: "queued" },
+    });
 
     await expect(pending).resolves.toEqual({ kind: "queued" });
   });
@@ -190,6 +194,7 @@ describe("the panel's transport", () => {
 
     fromHost({
       kind: "conversation.send.result",
+      callId: "panel-send-1",
       outcome: { kind: "failed", reason: "the engine is not running" },
     });
 
@@ -201,7 +206,7 @@ describe("the panel's transport", () => {
     });
   });
 
-  it("does not let a late answer settle the send that came after it", async () => {
+  it("settles each send by its id, so an answer out of order cannot settle the wrong ask", async () => {
     const verbs = mount();
 
     const first = verbs.send("the first attempt");
@@ -211,12 +216,41 @@ describe("the panel's transport", () => {
     // to the new one -- it would clear a box over an outcome that is not its own.
     const second = verbs.send("the second attempt");
 
-    fromHost({ kind: "conversation.send.result", outcome: { kind: "accepted" } });
-    fromHost({ kind: "conversation.send.result", outcome: { kind: "failed", reason: "refused" } });
+    // Answered newest first: the id, not the arrival order, decides who settles.
+    fromHost({
+      kind: "conversation.send.result",
+      callId: "panel-send-2",
+      outcome: { kind: "accepted" },
+    });
+    fromHost({
+      kind: "conversation.send.result",
+      callId: "panel-send-1",
+      outcome: { kind: "failed", reason: "refused" },
+    });
 
-    // The first answer settles the first ask; the second settles the second.
-    await expect(first).resolves.toEqual({ kind: "accepted" });
-    await expect(second).resolves.toEqual({ kind: "failed", reason: "refused" });
+    await expect(first).resolves.toEqual({ kind: "failed", reason: "refused" });
+    await expect(second).resolves.toEqual({ kind: "accepted" });
+  });
+
+  it("drops a second answer for an ask that is no longer waiting", async () => {
+    const verbs = mount();
+
+    const pending = verbs.send("hello");
+
+    fromHost({
+      kind: "conversation.send.result",
+      callId: "panel-send-1",
+      outcome: { kind: "accepted" },
+    });
+    // A duplicate for the same id is a late reply; resolving nothing is what
+    // keeps it from clearing a box the reader has since typed into.
+    fromHost({
+      kind: "conversation.send.result",
+      callId: "panel-send-1",
+      outcome: { kind: "failed", reason: "a duplicate" },
+    });
+
+    await expect(pending).resolves.toEqual({ kind: "accepted" });
   });
 
   it("asks the host for the draft and answers with what it sent", async () => {

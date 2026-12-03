@@ -52,7 +52,13 @@ import { instanceSlot } from "./page-posters.js";
 import type { ShellLog } from "./log.js";
 import type { DisplayPrefsPublished, StatusMessage } from "./panel-messages.js";
 import { reloadStateOf, type PanelReloadSync } from "./reload-sync.js";
-import { isKind, readDraftRead, readDraftWrite, readSendRequest } from "./chat-messages.js";
+import {
+  isKind,
+  readDraftRead,
+  readDraftWrite,
+  readSendCallId,
+  readSendRequest,
+} from "./chat-messages.js";
 
 /** What the assembly hands over; none of it belongs to one page. */
 export interface PageLinkDeps {
@@ -355,24 +361,64 @@ export function createPageLink(
   deps.prefsPosters.set(pageId, instanceKey, post);
 
   /**
+   * Answer a send this host will not pass to the engine.
+   *
+   * The page that minted a call id is waiting for the answer that carries it and
+   * cannot leave its `sending` state without one, so a refusal that drops the id
+   * disables the box for good. The id is therefore echoed whenever it can be read,
+   * and the reader's text is never touched here: a message that did not leave is
+   * still theirs to retry.
+   *
+   * An ask with no readable id is answered without one. That is the order-based
+   * wire this message had before ids existed; inventing an id would answer an ask
+   * the page never made.
+   *
+   * @param callId the ask this refusal answers, when it can be named
+   * @param reason the sentence the page shows the reader
+   */
+  function refuseSend(callId: string | null, reason: string): void {
+    post({
+      kind: "conversation.send.result",
+      ...(callId === null ? {} : { callId }),
+      outcome: { kind: "failed", reason },
+    });
+  }
+
+  /**
    * Answer the chat half of the page's vocabulary.
    *
    * Every branch posts something: a page whose send silently produced nothing
    * would leave the reader looking at a disabled button with no reason. That is
    * the one failure this section exists to prevent.
+   *
+   * A refusal is a branch of its own rather than a fall-through to the rest of
+   * the vocabulary, because a send whose text cannot leave is still a send and
+   * still owes its ask an answer.
    */
   function chat(raw: unknown): void {
-    const send = deps.chat === undefined ? null : readSendRequest(raw);
+    const send = readSendRequest(raw);
 
-    if (send !== null && deps.chat !== undefined) {
+    if (send?.kind === "refused") {
+      refuseSend(readSendCallId(raw), send.reason);
+
+      return;
+    }
+
+    if (send?.kind === "conversation.send") {
+      // Read once, before any refusal: every answer below names the ask it
+      // settles, or the page cannot tell which send it belongs to.
+      const callId = readSendCallId(raw);
+      const answer = callId === null ? {} : { callId };
+
+      if (deps.chat === undefined) {
+        refuseSend(callId, "This build has no engine to send the message to.");
+
+        return;
+      }
+
       if (deps.writable?.() === false) {
-        post({
-          kind: "conversation.send.result",
-          outcome: {
-            kind: "failed",
-            reason: "Focus this conversation to send its draft.",
-          },
-        });
+        refuseSend(callId, "Focus this conversation to send its draft.");
+
         return;
       }
 
@@ -386,13 +432,14 @@ export function createPageLink(
 
           finish?.(outcome.kind === "failed" ? null : pair);
 
-          if (!closed) post({ kind: "conversation.send.result", outcome });
+          if (!closed) post({ kind: "conversation.send.result", ...answer, outcome });
         })
         .catch(() => {
           finish?.(null);
           if (!closed)
             post({
               kind: "conversation.send.result",
+              ...answer,
               outcome: {
                 kind: "failed",
                 reason: "The message could not be sent.",

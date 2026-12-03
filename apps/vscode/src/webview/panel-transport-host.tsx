@@ -8,20 +8,19 @@
  *   itself would have to know that vocabulary, and it would be the only page that
  *   did.
  *
- * Why the draft read names itself and the send does not
- *   The composer disables itself while sending, so at most one send is in flight
- *   per panel and its answer can be matched by kind. A draft read cannot make that
- *   promise: a restore that is still on the disk when the reader switches
- *   conversation, or a re-render that asks again, leaves two asks in flight. A
- *   single slot then hands the older answer to the newer ask -- one conversation
- *   marked "no draft" because another had none -- so each read is named and its
- *   answer carries the name back.
+ * Why replies are matched by the request ids this page minted
+ *   A draft read can outlive a conversation switch, and a later send can
+ *   already be waiting when an older answer arrives. Each id names the
+ *   request that can consume its reply. A host that answered sends in order
+ *   before ids were added can still settle the oldest pending send.
  *
- * Why a missing send answer is not a timeout
- *   The host may legitimately never answer a send -- the panel can be closed while
- *   the engine works. The composer's own state machine reports a turn as running
- *   from the frames the page receives, so this module only resolves the immediate
- *   question: did the request leave.
+ * Why a missing send answer is still not a timeout
+ *   The host may legitimately never answer a send -- the panel can be closed, and
+ *   a disposed link has no document left to hear it. A refusal is not that case:
+ *   the host answers a message it can name with a failure carrying the same id,
+ *   which is what lets the composer leave `sending` and keep the reader's text. A
+ *   timeout here would report a failure for a send the engine is still binding a
+ *   runtime for.
  */
 
 import {
@@ -103,11 +102,15 @@ const NO_VIEWS: Pick<SessionViewsStore, "getSnapshot" | "subscribe"> = {
 
 /** One message this module posts or hears. */
 type ChatMessage =
-  | { readonly kind: "conversation.send"; readonly text: string }
+  | { readonly kind: "conversation.send"; readonly callId: string; readonly text: string }
   | { readonly kind: "conversation.stop" }
   | { readonly kind: "draft.read"; readonly requestId: string }
   | { readonly kind: "draft.write"; readonly text: string }
-  | { readonly kind: "conversation.send.result"; readonly outcome: SendOutcome }
+  | {
+      readonly kind: "conversation.send.result";
+      readonly callId?: string;
+      readonly outcome: SendOutcome;
+    }
   | {
       readonly kind: "draft.read.result";
       readonly requestId?: string;
@@ -176,14 +179,18 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
   const [share] = useState(createDraftShare);
   const latestRevision = useRef(0);
   /**
-   * The sends waiting for the host's word, oldest first.
+   * The sends waiting for the host's word, by the id this page minted for each.
    *
-   * A queue rather than one slot: the composer can be told to send twice (a
-   * queued follow-up is a real thing the engine does), and a single slot would
-   * overwrite the first promise, which then never settles and leaves its caller
-   * awaiting forever. Answers arrive in the order the asks were made.
+   * A map rather than one slot: the composer can be told to send twice (a queued
+   * follow-up is a real thing the engine does), and a single slot would overwrite
+   * the first promise, which then never settles and leaves its caller awaiting
+   * forever. The id keeps the answers aligned with their asks even when one of
+   * them arrives late.
    */
-  const pendingSend = useRef<((outcome: SendOutcome) => void)[]>([]);
+  const pendingSend = useRef(new Map<string, (outcome: SendOutcome) => void>());
+
+  /** The last id this page minted for a send. */
+  const sendSeq = useRef(0);
 
   /**
    * The draft reads this page is waiting on, by the name each ask gave itself.
@@ -279,14 +286,27 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
 
       if (kind === "conversation.send.result") {
         const outcome = (data as { outcome?: unknown }).outcome;
-        const settle = pendingSend.current.shift();
+        const callId = (data as { callId?: unknown }).callId;
+        const waiting = pendingSend.current;
 
-        // An answer nobody asked for is a late reply from a send the reader
-        // already gave up on. Resolving nothing is what keeps it from clearing a
+        // The answer settles the ask it names. An answer with no id is a host
+        // from before ids existed, which answered in ask order, so it settles the
+        // oldest. Anything else -- a late reply from a send the reader already
+        // gave up on -- resolves nothing, which is what keeps it from clearing a
         // box the reader has since typed into.
-        if (settle === undefined) return;
+        const key =
+          typeof callId === "string"
+            ? waiting.has(callId)
+              ? callId
+              : undefined
+            : waiting.keys().next().value;
 
-        settle(readOutcome(outcome));
+        if (key === undefined) return;
+
+        const settle = waiting.get(key);
+
+        waiting.delete(key);
+        settle?.(readOutcome(outcome));
 
         return;
       }
@@ -355,8 +375,12 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
     }
 
     return new Promise<SendOutcome>((resolve) => {
-      pendingSend.current.push(resolve);
-      api.postMessage({ kind: "conversation.send", text });
+      sendSeq.current += 1;
+
+      const callId = `panel-send-${String(sendSeq.current)}`;
+
+      pendingSend.current.set(callId, resolve);
+      api.postMessage({ kind: "conversation.send", callId, text });
     });
   }, []);
 
