@@ -26,15 +26,17 @@ import {
   SettingsPage,
   SettingsPageProvider,
   settingsPage,
+  type AgentRow,
   type PageDefinition,
   type PageProps,
+  type ProviderRow,
   type SettingsMainActions,
 } from "@haruyuki/ui";
 
 import { resetWebviewApi } from "../bridge.js";
 import { withSettingsHome } from "../settings-page-host.js";
 
-const provider = {
+const provider: ProviderRow = {
   id: "deepseek",
   displayName: "DeepSeek",
   fields: [{ key: "apiKey", secret: true, required: true }],
@@ -42,7 +44,7 @@ const provider = {
   verification: "unchecked",
 };
 
-const connectable = {
+const connectable: ProviderRow = {
   id: "openai-compatible",
   displayName: "OpenAI compatible",
   fields: [{ key: "baseUrl", secret: false, required: true }],
@@ -50,7 +52,7 @@ const connectable = {
   verification: "unchecked",
 };
 
-const agent = { id: "agent-a", name: "Memo" };
+const agent: AgentRow = { id: "agent-a", name: "Memo" };
 
 /**
  * The settings verbs the shared page reads on one route.
