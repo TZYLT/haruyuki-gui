@@ -9,10 +9,10 @@
  *   and no other page has to carry a settings-shaped field.
  *
  * Why the engine-home section is injected
- *   The shared page owns its surface and its single scroll region. Adding a
- *   second page or a second scroller would make the home picker a different
- *   place from the settings it belongs beside; the page's `extraSection` slot
- *   puts it after the delivered sections, inside the same scroll.
+ *   The shared page owns the grouped layout and its single scroll region. The
+ *   engine home is a host fact, so it is the body of the layout's engine route:
+ *   the page's `engineSection` slot puts it where the other engine settings are
+ *   reached, inside the same scroll, and no second page or scroller is created.
  *
  * Why the pair and generation come from this process
  *   The renderer may not decide which session it is configuring or when the
@@ -156,8 +156,7 @@ export function SettingsPageHost(props: SettingsPageHostProps): ReactElement {
 
   const value = useMemo(
     () => ({
-      presentation: "desktop" as const,
-      providerPresentation: "compact" as const,
+      firstRunProviderPresentation: "compact" as const,
       actions: {
         main: actions.main,
         recall: actions.recall,
@@ -168,7 +167,7 @@ export function SettingsPageHost(props: SettingsPageHostProps): ReactElement {
       scope: target.scope,
       firstRunScope: props.scope,
       generation,
-      extraSection: <EngineHomeSection />,
+      engineSection: <EngineHomeSection />,
     }),
     [actions, copy, generation, props.scope, target.scope],
   );

@@ -94,21 +94,34 @@ export interface SettingsPageActions {
  * go stale.
  */
 export interface SettingsPageInjection {
-  /** Use the desktop's scoped settings navigation. */
-  readonly presentation?: "desktop";
   /** The verbs, grouped by the body that calls them. */
   readonly actions: SettingsPageActions;
   /**
-   * How the provider section presents the providers a reader can connect.
+   * How the first-run guide presents the providers a reader can connect.
    *
-   * The host chooses; the body does not infer it. Omitted means `forms`, which
-   * is the presentation every existing mount already draws -- one credential
-   * form per connectable provider, all of them open at once. A shell whose
-   * settings panel is a long list of sections asks for `compact` instead, where
-   * an unconfigured provider is a single row that opens one form at a time.
+   * The guide is the one surface that still asks: a shell with a long settings
+   * panel asks for `compact`, where an unconfigured provider is a single row that
+   * opens one form at a time, and a shell that draws setup as a short page keeps
+   * the `forms` default. The settings page itself has no such choice: every route
+   * is one section of a grouped layout, so its provider section always draws the
+   * search presentation.
+   */
+  readonly firstRunProviderPresentation?: "forms" | "compact";
+  /**
+   * The flat page's arrangement switch, accepted and ignored.
    *
-   * Nothing else about the section changes: the stored connection rows, the
-   * disconnect confirmation and every failure sentence are the same in both.
+   * The grouped layout is the page's only arrangement now. The flat component
+   * and the callers that ask for it are removed in later steps, and their
+   * regression test still compiles against this contract until the next step
+   * replaces it, so the field is accepted and never read.
+   *
+   * @deprecated the page has one arrangement.
+   */
+  readonly presentation?: "desktop";
+  /**
+   * The provider section's own presentation switch, accepted and ignored.
+   *
+   * @deprecated the grouped page has no provider presentation to choose.
    */
   readonly providerPresentation?: "forms" | "compact";
   /**
@@ -153,19 +166,29 @@ export interface SettingsPageInjection {
    */
   readonly generation?: number;
   /**
-   * Host-owned content drawn after the delivered sections.
+   * The host's own content for the grouped layout's engine route.
    *
-   * One host has a surface that belongs beside the shared settings rather than
-   * inside any delivered body (the desktop's engine-home picker). It cannot be
-   * appended outside the page without a second scroll region beside the page's
-   * own, and it must not force a `PageProps` field onto every page, so the page
-   * accepts one node and draws it at the end of its own column, inside the same
-   * scroll and with the same section spacing as the delivered sections.
+   * The engine home is a host fact: each shell resolves it from its own root and
+   * owns the native folder picker, so the shared page cannot draw it from engine
+   * data alone. The route it belongs to is the layout's engine entry, and this
+   * node is that route's body. The page draws no heading, no wording and no
+   * conclusion for it: whatever the reader is told about the engine home is the
+   * host's sentence.
    *
-   * The page draws no heading, no wording and no conclusion for it: whatever the
-   * reader is told about that content is the host's sentence. Absent draws
-   * nothing at all. The first-run surface does not draw it, because the guide's
-   * own steps are what come before a pair exists.
+   * Absent means the host has no engine route to offer, and the layout does not
+   * draw the entry at all rather than opening a route with nothing behind it.
+   * The first-run surface does not draw it, because the guide's own steps are
+   * what come before a pair exists.
+   */
+  readonly engineSection?: ReactNode;
+  /**
+   * Content the flat page drew after its sections, accepted and ignored.
+   *
+   * The grouped layout's engine route is `engineSection`; the flat component
+   * that read this field no longer has a mount, and a caller that still passes
+   * it must keep compiling until the flat page's regression test is replaced.
+   *
+   * @deprecated the engine route body is `engineSection`.
    */
   readonly extraSection?: ReactNode;
 }

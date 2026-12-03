@@ -2,10 +2,10 @@
  * The engine-home section of the desktop settings page.
  *
  * Why this is a section and not a page
- *   The shared settings page owns the surface and its single scroll region. The
- *   host injects this node through the page's `extraSection` slot, so the home
+ *   The shared settings page owns the grouped layout and its single scroll
+ *   region. The host injects this node as the layout's engine route, so the home
  *   picker scrolls with the delivered settings instead of sitting in a second
- *   scroller beside them.
+ *   scroller beside them or above the page.
  *
  * Why the actions are a narrow port
  *   The three calls -- discover, choose, confirm -- are the only things this

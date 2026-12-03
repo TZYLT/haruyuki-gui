@@ -1,27 +1,29 @@
 /**
- * The settings page: one scrolling page of sections for one runtime pair.
+ * The settings page: one grouped surface of routes for one runtime pair.
  *
  * ## What it composes and why in this order
  *
- * The page draws the delivered bodies in reading order -- providers, models,
- * agents, the session's permission level, rules, working directory and toolset,
- * then the recall index, then the hidden-record reader. That is the order a
- * settings page is read in: what is connected and with which model, then how
- * this session is allowed to act, then the two surfaces that are about stored
- * data rather than about this session.
+ * The layout groups the delivered bodies into the three questions a reader asks
+ * of settings -- what this workspace is connected to, what the agent remembers,
+ * and how the current conversation may act -- and draws exactly one route at a
+ * time:
  *
- * Each body keeps its own heading, so the page adds none. The settings body
- * draws the page's heading (`Settings`); the recall and hidden-record panels
- * draw section headings at the same level as the settings body's own section
- * headings. One heading hierarchy, no repeated titles.
+ * - **App & engine** -- providers, the host's engine home, and the agents.
+ * - **Current agent** -- the recall index and the hidden-record reader.
+ * - **Current conversation** -- the session's permission level, rules, working
+ *   directory and toolset.
  *
- * ## Why the page scrolls and the bodies do not
+ * Every route keeps its own section heading, so the layout adds only the route
+ * title. One heading hierarchy, no repeated titles.
  *
- * `scroll="surface"` is the policy the design gives settings: the page returns
- * normal-flow content and the surface owns the one scrollbar. The settings body
- * was written to fill a page body on its own and brought its own scroller; the
- * composition switches that off inside `.hz-settings-page` (see `styles.ts`) so
- * the recall and hidden-record sections below it stay reachable.
+ * ## Why the layout owns the scroll
+ *
+ * `scroll="page"` gives the page a bounded height and lets it own its single
+ * scroll region. `SettingsLayout` is that region: the navigation is a fixed
+ * column (a wrapping strip in a narrow panel) and the selected route scrolls.
+ * The delivered bodies are written to fill a page body on their own; the page's
+ * stylesheet switches their scrollers off inside the layout so one route cannot
+ * become a second scrolling column beside the others.
  *
  * ## Wording
  *
@@ -38,18 +40,20 @@
  * The page reads the pair and the generation from the injection on every
  * render and hands them to the bodies. It never stores them. A host that moves
  * to another conversation -- or reconnects and bumps the generation -- therefore
- * makes every section re-read for the new pair, and each body's own state
- * machine drops an answer that belongs to the old one. The page adds no
- * filtering of its own: two independent attempts to decide "is this answer
- * still current" would be one too many.
+ * makes every route re-read for the new pair, and each body's own state machine
+ * drops an answer that belongs to the old one. The page adds no filtering of its
+ * own: two independent attempts to decide "is this answer still current" would
+ * be one too many.
  *
  * ## What is absent while no pair is bound
  *
- * The session section says nothing has been read, and the recall and
- * hidden-record sections are not drawn at all. Both are questions about a pair,
- * and a page that asked the engine about an unnamed pair would be inventing the
- * subject of its own answer. The provider, model and agent sections are still
- * drawn: those are connection-level facts and do not depend on a session.
+ * The provider, engine and agent routes are still offered: those are
+ * connection-level facts and do not depend on a session. The pair-dependent
+ * routes stay in the navigation -- a reader can see what the page will show once
+ * a conversation is open -- and their content says that a conversation must be
+ * opened first. A capability the host does not inject is different: its route is
+ * not drawn at all, because an entry point that cannot do anything is not an
+ * entry point.
  *
  * ## The permission level, passed through and not re-decided
  *
@@ -61,7 +65,7 @@
  * row. Neither outcome is described here as the finished permission surface.
  */
 
-import { useMemo, type ReactElement } from "react";
+import { useMemo, type ReactElement, type ReactNode } from "react";
 
 import { useT } from "../../i18n/index.js";
 import { PageSurface } from "../PageSurface.js";
@@ -87,7 +91,7 @@ import {
   type SettingsPageParams,
 } from "./contract.js";
 import { useSettingsPageInjection } from "./provider.js";
-import { DesktopSettings } from "./desktop-settings.js";
+import { SettingsLayout, type SettingsLayoutPages } from "./settings-layout.js";
 import { ensureSettingsPageStyles } from "./styles.js";
 
 /** The page id this definition answers to; the frozen catalogue already lists it. */
@@ -187,6 +191,7 @@ export function SettingsPage(): ReactElement {
   const { scope } = injection;
   const actions: SettingsPageActions = injection.actions;
   const generation = normalizeGeneration(injection.generation);
+  const pair = { actions: actions.main, copy, scope, generation };
   const recall =
     scope === null || actions.recall === undefined ? null : (
       <RecallSection
@@ -206,11 +211,41 @@ export function SettingsPage(): ReactElement {
       />
     );
 
-  if (injection.presentation === "desktop") {
-    const body = { actions: actions.main, copy, scope, generation };
-    return (
-      <PageSurface scroll="page">
-        <DesktopSettings
+  // An omitted key is a route this host cannot offer; a `null` value is an
+  // offered route that has nothing to draw until a pair is bound. The layout
+  // hides the first and says so about the second.
+  const pages: SettingsLayoutPages = {
+    // The provider section still offers its own presentation switch until the
+    // delivered bodies are converted; the grouped page always wants its search
+    // rows, so it asks for them explicitly here and drops the request when the
+    // section has one presentation only.
+    providers: (
+      <SettingsBody
+        key={`providers-${generation}`}
+        {...pair}
+        view="providers"
+        providerPresentation="search"
+      />
+    ),
+    agents: <SettingsBody key={`agents-${generation}`} {...pair} view="agents" />,
+    execution:
+      scope === null ? null : (
+        <SettingsBody
+          key={JSON.stringify([generation, scope.agentId, scope.conversationId])}
+          {...pair}
+          view="session"
+        />
+      ),
+    ...(injection.engineSection === undefined ? {} : { engine: injection.engineSection }),
+    ...(actions.recall === undefined ? {} : { recall }),
+    ...(actions.hidden === undefined ? {} : { records }),
+  };
+
+  return (
+    <PageSurface scroll="page">
+      <div className="hz-settings-layout-container">
+        <SettingsLayout
+          pages={pages}
           agent={
             scope === null ? null : t("page.settings.desktop.scopeAgent", { name: scope.agentId })
           }
@@ -222,61 +257,7 @@ export function SettingsPage(): ReactElement {
                   agent: scope.agentId,
                 })
           }
-          pages={{
-            providers: (
-              <SettingsBody
-                key={`providers-${generation}`}
-                {...body}
-                view="providers"
-                providerPresentation="search"
-              />
-            ),
-            engine: injection.extraSection,
-            agents: <SettingsBody key={`agents-${generation}`} {...body} view="agents" />,
-            recall:
-              recall === null ? null : (
-                <>
-                  <p>{t("page.settings.desktop.recallScope")}</p>
-                  {recall}
-                </>
-              ),
-            records,
-            execution:
-              scope === null ? null : (
-                <SettingsBody
-                  key={JSON.stringify([generation, scope.agentId, scope.conversationId])}
-                  {...body}
-                  view="session"
-                />
-              ),
-          }}
         />
-      </PageSurface>
-    );
-  }
-
-  return (
-    <PageSurface scroll="surface">
-      <div className="hz-settings-page" data-testid="settings-page">
-        <SettingsBody
-          actions={actions.main}
-          copy={copy}
-          scope={scope}
-          generation={generation}
-          providerPresentation={injection.providerPresentation ?? "forms"}
-        />
-
-        {recall}
-        {records}
-
-        {/* Host-owned content last, in the page's own section spacing and inside
-            its single scroll region, so a host section cannot become a second
-            scrolling column beside the page. The page states nothing about it. */}
-        {injection.extraSection === undefined ? null : (
-          <section className="hz-settings-page__section" data-testid="settings-page-extra">
-            {injection.extraSection}
-          </section>
-        )}
       </div>
     </PageSurface>
   );

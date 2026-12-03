@@ -51,10 +51,10 @@ export function SettingsFirstRunSurface(): ReactElement {
   const t = useT();
   const pack = useMemo(() => settingsMainCopy(t), [t]);
   const copy = injection.copy ?? pack;
-  // The provider presentation is the shell's choice about the settings surface;
-  // the guide is the same surface before the ordinary page is worth opening, so it
-  // reads the same value. Omitting it keeps the forms presentation.
-  const { providerPresentation } = injection;
+  // The guide is the one surface that still chooses how the connectable
+  // providers are drawn; the grouped settings page always uses its search
+  // presentation. Omitting the value keeps the forms presentation.
+  const { firstRunProviderPresentation } = injection;
   const scope = injection.firstRunScope === undefined ? injection.scope : injection.firstRunScope;
 
   return (
@@ -64,7 +64,9 @@ export function SettingsFirstRunSurface(): ReactElement {
           actions={injection.actions.main}
           copy={copy}
           {...(scope === null ? {} : { scope })}
-          {...(providerPresentation === undefined ? {} : { providerPresentation })}
+          {...(firstRunProviderPresentation === undefined
+            ? {}
+            : { providerPresentation: firstRunProviderPresentation })}
         />
       </div>
     </PageSurface>

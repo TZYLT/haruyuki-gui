@@ -49,10 +49,11 @@
  * `DEFAULT_SETTINGS_PAGE_COPY`, which is editor-free by construction. Neither
  * presentation is described here as the finished permission surface.
  *
- * Hosts with one extra surface that belongs beside the shared settings (the
- * desktop engine-home picker) pass it as `SettingsPageInjection.extraSection`:
- * the page draws it last, inside its one scroll region, and states nothing about
- * it.
+ * Hosts with one extra surface that belongs inside the settings (the desktop and
+ * editor engine-home pickers) pass it as `SettingsPageInjection.engineSection`:
+ * the page draws it as the body of the grouped layout's engine route, and states
+ * nothing about it. A host that has no engine surface omits it and the route is
+ * not offered.
  *
  * The type surface below is deliberately the host's whole view: the actions a
  * host implements, the shapes they carry, and the two copy packs. A shell should

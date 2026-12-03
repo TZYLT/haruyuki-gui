@@ -101,7 +101,7 @@ function surface(main: SettingsMainActions, presentation?: "forms" | "compact"):
           actions: { main },
           scope: { agentId: "agent-a", conversationId: "conversation-1" },
           generation: 2,
-          ...(presentation === undefined ? {} : { providerPresentation: presentation }),
+          ...(presentation === undefined ? {} : { firstRunProviderPresentation: presentation }),
         }}
       >
         <SettingsFirstRunSurface />
