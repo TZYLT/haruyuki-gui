@@ -28,6 +28,16 @@
  *   The recovery is skipped when the channel is not connected, because a dead
  *   channel is not a bad cursor and retrying the listing would only fail twice.
  *
+ *   A second, quieter failure gets the same reset. An engine can answer a cursor
+ *   it no longer honours with its first page instead of refusing the read: no
+ *   row is added and the cursor it names is the one it was asked with, so the
+ *   list looks finished while every row past the page on screen is still there.
+ *   A page that leaves no cursor only ends the listing when it added rows; any
+ *   other page that adds nothing is reset from the top. One reset per pagination
+ *   is allowed, so an engine that keeps stalling costs one extra read rather
+ *   than a loop between the top and a cursor it will not take. A page that
+ *   added rows and named no next cursor is the tail, and is left alone.
+ *
  * Why pagination stops at a row limit
  *   Reading further is not always the useful answer: past the limit the list
  *   stops paging and the surface offers search instead. This module owns that
@@ -60,6 +70,17 @@ import {
  * end exactly here.
  */
 export const WORKSPACE_CONVERSATION_ROW_LIMIT = 500;
+
+/**
+ * How many times one pagination may reset itself after a page that made no
+ * progress.
+ *
+ * One attempt is enough for the failure this module repairs: a cursor minted
+ * before an engine restart. A second stall inside the same walk is not reset a
+ * second time -- the reset would discard the rows the first one had re-read, and
+ * the engine has shown it cannot keep a cursor across the walk.
+ */
+const STALLED_PAGE_RECOVERIES = 1;
 
 /** The two values every conversation listing and lock is addressed by. */
 export interface WorkspaceConversationScope {
@@ -169,7 +190,8 @@ export interface WorkspaceConversationNavigation {
    * Read the page after the current cursor.
    *
    * A failure of a cursor read is recovered by re-reading the first page, as
-   * long as the channel is still connected.
+   * long as the channel is still connected. A page that adds no row and leaves
+   * no cursor to spend is recovered the same way, once per pagination.
    *
    * @returns what the read did
    */
@@ -238,6 +260,8 @@ export function createWorkspaceConversationNavigation(options: {
   let seenIds = new Set<string>();
   /** Every cursor this pagination has already spent; a repeat means "stop". */
   let usedCursors = new Set<string>();
+  /** How many stalled pages this pagination has reset itself for. */
+  let stalledPageRecoveries = 0;
   let connectionGeneration = options.runtime.connection().generation;
 
   /** @returns the current state as a fresh snapshot */
@@ -272,6 +296,7 @@ export function createWorkspaceConversationNavigation(options: {
   function resetPagination(clearRows: boolean): void {
     seenIds = new Set<string>();
     usedCursors = new Set<string>();
+    stalledPageRecoveries = 0;
     next = null;
     error = null;
     searchRequired = false;
@@ -438,6 +463,27 @@ export function createWorkspaceConversationNavigation(options: {
     return refresh();
   }
 
+  /**
+   * Reset a pagination whose page made no progress, by reading the first page
+   * again.
+   *
+   * The generation is bumped exactly as a refresh bumps it: an answer still in
+   * flight was tagged with the pagination that just stalled, not with the one
+   * this reset starts. The attempt is counted, so a listing that stalls again is
+   * not reset a second time inside the same walk.
+   *
+   * @param reason what the reset is answering, for the log
+   * @returns what the reset did; the reload's own result when it did not load
+   */
+  async function recoverFromStalledPage(reason: string): Promise<WorkspaceNavigationResult> {
+    stalledPageRecoveries += 1;
+    generation += 1;
+
+    const reloaded = await loadFirstPage();
+
+    return reloaded.kind === "loaded" ? { kind: "recovered", reason } : reloaded;
+  }
+
   async function loadMore(): Promise<WorkspaceNavigationResult> {
     if (disposed) return { kind: "stale" };
     if (scope === null) return { kind: "no-scope" };
@@ -468,11 +514,27 @@ export function createWorkspaceConversationNavigation(options: {
       if (searchRequired) next = null;
       else advanceCursor(page.next, cursor);
 
+      // A page that added rows and named no next cursor is the tail of the
+      // listing. Any other page that carried rows and left no cursor to spend
+      // did not move the list: the engine answered the cursor with rows this
+      // pagination had already read, so every row past the page on screen is
+      // still unreachable and stopping here would hide it.
+      const endedTheListing = page.next === null && added > 0;
+      const stalled = !searchRequired && page.rows.length > 0 && next === null && !endedTheListing;
+
+      if (stalled && stalledPageRecoveries < STALLED_PAGE_RECOVERIES) {
+        return recoverFromStalledPage(
+          "The engine answered the page after this cursor with one that was already loaded.",
+        );
+      }
+
       status = "ready";
       error = null;
       notify();
 
-      return { kind: "loaded", added };
+      // A stall with no reset left ends the walk rather than looping: the rows
+      // on screen stay, and no cursor is invented to read past them.
+      return stalled ? { kind: "exhausted" } : { kind: "loaded", added };
     }
 
     // A cursor the engine no longer accepts cannot be repaired. A connected

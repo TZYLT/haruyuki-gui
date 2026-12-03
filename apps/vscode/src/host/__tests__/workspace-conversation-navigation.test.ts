@@ -17,8 +17,9 @@
  *   usable timestamp stays in place with the field empty;
  * - changing the home or the agent clears immediately, and an answer tagged
  *   with an older generation is dropped rather than merged;
- * - an unreadable cursor recovers from the first page, while a disconnected
- *   channel reports the failure instead of retrying;
+ * - a cursor the engine no longer accepts recovers from the first page, and a
+ *   page that adds no row and leaves no next cursor recovers the same way, once
+ *   per pagination; a disconnected channel reports the failure instead;
  * - at the row limit the list stops paging, says search is required, and
  *   carries only the injected reason key;
  * - a refresh replaces the list and drops a page that was in flight.
@@ -168,24 +169,65 @@ function equalTimeWorld(count: number): FixtureWorld {
   return { agents: [{ id: AGENT_A_ID, name: "Agent A" }], conversations, deleted: [] };
 }
 
-/** @param count how many ids @returns ids that name the first scripted page */
-function pageOneIds(count: number): readonly string[] {
-  return Array.from({ length: count }, (_, index) => `p-${String(index + 1).padStart(3, "0")}`);
-}
-
-/** @param count how many ids @returns ids that name the second scripted page */
-function pageTwoIds(count: number): readonly string[] {
-  return Array.from({ length: count }, (_, index) => `q-${String(index + 1).padStart(3, "0")}`);
+/**
+ * The same listing call with its cursor dropped: the answer an engine gives
+ * when the cursor names a row it no longer knows, which is to start at the top
+ * rather than refuse the read.
+ *
+ * @param call a listing call carrying a cursor
+ * @returns the call that asks the engine for its first page
+ */
+function withoutCursor(call: CommandCall): CommandCall {
+  return { ...call, body: { ...call.body, query: { ...queryOf(call), after: null } } };
 }
 
 /**
- * The third page: its last displayed row names the first page's cursor again,
- * so the state under test must stop rather than walk a cycle.
+ * An engine that can lose the cursors it minted: after `restart()`, a cursor
+ * from the run before it is answered with the first page rather than an error,
+ * until the listing is read from the top again -- a read that mints a cursor
+ * the restarted engine knows.
  *
- * @returns ids that name the third scripted page
+ * @param engine the real fixture engine
+ * @returns the answer function a runtime can be built over, and the restart
  */
-function pageThreeIds(): readonly string[] {
-  return [...pageTwoIds(49), "p-050", "z-001"];
+function engineThatCanLoseItsCursors(engine: FixtureEngine): {
+  readonly answer: (call: CommandCall) => Promise<CommandReply>;
+  restart(): void;
+} {
+  let lost = false;
+
+  return {
+    answer: (call) => {
+      if (call.capability !== "conversation.list") return engine.invoke(call);
+
+      if (queryOf(call)["after"] === undefined) {
+        lost = false;
+
+        return engine.invoke(call);
+      }
+
+      return engine.invoke(lost ? withoutCursor(call) : call);
+    },
+    restart(): void {
+      lost = true;
+    },
+  };
+}
+
+/**
+ * An engine that answers every cursor with its first page, forever: it never
+ * adopts the cursor a re-read mints, so no walk can get past the stall.
+ *
+ * @param engine the real fixture engine
+ * @returns the answer function a runtime can be built over
+ */
+function engineThatKeepsStalling(
+  engine: FixtureEngine,
+): (call: CommandCall) => Promise<CommandReply> {
+  return (call) =>
+    call.capability === "conversation.list" && queryOf(call)["after"] !== undefined
+      ? engine.invoke(withoutCursor(call))
+      : engine.invoke(call);
 }
 
 describe("the first page", () => {
@@ -316,40 +358,73 @@ describe("paging", () => {
     expect(nav.state().hasMore).toBe(false);
   });
 
-  it("stops when a page names a cursor this pagination already spent", async () => {
-    let listing = 0;
-    const rig = createRuntime({
-      answer: () => {
-        listing += 1;
-
-        const rows = (ids: readonly string[]) =>
-          ids.map((id) => ({
-            id,
-            agent_id: AGENT_A_ID,
-            summary: id,
-            last_message_at: engineInstant(0),
-          }));
-
-        if (listing === 1) return answered({ conversations: rows(pageOneIds(51)) });
-
-        // The second page's cursor is a row the third page then names again as
-        // its own cursor: walking it would read the same page forever.
-        if (listing === 2) return answered({ conversations: rows(pageTwoIds(51)) });
-
-        return answered({ conversations: rows(pageThreeIds()) });
-      },
-    });
+  it("recovers when the engine answers an old cursor with the first page again", async () => {
+    const engine = createEngine(smallWorld());
+    const restarted = engineThatCanLoseItsCursors(engine);
+    const rig = createRuntime({ answer: restarted.answer });
     const nav = createWorkspaceConversationNavigation({ runtime: rig.runtime });
     const scope = { home: rig.connection().home, agentId: AGENT_A_ID };
 
     await nav.enter(scope);
-    expect(await nav.loadMore()).toMatchObject({ kind: "loaded" });
-    expect(nav.state().next).not.toBeNull();
 
-    expect(await nav.loadMore()).toMatchObject({ kind: "loaded" });
-    expect(nav.state().next).toBeNull();
+    const cursor = nav.state().next;
+
+    expect(nav.state().rows).toHaveLength(50);
+    expect(cursor).toBe(generatedConversationId(150));
+
+    // The engine restarts between the pages. The second page is the first one
+    // over again: the cursor is not honoured, the answer starts at the top, and
+    // its last displayed row is that same cursor -- no row is added and none is
+    // left to spend, so the list would look finished with 150 rows unread.
+    restarted.restart();
+
+    const result = await nav.loadMore();
+
+    expect(result.kind).toBe("recovered");
+    expect(rig.invocations.map((entry) => queryOf(entry.call)["after"] ?? null)).toEqual([
+      null,
+      cursor,
+      null,
+    ]);
+
+    // The reset leaves the fresh first page and the cursor it mints, so the
+    // walk continues instead of ending on a page that showed nothing new.
+    const recovered = nav.state();
+
+    expect(recovered.status).toBe("ready");
+    expect(recovered.rows).toHaveLength(50);
+    expect(recovered.next).toBe(cursor);
+
+    expect(await nav.loadMore()).toEqual({ kind: "loaded", added: 50 });
+    expect(nav.state().rows).toHaveLength(100);
+    expect(nav.state().rows[50]?.conversationId).toBe(generatedConversationId(149));
+  });
+
+  it("does not reset a second time when a cursor stalls again", async () => {
+    const engine = createEngine(smallWorld());
+    const rig = createRuntime({ answer: engineThatKeepsStalling(engine) });
+    const nav = createWorkspaceConversationNavigation({ runtime: rig.runtime });
+    const scope = { home: rig.connection().home, agentId: AGENT_A_ID };
+
+    await nav.enter(scope);
+
+    const cursor = nav.state().next;
+
+    expect((await nav.loadMore()).kind).toBe("recovered");
+    expect(nav.state().next).toBe(cursor);
+
+    // The second stall is not answered with a third read of the first page: one
+    // reset per pagination is the bound, so the list ends here instead of
+    // looping between the top and a cursor the engine will not take.
     expect(await nav.loadMore()).toEqual({ kind: "exhausted" });
-    expect(rig.invocations).toHaveLength(3);
+    expect(rig.invocations.map((entry) => queryOf(entry.call)["after"] ?? null)).toEqual([
+      null,
+      cursor,
+      null,
+      cursor,
+    ]);
+    expect(nav.state().rows).toHaveLength(50);
+    expect(nav.state().next).toBeNull();
   });
 
   it("reports exhaustion without another engine call", async () => {
