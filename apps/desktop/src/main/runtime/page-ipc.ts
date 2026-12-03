@@ -12,12 +12,11 @@
  */
 
 import type { BrowserWindow, IpcMain } from "electron";
-import type { ConversationTarget } from "@haruyuki/core";
+import type { ConversationTarget, MessageAttachments } from "@haruyuki/core";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
 import type { FirstConversationResult } from "./first-conversation.js";
 import { createWorkspaceConversationCreator } from "./workspace-conversation-create.js";
-import type { WorkspaceMessageAttachments } from "../../shared/workspace-attachments.js";
 import type { RuntimeChannelHost } from "../../shared/runtime-channels.js";
 import { registerRuntimeChannels } from "../../shared/runtime-channels.js";
 import type { ConversationCommandInvoker } from "./conversation.js";
@@ -60,7 +59,7 @@ export interface PageIpcDeps {
   readonly send: (
     text: string,
     target?: ConversationTarget,
-    files?: WorkspaceMessageAttachments,
+    files?: MessageAttachments,
   ) => Promise<unknown>;
   readonly log: (code: string, detail?: Record<string, unknown>) => void;
   readonly resolveApproval?: (requestId: string, approved: boolean) => boolean;

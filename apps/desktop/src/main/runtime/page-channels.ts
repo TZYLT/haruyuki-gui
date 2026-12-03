@@ -19,10 +19,12 @@ import type { IpcMain, IpcMainInvokeEvent } from "electron";
 import {
   legacyDefaultDraftVerdict,
   listedConversations,
+  readMessageAttachments,
   listConversationPage,
   UNOWNED_DEFAULT_CONVERSATION,
   type ListedConversationPage,
   type ConversationTarget,
+  type MessageAttachments,
 } from "@haruyuki/core";
 import type { SessionStore } from "@haruyuki/protocol";
 
@@ -34,10 +36,8 @@ import {
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
 import { isDraftHomeScope, type DraftHomeScope } from "../../shared/draft-home.js";
-import type { WorkspaceMessageAttachments } from "../../shared/workspace-attachments.js";
 import { scopedDefaultDraftOwner } from "../../shared/workspace-draft-key.js";
 import { scopedDraftChannelFor } from "./draft-home-runtime.js";
-import { readWorkspaceAttachments } from "./workspace-message-attachments.js";
 
 /** What the send channel needs from the runtime. */
 export interface ConversationSendDeps {
@@ -46,7 +46,7 @@ export interface ConversationSendDeps {
   readonly send: (
     text: string,
     target?: ConversationTarget,
-    files?: WorkspaceMessageAttachments,
+    files?: MessageAttachments,
   ) => Promise<unknown>;
 }
 
@@ -143,7 +143,7 @@ export function registerConversationSendIpc(deps: ConversationSendDeps): () => v
   deps.ipc.handle(BRIDGE_CHANNEL_NAMES.conversationSend, async (_event, raw) => {
     const text = textOf(raw);
     const hasFiles = typeof raw === "object" && raw !== null && "attachments" in raw;
-    const files = hasFiles ? readWorkspaceAttachments(raw) : null;
+    const files = hasFiles ? readMessageAttachments(raw) : null;
     if (hasFiles && files === null)
       return { ok: false, code: "COMMAND_BAD_PAYLOAD", detail: "the attachments are invalid" };
 

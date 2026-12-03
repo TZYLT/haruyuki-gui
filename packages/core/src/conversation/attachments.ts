@@ -1,7 +1,40 @@
-import type {
-  WorkspaceAttachment,
-  WorkspaceMessageAttachments,
-} from "../../shared/workspace-attachments.js";
+/**
+ * What a message may carry, and how the host turns it into engine content.
+ *
+ * Why this is shared rather than a desktop module
+ *   The panel and the window accept the same files, refuse the same shapes and
+ *   hand the engine the same content parts. The rules -- byte caps, the count
+ *   caps, the image long edge read from the header, the text boundary line --
+ *   are facts about the wire and about what the two shells already previewed, so
+ *   they live once here. A second copy in the other shell would drift on the
+ *   first engine or preview change.
+ *
+ * Why the payload is validated again on this side
+ *   The renderer refuses what it already knows is too large, but it is not the
+ *   boundary. A host verifies the shapes it is handed: the base64 alphabet and
+ *   the round trip, the image's stated edges, the text's encoding, the names.
+ *   That check is what keeps "the preview is the body that was sent" true even
+ *   when the page is older or broken.
+ *
+ * Why there is no path anywhere
+ *   A reader chooses files; they do not tell an agent where their home directory
+ *   is. A record carries a name, a media type, a size and the content, and
+ *   nothing else.
+ */
+export type MessageAttachment =
+  | {
+      readonly kind: "image";
+      readonly name: string;
+      readonly mimeType: string;
+      readonly dataBase64: string;
+    }
+  | { readonly kind: "text"; readonly name: string; readonly text: string };
+
+/** The attachments one message carries, and the sender's own name for the send. */
+export interface MessageAttachments {
+  readonly attachments: readonly MessageAttachment[];
+  readonly clientMessageId?: string;
+}
 
 const BYTE = 1024;
 
@@ -261,7 +294,7 @@ function validName(name: unknown): name is string {
   );
 }
 
-export function readWorkspaceAttachments(raw: unknown): WorkspaceMessageAttachments | null {
+export function readMessageAttachments(raw: unknown): MessageAttachments | null {
   if (!record(raw)) return null;
   const attachments = raw["attachments"];
   const clientMessageId = raw["clientMessageId"];
@@ -277,7 +310,7 @@ export function readWorkspaceAttachments(raw: unknown): WorkspaceMessageAttachme
   let imageBytes = 0;
   let textCount = 0;
   let textBytes = 0;
-  const decoded: WorkspaceAttachment[] = [];
+  const decoded: MessageAttachment[] = [];
   for (const value of attachments as readonly unknown[]) {
     if (!record(value)) return null;
     const { kind, name, text, mimeType, dataBase64 } = value;
@@ -315,11 +348,8 @@ export function readWorkspaceAttachments(raw: unknown): WorkspaceMessageAttachme
   return { attachments: decoded, ...(clientMessageId === undefined ? {} : { clientMessageId }) };
 }
 
-export function workspaceMessagePayload(
-  text: string,
-  files: WorkspaceMessageAttachments,
-): Record<string, unknown> {
-  const content = workspaceMessageContent(text, files);
+export function messagePayload(text: string, files: MessageAttachments): Record<string, unknown> {
+  const content = messageContent(text, files);
   return {
     kind: "create_message",
     image_failure_mode: "strict",
@@ -335,7 +365,7 @@ export function workspaceMessagePayload(
   };
 }
 
-export function workspaceMessageContent(text: string, files: WorkspaceMessageAttachments) {
+export function messageContent(text: string, files: MessageAttachments) {
   return [
     ...(text.trim() === "" ? [] : [{ type: "text", text }]),
     ...files.attachments.map((file) =>

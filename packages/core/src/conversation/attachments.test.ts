@@ -21,8 +21,8 @@ import {
   MAX_IMAGE_TOTAL_BYTES,
   MAX_TEXT_COUNT,
   MAX_TEXT_TOTAL_BYTES,
-  readWorkspaceAttachments,
-} from "../workspace-message-attachments.js";
+  readMessageAttachments,
+} from "./attachments.js";
 
 /** A PNG whose header states the size; only the header is ever read. */
 function pngBytes(width: number, height: number, totalBytes = 0): Buffer {
@@ -145,7 +145,7 @@ describe("the limits the two layers share", () => {
 describe("image pixel limits", () => {
   it("accepts a PNG whose long edge is exactly the ceiling", () => {
     expect(
-      readWorkspaceAttachments(message([imagePayload("image/png", pngBytes(2000, 2000))])),
+      readMessageAttachments(message([imagePayload("image/png", pngBytes(2000, 2000))])),
     ).not.toBeNull();
   });
 
@@ -153,46 +153,46 @@ describe("image pixel limits", () => {
     // The case a byte rule cannot catch: a 2500x100 banner is a few hundred
     // bytes, and the engine re-encodes it to 2000x80 with no signal.
     expect(
-      readWorkspaceAttachments(message([imagePayload("image/png", pngBytes(2500, 100))])),
+      readMessageAttachments(message([imagePayload("image/png", pngBytes(2500, 100))])),
     ).toBeNull();
     expect(
-      readWorkspaceAttachments(message([imagePayload("image/png", pngBytes(2001, 10))])),
+      readMessageAttachments(message([imagePayload("image/png", pngBytes(2001, 10))])),
     ).toBeNull();
     expect(
-      readWorkspaceAttachments(message([imagePayload("image/png", pngBytes(10, 2001))])),
+      readMessageAttachments(message([imagePayload("image/png", pngBytes(10, 2001))])),
     ).toBeNull();
   });
 
   it("measures a JPEG by its frame header instead of its byte size", () => {
     expect(
-      readWorkspaceAttachments(message([imagePayload("image/jpeg", jpegBytes(2000, 100))])),
+      readMessageAttachments(message([imagePayload("image/jpeg", jpegBytes(2000, 100))])),
     ).not.toBeNull();
     expect(
-      readWorkspaceAttachments(message([imagePayload("image/jpeg", jpegBytes(2500, 100))])),
+      readMessageAttachments(message([imagePayload("image/jpeg", jpegBytes(2500, 100))])),
     ).toBeNull();
   });
 
   it("measures both WebP headers the engine can hand back", () => {
     expect(
-      readWorkspaceAttachments(message([imagePayload("image/webp", webpVp8xBytes(2000, 1000))])),
+      readMessageAttachments(message([imagePayload("image/webp", webpVp8xBytes(2000, 1000))])),
     ).not.toBeNull();
     expect(
-      readWorkspaceAttachments(message([imagePayload("image/webp", webpVp8xBytes(2500, 100))])),
+      readMessageAttachments(message([imagePayload("image/webp", webpVp8xBytes(2500, 100))])),
     ).toBeNull();
     expect(
-      readWorkspaceAttachments(message([imagePayload("image/webp", webpVp8lBytes(2000, 1000))])),
+      readMessageAttachments(message([imagePayload("image/webp", webpVp8lBytes(2000, 1000))])),
     ).not.toBeNull();
     expect(
-      readWorkspaceAttachments(message([imagePayload("image/webp", webpVp8lBytes(2500, 100))])),
+      readMessageAttachments(message([imagePayload("image/webp", webpVp8lBytes(2500, 100))])),
     ).toBeNull();
   });
 
   it("measures a GIF by its logical screen descriptor", () => {
     expect(
-      readWorkspaceAttachments(message([imagePayload("image/gif", gifBytes(2000, 1000))])),
+      readMessageAttachments(message([imagePayload("image/gif", gifBytes(2000, 1000))])),
     ).not.toBeNull();
     expect(
-      readWorkspaceAttachments(message([imagePayload("image/gif", gifBytes(2500, 100))])),
+      readMessageAttachments(message([imagePayload("image/gif", gifBytes(2500, 100))])),
     ).toBeNull();
   });
 
@@ -200,13 +200,13 @@ describe("image pixel limits", () => {
     const signatureOnly = pngBytes(10, 10).subarray(0, 8);
 
     expect(
-      readWorkspaceAttachments(message([imagePayload("image/png", Buffer.from(signatureOnly))])),
+      readMessageAttachments(message([imagePayload("image/png", Buffer.from(signatureOnly))])),
     ).toBeNull();
   });
 
   it("refuses bytes that do not match the media type they claim", () => {
     expect(
-      readWorkspaceAttachments(message([imagePayload("image/jpeg", pngBytes(10, 10))])),
+      readMessageAttachments(message([imagePayload("image/jpeg", pngBytes(10, 10))])),
     ).toBeNull();
   });
 });
@@ -214,12 +214,12 @@ describe("image pixel limits", () => {
 describe("image byte and count limits", () => {
   it("holds the per-image byte limit at exactly four mebibytes", () => {
     expect(
-      readWorkspaceAttachments(
+      readMessageAttachments(
         message([imagePayload("image/png", pngBytes(10, 10, MAX_IMAGE_BYTES))]),
       ),
     ).not.toBeNull();
     expect(
-      readWorkspaceAttachments(
+      readMessageAttachments(
         message([imagePayload("image/png", pngBytes(10, 10, MAX_IMAGE_BYTES + 1))]),
       ),
     ).toBeNull();
@@ -229,7 +229,7 @@ describe("image byte and count limits", () => {
     const half = pngBytes(10, 10, MAX_IMAGE_BYTES);
 
     expect(
-      readWorkspaceAttachments(
+      readMessageAttachments(
         message([
           imagePayload("image/png", half, "one.png"),
           imagePayload("image/png", half, "two.png"),
@@ -237,7 +237,7 @@ describe("image byte and count limits", () => {
       ),
     ).not.toBeNull();
     expect(
-      readWorkspaceAttachments(
+      readMessageAttachments(
         message([
           imagePayload("image/png", half, "one.png"),
           imagePayload("image/png", half, "two.png"),
@@ -253,15 +253,15 @@ describe("image byte and count limits", () => {
     );
     const five = [...four, imagePayload("image/png", pngBytes(10, 10), "shot-5.png")];
 
-    expect(readWorkspaceAttachments(message(four))).not.toBeNull();
-    expect(readWorkspaceAttachments(message(five))).toBeNull();
+    expect(readMessageAttachments(message(four))).not.toBeNull();
+    expect(readMessageAttachments(message(five))).toBeNull();
   });
 });
 
 describe("text parts at the boundary", () => {
   it("accepts plain UTF-8 text and keeps it byte for byte", () => {
     const text = "caf\u00e9\nsecond line\n";
-    const parsed = readWorkspaceAttachments(
+    const parsed = readMessageAttachments(
       message([textPayload(text, "notes.md"), textPayload('{"a":"<b>"}', "data.json")]),
     );
 
@@ -272,29 +272,29 @@ describe("text parts at the boundary", () => {
   });
 
   it("refuses a NUL byte or another control character in text", () => {
-    expect(readWorkspaceAttachments(message([textPayload("a\u0000b")]))).toBeNull();
-    expect(readWorkspaceAttachments(message([textPayload("a\u0001b")]))).toBeNull();
-    expect(readWorkspaceAttachments(message([textPayload("a\u007fb")]))).toBeNull();
+    expect(readMessageAttachments(message([textPayload("a\u0000b")]))).toBeNull();
+    expect(readMessageAttachments(message([textPayload("a\u0001b")]))).toBeNull();
+    expect(readMessageAttachments(message([textPayload("a\u007fb")]))).toBeNull();
     // Tab, newline and carriage return are text anybody meant to attach.
-    expect(readWorkspaceAttachments(message([textPayload("a\tb\r\nc")]))).not.toBeNull();
+    expect(readMessageAttachments(message([textPayload("a\tb\r\nc")]))).not.toBeNull();
   });
 
   it("refuses a lone surrogate, which has no UTF-8 encoding to preserve", () => {
-    expect(readWorkspaceAttachments(message([textPayload("broken \ud800 text")]))).toBeNull();
+    expect(readMessageAttachments(message([textPayload("broken \ud800 text")]))).toBeNull();
   });
 
   it("refuses a fifth text file and text past 128 KiB", () => {
     const four = [1, 2, 3, 4].map((index) => textPayload(`line ${index}\n`, `note-${index}.txt`));
 
-    expect(readWorkspaceAttachments(message(four))).not.toBeNull();
+    expect(readMessageAttachments(message(four))).not.toBeNull();
     expect(
-      readWorkspaceAttachments(message([...four, textPayload("one more\n", "note-5.txt")])),
+      readMessageAttachments(message([...four, textPayload("one more\n", "note-5.txt")])),
     ).toBeNull();
     expect(
-      readWorkspaceAttachments(message([textPayload("a".repeat(MAX_TEXT_TOTAL_BYTES))])),
+      readMessageAttachments(message([textPayload("a".repeat(MAX_TEXT_TOTAL_BYTES))])),
     ).not.toBeNull();
     expect(
-      readWorkspaceAttachments(message([textPayload("a".repeat(MAX_TEXT_TOTAL_BYTES + 1))])),
+      readMessageAttachments(message([textPayload("a".repeat(MAX_TEXT_TOTAL_BYTES + 1))])),
     ).toBeNull();
   });
 });

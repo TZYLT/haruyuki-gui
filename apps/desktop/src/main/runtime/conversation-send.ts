@@ -40,11 +40,11 @@ import {
   type CommandReply,
   type SendDisposition,
   type SendResult,
+  attachmentReceipt,
+  messagePayload,
+  type MessageAttachments,
 } from "@haruyuki/core";
-import type { WorkspaceMessageAttachments } from "../../shared/workspace-attachments.js";
 import type { ConversationCommandInvoker } from "./conversation.js";
-import { attachmentReceipt } from "./workspace-attachment-receipt.js";
-import { workspaceMessagePayload } from "./workspace-message-attachments.js";
 
 /**
  * The capability this module is the one to name.
@@ -88,7 +88,7 @@ export interface SendMessageRequest {
   readonly conversationId: string;
   /** The reader's text, verbatim. Surrounding whitespace is not trimmed away. */
   readonly text: string;
-  readonly files?: WorkspaceMessageAttachments;
+  readonly files?: MessageAttachments;
 }
 
 /**
@@ -128,7 +128,7 @@ export async function sendMessage(
         payload:
           request.files === undefined
             ? createMessagePayload(text)
-            : workspaceMessagePayload(text, request.files),
+            : messagePayload(text, request.files),
       },
       runtime: { agent_id: request.agentId, conversation_id: request.conversationId },
     });

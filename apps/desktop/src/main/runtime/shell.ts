@@ -12,6 +12,8 @@ import { app, dialog, shell, type BrowserWindow, type IpcMain } from "electron";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
+import type { MessageAttachments } from "@haruyuki/core";
+
 import type { CrashRecord } from "../crash/records.js";
 import { classifyStartFailure, type EngineStartFailureFacts } from "../home-conflict.js";
 import { desktopPaths, buildSpawnSpec, ensurePaths } from "../host-port.js";
@@ -55,7 +57,6 @@ import {
 } from "./home-settings.js";
 import { computeRuntimeLayout, type RuntimeLayout } from "./layout.js";
 import { resolveConversationWhileDialling } from "./pair-resolution.js";
-import type { WorkspaceMessageAttachments } from "../../shared/workspace-attachments.js";
 import { registerPageIpc, type PageIpcDeps } from "./page-ipc.js";
 import { showHomeDirectoryDialog } from "./settings-home-ipc.js";
 import { selectBundle } from "./selection.js";
@@ -260,7 +261,7 @@ export class RuntimeController implements RuntimeChannelHost {
   async send(
     text: string,
     target?: ConversationPair,
-    files?: WorkspaceMessageAttachments,
+    files?: MessageAttachments,
   ): Promise<SendResult> {
     const invoke = this.deps.commands;
 

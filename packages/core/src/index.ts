@@ -125,6 +125,8 @@ export * from "./session/capability-gate.js";
  */
 export * from "./conversation/history.js";
 export * from "./conversation/topics.js";
+export * from "./conversation/attachment-receipt.js";
+export * from "./conversation/attachments.js";
 export * from "./conversation/identity.js";
 export * from "./conversation/model.js";
 export * from "./conversation/send.js";
