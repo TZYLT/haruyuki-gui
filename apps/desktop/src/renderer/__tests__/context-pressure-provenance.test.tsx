@@ -70,6 +70,12 @@ import {
   type PageRegistry,
 } from "@haruyuki/ui";
 
+import {
+  CONTEXT_VIEW_FIXTURE,
+  CONTEXT_VIEW_FIXTURE_LIMIT,
+  CONTEXT_VIEW_FIXTURE_SHARE,
+  CONTEXT_VIEW_FIXTURE_TOKENS,
+} from "../../../../../packages/ui/src/page/context/test-fixtures.js";
 import { DesktopPageScope } from "../boundaries.js";
 import { agentIdsOfDirectory, pressureIsAttributable, pressureReadingOf } from "../context-view.js";
 import { desktopContextPage } from "../context-page-host.js";
@@ -78,21 +84,17 @@ import { deliverConversationFrame } from "../stores.js";
 /** One tab's panel id; the boundary derives its instance ids from it. */
 const TAB = "context-tab";
 
-/** The pressure the late frame carries; a number no local case could produce. */
-const REPORTED_TOKENS = 98_000;
-
-/** The frame's own value, as the core publishes it. */
-const VIEW = {
-  tokens: REPORTED_TOKENS,
-  limit: 200_000,
-  source: "agent-config" as const,
-  percentage: 49,
-  parts: null,
-  estimated: false,
-};
+/**
+ * The frame's own value, as the core publishes it.
+ *
+ * The shared fixture every shell test drives its body from: the wire's percentage
+ * contradicts its own figures, so a shell that forwarded the field would draw a
+ * different page from one that lets the body divide what it printed.
+ */
+const VIEW = CONTEXT_VIEW_FIXTURE;
 
 /** The typed text of one figure the ready state draws. */
-const TOKENS_TEXT = "98,000 tokens";
+const TOKENS_TEXT = CONTEXT_VIEW_FIXTURE_TOKENS;
 
 /** @param value a frame body @returns the frame as the bridge delivers it */
 function frame(body: Readonly<Record<string, unknown>>): string {
@@ -407,5 +409,22 @@ describe("a named conversation's pressure", () => {
 
     expect(page.getByTestId("context-share")).toBeTruthy();
     expect(page.getByText(TOKENS_TEXT)).toBeTruthy();
+  });
+
+  it("draws the same visible reading the editor panel draws from the shared fixture", () => {
+    // Both shells mount the shared body from this one fixture. The figures are
+    // deliberately inconsistent: the wire says 90%, `tokens / limit` is 30%, and
+    // neither shell may echo the field. Two per-shell fixtures could each pass
+    // while drawing different pages from the same reading.
+    const tab = mountTab(TAB, { agentId: "agent-b", conversationId: "conv-7" });
+
+    deliverPressure(`${TAB}:context`, "conv-7");
+
+    const page = within(tab.container);
+
+    expect(page.getByText(CONTEXT_VIEW_FIXTURE_TOKENS)).toBeTruthy();
+    expect(page.getByText(CONTEXT_VIEW_FIXTURE_LIMIT)).toBeTruthy();
+    expect(page.getByText(CONTEXT_VIEW_FIXTURE_SHARE)).toBeTruthy();
+    expect(page.queryByText("90%")).toBeNull();
   });
 });
