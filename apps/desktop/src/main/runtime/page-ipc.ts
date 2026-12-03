@@ -14,6 +14,9 @@
 import type { BrowserWindow, IpcMain } from "electron";
 import type { ConversationTarget } from "@haruyuki/core";
 
+import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
+import { createWorkspaceConversationCreator } from "./workspace-conversation-create.js";
+
 import type { RuntimeChannelHost } from "../../shared/runtime-channels.js";
 import { registerRuntimeChannels } from "../../shared/runtime-channels.js";
 import type { ConversationCommandInvoker } from "./conversation.js";
@@ -71,6 +74,26 @@ export function registerPageIpc(deps: PageIpcDeps): void {
     send: (text, target) => deps.send(text, target),
   });
   registerConversationListIpc(deps.ipc, deps.commands);
+  const creator =
+    deps.commands === undefined
+      ? null
+      : createWorkspaceConversationCreator({ invoke: deps.commands });
+  deps.ipc.handle(BRIDGE_CHANNEL_NAMES.conversationCreate, (event, request: unknown) => {
+    if (
+      event.sender !== deps.window.webContents ||
+      typeof request !== "object" ||
+      request === null ||
+      !("agentId" in request) ||
+      typeof request.agentId !== "string" ||
+      request.agentId.trim() === ""
+    ) {
+      return { ok: false, code: "failed", detail: "The conversation creation request is invalid." };
+    }
+    if (creator === null)
+      return { ok: false, code: "failed", detail: "The engine is unavailable." };
+    if ("retry" in request && request.retry === true) creator.refresh(request.agentId);
+    return creator.createOrReuse(request.agentId);
+  });
 
   registerDiagIpc({ ipc: deps.ipc, log: deps.log });
   registerApprovalAnswerIpc({

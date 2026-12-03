@@ -39,6 +39,15 @@ const ALLOWLIST = new Map([
   // are still checked against `capabilities.json`, so a misspelling stays red.
   ["apps/desktop/src/main/runtime/conversation.ts", ["agent.list", "conversation.list"]],
   ["apps/desktop/src/main/runtime/conversation-history.ts", ["message.list"]],
+  // Creating a conversation and recognising the empty one an agent already has
+  // is one product write path -- a create followed by the listing and message
+  // reads that decide whether it left a duplicate -- so the sequence lives in
+  // one module and names its three calls there. The names are checked against
+  // the table like every other entry.
+  [
+    "apps/desktop/src/main/runtime/workspace-conversation-create.ts",
+    ["conversation.create", "conversation.list", "message.list"],
+  ],
   // Stopping a turn is a click handler's job, and its reply is one sentence to
   // show: a generic dispatch here would mean every shell writing its own
   // reading of the reply. The name is checked against the table like the rest.

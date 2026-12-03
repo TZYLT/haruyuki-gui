@@ -74,6 +74,7 @@ describe("bridge channel names", () => {
         // One page of parsed conversation history; the parse is in the main process.
         BRIDGE_CHANNEL_NAMES.conversationHistory,
         BRIDGE_CHANNEL_NAMES.conversationList,
+        BRIDGE_CHANNEL_NAMES.conversationCreate,
         // The topic index, parsed in the main process for the same reason: a
         // divider is drawn from two fields of an engine block the renderer may not
         // read for itself.
