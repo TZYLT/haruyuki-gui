@@ -27,7 +27,9 @@
  * Why pinned rows are lifted and nothing else moves
  *   The engine's order is the one ordering this view does not own; the pins
  *   module owns the single derived rule. `activityAt` is read for the relative
- *   time only -- it is never a second sort key.
+ *   time only -- it is never a second sort key. The row limit the navigation
+ *   stops paging at bounds this whole tree, not only the pages behind it, so a
+ *   pin read outside them takes one of the places instead of adding one.
  */
 
 import type { ConversationListRow } from "@haruyuki/core";
@@ -36,6 +38,7 @@ import { createTranslator } from "@haruyuki/ui";
 import * as vscode from "vscode";
 
 import { COMMAND_OPEN_CONVERSATION, COMMAND_RECONNECT, VIEW_LAUNCHER } from "../shared/channels.js";
+import { WORKSPACE_CONVERSATION_ROW_LIMIT } from "./workspace-conversation-navigation.js";
 import type {
   WorkspaceConversationNavigation,
   WorkspaceConversationScope,
@@ -204,6 +207,12 @@ export interface ConversationTreeOptions {
   readonly onConnectionChanged?: (listener: () => void) => () => void;
   /** The live facts; absent means unread is unknown and no mark is drawn. */
   readonly live?: ConversationLiveSource;
+  /**
+   * The page-availability reason key for the search offer, used when this view
+   * cuts rows the navigation did not: the tree's row limit counts every row it
+   * draws, and the same one sentence explains both stops.
+   */
+  readonly searchReasonKey?: string;
   /** The editor's language; defaults to `vscode.env.language`. */
   readonly locale?: string;
   /** The clock the relative times are computed from; defaults to `Date.now`. */
@@ -459,16 +468,23 @@ export function createConversationTree(options: ConversationTreeOptions): Conver
 
   /**
    * The visible rows of one domain: the pins lifted by the pins module, then the
-   * navigation's rows in exactly the order the engine returned them.
+   * navigation's rows in exactly the order the engine returned them, cut to the
+   * row limit the whole tree shares.
+   *
+   * The limit counts the tree's rows, not the navigation's pages: a pin read
+   * outside the loaded pages is a row on screen like any other, so it takes one
+   * of the 500 places instead of making the list longer than its promise. The
+   * cut is a view decision only -- the navigation keeps the cursor and the page
+   * it would read next, so a later load still continues where the engine was.
    *
    * @param scope the current domain
    * @param state the navigation's state
-   * @returns the rows as this view draws them
+   * @returns the rows as this view draws them, and whether the limit left rows out
    */
   function visibleRows(
     scope: WorkspaceConversationScope,
     state: WorkspaceNavigationState,
-  ): readonly ConversationTreeRow[] {
+  ): { readonly rows: readonly ConversationTreeRow[]; readonly truncated: boolean } {
     const base = state.rows.filter((row) => row.agentId === scope.agentId);
     const ordered = orderConversationRows({
       scope,
@@ -476,8 +492,27 @@ export function createConversationTree(options: ConversationTreeOptions): Conver
       pinnedRows,
       pinOrder: options.pins.ids(scope),
     });
+    // Deduplicate on the same stable identity the element id uses: a pin and a
+    // page row naming one conversation are one row, and two agents' rows are
+    // never one row.
+    const unique: WorkspaceVisibleConversationRow[] = [];
+    const seen = new Set<string>();
 
-    return ordered.map((row) => toTreeRow(scope, row, state.generation));
+    for (const row of ordered) {
+      const key = conversationRowId(scope, row.conversationId);
+
+      if (seen.has(key)) continue;
+
+      seen.add(key);
+      unique.push(row);
+    }
+
+    const shown = unique.slice(0, WORKSPACE_CONVERSATION_ROW_LIMIT);
+
+    return {
+      rows: shown.map((row) => toTreeRow(scope, row, state.generation)),
+      truncated: shown.length < unique.length,
+    };
   }
 
   /**
@@ -656,8 +691,9 @@ export function createConversationTree(options: ConversationTreeOptions): Conver
     }
 
     const live = liveIndex(scope);
+    const visible = visibleRows(scope, state);
 
-    for (const row of visibleRows(scope, state)) {
+    for (const row of visible.rows) {
       const id = ROW_ID_PREFIX + conversationRowId(row.scope, row.conversationId);
 
       rows.set(id, row);
@@ -679,10 +715,13 @@ export function createConversationTree(options: ConversationTreeOptions): Conver
       );
     } else if (state.status === "loading" && state.rows.length === 0) {
       specs.push(noticeSpec(NOTICE_LOADING, t("page.frame.conversations.loading")));
-    } else if (state.searchRequired) {
-      // The list stopped at the row limit; another page is not offered, and the
-      // reason the page-availability module injected explains why.
-      const reason = translatedReason(state.searchReasonKey);
+    } else if (
+      state.searchRequired ||
+      visible.truncated ||
+      (visible.rows.length === WORKSPACE_CONVERSATION_ROW_LIMIT && state.hasMore)
+    ) {
+      // Both pagination and the pinned tree use the same search explanation.
+      const reason = translatedReason(state.searchReasonKey ?? options.searchReasonKey ?? null);
 
       specs.push(
         noticeSpec(NOTICE_SEARCH, t("page.workspace.search"), {

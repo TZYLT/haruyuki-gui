@@ -35,7 +35,11 @@ import { createPanelHost, type PanelLinkFactory, type PanelTitles } from "./host
 import { createStatusBar, type StatusBar } from "./host/status.js";
 import { createWorkspaceFeature } from "./host/workspace-feature.js";
 import { createConversationTreeCommands } from "./host/workspace-conversation-tree-commands.js";
-import { CONVERSATION_ACTION_REASONS, createWorkspaceCommands } from "./host/workspace-commands.js";
+import {
+  CONVERSATION_ACTION_REASONS,
+  PAGE_UNAVAILABLE_REASONS,
+  createWorkspaceCommands,
+} from "./host/workspace-commands.js";
 import { createWorkspaceFirstConversation } from "./host/workspace-first-conversation.js";
 import { OUTPUT_CHANNEL_NAME } from "./shared/channels.js";
 import { PANEL_PAGE_DECLARATIONS } from "./shared/panel-pages.js";
@@ -589,6 +593,7 @@ export function activate(context: vscode.ExtensionContext): void {
     read: workspace.readConversation,
     connection: controller.workspace.connection,
     onConnectionChanged: controller.workspace.onConnectionChanged,
+    searchReasonKey: PAGE_UNAVAILABLE_REASONS.search.reasonKey,
     live: workspace.live,
     log: (code, fields) => log.event(code, fields),
   });

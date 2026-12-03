@@ -10,187 +10,9 @@
  * read paths production does.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-/**
- * The editor side this file installs in place of `vscode`.
- *
- * Module-scoped and hoisted so the `vi.mock` factory can reach it before the
- * module under test is imported from it.
- */
-const editor = vi.hoisted(() => {
-  const state = {
-    /** Command id -> handler, as `registerCommand` wired them. */
-    handlers: new Map<string, (...args: unknown[]) => unknown>(),
-    /** Every `executeCommand`, in order: the commands a row or menu entry issued. */
-    executions: [] as { id: string; args: readonly unknown[] }[],
-    /** What the next input box answers; `undefined` means the reader dismissed it. */
-    input: undefined as string | undefined,
-    info: [] as string[],
-    warnings: [] as string[],
-    errors: [] as { message: string; items: readonly string[] }[],
-    /** What the next warning answers; `undefined` means dismissed. */
-    warningAnswer: undefined as string | undefined,
-    /** What the next error message answers. */
-    errorAnswer: undefined as string | undefined,
-    /** What the next quick pick answers; `undefined` means dismissed. */
-    pickAnswer: undefined as unknown,
-    picks: [] as { items: readonly unknown[]; options: unknown }[],
-    /** The provider the tree view was created with. */
-    provider: undefined as unknown,
-    visible: true,
-    visibilityListeners: new Set<() => void>(),
-    groups: [{ viewColumn: 1, activeTab: { label: "First" } }],
-    activeColumn: 1,
-    reset(): void {
-      state.handlers.clear();
-      state.executions.length = 0;
-      state.input = undefined;
-      state.info.length = 0;
-      state.warnings.length = 0;
-      state.errors.length = 0;
-      state.warningAnswer = undefined;
-      state.errorAnswer = undefined;
-      state.pickAnswer = undefined;
-      state.picks.length = 0;
-      state.provider = undefined;
-      state.visible = true;
-      state.visibilityListeners.clear();
-      state.groups = [{ viewColumn: 1, activeTab: { label: "First" } }];
-      state.activeColumn = 1;
-    },
-  };
-
-  return state;
-});
-
-vi.mock("vscode", () => {
-  class TreeItem {
-    id?: string;
-    label: unknown;
-    description?: string;
-    tooltip?: unknown;
-    contextValue?: string;
-    command?: unknown;
-    iconPath?: unknown;
-    collapsibleState: number;
-
-    constructor(label: unknown, collapsibleState: number) {
-      this.label = label;
-      this.collapsibleState = collapsibleState;
-    }
-  }
-
-  class ThemeIcon {
-    constructor(readonly id: string) {}
-  }
-
-  class EventEmitter<T> {
-    private readonly listeners = new Set<(value: T) => void>();
-
-    readonly event = (listener: (value: T) => void): { dispose: () => void } => {
-      this.listeners.add(listener);
-
-      return {
-        dispose: () => {
-          this.listeners.delete(listener);
-        },
-      };
-    };
-
-    fire(value: T): void {
-      for (const listener of [...this.listeners]) listener(value);
-    }
-
-    dispose(): void {
-      this.listeners.clear();
-    }
-  }
-
-  return {
-    TreeItem,
-    ThemeIcon,
-    EventEmitter,
-    TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
-    ViewColumn: { Beside: -2 },
-    env: { language: "en" },
-    commands: {
-      registerCommand(id: string, handler: (...args: unknown[]) => unknown) {
-        editor.handlers.set(id, handler);
-
-        return {
-          dispose: () => {
-            if (editor.handlers.get(id) === handler) editor.handlers.delete(id);
-          },
-        };
-      },
-      async executeCommand(id: string, ...args: unknown[]) {
-        editor.executions.push({ id, args });
-
-        return undefined;
-      },
-    },
-    window: {
-      createTreeView(id: string, options: { treeDataProvider: unknown }) {
-        editor.provider = options.treeDataProvider;
-
-        return {
-          get visible() {
-            return editor.visible;
-          },
-          onDidChangeVisibility(listener: () => void) {
-            editor.visibilityListeners.add(listener);
-
-            return {
-              dispose: () => {
-                editor.visibilityListeners.delete(listener);
-              },
-            };
-          },
-          dispose() {
-            editor.visibilityListeners.clear();
-          },
-        };
-      },
-      async showInputBox() {
-        return editor.input;
-      },
-      async showQuickPick(items: readonly unknown[], options?: unknown) {
-        editor.picks.push({ items, options });
-
-        return editor.pickAnswer;
-      },
-      async showInformationMessage(message: string) {
-        editor.info.push(message);
-
-        return undefined;
-      },
-      async showWarningMessage(message: string, ...rest: unknown[]) {
-        void rest;
-        editor.warnings.push(message);
-
-        return editor.warningAnswer;
-      },
-      async showErrorMessage(message: string, ...items: unknown[]) {
-        editor.errors.push({
-          message,
-          items: items.filter((item): item is string => typeof item === "string"),
-        });
-
-        return editor.errorAnswer;
-      },
-      tabGroups: {
-        get all() {
-          return editor.groups;
-        },
-        get activeTabGroup() {
-          return { viewColumn: editor.activeColumn };
-        },
-      },
-    },
-  };
-});
-
+import { conversationTreeEditor } from "./support/conversation-tree-editor.js";
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 
 import {
@@ -228,6 +50,7 @@ import {
   createEngine,
   createWorld,
   engineInstant,
+  generatedConversationId,
   refused,
   smallWorld,
   overflowWorld,
@@ -235,6 +58,8 @@ import {
   type FixtureEngine,
   type FixtureWorld,
 } from "./support/workspace-fixtures.js";
+
+const editor = conversationTreeEditor();
 
 /** The fixed instant every relative time is computed from. */
 const NOW = Date.parse("2026-03-01T00:00:00.000Z");
@@ -269,6 +94,25 @@ async function settle(rounds = 8): Promise<void> {
     await new Promise<void>((resolve) => {
       setTimeout(resolve, 0);
     });
+}
+
+/** Wait until a condition holds, so an async pin read is not guessed at. */
+async function waitFor(predicate: () => boolean, rounds = 200): Promise<void> {
+  for (let index = 0; index < rounds; index += 1) {
+    if (predicate()) return;
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+  }
+}
+
+/** Press "more" until the navigation holds `count` rows, or the pages run out. */
+async function loadUntil(harness: Harness, count: number): Promise<void> {
+  for (let index = 0; index < 20; index += 1) {
+    if (harness.navigation.state().rows.length >= count) return;
+    if (notice(harness, "notice:more") === undefined) return;
+    await harness.press("haruyuki.loadConversations", "more");
+  }
 }
 
 /** A pin store that keeps the document in memory. */
@@ -528,6 +372,7 @@ function createHarness(settings: HarnessSettings = {}): Harness {
         connectionListeners.delete(listener);
       };
     },
+    searchReasonKey: "page.search.unavailable",
     locale: "en",
     now: () => NOW,
     ...(live === undefined ? {} : { live: live.source }),
@@ -716,6 +561,150 @@ describe("the conversation tree", () => {
     expect(
       harness.engine.calls.filter((call) => call.capability === "conversation.list"),
     ).toHaveLength(listCalls);
+  });
+
+  it("shows 499 rows without the search offer", async () => {
+    const harness = createHarness({ world: createWorld(499) });
+
+    await harness.load();
+    await loadUntil(harness, 499);
+
+    expect(harness.navigation.state().rows).toHaveLength(499);
+    expect(harness.conversations()).toHaveLength(499);
+    expect(notice(harness, "notice:search")).toBeUndefined();
+  });
+
+  it("keeps the row limit at 500 with a pinned row inside it", async () => {
+    const harness = createHarness({ world: createWorld(500) });
+
+    await harness.load();
+    await loadUntil(harness, 500);
+
+    expect(
+      harness.pins.pin({ home: "/engine/home", agentId: AGENT_A_ID }, "conversation-0300"),
+    ).toBe(true);
+    await waitFor(() => labels(harness)[0] === "Conversation 0300");
+
+    expect(harness.conversations()).toHaveLength(500);
+    expect(labels(harness)[0]).toBe("Conversation 0300");
+    expect(new Set(harness.conversations().map((item) => item.id)).size).toBe(500);
+    expect(notice(harness, "notice:search")).toBeDefined();
+  });
+
+  it("counts a pin read outside the pages toward the 500-row limit", async () => {
+    const harness = createHarness({ world: createWorld(501) });
+
+    await harness.load();
+    await loadUntil(harness, 500);
+
+    expect(harness.navigation.state().rows).toHaveLength(500);
+    expect(harness.navigation.state().searchRequired).toBe(true);
+
+    expect(
+      harness.pins.pin({ home: "/engine/home", agentId: AGENT_A_ID }, "conversation-0001"),
+    ).toBe(true);
+    await waitFor(() => labels(harness)[0] === "Conversation 0001");
+
+    // The pin is older than the pages on screen, so its row is read by id and
+    // lifted; it takes one of the 500 places instead of adding a 501st row.
+    expect(harness.conversations()).toHaveLength(500);
+    expect(labels(harness)[0]).toBe("Conversation 0001");
+    expect(row(harness, "Conversation 0002")).toBeUndefined();
+    expect(notice(harness, "notice:search")?.description).toBe(
+      "Conversation search is not available in this version.",
+    );
+
+    // Cutting the view does not drop the saved pin: the document still names
+    // the conversation, and a refresh reads it back into the same place.
+    expect(harness.pins.ids({ home: "/engine/home", agentId: AGENT_A_ID })).toEqual([
+      "conversation-0001",
+    ]);
+
+    await harness.navigation.refresh();
+    await waitFor(() => labels(harness)[0] === "Conversation 0001");
+
+    expect(harness.conversations()).toHaveLength(51);
+    expect(harness.pins.ids({ home: "/engine/home", agentId: AGENT_A_ID })).toEqual([
+      "conversation-0001",
+    ]);
+  });
+
+  it("counts an outside pin and a pinned page row once each", async () => {
+    const harness = createHarness({ world: createWorld(501) });
+
+    await harness.load();
+    await loadUntil(harness, 500);
+
+    const scope = { home: "/engine/home", agentId: AGENT_A_ID };
+
+    expect(harness.pins.pin(scope, "conversation-0300")).toBe(true);
+    expect(harness.pins.pin(scope, "conversation-0001")).toBe(true);
+    await waitFor(() => labels(harness)[0] === "Conversation 0300");
+
+    expect(harness.conversations()).toHaveLength(500);
+    expect(
+      harness.conversations().filter((item) => labelOf(item) === "Conversation 0300"),
+    ).toHaveLength(1);
+    expect(labels(harness).slice(0, 2)).toEqual(["Conversation 0300", "Conversation 0001"]);
+    expect(row(harness, "Conversation 0002")).toBeUndefined();
+  });
+
+  it("switches to the search explanation at 500 visible rows before pagination is exhausted", async () => {
+    const harness = createHarness({ world: createWorld(501) });
+    await harness.load();
+    await loadUntil(harness, 450);
+    const scope = { home: "/engine/home", agentId: AGENT_A_ID };
+    for (let index = 0; index < 50; index += 1) {
+      harness.pins.pin(scope, generatedConversationId(index));
+    }
+    await waitFor(() => harness.conversations().length === 500);
+    expect(harness.navigation.state().rows).toHaveLength(450);
+    expect(harness.navigation.state().hasMore).toBe(true);
+    expect(harness.conversations()).toHaveLength(500);
+    expect(notice(harness, "notice:search")?.description).toBe(
+      "Conversation search is not available in this version.",
+    );
+    expect(notice(harness, "notice:more")).toBeUndefined();
+  });
+
+  it("offers the same search reason when off-page pins alone overflow the view", async () => {
+    const harness = createHarness({ world: createWorld(501) });
+
+    await harness.load();
+    await loadUntil(harness, 450);
+
+    const scope = { home: "/engine/home", agentId: AGENT_A_ID };
+    const cursorBeforePins = harness.navigation.state().next;
+
+    expect(cursorBeforePins).not.toBeNull();
+
+    for (let index = 0; index < 51; index += 1)
+      harness.pins.pin(scope, generatedConversationId(index));
+
+    await waitFor(() => notice(harness, "notice:search") !== undefined);
+
+    expect(harness.navigation.state().rows).toHaveLength(450);
+    expect(harness.navigation.state().searchRequired).toBe(false);
+    expect(harness.navigation.state().next).toBe(cursorBeforePins);
+    expect(harness.conversations()).toHaveLength(500);
+    expect(notice(harness, "notice:search")?.description).toBe(
+      "Conversation search is not available in this version.",
+    );
+
+    // The view's truncation is not a paging decision: the engine cursor is
+    // still the one the pages left, and the next page still loads.
+    const listCalls = harness.engine.calls.filter(
+      (call) => call.capability === "conversation.list",
+    ).length;
+
+    await harness.press("haruyuki.loadConversations", "more");
+
+    expect(
+      harness.engine.calls.filter((call) => call.capability === "conversation.list"),
+    ).toHaveLength(listCalls + 1);
+    expect(harness.navigation.state().rows).toHaveLength(500);
+    expect(harness.navigation.state().next).toBeNull();
+    expect(harness.conversations()).toHaveLength(500);
   });
 
   it("lifts a pinned conversation and restores the engine order when unpinned", async () => {
