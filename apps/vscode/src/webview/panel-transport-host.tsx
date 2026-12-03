@@ -51,6 +51,7 @@ import type { CommandReply } from "@haruyuki/core";
 import { classifyReloadReply } from "../shared/reload-result.js";
 import { webviewApi } from "./bridge.js";
 import { createPanelCompaction } from "./panel-compaction.js";
+import { createPanelContextLimit } from "./panel-context-limit.js";
 import { createPanelContextPending } from "./panel-context-pending.js";
 import { createPanelModel } from "./panel-model.js";
 import type { SessionViewsSnapshot, SessionViewsStore } from "./session-views.js";
@@ -335,6 +336,54 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
 
   useEffect(() => () => contextPending?.dispose(), [contextPending]);
 
+  /**
+   * The model catalogue's own window, when the page's reading names it.
+   *
+   * The context view says which layer supplied the limit; when that layer is the
+   * catalogue the limit *is* the model's default, which is the number a reset
+   * restores. Any other source hides it -- an override or an agent's setting says
+   * what this conversation uses, not what the model offers -- and the page then
+   * refuses a reset rather than guessing one. Read as a number through the
+   * store's subscription so a frame that does not move it cannot rebuild the
+   * transport under a write that is still running.
+   */
+  const defaultWindow = useSyncExternalStore(
+    views.subscribe,
+    (): number | null => {
+      const reading = views.getSnapshot().context;
+
+      return reading.status === "ready" &&
+        reading.view.source === "model-catalog" &&
+        reading.view.limit !== null
+        ? reading.view.limit
+        : null;
+    },
+    (): number | null => null,
+  );
+
+  /**
+   * This document's context-window write, once the host resolved a binding.
+   *
+   * Built per binding rather than per document for the same reason as the model
+   * control: a different agent or conversation is a different scope, and a late
+   * answer to the previous pair's write must not settle a write made for the new
+   * one. With no binding there is no write, and the page reports that it is not
+   * wired here rather than sending the line as a message the engine would read as
+   * prose.
+   */
+  const contextLimit = useMemo(() => {
+    if (agentId === null || props.conversationId === null) return undefined;
+
+    return createPanelContextLimit({
+      post: postRaw,
+      agentId,
+      conversationId: props.conversationId,
+      ...(defaultWindow === null ? {} : { defaultWindow }),
+    });
+  }, [agentId, props.conversationId, defaultWindow]);
+
+  useEffect(() => () => contextLimit?.dispose(), [contextLimit]);
+
   useEffect(() => {
     // The answer to a send, or to a draft read. One listener for both because a
     // panel has one page and the kinds do not overlap. Compaction replies are
@@ -355,6 +404,10 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
       // The pending-prefix family names one of its own requests or nothing, so the
       // reader is offered every message and refuses the ones it does not own.
       contextPending?.receive(data);
+
+      // The context-window family does the same; a message of either family is
+      // ignored by the other.
+      contextLimit?.receive(data);
 
       if (
         kind === "conversation.model.result" ||
@@ -448,7 +501,7 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
     return () => {
       globalThis.removeEventListener?.("message", onMessage);
     };
-  }, [compaction, contextPending, model, share]);
+  }, [compaction, contextLimit, contextPending, model, share]);
 
   useEffect(() => () => compaction.dispose(), [compaction]);
 
@@ -654,6 +707,7 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
       reload,
       ...(model === undefined ? {} : { model: model.transport }),
       ...(contextPending === undefined ? {} : { contextPending: contextPending.transport }),
+      ...(contextLimit === undefined ? {} : { contextLimit: contextLimit.transport }),
       ...(files === undefined ? {} : { files }),
       liveDrafts: true,
     }),
@@ -667,6 +721,7 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
       reload,
       model,
       contextPending,
+      contextLimit,
       files,
     ],
   );
