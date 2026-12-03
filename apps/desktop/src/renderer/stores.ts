@@ -21,6 +21,10 @@ import type { RuntimeDraftHome } from "../shared/runtime.js";
 import { DEFAULT_LAYOUT } from "./default-layout.js";
 import { reportDiagnostic } from "./diagnostics.js";
 import { createLiveFeedStore } from "./live-feed-store.js";
+import {
+  createWorkspaceAgentLayoutController,
+  type WorkspaceAgentLayoutFence,
+} from "./workspace-agent-layout.js";
 
 /**
  * The latest layout the frame should show.
@@ -40,22 +44,173 @@ export let layoutView: { readonly doc: LayoutDoc; readonly revision: number } = 
 };
 const layoutListeners = new Set<() => void>();
 let layoutReceiver = publishLayout;
+/** The shell's persist verb, once it has one; the controller never reaches the bridge. */
+let layoutSave: ((doc: LayoutDoc) => void) | null = null;
 
-export function receiveLayout(doc: LayoutDoc, revision: number): void {
-  layoutReceiver(doc, revision);
+/**
+ * Install the shell's layout write so an activation or a migration can land.
+ *
+ * The controller is built where the document is read, before the window that
+ * owns the writer mounts. A callback rather than a captured writer keeps the
+ * dependency pointing one way: the store asks to save, the shell decides how.
+ *
+ * @param save persists one sanitized document
+ * @returns a disposer that only removes this save
+ */
+export function installWorkspaceAgentLayoutSave(save: (doc: LayoutDoc) => void): () => void {
+  layoutSave = save;
+
+  return () => {
+    if (layoutSave === save) layoutSave = null;
+  };
 }
 
+/**
+ * The per-agent layout controller.
+ *
+ * The active agent's layout stays in `layoutView.doc`; the rest travel in its
+ * `extras`. The controller adds the home dimension, the activation generation
+ * and the write fence, so a document written for one agent cannot land in the
+ * layout the window has switched to since.
+ */
+const agentLayouts = createWorkspaceAgentLayoutController({
+  initialDoc: layoutView.doc,
+  initialRevision: layoutView.revision,
+  defaultDoc: DEFAULT_LAYOUT,
+  home: () => runtimeDraftHome?.home ?? null,
+  conversation: () => {
+    const pair = runtimeConversationIdentity;
+
+    if (pair === null || pair === undefined) return null;
+
+    // The pair is attributed to the home that was standing when it was published.
+    // A status that names a new home publishes that home first, so a pair can
+    // only be handed to the layout of the home it belongs to: two homes allocate
+    // their own agent ids, and the same id under the previous home is a different
+    // agent whose conversation this one must never borrow.
+    if (
+      runtimeConversationHome !== null &&
+      runtimeDraftHome !== null &&
+      runtimeConversationHome !== runtimeDraftHome.home
+    ) {
+      return null;
+    }
+
+    return { agentId: pair.agentId, conversationId: pair.conversationId };
+  },
+  sanitize: stripDerivedConversationParams,
+  liveTabProps: { carry: carryTransientTabProps, clear: clearTransientTabProps },
+  onChange(doc, revision) {
+    layoutView = { doc, revision };
+    for (const listener of layoutListeners) listener();
+  },
+  onSaveRequest: (doc) => layoutSave?.(doc),
+});
+
+/**
+ * Adopt a document the layout store pushed, then hand the same view to the
+ * writer that installed a receiver.
+ *
+ * The controller runs first because it is what reads the bundle's own marker: a
+ * document loaded at startup names the home and agent its root belongs to, and
+ * only after that has been adopted can the writer's revision guard be trusted to
+ * compare like with like.
+ *
+ * @param doc the document the layout channel delivered
+ * @param revision its revision
+ */
+export function receiveLayout(doc: LayoutDoc, revision: number): void {
+  agentLayouts.receive(doc, revision);
+
+  const view = agentLayouts.view();
+
+  layoutReceiver(view.doc, view.revision);
+}
+
+/**
+ * Install the layout receiver the channel's pushes go through.
+ *
+ * @param receiver the writer's receive, or a test's own sink
+ * @returns a disposer that only removes this receiver
+ */
 export function installLayoutReceiver(receiver: typeof publishLayout): () => void {
   layoutReceiver = receiver;
+
   return () => {
     if (layoutReceiver === receiver) layoutReceiver = publishLayout;
   };
 }
 
-/** Replace the view and wake the frame; identical docs only move the revision. */
+/** Replace the view and wake the frame; an in-process write joins the active agent. */
 export function publishLayout(doc: LayoutDoc, revision: number): void {
-  layoutView = { doc, revision };
-  for (const listener of layoutListeners) listener();
+  agentLayouts.publish(doc, revision);
+}
+
+/** The fence a write produced by this render must carry. */
+export function workspaceAgentLayoutFence(): WorkspaceAgentLayoutFence {
+  return agentLayouts.fence();
+}
+
+/** The agent whose layout the document's root holds, or null before one is keyed. */
+export function activeWorkspaceAgentId(): string | null {
+  return agentLayouts.activeAgentId();
+}
+
+/** The canonical home the root was keyed under, or null before one is active. */
+export function activeWorkspaceAgentHome(): string | null {
+  return agentLayouts.activeHome();
+}
+
+/**
+ * Point the workspace at one agent.
+ *
+ * An automatic move: a runtime pair or a directory read that names an agent may
+ * suggest one, but it never outranks a choice the reader made in the header.
+ *
+ * @param agentId the agent the caller wants shown
+ * @returns the new view, or null when nothing moved yet
+ */
+export function activateWorkspaceAgentLayout(agentId: string | null): LayoutDoc | null {
+  return agentLayouts.activate(agentId);
+}
+
+/**
+ * Point the workspace at one agent because the reader chose it.
+ *
+ * @param agentId the agent the header row named
+ * @returns the new view, or null when the workspace was already there
+ */
+export function selectWorkspaceAgentLayout(agentId: string | null): LayoutDoc | null {
+  return agentLayouts.select(agentId);
+}
+
+/**
+ * Store one frame write when its fence still describes the active workspace.
+ *
+ * @param next the document the frame produced
+ * @param fence the home, agent and generation that produced it
+ * @returns the merged view, or null when the write belongs to another workspace
+ */
+export function commitWorkspaceAgentLayout(
+  next: LayoutDoc,
+  fence: WorkspaceAgentLayoutFence,
+): LayoutDoc | null {
+  return agentLayouts.commit(next, fence);
+}
+
+/**
+ * Drop the one-shot props from the live document.
+ *
+ * Called by the page that answered the request: the compaction panel is the
+ * conversation page's own state, and the params that asked for it belong to this
+ * mount only. The saved document never carried them -- the save path strips them
+ * and the controller stores sanitized entries -- so this is purely the live
+ * half, and it never asks for a save.
+ *
+ * @returns the cleaned live document, or `null` when there was nothing to drop
+ */
+export function consumeTransientConversationParams(): LayoutDoc | null {
+  return agentLayouts.clearLiveTabProps();
 }
 
 /** @param listener called after each layout push @returns unsubscribe */
@@ -77,11 +232,55 @@ export function subscribeLayout(listener: () => void): () => void {
  * runtime's settled answer that there is no conversation to read.
  */
 export let runtimeConversationIdentity: ConversationIdentity | null | undefined = undefined;
+/**
+ * The engine home the published pair belongs to.
+ *
+ * A status that names a home and a pair describes one engine: the pair is that
+ * home's conversation. Remembering which home was standing when the pair was
+ * published is what keeps two homes' agent ids apart, because the id alone
+ * cannot tell them apart.
+ */
+export let runtimeConversationHome: string | null = null;
 const runtimeConversationListeners = new Set<() => void>();
 
 /** Replace the pair and wake the feed host. */
 export function publishRuntimeConversation(identity: ConversationIdentity | null): void {
+  const previous = runtimeConversationIdentity;
+  const previousHome = runtimeConversationHome;
+  const homeNow = runtimeDraftHome?.home ?? null;
+
+  // A ready status can be pushed more than once for the same pair -- at startup,
+  // after the first send, when the home comes up. The value has not changed, so
+  // neither the feed nor the workspace may be rebuilt for it: notifying would
+  // reset the scroll and the pages a reader is using, and activating would drag
+  // a reader who switched agents back to the pair the run started with. A pair
+  // that names the same ids under a *different* home is not the same answer,
+  // because the home is the other half of its identity.
+  if (
+    identity !== null &&
+    previous !== null &&
+    previous !== undefined &&
+    previous.agentId === identity.agentId &&
+    previous.conversationId === identity.conversationId &&
+    previousHome === homeNow
+  ) {
+    return;
+  }
+
+  runtimeConversationHome = homeNow;
   runtimeConversationIdentity = identity;
+
+  // The runtime's pair is the window's own statement of which agent it is
+  // bound to, so it is also the statement that moves the layout to that agent's
+  // workspace. A settled "no conversation" names no agent and moves nothing.
+  //
+  // When the key did not move -- the same agent kept its workspace -- the pair
+  // still changed, so the live view has to be rebuilt from it; otherwise a tab
+  // that follows the window keeps painting the conversation it held before.
+  if (identity !== null && agentLayouts.activate(identity.agentId) === null) {
+    agentLayouts.refresh();
+  }
+
   for (const listener of runtimeConversationListeners) listener();
 }
 
@@ -108,6 +307,12 @@ const runtimeDraftHomeListeners = new Set<() => void>();
 /** Replace the scope and wake every draft page. */
 export function publishRuntimeDraftHome(scope: RuntimeDraftHome | null): void {
   runtimeDraftHome = scope;
+
+  // The home token is the first half of every agent layout key. A run that has
+  // not named a home yet cannot key one, so activation is deferred; the moment a
+  // home is activated is the moment the layout it will present can be chosen.
+  agentLayouts.setHome(scope?.home ?? null);
+
   for (const listener of runtimeDraftHomeListeners) listener();
 }
 
@@ -229,6 +434,124 @@ const DERIVED_TAB_PROPS: readonly string[] = ["conversationId", "agentId", "foll
  */
 const TRANSIENT_TAB_PROPS: readonly string[] = ["compaction"];
 
+/** Options of {@link stripDerivedConversationParams}. */
+export interface StripConversationParamsOptions {
+  /**
+   * Keep the one-shot request props.
+   *
+   * The live document is what a page answers its request from; only the save
+   * path drops the request. A caller that saves leaves this unset.
+   */
+  readonly keepTransient?: boolean;
+}
+
+/** Collect one tab's one-shot props, if it carries any. */
+function transientPropsOf(node: LayoutNode, into: Map<string, Record<string, unknown>>): void {
+  if (node.type === "split") {
+    for (const child of node.children) transientPropsOf(child, into);
+
+    return;
+  }
+
+  for (const tab of node.tabs) {
+    const props = tab.props;
+
+    if (props === undefined) continue;
+
+    const carried: Record<string, unknown> = {};
+
+    for (const key of TRANSIENT_TAB_PROPS) {
+      if (Object.hasOwn(props, key)) carried[key] = props[key];
+    }
+
+    if (Object.keys(carried).length > 0) into.set(tab.tabId, carried);
+  }
+}
+
+/** Apply one tab-level transform to every tab of a tree, keeping shared references. */
+function mapTabs(node: LayoutNode, transform: (tab: LayoutTab) => LayoutTab): LayoutNode {
+  if (node.type === "split") {
+    const children = node.children.map((child) => mapTabs(child, transform));
+
+    return children.some((child, index) => child !== node.children[index])
+      ? { ...node, children }
+      : node;
+  }
+
+  const tabs = node.tabs.map(transform);
+
+  return tabs.some((tab, index) => tab !== node.tabs[index]) ? { ...node, tabs } : node;
+}
+
+/**
+ * Re-attach the one-shot props a frame wrote onto the live document.
+ *
+ * The controller stores a sanitized entry so the request never reaches the file;
+ * this is how the same write keeps the request in the document the frame paints.
+ * Tabs are matched by id, because the rebuild may have re-filled a derived pair
+ * or a title without touching the tab's identity.
+ *
+ * @param shown the rebuilt live document
+ * @param source the document the frame wrote
+ * @returns `shown` with the request props, or the same reference when there is none
+ */
+export function carryTransientTabProps(shown: LayoutDoc, source: LayoutDoc): LayoutDoc {
+  const carried = new Map<string, Record<string, unknown>>();
+
+  transientPropsOf(source.root, carried);
+
+  if (carried.size === 0) return shown;
+
+  const root = mapTabs(shown.root, (tab) => {
+    const extra = carried.get(tab.tabId);
+
+    return extra === undefined ? tab : { ...tab, props: { ...(tab.props ?? {}), ...extra } };
+  });
+
+  return root === shown.root ? shown : { ...shown, root };
+}
+
+/**
+ * Remove the one-shot props from the live document.
+ *
+ * The page that answered the request has spent it; a remount, a restore or a
+ * later frame write must not ask again.
+ *
+ * @param doc the live document
+ * @returns the document without the request; the same reference when it carried none
+ */
+export function clearTransientTabProps(doc: LayoutDoc): LayoutDoc {
+  const root = mapTabs(doc.root, (tab) => {
+    if (tab.props === undefined) return tab;
+
+    const props: Record<string, unknown> = {};
+    let removed = false;
+
+    for (const [key, value] of Object.entries(tab.props)) {
+      if (TRANSIENT_TAB_PROPS.includes(key)) {
+        removed = true;
+        continue;
+      }
+
+      props[key] = value;
+    }
+
+    if (!removed) return tab;
+
+    if (Object.keys(props).length === 0) {
+      const bare = { ...tab };
+
+      delete bare.props;
+
+      return bare;
+    }
+
+    return { ...tab, props };
+  });
+
+  return root === doc.root ? doc : { ...doc, root };
+}
+
 /**
  * Remove the window's derived conversation props, on the way in or out of the file.
  *
@@ -245,13 +568,21 @@ const TRANSIENT_TAB_PROPS: readonly string[] = ["compaction"];
  *
  * A one-shot request is not a choice either. It is dropped from every conversation
  * tab, following the window or pinned, because replaying it after a restart would
- * ask the engine for something the reader did not.
+ * ask the engine for something the reader did not. The live document is the
+ * exception: the page answers the request from there, so the caller that paints
+ * it asks for {@link StripConversationParamsOptions.keepTransient}, and only the
+ * save path performs the drop.
  *
  * @param doc the layout document, filled or not
+ * @param options whether the live document's one-shot request props are kept
  * @returns the document without derived props; the same reference when it carries
  *   none, so a save does not hand the frame a document that merely looks new
  */
-export function stripDerivedConversationParams(doc: LayoutDoc): LayoutDoc {
+export function stripDerivedConversationParams(
+  doc: LayoutDoc,
+  options?: StripConversationParamsOptions,
+): LayoutDoc {
+  const keepTransient = options?.keepTransient === true;
   const stripTab = (tab: LayoutTab): LayoutTab => {
     if (tab.pageId !== CONVERSATION_PAGE_ID || tab.props === undefined) return tab;
 
@@ -260,7 +591,12 @@ export function stripDerivedConversationParams(doc: LayoutDoc): LayoutDoc {
     const props: Record<string, unknown> = {};
 
     for (const [key, value] of Object.entries(tab.props)) {
-      if (TRANSIENT_TAB_PROPS.includes(key) || (derived && DERIVED_TAB_PROPS.includes(key))) {
+      const transient = TRANSIENT_TAB_PROPS.includes(key);
+
+      if (
+        (transient && !keepTransient) ||
+        (!transient && derived && DERIVED_TAB_PROPS.includes(key))
+      ) {
         stripped = true;
         continue;
       }
@@ -281,20 +617,7 @@ export function stripDerivedConversationParams(doc: LayoutDoc): LayoutDoc {
     return { ...tab, props };
   };
 
-  const stripNode = (node: LayoutNode): LayoutNode => {
-    if (node.type === "panel") {
-      const tabs = node.tabs.map(stripTab);
-
-      return tabs.some((tab, index) => tab !== node.tabs[index]) ? { ...node, tabs } : node;
-    }
-
-    const children = node.children.map(stripNode);
-
-    return children.some((child, index) => child !== node.children[index])
-      ? { ...node, children }
-      : node;
-  };
-
+  const stripNode = (node: LayoutNode): LayoutNode => mapTabs(node, stripTab);
   const root = stripNode(doc.root);
 
   return root === doc.root ? doc : { ...doc, root };

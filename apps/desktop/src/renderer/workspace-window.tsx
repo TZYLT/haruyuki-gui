@@ -21,6 +21,13 @@ import { frameRegistry } from "./frame-registry.js";
 import { runtimeGate } from "./runtime-wiring.js";
 import { openConversationPage, openSettingsPage } from "./settings-page-host.js";
 import {
+  activateWorkspaceAgentLayout,
+  commitWorkspaceAgentLayout,
+  selectWorkspaceAgentLayout,
+  stripDerivedConversationParams,
+  workspaceAgentLayoutFence,
+} from "./stores.js";
+import {
   defaultWorkspaceRailLayout,
   STRUCTURE_CARD_ID,
   readWorkspaceRailLayout,
@@ -154,7 +161,56 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
   const t = useT();
   const { doc, revision, startRequest, save, saveFailed, retrySave, loadConversations } = props;
   const nav = useWorkspaceNavigation(props.initialAgentId);
+  const agentId = nav.agentId;
+  // The fence this render's frame writes against. It is read as a value, not a
+  // ref: a write produced by this frame's instance must be dropped when the
+  // window has moved to another agent or home since the frame was rendered.
+  const fence = workspaceAgentLayoutFence();
+  // The rails are stored against the pair the layout is keyed by: the canonical
+  // home token beside the agent id. Reading them through the fence rather than
+  // through the header's selection keeps the two surfaces on one key -- two homes
+  // can host an agent with the same id, and the rails must follow the layout the
+  // reader is actually looking at. The header's agent is the fallback for the
+  // first render, before the activation effect has keyed the layout: reading the
+  // global value once and then the agent's own would be a second answer for a
+  // scope the window is not showing yet.
   const prefs = useRailPreferences(shellBridge);
+  /**
+   * Store one layout change under the workspace that is active *now*.
+   *
+   * For the window's own actions (a settings open, a rail change, a reset) the
+   * active workspace is the one the action belongs to; the live fence is what
+   * commits it. A write produced by a frame instance instead goes through the
+   * fence it was rendered under, which is what stops a late frame event from
+   * landing in the workspace the reader switched to.
+   */
+  const saveLayout = (next: LayoutDoc): Promise<boolean> => {
+    const applied = commitWorkspaceAgentLayout(next, workspaceAgentLayoutFence());
+
+    // The committed document is the live one: it is what the frame paints, and it
+    // may carry a one-shot request a page is answering. The save boundary is the
+    // only place that request is dropped, so the file never replays it.
+    return applied === null
+      ? Promise.resolve(false)
+      : save(stripDerivedConversationParams(applied));
+  };
+  const saveFrameLayout = (next: LayoutDoc): void => {
+    const applied = commitWorkspaceAgentLayout(next, fence);
+
+    if (applied !== null) void save(stripDerivedConversationParams(applied));
+  };
+  // The header's choice moves the frame to that agent's own workspace. The
+  // activation is synchronous so the very next render paints the right layout;
+  // the controller persists it through the shell's installed save.
+  const selectAgent = (nextAgentId: string): void => {
+    nav.select(nextAgentId);
+    selectWorkspaceAgentLayout(nextAgentId);
+  };
+  // A selection the header did not make -- the first directory read, or a pair
+  // the runtime bound -- still has to reach its workspace.
+  useEffect(() => {
+    if (agentId !== null) activateWorkspaceAgentLayout(agentId);
+  }, [agentId]);
   const [dragChannel] = useState(createWorkspaceRailDragChannel);
   const [openOverlay, setOverlay] = useState<"none" | "about" | "command-palette">("none");
   // Which first-run posture the reader closed, if any. The answer itself, not a
@@ -180,7 +236,7 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
 
   const { create } = nav;
   const openConversation = (scope: { agentId: string; conversationId: string }) =>
-    openConversationPage((next) => void save(next), scope);
+    openConversationPage((next) => void saveLayout(next), scope);
   useEffect(() => {
     if (startRequest === null) return;
 
@@ -209,7 +265,7 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
     void create(startRequest.agentId, openConversation);
   }, [startRequest]);
 
-  const openSettings = () => openSettingsPage((next) => void save(next));
+  const openSettings = () => openSettingsPage((next) => void saveLayout(next));
   const openDiagnostics =
     shellBridge === undefined
       ? undefined
@@ -220,7 +276,7 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
         };
 
   async function reset(): Promise<void> {
-    const [saved, stored] = await Promise.all([save(resetDocument(doc)), prefs.reset()]);
+    const [saved, stored] = await Promise.all([saveLayout(resetDocument(doc)), prefs.reset()]);
     setResetFailed(!saved || !stored);
   }
 
@@ -353,9 +409,6 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
     resizeRail: t("page.workspace.resizeSidebar"),
     hiddenCards: t("page.workspace.hiddenCards"),
   };
-  // The bar shows only the agent: its name, its description and its icon when
-  // the data has them, plus a retry when the read failed. Starting a
-  // conversation and the agent's history stay on the rail's structure card.
   const switcherCopy: AgentSwitcherCopy = {
     label: t("page.workspace.agents"),
     selectLabel: t("page.workspace.agentSelect"),
@@ -386,7 +439,7 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
           <WorkspaceAgentSwitcher
             snapshot={nav.snapshot}
             copy={switcherCopy}
-            onSelect={nav.select}
+            onSelect={selectAgent}
             onRetry={nav.refreshAgents}
           />
         }
@@ -415,10 +468,18 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
       )}
       <DraftShareBoundary>
         <AppFrame
+          // One frame instance per workspace: a dock rebuilt for another agent or
+          // another engine home must not keep the previous frame's page instances
+          // alive, because a late event from one of them would be produced by a
+          // frame this window no longer shows. The home is part of the identity
+          // because two homes can host the same agent id -- and their layouts can
+          // be identical down to the tab ids, which is exactly the case a document
+          // comparison cannot tell apart.
+          key={`${fence.home ?? ""}\u0000${agentId ?? ""}`}
           registry={frameRegistry}
           doc={doc}
           revision={revision}
-          onLayoutChange={(next) => void save(next)}
+          onLayoutChange={saveFrameLayout}
           pageScope={DesktopPageScope}
           loadConversations={loadConversations}
           workspace={{
@@ -442,7 +503,7 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
                         };
                         const result = writeWorkspaceRailLayout(doc.extras, next);
                         if (result.status === "written")
-                          void save({ ...doc, extras: result.extras });
+                          void saveLayout({ ...doc, extras: result.extras });
                       },
                     })}
                 labels={railLabels}
@@ -461,7 +522,7 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
                 onLayoutChange={(next) => {
                   const result = writeWorkspaceRailLayout(doc.extras, next);
                   if (result.status !== "written") return;
-                  void save({ ...doc, extras: result.extras });
+                  void saveLayout({ ...doc, extras: result.extras });
                   // Moving the structure group into a hidden rail reveals that
                   // rail: the whole navigation would otherwise disappear with
                   // the card. This is the preference owner's existing rule and

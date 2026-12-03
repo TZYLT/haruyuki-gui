@@ -6,19 +6,26 @@
  *   Every rail row hands the frame a conversation pair and nothing else, so the
  *   tab it opens falls back to the tail of the conversation id. A listed
  *   conversation called "Release notes" therefore appeared as
- *   `Conversation · sation-1`, and the two agents' `default` conversations --
- *   both unnamed, both ending in `default` -- produced two tabs reading exactly
- *   `Conversation · default`, which a reader cannot tell apart.
+ *   `Conversation · sation-1`, and an agent's unnamed `default` conversation --
+ *   one that ends in `default` -- read `Conversation · default`, which names
+ *   neither the conversation nor the agent it belongs to.
  *
  * What these cases pin
  *   The rail's own row already draws the title the engine listed, so the test
  *   follows one press all the way to the dock: the tab's drawn title, and the
  *   params the layout document stores for it. The unnamed default keeps its
- *   existing "Primary conversation" name but gains the agent it belongs to,
- *   which is what makes the two tabs distinguishable without inventing a
- *   conversation name nobody reported. A conversation the engine has not named
- *   keeps the unnamed state instead of gaining a fabricated one, and opening
- *   the same named conversation twice still finds the tab already open.
+ *   existing "Primary conversation" name but gains the agent it belongs to. A
+ *   conversation the engine has not named keeps the unnamed state instead of
+ *   gaining a fabricated one, and opening the same named conversation twice
+ *   still finds the tab already open.
+ *
+ *   Each agent now has its own workspace, keyed by the activated home and the
+ *   agent, so the two agents' defaults do not share one tab strip: the case at
+ *   the end switches between them and checks that each sees its own tab and that
+ *   switching back restores the one it had. The window is mounted over the live
+ *   layout store here for the same reason the shell subscribes to it -- the frame
+ *   is keyed by the active agent, and a switch mounts a fresh dock over the
+ *   document that agent owns.
  *
  * Why the real window and the real dock
  *   The title crosses three seams -- the rail, the frame's open action and the
@@ -29,6 +36,7 @@
  */
 
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { useSyncExternalStore } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { en, LocaleProvider } from "@haruyuki/ui";
@@ -144,7 +152,14 @@ vi.mock("../boot.js", () => ({
 }));
 
 import { DEFAULT_LAYOUT } from "../default-layout.js";
-import { deliverConversationFrame, publishLayout, publishRuntimeConversation } from "../stores.js";
+import {
+  deliverConversationFrame,
+  layoutView,
+  publishLayout,
+  publishRuntimeConversation,
+  publishRuntimeDraftHome,
+  subscribeLayout,
+} from "../stores.js";
 import { WorkspaceWindow } from "../workspace-window.js";
 
 /* ------------------------------------------------------------- the helpers -- */
@@ -159,6 +174,39 @@ async function settle(): Promise<void> {
 }
 
 /**
+ * The window as the shell mounts it: the live layout document is the window's
+ * `doc` prop, re-read after every layout write.
+ *
+ * This is not a convenience. The shell subscribes to the layout store and hands
+ * the window the document it currently holds; the window keys its frame by the
+ * active agent, so a switch remounts the dock with the *new* document. A harness
+ * that passed one frozen document would hand the remounted frame the boot
+ * document instead, dropping the tabs the switch was supposed to keep.
+ *
+ * @param props the list the window's saves are recorded into
+ * @returns the window over the current layout
+ */
+function LiveWindow(props: { readonly saved: LayoutDoc[] }): ReturnType<typeof WorkspaceWindow> {
+  const view = useSyncExternalStore(subscribeLayout, () => layoutView);
+
+  return (
+    <WorkspaceWindow
+      doc={view.doc}
+      revision={view.revision}
+      initialAgentId="agent-alpha"
+      startRequest={null}
+      save={async (next) => {
+        props.saved.push(next);
+        return true;
+      }}
+      retrySave={async () => true}
+      saveFailed={false}
+      loadConversations={async () => ({ ok: true, rows: [], next: null })}
+    />
+  );
+}
+
+/**
  * Mount the workspace the shell mounts.
  *
  * @returns every document the window asked to save, oldest first
@@ -169,19 +217,7 @@ async function mount(): Promise<LayoutDoc[]> {
   await act(async () => {
     render(
       <LocaleProvider locale="en">
-        <WorkspaceWindow
-          doc={DEFAULT_LAYOUT}
-          revision={1}
-          initialAgentId="agent-alpha"
-          startRequest={null}
-          save={async (next) => {
-            saved.push(next);
-            return true;
-          }}
-          retrySave={async () => true}
-          saveFailed={false}
-          loadConversations={async () => ({ ok: true, rows: [], next: null })}
-        />
+        <LiveWindow saved={saved} />
       </LocaleProvider>,
     );
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -305,6 +341,11 @@ beforeEach(() => {
   };
   answers.legacy = { blocks: [{}], hasMore: false, cursor: null, error: null };
   publishRuntimeConversation(null);
+  // Every case runs inside one activated engine home, the way the shell does
+  // once the runtime reports one: the per-agent layout keys only exist beside a
+  // canonical home token, so a case without one would compare the legacy
+  // unkeyed workspace instead of the split this window ships.
+  publishRuntimeDraftHome({ home: "home-a", generation: 1 });
   publishLayout(DEFAULT_LAYOUT, 1);
 });
 
@@ -404,20 +445,23 @@ describe("focusing a tab that already carries a name", () => {
 
     // The frame keeps the tab's params in the layout document, and the page draws
     // the tab title from those params: a title that survived the request is what
-    // keeps the name on the tab now and after a restore.
+    // keeps the name on the tab now and after a restore. The compaction request
+    // itself is one-shot and never persisted -- the save path drops it from every
+    // conversation tab -- so the saved document is asked about the pair and the
+    // title, not about the request that must be spent.
     const reopened =
       saved
         .flatMap(conversationTabs)
-        .filter((tab) => tab.props?.["compaction"] === "preview")
+        .filter((tab) => tab.props?.["conversationId"] === "conversation-1")
         .at(-1)?.props ?? {};
 
     expect(reopened).toMatchObject({
       agentId: "agent-alpha",
       conversationId: "conversation-1",
       followsWindow: false,
-      compaction: "preview",
       title: "Release notes",
     });
+    expect(reopened["compaction"]).toBeUndefined();
 
     expect(tabTitles()).toContain("Conversation · Release notes");
     expect(tabTitles().filter((title) => title.includes("Release notes"))).toHaveLength(1);
@@ -425,29 +469,34 @@ describe("focusing a tab that already carries a name", () => {
 });
 
 describe("the two agents' default conversations", () => {
-  it("names each tab with the agent it belongs to, so the tabs differ", async () => {
+  it("keeps each agent's default conversation in its own tab group, and restores it on a switch back", async () => {
     const saved = await mount();
 
     await press("Previous agent conversation");
+
+    expect(tabTitles()).toEqual(["Conversation · Primary conversation (Alpha)"]);
+
+    // Each agent has its own workspace now: switching to Beta shows Beta's tab
+    // group, not Alpha's beside it. Alpha's tab is put away with Alpha's layout,
+    // which the switch back below proves -- it is isolated, not discarded.
     await switchAgent("agent-beta");
+    expect(tabTitles()).toEqual([]);
+
     await press("Previous agent conversation");
+    expect(tabTitles()).toEqual(["Conversation · Primary conversation (Beta)"]);
 
-    const defaults = tabTitles().filter((title) => title.includes("Primary conversation"));
+    // Switching back restores Alpha's tab, with its pair and its name intact.
+    await switchAgent("agent-alpha");
+    expect(tabTitles()).toEqual(["Conversation · Primary conversation (Alpha)"]);
 
-    expect(defaults).toEqual([
-      "Conversation · Primary conversation (Alpha)",
-      "Conversation · Primary conversation (Beta)",
-    ]);
-
-    // The identity the params carry is still the pair, and the two defaults stay
-    // two conversations; only the drawn name tells them apart.
-    const stored = newestConversationTabs(saved).filter(
+    // The restored tab is Alpha's own pinned conversation, not a copy that took
+    // over Beta's pair: the stored identity is still the pair, and the name still
+    // carries the agent it belongs to.
+    const restored = newestConversationTabs(saved).filter(
       (tab) => tab.props?.["conversationId"] === "default",
     );
-    expect(stored.map((tab) => tab.props?.["agentId"])).toEqual(["agent-alpha", "agent-beta"]);
-    expect(stored.map((tab) => tab.props?.["title"])).toEqual([
-      "Primary conversation (Alpha)",
-      "Primary conversation (Beta)",
-    ]);
+
+    expect(restored.map((tab) => tab.props?.["agentId"])).toEqual(["agent-alpha"]);
+    expect(restored.map((tab) => tab.props?.["title"])).toEqual(["Primary conversation (Alpha)"]);
   });
 });

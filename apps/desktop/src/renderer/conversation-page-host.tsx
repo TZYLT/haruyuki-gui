@@ -18,7 +18,7 @@
  *   widening the shared page's signed props.
  */
 
-import type { ComponentProps, ReactElement } from "react";
+import { useEffect, type ComponentProps, type ReactElement } from "react";
 
 import {
   conversationPage as sharedConversationPage,
@@ -26,6 +26,8 @@ import {
   type PageProps,
 } from "@haruyuki/ui";
 
+import { runtimeConversationIdentity, consumeTransientConversationParams } from "./stores.js";
+import type { WorkspaceConversationPair } from "./workspace-agent-layout.js";
 /** The props the shared conversation page is declared with. */
 type SharedPageProps = ComponentProps<typeof sharedConversationPage.component>;
 
@@ -41,6 +43,34 @@ const SharedConversationPage = sharedConversationPage.component as unknown as (
 ) => ReactElement;
 
 /**
+ * The conversation this page instance shows.
+ *
+ * The document stamps a pair onto every conversation tab before the frame builds
+ * it, so the params normally name the pair. A page mounted outside that path
+ * falls back to the runtime's pair, which is what a window-following tab would
+ * have been stamped with anyway.
+ *
+ * @param props the frame's page props
+ * @returns the pair, or null when this page names no conversation yet
+ */
+function conversationPairOf(props: PageProps): WorkspaceConversationPair | null {
+  const params = props.params;
+  const paramsConversationId = params["conversationId"];
+  const paramsAgentId = params["agentId"];
+  const fallback = runtimeConversationIdentity ?? null;
+  const conversationId =
+    typeof paramsConversationId === "string" && paramsConversationId !== ""
+      ? paramsConversationId
+      : (fallback?.conversationId ?? null);
+  const agentId =
+    typeof paramsAgentId === "string" && paramsAgentId !== ""
+      ? paramsAgentId
+      : (fallback?.agentId ?? null);
+
+  return conversationId === null || agentId === null ? null : { agentId, conversationId };
+}
+
+/**
  * Render one conversation page in the desktop presentation.
  *
  * @param props the frame's page props
@@ -51,6 +81,20 @@ function DesktopConversationPage(props: PageProps): ReactElement {
   // params. The cast is the seam between the two, not a widening of the page's
   // own type.
   const shared = props as unknown as SharedPageProps;
+  const pair = conversationPairOf(props);
+  const request = props.params["compaction"];
+
+  // The page's own effect answers a host request from its params (a preview the
+  // context page asked for). The request is one-shot: once this page has run its
+  // effect with it, the live document must stop carrying it, or a remount, an
+  // agent switch or a restored layout would ask the engine again. The effect runs
+  // after the page's own -- a child's effects precede its parent's -- so the
+  // request has been answered by the time it is dropped here.
+  useEffect(() => {
+    if (request !== "preview" || pair === null) return;
+
+    consumeTransientConversationParams();
+  }, [request, pair]);
 
   return <SharedConversationPage {...shared} presentation="desktop" />;
 }

@@ -543,13 +543,20 @@ export function createRuntimeGate(deps: RuntimeGateDeps): RuntimeGate {
 
         deps.engineReady.setRuntimeReady(true);
 
+        // The scope moves only when the answer names one: a restart notice and a
+        // failure both leave the window on the home its drafts belong to.
+        //
+        // The home is published before the pair, because one status describes one
+        // engine: the pair belongs to the home this answer names. The per-agent
+        // layout keys are (home, agent), and a pair published first would be
+        // attributed to the home that is being left -- the new conversation could
+        // then be adopted into an old home's workspace and the same agent id under
+        // the new home would keep painting the previous engine's conversation.
+        if (status.draftHome !== undefined) deps.draftHome?.(status.draftHome);
+
         // An absent field means the producer did not settle the pair, so whatever
         // the window already shows keeps standing; `null` is the settled "none".
         if (status.conversation !== undefined) deps.conversation(status.conversation);
-
-        // The scope moves only when the answer names one: a restart notice and a
-        // failure both leave the window on the home its drafts belong to.
-        if (status.draftHome !== undefined) deps.draftHome?.(status.draftHome);
 
         // The reads belong to the engine this answer is about. They are made when
         // that engine becomes reachable, not on every later answer: nothing about

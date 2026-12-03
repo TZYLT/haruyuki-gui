@@ -27,9 +27,13 @@ import {
   fillConversationParams,
   layoutView,
   installLayoutReceiver,
+  installWorkspaceAgentLayoutSave,
   publishLayout,
   receiveLayout,
+  runtimeConversationHome,
   runtimeConversationIdentity,
+  activeWorkspaceAgentHome,
+  activeWorkspaceAgentId,
   stripDerivedConversationParams,
   subscribeLayout,
   subscribeRuntimeConversation,
@@ -117,6 +121,16 @@ export function Shell(): ReactElement {
     }),
   );
   useEffect(() => installLayoutReceiver(layoutWriter.receive), [layoutWriter]);
+  // An activation or a legacy adoption is a document write of its own: the
+  // layout it moved away from has to reach the file before the window can crash,
+  // or the next launch would show the agent it switched *to* twice.
+  useEffect(
+    () =>
+      installWorkspaceAgentLayoutSave((doc) => {
+        void layoutWriter.save(stripDerivedConversationParams(doc));
+      }),
+    [layoutWriter],
+  );
 
   // The pair the window is bound to: the status channel's answer once one has
   // arrived, the boot URL's before that. It is the same resolution the feed and
@@ -134,11 +148,31 @@ export function Shell(): ReactElement {
   //
   // The pair a previous window left in the file is dropped first: this window
   // resolves its own, and a restored copy would pin the tab to a conversation the
-  // window is not bound to.
-  const doc = useMemo(
-    () => fillConversationParams(stripDerivedConversationParams(layout.doc), conversation),
-    [layout.doc, conversation],
-  );
+  // window is not bound to. That only holds while the visible layout *is* the
+  // window's agent: when the reader is looking at another agent's workspace, the
+  // pair here belongs to somebody else, and filling it into their tabs is exactly
+  // the cross-agent leak the per-agent layouts exist to stop. The one-shot
+  // request props are kept on every path: they belong to the live document the
+  // page answers from, and only the save path drops them.
+  const activeAgent = activeWorkspaceAgentId();
+  const activeHome = activeWorkspaceAgentHome();
+  const windowPair =
+    conversation !== null &&
+    (activeAgent === null ||
+      (conversation.agentId === activeAgent &&
+        (activeHome === null ||
+          runtimeConversationHome === null ||
+          runtimeConversationHome === activeHome)))
+      ? conversation
+      : null;
+  const doc = useMemo(() => {
+    const strip = windowPair !== null || conversation === null;
+
+    return fillConversationParams(
+      strip ? stripDerivedConversationParams(layout.doc, { keepTransient: true }) : layout.doc,
+      windowPair,
+    );
+  }, [layout.doc, windowPair, conversation]);
 
   useEffect(() => {
     if (shellBridge === undefined) return;

@@ -822,6 +822,25 @@ describe("the workspace first-run route", () => {
   });
 });
 
+describe("the home a status names", () => {
+  it("publishes the home before the pair that belongs to it", () => {
+    const engineReady = createEngineReadyStore();
+    const published: string[] = [];
+    const gate = createRuntimeGate({
+      engineReady,
+      conversation: (pair) => published.push(`conversation:${pair?.conversationId ?? "none"}`),
+      draftHome: (scope) => published.push(`home:${scope?.home ?? "none"}`),
+    });
+
+    // One status describes one engine: the pair it names is that home's
+    // conversation. A pair published first would be attributed to the home being
+    // left, and the per-agent layouts would file it under the wrong engine.
+    gate.applyStatus({ ...READY_STATUS, draftHome: { home: "home-b", generation: 2 } });
+
+    expect(published).toEqual(["home:home-b", "conversation:default"]);
+  });
+});
+
 /** One promise a test settles by hand. */
 function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
   let resolve!: (value: T) => void;
