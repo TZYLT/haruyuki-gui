@@ -27,10 +27,6 @@ import type {
 import { SettingsBody } from "./settings-body.js";
 
 export const copy: SettingsMainCopy = {
-  // The copy field the flat body's heading read; it leaves the pack with that
-  // heading in the cleanup step, and stays until then because the pack still
-  // declares it.
-  settingsTitle: "Settings",
   firstRunTitle: "Set up",
   providerTitle: "Provider",
   modelTitle: "Model",

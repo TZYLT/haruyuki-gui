@@ -27,8 +27,6 @@ export const pageSettings = {
   "page.settings.desktop.agentDefaultModel": "初始模型",
   "page.settings.desktop.scopeAgent": "Agent · {name}",
   "page.settings.desktop.scopeConversation": "会话 {name} · {agent}",
-  "page.settings.desktop.recallScope":
-    "索引状态与重建操作仅作用于当前 Agent。启用开关对当前引擎目录中的所有 Agent 生效。",
   // 设置页的文案。该页组合三个正文：设置与首启正文、召回索引、隐藏记录阅读器。
   // 第一个正文由宿主注入整包文案而不是读键，因此这里就是它的来源；后两个正文
   // 自带键集，把键一并放进目录才能被翻译到。
@@ -82,6 +80,15 @@ export const pageSettings = {
   "page.settings.home.statusUnreadable": "该文件夹无法读取或写入",
   "page.settings.home.statusUnrecognised": "该文件夹里没有引擎数据",
   "page.settings.home.statusOccupied": "另一个引擎正在使用该文件夹",
+  "page.settings.home.kept": "仍在使用的还是之前的 Home。",
+  "page.settings.home.keptDetail": "仍在使用的还是之前的 Home：{detail}",
+  "page.settings.home.notConnected": "此面板没有连接到宿主。",
+  "page.settings.home.unreachable": "无法联系宿主。",
+  "page.settings.home.nativeTitle": "编辑器设置",
+  "page.settings.home.nativeHint":
+    "引擎路径和通知位于编辑器自身的设置中；这些按钮会在对应设置上打开编辑器设置页。",
+  "page.settings.home.nativeEnginePath": "引擎路径",
+  "page.settings.home.nativeNotifications": "通知",
   "page.settings.model.title": "模型",
   "page.settings.model.empty": "引擎没有列出模型",
   "page.settings.agent.title": "Agent",

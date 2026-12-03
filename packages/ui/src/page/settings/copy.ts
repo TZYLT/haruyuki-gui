@@ -69,7 +69,6 @@ export interface SettingsPageCopyPack {
  */
 function mainCopy(t: Translator, editor: boolean): SettingsMainCopy {
   const copy: SettingsMainCopy = {
-    settingsTitle: t("page.settings.title"),
     firstRunTitle: t("page.settings.firstRunTitle"),
     providerTitle: t("page.settings.provider.title"),
     providerHint: t("page.settings.provider.hint"),

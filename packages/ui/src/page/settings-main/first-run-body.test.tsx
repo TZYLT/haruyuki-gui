@@ -30,7 +30,6 @@ import type {
 import { FirstRunBody } from "./first-run-body.js";
 
 const copy: SettingsMainCopy = {
-  settingsTitle: "Settings",
   firstRunTitle: "Set up",
   providerTitle: "Provider",
   modelTitle: "Model",

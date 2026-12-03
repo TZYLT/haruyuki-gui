@@ -492,8 +492,6 @@ export interface PermissionModeEditorCopy {
  * object never restates a word the catalogue already owns.
  */
 export interface SettingsMainCopy {
-  /** The settings body's heading. */
-  readonly settingsTitle: string;
   /** The first-run heading. */
   readonly firstRunTitle: string;
   /** The provider section heading. */

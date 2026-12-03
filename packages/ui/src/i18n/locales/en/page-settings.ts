@@ -27,8 +27,6 @@ export const pageSettings = {
   "page.settings.desktop.agentDefaultModel": "Initial model",
   "page.settings.desktop.scopeAgent": "Agent {name}",
   "page.settings.desktop.scopeConversation": "Conversation {name} · {agent}",
-  "page.settings.desktop.recallScope":
-    "Index status and rebuilds apply to this agent. The enable switch applies to the active engine home.",
   // The settings page's wording. It composes three bodies: the settings and
   // first-run body, the recall index and the hidden-record reader. The first
   // takes its sentences as an injected object rather than reading keys (a host
@@ -86,6 +84,15 @@ export const pageSettings = {
   "page.settings.home.statusUnreadable": "This folder cannot be read or written",
   "page.settings.home.statusUnrecognised": "This folder holds no engine data",
   "page.settings.home.statusOccupied": "Another engine is using this folder",
+  "page.settings.home.kept": "The previous home is still in use.",
+  "page.settings.home.keptDetail": "The previous home is still in use: {detail}",
+  "page.settings.home.notConnected": "This panel is not connected to its host.",
+  "page.settings.home.unreachable": "The host could not be reached.",
+  "page.settings.home.nativeTitle": "Editor settings",
+  "page.settings.home.nativeHint":
+    "The engine path and notifications live in the editor's own settings. These open that page on the setting.",
+  "page.settings.home.nativeEnginePath": "Engine path",
+  "page.settings.home.nativeNotifications": "Notifications",
   "page.settings.model.title": "Model",
   "page.settings.model.empty": "The engine listed no models",
   "page.settings.agent.title": "Agent",
