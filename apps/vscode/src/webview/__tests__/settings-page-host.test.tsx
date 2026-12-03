@@ -17,7 +17,7 @@
 
 import { createElement } from "react";
 
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -34,7 +34,7 @@ import {
 } from "@haruyuki/ui";
 
 import { resetWebviewApi } from "../bridge.js";
-import { withSettingsHome } from "../settings-page-host.js";
+import { ROUTE_READ_TIMEOUT_MS, withSettingsHome } from "../settings-page-host.js";
 
 const provider: ProviderRow = {
   id: "deepseek",
@@ -88,14 +88,31 @@ function mainActions(): SettingsMainActions {
 /** One answered document: what it posted, and helpers to answer its requests. */
 interface DocumentDouble {
   readonly posted: Record<string, unknown>[];
-  /** Answer the pending action of one name. */
+  /** Mount the registry's real settings entry over this double. */
+  mount(): void;
+  /** Answer the last pending action of one name. */
   answer(action: string, value: unknown): Promise<void>;
+  /** Fail the last pending action of one name, as the host does. */
+  fail(action: string, message: string): Promise<void>;
   /** Answer the last pending home read. */
   answerHome(state: unknown): Promise<void>;
 }
 
-/** Mount the wrapper over a webview double and answer its first context read. */
-async function mountDocument(agents: readonly unknown[] = [agent]): Promise<DocumentDouble> {
+/** One message the host would post into the document. */
+function dispatchMessage(data: Record<string, unknown>): void {
+  globalThis.dispatchEvent(new MessageEvent("message", { data }));
+}
+
+/**
+ * The webview double the wrapper talks to.
+ *
+ * Mounting is separate from creating the double because one case has to observe
+ * the checking state before the wrapper hears anything: answering first would
+ * settle the route before the state under test was drawn.
+ *
+ * @returns the double, ready to mount
+ */
+function documentDouble(): DocumentDouble {
   const posted: Record<string, unknown>[] = [];
 
   (globalThis as { acquireVsCodeApi?: unknown }).acquireVsCodeApi = () => ({
@@ -105,26 +122,46 @@ async function mountDocument(agents: readonly unknown[] = [agent]): Promise<Docu
   });
   resetWebviewApi();
 
-  async function answerAction(action: string, value: unknown): Promise<void> {
+  function lastAction(action: string): Record<string, unknown> | undefined {
+    return posted.findLast(
+      (message) => message["kind"] === "settings.action" && message["action"] === action,
+    );
+  }
+
+  async function waitForAction(action: string): Promise<Record<string, unknown>> {
     let request: Record<string, unknown> | undefined;
 
     await waitFor(() => {
-      request = posted.find(
-        (message) => message["kind"] === "settings.action" && message["action"] === action,
-      );
+      request = lastAction(action);
       expect(request).toBeDefined();
     });
 
+    if (request === undefined) throw new Error(`no ${action} request was posted`);
+
+    return request;
+  }
+
+  async function answerAction(action: string, value: unknown): Promise<void> {
+    const request = await waitForAction(action);
+
     act(() => {
-      globalThis.dispatchEvent(
-        new MessageEvent("message", {
-          data: {
-            kind: "settings.action.result",
-            requestId: request?.["requestId"],
-            value,
-          },
-        }),
-      );
+      dispatchMessage({
+        kind: "settings.action.result",
+        requestId: request["requestId"],
+        value,
+      });
+    });
+  }
+
+  async function failAction(action: string, message: string): Promise<void> {
+    const request = await waitForAction(action);
+
+    act(() => {
+      dispatchMessage({
+        kind: "settings.action.failed",
+        requestId: request["requestId"],
+        message,
+      });
     });
   }
 
@@ -132,32 +169,46 @@ async function mountDocument(agents: readonly unknown[] = [agent]): Promise<Docu
     let request: Record<string, unknown> | undefined;
 
     await waitFor(() => {
-      request = posted.find((message) => message["kind"] === "settings.home.read");
+      request = posted.findLast((message) => message["kind"] === "settings.home.read");
       expect(request).toBeDefined();
     });
 
     act(() => {
-      globalThis.dispatchEvent(
-        new MessageEvent("message", {
-          data: { kind: "settings.home.state", requestId: request?.["requestId"], state },
-        }),
-      );
+      dispatchMessage({
+        kind: "settings.home.state",
+        requestId: request?.["requestId"],
+        state,
+      });
     });
   }
 
-  const HostPage = withSettingsHome(settingsPage as PageDefinition);
+  return {
+    posted,
+    mount(): void {
+      const HostPage = withSettingsHome(settingsPage as PageDefinition);
 
-  render(
-    <LocaleProvider locale="en">
-      {createElement(HostPage.component, {} as PageProps)}
-    </LocaleProvider>,
-  );
+      render(
+        <LocaleProvider locale="en">
+          {createElement(HostPage.component, {} as PageProps)}
+        </LocaleProvider>,
+      );
+    },
+    answer: answerAction,
+    fail: failAction,
+    answerHome,
+  };
+}
+
+/** Mount the wrapper over a webview double and answer its first agent read. */
+async function mountDocument(agents: readonly unknown[] = [agent]): Promise<DocumentDouble> {
+  const document = documentDouble();
+  document.mount();
 
   // The wrapper asks for the engine's agent list to choose between the first-run
   // guide and the ordinary page. The document answers it as the host does.
-  await answerAction("readAgents", { ok: true, value: agents });
+  await document.answer("readAgents", { ok: true, value: agents });
 
-  return { posted, answer: answerAction, answerHome };
+  return document;
 }
 
 afterEach(() => {
@@ -316,5 +367,61 @@ describe("the settings host entry", () => {
           .map((message) => message["params"]),
       ).toEqual([{ key: "enginePath" }]);
     });
+  });
+
+  it("sends an unreadable agent list to the ordinary settings Engine path", async () => {
+    const user = userEvent.setup();
+    const document = documentDouble();
+    document.mount();
+
+    // The host refuses the agent read, which is the shape a disconnected engine
+    // without a configured path reports. The guide is not where the reader may
+    // land: it has no pair and no page route out of setup.
+    await document.fail("readAgents", "The engine is not ready.");
+
+    expect(await screen.findByTestId("settings-page")).toBeTruthy();
+    expect(screen.queryByTestId("settings-first-run")).toBeNull();
+    // A refusal is an answer, not a bounded wait: the failure notice belongs to a
+    // request that never answered.
+    expect(screen.queryByTestId("settings-route-failure")).toBeNull();
+
+    await user.click(await screen.findByRole("button", { name: "Engine home" }));
+
+    const engineRoute = await screen.findByTestId("settings-route-engine");
+    expect(within(engineRoute).getByTestId("settings-home")).toBeTruthy();
+  });
+
+  it("bounds the checking state and reports an explicit failure", async () => {
+    vi.useFakeTimers();
+
+    try {
+      const document = documentDouble();
+      document.mount();
+
+      // One agent read is in flight and nothing has answered: this is the
+      // forever spinner the reader saw when the engine never finished starting.
+      expect(screen.getByText("Loading")).toBeTruthy();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ROUTE_READ_TIMEOUT_MS);
+      });
+
+      expect(screen.getByTestId("settings-route-failure")).toBeTruthy();
+      expect(screen.getByTestId("settings-page")).toBeTruthy();
+
+      // The notice carries a retry verb and asks the host again rather than
+      // leaving the reader with a dead sentence.
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+
+      expect(document.posted.filter((message) => message["action"] === "readAgents")).toHaveLength(
+        2,
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -685,48 +685,95 @@ export function SettingsHomeSection({
 type SettingsRoute = "checking" | "first-run" | "settings";
 
 /**
+ * How long the wrapper waits for the agent list before it stops checking.
+ *
+ * The host has its own action window, but a page that sits on a bare "Loading"
+ * for it is the spinner a reader saw as a hang. This bound is short enough to
+ * reach the ordinary page -- whose Engine route is the repair path -- and the
+ * failure notice's retry starts a fresh check. A late answer after the bound is
+ * ignored: a page the reader is already using must not jump back to the guide.
+ */
+export const ROUTE_READ_TIMEOUT_MS = 15_000;
+
+/** What the wrapper draws, and whether the last check gave up waiting. */
+interface SettingsRouteSelection {
+  /** The body to draw. */
+  readonly route: SettingsRoute;
+  /** Whether the bounded wait expired instead of an answer arriving. */
+  readonly failure: boolean;
+  /** Run the check again after a bounded failure. */
+  recheck(): void;
+}
+
+/**
  * Choose the first-run guide while the engine has no agent.
  *
  * The guide is not a page: it is the setup route a shell shows before the
  * ordinary settings body has an agent to describe. The shared page's docs put
  * that choice on the host, so this is the host asking the engine's own agent
- * list rather than remembering an onboarding flag. A failed read keeps the
+ * list rather than remembering an onboarding flag. A refused read keeps the
  * ordinary settings body, which is the pre-existing behavior and still shows
- * the failure its own sections report.
+ * the failure its own sections report. An answer that never arrives is bounded
+ * instead of waiting forever, and the ordinary page carries the failure notice
+ * that names it.
  *
  * @param readAgents the injected read, stable for the life of the panel
- * @returns `checking` until the answer arrives; never a guess
+ * @param generation the host's connection generation
+ * @returns the route to draw, the bounded failure flag and its retry verb
  */
 function useSettingsRoute(
   readAgents: SettingsMainActions["readAgents"],
   generation: number,
-): SettingsRoute {
+): SettingsRouteSelection {
   const [route, setRoute] = useState<SettingsRoute>("checking");
+  const [failure, setFailure] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let live = true;
+    let answered = false;
 
     // A home trial or child restart opens a different engine. The guide is a
     // property of that engine's agent list, so it is re-read on every generation
     // rather than being frozen at the document's first mount.
     setRoute("checking");
+    setFailure(false);
+
+    const timer = setTimeout(() => {
+      if (!live || answered) return;
+
+      answered = true;
+      setRoute("settings");
+      setFailure(true);
+    }, ROUTE_READ_TIMEOUT_MS);
 
     void readAgents()
       .then((settled) => {
-        if (!live) return;
+        if (!live || answered) return;
 
+        answered = true;
+        clearTimeout(timer);
         setRoute(settled.ok && settled.value.length === 0 ? "first-run" : "settings");
       })
       .catch(() => {
-        if (live) setRoute("settings");
+        if (!live || answered) return;
+
+        answered = true;
+        clearTimeout(timer);
+        setRoute("settings");
       });
 
     return () => {
       live = false;
+      clearTimeout(timer);
     };
-  }, [readAgents, generation]);
+  }, [attempt, generation, readAgents]);
 
-  return route;
+  const recheck = useCallback((): void => {
+    setAttempt((current) => current + 1);
+  }, []);
+
+  return { route, failure, recheck };
 }
 
 /**
@@ -763,7 +810,10 @@ export function withSettingsHome(shared: PageDefinition): PageDefinition {
         firstRunEngineHomeSection: engineHome,
       };
     }, [injection, openNativeSetting]);
-    const route = useSettingsRoute(injection.actions.main.readAgents, injection.generation ?? 0);
+    const { route, failure, recheck } = useSettingsRoute(
+      injection.actions.main.readAgents,
+      injection.generation ?? 0,
+    );
     const t = useT();
 
     return (
@@ -774,6 +824,39 @@ export function withSettingsHome(shared: PageDefinition): PageDefinition {
           </p>
         ) : route === "first-run" ? (
           <SettingsFirstRunSurface />
+        ) : failure ? (
+          // The bounded wait expired, so the ordinary page is drawn with an
+          // explicit notice instead of a spinner. The notice names what could
+          // not be read and offers the check again; the page's Engine route is
+          // the repair path a home change needs.
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              height: "100%",
+              minHeight: 0,
+            }}
+          >
+            <div
+              role="alert"
+              data-testid="settings-route-failure"
+              style={{
+                display: "flex",
+                gap: 8,
+                alignItems: "center",
+                padding: "8px 16px",
+                borderBottom: "1px solid currentColor",
+              }}
+            >
+              <p style={{ margin: 0 }}>{t("page.settings.failure.read")}</p>
+              <Button variant="secondary" size="sm" onClick={recheck}>
+                {t("page.settings.failure.retry")}
+              </Button>
+            </div>
+            <div style={{ flex: "1 1 auto", minHeight: 0 }}>
+              <SharedPage {...props} />
+            </div>
+          </div>
         ) : (
           <SharedPage {...props} />
         )}
