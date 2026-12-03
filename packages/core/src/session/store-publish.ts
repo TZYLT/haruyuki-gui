@@ -59,7 +59,15 @@ export type PublisherDeps = {
   readonly usageEntities: ReadonlyMap<string, UsageEntity>;
   readonly devices: ReadonlyMap<string, DeviceEntity>;
   readonly subagentKeys: ReadonlySet<string>;
-  readonly contextViews: ReadonlyMap<string, ContextView>;
+  /**
+   * One agent-conversation pair's pressure, or `null` when that pair has none.
+   *
+   * Asked with the pair rather than the id: the conversation map is keyed by id
+   * alone, and two agents' `default` share one key, so a figure read by the id
+   * could belong to the other agent. The owner comes from the row being
+   * published, which is the only agent this row can carry a reading for.
+   */
+  readonly contextOf: (conversationId: string, agentId: string) => ContextView | null;
   readonly subscriptions: SubscriptionTable;
   /** The publication counter; the store owns the object and reads the others. */
   readonly counts: { coalesced: number };
@@ -97,7 +105,7 @@ export function createPublisher(deps: PublisherDeps): Publisher {
     usageEntities,
     devices,
     subagentKeys,
-    contextViews,
+    contextOf,
     subscriptions,
     counts,
   } = deps;
@@ -163,7 +171,10 @@ export function createPublisher(deps: PublisherDeps): Publisher {
    * missing content.
    */
   const publishedConversation = (entity: ConversationEntity): ConversationEntity => {
-    const context = contextViews.get(entity.conversationId) ?? null;
+    // The pair's pressure, not the id's: the row is the only place its owner is
+    // stated, and a figure belonging to another agent's conversation under the
+    // same id is not this row's reading.
+    const context = contextOf(entity.conversationId, entity.agentId);
     const incomplete = incompleteRefsOf(entity.conversationId);
     const cached = conversationEntities.get(entity.conversationId);
 

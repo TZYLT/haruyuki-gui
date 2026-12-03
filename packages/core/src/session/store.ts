@@ -201,7 +201,26 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
 
   /** The maps this store composes itself, because no fold publishes them. */
   const usageEntities = new Map<string, UsageEntity>();
-  const contextViews = new Map<string, ContextView>();
+  /**
+   * The latest usage report per conversation *pair*.
+   *
+   * The conversation map is keyed by id alone, and every agent calls its primary
+   * conversation `default`: one key therefore stands for two agents' conversations.
+   * The report states the agent it was read for, so it is filed beside that agent
+   * rather than on the shared id; a report with no agent is filed beside the owner
+   * of the row it was read for. Deriving pressure from the pair is what keeps one
+   * agent's figure off the other agent's row.
+   */
+  const contextReports = new Map<string, Readonly<Record<string, unknown>>>();
+  /** Derived pressure per pair, so a publication hands back the same object. */
+  const contextViews = new Map<
+    string,
+    {
+      readonly report: Readonly<Record<string, unknown>> | null;
+      readonly limits: ContextLimits;
+      readonly view: ContextView;
+    }
+  >();
   const contextLimits = new Map<string, ContextLimits>();
   const devices = new Map<string, DeviceEntity>();
   /**
@@ -238,33 +257,72 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
   const candidatesOf = (conversationId: string): ContextLimits =>
     contextLimits.get(conversationId) ?? NO_LIMITS;
 
-  /** Recompute a conversation's pressure from its latest report and its layers. */
-  const refreshContext = (conversationId: string): void => {
-    const latest = usageEntities.get(conversationId)?.latest ?? null;
+  /**
+   * The key one report's pair is filed under.
+   *
+   * A separator no id may contain keeps two ids that concatenate alike apart.
+   */
+  const pairKeyOf = (agentId: string, conversationId: string): string =>
+    `${agentId}\u0000${conversationId}`;
+
+  /**
+   * One agent-conversation pair's pressure, or `null` when neither the pair nor
+   * its conversation has stated anything.
+   *
+   * The report is looked up by the pair, never by the conversation id: the id may
+   * name two agents' conversations, and a figure read through it alone would be
+   * attributed to whichever agent happens to be drawn. A pair with no report of
+   * its own has no ratio to draw, even when another agent's report shares the id.
+   *
+   * @param conversationId the conversation the row names
+   * @param agentId the agent that owns the row
+   * @returns the derived view, or `null` when there is nothing to derive
+   */
+  const contextOf = (conversationId: string, agentId: string): ContextView | null => {
+    const key = pairKeyOf(agentId, conversationId);
+    const report = contextReports.get(key) ?? null;
     const limits = candidatesOf(conversationId);
     const named =
       limits.conversationOverride !== null ||
       limits.agentConfig !== null ||
       limits.modelCatalog !== null;
 
-    if (latest === null && !named) {
-      contextViews.delete(conversationId);
+    if (report === null && !named) {
+      contextViews.delete(key);
 
-      return;
+      return null;
     }
 
-    contextViews.set(conversationId, deriveContextView(latest, limits));
+    const cached = contextViews.get(key);
+
+    if (cached !== undefined && cached.report === report && cached.limits === limits) {
+      return cached.view;
+    }
+
+    const view = deriveContextView(report, limits);
+
+    contextViews.set(key, { report, limits, view });
+
+    return view;
   };
 
   /**
    * File one usage report: the latest, plus a bounded trail keyed by turn and
    * arrival time, so a replayed report replaces its own entry.
+   *
+   * The report is also filed under the pair it was read for. The agent comes from
+   * the frame when the merge layer named one; a report that named none is
+   * attributed to the owner of the row it was read for, which is the only proof
+   * the report itself carries. A report nobody can attribute is kept as usage but
+   * names no pressure: a figure with no owner is exactly the wrong reading this
+   * path exists to prevent.
    */
   const recordUsage = (
     conversationId: string,
     usage: Readonly<Record<string, unknown>>,
     turnRef: string | null,
     at: number,
+    reporterAgentId: string | null,
   ): void => {
     const previous = usageEntities.get(conversationId);
     const entry = { turnRef: turnRef ?? "", at, usage };
@@ -282,7 +340,11 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
       }),
     );
 
-    refreshContext(conversationId);
+    const owner = reporterAgentId ?? conversations.get(conversationId)?.agentId ?? soleAgentId();
+
+    if (owner !== null) {
+      contextReports.set(pairKeyOf(owner, conversationId), usage);
+    }
   };
 
   /**
@@ -372,7 +434,12 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
       const reported = asRecord(record["usage"]);
 
       if (reported !== null) {
-        recordUsage(conversationId, reported, signal.turnRef, at);
+        // The reporting agent is the frame's own statement: the author of the
+        // turn it was read for, or the runtime that carried it. Without one the
+        // report is attributed to the row's owner inside `recordUsage`.
+        const reporter = readText(record["authorAgentId"]) ?? readText(record["runtimeAgentId"]);
+
+        recordUsage(conversationId, reported, signal.turnRef, at, reporter);
         markDirty("usage", "conversations");
       }
     }
@@ -485,7 +552,7 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
     usageEntities,
     devices,
     subagentKeys,
-    contextViews,
+    contextOf,
     subscriptions,
     counts,
   });
@@ -636,7 +703,7 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
           return;
         }
 
-        recordUsage(id, usage, turnRef, Date.now());
+        recordUsage(id, usage, turnRef, Date.now(), null);
         markDirty("usage", "conversations");
         publish();
       } catch {
@@ -662,7 +729,9 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
         const next = limitsAfter(current, LIMIT_LAYER[source], value);
 
         contextLimits.set(id, next);
-        refreshContext(id);
+        // The derived view is recomputed at publication from the pair's own
+        // report and this layer's answer, so a limit change needs no second
+        // writing path here.
         markDirty("conversations");
         publish();
       } catch {
