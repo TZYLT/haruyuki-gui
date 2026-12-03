@@ -606,6 +606,7 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
       const rows: AgentRow[] = result.value.map((agent) => ({
         id: agent.id,
         name: agent.name.trim() === "" ? null : agent.name,
+        ...(agent.description === undefined ? {} : { description: agent.description }),
       }));
 
       return { ok: true, value: rows };
