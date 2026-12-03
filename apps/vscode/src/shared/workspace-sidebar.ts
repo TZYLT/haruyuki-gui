@@ -85,6 +85,8 @@ export interface WorkspaceSidebarCopy {
   readonly permissionAction: string;
   /** Why the permission tier cannot be changed from this view. */
   readonly permissionReadOnly: string;
+  /** Why an unreported tier cannot be read or changed: the engine is not connected. */
+  readonly permissionNoConnection: string;
   /** Word shown for a band cell nobody reported. */
   readonly unknown: string;
   /** Word shown while the host is still reading. */
@@ -450,6 +452,7 @@ function readCopy(value: unknown): WorkspaceSidebarCopy | null {
     "switchAgent",
     "permissionAction",
     "permissionReadOnly",
+    "permissionNoConnection",
     "unknown",
     "loading",
     "empty",

@@ -231,6 +231,9 @@ function StatusBand({
   readonly onCommand: (command: WorkspaceSidebarCommandMessage) => void;
 }): ReactElement {
   const { copy, band } = state;
+  // One id for the permission cell's explanation, shared by the value that is
+  // described and the sentence that describes it.
+  const permissionReasonId = useId();
 
   if (state.phase === "loading") {
     return (
@@ -260,7 +263,7 @@ function StatusBand({
                 : "hz-workspace-sidebar__band-value"
             }
           >
-            {bandCell(cell.key, state, onCommand)}
+            {bandCell(cell.key, state, onCommand, permissionReasonId)}
           </dd>
         </div>
       ))}
@@ -274,12 +277,14 @@ function StatusBand({
  * @param key which cell
  * @param state the state that carries the figures
  * @param onCommand the command sink, for the one cell that is a control
+ * @param permissionReasonId the id of the permission cell's explanation
  * @returns the cell's content
  */
 function bandCell(
   key: BandCell["key"],
   state: WorkspaceSidebarState,
   onCommand: (command: WorkspaceSidebarCommandMessage) => void,
+  permissionReasonId: string,
 ): ReactNode {
   const { copy, band } = state;
 
@@ -300,9 +305,27 @@ function bandCell(
 
     // A tier that cannot be changed here is a fact, not an unknown figure: the
     // row keeps the reported value and says why there is no control, instead of
-    // offering a button that would do nothing.
+    // offering a button that would do nothing. The explanation is visible text
+    // and the value is described by it, so a reader who cannot hover still gets
+    // the reason -- an unknown tier keeps its connection reason the same way.
     if (!band.permissionWritable) {
-      return <span title={band.permissionReason ?? undefined}>{mode}</span>;
+      const reason = band.permissionReason;
+
+      return (
+        <>
+          <span
+            title={reason ?? undefined}
+            {...(reason === null ? {} : { "aria-describedby": permissionReasonId })}
+          >
+            {mode}
+          </span>
+          {reason === null ? null : (
+            <span className="hz-workspace-sidebar__permission-reason" id={permissionReasonId}>
+              {reason}
+            </span>
+          )}
+        </>
+      );
     }
 
     return (

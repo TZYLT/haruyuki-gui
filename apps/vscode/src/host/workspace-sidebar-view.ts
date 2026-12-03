@@ -40,6 +40,7 @@ export function registerWorkspaceSidebarView(
       switchAgent: t("page.workspace.agentSelect"),
       permissionAction: t("page.workspace.sidebar.permissionAction"),
       permissionReadOnly: t("page.workspace.sidebar.permissionReadOnly"),
+      permissionNoConnection: t("page.workspace.sidebar.permissionNoConnection"),
       unknown: t("page.workspace.sidebar.unknown"),
       loading: t("page.workspace.agentLoading"),
       empty: t("page.workspace.agentEmpty"),

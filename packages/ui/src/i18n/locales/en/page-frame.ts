@@ -47,6 +47,8 @@ export const pageFrame = {
   "page.workspace.sidebar.permission": "Permissions",
   "page.workspace.sidebar.permissionAction": "Change permissions",
   "page.workspace.sidebar.permissionReadOnly": "Open a conversation to change its permissions.",
+  "page.workspace.sidebar.permissionNoConnection":
+    "The engine is not connected, so permissions cannot be shown or changed here.",
   "page.workspace.sidebar.context": "Context",
   "page.workspace.sidebar.approvals": "Pending approvals",
   "page.workspace.sidebar.concurrency": "Concurrent work",

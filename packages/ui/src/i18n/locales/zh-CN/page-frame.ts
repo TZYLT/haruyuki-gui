@@ -47,6 +47,7 @@ export const pageFrame = {
   "page.workspace.sidebar.permission": "权限",
   "page.workspace.sidebar.permissionAction": "更改权限",
   "page.workspace.sidebar.permissionReadOnly": "打开一个会话后即可更改其权限。",
+  "page.workspace.sidebar.permissionNoConnection": "引擎未连接，暂时无法查看或更改权限。",
   "page.workspace.sidebar.context": "上下文",
   "page.workspace.sidebar.approvals": "待审批",
   "page.workspace.sidebar.concurrency": "并发",

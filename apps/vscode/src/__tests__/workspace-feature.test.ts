@@ -179,6 +179,25 @@ describe("the assembled workspace", () => {
     await waitFor(() => rig.feature.scopes.navigation.state().status === "ready", "the first page");
   });
 
+  it("explains a disconnected permission tier with the connection copy", async () => {
+    const rig = createRig();
+    const view = await readyWorkspace(rig);
+
+    rig.changeConnection({ phase: "failed", detail: "the pipe closed" });
+
+    await waitFor(() => sidebarState(view)?.phase === "error", "the failed layout");
+
+    const state = sidebarState(view);
+
+    // The assembly, not a hand-written fixture, is what carries the reason: the
+    // band's permission cell must use the connection cause for its explanation.
+    expect(state?.band.permissionMode).toBeNull();
+    expect(state?.band.permissionWritable).toBe(false);
+    expect(state?.band.permissionReason).toBe(
+      "The engine is not connected, so permissions cannot be shown or changed here.",
+    );
+  });
+
   it("loads the first page and opens the row the picker chose", async () => {
     const rig = createRig();
     const { feature } = rig;

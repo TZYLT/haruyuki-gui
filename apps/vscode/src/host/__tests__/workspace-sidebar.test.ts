@@ -62,6 +62,8 @@ const COPY: WorkspaceSidebarCopy = {
   switchAgent: "Switch agent",
   permissionAction: "Change permission tier",
   permissionReadOnly: "This build cannot change the permission tier here.",
+  permissionNoConnection:
+    "The engine is not connected, so permissions cannot be shown or changed here.",
   unknown: "Unknown",
   loading: "Loading",
   empty: "No agent",
@@ -81,6 +83,8 @@ const SENTENCES: Readonly<Record<string, string>> = {
   "page.schedule.unavailable": "Scheduling is not available in this build.",
   "page.memory.unavailable": "The memory folder opens in the desktop shell.",
   "page.permission.readOnly": "This build cannot change the permission tier here.",
+  "page.permission.noConnection":
+    "The engine is not connected, so permissions cannot be shown or changed here.",
 };
 
 /** A translator over the fixture table; an unknown key is its own sentence. */
@@ -471,6 +475,33 @@ describe("the sidebar provider's state", () => {
 
     expect(noAgent.view.states()[0]?.phase).toBe("empty");
     expect(noAgent.view.states()[0]?.agent).toBeNull();
+  });
+
+  it("carries a disconnection reason for an unknown tier and keeps the ready fallback", () => {
+    const failed = harness({
+      phase: "failed",
+      permissionWritable: false,
+      permissionReasonKey: "page.permission.noConnection",
+    });
+
+    failed.view.send({ kind: WORKSPACE_SIDEBAR_READY });
+
+    const state = failed.view.states()[0];
+
+    // The tier is unknown because the engine is gone; the cell still explains
+    // why there is no control, instead of leaving that to the header alone.
+    expect(state?.band.permissionMode).toBeNull();
+    expect(state?.band.permissionWritable).toBe(false);
+    expect(state?.band.permissionReason).toBe(
+      "The engine is not connected, so permissions cannot be shown or changed here.",
+    );
+
+    const ready = harness({ permissionWritable: false });
+
+    ready.view.send({ kind: WORKSPACE_SIDEBAR_READY });
+
+    // A reported tier with no focused conversation keeps the existing sentence.
+    expect(ready.view.states()[0]?.band.permissionReason).toBe(COPY.permissionReadOnly);
   });
 
   it("stays loading while the agent listing resolves, even on a connected engine", () => {

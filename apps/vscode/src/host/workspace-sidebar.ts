@@ -556,12 +556,13 @@ export function createWorkspaceSidebarProvider(
           }
         : null;
 
-    const permissionReason =
-      phase === "ready" && !read.permissionWritable
-        ? read.permissionReasonKey === null
+    const permissionReason = !read.permissionWritable
+      ? read.permissionReasonKey === null
+        ? phase === "ready"
           ? textOf(options.copy.permissionReadOnly)
-          : (textOf(resolve(read.permissionReasonKey)) ?? textOf(options.copy.permissionReadOnly))
-        : null;
+          : null
+        : (textOf(resolve(read.permissionReasonKey)) ?? textOf(options.copy.permissionReadOnly))
+      : null;
 
     const error =
       phase === "error" ? (textOf(selection.detail) ?? textOf(connection.detail)) : null;
@@ -584,7 +585,7 @@ export function createWorkspaceSidebarProvider(
       band: {
         permissionMode: phase === "ready" ? read.permissionMode : null,
         permissionWritable: phase === "ready" && read.permissionWritable,
-        permissionReason: phase === "ready" ? permissionReason : null,
+        permissionReason: permissionReason ?? null,
         context: phase === "ready" ? read.context : null,
         pendingApprovals: phase === "ready" ? read.pendingApprovals : null,
         concurrency: phase === "ready" ? read.concurrency : null,

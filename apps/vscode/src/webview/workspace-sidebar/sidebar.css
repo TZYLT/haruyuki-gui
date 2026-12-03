@@ -165,6 +165,18 @@
   white-space: normal;
 }
 
+/* The visible reason under an unwritable tier: one sentence on its own line, in
+   the band labels' secondary tone, so the value above stays the figure a reader
+   compares. Final visual tuning belongs with the maintainer; this only gives
+   the sentence a line of its own. */
+.hz-workspace-sidebar__permission-reason {
+  display: block;
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+  font-weight: var(--ui-font-weight-1);
+  overflow-wrap: anywhere;
+}
+
 .hz-workspace-sidebar__permission {
   justify-content: flex-start;
   padding-inline: var(--ui-space-0);

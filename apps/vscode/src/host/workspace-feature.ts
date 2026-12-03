@@ -74,7 +74,12 @@ export function createWorkspaceFeature(
             permissionMode:
               current.permission.state === "known" ? current.permission.value.mode : null,
             permissionWritable: current.connection === "connected" && active !== null,
-            permissionReasonKey: null,
+            // A disconnected engine is the reachable non-focused cause the band can
+            // explain: no tier is reported, so the sentence names the connection.
+            permissionReasonKey:
+              current.connection === "connected"
+                ? null
+                : "page.workspace.sidebar.permissionNoConnection",
             context: current.context.state === "known" ? current.context.value : null,
             pendingApprovals:
               current.approvals.state === "known" ? current.approvals.value.count : null,

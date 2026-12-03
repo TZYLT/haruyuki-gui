@@ -53,6 +53,8 @@ import type { WorkspaceSidebarPageEntry } from "../../shared/workspace-sidebar.j
   switchAgent: "Switch agent",
   permissionAction: "Change permission tier",
   permissionReadOnly: "Permission changes are not available here.",
+  permissionNoConnection:
+    "The engine is not connected, so permissions cannot be shown or changed here.",
   unknown: "Unknown",
   loading: "Loading",
   empty: "No agent",
@@ -345,6 +347,33 @@ describe("the mixed sidebar's ready layout", () => {
     );
   });
 
+  it("shows the unwritable tier's reason as text and describes the tier with it", () => {
+    draw(
+      readyState({
+        band: {
+          permissionMode: "standard",
+          permissionWritable: false,
+          permissionReason: "Permission changes are not available here.",
+          context: CONTEXT,
+          pendingApprovals: 2,
+          concurrency: 1,
+        },
+      }),
+    );
+
+    const tier = screen.getByTitle("Permission changes are not available here.");
+    const describedBy = tier.getAttribute("aria-describedby") ?? "";
+
+    // The explanation is visible text, not only a hover title, and the tier is
+    // described by it for assistive technology. The visible tier stays the name.
+    expect(screen.getByText("Permission changes are not available here.")).toBeTruthy();
+    expect(describedBy).not.toBe("");
+    expect(document.getElementById(describedBy)?.textContent).toBe(
+      "Permission changes are not available here.",
+    );
+    expect(tier.textContent).toBe("standard");
+  });
+
   it("draws the host's permission receipt when the target did not open", () => {
     draw(readyState(), {
       kind: "workspace.sidebar.receipt",
@@ -426,6 +455,26 @@ describe("the mixed sidebar's other layouts", () => {
     await user.click(screen.getByRole("button", { name: "Try again" }));
 
     expect(drawn.commands).toEqual([{ kind: WORKSPACE_SIDEBAR_COMMAND, command: "retry" }]);
+  });
+
+  it("explains an unknown tier with the host's disconnection reason", () => {
+    draw(
+      readyState({
+        phase: "error",
+        agent: null,
+        band: {
+          permissionMode: null,
+          permissionWritable: false,
+          permissionReason: COPY.permissionNoConnection,
+          context: null,
+          pendingApprovals: null,
+          concurrency: null,
+        },
+      }),
+    );
+
+    expect(screen.getAllByText("Unknown")).toHaveLength(4);
+    expect(screen.getByText(COPY.permissionNoConnection)).toBeTruthy();
   });
 });
 
