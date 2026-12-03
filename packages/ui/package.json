@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./examples": "./src/examples/index.ts",
-    "./i18n/core": "./src/i18n/core.ts"
+    "./i18n/core": "./src/i18n/core.ts",
+    "./testing": "./src/testing/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

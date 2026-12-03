@@ -1,10 +1,10 @@
 /* The conversation's reading pane, and the one rule the page itself needs.
 
    Almost everything here belongs to the pane: the measure of the reading column
-   and the stack a turn is drawn in. The last rule in the file is the desktop
-   page's visually hidden heading, which is about the page rather than the pane;
-   it lives here because a page source may not carry that rule itself. The
-   pane's scroll policy is deliberately absent -- the page mode gives the body a
+   and the stack a turn is drawn in. The last rule in the file is the page's
+   visually hidden heading, which is about the page rather than the pane; it
+   lives here because a page source may not carry that rule itself. The pane's
+   scroll policy is deliberately absent -- the page mode gives the body a
    bounded box and the pane's own section is the one scroller, so a rule on the
    pane that set `overflow` would add a second axis and bring back the nested
    scrollbar this pane exists to avoid. The heading's `overflow: hidden` is not
@@ -23,16 +23,11 @@
    day the scale was retuned -- the same reasoning the page tray states for its
    own width.
 
-   The desktop presentation is the opt-in below: the marked column is drawn only
-   by the desktop pane, and a host that names no presentation -- the editor
-   panel's conversation among them -- draws the frozen shared list instead, with
-   none of these classes in its DOM. Every rule below therefore starts at the
-   marker (except the page's heading, which is not the column's), so the 46rem
-   measure and the reader's bubble can only match a column the desktop pane
-   drew. A column that lost the marker would fall back to the shared drawing
-   rather than quietly restyle another host. */
+   There is one drawing, not an opt-in: every host that mounts the conversation
+   body -- the desktop dock and the editor panel alike -- draws this column, so
+   these rules are the body's own rather than a per-host variation. */
 
-.hz-reading[data-presentation="desktop"] {
+.hz-reading {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -57,31 +52,29 @@
    `min-width: 0` is what lets a turn shrink inside the column: without it the
    longest unbreakable token in a code block would set the column's width and the
    pane would grow a horizontal scrollbar. */
-.hz-reading[data-presentation="desktop"] .hz-reading__turn {
+.hz-reading .hz-reading__turn {
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-4);
   min-width: 0;
 }
 
-/* Desktop's reader bubble: a subtle accent fill, a hairline that clears the
+/* The reader's bubble: a subtle accent fill, a hairline that clears the
    non-text contrast threshold, and explicit primary ink. Both colour slots
    already exist, so the bubble is legible in the light and the dark theme
-   without adding a palette entry. The selector starts at the marked column, so
-   the shared message sheet -- and every host that mounts the page classically --
-   keeps its own drawing.
+   without adding a palette entry.
 
    Border-box is load-bearing: the shared bubble is a content-box by default, so
    its own padding and this border would push a full-measure message past the
    column and turn the pane into a horizontal scroller. */
-.hz-reading[data-presentation="desktop"] .hz-reading__turn[data-role="user"] .hz-message-text {
+.hz-reading .hz-reading__turn[data-role="user"] .hz-message-text {
   box-sizing: border-box;
   border: 1px solid var(--ui-color-neutral-3);
   background-color: var(--ui-color-accent-3);
   color: var(--ui-color-neutral-1);
 }
 
-/* The desktop page's one heading, off the screen and in the accessibility tree.
+/* The page's one heading, off the screen and in the accessibility tree.
 
    This is the standard visually hidden box: clipped rather than `display: none`,
    because removing the heading from the tree would leave a page mounted without

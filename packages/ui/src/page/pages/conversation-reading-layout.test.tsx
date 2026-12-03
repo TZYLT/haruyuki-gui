@@ -23,7 +23,7 @@
  * - the footer's order (bars, queued line, panel, box) -- moving the bars into
  *   the scroller makes the approval case fail;
  * - the two-sided alignment and the folded successful tool card, which are the
- *   presentation the pane exists to add.
+ *   reading column the single conversation body draws.
  */
 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -44,6 +44,7 @@ import type { ConversationModelTransport, ModelEffort } from "../conversation-mo
 
 import { createConversationAttachments } from "./conversation-attachments.js";
 import { conversationPage, type ConversationPageProps } from "./conversation.js";
+import { CONVERSATION_FIXTURE } from "../../testing/index.js";
 
 /** The page as the host mounts it. */
 const Page = conversationPage.component as unknown as (
@@ -275,6 +276,49 @@ async function reportScroll(): Promise<void> {
   });
 }
 
+describe("the reading container every host mounts", () => {
+  it("draws one positioned box and one scroller around the reading column", () => {
+    mount({ blocks: [text("m-1", "an answer")] });
+
+    // One scroller, as a section, inside the page's own positioned box -- the
+    // container the follower and a reader's scroll position are attached to.
+    const box = scroller();
+
+    expect(box.tagName).toBe("SECTION");
+    expect(box.getAttribute("aria-label")).toBe("Conversation");
+    expect(box.style.height).toBe("100%");
+    expect(box.style.overflowY).toBe("auto");
+    expect(box.parentElement?.style.position).toBe("relative");
+    expect(box.parentElement?.style.height).toBe("100%");
+    expect(box.parentElement?.style.minHeight).toBe("0px");
+
+    // The ready body's one stack holds the reading column itself: both shells
+    // scroll the same DOM, which is what makes their reading positions
+    // comparable.
+    const stack = box.firstElementChild;
+
+    expect(stack).not.toBeNull();
+    expect((stack as HTMLElement).style.display).toBe("flex");
+    expect((stack as HTMLElement).style.flexDirection).toBe("column");
+    expect(stack?.children).toHaveLength(1);
+    expect((stack as HTMLElement).firstElementChild?.getAttribute("data-testid")).toBe(
+      "conversation-reading",
+    );
+  });
+
+  it("draws the wait inside the same scroller", () => {
+    mount({ feed: { status: "loading" } });
+
+    expect(scroller().contains(screen.getByText("Loading"))).toBe(true);
+  });
+
+  it("draws the empty state inside the same scroller", () => {
+    mount({ feed: { status: "empty" } });
+
+    expect(scroller().contains(screen.getByText("No conversation yet"))).toBe(true);
+  });
+});
+
 describe("the threshold that decides whether the tail is followed", () => {
   it("treats 24px from the bottom as the bottom and 25px as having left it", async () => {
     mount({ blocks: [text("m-1", "an answer")] });
@@ -383,13 +427,10 @@ describe("the reading position when history is appended above it", () => {
 
 describe("the reader's selection while an answer grows", () => {
   it("keeps the selection on live nodes when a delta re-parses the answer", async () => {
-    // The per-message region is the desktop column's: the selection anchor
-    // restores from the message's `data-block-id`, so this is the presentation
-    // that owns the behaviour. Classic keeps the frozen reading DOM instead.
-    const mounted = mount({
-      blocks: [text("m-1", "first words here")],
-      props: { presentation: "desktop" },
-    });
+    // The per-message region is the reading column's: the selection anchor
+    // restores from the message's `data-block-id`, so this is the body that owns
+    // the behaviour in both shells.
+    const mounted = mount({ blocks: [text("m-1", "first words here")] });
 
     const turn = document.querySelector<HTMLElement>('[data-block-id="m-1"]');
     const body = screen.getByTestId("message-block-text");
@@ -597,8 +638,8 @@ describe("recovering from a compaction that did not finish", () => {
   });
 });
 
-describe("the page's presentations", () => {
-  it("puts attachments and model controls below the desktop input and waits for the model receipt", async () => {
+describe("the page's single body", () => {
+  it("puts attachments and model controls below the input and waits for the model receipt", async () => {
     const handle = "deepseek/deepseek-flash";
     const send = vi.fn<ConversationTransport["send"]>().mockResolvedValue({ kind: "accepted" });
     const listeners = new Set<() => void>();
@@ -644,7 +685,6 @@ describe("the page's presentations", () => {
       isWriting: () => writing,
     };
     mount({
-      props: { presentation: "desktop" },
       transport: {
         agentId: "agent-a",
         send,
@@ -676,66 +716,30 @@ describe("the page's presentations", () => {
     expect(send).toHaveBeenCalledWith("hello");
   });
 
-  it("draws the shared title band when the host names no presentation", () => {
+  it("draws one body with no visible title band", () => {
     mount({ blocks: [text("m-1", "an answer")] });
 
-    // The editor panel and every host that names no presentation mount this
-    // default. The surface keeps its title band, and the reading area keeps the
-    // frozen shared drawing: the desktop column is the opt-in, so none of its
-    // markup may appear for a host that did not ask for it.
-    expect(document.querySelector(".hz-surface__title")?.textContent).toBe("Conversation");
-    expect(screen.getByRole("heading", { level: 1, name: "Conversation" })).toBeDefined();
-    expect(document.querySelector(".hz-reading")).toBeNull();
-    expect(screen.queryByTestId("conversation-reading")).toBeNull();
-    expect(scroller().tagName).toBe("SECTION");
-  });
-
-  it("drops the visible title band when the desktop presentation is selected", () => {
-    mount({ blocks: [text("m-1", "an answer")], props: { presentation: "desktop" } });
-
-    // The dock tab already names the page; the visible band would be the same
-    // words a second time. The heading is kept visually hidden because a page
-    // still needs one, and a host without a tab still has to be able to reach it.
+    // A dock or editor tab already names the page, so a visible band would print
+    // the same words a second time. The heading is kept visually hidden because a
+    // page still needs one, and a host without a tab still has to reach it.
     expect(document.querySelector(".hz-surface__title")).toBeNull();
     expect(document.querySelector(".hz-surface__toolbar")).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Conversation" })).toBeDefined();
-    // The stylesheet's desktop rules select on this marker, so a reading column
-    // that lost it would silently fall back to the shared drawing.
-    expect(screen.getByTestId("conversation-reading").getAttribute("data-presentation")).toBe(
-      "desktop",
-    );
+    // One reading column for every host, with no presentation marker to select on.
+    expect(screen.getByTestId("conversation-reading").className).toBe("hz-reading");
+    expect(scroller().tagName).toBe("SECTION");
   });
 
-  it("keeps the approval bar above the box in the desktop presentation", () => {
-    mount({
-      blocks: [text("m-1", "an answer")],
-      props: {
-        presentation: "desktop",
-        pendingApprovals: [approval()],
-        onAnswerApproval: () => undefined,
-      },
-    });
-
-    const bar = screen.getByTestId("approval-bar");
-    const footer = document.querySelector("footer.hz-surface__footer");
-    const box = screen.getByTestId("composer-input");
-
-    expect(footer?.contains(bar) ?? false).toBe(true);
-    expect(bar.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("keeps the reader's bubble hooks while desktop scopes their contrast", () => {
+  it("gives the reader's turn the body's bubble contrast", () => {
     mount({
       blocks: [text("m-user", "my question", "user"), text("m-agent", "the answer")],
-      props: { presentation: "desktop" },
     });
 
     const reading = screen.getByTestId("conversation-reading");
 
-    // The page stylesheet buys the reader's turn its contrast through this pair
-    // of hooks, scoped to the marked desktop column. The shared message sheet is
-    // untouched, so classic hosts keep their own bubble.
-    expect(reading.getAttribute("data-presentation")).toBe("desktop");
+    // The body's stylesheet buys the reader's turn its contrast through this pair
+    // of hooks on the marked reading column. The shared message sheet is
+    // untouched, so a turn outside this body keeps its own bubble.
     expect(
       reading.querySelector(
         '.hz-reading__turn[data-role="user"] .hz-message-text[data-role="user"]',
@@ -753,7 +757,6 @@ describe("which side a turn is drawn on", () => {
   it("puts the user's turn at the end of the column and the answer at the start", () => {
     mount({
       blocks: [text("m-user", "my question", "user"), text("m-agent", "the answer")],
-      props: { presentation: "desktop" },
     });
 
     const user = document.querySelector<HTMLElement>('[data-block-id="m-user"]');
@@ -782,21 +785,6 @@ describe("which side a turn is drawn on", () => {
     );
   });
 
-  it("leaves classic's reading area on the shared drawing", () => {
-    mount({ blocks: [text("m-user", "my question", "user"), text("m-agent", "the answer")] });
-
-    // Classic keeps the frozen reading DOM: there is no desktop column, so
-    // neither the marker nor the two-sided turn wrapper exists for the page's
-    // desktop-only contrast rule to match. The shared message sheet draws both
-    // turns, and it is what the editor has always used.
-    expect(document.querySelector(".hz-reading")).toBeNull();
-    expect(document.querySelector(".hz-reading__turn")).toBeNull();
-    expect(scroller().querySelector(".hz-reading")).toBeNull();
-    expect(document.querySelectorAll('[data-testid="message-block-text"]')).toHaveLength(2);
-    expect(document.querySelector('.hz-message-text[data-role="user"]')).not.toBeNull();
-    expect(document.querySelector('.hz-message-text[data-role="assistant"]')).not.toBeNull();
-  });
-
   it("keeps a successful tool call folded to its one row", () => {
     mount({ blocks: [OK_CALL] });
 
@@ -813,5 +801,30 @@ describe("which side a turn is drawn on", () => {
     // opens the one they care about.
     expect(card.querySelector("pre")).toBeNull();
     expect(card.children).toHaveLength(1);
+  });
+});
+
+describe("the conversation fixture both shells render", () => {
+  it("draws the shared blocks as the one reading column", () => {
+    mount({ blocks: CONVERSATION_FIXTURE.blocks });
+
+    // The same blocks the desktop and panel host tests mount, so a difference
+    // between those two shells cannot hide behind two hand-written fixtures.
+    expect(screen.getByText("What does the shared conversation body draw?")).toBeDefined();
+    expect(
+      screen.getByText("One reading column, shared by the desktop dock and the editor panel."),
+    ).toBeDefined();
+
+    const question = document.querySelector<HTMLElement>('[data-block-id="message-question"]');
+    const answer = document.querySelector<HTMLElement>('[data-block-id="message-answer"]');
+
+    expect(question?.getAttribute("data-align")).toBe("end");
+    expect(answer?.getAttribute("data-align")).toBe("start");
+
+    const card = screen.getByTestId("message-block-tool_call");
+
+    expect(card.getAttribute("data-collapsible")).toBe("true");
+    expect(card.querySelector("pre")).toBeNull();
+    expect(screen.getByTestId("conversation-reading").className).toBe("hz-reading");
   });
 });

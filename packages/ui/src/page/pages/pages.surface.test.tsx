@@ -102,8 +102,10 @@ describe("sample pages on the surface", () => {
       const surface = surfaceOf(container);
 
       expect(surface.getAttribute("data-scroll")).toBe(scroll);
-      // The title row is the page's own catalogue string, not a host tab label;
-      // the two are expected to read as one line in the desktop shell.
+      // Every page keeps a level-one heading for the document outline. The
+      // conversation page's is visually hidden by the page itself, because a
+      // dock or editor tab already names it; this query does not require a
+      // visible title row.
       expect(screen.getByRole("heading", { level: 1, name: title })).toBeDefined();
     });
   }

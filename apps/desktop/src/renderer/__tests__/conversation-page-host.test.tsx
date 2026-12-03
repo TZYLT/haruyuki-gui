@@ -2,11 +2,11 @@
 /**
  * The desktop registration of the conversation page.
  *
- * The shared page defaults to `classic`; the desktop's opt-in is a definition of
- * its own in `conversation-page-host.tsx`, and this file checks the two facts a
- * static type cannot: the definition keeps the shared identity and placement, and
- * mounting it really selects the desktop presentation -- no visible title band,
- * and the reading column carries the marker the desktop-only rules select.
+ * The shared page is the one conversation body now; the desktop's registration
+ * in `conversation-page-host.tsx` adds the dock's placement and the scroll
+ * memory. This file checks the two facts a static type cannot: the definition
+ * keeps the shared identity and placement, and mounting it draws the shared body
+ * without a visible title band -- the dock tab already names the page.
  *
  * Why this is not in the shared page's tests
  *   The shared package cannot name the desktop shell. The desktop wrapper is the
@@ -14,7 +14,6 @@
  */
 
 import { render, screen } from "@testing-library/react";
-import type { Block } from "@haruyuki/protocol";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -27,25 +26,20 @@ import {
   type LiveFeedValue,
   type PageProps,
 } from "@haruyuki/ui";
+import { CONVERSATION_FIXTURE } from "@haruyuki/ui/testing";
 
 import { desktopConversationPage } from "../conversation-page-host.js";
 
-/** One answer, so the reading column is drawn and can be inspected. */
-const BLOCK: Block = {
-  id: "block-1",
-  messageId: "message-1",
-  runId: "run-1",
-  role: "assistant",
-  type: "text",
-  text: "an answer",
-  flavor: "markdown",
-  status: "complete",
-};
-
-/** A ready feed holding the one answer. */
+/**
+ * A ready feed holding the conversation both shells render.
+ *
+ * The same fixture drives the shared page's own test and the panel's case, so a
+ * desktop assertion and a panel assertion grade one conversation rather than two
+ * hand-written descriptions of one.
+ */
 const FEED: ConversationFeedValue = {
   status: "ready",
-  blocks: [BLOCK],
+  blocks: CONVERSATION_FIXTURE.blocks,
   hasMore: false,
   loadOlder: async () => undefined,
   reload: async () => undefined,
@@ -105,18 +99,37 @@ describe("the desktop conversation page registration", () => {
     expect(desktopConversationPage.minWidth).toBe(480);
   });
 
-  it("selects the desktop presentation, not the shared default", () => {
+  it("mounts the shared body without a visible title band", () => {
     const { container } = mount();
 
-    // The tab already names the page, so the desktop presentation drops the
-    // visible band; the hidden heading keeps the page's outline.
+    // The tab already names the page, so the body draws no band; the hidden
+    // heading keeps the page's outline.
     expect(container.querySelector(".hz-surface__title")).toBeNull();
     expect(container.querySelector(".hz-surface__toolbar")).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Conversation" })).toBeDefined();
-    // The marker is what the stylesheet's desktop-only rules select on. A
-    // component that mounted the shared default would leave it off.
-    expect(screen.getByTestId("conversation-reading").getAttribute("data-presentation")).toBe(
-      "desktop",
-    );
+
+    // The shared reading column is the body the desktop host mounts directly:
+    // the page the panel gets is the same DOM, not a desktop copy of it.
+    const reading = screen.getByTestId("conversation-reading");
+
+    expect(reading.className).toBe("hz-reading");
+    expect(screen.getByTestId("conversation-scroller").tagName).toBe("SECTION");
+
+    // The fixture's turns sit where the shared body puts them, which is what the
+    // panel's own case asserts against the same blocks.
+    expect(
+      document.querySelector('[data-block-id="message-question"]')?.getAttribute("data-align"),
+    ).toBe("end");
+    expect(
+      document.querySelector('[data-block-id="message-answer"]')?.getAttribute("data-align"),
+    ).toBe("start");
+    expect(
+      screen.getByText("One reading column, shared by the desktop dock and the editor panel."),
+    ).toBeDefined();
+
+    const card = screen.getByTestId("message-block-tool_call");
+
+    expect(card.getAttribute("data-collapsible")).toBe("true");
+    expect(card.querySelector("pre")).toBeNull();
   });
 });

@@ -41,15 +41,13 @@
  *   the region a selection is anchored to -- a selection survives a re-render
  *   because the message it sits in and the character offsets in it survive, which
  *   is the representation `useSelectionAnchor` restores from.
- * Why the pane has two drawings
- *   The reading column is the desktop shell's opt-in, not a new shared contract.
- *   The editor webview mounts this page with no presentation named, and it must
- *   keep the reading container, the DOM and the scroll structure it shipped
- *   with -- so the pane is shared (one scroller, one set of feed states, one
- *   history anchor) while the markup inside it is chosen by the host:
- *   {@link classicBlocks} for the frozen drawing, {@link desktopTurns} for the
- *   column. A host opts in by naming `presentation="desktop"` on the page; no
- *   pane infers a presentation from where it happens to be mounted.
+ * Why there is one drawing
+ *   Both shells mount this pane: the desktop dock and the editor panel. The
+ *   reading column below -- the measure, the per-message region and the
+ *   two-sided alignment -- is the one conversation body, so a host draws the
+ *   same DOM whichever shell it is. That is what keeps the reading position,
+ *   the selection rules and the follow behaviour comparable between the two
+ *   shells instead of two drawings that could drift apart.
  */
 
 import type { Block, BlockRole, SubagentEntity } from "@haruyuki/protocol";
@@ -167,13 +165,10 @@ const ALIGN_START: CSSProperties = {
 };
 
 /**
- * Props of both of the page's reading panes.
+ * Props of the page's reading pane.
  *
- * The page hands one set of values to {@link ConversationReadingLayout} when its
- * host opted in to the desktop presentation, and to
- * {@link ConversationClassicReading} when it did not. The values are the same
- * because the two panes are the same screen; only the turn markup inside them
- * differs.
+ * The page hands these values to {@link ConversationReadingLayout}; the pane owns
+ * how a scroll of them looks, not which conversation they describe.
  */
 export interface ConversationReadingPaneProps {
   /** Which of the feed's five states the pane draws. */
@@ -317,18 +312,17 @@ function usePrependedHistoryAnchor(
 }
 
 /**
- * Draw the desktop presentation's turns: one aligned region per message.
+ * Draw the page's turns: one aligned region per message.
  *
- * The reading column is the desktop shell's opt-in, so everything the column's
- * stylesheet selects on -- the marked wrapper, a `data-block-id` per message and
- * the two-sided alignment -- is written here and nowhere else. A host that names
- * no presentation draws {@link classicBlocks} instead.
+ * The reading column is the only drawing, so everything its stylesheet selects
+ * on -- the marked wrapper, a `data-block-id` per message and the two-sided
+ * alignment -- is written here and nowhere else.
  *
  * @param props the feed state and the blocks to draw
  * @param content the column element, which the selection anchor reads and writes
  * @returns the marked column, or the plain list when there is nothing to group
  */
-function desktopTurns(
+function messageTurns(
   props: ConversationReadingPaneProps,
   content: RefObject<HTMLDivElement | null>,
 ): ReactElement {
@@ -349,12 +343,7 @@ function desktopTurns(
   }
 
   return (
-    <div
-      className="hz-reading"
-      data-testid="conversation-reading"
-      data-presentation="desktop"
-      ref={content}
-    >
+    <div className="hz-reading" data-testid="conversation-reading" ref={content}>
       {groups.map((group) => {
         const role = group.blocks[0]?.role ?? "assistant";
         const title =
@@ -391,72 +380,16 @@ function desktopTurns(
 }
 
 /**
- * Draw the classic presentation's blocks exactly as the shared page always has.
+ * Draw one of the pane's five feed states around the reading column.
  *
- * This is the frozen baseline's markup, and the reason it is not the desktop
- * column: a host that names no presentation -- the editor webview above all --
- * must keep the reading container, the DOM and the scroll structure it shipped
- * with. So there is no reading column and no per-turn wrapper here. The ready
- * body holds one message list, or, when the page knows where a topic ends or a
- * compaction folded, a mark followed by one list per message.
- *
- * @param props the feed state and the blocks to draw
- * @returns the blocks, with their marks interleaved
- */
-function classicBlocks(props: ConversationReadingPaneProps): ReactElement {
-  const dividers = props.dividerBefore;
-  const cuts = props.compactionCuts;
-
-  if ((dividers?.size ?? 0) === 0 && (cuts?.size ?? 0) === 0) {
-    return (
-      <MessageBlockList
-        blocks={props.blocks}
-        expandedMessageIds={props.expandedMessageIds}
-        onToggleExpanded={props.onToggleExpanded}
-      />
-    );
-  }
-
-  const pieces: ReactElement[] = [];
-
-  for (const group of groupByMessage(props.blocks)) {
-    // Two marks can land on one group -- a topic ends where a compaction also
-    // cut. The fold is drawn first because it is the outer fact: everything
-    // below it was kept, and the topic line names a boundary inside that.
-    if (cuts?.has(group.messageId) === true) {
-      pieces.push(<CompactionBoundary key={`compaction-${group.messageId}`} />);
-    }
-
-    const title = dividers?.get(group.messageId);
-
-    if (title !== undefined) {
-      pieces.push(<TopicDivider key={`topic-${group.messageId}`} title={title} />);
-    }
-
-    pieces.push(
-      <MessageBlockList
-        key={group.messageId}
-        blocks={group.blocks}
-        expandedMessageIds={props.expandedMessageIds}
-        onToggleExpanded={props.onToggleExpanded}
-      />,
-    );
-  }
-
-  return <>{pieces}</>;
-}
-
-/**
- * Draw one of the pane's five feed states around its presentation's content.
- *
- * The states are the page's, not a presentation's: a wait, an empty history, a
+ * The states are the page's, not the pane's: a wait, an empty history, a
  * failure, a readable window and an unavailable host look the same whichever
- * reading markup sits inside them. Keeping that here is what lets the two
- * presentations share their compatibility logic instead of copying the pane.
+ * content sits inside them. Keeping that here is what lets the pane's states
+ * stay one implementation instead of a copy per host.
  *
  * @param t the translator
  * @param props the feed state
- * @param content the blocks this presentation draws
+ * @param content the blocks the pane draws
  * @returns the body element
  */
 function readingBody(
@@ -552,14 +485,13 @@ function readingBody(
 /**
  * The box, the one scroller and the control that returns to the newest message.
  *
- * Both presentations draw the same container: the page's own positioned box, one
+ * Both shells draw this same container: the page's own positioned box, one
  * section that scrolls, and the overlay anchored to that box rather than to the
- * window. Only the body inside the section differs, so only the body is chosen
- * per presentation.
+ * window.
  *
  * @param t the translator
  * @param props the feed state and the follow state
- * @param body the presentation's content, wrapped in its feed state
+ * @param body the reading column, wrapped in its feed state
  * @returns the pane
  */
 function paneShell(
@@ -595,13 +527,12 @@ function paneShell(
 }
 
 /**
- * Render the desktop presentation's reading pane.
+ * Render the conversation's reading pane.
  *
- * The desktop shell opts in by naming `presentation="desktop"` on the page; the
- * page then mounts this component instead of
- * {@link ConversationClassicReading}. It owns the marked reading column, the one
+ * Both shells mount this component: it owns the marked reading column, the one
  * scroller and the selection anchor that the column's per-message regions make
- * possible.
+ * possible. A host that wants a conversation body has no other drawing to
+ * choose, which is what keeps the two shells on one reading surface.
  *
  * @param props the feed state, the blocks and the follow state
  * @returns the pane, including the pane's one scroller
@@ -626,29 +557,5 @@ export function ConversationReadingLayout(props: ConversationReadingPaneProps): 
   useSelectionAnchor({ port: selectionPort, revision });
   usePrependedHistoryAnchor(props.scrollerRef, props.blocks, props.following);
 
-  return paneShell(t, props, readingBody(t, props, desktopTurns(props, content)));
-}
-
-/**
- * Render the classic presentation's reading pane.
- *
- * The frozen shared pane: the editor webview and every host that names no
- * presentation mount this one. It is the same scroller and the same five feed
- * states as the desktop pane, with the baseline's message markup inside them, so
- * a reader's scroll position, the follow threshold and the control that returns
- * to the newest message behave exactly as they did before the desktop
- * presentation existed.
- *
- * @param props the feed state, the blocks and the follow state
- * @returns the pane, including the pane's one scroller
- */
-export function ConversationClassicReading(props: ConversationReadingPaneProps): ReactElement {
-  const t = useT();
-
-  // The history anchor is the page's behaviour, not the column's: a reader
-  // scrolled into the middle of the frozen reading DOM must not be moved when an
-  // older page is inserted above them either.
-  usePrependedHistoryAnchor(props.scrollerRef, props.blocks, props.following);
-
-  return paneShell(t, props, readingBody(t, props, classicBlocks(props)));
+  return paneShell(t, props, readingBody(t, props, messageTurns(props, content)));
 }

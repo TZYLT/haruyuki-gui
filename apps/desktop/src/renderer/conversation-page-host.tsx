@@ -1,15 +1,13 @@
 /**
- * The conversation page's desktop half: the presentation switch.
+ * The conversation page's desktop half: placement and scroll memory.
  *
  * Why a host wrapper rather than an edit to the shared page
- *   The conversation page is mounted by both shells: the dock on the desktop and
- *   the editor panel in VS Code. The walkthrough's changes -- no repeated title
- *   band, the context reading under the composer, the column gutter and the
- *   reader's bubble contrast -- are the desktop's reading of the page, not a new
- *   shared contract. The shared definition therefore keeps its `classic` default,
- *   and this host registers a definition whose component names
- *   `presentation="desktop"`. The editor panel never imports this module, so its
- *   default path draws the page it always drew.
+ *   The conversation body is mounted by both shells: the dock on the desktop and
+ *   the editor panel in VS Code. The body itself is the same for both, so this
+ *   module adds only what the desktop frame needs: the dock's placement and the
+ *   one reading position the shared page deliberately does not own. The wrapper
+ *   mounts the shared component directly -- there is no presentation prop left to
+ *   set, because there is no second drawing to select.
  *
  * Why the props are cast
  *   The frame registry's component type is the open-record page contract, while
@@ -46,15 +44,13 @@ const SCROLLER_SELECTOR = '[data-testid="conversation-scroller"]';
 type SharedPageProps = ComponentProps<typeof sharedConversationPage.component>;
 
 /**
- * The shared page with the one desktop-only switch restored.
+ * The shared page component, mounted as-is.
  *
- * `presentation` is optional on the page itself; the frame registry's wider
- * component type hides the page's host extras, so the cast puts them back rather
- * than changing what the page accepts.
+ * A module-level binding rather than one rebuilt per render: a component identity
+ * that changed on every render would remount the page, and with it the scroller
+ * whose position this host exists to keep.
  */
-const SharedConversationPage = sharedConversationPage.component as unknown as (
-  props: SharedPageProps & { readonly presentation?: "classic" | "desktop" },
-) => ReactElement;
+const SharedConversationPage = sharedConversationPage.component;
 
 /**
  * The conversation this page instance shows.
@@ -85,7 +81,7 @@ function conversationPairOf(props: PageProps): WorkspaceConversationPair | null 
 }
 
 /**
- * Render one conversation page in the desktop presentation.
+ * Render one conversation page in the desktop dock.
  *
  * The wrapper exists for one reading position. The layout restores the tabs and
  * their splits when the workspace moves between agents, but the scroll offset
@@ -94,7 +90,7 @@ function conversationPairOf(props: PageProps): WorkspaceConversationPair | null 
  * than a page change keeps the shared page free of a desktop-only seam.
  *
  * @param props the frame's page props
- * @returns the shared page, opted into `desktop`, inside its scroll-memory host
+ * @returns the shared page, inside its scroll-memory host
  */
 function DesktopConversationPage(props: PageProps): ReactElement {
   // The frame's contract is the open-record shape; the shared page names its own
@@ -152,18 +148,18 @@ function DesktopConversationPage(props: PageProps): ReactElement {
 
   return (
     <div ref={host} style={{ display: "contents" }}>
-      <SharedConversationPage {...shared} presentation="desktop" />
+      <SharedConversationPage {...shared} />
     </div>
   );
 }
 
 /**
- * Registration for the shared conversation page, in the desktop's presentation.
+ * Registration for the shared conversation page in the desktop dock.
  *
  * The id, title, icon, instance rule and multiplicity are the shared
  * definition's: they are the page's identity, and a desktop copy that restated
- * them would be a second definition. Only the presentation and the placement are
- * this host's to state.
+ * them would be a second definition. Only the placement and the reading
+ * position are this host's to state.
  */
 export const desktopConversationPage: DockPageDefinition = {
   ...sharedConversationPage,

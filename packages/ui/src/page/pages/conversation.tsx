@@ -15,17 +15,16 @@
  *
  * Why every state is drawn inside the surface
  *   Loading, empty and error are still the conversation page: a host that swapped
- *   the whole page out for a bare spinner would lose the title and the scroll
- *   policy, and a user would see the page move when a result arrived.
+ *   the whole page out for a bare spinner would lose the page's heading and its
+ *   scroll policy, and a user would see the page move when a result arrived.
  *
- * Why the presentation is a prop
- *   Two shells mount this page, and the desktop shell's reading of it -- no
- *   repeated title band, the context reading under the composer, the reading
- *   column's own gutter and bubble contrast -- is not a new contract for the
- *   editor panel. The page therefore draws `classic` unless its host names
- *   `desktop`, and only the desktop host registers a definition that does. A page
- *   that inferred the presentation from where it happened to be mounted would be
- *   guessing at a container it cannot see.
+ * Why one body is shared by every host
+ *   Two shells mount this page: the desktop dock and the editor panel. Both
+ *   read the same conversation, so they draw the same body: the reading column
+ *   with its own gutter and bubble contrast, the context reading under the
+ *   composer it describes, and no repeated title band (a tab already names the
+ *   page). A per-host drawing was a second presentation to keep in step, and
+ *   the two drifted; the page therefore has no presentation switch left.
  */
 
 import {
@@ -67,10 +66,7 @@ import {
 import { useConversationLive } from "./conversation-live.js";
 import { ConversationModelPicker } from "./conversation-model-picker.js";
 import { contextPageParams } from "./conversation-local-actions.js";
-import {
-  ConversationClassicReading,
-  ConversationReadingLayout,
-} from "./conversation-reading-layout.js";
+import { ConversationReadingLayout } from "./conversation-reading-layout.js";
 import { QueuedLine } from "./queued-line.js";
 import { createToolCallLookup, NO_TOOL_CALLS } from "./tool-call-lookup.js";
 
@@ -84,16 +80,13 @@ const noModelChangeSubscription = () => () => undefined;
 const noModelWrite = () => false;
 
 /**
- * The class that draws the desktop presentation's one heading as the standard
- * visually hidden box.
+ * The class of the page's one heading, drawn as the standard visually hidden box.
  *
  * A dock tab and the window's top bar already carry the page title, so a visible
- * title band above the reading area printed the same words a third time -- the
- * duplicate the walkthrough removes. Dropping the heading altogether would leave
- * the page with no heading at all, though, and a host that mounts a page without
- * a tab still needs a document outline. The standard visually hidden box keeps
- * one heading without drawing it. `classic` keeps the surface's visible title
- * band and never renders this element.
+ * title band above the reading area printed the same words a third time. Dropping
+ * the heading altogether would leave the page with no heading at all, though, and
+ * a host that mounts a page without a tab still needs a document outline. The
+ * standard visually hidden box keeps one heading without drawing it.
  *
  * The box is a stylesheet rule rather than an inline style because hiding it
  * takes `overflow: hidden`, and a page source may not declare its own scrolling:
@@ -279,22 +272,6 @@ export type ConversationPageProps = PageProps<ConversationPageParams> & {
   readonly onOpenTranscript?: (subagentId: string) => void;
   /** The transcript panel to draw, when the host has one open. */
   readonly transcript?: ReactElement | null;
-  /**
-   * Which of the page's two presentations this instance draws.
-   *
-   * `classic` is the shared page exactly as it was before the desktop
-   * walkthrough work: the title band, the context figure in the title band's
-   * toolbar, and the shared message styling. It is the default, so a host that
-   * names no presentation -- the editor panel, an old layout, a test -- draws
-   * the page it always drew.
-   *
-   * `desktop` is the desktop shell's opt-in rendering. The title band is gone
-   * because the dock tab already names the page; the context reading moves under
-   * the composer; and the reading pane gets its own gutter and bubble treatment.
-   * Only a host that selects it sees any of that -- the page never infers a
-   * presentation from where it is mounted.
-   */
-  readonly presentation?: "classic" | "desktop";
 };
 
 /**
@@ -686,20 +663,14 @@ function ConversationPage(props: ConversationPageProps) {
         }
       : undefined;
 
-  // The context reading's one element, drawn wherever this presentation puts it:
-  // the title band's toolbar in `classic`, the row under the composer in
-  // `desktop`. `contextChip` answers `undefined` when the host has no figure, so
-  // neither presentation grows an empty row.
+  // The context reading's one element, drawn in the row under the composer it
+  // describes. `contextChip` answers `undefined` when the host has no figure, so
+  // the row is not grown around nothing.
   const contextReading = contextChip(props.contextView, openContextPage);
 
-  // The presentation is the host's choice, never inferred from where the page is
-  // mounted: the editor panel and any host that names none keep `classic`, which
-  // is the shared drawing exactly as it was before the desktop work.
-  const desktop = props.presentation === "desktop";
-
-  // The same facts go to whichever pane the presentation selects. The values are
-  // one object rather than two prop lists because the two panes are the same
-  // screen: only the markup inside the one scroller differs.
+  // The same facts go to the one pane every host draws. The values are one
+  // object rather than an inline prop list because the pane's props and the
+  // page's own state have to stay in step as the page grows.
   const readingProps = {
     status: feed.status,
     error: feed.error,
@@ -720,10 +691,10 @@ function ConversationPage(props: ConversationPageProps) {
 
   return (
     <PageSurface
-      // In `classic` the surface keeps its title band and toolbar; in `desktop`
-      // both are absent -- the dock tab already names the page, and the context
-      // reading moves down to the footer.
-      {...(desktop ? {} : { title: t("page.conversation.title"), toolbar: contextReading })}
+      // The surface draws no title band here: a dock tab and an editor tab
+      // already name the page, and the context reading lives in the footer under
+      // the composer it describes. Omitting the props rather than hiding the
+      // rows keeps the surface's slots honest.
       scroll="page"
       // The composer is the surface's footer, not part of the body: it has to stay
       // put while the conversation scrolls under it. Passing it as a child put it
@@ -771,49 +742,39 @@ function ConversationPage(props: ConversationPageProps) {
                without being able to type into it. */
             locked={props.active === false}
           />
-          {/* Classic keeps the window-change receipt above the box, in the order
-              the shared page has always drawn; `desktop` moves it down with the
-              context reading, where the box that answered is. */}
-          {desktop || live.contextLimitReceipt === null ? null : (
-            <div role="status">{live.contextLimitReceipt}</div>
-          )}
           <ConversationCommandFeedback live={live} />
           <ConversationFiles
             state={files}
             locked={live.locked || live.composer.state === "sending"}
-            {...(desktop
-              ? {
-                  toolbar: (attachment: ReactNode) => (
-                    <div className="hz-conversation-toolbar">
-                      {attachment}
-                      {transport.model === undefined ? null : (
-                        <ConversationModelPicker
-                          key={JSON.stringify([owner, conversationId])}
-                          model={transport.model}
-                          legacy={conversationId === "default"}
-                          locked={
-                            live.locked ||
-                            modelWriting ||
-                            live.composer.state === "sending" ||
-                            live.composer.state === "streaming"
-                          }
-                        />
-                      )}
-                      {contextReading === undefined && live.contextLimitReceipt === null ? null : (
-                        <div
-                          className="hz-conversation-toolbar__context"
-                          data-testid="conversation-context"
-                        >
-                          {contextReading}
-                          {live.contextLimitReceipt === null ? null : (
-                            <span role="status">{live.contextLimitReceipt}</span>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  ),
-                }
-              : {})}
+            toolbar={(attachment: ReactNode) => (
+              <div className="hz-conversation-toolbar">
+                {attachment}
+                {transport.model === undefined ? null : (
+                  <ConversationModelPicker
+                    key={JSON.stringify([owner, conversationId])}
+                    model={transport.model}
+                    legacy={conversationId === "default"}
+                    locked={
+                      live.locked ||
+                      modelWriting ||
+                      live.composer.state === "sending" ||
+                      live.composer.state === "streaming"
+                    }
+                  />
+                )}
+                {contextReading === undefined && live.contextLimitReceipt === null ? null : (
+                  <div
+                    className="hz-conversation-toolbar__context"
+                    data-testid="conversation-context"
+                  >
+                    {contextReading}
+                    {live.contextLimitReceipt === null ? null : (
+                      <span role="status">{live.contextLimitReceipt}</span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           >
             <Composer
               hasAttachments={hasAttachments}
@@ -836,27 +797,19 @@ function ConversationPage(props: ConversationPageProps) {
         </div>
       }
     >
-      {/* Desktop's one heading, drawn for the accessibility tree only: the dock
-          tab already prints the title, so a visible band would be the same words
-          a second time. Classic keeps the surface's visible title band instead. */}
-      {desktop ? (
-        <h1 className={SCREEN_READER_TITLE_CLASS}>{t("page.conversation.title")}</h1>
-      ) : null}
+      {/* The page's one heading, drawn for the accessibility tree only: a dock or
+          editor tab already prints the title, so a visible band would be the same
+          words a second time. */}
+      <h1 className={SCREEN_READER_TITLE_CLASS}>{t("page.conversation.title")}</h1>
       {/* The reading pane owns one scroller and the control that returns to the
           newest message: the page hands it the states, the blocks and the follow
           decision, and decides nothing about how they are laid out. The scroller
           ref is the follower's own handle on that box, which is why it is passed
           through rather than queried from here.
 
-          Which pane is drawn is the host's choice, never inferred: a host that
-          names `desktop` gets the reading column, and every other host gets the
-          frozen shared drawing. Both are handed the same facts -- the difference
-          is the markup inside the one scroller. */}
-      {desktop ? (
-        <ConversationReadingLayout {...readingProps} />
-      ) : (
-        <ConversationClassicReading {...readingProps} />
-      )}
+          Every host draws this same pane; there is no second conversation body
+          to choose between. */}
+      <ConversationReadingLayout {...readingProps} />
       {/* The transcript sits outside the scroller on purpose: it is a panel over
           the conversation, so the reading position underneath must not move while
           it is open -- closing it returns the reader exactly where they were. The
