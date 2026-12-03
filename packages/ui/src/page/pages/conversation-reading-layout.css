@@ -1,0 +1,105 @@
+/* The conversation's reading pane, and the one rule the page itself needs.
+
+   Almost everything here belongs to the pane: the measure of the reading column
+   and the stack a turn is drawn in. The last rule in the file is the desktop
+   page's visually hidden heading, which is about the page rather than the pane;
+   it lives here because a page source may not carry that rule itself. The
+   pane's scroll policy is deliberately absent -- the page mode gives the body a
+   bounded box and the pane's own section is the one scroller, so a rule on the
+   pane that set `overflow` would add a second axis and bring back the nested
+   scrollbar this pane exists to avoid. The heading's `overflow: hidden` is not
+   that: it is the clipping of a 1px box, not a scroll policy.
+
+   Alignment is not here either. Which side a turn sits on is a value the layout
+   computes from the message's role (the same way the page states its own layout
+   constants), and splitting one declaration across a stylesheet and an element
+   style is how the two drift apart. `data-role` and `data-align` are on the
+   element so a host can restyle a turn without reaching into the renderer.
+
+   Colours, spaces, radii and type all come from the token layer, so a theme
+   changes the pane without touching this file. The one literal is the measure:
+   46rem is a reading width, not a step of the spacing scale, and a token that
+   happened to be 46rem today would silently re-measure every conversation the
+   day the scale was retuned -- the same reasoning the page tray states for its
+   own width.
+
+   The desktop presentation is the opt-in below: the marked column is drawn only
+   by the desktop pane, and a host that names no presentation -- the editor
+   panel's conversation among them -- draws the frozen shared list instead, with
+   none of these classes in its DOM. Every rule below therefore starts at the
+   marker (except the page's heading, which is not the column's), so the 46rem
+   measure and the reader's bubble can only match a column the desktop pane
+   drew. A column that lost the marker would fall back to the shared drawing
+   rather than quietly restyle another host. */
+
+.hz-reading[data-presentation="desktop"] {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-6);
+  width: 100%;
+  max-width: 46rem;
+  margin-inline: auto;
+  padding-block: var(--ui-space-4);
+  /* `min-width: 0` is the shrink rule the turn repeats one level down, applied
+     here so a flex parent cannot force the column to its longest child; the
+     gutter gives every turn the same inset, which is what stops a narrow pane
+     from putting prose against the panel edge. */
+  min-width: 0;
+  padding-inline: var(--ui-space-6);
+}
+
+/* One message, drawn as one turn. The topic line and the compaction mark sit at
+   its top because they are facts about where this turn starts, and a turn that
+   arrived as several blocks keeps them attached to the message rather than to
+   the first block that happened to come in.
+
+   `min-width: 0` is what lets a turn shrink inside the column: without it the
+   longest unbreakable token in a code block would set the column's width and the
+   pane would grow a horizontal scrollbar. */
+.hz-reading[data-presentation="desktop"] .hz-reading__turn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+  min-width: 0;
+}
+
+/* Desktop's reader bubble: a subtle accent fill, a hairline that clears the
+   non-text contrast threshold, and explicit primary ink. Both colour slots
+   already exist, so the bubble is legible in the light and the dark theme
+   without adding a palette entry. The selector starts at the marked column, so
+   the shared message sheet -- and every host that mounts the page classically --
+   keeps its own drawing.
+
+   Border-box is load-bearing: the shared bubble is a content-box by default, so
+   its own padding and this border would push a full-measure message past the
+   column and turn the pane into a horizontal scroller. */
+.hz-reading[data-presentation="desktop"] .hz-reading__turn[data-role="user"] .hz-message-text {
+  box-sizing: border-box;
+  border: 1px solid var(--ui-color-neutral-3);
+  background-color: var(--ui-color-accent-3);
+  color: var(--ui-color-neutral-1);
+}
+
+/* The desktop page's one heading, off the screen and in the accessibility tree.
+
+   This is the standard visually hidden box: clipped rather than `display: none`,
+   because removing the heading from the tree would leave a page mounted without
+   a tab with no document outline at all. `white-space: nowrap` keeps the title on
+   one line once the box is a pixel wide, so the hidden text cannot wrap into a
+   second line and change the layout around it.
+
+   The declarations are here and not on the element because the box needs
+   `overflow: hidden` and a page source may not declare its own overflow -- see
+   the file header. `conversation.tsx` only names this class. */
+.hz-conversation__screen-reader-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

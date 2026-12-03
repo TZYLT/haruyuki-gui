@@ -16,6 +16,11 @@
 /** Identifies the page layer in diagnostics. */
 export const PAGE_LAYER = "page" as const;
 
+export {
+  createConversationAttachments,
+  type AttachmentPayload,
+} from "./pages/conversation-attachments.js";
+
 export { PAGE_IDS, unknownPageDefinitions } from "./contract.js";
 export type { PageId } from "./contract.js";
 export { PageSurface } from "./PageSurface.js";

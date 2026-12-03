@@ -17,6 +17,15 @@
  *   Loading, empty and error are still the conversation page: a host that swapped
  *   the whole page out for a bare spinner would lose the title and the scroll
  *   policy, and a user would see the page move when a result arrived.
+ *
+ * Why the presentation is a prop
+ *   Two shells mount this page, and the desktop shell's reading of it -- no
+ *   repeated title band, the context reading under the composer, the reading
+ *   column's own gutter and bubble contrast -- is not a new contract for the
+ *   editor panel. The page therefore draws `classic` unless its host names
+ *   `desktop`, and only the desktop host registers a definition that does. A page
+ *   that inferred the presentation from where it happened to be mounted would be
+ *   guessing at a container it cannot see.
  */
 
 import {
@@ -31,7 +40,7 @@ import {
 import type { ApprovalEntity, SubagentEntity } from "@haruyuki/protocol";
 import type { CompactionPhase } from "@haruyuki/core/compaction";
 
-import { Button, EmptyState, ErrorState, Skeleton, contextChip } from "../../components/index.js";
+import { contextChip } from "../../components/index.js";
 import { useT } from "../../i18n/index.js";
 import { useCompactionRequest, useConversationCompaction } from "./conversation-compaction.js";
 import { PageSurface } from "../PageSurface.js";
@@ -44,89 +53,68 @@ import { useConversationFeed } from "../conversation-feed.js";
 // yet, and widening it from here would make one page's need the whole layer's
 // contract.
 import { ApprovalBar, type ApprovalAnswer } from "../message/approval-bar.js";
-import { CompactionBoundary } from "../message/compaction-boundary.js";
 import { compactionCutsFor, dividersFor, groupByMessage } from "../message/grouping.js";
-import { MessageBlockList, withExpanded, type ExpandedMessageIds } from "../message/index.js";
-import { SubagentAnchor, TranscriptOverlay } from "../subagent/index.js";
-import { TopicDivider, type TopicDividerProps } from "../topic/index.js";
+import { withExpanded, type ExpandedMessageIds } from "../message/index.js";
 import type { PageDefinition, PageProps } from "../types.js";
 import { ConversationCommandFeedback } from "./conversation-command-feedback.js";
+import {
+  ConversationFiles,
+  sendWithConversationFiles,
+  useConversationFiles,
+} from "./conversation-files.js";
 import { useConversationLive } from "./conversation-live.js";
+import { contextPageParams } from "./conversation-local-actions.js";
+import {
+  ConversationClassicReading,
+  ConversationReadingLayout,
+} from "./conversation-reading-layout.js";
 import { QueuedLine } from "./queued-line.js";
 import { createToolCallLookup, NO_TOOL_CALLS } from "./tool-call-lookup.js";
 
-/**
- * The page body fills the bounded box the surface hands down.
- *
- * `overflowY` is layout, not a second scroll policy: the page mode deliberately
- * gives the body no overflow of its own, so the page has to say where its content
- * scrolls. Colours, type and spacing stay in the component and token layers.
- */
-const PAGE_BODY: CSSProperties = {
-  height: "100%",
-  overflowY: "auto",
-};
-
-/** The ready layout: blocks in reading order, then the history control. */
-const READY_STACK: CSSProperties = {
-  display: "flex",
-  flexDirection: "column",
-  gap: "var(--ui-space-4)",
-};
-
-/** Keeps the history control centred over the reading column. */
-const OLDER_ROW: CSSProperties = {
-  display: "flex",
-  justifyContent: "center",
-};
-
-/**
- * The page's own box, so an overlay can be anchored to the page rather than to
- * the window.
- *
- * A page is drawn inside a host panel, not over the whole window: anchoring to the
- * viewport put the control over whatever sits below the panel.
- */
-const BODY_BOX: CSSProperties = {
-  position: "relative",
-  height: "100%",
-  minHeight: 0,
-};
-
-/**
- * Floats the "back to newest" control in the corner of the reading column, just
- * above the footer.
- *
- * Three placements were tried. As a row in the scroller it is part of the reading
- * order, so at the end of a long conversation it sits below the fold. `sticky`
- * stops sticking once the content runs out — precisely the moment it is wanted.
- * `fixed` is anchored to the window, which in a docked panel puts the control over
- * the neighbouring pane. Anchoring it to this box is what all three got wrong.
- *
- * The layer ignores the pointer; only the button takes clicks, so it never covers
- * a link in the answer behind it.
- */
-const JUMP_LAYER: CSSProperties = {
-  position: "absolute",
-  right: "var(--ui-space-6)",
-  bottom: "var(--ui-space-4)",
-  display: "flex",
-  justifyContent: "flex-end",
-  pointerEvents: "none",
-  zIndex: 2,
-};
-
-/** Re-enables the pointer for the control inside the overlay. */
-const JUMP_BUTTON: CSSProperties = {
-  pointerEvents: "auto",
-};
-
-/** The bars stack above the composer, which stays the last thing in the footer. */
+/** The footer's one column: bars, panel, feedback, composer, context reading. */
 const FOOTER_STACK: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   gap: "var(--ui-space-2)",
 };
+
+/**
+ * The desktop presentation's context row, under the composer it describes.
+ *
+ * The reading is a fact about the box the reader is about to type into, so in
+ * `desktop` it belongs beside that box rather than above the history: from the
+ * title band it looked like a property of the page, and it sat further from the
+ * control it measures. The row takes the footer's own gap and wraps rather than
+ * pushing the figure past a narrow pane. `classic` never draws this row; its chip
+ * stays in the title band's toolbar.
+ */
+const CONTEXT_ROW: CSSProperties = {
+  display: "flex",
+  flexWrap: "wrap",
+  alignItems: "center",
+  gap: "var(--ui-space-2)",
+  minWidth: 0,
+};
+
+/**
+ * The class that draws the desktop presentation's one heading as the standard
+ * visually hidden box.
+ *
+ * A dock tab and the window's top bar already carry the page title, so a visible
+ * title band above the reading area printed the same words a third time -- the
+ * duplicate the walkthrough removes. Dropping the heading altogether would leave
+ * the page with no heading at all, though, and a host that mounts a page without
+ * a tab still needs a document outline. The standard visually hidden box keeps
+ * one heading without drawing it. `classic` keeps the surface's visible title
+ * band and never renders this element.
+ *
+ * The box is a stylesheet rule rather than an inline style because hiding it
+ * takes `overflow: hidden`, and a page source may not declare its own scrolling:
+ * the page-source scan in `pages.test.ts` reads a scroll declaration on a page as
+ * the page deciding where it lives. `conversation-reading-layout.css` carries the
+ * rule, next to the pane it hides the heading above.
+ */
+const SCREEN_READER_TITLE_CLASS = "hz-conversation__screen-reader-title";
 
 /**
  * How much of a conversation id a tab title carries.
@@ -304,6 +292,22 @@ export type ConversationPageProps = PageProps<ConversationPageParams> & {
   readonly onOpenTranscript?: (subagentId: string) => void;
   /** The transcript panel to draw, when the host has one open. */
   readonly transcript?: ReactElement | null;
+  /**
+   * Which of the page's two presentations this instance draws.
+   *
+   * `classic` is the shared page exactly as it was before the desktop
+   * walkthrough work: the title band, the context figure in the title band's
+   * toolbar, and the shared message styling. It is the default, so a host that
+   * names no presentation -- the editor panel, an old layout, a test -- draws
+   * the page it always drew.
+   *
+   * `desktop` is the desktop shell's opt-in rendering. The title band is gone
+   * because the dock tab already names the page; the context reading moves under
+   * the composer; and the reading pane gets its own gutter and bubble treatment.
+   * Only a host that selects it sees any of that -- the page never infers a
+   * presentation from where it is mounted.
+   */
+  readonly presentation?: "classic" | "desktop";
 };
 
 /**
@@ -439,10 +443,24 @@ function ConversationPage(props: ConversationPageProps) {
     setAuthoritativeRead(0);
   }, [conversationId]);
 
+  const owner = paramsAgentId ?? transport.agentId ?? null;
+  const files = useConversationFiles(transport.files, owner, conversationId);
+  const hasAttachments = files.state.attachments.length > 0;
   const live = useConversationLive(
     {
       conversationId,
-      send: transport.send,
+      agentId: owner,
+      hasAttachments,
+      send: (text) =>
+        sendWithConversationFiles(
+          transport.send,
+          files.files,
+          files.key,
+          text,
+          t("page.conversation.files.confirmBeforeSending"),
+        ),
+      ...(transport.draftKeyOf === undefined ? {} : { draftKeyOf: transport.draftKeyOf }),
+      ...(files.files === undefined ? {} : { attachments: files.files.memory }),
       stop: transport.stop,
       readDraft: transport.readDraft,
       writeDraft: transport.writeDraft,
@@ -607,57 +625,6 @@ function ConversationPage(props: ConversationPageProps) {
   // cannot be derived from a value only one pane saw once.
   const compactionCuts = new Set(compactionCutsFor(live.blocks).map((cut) => cut.beforeMessageId));
 
-  /**
-   * Draw the page's blocks with a topic divider wherever one was placed.
-   *
-   * The divider is inserted between groups rather than inside the block list, so
-   * it never becomes a block: it has no id, is not in `content.update`, and the
-   * live path cannot overwrite it.
-   *
-   * @param blocks the page's blocks, oldest first
-   * @returns the blocks, with dividers interleaved
-   */
-  const withDividers = (blocks: readonly (typeof live.blocks)[number][]): ReactElement => {
-    if (dividerBefore.size === 0 && compactionCuts.size === 0) {
-      return (
-        <MessageBlockList
-          blocks={blocks}
-          expandedMessageIds={expandedMessages}
-          onToggleExpanded={onToggleExpanded}
-        />
-      );
-    }
-
-    const groups = groupByMessage(blocks);
-    const pieces: ReactElement[] = [];
-
-    for (const group of groups) {
-      // Two marks can land on one group -- a topic ends where a compaction also
-      // cut. The fold is drawn first because it is the outer fact: everything
-      // below it was kept, and the topic line names a boundary inside that.
-      if (compactionCuts.has(group.messageId)) {
-        pieces.push(<CompactionBoundary key={`compaction-${group.messageId}`} />);
-      }
-
-      const title = dividerBefore.get(group.messageId);
-
-      if (title !== undefined) {
-        pieces.push(<TopicDivider key={`topic-${group.messageId}`} title={title} />);
-      }
-
-      pieces.push(
-        <MessageBlockList
-          key={group.messageId}
-          blocks={group.blocks}
-          expandedMessageIds={expandedMessages}
-          onToggleExpanded={onToggleExpanded}
-        />,
-      );
-    }
-
-    return <>{pieces}</>;
-  };
-
   const bars =
     answerable && onAnswerApproval !== undefined
       ? waiting.map((approval) => (
@@ -709,103 +676,62 @@ function ConversationPage(props: ConversationPageProps) {
     })();
   }, [feed.loadOlder]);
 
-  let body: ReactElement;
-
-  // A turn that is arriving is content, whatever the history says. The history of
-  // a conversation created by the send itself is empty until the turn is written,
-  // so gating the live blocks on it would leave the one thing the reader just
-  // asked for invisible -- the page showed "no conversation yet" over an answer
-  // that had already been produced.
-  if (live.blocks.length > 0 && (feed.status === "loading" || feed.status === "empty")) {
-    body = <div style={READY_STACK}>{withDividers(live.blocks)}</div>;
-  } else if (feed.status === "loading") {
-    // The skeleton carries its own screen-reader announcement, so the wait is
-    // not silent and the page does not add a second "loading" sentence.
-    body = <Skeleton count={4} height={20} />;
-  } else if (feed.status === "empty") {
-    body = (
-      <EmptyState
-        title={t("page.conversation.empty.title")}
-        description={t("page.conversation.empty.description")}
-      />
-    );
-  } else if (feed.status === "error" && feed.blocks.length > 0) {
-    // A failure while loading older messages must not take away what the reader
-    // was already reading: keep the list, and put the failure beside the control
-    // that caused it, where the retry is.
-    body = (
-      <div style={READY_STACK}>
-        {withDividers(live.blocks)}
-        <div style={OLDER_ROW}>
-          <ErrorState
-            title={t("common.state.error")}
-            {...(feed.error === null ? {} : { detail: feed.error })}
-            onRetry={requestOlder}
-          />
-        </div>
-      </div>
-    );
-  } else if (feed.status === "error") {
-    body = (
-      <ErrorState
-        title={t("common.state.error")}
-        {...(feed.error === null ? {} : { detail: feed.error })}
-        onRetry={requestOlder}
-      />
-    );
-  } else if (feed.status === "ready") {
-    body = (
-      <div style={READY_STACK}>
-        {feed.hasMore ? (
-          <div style={OLDER_ROW}>
-            <Button variant="secondary" loading={loadingOlder} onClick={requestOlder}>
-              {t("page.conversation.loadOlder")}
-            </Button>
-          </div>
-        ) : null}
-        {withDividers(live.blocks)}
-        {/* The anchor sits at the end of the stream, not pinned to a message.
-            A run carries no parent message id, so placing it anywhere else would
-            be inventing a position the engine never gave -- and a line attached
-            to the wrong message reads as that message's result. At the end it
-            says what it means: the delegation happened during this conversation.
-            Absent means the host has not answered, so nothing is drawn; an empty
-            list draws nothing either, which the component decides. */}
-        {subagents === undefined ? null : (
-          <SubagentAnchor
-            subagents={subagents}
-            {...(onOpenTranscript === undefined ? {} : { onOpen: onOpenTranscript })}
-          />
-        )}
-      </div>
-    );
-  } else {
-    // No provider, or a host without an engine identity. This is a state, not an
-    // exception: the panel shell mounts the page with no feed by design.
-    body = (
-      <EmptyState
-        title={t("page.conversation.unavailable.title")}
-        description={t("page.conversation.unavailable.description")}
-        icon="info"
-      />
-    );
-  }
-
-  // The title band's one control: the chip opens the page its figure is read
-  // from. The params name the conversation for the same reason the `/context`
-  // command's do, so two panes ask for two tabs; with no host verb the chip keeps
-  // its reading and offers no button that would do nothing.
+  // The context reading's one control: the chip opens the page its figure is
+  // read from. The params name the pair -- the conversation and the agent that
+  // owns it -- for the same reason the `/context` command's do: two panes ask
+  // for two tabs, and two agents' implicit `default` conversations share one
+  // id, so the owner is the half that tells them apart. A pane that follows the
+  // window names the window's pair through the transport; a pane whose params
+  // pin a conversation but no owner carries only the id, and the host resolves
+  // that as a legacy scope rather than filling the owner in. With no host verb
+  // the chip keeps its reading and offers no button that would do nothing.
+  const contextAgentId =
+    paramsConversationId === null ? (transport.agentId ?? null) : paramsAgentId;
   const openContextPage =
     typeof props.openPage === "function"
       ? (): void => {
-          props.openPage("context", conversationId === null ? {} : { conversationId });
+          props.openPage("context", contextPageParams(conversationId, contextAgentId));
         }
       : undefined;
 
+  // The context reading's one element, drawn wherever this presentation puts it:
+  // the title band's toolbar in `classic`, the row under the composer in
+  // `desktop`. `contextChip` answers `undefined` when the host has no figure, so
+  // neither presentation grows an empty row.
+  const contextReading = contextChip(props.contextView, openContextPage);
+
+  // The presentation is the host's choice, never inferred from where the page is
+  // mounted: the editor panel and any host that names none keep `classic`, which
+  // is the shared drawing exactly as it was before the desktop work.
+  const desktop = props.presentation === "desktop";
+
+  // The same facts go to whichever pane the presentation selects. The values are
+  // one object rather than two prop lists because the two panes are the same
+  // screen: only the markup inside the one scroller differs.
+  const readingProps = {
+    status: feed.status,
+    error: feed.error,
+    hasMore: feed.hasMore,
+    blocks: live.blocks,
+    dividerBefore,
+    compactionCuts,
+    expandedMessageIds: expandedMessages,
+    onToggleExpanded,
+    loadingOlder,
+    onLoadOlder: requestOlder,
+    ...(subagents === undefined ? {} : { subagents }),
+    ...(onOpenTranscript === undefined ? {} : { onOpenTranscript }),
+    following: live.following,
+    onJumpToLatest: live.jumpToLatest,
+    scrollerRef: scroller,
+  };
+
   return (
     <PageSurface
-      title={t("page.conversation.title")}
-      toolbar={contextChip(props.contextView, openContextPage)}
+      // In `classic` the surface keeps its title band and toolbar; in `desktop`
+      // both are absent -- the dock tab already names the page, and the context
+      // reading moves down to the footer.
+      {...(desktop ? {} : { title: t("page.conversation.title"), toolbar: contextReading })}
       scroll="page"
       // The composer is the surface's footer, not part of the body: it has to stay
       // put while the conversation scrolls under it. Passing it as a child put it
@@ -853,53 +779,72 @@ function ConversationPage(props: ConversationPageProps) {
                without being able to type into it. */
             locked={props.active === false}
           />
-          {/* A window the reader changed is not a page they can see open, so this
-              is the whole answer, and it goes where the line was typed. */}
-          {live.contextLimitReceipt === null ? null : (
+          {/* Classic keeps the window-change receipt above the box, in the order
+              the shared page has always drawn; `desktop` moves it down with the
+              context reading, where the box that answered is. */}
+          {desktop || live.contextLimitReceipt === null ? null : (
             <div role="status">{live.contextLimitReceipt}</div>
           )}
           <ConversationCommandFeedback live={live} />
-          <Composer
-            inputRef={composerInput}
-            value={live.draft}
-            onChange={live.setDraft}
-            onSend={live.submit}
-            onStop={live.composer.stop}
-            state={live.composer.state}
-            error={live.composer.error}
-            notice={noticeText(noticeCode, t)}
-            locked={live.locked}
-            commandSupport={{ reload: live.reloadSupport }}
-            commandMenuLabel={t("page.composer.commandMenu")}
-            commandDescriptions={live.commandDescriptions}
-            openCommandMenuSignal={live.openCommandMenuSignal}
-          />
+          <ConversationFiles
+            state={files}
+            locked={live.locked || live.composer.state === "sending"}
+          >
+            <Composer
+              hasAttachments={hasAttachments}
+              inputRef={composerInput}
+              value={live.draft}
+              onChange={live.setDraft}
+              onSend={live.submit}
+              onStop={live.composer.stop}
+              state={live.composer.state}
+              error={live.composer.error}
+              notice={noticeText(noticeCode, t)}
+              locked={live.locked}
+              commandSupport={{ reload: live.reloadSupport }}
+              commandMenuLabel={t("page.composer.commandMenu")}
+              commandDescriptions={live.commandDescriptions}
+              openCommandMenuSignal={live.openCommandMenuSignal}
+            />
+          </ConversationFiles>
+          {/* The desktop presentation puts the context reading under the box it
+              describes: the figure is about the window the next turn spends, and
+              a receipt for a window change belongs to the same row. Classic
+              draws neither here -- its chip is in the title band's toolbar. */}
+          {desktop ? (
+            contextReading === undefined && live.contextLimitReceipt === null ? null : (
+              <div style={CONTEXT_ROW} data-testid="conversation-context">
+                {contextReading}
+                {live.contextLimitReceipt === null ? null : (
+                  <span role="status">{live.contextLimitReceipt}</span>
+                )}
+              </div>
+            )
+          ) : null}
         </div>
       }
     >
-      <div style={BODY_BOX}>
-        <section
-          ref={scroller}
-          aria-label={t("page.conversation.title")}
-          style={PAGE_BODY}
-          data-testid="conversation-scroller"
-        >
-          {body}
-        </section>
-        {live.following ? null : (
-          <div style={JUMP_LAYER} data-testid="jump-layer">
-            {/* Shown whenever the reader is not at the bottom, which is the only
-                thing the reader needs: it says "there is more below" without
-                claiming anything about whether it is new. Newness belongs to the
-                tab title. */}
-            <span style={JUMP_BUTTON}>
-              <Button variant="secondary" onClick={live.jumpToLatest} data-testid="jump-latest">
-                {t("page.conversation.jumpLatest")}
-              </Button>
-            </span>
-          </div>
-        )}
-      </div>
+      {/* Desktop's one heading, drawn for the accessibility tree only: the dock
+          tab already prints the title, so a visible band would be the same words
+          a second time. Classic keeps the surface's visible title band instead. */}
+      {desktop ? (
+        <h1 className={SCREEN_READER_TITLE_CLASS}>{t("page.conversation.title")}</h1>
+      ) : null}
+      {/* The reading pane owns one scroller and the control that returns to the
+          newest message: the page hands it the states, the blocks and the follow
+          decision, and decides nothing about how they are laid out. The scroller
+          ref is the follower's own handle on that box, which is why it is passed
+          through rather than queried from here.
+
+          Which pane is drawn is the host's choice, never inferred: a host that
+          names `desktop` gets the reading column, and every other host gets the
+          frozen shared drawing. Both are handed the same facts -- the difference
+          is the markup inside the one scroller. */}
+      {desktop ? (
+        <ConversationReadingLayout {...readingProps} />
+      ) : (
+        <ConversationClassicReading {...readingProps} />
+      )}
       {/* The transcript sits outside the scroller on purpose: it is a panel over
           the conversation, so the reading position underneath must not move while
           it is open -- closing it returns the reader exactly where they were. The

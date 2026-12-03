@@ -182,6 +182,20 @@ function mountIds(history: readonly Block[], live: readonly Block[], conversatio
   };
 }
 
+describe("engine user echoes", () => {
+  const prompt = text("ui-msg-1:text:0", "ui-msg-1", "Repeat me", "user");
+  const reply = text("ui-msg-2:text:0", "ui-msg-2", "A reply");
+  const echo = text("user-msg-uuid:text:0", "user-msg-uuid", "Repeat me", "user");
+
+  it("draws one copy when the durable reply anchors the user echo", () => {
+    expect(mergeBlocks([prompt, reply], [echo, reply])).toEqual([prompt, reply]);
+  });
+
+  it("keeps a new identical prompt without a shared reply", () => {
+    expect(mergeBlocks([prompt, reply], [echo])).toEqual([prompt, reply, echo]);
+  });
+});
+
 describe("the history a commit hands back", () => {
   it("replaces the live copies that never carry the engine's ids", () => {
     // The unfiltered merge, for the record: every local id is appended because

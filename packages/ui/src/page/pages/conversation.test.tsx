@@ -11,14 +11,21 @@
  */
 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type { Block, TextBlock } from "@haruyuki/protocol";
 
 import { LocaleProvider } from "../../i18n/index.js";
+import {
+  ConversationTransportProvider,
+  UNAVAILABLE_TRANSPORT,
+  type ConversationTransport,
+} from "../conversation-transport.js";
 import { ConversationFeedProvider, type ConversationFeedValue } from "../conversation-feed.js";
+import { createDraftShare, DraftShareProvider } from "../drafts/index.js";
 import type { PageProps } from "../types.js";
 
-import { conversationPage } from "./conversation.js";
+import { conversationPage, type ConversationPageProps } from "./conversation.js";
 
 /** The props every page needs; none of these cases drive a host verb. */
 const PAGE_PROPS: PageProps = {
@@ -176,5 +183,55 @@ describe("the conversation page", () => {
 
     expect(screen.getByText("Conversation history is not available")).toBeDefined();
     expect(screen.queryByTestId("message-block-list")).toBeNull();
+  });
+
+  it("shows a draft the editor host publishes under the bare conversation id", async () => {
+    // The editor's panel opens a conversation from its tree with the agent on
+    // the params, but the host keeps one draft file per conversation id and
+    // publishes its snapshots by that id alone. The page must read the slot the
+    // host writes, or every snapshot is silently ignored and the two panes
+    // disagree about what the box holds.
+    const share = createDraftShare();
+    const transport: ConversationTransport = {
+      ...UNAVAILABLE_TRANSPORT,
+      conversationId: "conv-1",
+      readDraft: () => Promise.resolve<string | null>(null),
+    };
+    const Component = conversationPage.component as unknown as (
+      pageProps: ConversationPageProps,
+    ) => ReactElement;
+    const feed: ConversationFeedValue = {
+      status: "empty",
+      blocks: [],
+      hasMore: false,
+      loadOlder: async () => undefined,
+      reload: async () => undefined,
+      error: null,
+    };
+
+    render(
+      <LocaleProvider locale="en">
+        <DraftShareProvider share={share}>
+          <ConversationTransportProvider value={transport}>
+            <ConversationFeedProvider value={feed}>
+              <Component
+                {...PAGE_PROPS}
+                params={{ conversationId: "conv-1", agentId: "agent-ana" }}
+              />
+            </ConversationFeedProvider>
+          </ConversationTransportProvider>
+        </DraftShareProvider>
+      </LocaleProvider>,
+    );
+
+    const box = screen.getByTestId("composer-input") as HTMLTextAreaElement;
+
+    await waitFor(() => expect(box.getAttribute("data-draft-state")).toBe("absent"));
+
+    act(() => {
+      share.set("conv-1", "a draft the host restored");
+    });
+
+    await waitFor(() => expect(box.value).toBe("a draft the host restored"));
   });
 });
