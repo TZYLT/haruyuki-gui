@@ -347,9 +347,19 @@ export function createPanelDraftSync(
     async read(target: ConversationTarget | null, reader?: DraftReader): Promise<string | null> {
       if (target === null) return null;
 
-      const activation = reader === undefined ? currentActivation() : readerActivation(reader);
+      /**
+       * The activation this read is answered for, read at call time.
+       *
+       * Read through a function rather than once because the disk read is
+       * asynchronous: the answer has to be checked against the source that names
+       * it when it lands, not the one that started it.
+       */
+      const source = (): DraftActivation | null =>
+        reader === undefined ? currentActivation() : readerActivation(reader);
+      const activation = source();
+      const serving = currentActivation();
 
-      if (activation === null) return null;
+      if (activation === null || serving === null || serving.home !== activation.home) return null;
 
       const scope = { home: activation.home, agentId: target.agentId };
       const key = panelDraftKey(scope, target.conversationId);
@@ -360,6 +370,45 @@ export function createPanelDraftSync(
       const stored = scoped()
         ? await storage.load(target.conversationId, scope)
         : await storage.load(target.conversationId);
+
+      // An answer read for one home must not be handed to a document that has
+      // moved to another: the same conversation id names another conversation
+      // there, and a page that kept the tab would draw one home's sentence under
+      // the other home's binding. A source that is gone, or names a different
+      // home now, therefore drops the answer instead of settling on it.
+      //
+      // The generation is deliberately not compared. It moves on every child
+      // restart inside the same home, and restarts do not move the file: a read
+      // that outlived one still names this conversation's draft. Writes and send
+      // receipts keep the generation rule; a read has no way to retry itself.
+      const after = source();
+      const servingNow = currentActivation();
+
+      if (
+        after === null ||
+        after.home !== activation.home ||
+        servingNow === null ||
+        servingNow.home !== serving.home
+      ) {
+        return null;
+      }
+
+      // A read is answered into the document that asked for it, and a document
+      // can be re-bound while the disk is busy: another agent's conversation, or
+      // another conversation of this one. Both halves are compared because the
+      // pair is what a draft belongs to, and the answer was keyed for the pair
+      // the read started on.
+      if (reader !== undefined) {
+        const bound = reader.target();
+
+        if (
+          bound === null ||
+          bound.agentId !== target.agentId ||
+          bound.conversationId !== target.conversationId
+        ) {
+          return null;
+        }
+      }
 
       return entries.get(key)?.text ?? stored;
     },

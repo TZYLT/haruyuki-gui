@@ -243,7 +243,11 @@ describe("a home that moved", () => {
     // The new home's own page writes its own draft, in its own slot.
     sync.update(FIRST, "written in the new home", fresh.reader);
     expect(await sync.read(FIRST, fresh.reader)).toBe("written in the new home");
-    expect(await sync.read(FIRST, stale.reader)).toBe("written in the old home");
+
+    // A document still bound to the home this host no longer serves is not
+    // answered at all: the read belongs to the activation it was asked under,
+    // and that activation is not the one this window names now.
+    expect(await sync.read(FIRST, stale.reader)).toBeNull();
 
     await sync.close();
     expect(storage.save).toHaveBeenCalledWith(FIRST.conversationId, "written in the old home", {

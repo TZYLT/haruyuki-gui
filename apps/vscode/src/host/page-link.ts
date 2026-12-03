@@ -412,7 +412,9 @@ export function createPageLink(
     if (isKind(raw, "draft.read")) {
       const target = deps.conversation.identity;
       const reading =
-        deps.draftSync === undefined ? deps.chat?.readDraft() : deps.draftSync.read(target);
+        deps.draftSync === undefined
+          ? deps.chat?.readDraft()
+          : deps.draftSync.read(target, draftReader);
       void reading
         ?.then((text) => {
           if (!closed) post({ kind: "draft.read.result", text });
