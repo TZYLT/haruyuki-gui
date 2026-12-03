@@ -24,6 +24,9 @@ import type { TurnRecord } from "./turns.js";
 import { createTurnTable, type TurnTable } from "./turns.js";
 import { createUnreadCounter, UNREAD_CAP } from "./unread.js";
 
+/** The agent every case below counts under. */
+const AGENT = "agent-a";
+
 /** The fields every change in this suite carries. */
 type Base = {
   readonly conversationId: string;
@@ -116,10 +119,10 @@ describe("unread counts turns, not messages", () => {
 
       // Every message delivery offers the in-flight record. None of them is a
       // finished turn, so none of them may raise the count.
-      expect(counter.observe(onlyTurn(table))).toBe(false);
+      expect(counter.observe(AGENT, onlyTurn(table))).toBe(false);
     }
 
-    expect(counter.unreadOf("c-1")).toBe(0);
+    expect(counter.unreadOf(AGENT, "c-1")).toBe(0);
     expect(onlyTurn(table).blocks).toHaveLength(5);
 
     table.ingest(stopped(6, "end_turn"));
@@ -127,20 +130,20 @@ describe("unread counts turns, not messages", () => {
     const closed = onlyTurn(table);
 
     expect(closed.open).toBe(false);
-    expect(counter.observe(closed)).toBe(true);
+    expect(counter.observe(AGENT, closed)).toBe(true);
     // The whole point: one, not five, even though the turn holds five messages.
-    expect(counter.unreadOf("c-1")).toBe(1);
+    expect(counter.unreadOf(AGENT, "c-1")).toBe(1);
     expect(counter.stats().premature).toBe(5);
   });
 
   it("does not count the same finished turn twice", () => {
     const counter = createUnreadCounter();
 
-    expect(counter.observe(closedTurn(1))).toBe(true);
+    expect(counter.observe(AGENT, closedTurn(1))).toBe(true);
     // A redelivered close is the same turn. Counting it again would make the
     // badge grow on a reconnect that replays the tail of the stream.
-    expect(counter.observe(closedTurn(1))).toBe(false);
-    expect(counter.unreadOf("c-1")).toBe(1);
+    expect(counter.observe(AGENT, closedTurn(1))).toBe(false);
+    expect(counter.unreadOf(AGENT, "c-1")).toBe(1);
     expect(counter.stats().duplicated).toBe(1);
   });
 });
@@ -149,33 +152,33 @@ describe("unread only grows while nobody is watching", () => {
   it("holds the badge still when the conversation is active", () => {
     const counter = createUnreadCounter();
 
-    counter.setActive("c-1", true);
+    counter.setActive(AGENT, "c-1", true);
 
-    expect(counter.observe(closedTurn(1))).toBe(false);
-    expect(counter.unreadOf("c-1")).toBe(0);
+    expect(counter.observe(AGENT, closedTurn(1))).toBe(false);
+    expect(counter.unreadOf(AGENT, "c-1")).toBe(0);
     expect(counter.stats().suppressed).toBe(1);
 
     // Watched, so nothing counted; and the turn was seen, so leaving the
     // conversation and seeing the same close again cannot resurrect it.
-    counter.setActive("c-1", false);
+    counter.setActive(AGENT, "c-1", false);
 
-    expect(counter.observe(closedTurn(1))).toBe(false);
-    expect(counter.unreadOf("c-1")).toBe(0);
+    expect(counter.observe(AGENT, closedTurn(1))).toBe(false);
+    expect(counter.unreadOf(AGENT, "c-1")).toBe(0);
 
     // A turn that ends after the reader left is news again.
-    expect(counter.observe(closedTurn(2))).toBe(true);
-    expect(counter.unreadOf("c-1")).toBe(1);
+    expect(counter.observe(AGENT, closedTurn(2))).toBe(true);
+    expect(counter.unreadOf(AGENT, "c-1")).toBe(1);
   });
 
   it("counts once the conversation is no longer active", () => {
     const counter = createUnreadCounter();
 
-    counter.setActive("c-1", true);
-    counter.observe(closedTurn(1));
-    counter.setActive("c-1", false);
+    counter.setActive(AGENT, "c-1", true);
+    counter.observe(AGENT, closedTurn(1));
+    counter.setActive(AGENT, "c-1", false);
 
-    expect(counter.observe(closedTurn(2))).toBe(true);
-    expect(counter.unreadOf("c-1")).toBe(1);
+    expect(counter.observe(AGENT, closedTurn(2))).toBe(true);
+    expect(counter.unreadOf(AGENT, "c-1")).toBe(1);
   });
 });
 
@@ -190,17 +193,17 @@ describe("a subagent's turn is not the reader's", () => {
     const record = onlyTurn(table);
 
     expect(record.agentKind).toBe("subagent");
-    expect(counter.observe(record)).toBe(false);
-    expect(counter.unreadOf("c-1")).toBe(0);
+    expect(counter.observe(AGENT, record)).toBe(false);
+    expect(counter.unreadOf(AGENT, "c-1")).toBe(0);
     expect(counter.stats().delegated).toBe(1);
   });
 
   it("counts the main agent's turn in the same conversation", () => {
     const counter = createUnreadCounter();
 
-    expect(counter.observe(closedTurn(1, { agentKind: "subagent" }))).toBe(false);
-    expect(counter.observe(closedTurn(1))).toBe(true);
-    expect(counter.unreadOf("c-1")).toBe(1);
+    expect(counter.observe(AGENT, closedTurn(1, { agentKind: "subagent" }))).toBe(false);
+    expect(counter.observe(AGENT, closedTurn(1))).toBe(true);
+    expect(counter.unreadOf(AGENT, "c-1")).toBe(1);
   });
 });
 
@@ -208,32 +211,32 @@ describe("entering a conversation clears the badge", () => {
   it("goes back to zero on clear, and an unknown conversation is a no-op", () => {
     const counter = createUnreadCounter();
 
-    counter.observe(closedTurn(1));
-    counter.observe(closedTurn(2));
-    counter.observe(closedTurn(3));
-    expect(counter.unreadOf("c-1")).toBe(3);
+    counter.observe(AGENT, closedTurn(1));
+    counter.observe(AGENT, closedTurn(2));
+    counter.observe(AGENT, closedTurn(3));
+    expect(counter.unreadOf(AGENT, "c-1")).toBe(3);
 
-    counter.clear("c-1");
-    expect(counter.unreadOf("c-1")).toBe(0);
-    expect(counter.badgeOf("c-1").badge).toBe(0);
+    counter.clear(AGENT, "c-1");
+    expect(counter.unreadOf(AGENT, "c-1")).toBe(0);
+    expect(counter.badgeOf(AGENT, "c-1").badge).toBe(0);
 
     // Clearing twice is ordinary: two views may both report the entry.
-    counter.clear("c-1");
-    expect(counter.unreadOf("c-1")).toBe(0);
+    counter.clear(AGENT, "c-1");
+    expect(counter.unreadOf(AGENT, "c-1")).toBe(0);
 
-    counter.clear("never-seen");
-    expect(counter.unreadOf("never-seen")).toBe(0);
+    counter.clear(AGENT, "never-seen");
+    expect(counter.unreadOf(AGENT, "never-seen")).toBe(0);
   });
 
   it("cannot count a turn the reader already saw before dropping the badge", () => {
     const counter = createUnreadCounter();
 
-    counter.observe(closedTurn(1));
-    counter.clear("c-1");
+    counter.observe(AGENT, closedTurn(1));
+    counter.clear(AGENT, "c-1");
 
     // The redelivered close of a turn that was read must not come back as new.
-    expect(counter.observe(closedTurn(1))).toBe(false);
-    expect(counter.unreadOf("c-1")).toBe(0);
+    expect(counter.observe(AGENT, closedTurn(1))).toBe(false);
+    expect(counter.unreadOf(AGENT, "c-1")).toBe(0);
   });
 });
 
@@ -242,12 +245,12 @@ describe("the badge is capped in display, not in value", () => {
     const counter = createUnreadCounter();
 
     for (let index = 1; index <= 100; index += 1) {
-      counter.observe(closedTurn(index));
+      counter.observe(AGENT, closedTurn(index));
     }
 
-    const badge = counter.badgeOf("c-1");
+    const badge = counter.badgeOf(AGENT, "c-1");
 
-    expect(counter.unreadOf("c-1")).toBe(100);
+    expect(counter.unreadOf(AGENT, "c-1")).toBe(100);
     expect(badge.badge).toBe(100);
     expect(badge.badgeCapped).toBe(true);
   });
@@ -256,10 +259,10 @@ describe("the badge is capped in display, not in value", () => {
     const counter = createUnreadCounter();
 
     for (let index = 1; index <= UNREAD_CAP; index += 1) {
-      counter.observe(closedTurn(index));
+      counter.observe(AGENT, closedTurn(index));
     }
 
-    const badge = counter.badgeOf("c-1");
+    const badge = counter.badgeOf(AGENT, "c-1");
 
     expect(badge.badge).toBe(99);
     expect(badge.badgeCapped).toBe(false);
@@ -269,14 +272,14 @@ describe("the badge is capped in display, not in value", () => {
 describe("the row figure is unread turns plus pending approvals", () => {
   it("adds the two, and the page only displays it", () => {
     const counter = createUnreadCounter({
-      countApprovals: (conversationId) => (conversationId === "c-1" ? 2 : 0),
+      countApprovals: (_agentId, conversationId) => (conversationId === "c-1" ? 2 : 0),
     });
 
-    counter.observe(closedTurn(1));
-    counter.observe(closedTurn(2));
-    counter.observe(closedTurn(3));
+    counter.observe(AGENT, closedTurn(1));
+    counter.observe(AGENT, closedTurn(2));
+    counter.observe(AGENT, closedTurn(3));
 
-    const badge = counter.badgeOf("c-1");
+    const badge = counter.badgeOf(AGENT, "c-1");
 
     expect(badge.unread).toBe(3);
     expect(badge.approvals).toBe(2);
@@ -288,9 +291,9 @@ describe("the row figure is unread turns plus pending approvals", () => {
   it("reads zero approvals when no approval table is wired in", () => {
     const counter = createUnreadCounter();
 
-    counter.observe(closedTurn(1));
+    counter.observe(AGENT, closedTurn(1));
 
-    expect(counter.badgeOf("c-1")).toEqual({
+    expect(counter.badgeOf(AGENT, "c-1")).toEqual({
       conversationId: "c-1",
       unread: 1,
       approvals: 0,
@@ -309,23 +312,23 @@ describe("the row figure is unread turns plus pending approvals", () => {
       countApprovals: () => Number.NaN,
     });
 
-    throwing.observe(closedTurn(1));
-    nonsense.observe(closedTurn(1));
+    throwing.observe(AGENT, closedTurn(1));
+    nonsense.observe(AGENT, closedTurn(1));
 
     // A neighbour being written must not cost the badge: unread still counts.
-    expect(throwing.badgeOf("c-1").badge).toBe(1);
-    expect(throwing.badgeOf("c-1").approvals).toBe(0);
-    expect(nonsense.badgeOf("c-1").badge).toBe(1);
+    expect(throwing.badgeOf(AGENT, "c-1").badge).toBe(1);
+    expect(throwing.badgeOf(AGENT, "c-1").approvals).toBe(0);
+    expect(nonsense.badgeOf(AGENT, "c-1").badge).toBe(1);
   });
 
   it("flags the cap on the merged figure", () => {
     const counter = createUnreadCounter({ countApprovals: () => 1 });
 
     for (let index = 1; index <= UNREAD_CAP; index += 1) {
-      counter.observe(closedTurn(index));
+      counter.observe(AGENT, closedTurn(index));
     }
 
-    const badge = counter.badgeOf("c-1");
+    const badge = counter.badgeOf(AGENT, "c-1");
 
     expect(badge.badge).toBe(100);
     expect(badge.badgeCapped).toBe(true);
@@ -336,17 +339,17 @@ describe("bad input is a skipped observation, never an exception", () => {
   it("ignores a record it cannot read and keeps counting the next one", () => {
     const counter = createUnreadCounter();
 
-    expect(counter.observe(null as unknown as TurnRecord)).toBe(false);
-    expect(counter.observe({} as unknown as TurnRecord)).toBe(false);
-    expect(counter.observe(closedTurn(1, { conversationId: "" }))).toBe(false);
+    expect(counter.observe(AGENT, null as unknown as TurnRecord)).toBe(false);
+    expect(counter.observe(AGENT, {} as unknown as TurnRecord)).toBe(false);
+    expect(counter.observe(AGENT, closedTurn(1, { conversationId: "" }))).toBe(false);
     expect(counter.stats().dropped).toBe(3);
 
-    expect(counter.observe(closedTurn(2))).toBe(true);
-    expect(counter.unreadOf("c-1")).toBe(1);
+    expect(counter.observe(AGENT, closedTurn(2))).toBe(true);
+    expect(counter.unreadOf(AGENT, "c-1")).toBe(1);
 
-    counter.setActive("", true);
-    counter.clear("");
-    expect(counter.isActive("")).toBe(false);
+    counter.setActive(AGENT, "", true);
+    counter.clear(AGENT, "");
+    expect(counter.isActive(AGENT, "")).toBe(false);
   });
 });
 
@@ -355,16 +358,16 @@ describe("the table stays bounded", () => {
     const counter = createUnreadCounter({ conversations: 2 });
 
     // A conversation that is watched but never counted: it has nothing to lose.
-    counter.setActive("quiet", true);
-    counter.observe(closedTurn(1, { conversationId: "a" }));
+    counter.setActive(AGENT, "quiet", true);
+    counter.observe(AGENT, closedTurn(1, { conversationId: "a" }));
 
     // A third conversation arrives and the table is already full. Evicting the
     // one with a badge would silently drop news the reader has not seen.
-    counter.observe(closedTurn(1, { conversationId: "c" }));
+    counter.observe(AGENT, closedTurn(1, { conversationId: "c" }));
 
-    expect(counter.badgeOf("a").badge).toBe(1);
-    expect(counter.badgeOf("c").badge).toBe(1);
-    expect(counter.isActive("quiet")).toBe(false);
+    expect(counter.badgeOf(AGENT, "a").badge).toBe(1);
+    expect(counter.badgeOf(AGENT, "c").badge).toBe(1);
+    expect(counter.isActive(AGENT, "quiet")).toBe(false);
     expect(counter.stats().evicted).toBe(1);
     expect(counter.stats().conversations).toBe(2);
   });
@@ -372,23 +375,23 @@ describe("the table stays bounded", () => {
   it("keeps one badge per conversation, even when two report the same turn id", () => {
     const counter = createUnreadCounter();
 
-    expect(counter.observe(closedTurn(1, { conversationId: "a" }))).toBe(true);
+    expect(counter.observe(AGENT, closedTurn(1, { conversationId: "a" }))).toBe(true);
     // The same id in a second conversation is a different turn, not a replay.
-    expect(counter.observe(closedTurn(1, { conversationId: "b" }))).toBe(true);
+    expect(counter.observe(AGENT, closedTurn(1, { conversationId: "b" }))).toBe(true);
 
-    expect(counter.unreadOf("a")).toBe(1);
-    expect(counter.unreadOf("b")).toBe(1);
+    expect(counter.unreadOf(AGENT, "a")).toBe(1);
+    expect(counter.unreadOf(AGENT, "b")).toBe(1);
     expect(counter.stats().duplicated).toBe(0);
   });
 
   it("corrects a bound that is not a positive integer instead of evicting each write", () => {
     const counter = createUnreadCounter({ conversations: 0 });
 
-    counter.observe(closedTurn(1, { conversationId: "a" }));
-    counter.observe(closedTurn(2, { conversationId: "b" }));
+    counter.observe(AGENT, closedTurn(1, { conversationId: "a" }));
+    counter.observe(AGENT, closedTurn(2, { conversationId: "b" }));
 
-    expect(counter.badgeOf("a").badge).toBe(1);
-    expect(counter.badgeOf("b").badge).toBe(1);
+    expect(counter.badgeOf(AGENT, "a").badge).toBe(1);
+    expect(counter.badgeOf(AGENT, "b").badge).toBe(1);
     expect(counter.stats().evicted).toBe(0);
   });
 });

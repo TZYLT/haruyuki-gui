@@ -34,18 +34,48 @@ export type BadgeReading = {
   readonly badgeCapped: boolean;
 };
 
-/** The counter's answer for one conversation, as the store injects it. */
-export type BadgeSeam = (conversationId: string) => Partial<UnreadBadge> | null | undefined;
+/**
+ * The counter's answer for one agent's conversation, as the store injects it.
+ *
+ * `null` stands for an agent the caller could not name. No badge may be read
+ * off a conversation id alone: every agent calls its primary conversation
+ * `default`, and merging those readings is the bug this seam exists to stop.
+ */
+export type BadgeSeam = (
+  agentId: string | null,
+  conversationId: string,
+) => Partial<UnreadBadge> | null | undefined;
 
-/** One conversation's figures, read against one snapshot. */
-export type BadgeReader = (conversationId: string, snapshot: SessionSnapshot) => BadgeReading;
+/** One agent's conversation's figures, read against one snapshot. */
+export type BadgeReader = (
+  agentId: string | null,
+  conversationId: string,
+  snapshot: SessionSnapshot,
+) => BadgeReading;
 
-/** Pending approvals for one conversation, as the snapshot holds them. */
-function countPendingApprovals(conversationId: string, snapshot: SessionSnapshot): number {
+/**
+ * Pending approvals for one agent's conversation, as the snapshot holds them.
+ *
+ * Scoped by the pair for the same reason as the seam above: an approval row
+ * names its agent, and one agent's waiting request is not another's.
+ */
+function countPendingApprovals(
+  agentId: string | null,
+  conversationId: string,
+  snapshot: SessionSnapshot,
+): number {
+  if (agentId === null) {
+    return 0;
+  }
+
   let pending = 0;
 
   for (const rows of snapshot.approvals.values()) {
     for (const row of rows) {
+      if (readId(attempt(() => row.agentId, null)) !== agentId) {
+        continue;
+      }
+
       if (readId(attempt(() => row.conversationId, null)) === conversationId) {
         if (attempt(() => row.state, null) === "pending") {
           pending += 1;
@@ -64,15 +94,16 @@ function countPendingApprovals(conversationId: string, snapshot: SessionSnapshot
  * @returns the reader every view row shares
  */
 export function createBadgeReader(seam: BadgeSeam | undefined): BadgeReader {
-  return (conversationId, snapshot) => {
-    const injected = seam === undefined ? null : attempt(() => seam(conversationId) ?? null, null);
+  return (agentId, conversationId, snapshot) => {
+    const injected =
+      seam === undefined ? null : attempt(() => seam(agentId, conversationId) ?? null, null);
 
     // Deliberately zero, not "unknown": see the module note. The badge is a
     // display default, where "no unread" is the safe reading, and a hidden badge
     // would also hide the pending approvals counted from the snapshot.
     const unread = readCount(injected?.unread) ?? 0;
     const approvals =
-      readCount(injected?.approvals) ?? countPendingApprovals(conversationId, snapshot);
+      readCount(injected?.approvals) ?? countPendingApprovals(agentId, conversationId, snapshot);
     const badge = readCount(injected?.badge) ?? unread + approvals;
 
     return {
@@ -97,7 +128,7 @@ export function agentBadgesOf(
     let approvals = 0;
 
     for (const conversationId of agent.conversations) {
-      const figures = badgeOf(conversationId, snapshot);
+      const figures = badgeOf(agent.agentId, conversationId, snapshot);
 
       unread += figures.unread;
       approvals += figures.approvals;

@@ -152,8 +152,15 @@ export interface SessionViewsStore {
   subscribe(listener: () => void): () => void;
   /** Decode and apply one `session.view` payload; anything else is ignored. */
   receive(payload: string): void;
-  /** Subscribe this instance, and re-subscribe it when its activity changes. */
-  watch(instanceId: string, conversationId: string, active: boolean): void;
+  /**
+   * Subscribe this instance, and re-subscribe it when its activity changes.
+   *
+   * The agent travels with the conversation because every agent calls its
+   * primary conversation `default`: a subscription that named only the
+   * conversation would mark another agent's conversation watched, and the core
+   * would empty that agent's badge.
+   */
+  watch(instanceId: string, agentId: string, conversationId: string, active: boolean): void;
   /** Subscribe the agent whose waiting approvals this panel draws.
    *
    * A separate instance id from the tab's figures, because the core keeps one
@@ -682,13 +689,13 @@ export function createSessionViews(
       commit({ ...snapshot, queuedCount });
     },
 
-    watch(instanceId: string, conversationId: string, active: boolean): void {
+    watch(instanceId: string, agentId: string, conversationId: string, active: boolean): void {
       watched = instanceId;
 
       post("session.subscribe", {
         instanceId,
         selector: "view.tabActivity",
-        params: { instanceId, conversationId },
+        params: { instanceId, agentId, conversationId },
         active,
         reqId: newRequestId(),
       });

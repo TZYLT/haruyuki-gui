@@ -104,12 +104,18 @@ export interface ViewSelectorDeps {
   /** The current snapshot; called once per run. */
   readonly snapshot: () => SessionSnapshot;
   /**
-   * The merged badge for one conversation, as the unread counter reports it.
+   * The merged badge for one agent's conversation, as the unread counter
+   * reports it.
    *
    * When injected it is the authority for both the unread figure and the
-   * pending-approval figure, because the two are counted by the same table.
+   * pending-approval figure, because the two are counted by the same table. The
+   * agent is part of the question: every agent names its primary conversation
+   * `default`, so a reading asked by conversation alone merges two agents.
    */
-  readonly badgeOf?: (conversationId: string) => Partial<UnreadBadge> | null | undefined;
+  readonly badgeOf?: (
+    agentId: string | null,
+    conversationId: string,
+  ) => Partial<UnreadBadge> | null | undefined;
   /** Whether one conversation is currently writing. Falls back to its open turns. */
   readonly streamingOf?: (conversationId: string) => boolean;
   /**
@@ -199,6 +205,64 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
   /** The badge reader, over the unread counter when one is wired. */
   const badgeOf = createBadgeReader(deps.badgeOf);
 
+  /**
+   * The only agent a snapshot holds, or `null` when there is none or more than
+   * one.
+   *
+   * A legacy request may name no agent. Inside a one-agent session the owner is
+   * not a guess: it is the only answer the snapshot contains, which is what the
+   * single-agent boundary keeps working. With two agents the same reading would
+   * be a guess, so it is refused and the figures read as unknown.
+   */
+  const soleAgentId = (snapshot: SessionSnapshot): string | null => {
+    if (snapshot.agents.size !== 1) {
+      return null;
+    }
+
+    const first = snapshot.agents.keys().next();
+
+    return first.done === true ? null : first.value;
+  };
+
+  /**
+   * The agent a read is scoped to.
+   *
+   * A request that names one wins. A legacy request falls back to the sole agent
+   * of a one-agent snapshot; otherwise the reading is unattributed, which the
+   * badge reader answers as zero rather than borrowing another agent's count.
+   */
+  const scopeAgentOf = (
+    bag: Readonly<Record<string, unknown>> | null,
+    snapshot: SessionSnapshot,
+  ): string | null => (bag === null ? null : readId(bag["agentId"])) ?? soleAgentId(snapshot);
+
+  /**
+   * The agent owning one conversation, for a read that names the conversation
+   * only.
+   *
+   * The conversation entity records its owner, so a named conversation is
+   * answered exactly. A caller that names no agent and no owner is left
+   * unattributed; the sole-agent fallback is the only inference made.
+   */
+  const ownerAgentOf = (
+    bag: Readonly<Record<string, unknown>> | null,
+    conversationId: string,
+    snapshot: SessionSnapshot,
+  ): string | null => {
+    const named = bag === null ? null : readId(bag["agentId"]);
+
+    if (named !== null) {
+      return named;
+    }
+
+    const entity = snapshot.conversations.get(conversationId) ?? null;
+
+    return (
+      (entity === null ? null : readId(attempt(() => entity.agentId, null))) ??
+      soleAgentId(snapshot)
+    );
+  };
+
   /** The engine's reported version, or the empty string with no owner wired. */
   const engineVersion = (): string =>
     deps.engineVersion === undefined ? "" : attempt(() => deps.engineVersion?.() ?? "", "");
@@ -222,13 +286,16 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
 
       const agent = snapshot.agents.get(agentId) ?? null;
       const rows = agent === null ? [] : facts.navRowsOf(agent, snapshot, badgeOf);
-      const badge: (conversationId: string) => NavBadgeReading = (conversationId) =>
-        badgeOf(conversationId, snapshot);
+      const badge: (agentId: string | null, conversationId: string) => NavBadgeReading = (
+        ownerId,
+        conversationId,
+      ) => badgeOf(ownerId, conversationId, snapshot);
 
       // The builder owns the order: pinned first, engine order inside each
       // half. It also carries each row's state alongside the protocol's row, so
       // a page can draw a departed conversation without a second lookup.
       const value: NavView = buildNavView({
+        agentId,
         rows: rows.map((row) => ({ ...row })),
         pinned,
         hasMore,
@@ -262,13 +329,14 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
       }
 
       const conversation = snapshot.conversations.get(conversationId) ?? null;
+      const ownerId = ownerAgentOf(bag, conversationId, snapshot);
 
       const value: ConversationRowView = Object.freeze({
         conversationId,
         title: facts.titleOf(conversation),
         state: facts.stateOf(conversationId, snapshot),
         streaming: facts.streamingOf(conversationId, snapshot),
-        approvals: badgeOf(conversationId, snapshot).approvals,
+        approvals: badgeOf(ownerId, conversationId, snapshot).approvals,
       });
 
       return { ok: true, value };
@@ -312,8 +380,10 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
       }
 
       // The instance is what the subscription is keyed on; the figures are the
-      // conversation's, because a tab shows the conversation it was opened on.
-      const figures = badgeOf(conversationId, snapshot);
+      // pair's, because a tab shows one agent's conversation and every agent
+      // calls its primary conversation `default`.
+      const ownerId = scopeAgentOf(bag, snapshot);
+      const figures = badgeOf(ownerId, conversationId, snapshot);
 
       return {
         ok: true,

@@ -74,6 +74,26 @@ describe("session requests leaving the panel", () => {
     });
   });
 
+  it("scopes the tab subscription by the agent as well as the conversation", () => {
+    const posted = installApi();
+    const views = createSessionViews(() => "req-1");
+
+    views.watch("conversation", "agent-1", "c1", true);
+
+    const message = posted[0] as { payload: string };
+    const frame = JSON.parse(message.payload) as {
+      body: { params: Record<string, unknown> };
+    };
+
+    // Every agent calls its primary conversation `default`, so the watch names
+    // the owner the panel was told it is showing.
+    expect(frame.body.params).toEqual({
+      instanceId: "conversation",
+      agentId: "agent-1",
+      conversationId: "c1",
+    });
+  });
+
   it("posts the request under the panel's own kind", () => {
     const posted = installApi();
 
@@ -209,7 +229,7 @@ describe("session views arriving at the panel", () => {
     const posted = installApi();
     const views = createSessionViews(() => "req-1");
 
-    views.watch("conversation", "c1", true);
+    views.watch("conversation", "agent-1", "c1", true);
     views.unwatch("conversation");
 
     const sent = posted.map(
@@ -224,8 +244,8 @@ describe("session views arriving at the panel", () => {
     const first = createSessionViews(() => "req-1", "first");
     const neighbor = createSessionViews(() => "req-1", "neighbor");
 
-    first.watch("conversation", "c1", true);
-    neighbor.watch("conversation", "c1", false);
+    first.watch("conversation", "agent-1", "c1", true);
+    neighbor.watch("conversation", "agent-1", "c1", false);
     first.unwatch("conversation");
 
     const sent = posted.map(

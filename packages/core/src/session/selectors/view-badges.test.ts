@@ -31,7 +31,7 @@ describe("view.agentBadges", () => {
   it("sums each agent's conversations", () => {
     const selectors = createViewSelectors({
       snapshot: () => FULL,
-      badgeOf: (conversationId) =>
+      badgeOf: (_agentId, conversationId) =>
         conversationId === "conv-1" ? { unread: 3, approvals: 2 } : { unread: 0, approvals: 0 },
     });
     const badges = valueOf(selectors, "view.agentBadges") as readonly {

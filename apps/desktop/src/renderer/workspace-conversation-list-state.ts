@@ -745,6 +745,15 @@ export function createWorkspaceConversationListStore(
 
         if (badge === null) continue;
 
+        // A row that states another agent is not this generation's row, even
+        // when the conversation id matches: every agent calls its primary
+        // conversation `default`. A legacy row names no owner and is kept.
+        if (badge.agentId !== null && badge.agentId !== generation.agentId) {
+          log("CONVERSATION_LIST_FOREIGN_VIEW", { row: true });
+
+          continue;
+        }
+
         generation.badges.set(badge.conversationId, badge.reading);
         applied = true;
       }

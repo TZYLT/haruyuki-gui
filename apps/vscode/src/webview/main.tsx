@@ -536,16 +536,6 @@ export function WebviewApp({ locale, pageId, restore }: WebviewAppProps): ReactE
     () => transport.conversation.identity()?.conversationId ?? null,
   );
 
-  useEffect(() => {
-    if (conversationId === null) return;
-
-    sessionViews.watch(page, conversationId, true);
-
-    return () => {
-      sessionViews.unwatch(page);
-    };
-  }, [conversationId, page, sessionViews]);
-
   /**
    * The agent whose waiting approvals this panel draws.
    *
@@ -558,6 +548,19 @@ export function WebviewApp({ locale, pageId, restore }: WebviewAppProps): ReactE
     transport.conversation.subscribe,
     () => transport.conversation.identity()?.agentId ?? null,
   );
+
+  useEffect(() => {
+    if (agentId === null || conversationId === null) return;
+
+    // The pair is the subscription's scope: two agents may each call a
+    // conversation `default`, and a watch that named the conversation alone
+    // would mark the wrong agent's conversation read.
+    sessionViews.watch(page, agentId, conversationId, true);
+
+    return () => {
+      sessionViews.unwatch(page);
+    };
+  }, [agentId, conversationId, page, sessionViews]);
 
   // Whether the conversation's history has answered. A binding is written only
   // after the host confirmed the identity or after this answered: a request that

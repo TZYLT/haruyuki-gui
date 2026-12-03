@@ -48,10 +48,17 @@ export type SelectEmit = (result: SelectResult) => void;
 
 /** The two unread-badge calls this table needs; the badge is the other module's. */
 export interface UnreadBridge {
-  /** Report whether a conversation now has at least one active view instance. */
-  setActive(conversationId: string, active: boolean): void;
-  /** Empty the badge for a conversation the reader has just entered. */
-  clear(conversationId: string): void;
+  /**
+   * Report whether one agent's conversation now has at least one active view
+   * instance.
+   *
+   * The agent is named because every agent calls its primary conversation
+   * `default`: a badge keyed by the conversation alone would be emptied for the
+   * wrong agent. `null` is a claim this table could not attribute.
+   */
+  setActive(agentId: string | null, conversationId: string, active: boolean): void;
+  /** Empty the badge for one agent's conversation the reader has just entered. */
+  clear(agentId: string | null, conversationId: string): void;
 }
 
 /** The nine collections a snapshot holds, as a change is reported against them. */
@@ -189,6 +196,15 @@ export interface SubscriptionTableOptions {
   readonly select: (request: SelectRequest) => SelectResult;
   /** The unread badge, when it is available. Absent means no badge to clear. */
   readonly unread?: UnreadBridge;
+  /**
+   * The agent owning one conversation, for a watch request that named none.
+   *
+   * Only a legacy request reaches this: both shells name the agent on every
+   * active subscription. The assembly supplies it from a snapshot that holds a
+   * single agent, and answers `null` whenever two agents make an id ambiguous,
+   * because a fallback that guessed would empty the wrong agent's badge.
+   */
+  readonly legacyAgentOf?: (conversationId: string) => string | null;
   /** The connection generation to start from. */
   readonly epoch?: number;
   /**
@@ -283,8 +299,14 @@ type Entry = {
   lastRevision: number | null;
   /** Generation of the last frame sent, or `null` while none has been. */
   lastEpoch: number | null;
-  /** The conversation this instance claims to be active on, or `null`. */
-  readonly watchedConversation: string | null;
+  /** The agent and conversation this instance claims to be active on. */
+  readonly watched: WatchedScope | null;
+};
+
+/** The pair an active subscription claims: which agent, and which conversation. */
+type WatchedScope = {
+  readonly agentId: string | null;
+  readonly conversationId: string;
 };
 
 /** A usable non-empty string, or `null`. */
@@ -305,21 +327,41 @@ function readEpoch(value: unknown): number | null {
 }
 
 /**
- * The conversation one subscription claims to be watching.
+ * The pair one subscription claims to be watching, as the request names it.
  *
  * Only a subscription that reports itself as active is a claim, and only a
  * request that names one conversation can be one: a list selector has no single
- * conversation to enter.
+ * conversation to enter. The agent is optional here because a legacy request
+ * may omit it; the table resolves a missing one through its own fallback, and a
+ * pair that stays unattributed is never used to empty a named agent's badge.
  *
  * @param request the subscription request
- * @returns the conversation id, or `null`
+ * @returns the pair, or `null`
  */
-function watchedConversationOf(request: SelectRequest): string | null {
+function watchedPairOf(
+  request: SelectRequest,
+): { agentId: string | null; conversationId: string } | null {
   if (request.active !== true) {
     return null;
   }
 
-  return readString(readRecord(request.params)["conversationId"]);
+  const params = readRecord(request.params);
+  const conversationId = readString(params["conversationId"]);
+
+  if (conversationId === null) {
+    return null;
+  }
+
+  return { agentId: readString(params["agentId"]), conversationId };
+}
+
+/** The key one watch claim lives under: the pair, never the conversation alone. */
+function scopeKeyOf(scope: WatchedScope | null): string | null {
+  if (scope === null) {
+    return null;
+  }
+
+  return `${scope.agentId ?? ""}\u0000${scope.conversationId}`;
 }
 
 /** Whether a value names one of the nine collections. */
@@ -339,8 +381,10 @@ export function createSubscriptionTable(options: SubscriptionTableOptions): Subs
 
   const entries = new Map<string, Entry>();
 
-  // Which instances are active on which conversation. A conversation is watched
-  // while this set is non-empty; the badge is told when that answer flips.
+  // Which instances are active on which (agent, conversation) pair. A
+  // conversation is watched while this set is non-empty; the badge is told when
+  // that answer flips. A conversation id alone is not a scope: two agents may
+  // both call their primary conversation `default`.
   const watchers = new Map<string, Set<string>>();
 
   // Zero here is a determined starting epoch, not a substitute for an unknown:
@@ -366,39 +410,71 @@ export function createSubscriptionTable(options: SubscriptionTableOptions): Subs
   /** How many timers have been armed, so a stale callback can tell it is stale. */
   let tickets = 0;
 
-  /** Tell the badge whether a conversation is watched; a broken badge is not fatal. */
-  const reportWatched = (conversationId: string, active: boolean): void => {
+  /**
+   * The pair one request claims, with the legacy fallback applied.
+   *
+   * A request that named no agent is answered by the assembly's owner reading
+   * when it has one; with none, the claim stays unattributed and cannot empty a
+   * named agent's badge.
+   */
+  const resolveScope = (request: SelectRequest): WatchedScope | null => {
+    const pair = watchedPairOf(request);
+
+    if (pair === null) {
+      return null;
+    }
+
+    if (pair.agentId !== null) {
+      return { agentId: pair.agentId, conversationId: pair.conversationId };
+    }
+
+    let fallback: string | null;
+
+    try {
+      fallback = options.legacyAgentOf?.(pair.conversationId) ?? null;
+    } catch {
+      // A resolver still being written must not cost the subscription.
+      fallback = null;
+    }
+
+    return { agentId: fallback, conversationId: pair.conversationId };
+  };
+
+  /** Tell the badge whether one agent's conversation is watched; a broken badge is not fatal. */
+  const reportWatched = (scope: WatchedScope, active: boolean): void => {
     if (unread === undefined) {
       return;
     }
 
     try {
-      unread.setActive(conversationId, active);
+      unread.setActive(scope.agentId, scope.conversationId, active);
     } catch {
       // A neighbour still being written must not cost the subscription.
     }
   };
 
-  /** Empty the badge for one conversation; the same guard as above. */
-  const clearBadge = (conversationId: string): void => {
+  /** Empty the badge for one agent's conversation; the same guard as above. */
+  const clearBadge = (scope: WatchedScope): void => {
     if (unread === undefined) {
       return;
     }
 
     try {
-      unread.clear(conversationId);
+      unread.clear(scope.agentId, scope.conversationId);
     } catch {
       // Same reasoning: the reader is at the conversation either way.
     }
   };
 
-  /** Drop one instance's claim; the conversation stops being watched when it was the last. */
-  const unwatch = (instanceId: string, conversationId: string | null): void => {
-    if (conversationId === null) {
+  /** Drop one instance's claim; the pair stops being watched when it was the last. */
+  const unwatch = (instanceId: string, scope: WatchedScope | null): void => {
+    const key = scopeKeyOf(scope);
+
+    if (key === null || scope === null) {
       return;
     }
 
-    const holders = watchers.get(conversationId);
+    const holders = watchers.get(key);
 
     if (holders === undefined) {
       return;
@@ -410,8 +486,8 @@ export function createSubscriptionTable(options: SubscriptionTableOptions): Subs
       return;
     }
 
-    watchers.delete(conversationId);
-    reportWatched(conversationId, false);
+    watchers.delete(key);
+    reportWatched(scope, false);
   };
 
   /**
@@ -420,16 +496,18 @@ export function createSubscriptionTable(options: SubscriptionTableOptions): Subs
    * The badge is emptied only on the way from nothing to something: a second tab
    * opening on the conversation the reader is already in is not an arrival.
    */
-  const watch = (instanceId: string, conversationId: string | null): void => {
-    if (conversationId === null) {
+  const watch = (instanceId: string, scope: WatchedScope | null): void => {
+    const key = scopeKeyOf(scope);
+
+    if (key === null || scope === null) {
       return;
     }
 
-    const holders = watchers.get(conversationId);
+    const holders = watchers.get(key);
     const wasWatched = holders !== undefined && holders.size > 0;
 
     if (holders === undefined) {
-      watchers.set(conversationId, new Set([instanceId]));
+      watchers.set(key, new Set([instanceId]));
     } else {
       holders.add(instanceId);
     }
@@ -441,8 +519,8 @@ export function createSubscriptionTable(options: SubscriptionTableOptions): Subs
     // Reported before the clear, so the badge knows the conversation is watched
     // by the time its count goes to zero, and any close racing this moment is
     // suppressed rather than counted.
-    reportWatched(conversationId, true);
-    clearBadge(conversationId);
+    reportWatched(scope, true);
+    clearBadge(scope);
   };
 
   /** The affinity a selector reads, derived once per subscription. */
@@ -778,9 +856,9 @@ export function createSubscriptionTable(options: SubscriptionTableOptions): Subs
 
       const params = readRecord(request.params);
       const affinity = affinityOf(selector, params);
-      const nextConversation = watchedConversationOf(request);
+      const nextScope = resolveScope(request);
       const previous = entries.get(seen);
-      const previousConversation = previous?.watchedConversation ?? null;
+      const previousScope = previous?.watched ?? null;
 
       if (previous !== undefined) {
         entries.delete(seen);
@@ -791,11 +869,11 @@ export function createSubscriptionTable(options: SubscriptionTableOptions): Subs
         abandon(seen);
       }
 
-      // A replacement that keeps the same conversation and the same claim is not
-      // an arrival or a departure: the instance was already counted there.
-      if (previousConversation !== nextConversation) {
-        unwatch(seen, previousConversation);
-        watch(seen, nextConversation);
+      // A replacement that keeps the same pair and the same claim is not an
+      // arrival or a departure: the instance was already counted there.
+      if (scopeKeyOf(previousScope) !== scopeKeyOf(nextScope)) {
+        unwatch(seen, previousScope);
+        watch(seen, nextScope);
       }
 
       const entry: Entry = {
@@ -806,7 +884,7 @@ export function createSubscriptionTable(options: SubscriptionTableOptions): Subs
         scope: scopeOf(params, affinity),
         lastRevision: null,
         lastEpoch: null,
-        watchedConversation: nextConversation,
+        watched: nextScope,
       };
 
       entries.set(seen, entry);
@@ -837,7 +915,7 @@ export function createSubscriptionTable(options: SubscriptionTableOptions): Subs
 
         entries.delete(seen);
         abandon(seen);
-        unwatch(seen, current.watchedConversation);
+        unwatch(seen, current.watched);
       };
     },
 

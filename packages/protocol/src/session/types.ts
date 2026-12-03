@@ -227,6 +227,15 @@ export type SessionSnapshot = {
 /** One row of the navigation list. The order is decided here: pinned first, engine order after. */
 export type NavRow = {
   readonly conversationId: string;
+  /**
+   * The agent this row belongs to.
+   *
+   * Optional because the field was added after the row was first signed: a row
+   * that predates it is still a row, and a reader that never needed the owner
+   * keeps working. Every row the core builds today carries it, because two
+   * agents may each name a conversation `default`.
+   */
+  readonly agentId?: string;
   readonly title: string | null;
   /**
    * Unread turns plus pending approvals; a page displays it and never adds.

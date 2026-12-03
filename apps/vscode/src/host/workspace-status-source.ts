@@ -451,7 +451,15 @@ function streamingOf(
   return null;
 }
 
-/** Build the sidebar's rows out of one navigation view. */
+/**
+ * Build the sidebar's rows out of one navigation view.
+ *
+ * A row states its own agent, and that winner is what the row is filed under:
+ * the tree filters live rows by the selected agent, so a row that named a
+ * different agent from the slot that carried it would otherwise be drawn under
+ * the wrong one. The slot's agent is the fallback for a row written before the
+ * field existed.
+ */
 function liveRowsOf(agentId: string, value: unknown): readonly ConversationLiveRow[] {
   const rows = navRowsOf(value);
 
@@ -468,10 +476,11 @@ function liveRowsOf(agentId: string, value: unknown): readonly ConversationLiveR
       continue;
     }
 
+    const rowAgentId = textOf(row["agentId"]) ?? agentId;
     const unread = row["unread"];
     live.push(
       Object.freeze({
-        agentId,
+        agentId: rowAgentId,
         conversationId,
         streaming: row["streaming"] === true,
         ...(typeof unread === "number" && Number.isSafeInteger(unread) && unread >= 0

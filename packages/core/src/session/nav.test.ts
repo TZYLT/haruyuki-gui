@@ -242,7 +242,7 @@ describe("navigation: derived figures come from their owners", () => {
       rows,
       pinned: [],
       hasMore: false,
-      badgeOf: (conversationId) =>
+      badgeOf: (_agentId, conversationId) =>
         conversationId === "c-1"
           ? { unread: 2, approvals: 1, badge: 3, badgeCapped: false }
           : { unread: 99, approvals: 5, badge: 104, badgeCapped: true },
@@ -309,7 +309,7 @@ describe("navigation: derived figures come from their owners", () => {
       rows: [row("c-1"), row("c-2")],
       pinned: [],
       hasMore: false,
-      badgeOf: (conversationId) =>
+      badgeOf: (_agentId, conversationId) =>
         conversationId === "c-1"
           ? { unread: 0, approvals: 0, badge: UNREAD_CAP + 1 }
           : { unread: 0, approvals: 7, badge: 7, badgeCapped: true },

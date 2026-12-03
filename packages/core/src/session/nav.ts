@@ -53,6 +53,8 @@ type NavConversationState = ConversationRowView["state"];
  */
 export type NavRowSource = {
   readonly conversationId?: unknown;
+  /** The agent the row belongs to, when the caller already knows it. */
+  readonly agentId?: unknown;
   readonly title?: unknown;
   readonly state?: unknown;
   readonly streaming?: unknown;
@@ -76,14 +78,32 @@ export type NavBadgeReading = {
 
 /** Everything one navigation list is built from. */
 export type NavBuildInput = {
+  /**
+   * The agent every row in this page belongs to.
+   *
+   * A navigation page is one agent's list, and two agents may each name a
+   * conversation `default`; the row therefore states its owner instead of
+   * leaving a reader to pair the id with whichever page it arrived on. Absent
+   * means the caller did not state one, and the rows carry none.
+   */
+  readonly agentId?: string | null;
   /** The engine's own order, newest conversation first. It is never re-sorted. */
   readonly rows: readonly NavRowSource[];
   /** The ids the reader pinned, as an input. Not stored, not written back. */
   readonly pinned: readonly string[];
   /** Whether the caller knows of more rows behind the ones it handed in. Echoed. */
   readonly hasMore: boolean;
-  /** The badge owner: unread turns plus pending approvals, for one conversation. */
-  readonly badgeOf: (conversationId: string) => NavBadgeReading | null | undefined;
+  /**
+   * The badge owner: unread turns plus pending approvals, for one agent's
+   * conversation.
+   *
+   * The agent is part of the question because a conversation id is only unique
+   * inside one agent's list, and the badge half lives outside the snapshot.
+   */
+  readonly badgeOf: (
+    agentId: string | null,
+    conversationId: string,
+  ) => NavBadgeReading | null | undefined;
   /** Whether one conversation is currently writing; defaults to the row's own field. */
   readonly streamingOf?: (conversationId: string) => boolean;
   /** Whether one conversation may be missing content; defaults to false. */
@@ -184,6 +204,7 @@ export function buildNavView(input: NavBuildInput): NavView {
   const pinned = readPinned(input.pinned);
   const handed: readonly unknown[] = Array.isArray(input.rows) ? input.rows : [];
   const badgeOf = input.badgeOf;
+  const ownerId = readId(input.agentId) ?? null;
   const streamingOf = input.streamingOf;
   const incompleteOf = input.incompleteOf;
 
@@ -211,7 +232,7 @@ export function buildNavView(input: NavBuildInput): NavView {
     readonly unread?: number;
   } => {
     const reading: NavBadgeReading | null | undefined = attempt(
-      () => badgeOf(conversationId),
+      () => badgeOf(ownerId, conversationId),
       null,
     );
     const asked =
@@ -270,6 +291,7 @@ export function buildNavView(input: NavBuildInput): NavView {
 
     return Object.freeze({
       conversationId,
+      ...(ownerId === null ? {} : { agentId: ownerId }),
       title: readText(attempt(() => source.title, null)),
       ...figures,
       streaming,

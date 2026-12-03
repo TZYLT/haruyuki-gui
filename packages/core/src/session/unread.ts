@@ -18,6 +18,12 @@
  *    back to zero the moment a conversation becomes watched. This module offers
  *    {@link UnreadCounter.clear} for that; when the transition happens is the
  *    subscriber's business, because only it sees view instances come and go.
+ * 4. **The scope is the pair.** Every agent names its primary conversation
+ *    `default`, so a table keyed by conversation id alone would paint one
+ *    agent's count on another agent's row. An entry is keyed by the agent and
+ *    the conversation together. A close whose frame names no agent is not
+ *    filed anywhere: guessing an owner would be worse than a missed count, and
+ *    the counter says so in its `unattributed` reading.
  *
  * Two shapes are passed in rather than imported, because both are produced by
  * modules this one must not depend on:
@@ -55,12 +61,14 @@ export const UNREAD_CAP = 99;
 const KEY_SEPARATOR = "\u0000";
 
 /**
- * Pending approvals for one conversation.
+ * Pending approvals for one agent's conversation.
  *
  * Supplied by the assembly layer, which is the only place that can see both this
- * badge and the approval table.
+ * badge and the approval table. Both ids are asked because an approval is filed
+ * under the agent that has to answer it, and two agents may hold a conversation
+ * with the same id.
  */
-export type CountApprovals = (conversationId: string) => number;
+export type CountApprovals = (agentId: string, conversationId: string) => number;
 
 /** What one navigation row shows: the two parts and their sum. */
 export type UnreadBadge = {
@@ -99,6 +107,8 @@ export type UnreadStats = {
   readonly duplicated: number;
   /** Closes skipped because they were not finished turns yet. */
   readonly premature: number;
+  /** Closes whose frame named no agent, so they could not be filed under one. */
+  readonly unattributed: number;
   /** Inputs that could not be read at all. */
   readonly dropped: number;
   /** Conversations evicted to stay inside the bound. */
@@ -114,43 +124,49 @@ type Entry = {
 /** The table the session store keeps for its unread badges. */
 export interface UnreadCounter {
   /**
-   * Offer one closed turn record.
+   * Offer one closed turn record for one agent.
    *
    * Counts it when it is the reader's line, has not been seen before, and the
    * conversation is not being watched. Never throws.
    *
+   * @param agentId the agent whose line produced the turn, or `null` when the
+   *   frame named none; a nameless close is counted as unattributed, not filed
+   *   under a guessed owner
    * @param turn a record whose turn has ended
    * @returns whether the unread count rose
    */
-  observe(turn: TurnRecord): boolean;
+  observe(agentId: string | null, turn: TurnRecord): boolean;
   /**
-   * Report whether one conversation currently has an active view instance.
+   * Report whether one agent's conversation currently has an active view
+   * instance.
    *
    * Called by the subscriber layer whenever that answer changes. Nothing is
    * cleared here: watching turning on is the caller's signal to call
    * {@link clear}, and keeping the two calls apart means an idle re-report cannot
    * quietly wipe a count.
    *
+   * @param agentId the agent the view instance was opened for
    * @param conversationId the conversation
    * @param active true when at least one view instance is active on it
    */
-  setActive(conversationId: string, active: boolean): void;
-  /** Whether the conversation is currently reported as watched. */
-  isActive(conversationId: string): boolean;
+  setActive(agentId: string | null, conversationId: string, active: boolean): void;
+  /** Whether one agent's conversation is currently reported as watched. */
+  isActive(agentId: string | null, conversationId: string): boolean;
   /**
-   * Set the unread count back to zero, as entering a conversation does.
+   * Set one agent's unread count back to zero, as entering its conversation does.
    *
    * Idempotent, and unknown conversations are a no-op. Turn keys already seen
    * stay seen: a redelivered close of a turn that was read cannot come back as
    * new.
    *
+   * @param agentId the agent whose view was entered
    * @param conversationId the conversation the reader entered
    */
-  clear(conversationId: string): void;
-  /** Unread turns alone, uncapped. */
-  unreadOf(conversationId: string): number;
-  /** The merged figure a navigation row shows. */
-  badgeOf(conversationId: string): UnreadBadge;
+  clear(agentId: string | null, conversationId: string): void;
+  /** Unread turns alone, uncapped, for one agent's conversation. */
+  unreadOf(agentId: string | null, conversationId: string): number;
+  /** The merged figure a navigation row shows for one agent's conversation. */
+  badgeOf(agentId: string | null, conversationId: string): UnreadBadge;
   /** A copy of the counters; later changes do not alter it. */
   stats(): UnreadStats;
 }
@@ -186,14 +202,26 @@ export function createUnreadCounter(options: UnreadCounterOptions = {}): UnreadC
     delegated: 0,
     duplicated: 0,
     premature: 0,
+    unattributed: 0,
     dropped: 0,
     evicted: 0,
   };
 
+  /**
+   * The key one entry lives under.
+   *
+   * The agent is part of the key because a conversation id is only unique
+   * inside one agent; every agent calls its primary conversation `default`.
+   * An empty string stands for the unknown agent, so a legacy reader that names
+   * none can never share a slot with a named one.
+   */
+  const keyOf = (agentId: string | null, conversationId: string): string =>
+    `${agentId ?? ""}${KEY_SEPARATOR}${conversationId}`;
+
   /** Refresh one entry's position, so a conversation in use is evicted last. */
-  const touch = (conversationId: string, entry: Entry): void => {
-    entries.delete(conversationId);
-    entries.set(conversationId, entry);
+  const touch = (key: string, entry: Entry): void => {
+    entries.delete(key);
+    entries.set(key, entry);
   };
 
   /**
@@ -203,8 +231,8 @@ export function createUnreadCounter(options: UnreadCounterOptions = {}): UnreadC
    * with nothing to lose -- no count and not watched -- because evicting the
    * conversation the reader is sitting in would silently lose its state.
    */
-  const entryOf = (conversationId: string): Entry => {
-    const existing = entries.get(conversationId);
+  const entryOf = (key: string): Entry => {
+    const existing = entries.get(key);
 
     if (existing !== undefined) {
       return existing;
@@ -236,7 +264,7 @@ export function createUnreadCounter(options: UnreadCounterOptions = {}): UnreadC
 
     const created: Entry = { unread: 0, active: false };
 
-    entries.set(conversationId, created);
+    entries.set(key, created);
 
     return created;
   };
@@ -257,15 +285,15 @@ export function createUnreadCounter(options: UnreadCounterOptions = {}): UnreadC
   };
 
   /** The injected approval count, or zero when there is none to read. */
-  const approvalsOf = (conversationId: string): number => {
-    if (countApprovals === undefined) {
+  const approvalsOf = (agentId: string | null, conversationId: string): number => {
+    if (countApprovals === undefined || agentId === null) {
       return 0;
     }
 
     let reported: unknown;
 
     try {
-      reported = countApprovals(conversationId);
+      reported = countApprovals(agentId, conversationId);
     } catch {
       // A neighbour still being written must not cost the badge it feeds.
       return 0;
@@ -276,20 +304,21 @@ export function createUnreadCounter(options: UnreadCounterOptions = {}): UnreadC
       : 0;
   };
 
-  const unreadOf = (conversationId: string): number => {
-    const entry = entries.get(conversationId);
+  const unreadOf = (agentId: string | null, conversationId: string): number => {
+    const key = keyOf(agentId, conversationId);
+    const entry = entries.get(key);
 
     if (entry === undefined) {
       return 0;
     }
 
-    touch(conversationId, entry);
+    touch(key, entry);
 
     return entry.unread;
   };
 
   return {
-    observe(turn) {
+    observe(agentId, turn) {
       if (typeof turn !== "object" || turn === null) {
         counts.dropped += 1;
 
@@ -300,6 +329,21 @@ export function createUnreadCounter(options: UnreadCounterOptions = {}): UnreadC
 
       if (conversationId === null) {
         counts.dropped += 1;
+
+        return false;
+      }
+
+      // A close whose frame named nobody cannot be filed: filing it under the
+      // conversation alone is exactly the cross-agent merge this table exists
+      // to prevent. The count is lost, and the reading says so.
+      if (readString(agentId) === null && agentId !== null) {
+        counts.dropped += 1;
+
+        return false;
+      }
+
+      if (agentId === null) {
+        counts.unattributed += 1;
 
         return false;
       }
@@ -336,7 +380,7 @@ export function createUnreadCounter(options: UnreadCounterOptions = {}): UnreadC
         return false;
       }
 
-      const key = `${conversationId}${KEY_SEPARATOR}${id}`;
+      const key = `${keyOf(agentId, conversationId)}${KEY_SEPARATOR}${id}`;
 
       if (seen.has(key)) {
         counts.duplicated += 1;
@@ -344,7 +388,7 @@ export function createUnreadCounter(options: UnreadCounterOptions = {}): UnreadC
         return false;
       }
 
-      const entry = entryOf(conversationId);
+      const entry = entryOf(keyOf(agentId, conversationId));
 
       // Remembered before the watched check: the reader saw this one, so the
       // same close arriving twice must not count later either.
@@ -358,12 +402,12 @@ export function createUnreadCounter(options: UnreadCounterOptions = {}): UnreadC
 
       entry.unread += 1;
       counts.counted += 1;
-      touch(conversationId, entry);
+      touch(keyOf(agentId, conversationId), entry);
 
       return true;
     },
 
-    setActive(conversationId, active) {
+    setActive(agentId, conversationId, active) {
       const id = readString(conversationId);
 
       if (id === null) {
@@ -372,17 +416,24 @@ export function createUnreadCounter(options: UnreadCounterOptions = {}): UnreadC
         return;
       }
 
-      const entry = entryOf(id);
+      const key = keyOf(readString(agentId), id);
+      const entry = entryOf(key);
 
       entry.active = active === true;
-      touch(id, entry);
+      touch(key, entry);
     },
 
-    isActive(conversationId) {
-      return entries.get(conversationId)?.active === true;
+    isActive(agentId, conversationId) {
+      const id = readString(conversationId);
+
+      if (id === null) {
+        return false;
+      }
+
+      return entries.get(keyOf(readString(agentId), id))?.active === true;
     },
 
-    clear(conversationId) {
+    clear(agentId, conversationId) {
       const id = readString(conversationId);
 
       if (id === null) {
@@ -391,21 +442,22 @@ export function createUnreadCounter(options: UnreadCounterOptions = {}): UnreadC
         return;
       }
 
-      const entry = entries.get(id);
+      const key = keyOf(readString(agentId), id);
+      const entry = entries.get(key);
 
       if (entry === undefined) {
         return;
       }
 
       entry.unread = 0;
-      touch(id, entry);
+      touch(key, entry);
     },
 
     unreadOf,
 
-    badgeOf(conversationId) {
-      const unread = unreadOf(conversationId);
-      const approvals = approvalsOf(conversationId);
+    badgeOf(agentId, conversationId) {
+      const unread = unreadOf(agentId, conversationId);
+      const approvals = approvalsOf(readString(agentId), conversationId);
       const badge = unread + approvals;
 
       return {

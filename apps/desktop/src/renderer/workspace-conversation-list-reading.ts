@@ -123,22 +123,33 @@ export function readRow(value: unknown, agentId: string): ConversationListRow | 
  * integer reads as zero, and a flag is a yes only when it is exactly `true` --
  * the same strictness the core's own navigation builder applies.
  *
+ * The row also states its agent, because every agent calls its primary
+ * conversation `default`: a rail that filed a pushed reading by the conversation
+ * id alone would draw one agent's badge on another agent's row. The owner is
+ * optional here for a row written before the field existed; the caller keeps
+ * the pair when it can and never drops a legacy row for naming none.
+ *
  * @param value the pushed row
- * @returns the id and its reading, or `null` when the row names no conversation
+ * @returns the id, its owner and its reading, or `null` when the row names no
+ *   conversation
  */
-export function readBadge(
-  value: unknown,
-): { readonly conversationId: string; readonly reading: BadgeReading } | null {
+export function readBadge(value: unknown): {
+  readonly agentId: string | null;
+  readonly conversationId: string;
+  readonly reading: BadgeReading;
+} | null {
   if (!isRecord(value)) return null;
 
   const conversationId = value["conversationId"];
 
   if (typeof conversationId !== "string" || conversationId === "") return null;
 
+  const owner = value["agentId"];
   const badge = value["badge"];
   const count = typeof badge === "number" && Number.isSafeInteger(badge) && badge >= 0 ? badge : 0;
 
   return {
+    agentId: typeof owner === "string" && owner !== "" ? owner : null,
     conversationId,
     reading: {
       badge: count,

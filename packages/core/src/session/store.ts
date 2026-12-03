@@ -168,11 +168,33 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
     },
   });
 
+  /**
+   * The only agent this store holds, or `null` when it holds none or several.
+   *
+   * A close or a watch request may arrive without an agent - a legacy frame, or
+   * a fixture written before the frame named one. In a one-agent session that
+   * owner is not a guess, and the single-agent boundary keeps counting exactly
+   * as it did. With two agents the same fallback would attribute one agent's
+   * work to another, so it answers `null` and the reading stays unattributed.
+   */
+  const soleAgentId = (): string | null => {
+    const snapshot = builder.get();
+
+    if (snapshot.agents.size !== 1) {
+      return null;
+    }
+
+    const first = snapshot.agents.keys().next();
+
+    return first.done === true ? null : first.value;
+  };
+
   const unread: UnreadCounter = createUnreadCounter({
     // The badge's second half belongs to the approval table, which is the only
-    // place one request reported by three paths is merged. Asked per conversation.
-    countApprovals: (conversationId) =>
-      approvals.pending().filter((row) => row.conversationId === conversationId).length,
+    // place one request reported by three paths is merged. Asked for one agent's
+    // conversation: an approval row names the agent that has to answer it.
+    countApprovals: (agentId, conversationId) =>
+      approvals.pending(agentId).filter((row) => row.conversationId === conversationId).length,
   });
 
   const viewStates = createViewStateStore();
@@ -288,8 +310,16 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
       // The count is asked of the closed record, not of the terminal frame: the
       // engine closes a turn with `end_turn` and may lose `turn.finished`, and
       // the badge counts closed turns. The badge decides which line counts.
+      //
+      // The owner comes from the frame that closed the turn - the agent that
+      // authored it, or the connection that carried it - never from the
+      // conversation id alone. A close that names neither is left unattributed:
+      // putting it under the conversation would hand it to whichever agent's
+      // row reads that id next.
       if (closed !== null) {
-        unread.observe(closed);
+        const author = readText(record["authorAgentId"]) ?? readText(record["runtimeAgentId"]);
+
+        unread.observe(author ?? soleAgentId(), closed);
       }
     }
 
@@ -356,7 +386,7 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
   /** The view table, with the values whose owners live outside the snapshot. */
   const viewSelectors = createViewSelectors({
     snapshot: () => builder.get(),
-    badgeOf: (conversationId) => unread.badgeOf(conversationId),
+    badgeOf: (agentId, conversationId) => unread.badgeOf(agentId, conversationId),
     conversationStateOf: (conversationId) => conversations.stateOf(conversationId),
     // The command advertisement is the one view value whose owner lives outside
     // the snapshot: it is a connection fact, fed by the device fold above.
@@ -425,9 +455,13 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
     // go, so it is the one that reports a conversation becoming watched, and
     // therefore empties the badge at that moment.
     unread: {
-      setActive: (conversationId, active) => unread.setActive(conversationId, active),
-      clear: (conversationId) => unread.clear(conversationId),
+      setActive: (agentId, conversationId, active) =>
+        unread.setActive(agentId, conversationId, active),
+      clear: (agentId, conversationId) => unread.clear(agentId, conversationId),
     },
+    // A legacy watch can resolve to the only agent in the store. A watch with
+    // an explicit agent uses that agent directly.
+    legacyAgentOf: () => soleAgentId(),
     // Spread rather than assigned: with `exactOptionalPropertyTypes` a key that
     // is present and `undefined` is not the same type as an absent key, and an
     // absent key is how a caller asks for no burst window at all.

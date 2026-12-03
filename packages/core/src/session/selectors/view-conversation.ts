@@ -134,7 +134,7 @@ export function createConversationFacts(deps: ConversationFactDeps): Conversatio
         conversationId,
         title: titleOf(conversation),
         state: stateOf(conversationId, snapshot),
-        approvals: badgeOf(conversationId, snapshot).approvals,
+        approvals: badgeOf(agent.agentId, conversationId, snapshot).approvals,
         streaming: streamingOf(conversationId, snapshot),
         lastActivityAt: conversation?.lastActivityAt ?? null,
       });

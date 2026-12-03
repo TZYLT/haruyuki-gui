@@ -372,10 +372,10 @@ describe("the badge is emptied on the edge, not on every arrival", () => {
     const reports: string[] = [];
 
     const unread: UnreadBridge = {
-      setActive: (conversationId, active) => {
+      setActive: (_agentId, conversationId, active) => {
         reports.push(`${active ? "watched" : "unwatched"}:${conversationId}`);
       },
-      clear: (conversationId) => {
+      clear: (_agentId, conversationId) => {
         clears.push(conversationId);
       },
     };
@@ -410,7 +410,7 @@ describe("the badge is emptied on the edge, not on every arrival", () => {
     const harnessed = harness({
       unread: {
         setActive: () => {},
-        clear: (conversationId) => {
+        clear: (_agentId, conversationId) => {
           clears.push(conversationId);
         },
       },
@@ -439,7 +439,7 @@ describe("the badge is emptied on the edge, not on every arrival", () => {
     const harnessed = harness({
       unread: {
         setActive: () => {},
-        clear: (conversationId) => {
+        clear: (_agentId, conversationId) => {
           clears.push(conversationId);
         },
       },
@@ -467,7 +467,7 @@ describe("the badge is emptied on the edge, not on every arrival", () => {
     const harnessed = harness({
       unread: {
         setActive: () => {},
-        clear: (conversationId) => {
+        clear: (_agentId, conversationId) => {
           clears.push(conversationId);
         },
       },
