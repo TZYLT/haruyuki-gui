@@ -84,6 +84,7 @@ export type ContextLimitWriter = (
   conversationId: string,
   limit: number | null,
   source: StatedContextLimitSource,
+  agentId?: string,
 ) => void;
 
 /** No window is known, so there is nothing to file. */
@@ -216,6 +217,12 @@ export function contextLimitWrites(payload: unknown): readonly ContextLimitWrite
  * is skipped rather than refused, because one unreadable row is not a reason to
  * drop the denominators of its neighbours.
  *
+ * The row also names the agent whose conversation stated the window, and that is
+ * handed to the write with it: two agents' primary conversations share the id
+ * `default`, and a ceiling filed by id alone would let one agent's override answer
+ * for the other. A row whose `agent_id` cannot be read is still filed from its id;
+ * the store keeps such a write only for a conversation id that names one agent.
+ *
  * @param rows one page of conversation rows, untrusted
  * @param write the store's writing entry, already bound to the store
  * @returns how many rows stated a window
@@ -240,7 +247,18 @@ export function fileConversationWindows(
       continue;
     }
 
-    write(id, reading.window, "conversation-override");
+    const agentId = record?.["agent_id"];
+    const owner = typeof agentId === "string" && agentId !== "" ? agentId : undefined;
+
+    // The fourth argument is passed only when the row named an agent, so a
+    // writer that only knows the old three-argument shape keeps seeing the old
+    // call on the rows that cannot attribute their ceiling.
+    if (owner === undefined) {
+      write(id, reading.window, "conversation-override");
+    } else {
+      write(id, reading.window, "conversation-override", owner);
+    }
+
     filed += 1;
   }
 

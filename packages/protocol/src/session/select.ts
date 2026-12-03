@@ -111,11 +111,23 @@ export interface SessionStore {
   /** Take one usage report and the turn it belongs to. */
   ingestUsage(conversationId: string, usage: UsageSnapshot, turnRef: string | null): void;
 
-  /** One source of the context denominator; a later call may overwrite an earlier one. */
+  /**
+   * One source of the context denominator; a later call may overwrite an earlier one.
+   *
+   * A conversation id is not unique across agents: every agent calls its primary
+   * conversation `default`, so the same id can name two different conversations.
+   * The optional `agentId` names the owner the caller has proven, and the ceiling
+   * is then filed for that pair only - another agent's `default` keeps its own
+   * answer instead of being overwritten by this one. A caller that omits the owner
+   * keeps the old id-only behavior for a conversation id that names one agent; an
+   * id two agents share has no proof of whose ceiling an unattributed write is,
+   * and is reported as unknown rather than guessed.
+   */
   setContextLimit(
     conversationId: string,
     limit: number | null,
     source: ContextView["source"],
+    agentId?: string,
   ): void;
 
   /** Subscribe one selector instance; returns the unsubscribe handle. Re-subscribing an instance replaces. */

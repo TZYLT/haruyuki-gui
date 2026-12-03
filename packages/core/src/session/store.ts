@@ -25,7 +25,6 @@
  */
 
 import type {
-  ContextView,
   DeviceEntity,
   SelectRequest,
   SelectResult,
@@ -41,7 +40,6 @@ import { asRecord } from "../merge/envelope.js";
 import type { MergerChange } from "../merge/types.js";
 import { createApprovalTable } from "./approvals.js";
 import { createBlockTable } from "./blocks.js";
-import { deriveContextView } from "./context.js";
 import { fileConversationWindows } from "./context-window.js";
 import { createDeviceProjector } from "./device.js";
 import { createAgentTable, createConversationTable } from "./entities.js";
@@ -50,16 +48,13 @@ import { createEntitySelectors } from "./selectors/entity.js";
 import { createViewSelectors } from "./selectors/view.js";
 import { createSnapshotBuilder, type SnapshotBuilder, type SnapshotMapField } from "./snapshot.js";
 import { createDedupeTable, fingerprintOf } from "./store-dedupe.js";
+import { createContextBook } from "./store-context.js";
 import { createPublisher } from "./store-publish.js";
 import {
-  LIMIT_LAYER,
-  limitsAfter,
-  NO_LIMITS,
   loopStatusOf,
   readText,
   readTime,
   USAGE_HISTORY_LIMIT,
-  type ContextLimits,
   type SelectorOutcome,
   type SessionSelection,
   type SessionStoreDeps,
@@ -202,26 +197,11 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
   /** The maps this store composes itself, because no fold publishes them. */
   const usageEntities = new Map<string, UsageEntity>();
   /**
-   * The latest usage report per conversation *pair*.
-   *
-   * The conversation map is keyed by id alone, and every agent calls its primary
-   * conversation `default`: one key therefore stands for two agents' conversations.
-   * The report states the agent it was read for, so it is filed beside that agent
-   * rather than on the shared id; a report with no agent is filed beside the owner
-   * of the row it was read for. Deriving pressure from the pair is what keeps one
-   * agent's figure off the other agent's row.
+   * The pair-scoped context reading: the usage report filed beside the agent it
+   * was read for, the ceilings filed beside the owner that stated them, and the
+   * ownership evidence that keeps two agents' shared conversation id apart.
    */
-  const contextReports = new Map<string, Readonly<Record<string, unknown>>>();
-  /** Derived pressure per pair, so a publication hands back the same object. */
-  const contextViews = new Map<
-    string,
-    {
-      readonly report: Readonly<Record<string, unknown>> | null;
-      readonly limits: ContextLimits;
-      readonly view: ContextView;
-    }
-  >();
-  const contextLimits = new Map<string, ContextLimits>();
+  const contextBook = createContextBook();
   const devices = new Map<string, DeviceEntity>();
   /**
    * Which conversations hold a subagent list: the subagent table answers by
@@ -252,59 +232,6 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
   // itself, with the bound that keeps it finite, lives in store-dedupe.ts.
   const dedupe = createDedupeTable();
   const { isDuplicate } = dedupe;
-
-  /** The limits one conversation has been given, in the contract's layer order. */
-  const candidatesOf = (conversationId: string): ContextLimits =>
-    contextLimits.get(conversationId) ?? NO_LIMITS;
-
-  /**
-   * The key one report's pair is filed under.
-   *
-   * A separator no id may contain keeps two ids that concatenate alike apart.
-   */
-  const pairKeyOf = (agentId: string, conversationId: string): string =>
-    `${agentId}\u0000${conversationId}`;
-
-  /**
-   * One agent-conversation pair's pressure, or `null` when neither the pair nor
-   * its conversation has stated anything.
-   *
-   * The report is looked up by the pair, never by the conversation id: the id may
-   * name two agents' conversations, and a figure read through it alone would be
-   * attributed to whichever agent happens to be drawn. A pair with no report of
-   * its own has no ratio to draw, even when another agent's report shares the id.
-   *
-   * @param conversationId the conversation the row names
-   * @param agentId the agent that owns the row
-   * @returns the derived view, or `null` when there is nothing to derive
-   */
-  const contextOf = (conversationId: string, agentId: string): ContextView | null => {
-    const key = pairKeyOf(agentId, conversationId);
-    const report = contextReports.get(key) ?? null;
-    const limits = candidatesOf(conversationId);
-    const named =
-      limits.conversationOverride !== null ||
-      limits.agentConfig !== null ||
-      limits.modelCatalog !== null;
-
-    if (report === null && !named) {
-      contextViews.delete(key);
-
-      return null;
-    }
-
-    const cached = contextViews.get(key);
-
-    if (cached !== undefined && cached.report === report && cached.limits === limits) {
-      return cached.view;
-    }
-
-    const view = deriveContextView(report, limits);
-
-    contextViews.set(key, { report, limits, view });
-
-    return view;
-  };
 
   /**
    * File one usage report: the latest, plus a bounded trail keyed by turn and
@@ -342,9 +269,7 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
 
     const owner = reporterAgentId ?? conversations.get(conversationId)?.agentId ?? soleAgentId();
 
-    if (owner !== null) {
-      contextReports.set(pairKeyOf(owner, conversationId), usage);
-    }
+    contextBook.report(conversationId, usage, owner);
   };
 
   /**
@@ -552,7 +477,7 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
     usageEntities,
     devices,
     subagentKeys,
-    contextOf,
+    contextOf: contextBook.contextOf,
     subscriptions,
     counts,
   });
@@ -665,8 +590,13 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
         // one and omits the key otherwise. The stated ones are filed through the
         // same public entry a shell uses, so there is exactly one writing path
         // for a denominator and the burst window answers the page once.
-        fileConversationWindows(rows, (id, limit, source) => {
-          store.setContextLimit(id, limit, source);
+        //
+        // The row also names its agent, and that is the only proof a page gives
+        // about which agent an id belongs to. Two rows naming one id with two
+        // agents are what makes that id shared; the page is where that is learned.
+        contextBook.noteOwners(rows);
+        fileConversationWindows(rows, (id, limit, source, ownerId) => {
+          store.setContextLimit(id, limit, source, ownerId);
         });
         // Direction matters: a conversation page arriving may move an agent's
         // conversation list, because the row names its agent. The reverse does
@@ -711,7 +641,7 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
       }
     },
 
-    setContextLimit(conversationId, limit, source) {
+    setContextLimit(conversationId, limit, source, agentId) {
       try {
         const id = readText(conversationId);
 
@@ -719,18 +649,14 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
           return;
         }
 
-        const current = candidatesOf(id);
-        const value =
-          typeof limit === "number" && Number.isFinite(limit) && limit > 0 ? limit : null;
+        // The catalog of decisions lives in the context book: an owner the caller
+        // proved is the answer, an id-only call is attributed to the one agent the
+        // id has named, and an ownerless write for an id two agents share is kept
+        // aside so it can never answer as either agent's ceiling.
+        contextBook.writeLimit(id, limit, source, agentId);
 
-        // A later call overwrites an earlier one: the store's three slots are three
-        // answers to one question, and the newest answer for a layer wins. A
-        // source this layer does not know clears all three rather than guessing.
-        const next = limitsAfter(current, LIMIT_LAYER[source], value);
-
-        contextLimits.set(id, next);
         // The derived view is recomputed at publication from the pair's own
-        // report and this layer's answer, so a limit change needs no second
+        // report and this pair's answer, so a limit change needs no second
         // writing path here.
         markDirty("conversations");
         publish();
