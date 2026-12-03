@@ -15,6 +15,7 @@
  *   sentence. `reason` is that sentence, passed through untouched.
  */
 
+import { MAX_ATTACHMENT_COUNT } from "@haruyuki/core";
 import type { SendOutcome } from "@haruyuki/ui";
 
 /** Webview to host: one message the reader sent. */
@@ -29,6 +30,14 @@ export interface ConversationSendRequest {
    * that predates ids posts none, and the host then answers in ask order.
    */
   readonly callId?: string;
+  /**
+   * The files this message carries, as the page previewed them.
+   *
+   * Untrusted on purpose: the shape is the shared payload the page builds, but
+   * this side validates it before a byte becomes engine content. It carries no
+   * path -- a record is a name, a media type and the content itself.
+   */
+  readonly attachments?: unknown;
 }
 
 /**
@@ -47,6 +56,13 @@ export interface ConversationSendResult {
   /** The id the ask carried, echoed so the page can settle exactly that ask. */
   readonly callId?: string;
   readonly outcome: SendOutcome;
+  /**
+   * Whether the engine stored this message's files exactly as sent.
+   *
+   * Only present for a send that carried files; absent means no files were
+   * sent, which is not the same fact as "not stored".
+   */
+  readonly attachmentStored?: boolean;
 }
 
 /** Webview to host: stop the running turn. */
@@ -168,11 +184,14 @@ export function readSendRequest(raw: unknown): SendRequestRead | null {
   if (record["kind"] !== "conversation.send") return null;
 
   const text = record["text"];
+  const attachments = record["attachments"];
+  const carriesFiles = attachments !== undefined;
 
   // The engine's own limits are lower, but this is the one this host holds: a
   // page that posts more than this has a bug, and the reader still deserves to be
-  // told their message did not leave.
-  if (typeof text !== "string" || text.trim() === "") {
+  // told their message did not leave. Files are content too, so a screenshot
+  // with no words is a legal message.
+  if (typeof text !== "string" || (text.trim() === "" && !carriesFiles)) {
     return { kind: "refused", reason: "A message must carry text." };
   }
 
@@ -180,7 +199,24 @@ export function readSendRequest(raw: unknown): SendRequestRead | null {
     return { kind: "refused", reason: "A message must be at most 64 KiB of text." };
   }
 
-  return { kind: "conversation.send", text };
+  if (carriesFiles) {
+    if (!Array.isArray(attachments)) {
+      return { kind: "refused", reason: "A message's attachments must be a list." };
+    }
+
+    if (attachments.length > MAX_ATTACHMENT_COUNT) {
+      return {
+        kind: "refused",
+        reason: `A message may carry at most ${String(MAX_ATTACHMENT_COUNT)} attachments.`,
+      };
+    }
+  }
+
+  return {
+    kind: "conversation.send",
+    text,
+    ...(carriesFiles ? { attachments } : {}),
+  };
 }
 
 /**

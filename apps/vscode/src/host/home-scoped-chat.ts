@@ -10,13 +10,17 @@
  * not on the last adopted one.
  */
 
+import type { MessageAttachments } from "@haruyuki/core";
 import type { SendOutcome } from "@haruyuki/ui";
 
 import type { ConversationFeed, ConversationHistoryReply } from "./conversation-feed.js";
 
+/** What a send reports besides its outcome, when it carried files. */
+export type HomeScopedSendOutcome = SendOutcome & { readonly attachmentStored?: boolean };
+
 /** The four verbs a page's chat surface calls. */
 export interface HomeScopedChat {
-  send(text: string): Promise<SendOutcome>;
+  send(text: string, attachments?: MessageAttachments): Promise<HomeScopedSendOutcome>;
   stop(): void;
   readDraft(): Promise<string | null>;
   writeDraft(text: string): Promise<void>;
@@ -33,11 +37,11 @@ export interface HomeScopedChat {
 export function createHomeScopedSend(
   home: () => string,
   openedHome: string,
-  send: (text: string) => Promise<SendOutcome>,
-): (text: string) => Promise<SendOutcome> {
-  return async (text) =>
+  send: (text: string, attachments?: MessageAttachments) => Promise<HomeScopedSendOutcome>,
+): (text: string, attachments?: MessageAttachments) => Promise<HomeScopedSendOutcome> {
+  return async (text, attachments) =>
     home() === openedHome
-      ? send(text)
+      ? send(text, attachments)
       : {
           kind: "failed",
           reason: "The engine home changed; reopen this conversation.",
@@ -101,7 +105,9 @@ export function createHomeScopedChat(
   const stale = (): boolean => home() !== openedHome;
 
   return {
-    send: createHomeScopedSend(home, openedHome, (text) => verbs.send(text)),
+    send: createHomeScopedSend(home, openedHome, (text, attachments) =>
+      verbs.send(text, attachments),
+    ),
     stop: () => {
       if (!stale()) verbs.stop();
     },

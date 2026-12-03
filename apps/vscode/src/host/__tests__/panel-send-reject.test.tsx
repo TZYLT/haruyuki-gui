@@ -341,7 +341,9 @@ describe("a send the host will not pass on", () => {
 
     expect(typeof asked["callId"]).toBe("string");
     expect(host.chat?.send).toHaveBeenCalledTimes(1);
-    expect(host.chat?.send).toHaveBeenCalledWith("hello");
+    // The text is sent with no attachments: the link names that absence rather
+    // than leaving the argument to be inferred.
+    expect(host.chat?.send).toHaveBeenCalledWith("hello", undefined);
     expect(sendResult()).toStrictEqual({
       kind: "conversation.send.result",
       callId: asked["callId"],

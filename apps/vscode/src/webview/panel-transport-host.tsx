@@ -36,6 +36,7 @@ import {
 
 import {
   ConversationTransportProvider,
+  createConversationAttachments,
   createDraftShare,
   DraftShareProvider,
   type ConversationTransport,
@@ -77,6 +78,16 @@ type CommandSupport = "unknown" | "supported" | "unsupported";
  * refusal.
  */
 const RELOAD_REPLY_WAIT_MS = 190_000;
+
+/**
+ * The attachments this document is holding.
+ *
+ * One store for the whole document, beside the draft share and for the same
+ * reason: every page and every re-bind in this panel must see the same list, and
+ * a file the reader attached before a reload is still in it. Desktop keeps its
+ * store at module scope too, so the two shells hold attachments the same way.
+ */
+const conversationFiles = createConversationAttachments();
 
 /**
  * What a panel with no views store knows.
@@ -201,7 +212,7 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
    * forever. The id keeps the answers aligned with their asks even when one of
    * them arrives late.
    */
-  const pendingSend = useRef(new Map<string, (outcome: SendOutcome) => void>());
+  const pendingSend = useRef(new Map<string, (outcome: SendOutcome, stored: boolean) => void>());
 
   /** The last id this page minted for a send. */
   const sendSeq = useRef(0);
@@ -351,7 +362,10 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
         const settle = waiting.get(key);
 
         waiting.delete(key);
-        settle?.(readOutcome(outcome));
+        settle?.(
+          readOutcome(outcome),
+          (data as { attachmentStored?: unknown }).attachmentStored === true,
+        );
 
         return;
       }
@@ -424,7 +438,9 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
 
       const callId = `panel-send-${String(sendSeq.current)}`;
 
-      pendingSend.current.set(callId, resolve);
+      pendingSend.current.set(callId, (outcome) => {
+        resolve(outcome);
+      });
       api.postMessage({ kind: "conversation.send", callId, text });
     });
   }, []);
@@ -456,6 +472,43 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
 
     return Promise.resolve();
   }, []);
+
+  /**
+   * The files this document may attach, and the send that carries them.
+   *
+   * The memory store is the shared one, so the attach control, the tray and the
+   * send all read the same list. A send names itself like any other, and the
+   * host's answer says both what the engine did with the message and whether the
+   * files were stored as previewed -- the page clears the list only on the second.
+   */
+  const files = useMemo<ConversationTransport["files"]>(() => {
+    if (agentId === null || props.conversationId === null) return undefined;
+
+    return {
+      memory: conversationFiles,
+      send: (text, parts) => {
+        const api = webviewApi();
+
+        if (api === null) {
+          return Promise.resolve({
+            outcome: { kind: "failed", reason: "this page is not a panel" },
+            stored: false,
+          });
+        }
+
+        return new Promise((resolve) => {
+          sendSeq.current += 1;
+
+          const callId = `panel-files-${String(sendSeq.current)}`;
+
+          pendingSend.current.set(callId, (outcome, stored) => {
+            resolve({ outcome, stored });
+          });
+          api.postMessage({ kind: "conversation.send", callId, text, attachments: parts });
+        });
+      },
+    };
+  }, [agentId, props.conversationId]);
 
   /**
    * The three compaction steps, mapped onto the sender.
@@ -574,9 +627,10 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
       compact,
       reload,
       ...(model === undefined ? {} : { model: model.transport }),
+      ...(files === undefined ? {} : { files }),
       liveDrafts: true,
     }),
-    [props.conversationId, send, stop, readDraft, writeDraft, compact, reload, model],
+    [props.conversationId, send, stop, readDraft, writeDraft, compact, reload, model, files],
   );
 
   return (

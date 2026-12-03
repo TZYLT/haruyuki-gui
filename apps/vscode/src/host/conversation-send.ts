@@ -45,8 +45,11 @@ import {
   mapInputAccepted,
   PERMISSION_MODE_FIELD,
   RECOVER_APPROVALS_ON_BIND,
+  attachmentReceipt,
   mapRuntimeStart,
+  messagePayload,
   type CommandReply,
+  type MessageAttachments,
   type PermissionMode,
   type RuntimeStartResult,
   type SendDisposition,
@@ -173,9 +176,14 @@ export interface PanelSender {
    * Send one message, binding a runtime first when none is bound.
    *
    * @param text the reader's text, verbatim
-   * @returns the acknowledgement, or the refusal
+   * @param attachments the files the message carries, already validated above
+   * @returns the acknowledgement, or the refusal; with files, whether the engine
+   *   stored them as sent
    */
-  send(text: string): Promise<PanelSendResult>;
+  send(
+    text: string,
+    attachments?: MessageAttachments,
+  ): Promise<PanelSendResult & { readonly attachmentStored?: boolean }>;
 }
 
 /**
@@ -424,8 +432,13 @@ export function createPanelSender(options: PanelSendOptions): PanelSender {
     return pending;
   }
 
-  async function send(text: string): Promise<PanelSendResult> {
-    if (text.trim() === "") {
+  async function send(
+    text: string,
+    attachments?: MessageAttachments,
+  ): Promise<PanelSendResult & { readonly attachmentStored?: boolean }> {
+    // Whitespace-only is the same as empty unless the message carries files:
+    // those are the content, and a reader may send a screenshot with no words.
+    if (text.trim() === "" && attachments === undefined) {
       return {
         ok: false,
         code: "COMMAND_BAD_PAYLOAD",
@@ -438,6 +451,18 @@ export function createPanelSender(options: PanelSendOptions): PanelSender {
 
     if (!started.ok) return started;
 
+    const pair = started.pair;
+    // The baseline is read before the send, because the confirmation has to tell
+    // the new row from the rows that were already there.
+    const receipt =
+      attachments === undefined
+        ? null
+        : await attachmentReceipt(
+            options.invoke,
+            { agentId: pair.agentId, conversationId: pair.conversationId, text },
+            attachments,
+          );
+
     let reply: CommandReply;
 
     try {
@@ -446,11 +471,14 @@ export function createPanelSender(options: PanelSendOptions): PanelSender {
         // `payload` is the whole body: the ids travel as the call's scope, and a
         // body naming them is refused by the command layer as envelope work.
         body: {
-          payload: { kind: "create_message", messages: [{ role: "user", content: text }] },
+          payload:
+            attachments === undefined
+              ? { kind: "create_message", messages: [{ role: "user", content: text }] }
+              : messagePayload(text, attachments),
         },
         runtime: {
-          agent_id: started.pair.agentId,
-          conversation_id: started.pair.conversationId,
+          agent_id: pair.agentId,
+          conversation_id: pair.conversationId,
         },
       });
     } catch {
@@ -464,7 +492,11 @@ export function createPanelSender(options: PanelSendOptions): PanelSender {
       };
     }
 
-    return mapInputAccepted(reply);
+    const result = mapInputAccepted(reply);
+
+    return result.ok && receipt !== null
+      ? { ...result, attachmentStored: await receipt() }
+      : result;
   }
 
   return { start: ensure, send };

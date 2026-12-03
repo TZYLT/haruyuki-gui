@@ -28,7 +28,8 @@
  *   the same slot helper keys every collection that answers "which document".
  */
 
-import type { ConversationTarget } from "@haruyuki/core";
+import { readMessageAttachments } from "@haruyuki/core";
+import type { ConversationTarget, MessageAttachments } from "@haruyuki/core";
 import type { PageId, SendOutcome } from "@haruyuki/ui";
 
 import {
@@ -136,7 +137,10 @@ export interface PageLinkDeps {
   readonly actionFence?: WorkspaceActionFence;
   readonly writable?: () => boolean;
   readonly chat?: {
-    send(text: string): Promise<SendOutcome>;
+    send(
+      text: string,
+      attachments?: MessageAttachments,
+    ): Promise<SendOutcome & { readonly attachmentStored?: boolean }>;
     stop(): void;
     readDraft(): Promise<string | null>;
     writeDraft(text: string): Promise<void>;
@@ -450,17 +454,47 @@ export function createPageLink(
         return;
       }
 
+      // The files are validated here, on the side that turns them into engine
+      // content. A page that sent a shape this build cannot read is refused with
+      // the same sentence an empty message gets: the text and the files are one
+      // message, so neither leaves alone.
+      let files: MessageAttachments | undefined;
+
+      if (send.attachments !== undefined) {
+        const read = readMessageAttachments({ attachments: send.attachments });
+
+        if (read === null) {
+          refuseSend(callId, "This message's attachments could not be read.");
+
+          return;
+        }
+
+        files = read;
+      }
+
       const target = deps.conversation.identity;
       const finish = deps.draftSync?.beginSend(target);
 
       void deps.chat
-        .send(send.text)
-        .then((outcome: SendOutcome) => {
+        .send(send.text, files)
+        .then((result) => {
           const pair = target ?? deps.conversation.identity;
+          const outcome: SendOutcome =
+            result.kind === "failed"
+              ? { kind: "failed", reason: result.reason }
+              : { kind: result.kind };
 
           finish?.(outcome.kind === "failed" ? null : pair);
 
-          if (!closed) post({ kind: "conversation.send.result", ...answer, outcome });
+          if (!closed)
+            post({
+              kind: "conversation.send.result",
+              ...answer,
+              outcome,
+              ...(result.attachmentStored === undefined
+                ? {}
+                : { attachmentStored: result.attachmentStored }),
+            });
         })
         .catch(() => {
           finish?.(null);

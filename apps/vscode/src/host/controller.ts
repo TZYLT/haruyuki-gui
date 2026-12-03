@@ -569,7 +569,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
               writable: () => concrete.active !== false,
             }),
         chat: createHomeScopedChat(() => servedHome(), pageHome, {
-          send: (text) => chatFor(target).send(text),
+          send: (text, attachments) => chatFor(target).send(text, attachments),
           stop: () => chatFor(target).stop(),
           readDraft: () => chatFor(target).readDraft(),
           writeDraft: (text) => chatFor(target).writeDraft(text),

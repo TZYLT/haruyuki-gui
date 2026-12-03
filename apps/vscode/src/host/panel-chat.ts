@@ -4,15 +4,25 @@
  * host owns draft mirroring and checks which panel may write.
  */
 
+import type { MessageAttachments } from "@haruyuki/core";
 import type { SendOutcome } from "@haruyuki/ui";
 
 import type { PageLinkDeps } from "./page-link.js";
 import type { PanelConversation, PanelSender } from "./conversation-send.js";
 import type { PanelDraftScope } from "./panel-drafts.js";
 
+/**
+ * What an accepted send reports besides its outcome.
+ *
+ * Only a send that carried files has `attachmentStored`: it is the read-back
+ * that says the engine stored the exact content the page previewed. Absent is
+ * "no files were sent", not "not stored".
+ */
+export type PanelSendOutcome = SendOutcome & { readonly attachmentStored?: boolean };
+
 /** What one panel page needs in order to talk. */
 export interface PanelChat {
-  send(text: string): Promise<SendOutcome>;
+  send(text: string, attachments?: MessageAttachments): Promise<PanelSendOutcome>;
   stop(): void;
   readDraft(): Promise<string | null>;
   writeDraft(text: string): Promise<void>;
@@ -111,8 +121,9 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
     deps.draftScope?.(target) ?? undefined;
 
   return {
-    async send(text: string): Promise<SendOutcome> {
-      if (text.trim() === "") return { kind: "failed", reason: "the message is empty" };
+    async send(text: string, attachments?: MessageAttachments): Promise<PanelSendOutcome> {
+      if (text.trim() === "" && attachments === undefined)
+        return { kind: "failed", reason: "the message is empty" };
 
       if (homeStale()) {
         return {
@@ -205,7 +216,7 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
         };
       }
 
-      let result = await deps.sender.send(text);
+      let result = await deps.sender.send(text, attachments);
 
       if (!result.ok && result.code === "NOT_CONNECTED" && justBound) {
         deps.log("PANEL_CHAT_SEND_RETRY", {});
@@ -217,7 +228,7 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
           setTimeout(resolve, RETRY_AFTER_BIND_MS);
         });
 
-        if (!homeStale()) result = await deps.sender.send(text);
+        if (!homeStale()) result = await deps.sender.send(text, attachments);
       }
 
       if (!result.ok) {
@@ -226,7 +237,12 @@ export function createPanelChat(deps: PanelChatDeps): PanelChat {
 
       // The engine's own word for what happened to the message: it decides
       // between "started answering" and "queued behind a running turn".
-      return result.disposition === "queued" ? { kind: "queued" } : { kind: "accepted" };
+      const outcome: SendOutcome =
+        result.disposition === "queued" ? { kind: "queued" } : { kind: "accepted" };
+
+      return result.attachmentStored === undefined
+        ? outcome
+        : { ...outcome, attachmentStored: result.attachmentStored };
     },
 
     stop(): void {
