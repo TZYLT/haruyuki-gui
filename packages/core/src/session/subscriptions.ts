@@ -108,11 +108,9 @@ const SELECTOR_AFFINITY: Readonly<Record<string, SelectorAffinity>> = {
   "entity.approvals": { kinds: ["approvals"], scope: { approvals: "agentId" } },
   "entity.device": { kinds: ["devices"], scope: { devices: "agentId" } },
 
-  // A navigation row carries a conversation's own facts plus its agent's badge,
-  // and the request names no single conversation, so any row of either kind is
-  // enough. Narrowing it to the agent would require a relation this layer does
-  // not hold.
-  "view.nav": { kinds: ["agents", "conversations"], scope: {} },
+  // Navigation rows include open-turn state. A turn can close without changing
+  // the conversation entity, so a turn update must also refresh the row.
+  "view.nav": { kinds: ["agents", "conversations", "turns"], scope: {} },
   "view.conversationRow": {
     kinds: ["conversations", "turns", "approvals"],
     scope: { conversations: "conversationId", turns: "conversationId" },
