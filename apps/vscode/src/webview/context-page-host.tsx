@@ -211,8 +211,13 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
    * A named conversation id is allocated once per home, so the id itself names
    * one owner. The implicit id is the exception: every agent calls its primary
    * conversation `default`, so two agents' `default` are two conversations under
-   * one string and an answer about it names no owner. This document can prove the
-   * owner only when the target names the same agent the panel is bound to.
+   * one string and an answer about it names no owner on its own.
+   *
+   * A tab that follows the window is answered by that window's own pair -- the
+   * document is that pair, and the reading was asked for the conversation it is
+   * serving -- so its implicit conversation is attributable while an agent is
+   * known. A tab that pins the id needs the params and the document to name the
+   * same agent; a pin that names no agent could belong to either one.
    *
    * When the proof is absent the page draws its own "no figures" arm instead of a
    * reading that may belong to a stranger; without it, one agent's token count
@@ -221,6 +226,7 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
    */
   const attributable =
     shownConversationId !== IMPLICIT_CONVERSATION_ID ||
+    (pinned === null && agentId !== null) ||
     (pinnedAgentId !== null && agentId !== null && pinnedAgentId === agentId);
 
   /**

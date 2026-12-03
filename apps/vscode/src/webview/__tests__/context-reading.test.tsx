@@ -739,6 +739,26 @@ describe("the pair a context panel reports on", () => {
     await waitFor(() => expect(screen.queryByText("19 tokens")).not.toBeNull());
   });
 
+  it("draws the window's own implicit conversation", async () => {
+    const posted = installApi();
+    const views = createSessionViews(() => "req-1");
+    const registry = await realRegistry();
+
+    mountShell(views, "default", registry, { agentId: "agent-a" });
+
+    // A follows-the-window tab is the window's own pair, so its implicit
+    // conversation is the one it is serving; the reading is drawn.
+    await waitFor(() => expect(postedRequests(posted)).toHaveLength(1));
+    expect(postedRequests(posted)[0]?.body.params).toEqual({ conversationId: "default" });
+
+    act(() => {
+      views.receive(viewFrame({ value: REPORTED, conversationId: "default" }));
+    });
+
+    await waitFor(() => expect(screen.queryByTestId("context-share")).not.toBeNull());
+    expect(document.body.textContent).toContain(CONTEXT_VIEW_FIXTURE_SHARE);
+  });
+
   it("releases an implicit conversation when a rebind leaves it unattributable", async () => {
     const posted = installApi();
     const usage = usageRecorder();
