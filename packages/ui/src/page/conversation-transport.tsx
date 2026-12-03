@@ -26,6 +26,10 @@ import type { CompactionFailure, CompactionPhase } from "@haruyuki/core/compacti
 
 import type { CommandSupport } from "./conversation-commands.js";
 import type { DraftKeyOf } from "./drafts/workspace-drafts.js";
+import type {
+  AttachmentPayload,
+  ConversationAttachments,
+} from "./pages/conversation-attachments.js";
 import type { SendOutcome } from "./use-composer.js";
 
 /**
@@ -186,6 +190,13 @@ export interface ContextPendingTransport {
 export interface ConversationTransport {
   readonly agentId?: string;
   readonly draftKeyOf?: DraftKeyOf;
+  readonly files?: {
+    readonly memory: ConversationAttachments;
+    send(
+      text: string,
+      parts: readonly AttachmentPayload[],
+    ): Promise<{ outcome: SendOutcome; stored: boolean }>;
+  };
   /**
    * The conversation this page shows, or `null` before a runtime is bound.
    *

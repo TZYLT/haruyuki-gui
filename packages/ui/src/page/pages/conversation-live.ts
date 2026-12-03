@@ -618,7 +618,7 @@ export function useConversationLive(
       // the message actually left. A failed send keeps the text, and a send the
       // reader edited during keeps the edit -- the hook compares both the text
       // and the version.
-      if (outcome.kind !== "failed") {
+      if (outcome.kind !== "failed" && outcome.retainDraft !== true) {
         workspace.clearSubmitted(submitted, submittedVersion);
       }
 

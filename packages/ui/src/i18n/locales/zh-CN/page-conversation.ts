@@ -10,6 +10,21 @@
  */
 
 export const pageConversation = {
+  "page.conversation.files.attach": "添加附件",
+  "page.conversation.files.attachments": "附件",
+  "page.conversation.files.remove": "移除",
+  "page.conversation.files.showText": "查看全文",
+  "page.conversation.files.hideText": "收起全文",
+  "page.conversation.files.confirmText": "确认随消息发送此文本",
+  "page.conversation.files.confirmedText": "已确认文本",
+  "page.conversation.files.dismiss": "关闭提示",
+  "page.conversation.files.image": "{name} 的预览",
+  "page.conversation.files.attachmentLimit": "{name} 超过附件限制。",
+  "page.conversation.files.attachmentInvalid":
+    "无法添加 {name}。请选择支持的图片或 UTF-8 文本文件。",
+  "page.conversation.files.confirmBeforeSending": "发送文本附件前，请先确认预览内容。",
+  "page.conversation.files.attachmentUnknown": "引擎已接受消息，附件是否已写入历史暂未确认。",
+  "page.conversation.files.vision": "模型是否能读取图片取决于其能力。",
   "page.conversation.empty.title": "还没有对话",
   "page.conversation.empty.description": "开始输入以创建对话",
   "page.conversation.unavailable.title": "对话记录暂不可用",

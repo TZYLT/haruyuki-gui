@@ -10,6 +10,23 @@
  */
 
 export const pageConversation = {
+  "page.conversation.files.attach": "Attach a file",
+  "page.conversation.files.attachments": "Attachments",
+  "page.conversation.files.remove": "Remove",
+  "page.conversation.files.showText": "Show full text",
+  "page.conversation.files.hideText": "Hide full text",
+  "page.conversation.files.confirmText": "Include this text in my message",
+  "page.conversation.files.confirmedText": "Text confirmed",
+  "page.conversation.files.dismiss": "Dismiss",
+  "page.conversation.files.image": "Preview of {name}",
+  "page.conversation.files.attachmentLimit": "{name} exceeds an attachment limit.",
+  "page.conversation.files.attachmentInvalid":
+    "{name} could not be attached. Choose a supported image or UTF-8 text file.",
+  "page.conversation.files.confirmBeforeSending":
+    "Confirm the preview before sending a text attachment.",
+  "page.conversation.files.attachmentUnknown":
+    "The engine accepted the message. Attachment storage could not be confirmed yet.",
+  "page.conversation.files.vision": "Image interpretation depends on the model.",
   "page.conversation.empty.title": "No conversation yet",
   "page.conversation.empty.description": "Start typing to begin",
   "page.conversation.unavailable.title": "Conversation history is not available",

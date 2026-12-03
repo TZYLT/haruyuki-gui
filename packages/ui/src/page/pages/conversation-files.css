@@ -1,0 +1,29 @@
+.hz-conversation-attach {
+  position: relative;
+  display: inline-grid;
+  min-height: 28px;
+  align-items: center;
+  margin: 0 var(--ui-space-2) var(--ui-space-1);
+  padding-inline: var(--ui-space-2);
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-1);
+  color: var(--ui-color-neutral-1);
+  cursor: pointer;
+}
+
+.hz-conversation-attach:focus-within {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: 1px;
+}
+
+.hz-conversation-attach:has(input:disabled) {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.hz-conversation-attach input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
