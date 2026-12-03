@@ -5,6 +5,7 @@
 
 import {
   Fragment,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useState,
@@ -22,15 +23,17 @@ import {
   type LiveFeedValue,
 } from "@haruyuki/ui";
 
+import { workspaceDraftKey } from "../shared/workspace-draft-key.js";
 import { ApprovalsHost } from "./approvals-host.js";
 import { createApprovalsStore } from "./approvals.js";
 import { ContextPageBoundary } from "./context-page-host.js";
-import { createContextViewStore } from "./context-view.js";
+import { createAgentDirectoryStore, createContextViewStore } from "./context-view.js";
 import { ContextViewHost } from "./context-view-host.js";
 import { ConversationFeedHost } from "./conversation-feed-host.js";
 import { ConversationTransportHost } from "./conversation-transport-host.js";
 import { boot, shellBridge } from "./boot.js";
 import { reportDiagnostic } from "./diagnostics.js";
+import { engineReady } from "./runtime-wiring.js";
 import type { createLiveFeedStore } from "./live-feed-store.js";
 import { QueueCountHost } from "./queue-count-host.js";
 import { createQueueCountStore } from "./queue-count.js";
@@ -76,6 +79,7 @@ function ConversationFeedBoundary({
     () => runtimeConversationIdentity,
   );
 
+  const ready = useSyncExternalStore(engineReady.subscribe, engineReady.get, engineReady.get);
   const fallback = live === undefined ? boot.identity : live;
   const { agentId, conversationId, followsWindow } = params;
   const selected = followsWindow === false;
@@ -87,50 +91,72 @@ function ConversationFeedBoundary({
         conversationId !== ""
       ? { agentId, conversationId }
       : null;
-  const [{ approvals, contextView, queueCount, subagents, topics, reload }] = useState(() => {
-    const bridge = shellBridge ?? null;
+  const [{ approvals, contextView, agentDirectory, queueCount, subagents, topics, reload }] =
+    useState(() => {
+      const bridge = shellBridge ?? null;
 
-    return {
-      approvals: createApprovalsStore({ bridge, instanceId: `${instanceId}:approvals` }),
-      // The same `view.context` subscription the context page draws from, read
-      // for this tab's own conversation: the chip and that page must print the
-      // same figure for the same reading, so this is the one store module both
-      // mount rather than a second reading of the selector.
-      contextView: createContextViewStore({
+      // The chip draws the conversation this pane shows, which can be the
+      // implicit `default` two agents share. The directory is the proof that id
+      // needs; the context store judges its own reading with it, so the chip is
+      // handed an answer that can no longer belong to another agent.
+      const directory = createAgentDirectoryStore({
         bridge,
-        instanceId: `${instanceId}:context-view`,
+        instanceId: `${instanceId}:context-agents`,
         log: reportDiagnostic,
-      }),
-      queueCount: createQueueCountStore({ bridge, instanceId: `${instanceId}:queue` }),
-      subagents: createSubagentsStore({
-        bridge,
-        instanceId: `${instanceId}:subagents`,
-        log: reportDiagnostic,
-      }),
-      topics: createTopicBoundariesStore({ bridge }),
-      // One subscription for this pane's reload advertisement. The instance id is
-      // the pane's own, not the window's: two panes follow two agents, and one
-      // instance answering for both would leave one frame overwriting the other's
-      // reading.
-      reload: createReloadAvailabilityStore({
-        bridge,
-        instanceId: `${instanceId}:reload`,
-        log: reportDiagnostic,
-      }),
-    };
-  });
+      });
+
+      return {
+        approvals: createApprovalsStore({ bridge, instanceId: `${instanceId}:approvals` }),
+        // The same `view.context` subscription the context page draws from, read
+        // for this tab's own conversation: the chip and that page must print the
+        // same figure for the same reading, so this is the one store module both
+        // mount rather than a second reading of the selector.
+        contextView: createContextViewStore({
+          bridge,
+          instanceId: `${instanceId}:context-view`,
+          log: reportDiagnostic,
+          directory,
+          scopeAgentId: resolved?.agentId ?? null,
+        }),
+        agentDirectory: directory,
+        queueCount: createQueueCountStore({ bridge, instanceId: `${instanceId}:queue` }),
+        subagents: createSubagentsStore({
+          bridge,
+          instanceId: `${instanceId}:subagents`,
+          log: reportDiagnostic,
+        }),
+        topics: createTopicBoundariesStore({ bridge }),
+        // One subscription for this pane's reload advertisement. The instance id is
+        // the pane's own, not the window's: two panes follow two agents, and one
+        // instance answering for both would leave one frame overwriting the other's
+        // reading.
+        reload: createReloadAvailabilityStore({
+          bridge,
+          instanceId: `${instanceId}:reload`,
+          log: reportDiagnostic,
+        }),
+      };
+    });
 
   useLayoutEffect(
     () =>
       subscribeConversationFrames((payload) => {
         approvals.receive(payload);
         contextView.receive(payload);
+        agentDirectory.receive(payload);
         queueCount.receive(payload);
         subagents.receive(payload);
         reload.receive(payload);
       }),
-    [approvals, contextView, queueCount, subagents, reload],
+    [approvals, contextView, agentDirectory, queueCount, subagents, reload],
   );
+
+  // The window can move the pair under a mounted pane. The reading the chip is
+  // drawing must be withdrawn when the pair it was attributed to is no longer
+  // this page's.
+  useEffect(() => {
+    contextView.setScopeAgentId(resolved?.agentId ?? null);
+  }, [contextView, resolved?.agentId]);
 
   /**
    * The conversation this page is showing, as the page itself resolves it.
@@ -148,7 +174,7 @@ function ConversationFeedBoundary({
       : (resolved?.conversationId ?? null);
 
   return (
-    <ConversationFeedHost bridge={shellBridge ?? null} identity={resolved}>
+    <ConversationFeedHost bridge={shellBridge ?? null} identity={ready ? resolved : undefined}>
       {/* Inside the feed, so both read the same resolved identity: a page whose
           history shows one conversation and whose sends go to another would be
           reading its own answer. The approval set is scoped by the agent, and
@@ -175,7 +201,7 @@ function ConversationFeedBoundary({
                   which conversation the page is showing. The session facts sit
                   inside it for the same reason and one of their own: the turn-end
                   edge they re-read on is the live feed's own `streaming` flag. */}
-              <LiveFeedBoundary live={liveFeed} conversationId={resolved?.conversationId ?? null}>
+              <LiveFeedBoundary live={liveFeed} identity={resolved ?? null}>
                 <SessionFactsHost
                   bridge={shellBridge ?? null}
                   subagents={subagents}
@@ -257,14 +283,15 @@ export function DraftShareBoundary({ children }: { children: ReactNode }): React
  */
 function LiveFeedBoundary({
   live,
-  conversationId,
+  identity,
   children,
 }: {
   readonly live: ReturnType<typeof createLiveFeedStore>;
-  readonly conversationId: string | null;
+  readonly identity: { readonly agentId: string; readonly conversationId: string } | null;
   readonly children: ReactNode;
 }): ReactElement {
-  const snapshot = useSyncExternalStore(live.subscribe, () => live.getSnapshot(conversationId));
+  const key = identity === null ? null : workspaceDraftKey(identity);
+  const snapshot = useSyncExternalStore(live.subscribe, () => live.getSnapshot(key));
 
   const value = useMemo<LiveFeedValue>(
     () => ({
@@ -276,13 +303,13 @@ function LiveFeedBoundary({
       // does know its conversation -- a second pane, or a tab restored with a
       // pair -- reads its own bucket through here, so the two panes draw two
       // turns instead of the same one twice.
-      read: (conversationId: string | null) => live.getSnapshot(conversationId),
+      read: () => live.getSnapshot(key),
       subscribe: live.subscribe,
       apply: (body: ContentUpdateBody) => live.apply(body),
       // Naming the conversation keeps one pane's reset from wiping the other's.
-      reset: () => live.reset(conversationId),
+      reset: () => live.reset(key),
     }),
-    [conversationId, live, snapshot],
+    [key, live, snapshot],
   );
 
   return <LiveFeedProvider value={value}>{children}</LiveFeedProvider>;

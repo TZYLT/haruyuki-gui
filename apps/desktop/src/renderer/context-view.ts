@@ -57,6 +57,35 @@ import { BRIDGE_CHANNEL_NAMES } from "../shared/bridge.js";
 /** The selector this module subscribes to, as the protocol spells it. */
 const CONTEXT_VIEW_SELECTOR = "view.context";
 
+/**
+ * The engine's implicit conversation id.
+ *
+ * Every agent has one conversation under this id, and they are different
+ * conversations: it is the only id in the engine's vocabulary that two agents
+ * can share. Every other id is allocated once for the home and is therefore
+ * unique across agents, which is why only this one needs its owner beside it.
+ */
+export const IMPLICIT_CONVERSATION_ID = "default";
+
+/**
+ * The selector the engine's agent directory is read through.
+ *
+ * The directory is the engine's own agent listing fold, so it is the one place a
+ * shell can learn how many agents the home has without inventing a second
+ * vocabulary for the same fact.
+ */
+const AGENT_DIRECTORY_SELECTOR = "entity.agents";
+
+/**
+ * The page's own arm for "there are no figures this tab may report".
+ *
+ * Reused rather than added: the page already draws "no context figures yet" for
+ * a conversation that has reported nothing, which is the honest drawing of a
+ * reading this tab cannot attribute to its own pair. The chip narrows the same
+ * arm to no chip, which is what it already draws while there is no reading.
+ */
+const UNATTRIBUTED: ContextReading = Object.freeze({ status: "empty" });
+
 /** The page's own arm for a surface that cannot read the figures at all. */
 const UNAVAILABLE: ContextReading = Object.freeze({ status: "unavailable" });
 
@@ -93,18 +122,50 @@ export interface ContextViewStoreOptions {
    * overwriting the other tab's reading.
    */
   readonly instanceId: string;
+  /**
+   * The engine's agent directory, when this host has one.
+   *
+   * Supplied, the store draws an implicit conversation's reading only while the
+   * directory proves the home has one agent, and returns the page's own "no
+   * figures" arm otherwise. It is the same subscription `view.context` travels
+   * on, so a directory that changes reaches this store without a second
+   * transport.
+   */
+  readonly directory?: AgentDirectoryStore;
+  /**
+   * The agent this reader's pair names, or `null` when it names none.
+   *
+   * The window moves and a pane is pinned, so this is a starting answer: the
+   * host updates it through {@link ContextViewStore.setScopeAgentId} whenever
+   * the pair it resolves changes.
+   */
+  readonly scopeAgentId?: string | null;
   /** Diagnostic sink; codes only. */
   readonly log?: (code: string, detail?: Record<string, unknown>) => void;
 }
 
 /** The store the bridge writes into and the page host reads. */
 export interface ContextViewStore {
-  /** The reading the page draws. */
+  /**
+   * The reading the page draws.
+   *
+   * Already judged: when the conversation is the implicit id and the agent
+   * directory does not prove a single agent, this is the page's "no figures"
+   * arm rather than a reading whose owner is unknown.
+   */
   get(): ContextReading;
   /** Subscribe to changes of the reading. */
   subscribe(listener: () => void): () => void;
   /** Apply one `session.view` payload; anything else is ignored. */
   receive(payload: string): void;
+  /**
+   * Record the agent this reader's pair names, after the host resolves one.
+   *
+   * A pair change is not a conversation change: the same implicit id can move
+   * from one agent's `default` to another's, and the reading must be withdrawn
+   * when it can no longer be attributed.
+   */
+  setScopeAgentId(agentId: string | null): void;
   /**
    * Follow one conversation; a different conversation replaces the current
    * subscription and returns the reading to the skeleton until the new answer
@@ -282,30 +343,368 @@ export function readContextView(value: unknown): ContextPageView | null {
   };
 }
 
+/** The one member of the preload surface the directory subscription uses. */
+interface AgentDirectoryBridgeSurface {
+  invoke(channel: string, payload?: unknown): Promise<unknown>;
+}
+
+/** What the directory store needs; every field is already true before it is built. */
+interface AgentDirectoryStoreOptions {
+  /** The preload's bridge, or `null` when it did not load. */
+  readonly bridge: AgentDirectoryBridgeSurface | null;
+  /** The instance id this reader's directory subscription belongs to. */
+  readonly instanceId: string;
+  /** Diagnostic sink; codes only. */
+  readonly log?: (code: string, detail?: Record<string, unknown>) => void;
+}
+
 /**
- * Build the desktop's context-view store.
+ * The engine's agent directory, as one reader observes it.
  *
- * @param options the bridge, the instance id and the log sink
- * @returns the store, ready to be handed to the page host
+ * `null` is "no usable answer": nothing has arrived yet, the selector was
+ * refused, or the value could not be read. It is deliberately not an empty
+ * list -- "the engine reported no agents" is also not a proof that there is one
+ * agent, and a proof is the only thing this store exists to supply.
  */
-export function createContextViewStore(options: ContextViewStoreOptions): ContextViewStore {
+export interface AgentDirectoryStore {
+  /** The ids the newest answer named, or `null` when there is no usable answer. */
+  get(): readonly string[] | null;
+  /** Observe changes of that answer. */
+  subscribe(listener: () => void): () => void;
+  /** Subscribe to the directory, once per watched conversation. */
+  watch(): void;
+  /** Release the subscription and forget the answer. */
+  unwatch(): void;
+  /** Apply one `session.view` payload; anything else is ignored. */
+  receive(payload: string): void;
+  /** Release everything; idempotent. */
+  dispose(): void;
+}
+
+/** A correlation id; the core does not answer a subscription on it. */
+let nextDirectoryRequest = 0;
+
+/**
+ * The frame text for one subscribe/unsubscribe pair.
+ *
+ * `seq` is zero, as for every renderer-originated control frame; the instance id
+ * is the reader's own, so two readers of the same directory cannot replace each
+ * other's subscription in the core's table.
+ *
+ * @param type the request type
+ * @param instanceId the instance the subscription belongs to
+ * @returns the JSON text the main process hands to the wiring
+ */
+function agentDirectoryFrame(
+  type: "session.subscribe" | "session.unsubscribe",
+  instanceId: string,
+): string {
+  nextDirectoryRequest += 1;
+
+  return JSON.stringify({
+    v: 1,
+    ch: "control",
+    seq: 0,
+    t: type,
+    body: { instanceId, selector: AGENT_DIRECTORY_SELECTOR, params: {} },
+    reqId: `context-agents-${String(nextDirectoryRequest)}`,
+  });
+}
+
+/**
+ * Read one directory answer into the ids it names.
+ *
+ * A value that is not a list of agent rows is unreadable rather than empty: the
+ * difference between the two is the difference between "no proof" and "proof
+ * there is no agent", and only the first one is true here.
+ *
+ * @param value the frame's `value`
+ * @returns the ids, or `null` when the value is not a usable directory
+ */
+export function agentIdsOfDirectory(value: unknown): readonly string[] | null {
+  if (!Array.isArray(value)) return null;
+
+  const ids: string[] = [];
+
+  for (const row of value) {
+    if (!isRecord(row)) return null;
+
+    const id = row["agentId"];
+
+    if (typeof id !== "string" || id === "") return null;
+
+    ids.push(id);
+  }
+
+  return Object.freeze(ids);
+}
+
+/** @param left one answer @param right another @returns whether they name the same agents */
+function sameAgentIds(left: readonly string[] | null, right: readonly string[] | null): boolean {
+  if (left === right) return true;
+  if (left === null || right === null) return false;
+  if (left.length !== right.length) return false;
+
+  return left.every((id, index) => id === right[index]);
+}
+
+/**
+ * Build the store one reader observes the engine's agent directory through.
+ *
+ * @param options the bridge, the reader's instance id and the log sink
+ * @returns the store, ready to be watched
+ */
+export function createAgentDirectoryStore(
+  options: AgentDirectoryStoreOptions,
+): AgentDirectoryStore {
   const log = options.log ?? ((): void => undefined);
 
-  let held: ContextReading = options.bridge === null ? UNAVAILABLE : LOADING;
-  let watched: string | null = null;
+  let held: readonly string[] | null = null;
+  let watching = false;
+  let disposed = false;
   /** The highest revision applied, so a late frame cannot go back. */
   let seen = -1;
 
   const listeners = new Set<() => void>();
 
-  /** Publish a new reading, but only when it differs. */
-  function commit(next: ContextReading): void {
-    if (next === held) return;
+  /** Publish a new answer, but only when it differs. */
+  function commit(next: readonly string[] | null): void {
+    if (sameAgentIds(next, held)) return;
 
     held = next;
 
     for (const listener of [...listeners]) listener();
   }
+
+  /** Send one request frame, or report that there was nowhere to send it. */
+  function submit(type: "session.subscribe" | "session.unsubscribe"): void {
+    if (options.bridge === null) {
+      log("CONTEXT_AGENTS_NO_BRIDGE", {});
+
+      return;
+    }
+
+    void options.bridge
+      .invoke(BRIDGE_CHANNEL_NAMES.frameSubmit, agentDirectoryFrame(type, options.instanceId))
+      .catch(() => {
+        // A frame that could not be submitted leaves the proof absent, which is
+        // the safe direction: no answer and an unreadable answer both draw the
+        // page's "no figures" arm and no chip.
+        log("CONTEXT_AGENTS_SUBMIT_FAILED", {});
+      });
+  }
+
+  return {
+    get(): readonly string[] | null {
+      return held;
+    },
+
+    subscribe(listener: () => void): () => void {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+
+    watch(): void {
+      if (disposed || watching) return;
+
+      watching = true;
+      seen = -1;
+      commit(null);
+      submit("session.subscribe");
+    },
+
+    unwatch(): void {
+      if (disposed || !watching) return;
+
+      watching = false;
+      seen = -1;
+      commit(null);
+      submit("session.unsubscribe");
+    },
+
+    receive(payload: string): void {
+      if (disposed || !watching) return;
+
+      let parsed: unknown;
+
+      try {
+        parsed = JSON.parse(payload);
+      } catch {
+        return;
+      }
+
+      if (!isRecord(parsed)) return;
+      if (parsed["t"] !== "session.view") return;
+
+      const body = parsed["body"];
+
+      if (!isRecord(body)) return;
+      if (body["selector"] !== AGENT_DIRECTORY_SELECTOR) return;
+
+      // Only the answer to this reader's own subscription is evidence. Every
+      // reader applies every frame it receives, so an answer about another
+      // instance is not this one's proof.
+      if (body["instanceId"] !== options.instanceId) return;
+
+      const revision = body["revision"];
+
+      if (typeof revision !== "number") return;
+      if (revision < seen) return;
+
+      seen = revision;
+
+      if (typeof body["code"] === "string") {
+        log("CONTEXT_AGENTS_UNREADABLE", {});
+        commit(null);
+
+        return;
+      }
+
+      if (!("value" in body)) {
+        commit(null);
+
+        return;
+      }
+
+      const ids = agentIdsOfDirectory(body["value"]);
+
+      if (ids === null) {
+        log("CONTEXT_AGENTS_UNREADABLE", {});
+        commit(null);
+
+        return;
+      }
+
+      commit(ids);
+    },
+
+    dispose(): void {
+      if (disposed) return;
+
+      if (watching) {
+        watching = false;
+        submit("session.unsubscribe");
+      }
+
+      disposed = true;
+      held = null;
+      listeners.clear();
+    },
+  };
+}
+
+/** The facts a pressure reading's ownership is judged against. */
+export interface PressureProvenance {
+  /** The conversation the reading is about, or `null` before one is known. */
+  readonly conversationId: string | null;
+  /** The agent the reader's pair names, or `null` when it names none. */
+  readonly scopeAgentId: string | null;
+  /** The engine's directory as the last answer named it, or `null` without one. */
+  readonly agentIds: readonly string[] | null;
+}
+
+/**
+ * Whether a pressure reading may be drawn as the reading of this reader's pair.
+ *
+ * A named conversation proves its own owner, because the engine allocates those
+ * ids once for the home. The implicit id proves nothing on its own: the reading
+ * may be drawn only when the engine's directory names exactly one agent, which
+ * is the only case where two agents' `default` cannot both exist. A reader that
+ * names a different agent than that single one is not a `default` of this home
+ * and is never shown a reading.
+ *
+ * @param provenance the conversation, the reader's owner and the directory
+ * @returns whether the reading is attributable to the reader's pair
+ */
+export function pressureIsAttributable(provenance: PressureProvenance): boolean {
+  const conversationId = provenance.conversationId;
+
+  if (conversationId === null) return false;
+  if (conversationId !== IMPLICIT_CONVERSATION_ID) return true;
+
+  const agentIds = provenance.agentIds;
+
+  if (agentIds === null || agentIds.length !== 1) return false;
+
+  const soleAgentId = agentIds[0];
+
+  return provenance.scopeAgentId === null || provenance.scopeAgentId === soleAgentId;
+}
+
+/**
+ * The reading a reader may draw.
+ *
+ * Only a real reading can leak one agent's number to another agent's page;
+ * loading, empty, failed and unavailable readings name no figure, so they travel
+ * unchanged and the page keeps drawing the arm it already had. An unattributable
+ * ready reading becomes the page's existing empty arm, never a zero and never a
+ * foreign figure; the context page draws that arm and the chip draws no chip,
+ * which is what each already draws for a conversation that reported nothing.
+ *
+ * @param reading the store's raw reading
+ * @param provenance the facts its ownership is judged against
+ * @returns the reading to hand the page
+ */
+export function pressureReadingOf(
+  reading: ContextReading,
+  provenance: PressureProvenance,
+): ContextReading {
+  if (reading.status !== "ready") return reading;
+
+  return pressureIsAttributable(provenance) ? reading : UNATTRIBUTED;
+}
+
+/**
+ * Build the desktop's context-view store.
+ *
+ * @param options the bridge, the instance id, the evidence source and the log sink
+ * @returns the store, ready to be handed to the page host
+ */
+export function createContextViewStore(options: ContextViewStoreOptions): ContextViewStore {
+  const log = options.log ?? ((): void => undefined);
+  const directory = options.directory ?? null;
+
+  let held: ContextReading = options.bridge === null ? UNAVAILABLE : LOADING;
+  let shown: ContextReading = held;
+  let watched: string | null = null;
+  let scopeAgentId: string | null = options.scopeAgentId ?? null;
+  /** The highest revision applied, so a late frame cannot go back. */
+  let seen = -1;
+
+  const listeners = new Set<() => void>();
+
+  /** The reading this reader may draw, judged against the evidence it has. */
+  function attributed(reading: ContextReading): ContextReading {
+    return pressureReadingOf(reading, {
+      conversationId: watched,
+      scopeAgentId,
+      agentIds: directory?.get() ?? null,
+    });
+  }
+
+  /** Publish the drawing a change produced, but only when it differs. */
+  function publish(): void {
+    const next = attributed(held);
+
+    if (next === shown) return;
+
+    shown = next;
+
+    for (const listener of [...listeners]) listener();
+  }
+
+  /** Take one answer into the held reading and publish what may be drawn. */
+  function commit(next: ContextReading): void {
+    held = next;
+    publish();
+  }
+
+  // The directory is evidence, not a second reading: when it moves the drawing
+  // can move with it even though no `view.context` frame arrived.
+  directory?.subscribe(publish);
 
   /** Send one request frame, or report that there was nowhere to send it. */
   function submit(frame: string): void {
@@ -325,7 +724,7 @@ export function createContextViewStore(options: ContextViewStoreOptions): Contex
 
   return {
     get(): ContextReading {
-      return held;
+      return shown;
     },
 
     subscribe(listener: () => void): () => void {
@@ -334,6 +733,13 @@ export function createContextViewStore(options: ContextViewStoreOptions): Contex
       return () => {
         listeners.delete(listener);
       };
+    },
+
+    setScopeAgentId(agentId: string | null): void {
+      if (scopeAgentId === agentId) return;
+
+      scopeAgentId = agentId;
+      publish();
     },
 
     receive(payload: string): void {
@@ -427,6 +833,14 @@ export function createContextViewStore(options: ContextViewStoreOptions): Contex
       seen = -1;
       commit(options.bridge === null ? UNAVAILABLE : LOADING);
 
+      // The implicit id is the only one whose owner a frame cannot name, so it is
+      // the only one that needs the directory proof. A named id releases it.
+      if (conversationId === IMPLICIT_CONVERSATION_ID) {
+        directory?.watch();
+      } else {
+        directory?.unwatch();
+      }
+
       submit(frameOf("session.subscribe", options.instanceId, conversationId));
     },
 
@@ -442,6 +856,7 @@ export function createContextViewStore(options: ContextViewStoreOptions): Contex
       // conversation to watch -- its reading must be `unavailable`, not the
       // skeleton a subscription in flight would draw.
       commit(UNAVAILABLE);
+      directory?.unwatch();
 
       if (wasWatched) submit(frameOf("session.unsubscribe", options.instanceId, null));
     },
