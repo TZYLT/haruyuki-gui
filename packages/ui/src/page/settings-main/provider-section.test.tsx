@@ -1,19 +1,14 @@
 /**
- * Tests for the two provider presentations the settings body can draw.
+ * Tests for the single provider section a grouped settings route draws.
  *
- * The default one is the contract: a host that passes nothing gets exactly the
- * surface this body has always drawn -- one credential form per connectable
- * provider, all open, with the required sentence in view from the first render.
- * The compact one is the desktop's opt-in: one disclosure row per connectable
- * provider, one form open at a time, and the required sentence only after the
- * reader has acted. Both are proved here because a presentation switch that
- * quietly changes the default is the failure the opt-in exists to prevent.
- *
- * The compact tests also pin the three async rules the list has to keep: a
- * connect in flight owns the open row until it answers, a catalogue a newer
- * submission already replaced is dropped, and two settings panes never share an
- * id. The ordering rule is the list's alone: the default presentation keeps
- * drawing every catalogue when it lands, exactly as it did before this option.
+ * The section is one presentation now: one disclosure row per connectable
+ * provider with a single form open at a time, and the section's own search over
+ * the catalogue. The rules proved here are the ones that section alone owns: a
+ * connect in flight (or a disconnect of another provider) owns the open row until
+ * it answers, a catalogue a newer write replaced is dropped, a catalogue that no
+ * longer lists the open provider closes it, and two settings panes never share an
+ * id. The stored rows, their disconnect confirmation and every failure sentence
+ * are drawn the same way the settings page has always drawn them.
  */
 
 // @vitest-environment jsdom
@@ -23,11 +18,6 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider } from "../../i18n/index.js";
-import {
-  SettingsPage,
-  SettingsPageProvider,
-  type SettingsPageInjection,
-} from "../settings/index.js";
 
 import type {
   ProviderConnectRequest,
@@ -61,51 +51,11 @@ const local: ProviderRow = {
   verification: "unchecked",
 };
 
-/** The body exactly as the editor webview mounts it: no presentation passed. */
-function renderDefaultBody(actionSet: SettingsMainActions): ReturnType<typeof render> {
+/** The provider route, as the grouped settings page mounts it. */
+function renderProviders(actionSet: SettingsMainActions): ReturnType<typeof render> {
   return render(
     <LocaleProvider locale="en">
-      <SettingsBody actions={actionSet} copy={copy} scope={null} generation={1} />
-    </LocaleProvider>,
-  );
-}
-
-/** The body as the desktop mounts it. */
-function renderCompactBody(actionSet: SettingsMainActions): ReturnType<typeof render> {
-  return render(
-    <LocaleProvider locale="en">
-      <SettingsBody
-        actions={actionSet}
-        copy={copy}
-        scope={null}
-        generation={1}
-        providerPresentation="compact"
-      />
-    </LocaleProvider>,
-  );
-}
-
-/** The assembled shared page, with no presentation chosen by the host. */
-function renderDefaultPage(actionSet: SettingsMainActions): ReturnType<typeof render> {
-  return renderPage({ actions: { main: actionSet }, scope: null, generation: 1 });
-}
-
-/** The assembled shared page with the desktop's choice. */
-function renderCompactPage(actionSet: SettingsMainActions): ReturnType<typeof render> {
-  return renderPage({
-    actions: { main: actionSet },
-    scope: null,
-    generation: 1,
-    providerPresentation: "compact",
-  });
-}
-
-function renderPage(value: SettingsPageInjection): ReturnType<typeof render> {
-  return render(
-    <LocaleProvider locale="en">
-      <SettingsPageProvider value={value}>
-        <SettingsPage />
-      </SettingsPageProvider>
+      <SettingsBody actions={actionSet} copy={copy} scope={null} generation={1} view="providers" />
     </LocaleProvider>,
   );
 }
@@ -114,45 +64,9 @@ function renderPage(value: SettingsPageInjection): ReturnType<typeof render> {
 const collapsedAction = copy.connect;
 const openedAction = copy.cancel;
 
-describe("the default provider presentation", () => {
-  it("opens a credential form for every connectable provider", async () => {
-    renderDefaultBody(actions({ readProviders: vi.fn(async () => ok([unconfigured, local])) }));
-
-    expect(await screen.findByTestId("settings-main-connect-form-openai-compatible")).toBeDefined();
-    expect(screen.getByTestId("settings-main-connect-form-local")).toBeDefined();
-
-    // No disclosure control: every form is simply open.
-    expect(
-      screen.queryByRole("button", { name: `${unconfigured.displayName}: ${collapsedAction}` }),
-    ).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: `${local.displayName}: ${collapsedAction}` }),
-    ).toBeNull();
-  });
-
-  it("shows the required sentence from the first render", async () => {
-    renderDefaultBody(actions({ readProviders: vi.fn(async () => ok([unconfigured])) }));
-
-    await screen.findByTestId("settings-main-connect-form-openai-compatible");
-
-    expect(screen.getByTestId("settings-main-connect-incomplete")).toBeDefined();
-    // A default form's action stays unavailable until the form is complete.
-    expect(screen.getByRole("button", { name: "Connect" }).hasAttribute("disabled")).toBe(true);
-  });
-
-  it("is what the shared page draws when the host chooses nothing", async () => {
-    renderDefaultPage(actions({ readProviders: vi.fn(async () => ok([unconfigured])) }));
-
-    expect(await screen.findByTestId("settings-main-connect-form-openai-compatible")).toBeDefined();
-    expect(
-      screen.queryByRole("button", { name: `${unconfigured.displayName}: ${collapsedAction}` }),
-    ).toBeNull();
-  });
-});
-
-describe("the compact provider presentation", () => {
+describe("the provider route", () => {
   it("draws one collapsed row per connectable provider and no form", async () => {
-    renderCompactBody(actions({ readProviders: vi.fn(async () => ok([unconfigured, local])) }));
+    renderProviders(actions({ readProviders: vi.fn(async () => ok([unconfigured, local])) }));
 
     const toggle = await screen.findByRole("button", {
       name: `${unconfigured.displayName}: ${collapsedAction}`,
@@ -174,9 +88,26 @@ describe("the compact provider presentation", () => {
     expect(screen.getByText(unconfigured.displayName)).toBeDefined();
   });
 
+  it("finds a provider by name through the section's search", async () => {
+    const user = userEvent.setup();
+    renderProviders(actions({ readProviders: vi.fn(async () => ok([unconfigured, local])) }));
+
+    const search = await screen.findByRole("searchbox", { name: "Search providers" });
+
+    await user.type(search, "open");
+
+    expect(
+      screen.getByRole("button", { name: `${unconfigured.displayName}: ${collapsedAction}` }),
+    ).toBeDefined();
+    expect(
+      screen.queryByRole("button", { name: `${local.displayName}: ${collapsedAction}` }),
+    ).toBeNull();
+    expect(await screen.findByTestId("settings-main-providers-connectable")).toBeDefined();
+  });
+
   it("opens the pressed provider and closes it on a second press", async () => {
     const user = userEvent.setup();
-    renderCompactBody(actions({ readProviders: vi.fn(async () => ok([unconfigured])) }));
+    renderProviders(actions({ readProviders: vi.fn(async () => ok([unconfigured])) }));
 
     const toggle = await screen.findByRole("button", {
       name: `${unconfigured.displayName}: ${collapsedAction}`,
@@ -204,7 +135,7 @@ describe("the compact provider presentation", () => {
 
   it("never has two forms open at once", async () => {
     const user = userEvent.setup();
-    renderCompactBody(actions({ readProviders: vi.fn(async () => ok([unconfigured, local])) }));
+    renderProviders(actions({ readProviders: vi.fn(async () => ok([unconfigured, local])) }));
 
     const first = await screen.findByRole("button", {
       name: `${unconfigured.displayName}: ${collapsedAction}`,
@@ -232,7 +163,7 @@ describe("the compact provider presentation", () => {
 
   it("opens from the keyboard", async () => {
     const user = userEvent.setup();
-    renderCompactBody(actions({ readProviders: vi.fn(async () => ok([unconfigured])) }));
+    renderProviders(actions({ readProviders: vi.fn(async () => ok([unconfigured])) }));
 
     const toggle = await screen.findByRole("button", {
       name: `${unconfigured.displayName}: ${collapsedAction}`,
@@ -246,7 +177,7 @@ describe("the compact provider presentation", () => {
   });
 
   it("draws stored connections before the connectable rows", async () => {
-    renderCompactBody(actions({ readProviders: vi.fn(async () => ok([unconfigured, provider])) }));
+    renderProviders(actions({ readProviders: vi.fn(async () => ok([unconfigured, provider])) }));
 
     const stored = await screen.findByTestId("settings-main-provider-deepseek-state");
     const collapsed = screen.getByTestId("settings-main-provider-openai-compatible");
@@ -259,7 +190,7 @@ describe("the compact provider presentation", () => {
   it("waits for the reader to act before it calls the opened form incomplete", async () => {
     const user = userEvent.setup();
     const actionSet = actions({ readProviders: vi.fn(async () => ok([unconfigured])) });
-    renderCompactBody(actionSet);
+    renderProviders(actionSet);
 
     await user.click(
       await screen.findByRole("button", {
@@ -292,7 +223,7 @@ describe("the compact provider presentation", () => {
       readProviders: vi.fn(async () => ok([unconfigured])),
       connectProvider: vi.fn(async () => ok([connected] as readonly ProviderRow[])),
     });
-    renderCompactBody(actionSet);
+    renderProviders(actionSet);
 
     await user.click(
       await screen.findByRole("button", {
@@ -326,7 +257,7 @@ describe("the compact provider presentation", () => {
         failure: { phase: "save" as const, detail: "engine detail" },
       })),
     });
-    renderCompactBody(actionSet);
+    renderProviders(actionSet);
 
     await user.click(
       await screen.findByRole("button", {
@@ -350,7 +281,7 @@ describe("the compact provider presentation", () => {
       readProviders: vi.fn(async () => ok([provider])),
       disconnectProvider: vi.fn(async () => ok([disconnected] as readonly ProviderRow[])),
     });
-    renderCompactBody(actionSet);
+    renderProviders(actionSet);
 
     await user.click(await screen.findByRole("button", { name: "Disconnect" }));
     await user.click(screen.getByRole("button", { name: "Disconnect now" }));
@@ -361,17 +292,6 @@ describe("the compact provider presentation", () => {
 
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByTestId("settings-main-connect-form-deepseek")).toBeNull();
-  });
-
-  it("is what the shared page draws when the host chooses it", async () => {
-    renderCompactPage(actions({ readProviders: vi.fn(async () => ok([unconfigured])) }));
-
-    const toggle = await screen.findByRole("button", {
-      name: `${unconfigured.displayName}: ${collapsedAction}`,
-    });
-
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByTestId("settings-main-connect-form-openai-compatible")).toBeNull();
   });
 });
 
@@ -389,7 +309,7 @@ describe("a connect in flight", () => {
           }),
       ),
     });
-    renderCompactBody(actionSet);
+    renderProviders(actionSet);
 
     await user.click(
       await screen.findByRole("button", {
@@ -453,7 +373,7 @@ describe("a connect in flight", () => {
           }),
       ),
     });
-    renderCompactBody(actionSet);
+    renderProviders(actionSet);
 
     await user.click(
       await screen.findByRole("button", {
@@ -477,56 +397,7 @@ describe("a connect in flight", () => {
 });
 
 describe("out-of-order catalogue answers", () => {
-  it("draws the default presentation's catalogues in arrival order, as it always has", async () => {
-    const user = userEvent.setup();
-    const openaiConfigured: ProviderRow = { ...unconfigured, configured: true };
-    const localConfigured: ProviderRow = { ...local, configured: true };
-    let settleFirst: ((value: Settled<readonly ProviderRow[]>) => void) | null = null;
-    let settleSecond: ((value: Settled<readonly ProviderRow[]>) => void) | null = null;
-
-    const connectProvider = vi.fn((request: ProviderConnectRequest) => {
-      return new Promise<Settled<readonly ProviderRow[]>>((resolve) => {
-        if (request.providerId === unconfigured.id) settleFirst = resolve;
-        else settleSecond = resolve;
-      });
-    });
-
-    renderDefaultBody(
-      actions({
-        readProviders: vi.fn(async () => ok([unconfigured, local])),
-        connectProvider,
-      }),
-    );
-
-    const baseUrls = await screen.findAllByLabelText("Base URL");
-    const connects = screen.getAllByRole("button", { name: "Connect" });
-
-    // Submit the first provider, then the second, before either answers.
-    await user.type(baseUrls[0]!, "https://first.invalid");
-    await user.click(connects[0]!);
-    await user.type(baseUrls[1]!, "https://second.invalid");
-    await user.click(screen.getByRole("button", { name: "Connect" }));
-
-    // The newer submission answers first, then the older one arrives.
-    await act(async () => {
-      settleSecond?.(ok([unconfigured, localConfigured] as readonly ProviderRow[]));
-    });
-    await act(async () => {
-      settleFirst?.(ok([openaiConfigured, local] as readonly ProviderRow[]));
-    });
-
-    // The default presentation keeps the rule it has always had: the catalogue
-    // that lands last is the one drawn, whoever started it. Nothing here is
-    // reordered, because a host that passes no presentation must get the surface
-    // it already had.
-    expect(
-      await screen.findByTestId("settings-main-provider-openai-compatible-state"),
-    ).toBeDefined();
-    expect(screen.getByTestId("settings-main-connect-form-local")).toBeDefined();
-    expect(screen.queryByTestId("settings-main-provider-local-state")).toBeNull();
-  });
-
-  it("orders the compact list's catalogues by the write that started last", async () => {
+  it("orders catalogues by the write that started last", async () => {
     const user = userEvent.setup();
     const beta: ProviderRow = { ...provider, id: "beta", displayName: "Beta" };
     const betaGone: ProviderRow = { ...beta, configured: false };
@@ -544,7 +415,7 @@ describe("out-of-order catalogue answers", () => {
           }),
       ),
     });
-    renderCompactBody(actionSet);
+    renderProviders(actionSet);
 
     // Open both confirmations, then press both in one tick: the disabled state
     // the list paints while a write travels only applies to the render after it,
@@ -563,7 +434,7 @@ describe("out-of-order catalogue answers", () => {
     expect(actionSet.disconnectProvider).toHaveBeenCalledTimes(2);
 
     // The later-started write answers first, the earlier one last with the newest
-    // catalogue. The compact list drops the answer its newer write replaced.
+    // catalogue. The section drops the answer its newer write replaced.
     await act(async () => {
       settleBeta?.(ok([provider, betaGone] as readonly ProviderRow[]));
     });
@@ -582,8 +453,8 @@ describe("two settings panes at once", () => {
   it("never shares an id between the panes", async () => {
     const user = userEvent.setup();
     const actionSet = actions({ readProviders: vi.fn(async () => ok([unconfigured])) });
-    const first = renderCompactBody(actionSet);
-    const second = renderCompactBody(actionSet);
+    const first = renderProviders(actionSet);
+    const second = renderProviders(actionSet);
 
     const firstToggle = await within(first.container).findByRole("button", {
       name: `${unconfigured.displayName}: ${collapsedAction}`,
@@ -620,7 +491,7 @@ describe("two settings panes at once", () => {
   });
 });
 
-describe("the compact list's open row", () => {
+describe("the list's open row", () => {
   it("closes the open form when a catalogue answer no longer lists its provider", async () => {
     const user = userEvent.setup();
     const actionSet = actions({
@@ -629,7 +500,7 @@ describe("the compact list's open row", () => {
       ),
       disconnectProvider: vi.fn(async () => ok([unconfigured] as readonly ProviderRow[])),
     });
-    renderCompactBody(actionSet);
+    renderProviders(actionSet);
 
     await user.click(
       await screen.findByRole("button", { name: `${local.displayName}: ${collapsedAction}` }),
@@ -648,28 +519,16 @@ describe("the compact list's open row", () => {
   });
 });
 
-describe("the compact presentation's layout scope", () => {
-  it("marks the provider section only for the compact presentation", async () => {
-    const compact = renderCompactBody(
-      actions({ readProviders: vi.fn(async () => ok([unconfigured])) }),
-    );
-    const compactSection = await screen.findByTestId("settings-main-providers");
+describe("the provider section's layout scope", () => {
+  it("marks the provider section for the compact row layout", async () => {
+    renderProviders(actions({ readProviders: vi.fn(async () => ok([unconfigured])) }));
 
-    expect(compactSection.classList.contains("hz-settings-main__section--provider-compact")).toBe(
-      true,
-    );
+    const section = await screen.findByTestId("settings-main-providers");
 
-    compact.unmount();
-
-    renderDefaultBody(actions({ readProviders: vi.fn(async () => ok([unconfigured])) }));
-    const defaultSection = await screen.findByTestId("settings-main-providers");
-
-    expect(defaultSection.classList.contains("hz-settings-main__section--provider-compact")).toBe(
-      false,
-    );
+    expect(section.classList.contains("hz-settings-main__section--provider-compact")).toBe(true);
   });
 
-  it("puts the compact row's action at the end of a bounded readable measure", () => {
+  it("puts the row's action at the end of a bounded readable measure", () => {
     // jsdom lays nothing out, so this pins the declarations and their scope, not
     // pixels. The measure keeps a wide settings card from stranding the action a
     // thousand pixels from the name it belongs to.
@@ -691,13 +550,5 @@ describe("the compact presentation's layout scope", () => {
     );
 
     expect(measure).toBeDefined();
-  });
-
-  it("leaves the base controls rule unaligned, so the forms presentation keeps its layout", () => {
-    const base = SETTINGS_MAIN_CSS.match(/(^|\n)\.hz-settings-main__controls \{[^}]*\}/);
-
-    expect(base).not.toBeNull();
-    expect(base?.[0]).not.toContain("justify-content");
-    expect(base?.[0]).not.toContain("margin-inline-start");
   });
 });

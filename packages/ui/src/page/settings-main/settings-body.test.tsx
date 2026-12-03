@@ -516,7 +516,13 @@ describe("the allow-everything notice", () => {
 
     rerender(
       <LocaleProvider locale="en">
-        <SettingsBody actions={actionSet} copy={copy} scope={nextScope} generation={1} />
+        <SettingsBody
+          actions={actionSet}
+          copy={copy}
+          scope={nextScope}
+          generation={1}
+          view="session"
+        />
       </LocaleProvider>,
     );
 
@@ -633,6 +639,7 @@ describe("scope", () => {
           copy={copy}
           scope={nextScope}
           generation={serving}
+          view="session"
         />
       </LocaleProvider>,
     );
@@ -676,6 +683,7 @@ describe("scope", () => {
           copy={copy}
           scope={{ agentId: "agent-b", conversationId: "conversation-b" }}
           generation={1}
+          view="session"
         />
       </LocaleProvider>,
     );
@@ -718,6 +726,7 @@ describe("scope", () => {
           copy={copy}
           scope={nextScope}
           generation={1}
+          view="session"
         />
       </LocaleProvider>,
     );

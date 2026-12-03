@@ -47,7 +47,7 @@ import { AgentSection } from "./agent-section.js";
 import { AllowAllNotice } from "./allow-all-notice.js";
 import { FailureDetail, failureDetailProps } from "./failure-detail.js";
 import { failureSentence } from "./failure-copy.js";
-import { ProviderSection, type ProviderPresentation } from "./provider-section.js";
+import { ProviderSection } from "./provider-section.js";
 import { PermissionModeControl } from "./permission-mode-control.js";
 import { modeEditorOffered } from "./mode-editor-state.js";
 import { Button } from "../../components/Button.js";
@@ -85,8 +85,14 @@ import { ensureSettingsMainStyles } from "./styles.js";
 
 /** Props of {@link SettingsBody}. */
 export interface SettingsBodyProps {
-  /** The specific section requested by desktop navigation. */
-  readonly view?: "providers" | "agents" | "session";
+  /**
+   * The route's section.
+   *
+   * The body is drawn one route at a time by the grouped settings layout, so it
+   * always knows which section it is. There is no "all sections" mode: a caller
+   * that wants several mounts several routes.
+   */
+  readonly view: "providers" | "agents" | "session";
   /** The host's narrow actions. */
   readonly actions: SettingsMainActions;
   /** The injected wording. */
@@ -106,15 +112,6 @@ export interface SettingsBodyProps {
    * disagree with the host after a reconnect.
    */
   readonly generation: number;
-  /**
-   * How the provider section presents the providers a reader can connect.
-   *
-   * Omitted means `forms`, the presentation this body has always drawn: one
-   * credential form per connectable provider, all open. `compact` draws one
-   * disclosure row per provider and opens a single form at a time. The choice
-   * belongs to the host; nothing else about the provider section changes with it.
-   */
-  readonly providerPresentation?: ProviderPresentation;
 }
 
 /**
@@ -677,7 +674,6 @@ export function SettingsBody({
   copy,
   scope,
   generation,
-  providerPresentation,
   view,
 }: SettingsBodyProps): ReactElement {
   ensureSettingsMainStyles();
@@ -701,20 +697,9 @@ export function SettingsBody({
   // connection that no longer exists.
   const modelsTicket = useRef(0);
 
-  // Whether this body orders provider answers at all.
-  //
-  // Only the compact list does: it is the presentation that keeps a single mutation
-  // in flight, so an accepted write there is newer than a provider read already
-  // travelling and that read is dropped. The default presentation keeps the rule it
-  // has always used -- a read paints unless its mount or its generation is gone --
-  // and a write's catalogue is drawn exactly when it lands, in arrival order.
-  const orderProviderWrites = useRef(
-    providerPresentation !== undefined && providerPresentation !== "forms",
-  );
-  orderProviderWrites.current =
-    providerPresentation !== undefined && providerPresentation !== "forms";
-
-  // The newest provider reading asked for, used only when the ordering above is on.
+  // The newest provider reading asked for. A write's catalogue is newer than a
+  // read already travelling, so the read is dropped rather than painting over
+  // the write's answer.
   const providersTicket = useRef(0);
 
   // Whether this body is still mounted. A read that answers after the panel closed
@@ -759,18 +744,18 @@ export function SettingsBody({
       if (!liveRef.current || generationRef.current !== expected) return;
       const loading = { state: "loading" } as const;
 
-      if (view === undefined || view === "providers") {
+      if (view === "providers") {
         setProviders(loading);
-        const providerTicket = orderProviderWrites.current ? ++providersTicket.current : null;
+        const providerTicket = ++providersTicket.current;
         void (async () => {
           const result = await settledRead(actionsRef.current.readProviders());
           if (!liveRef.current || generationRef.current !== expected) return;
-          if (providerTicket !== null && providersTicket.current !== providerTicket) return;
+          if (providersTicket.current !== providerTicket) return;
           setProviders(sectionOf(result));
         })();
       }
 
-      if (view === undefined || view === "agents") {
+      if (view === "agents") {
         setAgents(loading);
         void (async () => {
           const result = await settledRead(actionsRef.current.readAgents());
@@ -797,24 +782,16 @@ export function SettingsBody({
 
   return (
     <div className="hz-settings-main" data-testid="settings-main">
-      {view === undefined ? (
-        <h2 className="hz-settings-main__title">{copy.settingsTitle}</h2>
-      ) : null}
-
-      {view === undefined || view === "providers" ? (
+      {view === "providers" ? (
         <ProviderSection
           providers={providers}
           actions={actions}
           copy={copy}
-          presentation={providerPresentation ?? "forms"}
           onRows={(rows) => {
-            // A write accepted by the compact list is newer than any provider read
-            // already travelling. The default presentation lets that read land, as it
-            // always has.
-            if (orderProviderWrites.current) providersTicket.current += 1;
+            // A write accepted by the provider section is newer than any read
+            // already travelling, so that read is dropped below.
+            providersTicket.current += 1;
             setProviders({ state: "ready", value: rows });
-            // A different stored connection can list a different catalogue.
-            if (view === undefined) refreshModels();
           }}
           onRetry={() => {
             readStored(generationRef.current);
@@ -822,13 +799,12 @@ export function SettingsBody({
         />
       ) : null}
 
-      {view === undefined || view === "agents" ? (
+      {view === "agents" ? (
         <AgentSection
           models={models}
           agents={agents}
           actions={actions}
           copy={copy}
-          compact={view === "agents"}
           onRetryModels={() => {
             refreshModels();
           }}
@@ -838,7 +814,7 @@ export function SettingsBody({
         />
       ) : null}
 
-      {view === undefined || view === "session" ? (
+      {view === "session" ? (
         <SessionSection scope={scope} generation={generation} actions={actions} copy={copy} />
       ) : null}
     </div>

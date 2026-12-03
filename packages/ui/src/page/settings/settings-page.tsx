@@ -215,18 +215,7 @@ export function SettingsPage(): ReactElement {
   // offered route that has nothing to draw until a pair is bound. The layout
   // hides the first and says so about the second.
   const pages: SettingsLayoutPages = {
-    // The provider section still offers its own presentation switch until the
-    // delivered bodies are converted; the grouped page always wants its search
-    // rows, so it asks for them explicitly here and drops the request when the
-    // section has one presentation only.
-    providers: (
-      <SettingsBody
-        key={`providers-${generation}`}
-        {...pair}
-        view="providers"
-        providerPresentation="search"
-      />
-    ),
+    providers: <SettingsBody key={`providers-${generation}`} {...pair} view="providers" />,
     agents: <SettingsBody key={`agents-${generation}`} {...pair} view="agents" />,
     execution:
       scope === null ? null : (

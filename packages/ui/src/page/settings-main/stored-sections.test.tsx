@@ -1,13 +1,17 @@
 /**
- * Tests for the settings body's stored half: the provider catalogue (including
- * reconnecting after a disconnect), the model and agent sections with their
- * composer hand-off, and the resync that a home or connection change forces.
+ * Tests for the settings body's stored routes: the model and agent route, and
+ * the resync that a home or connection change forces on every stored route.
+ *
+ * The provider route has its own file (`provider-section.test.tsx`); this one
+ * keeps the model/agent flow and the generation rules, because splitting them
+ * keeps both readable and under the size limit.
  */
 
 // @vitest-environment jsdom
 
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider } from "../../i18n/index.js";
@@ -17,228 +21,69 @@ import type {
   AgentRow,
   ModelEntry,
   ProviderRow,
-  SettingsMainActions,
   Settled,
+  SettingsMainActions,
 } from "./contract.js";
 import { SettingsBody } from "./settings-body.js";
 import { actions, copy, ok, provider, renderBody, scope } from "./test-fixtures.js";
 
-describe("the provider section after a disconnect", () => {
-  const second: ProviderRow = {
-    id: "openai-compatible",
-    displayName: "OpenAI compatible",
-    fields: [
-      { key: "apiKey", secret: true, required: false },
-      { key: "baseUrl", secret: false, required: true },
-    ],
-    configured: false,
-    verification: "unchecked",
-  };
+const compatible: ProviderRow = {
+  id: "openai-compatible",
+  displayName: "OpenAI compatible",
+  fields: [{ key: "baseUrl", secret: false, required: true }],
+  configured: false,
+  verification: "unchecked",
+};
 
-  const disconnected: ProviderRow = { ...provider, configured: false };
+const listed: ModelEntry = {
+  handle: "openai-compatible/mock-echo-1",
+  label: "Mock Echo",
+  description: null,
+};
 
-  it("names every provider, including one that is not configured", async () => {
-    renderBody(actions({ readProviders: vi.fn(async () => ok([provider, second])) }));
+/** The agents route, as the grouped settings page mounts it. */
+function renderAgents(actionSet: SettingsMainActions, generation = 1): ReturnType<typeof render> {
+  return render(
+    <LocaleProvider locale="en">
+      <SettingsBody
+        actions={actionSet}
+        copy={copy}
+        scope={scope}
+        generation={generation}
+        view="agents"
+      />
+    </LocaleProvider>,
+  );
+}
 
-    expect(await screen.findByText("DeepSeek")).toBeDefined();
-    // The name is what tells two identical credential forms apart.
-    expect(await screen.findByTestId("settings-main-connect-form-openai-compatible")).toBeDefined();
-    expect(screen.getByText("OpenAI compatible")).toBeDefined();
-  });
-
-  it("connects an unconfigured provider with the typed values", async () => {
-    const user = userEvent.setup();
-    const actionSet = actions({ readProviders: vi.fn(async () => ok([second])) });
-    renderBody(actionSet);
-
-    await user.type(await screen.findByLabelText("Base URL"), "https://example.invalid");
-    await user.click(screen.getByRole("button", { name: "Connect" }));
-
-    await waitFor(() => {
-      expect(actionSet.connectProvider).toHaveBeenCalledWith({
-        providerId: "openai-compatible",
-        fields: { baseUrl: "https://example.invalid" },
-      });
-    });
-  });
-
-  it("will not send a connect while a required field is empty", async () => {
-    const user = userEvent.setup();
-    const actionSet = actions({ readProviders: vi.fn(async () => ok([second])) });
-    renderBody(actionSet);
-
-    await screen.findByLabelText("Base URL");
-    await user.click(screen.getByRole("button", { name: "Connect" }));
-
-    expect(actionSet.connectProvider).not.toHaveBeenCalled();
-  });
-
-  it("offers the connect form again once a provider was disconnected", async () => {
-    const user = userEvent.setup();
-    const readProviders = vi
-      .fn()
-      .mockResolvedValueOnce(ok([provider] as readonly ProviderRow[]))
-      .mockResolvedValue(ok([disconnected] as readonly ProviderRow[]));
-    const actionSet = actions({
-      readProviders,
-      disconnectProvider: vi.fn(async () => ok([disconnected] as readonly ProviderRow[])),
-    });
-    renderBody(actionSet);
-
-    // Before the disconnect the row is a stored connection, not a form.
-    expect(await screen.findByTestId("settings-main-provider-deepseek")).toBeDefined();
-    expect(screen.queryByTestId("settings-main-connect-form-deepseek")).toBeNull();
-
-    await user.click(screen.getByRole("button", { name: "Disconnect" }));
-    await user.click(screen.getByRole("button", { name: "Disconnect now" }));
-
-    // The re-read says nothing is stored, so the same row becomes a usable form.
-    const form = await screen.findByTestId("settings-main-connect-form-deepseek");
-
-    expect(form).toBeDefined();
-    expect(screen.queryByTestId("settings-main-provider-deepseek")).toBeNull();
-
-    await user.type(screen.getByLabelText("API key"), "typed-key");
-    await user.click(screen.getByRole("button", { name: "Connect" }));
-
-    await waitFor(() => {
-      expect(actionSet.connectProvider).toHaveBeenCalledWith({
-        providerId: "deepseek",
-        fields: { apiKey: "typed-key" },
-      });
-    });
-  });
-});
-
-describe("a provider re-read that answered after a write", () => {
-  it("paints the read, as the body has always done", async () => {
-    const user = userEvent.setup();
-    const disconnected: ProviderRow = { ...provider, configured: false };
-    let settleWrite: ((value: Settled<readonly ProviderRow[]>) => void) | null = null;
-    let settleReread: ((value: Settled<readonly ProviderRow[]>) => void) | null = null;
-
-    const readProviders = vi
-      .fn()
-      .mockResolvedValueOnce(ok([provider] as readonly ProviderRow[]))
-      .mockImplementationOnce(
-        () =>
-          new Promise<Settled<readonly ProviderRow[]>>((resolve) => {
-            settleReread = resolve;
-          }),
-      );
-    const actionSet = actions({
-      readProviders,
-      disconnectProvider: vi.fn(
-        () =>
-          new Promise<Settled<readonly ProviderRow[]>>((resolve) => {
-            settleWrite = resolve;
-          }),
-      ),
-    });
-
-    const { rerender } = renderBody(actionSet);
-
-    expect(await screen.findByTestId("settings-main-provider-deepseek-state")).toBeDefined();
-
-    await user.click(screen.getByRole("button", { name: "Disconnect" }));
-    await user.click(screen.getByRole("button", { name: "Disconnect now" }));
-
-    // A new connection generation re-reads while that write is still travelling.
-    rerender(
-      <LocaleProvider locale="en">
-        <SettingsBody actions={actionSet} copy={copy} scope={scope} generation={2} />
-      </LocaleProvider>,
-    );
-
-    // The write lands first, then the re-read for the new generation answers.
-    await act(async () => {
-      settleWrite?.(ok([disconnected] as readonly ProviderRow[]));
-    });
-    await act(async () => {
-      settleReread?.(ok([provider] as readonly ProviderRow[]));
-    });
-
-    // The default presentation drops no provider answer for having a write in
-    // front of it: the stored row is what the newest read said.
-    expect(await screen.findByTestId("settings-main-provider-deepseek-state")).toBeDefined();
-    expect(screen.queryByTestId("settings-main-connect-form-deepseek")).toBeNull();
-  });
-});
+/** The agents route, rerendered at a new connection generation. */
+function agentsAt(actionSet: SettingsMainActions, generation: number): ReactElement {
+  return (
+    <LocaleProvider locale="en">
+      <SettingsBody
+        actions={actionSet}
+        copy={copy}
+        scope={scope}
+        generation={generation}
+        view="agents"
+      />
+    </LocaleProvider>
+  );
+}
 
 describe("the model catalogue after a connection changes", () => {
-  const compatible: ProviderRow = {
-    id: "openai-compatible",
-    displayName: "OpenAI compatible",
-    fields: [{ key: "baseUrl", secret: false, required: true }],
-    configured: false,
-    verification: "unchecked",
-  };
-
-  const listed: ModelEntry = {
-    handle: "openai-compatible/mock-echo-1",
-    label: "Mock Echo",
-    description: null,
-  };
-
-  it("re-reads the models after a connect, without re-reading the agents", async () => {
-    const user = userEvent.setup();
-    const readModels = vi
-      .fn()
-      .mockResolvedValueOnce(ok([] as readonly ModelEntry[]))
-      .mockResolvedValue(ok([listed] as readonly ModelEntry[]));
+  it("reads the models and agents when the agents route mounts", async () => {
+    const readModels = vi.fn(async () => ok([listed] as readonly ModelEntry[]));
     const readAgents = vi.fn(async () => ok([] as readonly AgentRow[]));
-    const readProviders = vi.fn(async () => ok([compatible] as readonly ProviderRow[]));
 
-    renderBody(actions({ readProviders, readModels, readAgents }));
+    renderAgents(actions({ readModels, readAgents }));
 
-    await screen.findByTestId("settings-main-models");
-    expect(screen.queryByRole("radio", { name: /Mock Echo/ })).toBeNull();
-
-    await user.type(await screen.findByLabelText("Base URL"), "https://example.invalid");
-    await user.click(screen.getByRole("button", { name: "Connect" }));
-
-    expect(await screen.findByRole("radio", { name: /Mock Echo/ })).toBeDefined();
-    expect(readModels).toHaveBeenCalledTimes(2);
-    // A connection does not change which agents exist, and re-reading them would
-    // drop the reader's selection.
+    expect(await screen.findByLabelText("Initial model")).toBeDefined();
+    expect(readModels).toHaveBeenCalledTimes(1);
     expect(readAgents).toHaveBeenCalledTimes(1);
   });
 
-  it("re-reads the models after a disconnect", async () => {
-    const user = userEvent.setup();
-    const readModels = vi
-      .fn()
-      .mockResolvedValueOnce(ok([listed] as readonly ModelEntry[]))
-      .mockResolvedValue(ok([] as readonly ModelEntry[]));
-
-    renderBody(
-      actions({
-        readProviders: vi.fn(async () => ok([provider] as readonly ProviderRow[])),
-        readModels,
-        disconnectProvider: vi.fn(async () => ({
-          ok: true as const,
-          value: [{ ...provider, configured: false }] as readonly ProviderRow[],
-        })),
-      }),
-    );
-
-    expect(await screen.findByRole("radio", { name: /Mock Echo/ })).toBeDefined();
-
-    await user.click(screen.getByRole("button", { name: "Disconnect" }));
-    await user.click(screen.getByRole("button", { name: "Disconnect now" }));
-
-    await waitFor(() => {
-      expect(readModels).toHaveBeenCalledTimes(2);
-    });
-
-    // The models were listed through the connection that is gone.
-    await waitFor(() => {
-      expect(screen.queryByRole("radio", { name: /Mock Echo/ })).toBeNull();
-    });
-  });
-
   it("drops a model answer that a newer read replaced", async () => {
-    const user = userEvent.setup();
     let resolveMount: ((value: Settled<readonly ModelEntry[]>) => void) | null = null;
 
     const readModels = vi
@@ -251,23 +96,21 @@ describe("the model catalogue after a connection changes", () => {
       )
       .mockResolvedValue(ok([listed] as readonly ModelEntry[]));
 
-    renderBody(
-      actions({
-        readProviders: vi.fn(async () => ok([compatible] as readonly ProviderRow[])),
-        readModels,
-      }),
-    );
+    const actionSet = actions({ readModels });
+    const { rerender } = renderAgents(actionSet);
 
-    await user.type(await screen.findByLabelText("Base URL"), "https://example.invalid");
-    await user.click(screen.getByRole("button", { name: "Connect" }));
+    rerender(agentsAt(actionSet, 2));
 
-    expect(await screen.findByRole("radio", { name: /Mock Echo/ })).toBeDefined();
+    // The newer read answers first and offers its catalogue.
+    expect(await screen.findByLabelText("Initial model")).toBeDefined();
 
     await act(async () => {
       resolveMount?.(ok([] as readonly ModelEntry[]));
     });
 
-    expect(screen.getByRole("radio", { name: /Mock Echo/ })).toBeDefined();
+    // The answer for the generation the route left is dropped: the newer
+    // catalogue is still the one on screen.
+    expect(screen.getByRole("option", { name: "Mock Echo" })).toBeDefined();
   });
 });
 
@@ -280,24 +123,10 @@ describe("retrying the model catalogue", () => {
         ok: false as const,
         failure: { phase: "read" as const, detail: null },
       })
-      .mockResolvedValue(
-        ok([
-          {
-            handle: "openai-compatible/mock-echo-1",
-            label: "Mock Echo",
-            description: null,
-          },
-        ] as readonly ModelEntry[]),
-      );
+      .mockResolvedValue(ok([listed] as readonly ModelEntry[]));
     const readAgents = vi.fn(async () => ok([] as readonly AgentRow[]));
 
-    renderBody(
-      actions({
-        readProviders: vi.fn(async () => ok([provider] as readonly ProviderRow[])),
-        readModels,
-        readAgents,
-      }),
-    );
+    renderAgents(actions({ readModels, readAgents }));
 
     expect(await screen.findByText("Could not read")).toBeDefined();
 
@@ -306,7 +135,7 @@ describe("retrying the model catalogue", () => {
     // The retry control must not hand its click event to the generation parameter:
     // if it did, the answer would be dropped as a stale generation and the section
     // would stay in "loading".
-    expect(await screen.findByRole("radio", { name: /Mock Echo/ })).toBeDefined();
+    expect(await screen.findByLabelText("Initial model")).toBeDefined();
     expect(readModels).toHaveBeenCalledTimes(2);
     // A model retry re-reads the catalogue and nothing else: the agents were not part
     // of the failure, and re-reading them would discard the reader's selection.
@@ -323,7 +152,7 @@ describe("the agent section", () => {
     const actionSet = actions({
       readAgents: vi.fn(async () => ok([agentA, agentB] as readonly AgentRow[])),
     });
-    renderBody(actionSet);
+    renderAgents(actionSet);
 
     await screen.findByRole("radio", { name: /One/ });
     await user.click(screen.getByRole("radio", { name: /Two/ }));
@@ -336,21 +165,23 @@ describe("the agent section", () => {
     const user = userEvent.setup();
     const created: AgentCreateReply = { agentId: "agent-local-new", name: "Memo" };
     const actionSet = actions({
-      readModels: vi.fn(async () =>
-        ok([{ handle: "openai-compatible/mock-echo-1", label: "Mock Echo", description: null }]),
-      ),
+      readModels: vi.fn(async () => ok([listed] as readonly ModelEntry[])),
       createAgent: vi.fn(async () => ok(created)),
     });
-    renderBody(actionSet);
+    renderAgents(actionSet);
 
-    await user.click(await screen.findByRole("radio", { name: /Mock Echo/ }));
+    // The creation controls live behind a disclosure so the route stays scannable.
+    await user.click(await screen.findByText("Create", { selector: "summary" }));
+
+    const model = await screen.findByLabelText("Initial model");
+    await user.selectOptions(model, listed.handle);
     await user.click(screen.getByRole("radio", { name: /Memo/ }));
     await user.click(screen.getByRole("button", { name: "Create" }));
 
     await waitFor(() => {
       expect(actionSet.createAgent).toHaveBeenCalledWith({
         personality: "memo",
-        modelHandle: "openai-compatible/mock-echo-1",
+        modelHandle: listed.handle,
       });
     });
 
@@ -361,7 +192,7 @@ describe("the agent section", () => {
 
   it("never sends a turn from the settings body", async () => {
     const actionSet = actions();
-    renderBody(actionSet);
+    renderAgents(actionSet);
 
     await screen.findByTestId("settings-main-agents");
 
@@ -371,14 +202,12 @@ describe("the agent section", () => {
   });
 });
 
-describe("reloading the stored sections", () => {
-  it("re-reads providers, models and agents when the generation changes", async () => {
+describe("reloading the stored routes", () => {
+  it("re-reads providers when the generation changes on the provider route", async () => {
     const readProviders = vi.fn(async () => ok([provider] as readonly ProviderRow[]));
-    const readModels = vi.fn(async () => ok([] as readonly ModelEntry[]));
-    const readAgents = vi.fn(async () => ok([] as readonly AgentRow[]));
-    const actionSet = actions({ readProviders, readModels, readAgents });
+    const actionSet = actions({ readProviders });
 
-    const { rerender } = renderBody(actionSet);
+    const { rerender } = renderBody(actionSet, { view: "providers" });
 
     await waitFor(() => {
       expect(readProviders).toHaveBeenCalledTimes(1);
@@ -386,12 +215,36 @@ describe("reloading the stored sections", () => {
 
     rerender(
       <LocaleProvider locale="en">
-        <SettingsBody actions={actionSet} copy={copy} scope={scope} generation={2} />
+        <SettingsBody
+          actions={actionSet}
+          copy={copy}
+          scope={scope}
+          generation={2}
+          view="providers"
+        />
       </LocaleProvider>,
     );
 
     await waitFor(() => {
       expect(readProviders).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("re-reads models and agents when the generation changes on the agents route", async () => {
+    const readModels = vi.fn(async () => ok([] as readonly ModelEntry[]));
+    const readAgents = vi.fn(async () => ok([] as readonly AgentRow[]));
+    const actionSet = actions({ readModels, readAgents });
+
+    const { rerender } = renderAgents(actionSet);
+
+    await waitFor(() => {
+      expect(readModels).toHaveBeenCalledTimes(1);
+      expect(readAgents).toHaveBeenCalledTimes(1);
+    });
+
+    rerender(agentsAt(actionSet, 2));
+
+    await waitFor(() => {
       expect(readModels).toHaveBeenCalledTimes(2);
       expect(readAgents).toHaveBeenCalledTimes(2);
     });
@@ -411,11 +264,17 @@ describe("reloading the stored sections", () => {
       .mockResolvedValue(ok([provider] as readonly ProviderRow[]));
 
     const actionSet = actions({ readProviders });
-    const { rerender } = renderBody(actionSet);
+    const { rerender } = renderBody(actionSet, { view: "providers" });
 
     rerender(
       <LocaleProvider locale="en">
-        <SettingsBody actions={actionSet} copy={copy} scope={scope} generation={2} />
+        <SettingsBody
+          actions={actionSet}
+          copy={copy}
+          scope={scope}
+          generation={2}
+          view="providers"
+        />
       </LocaleProvider>,
     );
 

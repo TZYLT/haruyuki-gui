@@ -58,7 +58,6 @@ import {
 
 /** Props of {@link AgentSection}. */
 export interface AgentSectionProps {
-  readonly compact?: boolean;
   /** The model catalogue from the body's read. */
   readonly models: Section<readonly ModelEntry[]>;
   /** The agents that already exist, from the body's read. */
@@ -122,7 +121,6 @@ export function AgentSection({
   copy,
   onRetryModels,
   onRetryAgents,
-  compact = false,
 }: AgentSectionProps): ReactElement {
   const t = useT();
   const [draft, setDraft] = useState<FirstRunState>(initialFirstRunState);
@@ -138,7 +136,6 @@ export function AgentSection({
   }, [agents, models]);
 
   const plan = planAgentCreate(draft);
-  const agentId = continueAgentId(draft);
   const entries = draft.models.state === "ready" ? draft.models.value : null;
   const existing = draft.agents.state === "ready" ? draft.agents.value : null;
 
@@ -152,14 +149,12 @@ export function AgentSection({
     void (async () => {
       const settled = await actionsRef.current.createAgent(planned.request);
       setDraft((current) => settleAgentCreate(current, settled));
-      if (compact && settled.ok) onRetryAgents();
+      if (settled.ok) onRetryAgents();
     })();
-  }, [compact, onRetryAgents]);
+  }, [onRetryAgents]);
 
   const modelChoice = (
     <section className="hz-settings-main__section" data-testid="settings-main-models">
-      {compact ? null : <h3 className="hz-settings-main__section-title">{copy.modelTitle}</h3>}
-
       {models.state === "failed" ? (
         <ErrorState
           title={failureSentence(models.failure, copy)}
@@ -174,8 +169,8 @@ export function AgentSection({
 
       {entries === null ? null : entries.length === 0 ? (
         <EmptyState title={copy.modelsEmpty} />
-      ) : compact ? (
-        <label className="hz-desktop-settings__select">
+      ) : (
+        <label className="hz-settings-layout__select">
           {t("page.settings.desktop.agentDefaultModel")}
           <select
             value={draft.chosenModel ?? ""}
@@ -194,26 +189,6 @@ export function AgentSection({
             ))}
           </select>
         </label>
-      ) : (
-        <ul className="hz-settings-main__list">
-          {entries.map((entry) => (
-            <li className="hz-settings-main__choice" key={entry.handle}>
-              <label>
-                <input
-                  type="radio"
-                  name="settings-main-model"
-                  value={entry.handle}
-                  checked={draft.chosenModel === entry.handle}
-                  onChange={() => {
-                    setDraft((current) => chooseModel(current, entry.handle));
-                  }}
-                />{" "}
-                {entry.label}
-              </label>
-              <span className="hz-settings-main__choice-handle">{entry.handle}</span>
-            </li>
-          ))}
-        </ul>
       )}
     </section>
   );
@@ -269,74 +244,57 @@ export function AgentSection({
     );
 
   return (
-    <>
-      {compact ? null : modelChoice}
+    <section className="hz-settings-main__section" data-testid="settings-main-agents">
+      <h3 className="hz-settings-main__section-title">{copy.agentTitle}</h3>
 
-      <section className="hz-settings-main__section" data-testid="settings-main-agents">
-        <h3 className="hz-settings-main__section-title">{copy.agentTitle}</h3>
+      {agents.state === "failed" ? (
+        <ErrorState
+          title={failureSentence(agents.failure, copy)}
+          {...failureDetailProps(agents.failure, t)}
+          onRetry={onRetryAgents}
+        />
+      ) : null}
 
-        {agents.state === "failed" ? (
-          <ErrorState
-            title={failureSentence(agents.failure, copy)}
-            {...failureDetailProps(agents.failure, t)}
-            onRetry={onRetryAgents}
-          />
-        ) : null}
+      {agents.state === "loading" ? (
+        <p className="hz-settings-main__status">{t("common.state.loading")}</p>
+      ) : null}
 
-        {agents.state === "loading" ? (
-          <p className="hz-settings-main__status">{t("common.state.loading")}</p>
-        ) : null}
+      {existing === null ? null : existing.length === 0 ? (
+        <EmptyState title={copy.agentsEmpty} />
+      ) : (
+        <ul className="hz-settings-main__list">
+          {existing.map((row) => (
+            <li className="hz-settings-main__choice" key={row.id}>
+              <label>
+                <input
+                  type="radio"
+                  name="settings-main-agent"
+                  value={row.id}
+                  checked={draft.chosenAgentId === row.id}
+                  onChange={() => {
+                    setDraft((current) => chooseAgent(current, row.id));
+                  }}
+                />{" "}
+                {row.name ?? row.id}
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
 
-        {existing === null ? null : existing.length === 0 ? (
-          <EmptyState title={copy.agentsEmpty} />
-        ) : (
-          <ul className="hz-settings-main__list">
-            {existing.map((row) => (
-              <li className="hz-settings-main__choice" key={row.id}>
-                <label>
-                  <input
-                    type="radio"
-                    name="settings-main-agent"
-                    value={row.id}
-                    checked={draft.chosenAgentId === row.id}
-                    onChange={() => {
-                      setDraft((current) => chooseAgent(current, row.id));
-                    }}
-                  />{" "}
-                  {row.name ?? row.id}
-                </label>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {compact ? (
-          <>
-            <div className="hz-settings-main__controls">
-              {openButton(continueAgentId({ ...draft, createdAgent: null }))}
-            </div>
-            <details className="hz-desktop-settings__create-agent">
-              <summary>{copy.createAgent}</summary>
-              {modelChoice}
-              {personalityFields}
-              <div className="hz-settings-main__controls">
-                {createButton}
-                {openButton(draft.createdAgent?.agentId ?? null)}
-              </div>
-              {failure}
-            </details>
-          </>
-        ) : (
-          <>
-            {personalityFields}
-            <div className="hz-settings-main__controls">
-              {createButton}
-              {openButton(agentId)}
-            </div>
-            {failure}
-          </>
-        )}
-      </section>
-    </>
+      <div className="hz-settings-main__controls">
+        {openButton(continueAgentId({ ...draft, createdAgent: null }))}
+      </div>
+      <details className="hz-settings-layout__create-agent">
+        <summary>{copy.createAgent}</summary>
+        {modelChoice}
+        {personalityFields}
+        <div className="hz-settings-main__controls">
+          {createButton}
+          {openButton(draft.createdAgent?.agentId ?? null)}
+        </div>
+        {failure}
+      </details>
+    </section>
   );
 }

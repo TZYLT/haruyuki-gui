@@ -23,18 +23,17 @@
  * `configured` is a fact about a file. The verification badge is the host's verdict,
  * and it is drawn beside the stored fact, never inferred from it.
  *
- * ## Why there are two presentations of the connectable rows
+ * ## Why there is one presentation of the connectable rows
  *
- * A surface with one short provider list can afford a form per provider. A
- * settings panel that has grown into a long column of sections cannot: several
- * open credential forms push every section below them off the first screen. So
- * the host chooses. `forms` is the default and what this section has always
- * drawn -- one form per connectable provider, all open. `compact` draws one
- * disclosure row per connectable provider and opens a single form at a time;
- * the row keeps the provider's real name and its `aria-expanded` state, and the
- * open form is the same shared component with the same actions and the same
- * failures. Neither presentation invents a connection state, and the stored rows
- * above them are identical in both.
+ * A settings route is one section of a grouped layout, and a route that has
+ * grown into a long column cannot afford a form per provider: several open
+ * credential forms push the stored rows and the control below them off the first
+ * screen. So the connectable providers are one disclosure row each, and a single
+ * form opens at a time; the section's own search narrows the list when the
+ * engine offers many providers. The stored rows above them are unchanged, and a
+ * row opened from the search keeps its real name and its `aria-expanded` state.
+ * The first-run guide mounts the same list without the search because it has
+ * only the few providers a first connection needs.
  */
 
 import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react";
@@ -54,9 +53,6 @@ import { FailureDetail, failureDetailProps } from "./failure-detail.js";
 import { failureSentence } from "./failure-copy.js";
 import type { Section } from "./first-run.js";
 import { ProviderConnectForm } from "./provider-connect-form.js";
-
-/** How {@link ProviderSection} presents the providers that are not configured. */
-export type ProviderPresentation = "forms" | "compact" | "search";
 
 /**
  * The row that stays open once a write finishes.
@@ -85,16 +81,6 @@ export interface ProviderSectionProps {
   readonly onRows: (rows: readonly ProviderRow[]) => void;
   /** Called to read the catalogue again. */
   readonly onRetry: () => void;
-  /**
-   * How the connectable providers are drawn.
-   *
-   * `forms` (the default, and what every existing mount draws) mounts one
-   * credential form per connectable provider, all open at once. `compact` mounts
-   * one disclosure row per provider and opens a single form at a time. The stored
-   * rows, their disconnect confirmation and every failure sentence are the same
-   * in both.
-   */
-  readonly presentation?: ProviderPresentation;
 }
 
 /**
@@ -121,9 +107,8 @@ function StoredProviderRow({
   /**
    * Starts a write and answers with its ticket.
    *
-   * Omitted by the default presentation, which accepts every catalogue answer as
-   * it arrives -- the rule this row has always followed. The compact list passes
-   * it so a write that started earlier cannot replace a newer one there.
+   * The section passes it so a catalogue written by a concurrent connect cannot
+   * be replaced by a disconnect answer that started earlier.
    */
   readonly beginWrite?: () => number;
   readonly mutationPending?: boolean;
@@ -437,7 +422,7 @@ export function CompactProviderList({
   if (!searchable) return list;
 
   return (
-    <details className="hz-desktop-settings__provider-picker">
+    <details className="hz-settings-layout__provider-picker">
       <summary>{t("page.settings.desktop.providerAdd")}</summary>
       <label>
         {t("page.settings.desktop.providerSearch")}
@@ -468,12 +453,10 @@ export function ProviderSection({
   copy,
   onRows,
   onRetry,
-  presentation = "forms",
 }: ProviderSectionProps): ReactElement {
   const t = useT();
-  const compact = presentation !== "forms";
-  // Compact mode keeps a single mutation in flight so a returned catalogue
-  // cannot overwrite the result of a concurrent connect or disconnect.
+  // The section keeps a single mutation in flight so a returned catalogue cannot
+  // overwrite the result of a concurrent connect or disconnect.
   const [busyProvider, setBusyProvider] = useState<{
     id: string;
     action: "connect" | "disconnect";
@@ -522,21 +505,12 @@ export function ProviderSection({
 
   return (
     <section
-      className={
-        compact
-          ? "hz-settings-main__section hz-settings-main__section--provider-compact"
-          : "hz-settings-main__section"
-      }
+      className="hz-settings-main__section hz-settings-main__section--provider-compact"
       data-testid="settings-main-providers"
     >
       <h3 className="hz-settings-main__section-title">
-        {presentation === "search"
-          ? t("page.settings.desktop.providerConfigured")
-          : copy.providerTitle}
+        {t("page.settings.desktop.providerConfigured")}
       </h3>
-      {presentation === "forms" ? (
-        <p className="hz-settings-main__hint">{copy.providerHint}</p>
-      ) : null}
 
       {providers.state === "failed" ? (
         <ErrorState
@@ -557,7 +531,7 @@ export function ProviderSection({
           {/* The rows with a stored connection come first: what is already
               configured is the fact a reader opens this section to check, and a
               connectable row never pushes it down. */}
-          {presentation === "search" && stored.length === 0 ? (
+          {stored.length === 0 ? (
             <p className="hz-settings-main__status">
               {t("page.settings.desktop.providerNoneConfigured")}
             </p>
@@ -568,27 +542,16 @@ export function ProviderSection({
               row={row}
               copy={copy}
               actions={actions}
-              // The default presentation keeps the rule it has always had: every
-              // catalogue answer is drawn as it arrives. Only the compact list,
-              // whose writes are serialised, orders them by ticket.
-              onChanged={
-                compact
-                  ? (next, ticket) => {
-                      acceptRows(next, ticket);
-                    }
-                  : onRows
-              }
-              {...(compact
-                ? {
-                    beginWrite,
-                    mutationPending: busyProvider !== null && busyProvider.id !== row.id,
-                    onBusyChange: (busy: boolean) => updateBusy(row.id, "disconnect", busy),
-                  }
-                : {})}
+              onChanged={(next, ticket) => {
+                acceptRows(next, ticket);
+              }}
+              beginWrite={beginWrite}
+              mutationPending={busyProvider !== null && busyProvider.id !== row.id}
+              onBusyChange={(busy: boolean) => updateBusy(row.id, "disconnect", busy)}
             />
           ))}
 
-          {connectable.length === 0 ? null : compact ? (
+          {connectable.length === 0 ? null : (
             <CompactProviderList
               rows={connectable}
               copy={copy}
@@ -600,22 +563,8 @@ export function ProviderSection({
                 updateBusy(providerId, "connect", busy);
               }}
               busyLabel={busyLabel}
-              searchable={presentation === "search"}
+              searchable
             />
-          ) : (
-            // A form for every row the catalogue lists without a stored connection:
-            // this is also the state a row is in right after it was disconnected, so
-            // reconnecting needs no second control. This branch is unchanged from
-            // the baseline: no ticket, no ordering, every answer drawn as it lands.
-            connectable.map((row) => (
-              <ProviderConnectForm
-                key={row.id}
-                row={row}
-                copy={copy}
-                actions={actions}
-                onConnected={onRows}
-              />
-            ))
           )}
         </>
       )}

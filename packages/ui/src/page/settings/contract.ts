@@ -108,17 +108,6 @@ export interface SettingsPageInjection {
    */
   readonly firstRunProviderPresentation?: "forms" | "compact";
   /**
-   * The provider section's own presentation switch, accepted and ignored.
-   *
-   * The grouped page always draws the search rows and never reads this field.
-   * It stays accepted until the delivered bodies drop their presentation switch
-   * in the next step, because one of their tests still passes it until that
-   * step replaces the test.
-   *
-   * @deprecated the page has no provider presentation to choose.
-   */
-  readonly providerPresentation?: "forms" | "compact";
-  /**
    * The wording for the settings body.
    *
    * Optional because the page can build a pack for the active locale from the

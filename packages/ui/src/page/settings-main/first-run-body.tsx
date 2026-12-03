@@ -68,8 +68,19 @@ import {
 import { FailureDetail, failureDetailProps } from "./failure-detail.js";
 import { failureSentence } from "./failure-copy.js";
 import { ProviderConnectForm } from "./provider-connect-form.js";
-import { CompactProviderList, type ProviderPresentation } from "./provider-section.js";
+import { CompactProviderList } from "./provider-section.js";
 import { ensureSettingsMainStyles } from "./styles.js";
+
+/**
+ * How the first-run guide presents the providers that are not configured.
+ *
+ * `forms` draws one credential form per connectable provider, all open; it is
+ * the surface a short setup page has always had. `compact` draws one disclosure
+ * row per provider and opens a single form at a time, for a shell whose setup
+ * runs in a long or narrow panel. The settings page has no such choice: every
+ * route is one section of a grouped layout, so it always uses the compact rows.
+ */
+export type FirstRunProviderPresentation = "forms" | "compact";
 
 /** Props of {@link FirstRunBody}. */
 export interface FirstRunBodyProps {
@@ -94,7 +105,7 @@ export interface FirstRunBodyProps {
    * does not present a second, different provider list during first run. The
    * steps, the hint and the stored connection row are the same either way.
    */
-  readonly providerPresentation?: ProviderPresentation;
+  readonly providerPresentation?: FirstRunProviderPresentation;
 }
 
 /**
