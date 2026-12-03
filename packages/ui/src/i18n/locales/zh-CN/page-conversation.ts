@@ -10,6 +10,26 @@
  */
 
 export const pageConversation = {
+  "page.conversation.model.title": "模型与思考强度",
+  "page.conversation.model.modelLabel": "模型",
+  "page.conversation.model.effortLabel": "思考强度",
+  "page.conversation.model.defaultEffort": "模型默认",
+  "page.conversation.model.agentScope":
+    "此旧式会话使用 Agent 的模型。修改也会影响继承该模型的会话。",
+  "page.conversation.model.sessionScope": "修改仅应用于当前会话。",
+  "page.conversation.model.retryCurrent": "重新读取当前模型",
+  "page.conversation.model.select": "选择模型",
+  "page.conversation.model.empty": "当前没有可用模型。",
+  "page.conversation.model.kept": "保存后，引擎返回了不同的模型或思考强度。",
+  "page.conversation.model.apply": "应用",
+  "page.conversation.model.applying": "正在应用…",
+  "page.conversation.model.effortNone": "关闭",
+  "page.conversation.model.effortMinimal": "极低",
+  "page.conversation.model.effortLow": "低",
+  "page.conversation.model.effortMedium": "中",
+  "page.conversation.model.effortHigh": "高",
+  "page.conversation.model.effortXhigh": "很高",
+  "page.conversation.model.effortMax": "最高",
   "page.conversation.files.attach": "添加附件",
   "page.conversation.files.attachments": "附件",
   "page.conversation.files.remove": "移除",

@@ -146,6 +146,34 @@ describe("sender and action authorisation", () => {
 });
 
 describe("scoped session requests", () => {
+  it("uses a verified pane for settings and refuses another pair or a released claim", async () => {
+    const ipc = new FakeIpc();
+    const actions = fakeActions();
+    const selected = { agentId: "agent-2", conversationId: "conversation-3" };
+    let live = true;
+    registerSettingsActionsIpc({
+      ipc,
+      actions,
+      ledger: { keyOf: () => "window-1" },
+      currentScope: () => SCOPE,
+      generation: () => 3,
+      resolveClaim: (_sender, key, token) =>
+        live && key === "window-1" && token === "pane-token" ? selected : null,
+    });
+    const request = (scope: typeof selected) =>
+      ipc.invoke({ action: "readSession", claim: "pane-token", request: { scope, generation: 3 } });
+
+    await request(selected);
+    expect(actions.readSession).toHaveBeenCalledExactlyOnceWith(
+      { scope: selected, generation: 3 },
+      selected,
+    );
+    await expect(request(SCOPE)).resolves.toMatchObject({ ok: false });
+    live = false;
+    await expect(request(selected)).resolves.toMatchObject({ ok: false });
+    expect(actions.readSession).toHaveBeenCalledTimes(1);
+  });
+
   it("refuses a pair this window is not showing before the action runs", async () => {
     const { ipc, actions } = mount();
 

@@ -64,6 +64,14 @@ export {
   type ConversationTransportProviderProps,
 } from "./conversation-transport.js";
 export type {
+  ConversationModel,
+  ConversationModelOption,
+  ConversationModelResult,
+  ConversationModelTransport,
+  ModelEffort,
+  ModelSelection,
+} from "./conversation-model.js";
+export type {
   CompactionTransport,
   ContextLimitTransport,
   ContextLimitWrite,

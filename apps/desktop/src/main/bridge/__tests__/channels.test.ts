@@ -76,6 +76,7 @@ describe("bridge channel names", () => {
         BRIDGE_CHANNEL_NAMES.conversationHistory,
         BRIDGE_CHANNEL_NAMES.conversationList,
         BRIDGE_CHANNEL_NAMES.conversationCreate,
+        BRIDGE_CHANNEL_NAMES.conversationModel,
         // The topic index, parsed in the main process for the same reason: a
         // divider is drawn from two fields of an engine block the renderer may not
         // read for itself.

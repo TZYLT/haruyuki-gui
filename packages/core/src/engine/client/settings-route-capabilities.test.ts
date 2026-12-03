@@ -34,6 +34,7 @@ describe("settings route capabilities", () => {
     // The unscoped row read is the hidden transcript's identity proof, not a
     // normal history path: history uses `message.list` and `conversation.list`.
     expect(SETTINGS_ROUTE_CAPABILITIES.has("conversation.get")).toBe(true);
+    expect(SETTINGS_ROUTE_CAPABILITIES.has("model.update")).toBe(true);
   });
 
   it("classifies agent mutators as settings-only but leaves listing generic", () => {

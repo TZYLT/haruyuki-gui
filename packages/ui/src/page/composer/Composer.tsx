@@ -128,6 +128,8 @@ export interface ComposerProps {
    */
   readonly locked?: boolean;
   readonly hasAttachments?: boolean;
+  /** Wait for a pending model change before sending the next turn. */
+  readonly sendDisabled?: boolean;
   /**
    * Why the last attempt failed, in the engine's own words.
    *
@@ -249,7 +251,11 @@ export function Composer(props: ComposerProps): ReactElement {
   const shown = composingText ?? text;
 
   const busy = props.state === "sending" || props.state === "streaming";
-  const canSend = !locked && (text.trim() !== "" || props.hasAttachments === true) && !busy;
+  const canSend =
+    !locked &&
+    props.sendDisabled !== true &&
+    (text.trim() !== "" || props.hasAttachments === true) &&
+    !busy;
   const streaming = props.state === "streaming";
   const canStop = streaming && !locked;
 

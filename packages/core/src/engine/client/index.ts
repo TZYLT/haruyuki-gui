@@ -77,6 +77,7 @@ export type { EngineClientError, EngineClientErrorCode } from "./errors";
 export {
   CAPABILITIES,
   CAPABILITY_NAMES,
+  CONVERSATION_ACTION_CAPABILITIES,
   SETTINGS_ROUTE_CAPABILITIES,
   capabilityEntry,
   completionOf,

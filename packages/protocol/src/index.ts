@@ -87,3 +87,4 @@ export type {
   CapabilityIoTypes,
   CapabilityOutput,
 } from "./contract/capability-types/types.js";
+export { REASONING_EFFORTS } from "./contract/capability-types/model.js";

@@ -25,6 +25,7 @@ import { createContext, useContext, type ReactElement, type ReactNode } from "re
 import type { CompactionFailure, CompactionPhase } from "@haruyuki/core/compaction";
 
 import type { CommandSupport } from "./conversation-commands.js";
+import type { ConversationModelTransport } from "./conversation-model.js";
 import type { DraftKeyOf } from "./drafts/workspace-drafts.js";
 import type {
   AttachmentPayload,
@@ -188,6 +189,7 @@ export interface ContextPendingTransport {
 
 /** The verbs a conversation page calls. */
 export interface ConversationTransport {
+  readonly model?: ConversationModelTransport;
   readonly agentId?: string;
   readonly draftKeyOf?: DraftKeyOf;
   readonly files?: {

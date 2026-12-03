@@ -38,22 +38,50 @@ interface ConversationFilesProps {
   readonly children: ReactNode;
   readonly state: ReturnType<typeof useConversationFiles>;
   readonly locked: boolean;
+  readonly toolbar?: (attachment: ReactNode) => ReactNode;
 }
 
 export function ConversationFiles({
   children,
   state,
   locked,
+  toolbar,
 }: ConversationFilesProps): ReactElement {
   const t = useT();
   const { files, key } = state;
-  if (files === undefined || key === null) return <>{children}</>;
+  if (files === undefined || key === null)
+    return (
+      <>
+        {children}
+        {toolbar?.(null)}
+      </>
+    );
 
   const add = (items: readonly File[]) => {
     if (!locked && items.length !== 0)
       void files.memory.addFiles(key, items).catch(() => undefined);
   };
   const heading = t("page.conversation.files.attachments");
+  const attachText = t("page.conversation.files.attach");
+  const attach = (
+    <label
+      className="hz-conversation-attach"
+      title={toolbar === undefined ? undefined : attachText}
+    >
+      {toolbar === undefined ? attachText : <span aria-hidden="true">+</span>}
+      <input
+        type="file"
+        aria-label={toolbar === undefined ? undefined : attachText}
+        multiple
+        disabled={locked}
+        accept={ATTACHMENT_ACCEPT}
+        onChange={(event) => {
+          add(Array.from(event.currentTarget.files ?? []));
+          event.currentTarget.value = "";
+        }}
+      />
+    </label>
+  );
   return (
     <div
       onDragOver={(event) => {
@@ -103,20 +131,9 @@ export function ConversationFiles({
         onConfirm={(id, confirmed) => files.memory.confirm(key, id, confirmed)}
         onDismissNotices={() => files.memory.dismissNotices(key)}
       />
-      <label className="hz-conversation-attach">
-        {t("page.conversation.files.attach")}
-        <input
-          type="file"
-          multiple
-          disabled={locked}
-          accept={ATTACHMENT_ACCEPT}
-          onChange={(event) => {
-            add(Array.from(event.currentTarget.files ?? []));
-            event.currentTarget.value = "";
-          }}
-        />
-      </label>
+      {toolbar === undefined ? attach : null}
       {children}
+      {toolbar?.(attach)}
     </div>
   );
 }

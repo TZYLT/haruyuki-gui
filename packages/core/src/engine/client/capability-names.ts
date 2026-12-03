@@ -202,6 +202,16 @@ export const CAPABILITY_NAMES: readonly CapabilityName[] = Object.freeze(
 
 const CAPABILITY_NAME_SET: ReadonlySet<string> = new Set<string>(CAPABILITY_NAMES);
 
+/** Capability names used by the desktop's conversation actions. */
+export const CONVERSATION_ACTION_CAPABILITIES = {
+  readAgent: "agent.get",
+  readConversation: "conversation.get",
+  create: "conversation.create",
+  bind: "conversation.switch",
+  listModels: "model.list",
+  changeModel: "model.update",
+} as const satisfies Readonly<Record<string, CapabilityName>>;
+
 /**
  * Capabilities whose only renderer-facing owner is a narrow action module.
  *
@@ -235,6 +245,7 @@ export const SETTINGS_ROUTE_CAPABILITIES: ReadonlySet<CapabilityName> = new Set<
   "conversation.sync",
   "device.setState",
   "model.list",
+  CONVERSATION_ACTION_CAPABILITIES.changeModel,
   "provider.connect",
   "provider.disconnect",
   "provider.listConnected",

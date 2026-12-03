@@ -29,7 +29,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ApprovalEntity, Block, TextBlock, ToolCallBlock } from "@haruyuki/protocol";
 import type { CompactionPhase } from "@haruyuki/core/compaction";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider } from "../../i18n/index.js";
 import { ConversationFeedProvider, type ConversationFeedValue } from "../conversation-feed.js";
@@ -40,7 +40,9 @@ import {
 } from "../conversation-transport.js";
 import { LiveFeedProvider, type LiveFeedValue } from "../live-feed.js";
 import type { PageProps } from "../types.js";
+import type { ConversationModelTransport, ModelEffort } from "../conversation-model.js";
 
+import { createConversationAttachments } from "./conversation-attachments.js";
 import { conversationPage, type ConversationPageProps } from "./conversation.js";
 
 /** The page as the host mounts it. */
@@ -195,6 +197,7 @@ interface MountOptions {
   readonly feed?: Partial<ConversationFeedValue>;
   /** A compaction transport, for the cases that need one. */
   readonly compact?: CompactionTransport;
+  readonly transport?: Partial<ConversationTransport>;
 }
 
 /** A mounted page, and the two setters a case needs to make it change. */
@@ -231,6 +234,7 @@ function mount(options: MountOptions = {}): Mounted {
     readDraft: () => Promise.resolve(null),
     writeDraft: () => Promise.resolve(),
     ...(options.compact === undefined ? {} : { compact: options.compact }),
+    ...options.transport,
   };
 
   const tree = (): React.ReactElement => (
@@ -594,6 +598,84 @@ describe("recovering from a compaction that did not finish", () => {
 });
 
 describe("the page's presentations", () => {
+  it("puts attachments and model controls below the desktop input and waits for the model receipt", async () => {
+    const handle = "deepseek/deepseek-flash";
+    const send = vi.fn<ConversationTransport["send"]>().mockResolvedValue({ kind: "accepted" });
+    const listeners = new Set<() => void>();
+    let writing = false;
+    let effort: ModelEffort = "none";
+    const write = vi.fn<ConversationModelTransport["write"]>().mockImplementation(async () => {
+      writing = true;
+      for (const listener of listeners) listener();
+      await Promise.resolve();
+      effort = "max";
+      writing = false;
+      for (const listener of listeners) listener();
+      return { ok: true, value: { handle, effort, scope: "conversation" } };
+    });
+    const model: ConversationModelTransport = {
+      read: async () => ({ ok: true, value: { handle, effort, scope: "conversation" } }),
+      list: async () => ({
+        ok: true,
+        value: [
+          {
+            id: "flash-none",
+            handle,
+            label: "Flash",
+            effort: "none",
+            effortOverrides: [],
+            isDefault: true,
+          },
+          {
+            id: "flash-max",
+            handle,
+            label: "Flash",
+            effort: "max",
+            effortOverrides: [],
+            isDefault: false,
+          },
+        ],
+      }),
+      write,
+      subscribe: (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      isWriting: () => writing,
+    };
+    mount({
+      props: { presentation: "desktop" },
+      transport: {
+        agentId: "agent-a",
+        send,
+        model,
+        files: {
+          memory: createConversationAttachments(),
+          send: async () => ({ outcome: { kind: "accepted" }, stored: true }),
+        },
+      },
+    });
+    const input = await screen.findByTestId("composer-input");
+    const attach = screen.getByLabelText("Attach a file");
+    const trigger = screen.getByTitle("Model & reasoning");
+    expect(input.compareDocumentPosition(attach) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(attach.closest(".hz-conversation-toolbar")).toBe(
+      trigger.closest(".hz-conversation-toolbar"),
+    );
+    await waitFor(() => expect(trigger.textContent).toContain("Off"));
+    fireEvent.click(trigger);
+    const reasoning = await screen.findByLabelText("Reasoning effort");
+    fireEvent.change(reasoning, { target: { value: "max" } });
+    fireEvent.change(input, { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    fireEvent.click(screen.getByTestId("composer-send"));
+    expect(send).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledWith({ model_id: "flash-max", model_handle: handle });
+    await waitFor(() => expect(trigger.textContent).toContain("Maximum"));
+    fireEvent.click(screen.getByTestId("composer-send"));
+    expect(send).toHaveBeenCalledWith("hello");
+  });
+
   it("draws the shared title band when the host names no presentation", () => {
     mount({ blocks: [text("m-1", "an answer")] });
 

@@ -19,9 +19,18 @@ export interface ListModelsEntry {
   readonly updateArgs?: Readonly<Record<string, unknown>>;
 }
 
+export const REASONING_EFFORTS = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+
 /** Effort override accepted by `model.update`; `null` restores the default. */
-export type ReasoningEffort =
-  "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | null;
+export type ReasoningEffort = (typeof REASONING_EFFORTS)[number] | null;
 
 /** `UpdateModelPayload` (`protocol_v2.ts:1477-1492`). */
 export interface ModelUpdatePayload {

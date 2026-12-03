@@ -62,6 +62,11 @@ export interface SettingsIpcDeps {
   readonly actions: SettingsActions;
   /** The sender ledger: a window this process does not track gets no verb. */
   readonly ledger: { keyOf(sender: unknown): string | null };
+  readonly resolveClaim?: (
+    sender: unknown,
+    senderKey: string,
+    token: string,
+  ) => SettingsActionScope | null;
   /** The pair this window currently shows. */
   readonly currentScope: () => SettingsActionScope | null;
   /** The connection generation this process is serving. */
@@ -318,15 +323,11 @@ function scopedVerdict(
 }
 
 /** The tracked sender's key, or a refusal. */
-function senderKeyOf(deps: SettingsIpcDeps, event: unknown): string | null {
-  const sender =
-    typeof event === "object" && event !== null
-      ? (event as { readonly sender?: unknown }).sender
-      : null;
-
-  return deps.ledger.keyOf(sender);
+function senderOf(event: unknown): unknown {
+  return typeof event === "object" && event !== null
+    ? (event as { readonly sender?: unknown }).sender
+    : null;
 }
-
 /** Write a refusal with the kind the action's own result would carry. */
 function refused<T>(detail: string): Settled<T> {
   return refusal("read", detail);
@@ -344,7 +345,8 @@ function refused<T>(detail: string): Settled<T> {
  */
 export function registerSettingsActionsIpc(deps: SettingsIpcDeps): () => void {
   deps.ipc.handle(SETTINGS_CHANNELS.invoke, async (event, raw): Promise<unknown> => {
-    const senderKey = senderKeyOf(deps, event);
+    const sender = senderOf(event);
+    const senderKey = deps.ledger.keyOf(sender);
 
     if (senderKey === null) {
       deps.log?.("settings.sender-refused");
@@ -366,7 +368,14 @@ export function registerSettingsActionsIpc(deps: SettingsIpcDeps): () => void {
     }
 
     try {
-      return await dispatch(deps, action as SettingsActionName, request);
+      const claim = envelope["claim"];
+      const verified =
+        claim === undefined
+          ? undefined
+          : typeof claim === "string"
+            ? (deps.resolveClaim?.(sender, senderKey, claim) ?? null)
+            : null;
+      return await dispatch(deps, action as SettingsActionName, request, verified);
     } catch {
       // No request body and no error text is put in the log. The action name is
       // enough to locate the failing verb, and a provider error can echo the
@@ -402,9 +411,12 @@ async function dispatch(
   deps: SettingsIpcDeps,
   action: SettingsActionName,
   request: unknown,
+  verified: SettingsActionScope | null | undefined,
 ): Promise<unknown> {
   const actions = deps.actions;
-  const current = deps.currentScope();
+  const current = verified === undefined ? deps.currentScope() : verified;
+  const access =
+    verified === null || verified === undefined ? ([] as const) : ([verified] as const);
   const serving = deps.generation();
 
   switch (action) {
@@ -460,8 +472,8 @@ async function dispatch(
       }
 
       return action === "readAllowAllNotice"
-        ? actions.readAllowAllNotice(agentId)
-        : actions.dismissAllowAllNotice(agentId);
+        ? actions.readAllowAllNotice(agentId, ...access)
+        : actions.dismissAllowAllNotice(agentId, ...access);
     }
 
     case "readSession": {
@@ -471,7 +483,9 @@ async function dispatch(
 
       const verdict = scopedVerdict(typed.scope, typed.generation, current, serving);
 
-      return verdict.ok ? actions.readSession(typed) : refusal(verdict.phase, verdict.detail);
+      return verdict.ok
+        ? actions.readSession(typed, ...access)
+        : refusal(verdict.phase, verdict.detail);
     }
 
     case "writeCwd": {
@@ -481,7 +495,7 @@ async function dispatch(
 
       const verdict = scopedVerdict(typed.scope, typed.generation, current, serving);
 
-      return verdict.ok ? actions.writeCwd(typed) : refusal("save", verdict.detail);
+      return verdict.ok ? actions.writeCwd(typed, ...access) : refusal("save", verdict.detail);
     }
 
     case "writeToolset": {
@@ -491,7 +505,7 @@ async function dispatch(
 
       const verdict = scopedVerdict(typed.scope, typed.generation, current, serving);
 
-      return verdict.ok ? actions.writeToolset(typed) : refusal("save", verdict.detail);
+      return verdict.ok ? actions.writeToolset(typed, ...access) : refusal("save", verdict.detail);
     }
 
     case "writePermissionMode": {
@@ -501,7 +515,9 @@ async function dispatch(
 
       const verdict = scopedVerdict(typed.scope, typed.generation, current, serving);
 
-      return verdict.ok ? actions.writePermissionMode(typed) : refusal("save", verdict.detail);
+      return verdict.ok
+        ? actions.writePermissionMode(typed, ...access)
+        : refusal("save", verdict.detail);
     }
 
     case "recallRead":
@@ -525,13 +541,13 @@ async function dispatch(
         return { ok: false, error: { code: "invalid-scope", message: verdict.detail } };
       }
 
-      if (action === "recallRead") return actions.recallRead(scope, generation);
+      if (action === "recallRead") return actions.recallRead(scope, generation, ...access);
 
       if (action === "recallSetEnabled") {
         const enabled = record?.["enabled"];
 
         return typeof enabled === "boolean"
-          ? actions.recallSetEnabled(scope, enabled, generation)
+          ? actions.recallSetEnabled(scope, enabled, generation, ...access)
           : {
               ok: false,
               error: { code: "invalid-request", message: "a boolean switch is required" },
@@ -542,14 +558,14 @@ async function dispatch(
         const full = record?.["full"];
 
         return typeof full === "boolean"
-          ? actions.recallBuild(scope, full, generation)
+          ? actions.recallBuild(scope, full, generation, ...access)
           : {
               ok: false,
               error: { code: "invalid-request", message: "a build option is required" },
             };
       }
 
-      return actions.recallCancel(scope, generation);
+      return actions.recallCancel(scope, generation, ...access);
     }
 
     case "hiddenList":
@@ -582,7 +598,7 @@ async function dispatch(
         return { ok: false, error: { code: "invalid-scope", message: verdict.detail } };
       }
 
-      if (action === "hiddenList") return actions.hiddenList(agentId, generation);
+      if (action === "hiddenList") return actions.hiddenList(agentId, generation, ...access);
 
       const conversationId = record === null ? null : idOf(record["conversationId"]);
 
@@ -591,7 +607,7 @@ async function dispatch(
             ok: false,
             error: { code: "invalid-request", message: "a conversation id is required" },
           }
-        : actions.hiddenRead(agentId, conversationId, generation);
+        : actions.hiddenRead(agentId, conversationId, generation, ...access);
     }
 
     case "bindAgent": {

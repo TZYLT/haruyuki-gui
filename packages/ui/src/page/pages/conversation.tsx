@@ -33,8 +33,10 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type ReactElement,
+  type ReactNode,
 } from "react";
 
 import type { ApprovalEntity, SubagentEntity } from "@haruyuki/protocol";
@@ -63,6 +65,7 @@ import {
   useConversationFiles,
 } from "./conversation-files.js";
 import { useConversationLive } from "./conversation-live.js";
+import { ConversationModelPicker } from "./conversation-model-picker.js";
 import { contextPageParams } from "./conversation-local-actions.js";
 import {
   ConversationClassicReading,
@@ -77,24 +80,8 @@ const FOOTER_STACK: CSSProperties = {
   flexDirection: "column",
   gap: "var(--ui-space-2)",
 };
-
-/**
- * The desktop presentation's context row, under the composer it describes.
- *
- * The reading is a fact about the box the reader is about to type into, so in
- * `desktop` it belongs beside that box rather than above the history: from the
- * title band it looked like a property of the page, and it sat further from the
- * control it measures. The row takes the footer's own gap and wraps rather than
- * pushing the figure past a narrow pane. `classic` never draws this row; its chip
- * stays in the title band's toolbar.
- */
-const CONTEXT_ROW: CSSProperties = {
-  display: "flex",
-  flexWrap: "wrap",
-  alignItems: "center",
-  gap: "var(--ui-space-2)",
-  minWidth: 0,
-};
+const noModelChangeSubscription = () => () => undefined;
+const noModelWrite = () => false;
 
 /**
  * The class that draws the desktop presentation's one heading as the standard
@@ -325,6 +312,11 @@ function ConversationPage(props: ConversationPageProps) {
   const t = useT();
   const feed = useConversationFeed();
   const transport = useConversationTransport();
+  const modelWriting = useSyncExternalStore(
+    transport.model?.subscribe ?? noModelChangeSubscription,
+    transport.model?.isWriting ?? noModelWrite,
+    noModelWrite,
+  );
   const [loadingOlder, setLoadingOlder] = useState(false);
 
   /*
@@ -789,9 +781,43 @@ function ConversationPage(props: ConversationPageProps) {
           <ConversationFiles
             state={files}
             locked={live.locked || live.composer.state === "sending"}
+            {...(desktop
+              ? {
+                  toolbar: (attachment: ReactNode) => (
+                    <div className="hz-conversation-toolbar">
+                      {attachment}
+                      {transport.model === undefined ? null : (
+                        <ConversationModelPicker
+                          key={JSON.stringify([owner, conversationId])}
+                          model={transport.model}
+                          legacy={conversationId === "default"}
+                          locked={
+                            live.locked ||
+                            modelWriting ||
+                            live.composer.state === "sending" ||
+                            live.composer.state === "streaming"
+                          }
+                        />
+                      )}
+                      {contextReading === undefined && live.contextLimitReceipt === null ? null : (
+                        <div
+                          className="hz-conversation-toolbar__context"
+                          data-testid="conversation-context"
+                        >
+                          {contextReading}
+                          {live.contextLimitReceipt === null ? null : (
+                            <span role="status">{live.contextLimitReceipt}</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ),
+                }
+              : {})}
           >
             <Composer
               hasAttachments={hasAttachments}
+              sendDisabled={modelWriting}
               inputRef={composerInput}
               value={live.draft}
               onChange={live.setDraft}
@@ -807,20 +833,6 @@ function ConversationPage(props: ConversationPageProps) {
               openCommandMenuSignal={live.openCommandMenuSignal}
             />
           </ConversationFiles>
-          {/* The desktop presentation puts the context reading under the box it
-              describes: the figure is about the window the next turn spends, and
-              a receipt for a window change belongs to the same row. Classic
-              draws neither here -- its chip is in the title band's toolbar. */}
-          {desktop ? (
-            contextReading === undefined && live.contextLimitReceipt === null ? null : (
-              <div style={CONTEXT_ROW} data-testid="conversation-context">
-                {contextReading}
-                {live.contextLimitReceipt === null ? null : (
-                  <span role="status">{live.contextLimitReceipt}</span>
-                )}
-              </div>
-            )
-          ) : null}
         </div>
       }
     >

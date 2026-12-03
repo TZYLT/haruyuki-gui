@@ -22,6 +22,7 @@ import type { CompactionPhase } from "@haruyuki/core/compaction";
 import { useConversationTransport, type ReloadCommandResult } from "@haruyuki/ui";
 
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
+import { conversationModelBridge } from "../conversation-model-bridge.js";
 import { ConversationTransportHost, type TransportBridge } from "../conversation-transport-host.js";
 import { createReloadAvailabilityStore } from "../reload-availability.js";
 import { engineReady } from "../runtime-wiring.js";
@@ -34,6 +35,41 @@ const WINDOW_OWNER = "agent-1";
 
 /** An owner a page states itself, distinct from the window's so an override shows. */
 const PAGE_OWNER = "agent-2";
+
+it("shares a pending model write across mirrors while keeping another home writable", async () => {
+  let finish!: (value: unknown) => void;
+  const invoke = vi.fn(
+    () =>
+      new Promise<unknown>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const bridge = { invoke };
+  const source = conversationModelBridge(bridge, "source-token", "home-a/agent/conversation");
+  const mirror = conversationModelBridge(bridge, "mirror-token", "home-a/agent/conversation");
+  const otherHome = conversationModelBridge(bridge, "other-token", "home-b/agent/conversation");
+  const listener = vi.fn();
+  const unsubscribe = mirror.subscribe(listener);
+  const selection = { model_id: "model-max", model_handle: "provider/model" };
+
+  const running = source.write(selection);
+  expect(mirror.isWriting()).toBe(true);
+  expect(otherHome.isWriting()).toBe(false);
+  await expect(mirror.write(selection)).resolves.toMatchObject({ ok: false });
+  expect(invoke).toHaveBeenCalledExactlyOnceWith(BRIDGE_CHANNEL_NAMES.conversationModel, {
+    token: "source-token",
+    action: "write",
+    selection,
+  });
+  finish({
+    ok: true,
+    value: { handle: selection.model_handle, effort: "max", scope: "conversation" },
+  });
+  await expect(running).resolves.toMatchObject({ ok: true });
+  expect(mirror.isWriting()).toBe(false);
+  expect(listener).toHaveBeenCalledTimes(2);
+  unsubscribe();
+});
 
 /**
  * A page stub that asks its transport for one preview when clicked.

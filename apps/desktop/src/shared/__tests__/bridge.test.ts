@@ -219,6 +219,7 @@ describe("allowlist", () => {
       "bridge:control.conversation.send",
       "bridge:control.conversation.list",
       "bridge:control.conversation.create",
+      "bridge:control.conversation.model",
       // One answered approval: the page holds the decision the engine is
       // waiting for, and this is where it travels back.
       "bridge:control.approval.answer",

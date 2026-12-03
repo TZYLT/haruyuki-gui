@@ -18,6 +18,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
   type ReactElement,
   type ReactNode,
@@ -50,6 +51,7 @@ import { CONTEXT_PENDING_CHANNEL } from "../shared/channels/context-pending.js";
 import { draftKeyOfForScope, parseDraftHomeRendererKey } from "../shared/draft-home.js";
 import type { RuntimeDraftHome } from "../shared/runtime.js";
 import { workspaceDraftKey } from "../shared/workspace-draft-key.js";
+import { conversationModelBridge } from "./conversation-model-bridge.js";
 import { claimPane, releasePane, runReload } from "./reload-command.js";
 import { engineReady } from "./runtime-wiring.js";
 import type { ReloadAvailability, ReloadAvailabilityStore } from "./reload-availability.js";
@@ -547,11 +549,14 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
   // binding is, and a claim that arrives after the component last rendered must
   // still be the one the press uses. The pair is kept beside the token so an
   // action captured for one conversation cannot post the scope of another.
+  const activation = JSON.stringify([props.draftHome?.home, props.draftHome?.generation]);
   const claimRef = useRef<{
     readonly token: string;
     readonly agentId: string;
     readonly conversationId: string;
+    readonly activation: string;
   } | null>(null);
+  const [modelClaim, setModelClaim] = useState<typeof claimRef.current>(null);
 
   /**
    * Whether an engine is reachable, as the shell's own status watch reports it.
@@ -622,10 +627,11 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
 
       claimRef.current =
         outcome.kind === "claimed"
-          ? { token: outcome.token, agentId, conversationId }
+          ? { token: outcome.token, agentId, conversationId, activation }
           : // Not ready, or refused: there is no binding, and the action reports
             // that rather than falling back to the window's conversation.
             null;
+      setModelClaim(claimRef.current);
     });
 
     return () => {
@@ -640,7 +646,24 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
     };
     // `engineUp` is in the dependency list for the reason the field above explains:
     // a restart revokes this pane's claim without moving the pane.
-  }, [agentId, bridge, conversationId, props.tabId, engineUp]);
+  }, [activation, agentId, bridge, conversationId, props.tabId, engineUp]);
+
+  const model = useMemo(
+    () =>
+      bridge !== null &&
+      engineUp &&
+      modelClaim !== null &&
+      modelClaim.activation === activation &&
+      modelClaim.agentId === agentId &&
+      modelClaim.conversationId === conversationId
+        ? conversationModelBridge(
+            bridge,
+            modelClaim.token,
+            JSON.stringify([activation, agentId, conversationId]),
+          )
+        : undefined,
+    [activation, agentId, bridge, conversationId, engineUp, modelClaim],
+  );
 
   // The reload action, as the composer sees it.
   //
@@ -806,6 +829,7 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
       conversationId,
       ...(agentId === null ? {} : { agentId }),
       draftKeyOf,
+      ...(model === undefined ? {} : { model }),
       ...(files === undefined ? {} : { files }),
       send,
       stop,
@@ -820,6 +844,7 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
       conversationId,
       agentId,
       draftKeyOf,
+      model,
       files,
       send,
       stop,

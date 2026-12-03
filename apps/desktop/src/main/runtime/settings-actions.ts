@@ -124,31 +124,62 @@ export interface SettingsActions {
   readonly readModels: () => Promise<Settled<readonly ModelEntry[]>>;
   readonly readAgents: () => Promise<Settled<readonly AgentRow[]>>;
   readonly createAgent: (request: AgentCreateRequest) => Promise<Settled<AgentCreateReply>>;
-  readonly readAllowAllNotice: (agentId: string) => Promise<Settled<AllowAllNoticeState>>;
-  readonly dismissAllowAllNotice: (agentId: string) => Promise<Settled<AllowAllNoticeState>>;
-  readonly readSession: (request: SessionReadRequest) => Promise<Settled<SessionReading>>;
-  readonly writeCwd: (request: SessionCwdWriteRequest) => Promise<Settled<SessionReading>>;
-  readonly writeToolset: (request: SessionToolsetWriteRequest) => Promise<Settled<SessionReading>>;
+  readonly readAllowAllNotice: (
+    agentId: string,
+    verified?: SettingsActionScope,
+  ) => Promise<Settled<AllowAllNoticeState>>;
+  readonly dismissAllowAllNotice: (
+    agentId: string,
+    verified?: SettingsActionScope,
+  ) => Promise<Settled<AllowAllNoticeState>>;
+  readonly readSession: (
+    request: SessionReadRequest,
+    verified?: SettingsActionScope,
+  ) => Promise<Settled<SessionReading>>;
+  readonly writeCwd: (
+    request: SessionCwdWriteRequest,
+    verified?: SettingsActionScope,
+  ) => Promise<Settled<SessionReading>>;
+  readonly writeToolset: (
+    request: SessionToolsetWriteRequest,
+    verified?: SettingsActionScope,
+  ) => Promise<Settled<SessionReading>>;
   readonly writePermissionMode: (
     request: SessionModeWriteRequest,
+    verified?: SettingsActionScope,
   ) => Promise<Settled<SessionReading>>;
-  readonly recallRead: (scope: RecallScope, generation: number) => Promise<RecallReadResult>;
+  readonly recallRead: (
+    scope: RecallScope,
+    generation: number,
+    verified?: SettingsActionScope,
+  ) => Promise<RecallReadResult>;
   readonly recallSetEnabled: (
     scope: RecallScope,
     enabled: boolean,
     generation: number,
+    verified?: SettingsActionScope,
   ) => Promise<RecallAck>;
   readonly recallBuild: (
     scope: RecallScope,
     full: boolean,
     generation: number,
+    verified?: SettingsActionScope,
   ) => Promise<RecallAck>;
-  readonly recallCancel: (scope: RecallScope, generation: number) => Promise<RecallAck>;
-  readonly hiddenList: (agentId: string, generation: number) => Promise<HiddenListResult>;
+  readonly recallCancel: (
+    scope: RecallScope,
+    generation: number,
+    verified?: SettingsActionScope,
+  ) => Promise<RecallAck>;
+  readonly hiddenList: (
+    agentId: string,
+    generation: number,
+    verified?: SettingsActionScope,
+  ) => Promise<HiddenListResult>;
   readonly hiddenRead: (
     agentId: string,
     conversationId: string,
     generation: number,
+    verified?: SettingsActionScope,
   ) => Promise<HiddenReadResult>;
   readonly bindAgent: (
     agentId: string,
@@ -513,8 +544,8 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
   const hidden: HiddenTranscriptActions = createHiddenTranscripts(port);
 
   /** Whether a pair is still the one this shell is showing. */
-  const scopeIsCurrent = (scope: SettingsActionScope): boolean => {
-    const current = deps.currentScope();
+  const scopeIsCurrent = (scope: SettingsActionScope, verified?: SettingsActionScope): boolean => {
+    const current = verified ?? deps.currentScope();
 
     return (
       current !== null &&
@@ -527,20 +558,16 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
   const generationIsCurrent = (generation: number): boolean => deps.generation() === generation;
 
   /** Whether an agent is still the one this shell is showing. */
-  const agentIsCurrent = (agentId: string): boolean => deps.currentScope()?.agentId === agentId;
+  const agentIsCurrent = (agentId: string, verified?: SettingsActionScope): boolean =>
+    (verified ?? deps.currentScope())?.agentId === agentId;
 
   /** The failure a stale pair gets from a scoped read/write. */
   const staleScope = <T>(phase: "read" | "save"): Settled<T> =>
     failed(phase, "the session changed before this request reached the engine");
 
-  /** Rebuild the recall actions around the agent the page is showing. */
-  const recall = (): RecallSettingsActions | null => {
-    const scope = deps.currentScope();
-
-    if (scope === null) return null;
-
-    return createRecallSettingsActions({ agentId: scope.agentId, send: port.send });
-  };
+  /** Start the recall adapter with the agent the scope checks authorised. */
+  const recall = (agentId: string): RecallSettingsActions =>
+    createRecallSettingsActions({ agentId, send: port.send });
 
   /** Read the provider catalogue and project it for the page. */
   const readProviders = async (): Promise<Settled<readonly ProviderRow[]>> => {
@@ -686,8 +713,8 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
       };
     },
 
-    async readAllowAllNotice(agentId) {
-      if (!agentIsCurrent(agentId)) {
+    async readAllowAllNotice(agentId, verified) {
+      if (!agentIsCurrent(agentId, verified)) {
         return failed("read", "the notice was requested for another agent");
       }
 
@@ -698,8 +725,8 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
       }
     },
 
-    async dismissAllowAllNotice(agentId) {
-      if (!agentIsCurrent(agentId)) {
+    async dismissAllowAllNotice(agentId, verified) {
+      if (!agentIsCurrent(agentId, verified)) {
         return failed("save", "the notice was dismissed for another agent");
       }
 
@@ -714,8 +741,8 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
       }
     },
 
-    async readSession(request) {
-      if (!scopeIsCurrent(request.scope) || !generationIsCurrent(request.generation)) {
+    async readSession(request, verified) {
+      if (!scopeIsCurrent(request.scope, verified) || !generationIsCurrent(request.generation)) {
         return staleScope("read");
       }
 
@@ -724,8 +751,8 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
       return result.ok ? { ok: true, value: result.value } : result;
     },
 
-    async writeCwd(request) {
-      if (!scopeIsCurrent(request.scope) || !generationIsCurrent(request.generation)) {
+    async writeCwd(request, verified) {
+      if (!scopeIsCurrent(request.scope, verified) || !generationIsCurrent(request.generation)) {
         return staleScope("save");
       }
 
@@ -734,8 +761,8 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
       return result.ok ? { ok: true, value: result.value } : result;
     },
 
-    async writeToolset(request) {
-      if (!scopeIsCurrent(request.scope) || !generationIsCurrent(request.generation)) {
+    async writeToolset(request, verified) {
+      if (!scopeIsCurrent(request.scope, verified) || !generationIsCurrent(request.generation)) {
         return staleScope("save");
       }
 
@@ -744,8 +771,8 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
       return result.ok ? { ok: true, value: result.value } : result;
     },
 
-    async writePermissionMode(request) {
-      if (!scopeIsCurrent(request.scope) || !generationIsCurrent(request.generation)) {
+    async writePermissionMode(request, verified) {
+      if (!scopeIsCurrent(request.scope, verified) || !generationIsCurrent(request.generation)) {
         return staleScope("save");
       }
 
@@ -762,16 +789,12 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
       return result.ok ? { ok: true, value: result.value } : result;
     },
 
-    async recallRead(scope, generation) {
-      if (!scopeIsCurrent(scope) || !generationIsCurrent(generation)) {
+    async recallRead(scope, generation, verified) {
+      if (!scopeIsCurrent(scope, verified) || !generationIsCurrent(generation)) {
         return { ok: false, error: { code: "invalid-scope", message: "another session is shown" } };
       }
 
-      const actions = recall();
-
-      if (actions === null) {
-        return { ok: false, error: { code: "no-session", message: "no session is bound" } };
-      }
+      const actions = recall(scope.agentId);
 
       const result = await actions.readStatus(scope);
 
@@ -783,16 +806,12 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
           };
     },
 
-    async recallSetEnabled(scope, enabled, generation) {
-      if (!scopeIsCurrent(scope) || !generationIsCurrent(generation)) {
+    async recallSetEnabled(scope, enabled, generation, verified) {
+      if (!scopeIsCurrent(scope, verified) || !generationIsCurrent(generation)) {
         return { ok: false, error: { code: "invalid-scope", message: "another session is shown" } };
       }
 
-      const actions = recall();
-
-      if (actions === null) {
-        return { ok: false, error: { code: "no-session", message: "no session is bound" } };
-      }
+      const actions = recall(scope.agentId);
 
       const result = await actions.setEnabled(scope, enabled);
 
@@ -805,16 +824,12 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
         : { ok: false, error: { code: result.error.reason, message: result.error.message } };
     },
 
-    async recallBuild(scope, full, generation) {
-      if (!scopeIsCurrent(scope) || !generationIsCurrent(generation)) {
+    async recallBuild(scope, full, generation, verified) {
+      if (!scopeIsCurrent(scope, verified) || !generationIsCurrent(generation)) {
         return { ok: false, error: { code: "invalid-scope", message: "another session is shown" } };
       }
 
-      const actions = recall();
-
-      if (actions === null) {
-        return { ok: false, error: { code: "no-session", message: "no session is bound" } };
-      }
+      const actions = recall(scope.agentId);
 
       const result = await actions.build(scope, { full });
 
@@ -827,16 +842,12 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
         : { ok: false, error: { code: result.error.reason, message: result.error.message } };
     },
 
-    async recallCancel(scope, generation) {
-      if (!scopeIsCurrent(scope) || !generationIsCurrent(generation)) {
+    async recallCancel(scope, generation, verified) {
+      if (!scopeIsCurrent(scope, verified) || !generationIsCurrent(generation)) {
         return { ok: false, error: { code: "invalid-scope", message: "another session is shown" } };
       }
 
-      const actions = recall();
-
-      if (actions === null) {
-        return { ok: false, error: { code: "no-session", message: "no session is bound" } };
-      }
+      const actions = recall(scope.agentId);
 
       const result = await actions.cancel(scope);
 
@@ -848,8 +859,8 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
         : { ok: false, error: { code: result.error.reason, message: result.error.message } };
     },
 
-    async hiddenList(agentId, generation) {
-      if (!agentIsCurrent(agentId) || !generationIsCurrent(generation)) {
+    async hiddenList(agentId, generation, verified) {
+      if (!agentIsCurrent(agentId, verified) || !generationIsCurrent(generation)) {
         return { ok: false, error: { code: "invalid-scope", message: "another agent is shown" } };
       }
 
@@ -862,12 +873,12 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
       return { ok: true, conversations: result.conversations.map(hiddenSummaryOf) };
     },
 
-    async hiddenRead(agentId, conversationId, generation) {
+    async hiddenRead(agentId, conversationId, generation, verified) {
       // A hidden record is by definition not the live conversation: checking the
       // requested id against the bound pair would refuse every real transcript.
       // The agent and connection are the boundary; the shared read still proves
       // the record belongs to this agent and is hidden before returning a page.
-      if (!agentIsCurrent(agentId) || !generationIsCurrent(generation)) {
+      if (!agentIsCurrent(agentId, verified) || !generationIsCurrent(generation)) {
         return { ok: false, error: { code: "invalid-scope", message: "another session is shown" } };
       }
 

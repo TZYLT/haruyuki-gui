@@ -106,6 +106,7 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   BRIDGE_CHANNEL_NAMES.conversationSend,
   BRIDGE_CHANNEL_NAMES.conversationList,
   BRIDGE_CHANNEL_NAMES.conversationCreate,
+  BRIDGE_CHANNEL_NAMES.conversationModel,
   // Answering one waiting approval, in the same direction and for the same
   // reason: the page holds the answer the engine is waiting for, and the reply
   // is the command layer's arms rather than a boolean.

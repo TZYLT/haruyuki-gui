@@ -79,6 +79,7 @@ import {
 import { registerUsageIpc } from "./usage/ipc.js";
 import { createTurnEndRefresh } from "./usage/turn-refresh.js";
 import { registerContextLimitIpc } from "./runtime/context-limit-action.js";
+import { registerConversationModelIpc } from "./runtime/conversation-model-action.js";
 import { registerContextPendingIpc } from "./runtime/context-pending.js";
 
 /** What the composition root keeps for the app's lifetime. */
@@ -634,6 +635,7 @@ export async function createShellServices(options: {
    * lifecycle has to read the disposer through a cell rather than capture it.
    */
   const contextLimitChannel: { current: (() => void) | null } = { current: null };
+  const conversationModelChannel: { current: (() => void) | null } = { current: null };
 
   /** The pending-prefix report channel's disposer; a cell for the same reason. */
   const contextPendingChannel: { current: (() => void) | null } = { current: null };
@@ -807,6 +809,8 @@ export async function createShellServices(options: {
       usageChannel.current = null;
       contextLimitChannel.current?.();
       contextLimitChannel.current = null;
+      conversationModelChannel.current?.();
+      conversationModelChannel.current = null;
       contextPendingChannel.current?.();
       contextPendingChannel.current = null;
     },
@@ -879,6 +883,7 @@ export async function createShellServices(options: {
     ipc: options.ipc,
     actions: settings,
     ledger,
+    resolveClaim: (sender, key, token) => bindings.resolve(key, ledger.generationOf(sender), token),
     currentScope: currentShellConversation,
     generation: currentSettingsGeneration,
     log: options.log,
@@ -898,6 +903,14 @@ export async function createShellServices(options: {
     bindings,
     ledger,
     log: options.log,
+  });
+
+  conversationModelChannel.current = registerConversationModelIpc({
+    ipc: options.ipc,
+    invoke: (call) => command.invoke(call),
+    bindings,
+    ledger,
+    generation: currentSettingsGeneration,
   });
 
   // The pending-prefix report: one read, answered from the same command client.

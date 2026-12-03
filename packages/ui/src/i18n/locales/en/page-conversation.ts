@@ -10,6 +10,27 @@
  */
 
 export const pageConversation = {
+  "page.conversation.model.title": "Model & reasoning",
+  "page.conversation.model.modelLabel": "Model",
+  "page.conversation.model.effortLabel": "Reasoning effort",
+  "page.conversation.model.defaultEffort": "Model default",
+  "page.conversation.model.agentScope":
+    "This legacy conversation uses the agent’s model. Changes also affect conversations that inherit it.",
+  "page.conversation.model.sessionScope": "Changes apply to this conversation.",
+  "page.conversation.model.retryCurrent": "Retry reading current model",
+  "page.conversation.model.select": "Choose a model",
+  "page.conversation.model.empty": "No models are available.",
+  "page.conversation.model.kept":
+    "The engine reported a different model or reasoning effort after saving.",
+  "page.conversation.model.apply": "Apply",
+  "page.conversation.model.applying": "Applying…",
+  "page.conversation.model.effortNone": "Off",
+  "page.conversation.model.effortMinimal": "Minimal",
+  "page.conversation.model.effortLow": "Low",
+  "page.conversation.model.effortMedium": "Medium",
+  "page.conversation.model.effortHigh": "High",
+  "page.conversation.model.effortXhigh": "Extra high",
+  "page.conversation.model.effortMax": "Maximum",
   "page.conversation.files.attach": "Attach a file",
   "page.conversation.files.attachments": "Attachments",
   "page.conversation.files.remove": "Remove",
