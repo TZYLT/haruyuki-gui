@@ -10,6 +10,7 @@ import {
   toLayoutDoc,
   withoutSelection,
 } from "./map.js";
+import type { SerializedLayout } from "./map.js";
 
 /** The smallest layout that still exercises a panel and a tab. */
 function singlePanel(): LayoutDoc {
@@ -80,9 +81,10 @@ function complexDoc(): LayoutDoc {
 }
 
 describe("layout mapping", () => {
-  it("maps a panel document to a leaf grid and back", () => {
+  it("maps a panel document to a root branch with one group and back", () => {
     const doc = singlePanel();
     const { serialized } = toDockview(doc, { width: 800, height: 600 });
+    expect(serialized.grid.root).toMatchObject({ type: "branch", data: [{ type: "leaf" }] });
     const roundTrip = toLayoutDoc(serialized, doc);
 
     expect(roundTrip.root).toMatchObject({
@@ -91,6 +93,49 @@ describe("layout mapping", () => {
       tabs: [{ tabId: "one", pageId: "conversation" }],
     });
     expect(docEquals(roundTrip, doc)).toBe(true);
+  });
+
+  it("leaves the tab header to dockview unless the host names one", () => {
+    const doc = singlePanel();
+    const defaultLayout = toDockview(doc, { width: 800, height: 600 });
+
+    // A restored tab is dockview's own header by default: the frame adds no
+    // header renderer the host did not register for it.
+    expect(defaultLayout.serialized.panels["one"]?.tabComponent).toBeUndefined();
+
+    const workspaceLayout = toDockview(
+      doc,
+      { width: 800, height: 600 },
+      {
+        tabComponent: "__tab__",
+      },
+    );
+
+    expect(workspaceLayout.serialized.panels["one"]?.tabComponent).toBe("__tab__");
+  });
+
+  it("reads a saved single-group grid and a fresh one to the same document", () => {
+    const doc = singlePanel();
+    // A grid saved before the root was wrapped: dockview's own leaf root, and a
+    // panel that names no header renderer.
+    const saved: SerializedLayout = {
+      grid: {
+        root: {
+          type: "leaf",
+          data: { id: "main", views: ["one"], activeView: "one" },
+          size: 800,
+        },
+        width: 800,
+        height: 600,
+        orientation: "HORIZONTAL",
+      },
+      panels: {
+        one: { id: "one", contentComponent: "__page__", params: { pageId: "conversation" } },
+      },
+    };
+    const fresh = toDockview(doc, { width: 800, height: 600 });
+
+    expect(docEquals(toLayoutDoc(saved, doc), toLayoutDoc(fresh.serialized, doc))).toBe(true);
   });
 
   it("keeps the fixture pages, active tabs and reading order", () => {

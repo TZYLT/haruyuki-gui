@@ -46,7 +46,12 @@ export type SerializedLayout = {
   };
   panels: Record<
     string,
-    { id?: string; contentComponent?: string; params?: Record<string, unknown> }
+    {
+      id?: string;
+      contentComponent?: string;
+      tabComponent?: string;
+      params?: Record<string, unknown>;
+    }
   >;
   activeGroup?: string;
 };
@@ -129,17 +134,34 @@ function toGridNode(
   };
 }
 
-/** @param doc the layout document @param size the current grid extent @returns the grid and hidden tabs */
+/** What a host may add to the shapes this module derives from a document. */
+export interface ToDockviewOptions {
+  /**
+   * The header renderer a restored tab asks for. Omitted, dockview draws its
+   * own header, which is what a host that registers no header renderer sees.
+   */
+  readonly tabComponent?: string;
+}
+
+/**
+ * @param doc the layout document
+ * @param size the current grid extent
+ * @param options shapes a host opts into
+ * @returns the grid and hidden tabs
+ */
 export function toDockview(
   doc: LayoutDoc,
   size: { width: number; height: number },
+  options: ToDockviewOptions = {},
 ): DockviewLayout {
   const orientation: "HORIZONTAL" | "VERTICAL" =
     doc.root.type === "split"
       ? (doc.root.orientation.toUpperCase() as "HORIZONTAL" | "VERTICAL")
       : "HORIZONTAL";
   const extent = orientation === "HORIZONTAL" ? size.width : size.height;
-  const root = toGridNode(doc.root, orientation, extent);
+  const grid = toGridNode(doc.root, orientation, extent);
+  const root: SerializedBranch =
+    grid.type === "branch" ? grid : { type: "branch", data: [grid], size: extent };
   const panels: Record<string, Record<string, unknown>> = {};
   const hidden: HiddenTab[] = [];
 
@@ -154,6 +176,7 @@ export function toDockview(
         panels[tab.tabId] = {
           id: tab.tabId,
           contentComponent: "__page__",
+          ...(options.tabComponent === undefined ? {} : { tabComponent: options.tabComponent }),
           params: { pageId: tab.pageId, ...(tab.props ?? {}) },
         };
       }
@@ -259,7 +282,13 @@ function panelsOf(node: LayoutNode): LayoutPanel[] {
  */
 export function toLayoutDoc(serialized: SerializedLayout, previous: LayoutDoc): LayoutDoc {
   const orientation = serialized.grid.orientation;
-  const next = toDocNode(serialized.grid.root, orientation, serialized.panels);
+  const root = serialized.grid.root;
+  const soleGroup = root.type === "branch" && root.data.length === 1 ? root.data[0] : undefined;
+  const next = toDocNode(
+    soleGroup?.type === "leaf" ? soleGroup : root,
+    orientation,
+    serialized.panels,
+  );
   const nextPanels = new Map(panelsOf(next).map((panel) => [panel.id, panel]));
 
   for (const panel of panelsOf(previous.root)) {
