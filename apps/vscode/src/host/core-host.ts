@@ -288,6 +288,8 @@ export class CoreProcessHost implements CoreHost {
   /** Set once the child answered `ready`. */
   private ready = false;
 
+  private startupFailure: string | undefined;
+
   /** Set while a `stop` is in progress, so an exit is not misreported as a crash. */
   private stopping = false;
 
@@ -334,6 +336,7 @@ export class CoreProcessHost implements CoreHost {
     this.stopPromise = null;
     this.stopping = false;
     this.ready = false;
+    this.startupFailure = undefined;
 
     let child: ChildProcess;
 
@@ -637,6 +640,9 @@ export class CoreProcessHost implements CoreHost {
         for (const listener of [...this.frameListeners]) listener(message);
         return;
       case "status":
+        if (!this.ready && message.failure?.kind === "start-failed") {
+          this.startupFailure = message.failure.detail;
+        }
         for (const listener of [...this.statusListeners]) listener(message);
         return;
       case "log":
@@ -681,11 +687,11 @@ export class CoreProcessHost implements CoreHost {
     const detail = `the core child exited (code ${String(code)}, signal ${String(signal)})`;
 
     this.failAllPending("DISCONNECTED", detail);
-    this.rejectReadyWaiters(new CoreHostError("START_FAILED", detail));
+    this.rejectReadyWaiters(new CoreHostError("START_FAILED", this.startupFailure ?? detail));
 
     // An unexpected exit is a runtime failure the shell has to show. A requested
     // stop is not, and reporting it as one would flash a failure page on quit.
-    if (!wasStopping) {
+    if (!wasStopping && this.startupFailure === undefined) {
       for (const listener of [...this.statusListeners]) {
         listener({ phase: "failed", failure: { kind: "crash", detail } });
       }

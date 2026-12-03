@@ -499,6 +499,25 @@ process.on("message", (message) => {
     expect(frames).toHaveLength(1);
   });
 
+  it("keeps a start failure reported by the child when it exits", async () => {
+    const child = makeChild(`
+process.on("message", (message) => {
+  if (message.kind !== "init") return;
+  process.send({ kind: "status", phase: "failed", failure: {
+    kind: "start-failed", detail: "The engine home is held."
+  } }, () => process.exit(1));
+});
+`);
+    const host = hostFor(child);
+    const failures: string[] = [];
+    host.onStatus((state) => {
+      if (state.failure) failures.push(state.failure.kind);
+    });
+
+    await expect(host.start(INIT)).rejects.toThrow("The engine home is held.");
+    expect(failures).toEqual(["start-failed"]);
+  });
+
   it("reports an unexpected exit as a crash and a requested stop as nothing", async () => {
     const crashing = makeChild(`
 process.on("message", (message) => {

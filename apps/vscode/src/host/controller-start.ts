@@ -309,7 +309,9 @@ export function createControllerStart(deps: ControllerStartDeps): ControllerStar
       const detail = error instanceof Error ? error.message : String(error);
 
       log.failure("CORE_START_FAILED", error);
-      report("failed", { kind: "start-failed", detail });
+      if (deps.lastStatus()?.failure?.detail !== detail) {
+        report("failed", { kind: "start-failed", detail });
+      }
 
       return false;
     }
