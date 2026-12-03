@@ -97,6 +97,7 @@ import {
 } from "./settings-io.js";
 import { wireBridge, type BridgeWiring } from "./bridge/wire.js";
 import type { LayoutWiring } from "./layout/wiring.js";
+import { retryDeferredLayoutMigration } from "./layout/migration-retry.js";
 import { createPrefsWiring, type PrefsWiring } from "./prefs/wiring.js";
 import { COMMAND_UNAVAILABLE, type CommandLifecycle } from "./command/lifecycle.js";
 import { createShellServices, serviceDeps } from "./services.js";
@@ -814,6 +815,7 @@ async function main(): Promise<void> {
     userData,
     ipc: ipcMain,
     host: bridgeWiring,
+    migrateRailPreferences: async (value) => prefsWiring?.migrateRails(value) ?? false,
     log: (code, detail) => logger?.info(code, detail),
   });
   [layoutWiring, commandLifecycle] = [services.layout, services.command];
@@ -856,7 +858,7 @@ async function main(): Promise<void> {
   mainWindow = await createWindow(!app.isPackaged || devtoolsAllowed(), locale);
 
   mainWindow.setTitle(APP_NAME);
-
+  void retryDeferredLayoutMigration(layoutWiring, { log: logSupervision });
   logger.info("shell.ready", { locale, allowRoot });
 
   registerMainDiagnosticsIpc({

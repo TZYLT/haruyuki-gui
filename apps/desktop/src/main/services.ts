@@ -431,6 +431,10 @@ export function withContextWrites(
 
 /** Build the layout subsystem and the command channel around one bridge host. */
 export async function createShellServices(options: {
+  readonly migrateRailPreferences?: (value: {
+    readonly leftHidden?: boolean;
+    readonly rightHidden?: boolean;
+  }) => Promise<boolean>;
   readonly userData: string;
   readonly ipc: IpcMain;
   readonly host: BridgeWiring;
@@ -458,6 +462,9 @@ export async function createShellServices(options: {
       host: options.host,
       knownPageIds: PAGE_IDS,
       defaultDoc: DEFAULT_LAYOUT,
+      ...(options.migrateRailPreferences === undefined
+        ? {}
+        : { migrateRailPreferences: options.migrateRailPreferences }),
       log: options.log,
     });
   } catch (error: unknown) {
