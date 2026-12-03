@@ -36,9 +36,6 @@ export const CONTEXT_LIMIT_REQUEST_ID_LIMIT = 128;
 /** The longest conversation id this family accepts. */
 export const CONTEXT_LIMIT_ID_LIMIT = 256;
 
-/** The largest window a request may name; a larger number is a page bug. */
-export const CONTEXT_LIMIT_MAX_TOKENS = Number.MAX_SAFE_INTEGER;
-
 /** One window write, as the host read it from an untrusted message. */
 export interface ContextLimitRequestMessage {
   readonly kind: typeof CONTEXT_LIMIT_REQUEST_KIND;
@@ -69,9 +66,6 @@ export interface ContextLimitResultMessage {
   /** What the host did with the write; narrowed on arrival. */
   readonly outcome: ContextLimitWriteResult;
 }
-
-/** Both messages this family carries. */
-export type PanelContextLimitMessage = ContextLimitRequestMessage | ContextLimitResultMessage;
 
 /** @param value any value @returns whether it is a non-array object */
 function record(value: unknown): Record<string, unknown> | null {

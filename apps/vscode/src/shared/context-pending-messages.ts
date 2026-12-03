@@ -67,9 +67,6 @@ export interface ContextPendingResultMessage {
   readonly answer: ContextPendingReply;
 }
 
-/** Both messages this family carries. */
-export type PanelContextPendingMessage = ContextPendingRequestMessage | ContextPendingResultMessage;
-
 /** @param value any value @returns whether it is a non-array object */
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value)
