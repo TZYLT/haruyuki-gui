@@ -25,6 +25,15 @@
  * spells those keys as `undefined`, which is the dock's documented "remove this
  * key": the merge drops an explicit `undefined`, and a page never sees one.
  *
+ * ## What a request never removes
+ *
+ * A tab's name is display data, not a destination. A request that names no title
+ * -- a focus from a surface that only knows the pair, or a page asking the frame
+ * for another view of the same conversation -- has not said the conversation is
+ * nameless, and removing the title would turn a named tab back into its fallback
+ * label the moment anything focused it. The name the tab already carries is
+ * therefore kept; a request that names a title of its own still replaces it.
+ *
  * ## Why equal params are still delivered
  *
  * Whether a request that repeats the previous params should move the reader is
@@ -55,6 +64,16 @@ export type ReopenablePanel = {
 };
 
 /**
+ * The params a re-open request never removes.
+ *
+ * `title` is the name the tab draws, not a place inside the page. A request that
+ * names no title has said nothing about the conversation's name, so the frame
+ * keeps the one the tab already shows. Everything else the request omits is a
+ * destination the reader has left, and is removed as before.
+ */
+const CARRIED_PARAMS: readonly string[] = ["title"];
+
+/**
  * The params an open instance should hold after a request.
  *
  * @param panel the instance being re-opened
@@ -71,6 +90,7 @@ function paramsOf(
   const previous = pageParamsOf(panel.params);
 
   for (const key of Object.keys(previous)) {
+    if (CARRIED_PARAMS.includes(key)) continue;
     if (!Object.hasOwn(next, key)) next[key] = undefined;
   }
 

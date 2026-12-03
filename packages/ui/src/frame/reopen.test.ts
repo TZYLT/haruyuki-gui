@@ -100,6 +100,49 @@ describe("reopenInstance", () => {
     });
   });
 
+  it("keeps the name a tab already carries when the request names none", () => {
+    const open = panel(
+      "conversation-1",
+      { conversationId: "conv-1", title: "Release notes", split: true },
+      "conversation",
+    );
+
+    reopenInstance(open, "conversation", { conversationId: "conv-1", compaction: "preview" });
+
+    expect(open.api.updateParameters).toHaveBeenCalledTimes(1);
+    const next = open.api.updateParameters.mock.calls[0]?.[0] ?? {};
+
+    // A title is display data, not a destination: a request that names none has
+    // not said the conversation is nameless, so it must not be marked for
+    // removal. `toHaveBeenCalledWith` ignores an `undefined` value; `hasOwn` is
+    // what proves the frame did not hand the dock a removal.
+    expect(Object.hasOwn(next, "title")).toBe(false);
+    // Everything else keeps the rule this module already had: the split view is
+    // a destination the request left behind.
+    expect(next["split"]).toBeUndefined();
+    expect(next).toMatchObject({
+      pageId: "conversation",
+      conversationId: "conv-1",
+      compaction: "preview",
+    });
+  });
+
+  it("hands a request's own name over the one the tab carries", () => {
+    const open = panel(
+      "conversation-1",
+      { conversationId: "conv-1", title: "Old name" },
+      "conversation",
+    );
+
+    reopenInstance(open, "conversation", { conversationId: "conv-1", title: "New name" });
+
+    expect(open.api.updateParameters).toHaveBeenCalledWith({
+      pageId: "conversation",
+      conversationId: "conv-1",
+      title: "New name",
+    });
+  });
+
   it("still focuses an instance whose host cannot replace params", () => {
     const setActive = vi.fn();
     const open: ReopenablePanel = { params: { pageId: "context" }, api: { setActive } };
