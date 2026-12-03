@@ -155,9 +155,6 @@ export type CommandSupportMap = {
   readonly [name in CommandName]?: CommandSupport;
 };
 
-/** Nothing known yet, which is the state before the first status frame. */
-export const UNKNOWN_COMMAND_SUPPORT: CommandSupportMap = {};
-
 /**
  * Turn the narrowed states into the availability the parser and menu read.
  *
@@ -189,15 +186,6 @@ export function availabilityFromSupport(support: CommandSupportMap): CommandAvai
 
   return UNKNOWN_COMMAND_AVAILABILITY;
 }
-
-/**
- * Why a slash input did not become a runnable command.
- *
- * The display layer maps exactly this set; it is exported so that layer cannot
- * quietly invent a fourth code, and so a test can assert every member is
- * reachable.
- */
-export type CommandRefusalReason = "param-not-allowed" | "unknown-command" | "command-unavailable";
 
 /**
  * The command table delivered by this build, in menu order.
