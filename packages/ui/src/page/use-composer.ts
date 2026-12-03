@@ -17,7 +17,10 @@
  *   arrives, and the turn may still emit usage or a closing row afterwards. A
  *   reader who is told "stopped" and then sees text keep arriving has been lied
  *   to, so the state changes when the turn ends, and the button simply says the
- *   request was sent in the meantime.
+ *   request was sent in the meantime. The request's own notice is cleared at
+ *   that same moment: the composer shows a notice in preference to the state, so
+ *   a notice left behind would keep saying the turn was still answering over a
+ *   turn that had already stopped.
  *
  * Why a failed send keeps the text
  *   The draft is the page's, this module only reports what happened. The hook
@@ -58,14 +61,14 @@ export interface ComposerController {
 
 /** How a caller's send attempt ended, from the engine's point of view. */
 export type SendOutcome =
-  | { readonly kind: "accepted" }
+  | { readonly kind: "accepted"; readonly retainDraft?: boolean }
   /**
    * The engine took it but will run it later.
    *
    * The draft is still cleared: the engine owns the text now, and keeping it
    * would let the same sentence be sent twice.
    */
-  | { readonly kind: "queued" }
+  | { readonly kind: "queued"; readonly retainDraft?: boolean }
   | { readonly kind: "failed"; readonly reason: string };
 
 /** Props of {@link useComposerState}. */
@@ -128,8 +131,13 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
     async (text: string): Promise<boolean> => {
       // A second Enter while the first is in flight is the same intent twice, not
       // two messages. The box is already disabled; this covers the frame between
-      // the keystroke and the state update.
-      if (phase.current === "sending" || phase.current === "streaming") return false;
+      // the keystroke and the state update. The value is read once into a local so
+      // the compiler's narrowing describes this test rather than what the ref may
+      // hold after the send: `enter` moves it behind a callback, and a turn frame
+      // can move it while the reply is in flight.
+      const startingPhase = phase.current;
+
+      if (startingPhase === "sending" || startingPhase === "streaming") return false;
 
       enter("sending");
       setError(null);
@@ -145,19 +153,31 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
       }
 
       if (outcome.kind === "failed") {
-        enter("idle");
+        // The failure is always reported -- it is a fact about the send, not
+        // about the turn -- but only the `sending` this call started is this
+        // call's to end. A turn frame that arrived while the reply was in flight
+        // has already published a newer state, and the reply may not overwrite
+        // it with the idle it started from.
+        if (phase.current === "sending") enter("idle");
         setError(outcome.reason);
         setFailedText(text);
 
         return false;
       }
 
-      if (outcome.kind === "queued") setNotice("queued");
-
       // Back to idle, not to streaming: the turn starting is the engine's fact,
       // reported through `turnStarted`. A send it accepted and then never ran is
       // not an answer in progress, and the button would offer "stop" for nothing.
-      enter("idle");
+      //
+      // Only while this call still owns the state: `turnStarted` can arrive
+      // before the acknowledgement, because a frame is not queued behind the
+      // reply to the send that caused it. Clearing "streaming" then would drop
+      // the stop button and unlock the box while the turn is still running, and
+      // the "queued" notice would claim the message is waiting while it runs.
+      if (phase.current === "sending") {
+        if (outcome.kind === "queued") setNotice("queued");
+        enter("idle");
+      }
 
       return true;
     },
@@ -204,11 +224,34 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
       enter("streaming");
     },
     turnEnded() {
+      // Read once: the latch is about the turn that is ending now, and every
+      // decision below belongs to that same answer.
+      const asked = askedToStop.current;
+
+      // The request expired with the turn. "stopping" says an abort was asked
+      // for and the answer may still arrive; once the turn has ended there is
+      // nothing left to arrive, and the composer's hint prefers a notice over
+      // the state -- so leaving the notice here kept the "still answering"
+      // sentence on screen over a turn that had stopped, and the "stopped"
+      // sentence the state owns could never be reached. Handing the hint back
+      // to the state is the fix, not a second sentence: `null` reaches the
+      // page's own wording for the state, which is the same fact.
+      //
+      // Only the stop request is cleared. A queued or approval notice was not
+      // about this abort, and this transition never decided those.
+      if (asked) setNotice((current) => (current === "stopping" ? null : current));
+
       // Only a turn the reader actually asked to stop ends as "stopped". A turn
       // that ran to its own end is not a stop, and reporting one as a stop tells
       // the reader their click caused something it did not.
-      if (phase.current === "streaming") {
-        enter(askedToStop.current ? "stopped" : "idle");
+      //
+      // `sending` is included because a turn can start and end while the reply to
+      // the send that caused it is still in flight. That reply is older news and
+      // is guarded the same way, so trusting it to end the state would leave the
+      // box in `sending` -- no stop button, no send button -- until it lands, or
+      // for good if it never does. There is no turn left to be sending to.
+      if (phase.current === "streaming" || phase.current === "sending") {
+        enter(asked ? "stopped" : "idle");
       }
 
       askedToStop.current = false;

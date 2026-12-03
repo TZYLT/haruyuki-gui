@@ -127,6 +127,7 @@ export interface ComposerProps {
    * reader can see which one that is.
    */
   readonly locked?: boolean;
+  readonly hasAttachments?: boolean;
   /**
    * Why the last attempt failed, in the engine's own words.
    *
@@ -248,7 +249,7 @@ export function Composer(props: ComposerProps): ReactElement {
   const shown = composingText ?? text;
 
   const busy = props.state === "sending" || props.state === "streaming";
-  const canSend = !locked && text.trim() !== "" && !busy;
+  const canSend = !locked && (text.trim() !== "" || props.hasAttachments === true) && !busy;
   const streaming = props.state === "streaming";
   const canStop = streaming && !locked;
 
@@ -452,6 +453,8 @@ export function Composer(props: ComposerProps): ReactElement {
     // `compositionend` afterwards. Without this line that text was dropped and
     // the box fell back to the old draft -- the candidate closed and nothing was
     // inserted.
+    const wasComposing = composing.current;
+
     composing.current = false;
     setComposingText(null);
 
@@ -465,6 +468,11 @@ export function Composer(props: ComposerProps): ReactElement {
 
     committed.current = null;
     props.onChange(next);
+
+    // The reverse order some builds deliver: the commit arrived here first and
+    // the `compositionend` follows it. Recording what this change carried lets
+    // that event recognise the same keystroke instead of writing it again.
+    if (wasComposing) committed.current = next;
   };
 
   /**
@@ -490,15 +498,25 @@ export function Composer(props: ComposerProps): ReactElement {
     // Some builds commit the final text with the composition's last input event
     // rather than with one after it, and some report the box's *old* value here
     // (the commit arrives in the input that follows). Flushing what is really in
-    // the box, and comparing against what was committed, covers both: the
-    // following input is then either equal -- and skipped as the same keystroke
-    // -- or the only carrier of the text, and it is written.
+    // the box, and comparing against what was committed, covers both: the other
+    // half of the keystroke is then either equal -- and skipped as the same one
+    // -- or the only carrier of the text, and it writes it.
     const next = event.currentTarget.value;
 
-    if (next !== text && next !== "") {
-      committed.current = next;
-      props.onChange(next);
+    // The commit already went through as a change: this is the same keystroke,
+    // and writing it here would be the second write of one candidate.
+    if (committed.current === next) {
+      committed.current = null;
+
+      return;
     }
+
+    // Nothing was chosen: a composition the reader cancelled ends with the box
+    // where it started, and an empty box carries no text to write.
+    if (next === text || next === "") return;
+
+    committed.current = next;
+    props.onChange(next);
   };
 
   const hint =
@@ -562,6 +580,9 @@ export function Composer(props: ComposerProps): ReactElement {
           onKeyDown={onKeyDown}
           onCompositionStart={() => {
             composing.current = true;
+            // A new composition is a new commit: whatever the last one recorded
+            // as "already written" no longer describes this keystroke.
+            committed.current = null;
             setComposingText(input.current?.value ?? text);
           }}
           onCompositionEnd={onCompositionEnd}
