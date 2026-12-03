@@ -10,12 +10,13 @@ interface WorkspaceRuntimeOptions {
   readonly connection: () => WorkspaceConnection;
   readonly connect: (retry?: boolean) => Promise<void>;
   readonly available: () => boolean;
-  readonly core: Pick<CoreHost, "invoke" | "onFrame">;
+  readonly core: Pick<CoreHost, "invoke" | "onFrame" | "sessionRequest">;
   readonly log: Pick<ShellLog, "failure">;
 }
 
 interface WorkspaceRuntimeAssembly extends WorkspaceRuntime {
   notify(): void;
+  agentCreated(agentId: string): void;
   dispose(): void;
 }
 
@@ -23,6 +24,15 @@ const unavailable: CommandReply = { ok: false, code: "COMMAND_CHANNEL_UNAVAILABL
 
 export function createWorkspaceRuntime(options: WorkspaceRuntimeOptions): WorkspaceRuntimeAssembly {
   const listeners = new Set<() => void>();
+  const agentListeners = new Set<(agentId: string) => void>();
+
+  function readyFor(home: string, connection: WorkspaceConnection): boolean {
+    return (
+      options.available() &&
+      connection.phase === "connected" &&
+      (connection.home === home || (isAbsolute(home) && connection.home === canonicalHomeKey(home)))
+    );
+  }
 
   return {
     connection: options.connection,
@@ -32,13 +42,7 @@ export function createWorkspaceRuntime(options: WorkspaceRuntimeOptions): Worksp
     },
     async invoke(home, call) {
       const before = options.connection();
-      if (
-        !options.available() ||
-        before.phase !== "connected" ||
-        (before.home !== home && (!isAbsolute(home) || before.home !== canonicalHomeKey(home)))
-      ) {
-        return unavailable;
-      }
+      if (!readyFor(home, before)) return unavailable;
 
       const reply = await options.core.invoke(call);
       const after = options.connection();
@@ -49,10 +53,19 @@ export function createWorkspaceRuntime(options: WorkspaceRuntimeOptions): Worksp
         ? reply
         : unavailable;
     },
+    sessionRequest(home, payload) {
+      return readyFor(home, options.connection()) && options.core.sessionRequest(payload);
+    },
     onConnectionChanged(listener) {
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
+      };
+    },
+    onAgentCreated(listener) {
+      agentListeners.add(listener);
+      return () => {
+        agentListeners.delete(listener);
       };
     },
     onFrame(listener) {
@@ -69,8 +82,18 @@ export function createWorkspaceRuntime(options: WorkspaceRuntimeOptions): Worksp
         }
       }
     },
+    agentCreated(agentId) {
+      for (const listener of [...agentListeners]) {
+        try {
+          listener(agentId);
+        } catch (error) {
+          options.log.failure("WORKSPACE_AGENT_LISTENER_FAILED", error);
+        }
+      }
+    },
     dispose() {
       listeners.clear();
+      agentListeners.clear();
     },
   };
 }

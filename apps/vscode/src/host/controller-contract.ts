@@ -205,7 +205,9 @@ export interface WorkspaceRuntime {
   connection(): WorkspaceConnection;
   connect(retry?: boolean): Promise<WorkspaceConnection>;
   invoke(home: string, call: CommandCall): Promise<CommandReply>;
+  sessionRequest(home: string, payload: string): boolean;
   onConnectionChanged(listener: () => void): () => void;
+  onAgentCreated(listener: (agentId: string) => void): () => void;
   onFrame(
     listener: (frame: Parameters<FrameListener>[0], connection: WorkspaceConnection) => void,
   ): () => void;
@@ -213,6 +215,9 @@ export interface WorkspaceRuntime {
 
 export interface WorkspaceController extends Controller {
   readonly workspace: WorkspaceRuntime;
+  loadedHomePath(): Promise<string>;
+  panelHost(): PanelHost;
+  openConversationSettings(home: string, agentId: string, conversationId: string): void;
 }
 
 export interface Controller {

@@ -25,9 +25,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 
-import type { CoreHost } from "../core-host.js";
+import type { CoreHost, StatusListener } from "../core-host.js";
 import { createController, type ControllerOptions } from "../controller.js";
 import type { PanelHost, PanelLink, PanelLinkFactory } from "../panel.js";
+import { createStatusBar } from "../status.js";
 import { TESTED_ENGINE_VERSION } from "../../shared/version.js";
 
 /** Temp roots created by a case, removed afterwards. */
@@ -128,10 +129,10 @@ function createHarness(answers: Record<string, CommandReply>): Harness {
     throw new Error("the link factory was not installed");
   };
 
+  const statusListeners = new Set<StatusListener>();
   const core: CoreHost = {
     async start(): Promise<void> {
-      // The child is already running as far as this suite is concerned: the
-      // resolution below is what the assembly does once `start` returned.
+      for (const listener of statusListeners) listener({ phase: "ready" });
     },
     async invoke(call: CommandCall): Promise<CommandReply> {
       calls.push(call.capability);
@@ -154,8 +155,11 @@ function createHarness(answers: Record<string, CommandReply>): Harness {
     onFrame(): () => void {
       return () => undefined;
     },
-    onStatus(): () => void {
-      return () => undefined;
+    onStatus(listener): () => void {
+      statusListeners.add(listener);
+      return () => {
+        statusListeners.delete(listener);
+      };
     },
     onLog(): () => void {
       return () => undefined;
@@ -187,11 +191,10 @@ function createHarness(answers: Record<string, CommandReply>): Harness {
       show: () => undefined,
       droppedLines: 0,
     },
-    status: {
-      state: "inactive",
-      set(): void {},
-      apply(): void {},
-    } as never,
+    status: createStatusBar({
+      item: { text: "", tooltip: undefined, command: undefined, show() {}, hide() {} },
+      locale: "en",
+    }),
     createPanel: (factory) => {
       createLink = factory;
 

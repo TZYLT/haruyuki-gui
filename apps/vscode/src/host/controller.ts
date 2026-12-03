@@ -65,6 +65,7 @@ import {
   createBindFence,
   createSettingsCoordinator,
   selectedConversation,
+  type SettingsScope,
 } from "./settings-coordinator.js";
 import { createSecureInboundAnswerer } from "./secrets.js";
 import { createWorkspaceActionFence } from "./workspace-conversation-action-fence.js";
@@ -280,9 +281,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
   let phase: Phase = "idle";
   let starting: Promise<void> | null = null;
 
-  /** The settings page's pair/generation; the generation is monotonic per start. */
-  /** The explicitly opened conversation; settings follows it, not the primary. */
-  let explicitConversation: { agentId: string; conversationId: string } | null = null;
+  let explicitConversation: SettingsScope | null = null;
 
   const settings = createSettingsCoordinator({
     core,
@@ -292,6 +291,16 @@ export function createController(options: ControllerOptions): WorkspaceControlle
         : (explicitConversation ?? conversation.identity),
     prefs,
   });
+
+  function selectSettingsTarget(next: SettingsScope | null): void {
+    if (
+      next?.agentId === explicitConversation?.agentId &&
+      next?.conversationId === explicitConversation?.conversationId
+    )
+      return;
+    explicitConversation = next;
+    settings.notify();
+  }
 
   /** Whether a child is running; `phase` only records that a start was attempted. */
   let coreStarted = false;
@@ -463,6 +472,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
         agentId,
         conversationId: "default",
       });
+      workspace.agentCreated(agentId);
     },
   );
 
@@ -643,8 +653,18 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     workspace,
     onConversationChanged: conversation.subscribe,
     activeConversation: () => panel?.activeConversation?.(),
+    panelHost: () => (panel ??= options.createPanel(link)),
+    openConversationSettings(home, agentId, conversationId) {
+      if (homeTransition || isClosed() || home !== workspace.connection().home) return;
+      selectSettingsTarget({ agentId, conversationId });
+      controllerHandle.open("settings");
+    },
 
     homePath: () => activeHome,
+    loadedHomePath: async () => {
+      await ensureHomeLoaded();
+      return activeHome;
+    },
 
     async inspectHomes(pickedHome?: string): Promise<HomeDiscovery> {
       await ensureHomeLoaded();
@@ -902,27 +922,11 @@ export function createController(options: ControllerOptions): WorkspaceControlle
       // selection and status.
       if (homeTransition && pageId === "conversation") return;
 
-      // An explicitly opened conversation becomes settings' hand-off pair; a
-      // default open clears it so the feed's primary pair is used again.
-      if (pageId === "conversation") {
-        const next = selectedConversation(params);
+      if (pageId === "conversation") selectSettingsTarget(selectedConversation(params));
+      const host = controllerHandle.panelHost();
+      const openHome = pageId === "conversation" || pageId === "context" ? servedHome() : undefined;
 
-        if (
-          next?.agentId !== explicitConversation?.agentId ||
-          next?.conversationId !== explicitConversation?.conversationId
-        ) {
-          explicitConversation = next;
-          settings.notify();
-        }
-      }
-
-      // The panel first, always: its outbox must exist before the child emits.
-      panel ??= options.createPanel(link);
-
-      const openHome = pageId === "conversation" ? servedHome() : undefined;
-
-      if (column === undefined) panel.open(pageId, params, undefined, openHome);
-      else panel.open(pageId, params, column, openHome);
+      host.open(pageId, params, column, openHome);
 
       void startForEntry();
     },
