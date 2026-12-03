@@ -1,0 +1,507 @@
+/* The workspace rails' layout only: colours and spacings come from the design
+   tokens the frame already maps, so this file adds no palette of its own.
+
+   One box is stated in pixels on purpose. The drop preview is 24px tall: it is
+   the one piece of feedback a pointer drag gets, and a token that happens to be
+   24px today would silently shrink the hint the day the scale is retuned. The
+   rail's own width is behaviour (200-280px, clamped in the component) and is set
+   inline from that clamp. Everything else here is spacing, borders and the boxes
+   the card list needs. */
+
+/* One edge: the rail itself, the strip that can collapse it, and (while a card
+   is dragged over a hidden rail) the preview band on that strip. The slot is
+   never width-constrained by the rail's width, so the strip survives hiding. */
+.hz-workspace-rail-slot {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: stretch;
+  min-height: 0;
+  background: var(--ui-color-surface-2);
+}
+
+/* Hiding is width 0 and no contents; the strip beside it is the way back.
+   `overflow: hidden` keeps a zero-width rail from painting into the centre. */
+.hz-workspace-rail {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: row;
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-inline-end: 1px solid var(--ui-color-neutral-3);
+}
+
+.hz-workspace-rail[data-side="right"] {
+  border-inline-end: 0;
+  border-inline-start: 1px solid var(--ui-color-neutral-3);
+}
+
+.hz-workspace-rail__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--ui-space-2);
+  overflow: auto;
+}
+
+.hz-workspace-rail__cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hz-workspace-rail__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-1);
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-2);
+  background: var(--ui-color-surface-1);
+}
+
+.hz-workspace-rail__card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 30px;
+  gap: var(--ui-space-1);
+  padding-inline: var(--ui-space-1);
+}
+
+/* The heading holds the card's title and the grip button inside it is the drag
+   handle and the keyboard reorder control. The heading supplies the flex-item
+   sizing and the type; the button paints nothing -- a grip that painted itself
+   would be a second border inside every card -- and only adds the grab cursor
+   and the focus ring to what the pointer and the keyboard target. */
+.hz-workspace-rail__card-grip {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: grab;
+}
+
+.hz-workspace-rail__card-grip:active {
+  cursor: grabbing;
+}
+
+.hz-workspace-rail__card-grip:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.hz-workspace-rail__card-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* One small move control per card: the side change. Collapse, hide and
+   open-as-page stay beside it; the drag handle carries order. */
+.hz-workspace-rail__card-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.hz-workspace-rail__card-action {
+  box-sizing: border-box;
+  min-width: 20px;
+  min-height: 20px;
+  padding: 0 2px;
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-1);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.hz-workspace-rail__card-action:hover:not(:disabled) {
+  border-color: var(--ui-color-neutral-3);
+  background: var(--ui-color-surface-3);
+}
+
+.hz-workspace-rail__card-action:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.hz-workspace-rail__card-action:focus-visible,
+.hz-workspace-rail__handle:focus-visible,
+.hz-workspace-rail__hidden-restore:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
+}
+
+.hz-workspace-rail__card-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-width: 0;
+}
+
+/* The card list is the preview's coordinate origin, and the preview itself is
+   painted out of flow: a band in the flow would push the following cards down
+   and change the midlines the next pointer move is compared against. It is
+   `aria-hidden` because the layout change itself is what a screen reader hears. */
+.hz-workspace-rail__cards-wrap {
+  position: relative;
+}
+
+.hz-workspace-rail__drop-preview {
+  box-sizing: border-box;
+  border: 1px dashed var(--ui-color-accent-1);
+  border-radius: var(--ui-radius-1);
+  background: var(--ui-color-surface-3);
+  pointer-events: none;
+}
+
+/* A hidden rail has no card positions to point between, so its preview marks
+   the strip itself: the card joins that rail's end and nothing is shown that
+   pretends a card is being reordered there. */
+.hz-workspace-rail__strip-preview {
+  z-index: 3;
+  box-sizing: border-box;
+  border: 1px dashed var(--ui-color-accent-1);
+  background: var(--ui-color-surface-3);
+  pointer-events: none;
+}
+
+.hz-workspace-rail__empty {
+  margin: 0;
+  font-size: 12px;
+  opacity: 0.6;
+}
+
+.hz-workspace-rail__hidden {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  padding-top: var(--ui-space-1);
+  border-top: 1px solid var(--ui-color-neutral-3);
+}
+
+.hz-workspace-rail__hidden-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.7;
+}
+
+.hz-workspace-rail__hidden-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hz-workspace-rail__hidden-restore {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* The strip sits beside the rail, never inside it, so hiding a rail cannot hide
+   the way back. It is a real button, not a painted arrow. */
+.hz-workspace-rail__handle {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  width: 16px;
+  min-height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 9px;
+  cursor: pointer;
+  opacity: 0.6;
+}
+
+.hz-workspace-rail__handle:hover {
+  opacity: 1;
+  background: var(--ui-color-surface-3);
+}
+
+.hz-workspace-rail__resize {
+  position: absolute;
+  z-index: 2;
+  inset-block: 0;
+  width: 5px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.hz-workspace-rail-slot[data-side="left"] .hz-workspace-rail__resize {
+  inset-inline-end: 0;
+}
+
+.hz-workspace-rail-slot[data-side="right"] .hz-workspace-rail__resize {
+  inset-inline-start: 0;
+}
+
+.hz-workspace-rail__resize:hover,
+.hz-workspace-rail__resize:focus-visible {
+  background: var(--ui-color-accent-1);
+  outline: none;
+}
+
+.workspace-agent-header,
+.hz-workspace-conversation-list {
+  display: grid;
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-1);
+}
+
+.workspace-agent-header__title,
+.hz-workspace-conversation-list__empty p,
+.workspace-agent-header__status {
+  margin: 0;
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+}
+
+.workspace-agent-header__identity {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ui-space-1);
+  padding-block: var(--ui-space-1);
+  border-block-end: 1px solid var(--ui-color-neutral-3);
+}
+
+.workspace-agent-header__text {
+  display: grid;
+  min-width: 0;
+  gap: var(--ui-space-1);
+  overflow-wrap: anywhere;
+}
+
+.workspace-agent-header__icon {
+  flex: none;
+}
+
+.workspace-agent-header__name {
+  margin: 0;
+  font-size: var(--ui-font-size-3);
+  font-weight: 600;
+}
+
+.workspace-agent-header__description {
+  margin: 0;
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+}
+
+.hz-workspace-conversation-list__rows,
+.hz-workspace-conversation-list__skeleton {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hz-workspace-conversation-list__row,
+.hz-workspace-conversation-list__legacy,
+.hz-workspace-conversation-list__action,
+.workspace-agent-header__retry {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  width: 100%;
+  min-height: 30px;
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-1);
+  background: transparent;
+  color: var(--ui-color-neutral-1);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.hz-workspace-conversation-list__row:hover,
+.hz-workspace-conversation-list__legacy:hover,
+.hz-workspace-conversation-list__action:hover {
+  background: var(--ui-color-surface-3);
+}
+
+.hz-workspace-conversation-list__title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hz-workspace-conversation-list__marker {
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+}
+
+.hz-workspace-conversation-list__action {
+  margin-block-start: var(--ui-space-1);
+  border-color: var(--ui-color-neutral-3);
+}
+
+/* ------------------------------------------------- top bar agent switcher -- */
+
+/* The workspace's current agent, in the top bar's left cluster. The card is the
+   button that opens the switcher and the panel under it is the agent list -- the
+   bar is an agent control only; conversations live on the rail. */
+.hz-workspace-agent-switcher {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.hz-workspace-agent-switcher__card {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  min-height: 28px;
+  max-width: 320px;
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-1);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.hz-workspace-agent-switcher__card:hover,
+.hz-workspace-agent-switcher__card[aria-expanded="true"] {
+  background: var(--ui-color-surface-3);
+}
+
+.hz-workspace-agent-switcher__card:focus-visible,
+.hz-workspace-agent-switcher__panel button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+.hz-workspace-agent-switcher__icon {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.hz-workspace-agent-switcher__text {
+  display: grid;
+  min-width: 0;
+}
+
+.hz-workspace-agent-switcher__name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hz-workspace-agent-switcher__description {
+  overflow: hidden;
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hz-workspace-agent-switcher__chevron {
+  flex: 0 0 auto;
+  opacity: 0.6;
+}
+
+.hz-workspace-agent-switcher__status {
+  margin: 0;
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+}
+
+.hz-workspace-agent-switcher__panel {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  width: 300px;
+  max-height: 60vh;
+  padding: var(--ui-space-2);
+  overflow: auto;
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-2);
+  background: var(--ui-color-surface-1);
+  box-shadow: 0 8px 24px var(--ui-color-shadow);
+}
+
+.hz-workspace-agent-switcher__agents {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hz-workspace-agent-switcher__agent,
+.hz-workspace-agent-switcher__action {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  width: 100%;
+  min-height: 28px;
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-1);
+  background: transparent;
+  color: var(--ui-color-neutral-1);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.hz-workspace-agent-switcher__agent[aria-pressed="true"] {
+  border-color: var(--ui-color-neutral-3);
+  background: var(--ui-color-surface-3);
+  font-weight: 600;
+}
+
+.hz-workspace-agent-switcher__agent:hover,
+.hz-workspace-agent-switcher__action:hover {
+  background: var(--ui-color-surface-3);
+}
+
+.hz-workspace-agent-switcher__failure {
+  margin: 0;
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+}
