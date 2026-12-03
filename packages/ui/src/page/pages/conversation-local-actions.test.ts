@@ -359,3 +359,30 @@ describe("runLocalAction: the rows that were already here", () => {
     expect(seams.clearDraft).not.toHaveBeenCalled();
   });
 });
+
+describe("runLocalAction: the pair the reading commands open with", () => {
+  it("carries the page's own agent beside the conversation", () => {
+    const openPage = vi.fn();
+    const seams = seamsOf({ agentId: "agent-b", openPage });
+
+    expect(runLocalAction("usage-section", seams)).toEqual({ kind: "done" });
+    // Agent B's pane opened agent B's `default`; the page it opens must be
+    // scoped by the pair, not by the window's agent.
+    expect(openPage).toHaveBeenCalledWith("context", {
+      agentId: "agent-b",
+      conversationId: "conv-1",
+      section: "usage",
+    });
+  });
+
+  it("omits the agent when the page cannot name one", () => {
+    const openPage = vi.fn();
+    const seams = seamsOf({ agentId: null, openPage });
+
+    runLocalAction("context-page", seams);
+
+    // No agent is not "the window's agent": naming one here would bind the
+    // opened page to a conversation that may belong to somebody else.
+    expect(openPage).toHaveBeenCalledWith("context", { conversationId: "conv-1" });
+  });
+});

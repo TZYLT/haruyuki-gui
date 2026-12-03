@@ -51,6 +51,14 @@ import {
 export interface LocalActionCallOptions {
   /** The conversation the reader typed into, or `null` before one exists. */
   readonly conversationId: string | null;
+  /**
+   * The agent that owns it, when the page can name one.
+   *
+   * Threaded to the one action that opens a page bound to this conversation: a
+   * page that names only the id would be resolved against the window's agent,
+   * and two agents' implicit `default` conversations share that id.
+   */
+  readonly agentId?: string | null;
   /** The context-window write, when the host wired one. */
   readonly contextLimit?: ContextLimitTransport;
   /** Empty the box the command was typed into. */
@@ -208,6 +216,7 @@ export function useLocalActionCall(options: LocalActionCallOptions): LocalAction
   const pendingTransport = useConversationTransport().contextPending;
 
   const conversationId = options.conversationId;
+  const agentId = options.agentId ?? null;
   const contextLimit = options.contextLimit;
   const clearDraft = options.clearDraft;
   const openCommandMenu = options.openCommandMenu;
@@ -239,6 +248,7 @@ export function useLocalActionCall(options: LocalActionCallOptions): LocalAction
 
       const outcome = runLocalAction(action, {
         conversationId,
+        agentId,
         commandWords: words,
         // Deferred for the one action that answers later: see the header.
         clearDraft: () => {
@@ -297,6 +307,7 @@ export function useLocalActionCall(options: LocalActionCallOptions): LocalAction
     [
       clearDraft,
       contextLimit,
+      agentId,
       conversationId,
       onCompaction,
       openCommandMenu,

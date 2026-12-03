@@ -708,6 +708,7 @@ export function useConversationLive(
   // It owns the deferred clear because it owns the wait that decides it.
   const localCall = useLocalActionCall({
     conversationId,
+    agentId,
     ...(contextLimit === undefined ? {} : { contextLimit }),
     clearDraft,
     openCommandMenu: () => setOpenCommandMenuSignal((count) => count + 1),

@@ -179,6 +179,17 @@ export type LocalActionOutcome =
 export interface LocalActionSeams {
   /** The conversation the reader typed it into, or `null` before one exists. */
   readonly conversationId: string | null;
+  /**
+   * The agent that owns that conversation, when the page can name one.
+   *
+   * Absent and `null` are the same answer here -- "this page does not know" --
+   * and neither means "the window's agent". A page opened for another pane's
+   * conversation must carry that conversation's owner with it: the engine gives
+   * every agent an implicit conversation called `default`, so the id alone is
+   * not unique across owners, and a page that named only the id would be bound
+   * to whoever the window happens to show.
+   */
+  readonly agentId?: string | null;
   /** The page's own `openPage`; absent when the host has not wired one. */
   readonly openPage?: (pageId: string, params?: Record<string, unknown>) => void;
   /** Ask the host for a compaction; absent when that entry is not wired. */
@@ -248,7 +259,10 @@ export function runLocalAction(
 
   if (target === null || seams.openPage === undefined) return { kind: "none" };
 
-  seams.openPage(target.pageId, destinationParams(target.section, seams.conversationId));
+  seams.openPage(
+    target.pageId,
+    destinationParams(target.section, seams.conversationId, seams.agentId ?? null),
+  );
   seams.clearDraft();
 
   return { kind: "done" };
@@ -410,25 +424,57 @@ function reasonOf(error: unknown): string {
 }
 
 /**
+ * The params a context page is opened with: the pair, when the opener knows it.
+ *
+ * One shape for both openers -- the chip beside the reading and the reading
+ * commands -- so a host can never receive one of them with a pair and the other
+ * without. A conversation with no known owner travels as its id alone, which is
+ * the params shape this page had before the pair existed; the host resolves it
+ * as a legacy scope and does not fill the owner in from the window.
+ *
+ * @param conversationId the conversation to read, or `null` for the window's
+ * @param agentId the agent that owns it, or `null` when the opener cannot say
+ * @returns the params record, possibly empty
+ */
+export function contextPageParams(
+  conversationId: string | null,
+  agentId: string | null,
+): Record<string, unknown> {
+  const params: Record<string, unknown> = {};
+
+  if (conversationId === null) return params;
+
+  // The id first, so the pair reads as a pair. Both halves are required: an
+  // owner without a conversation names no page, and the window's pair is not
+  // this opener's to name.
+  params.conversationId = conversationId;
+
+  if (agentId !== null) params.agentId = agentId;
+
+  return params;
+}
+
+/**
  * The params a reading command hands the page it opens.
  *
  * The page contract's own channel: `openPage` takes a params record, the frame
  * persists it, and the page reads it back as `props.params`. The conversation id
- * binds the tab to the conversation the reader asked from; the section names the
- * part of the page to put in view and is absent for the page's ordinary first
- * view.
+ * and its owner bind the tab to the conversation the reader asked from; the
+ * section names the part of the page to put in view and is absent for the page's
+ * ordinary first view.
  *
  * @param section the section to put in view, or `null` for the default view
  * @param conversationId the conversation the reader asked from, or `null`
+ * @param agentId the agent that owns it, or `null` when the page cannot say
  * @returns the params record, possibly empty
  */
 function destinationParams(
   section: string | null,
   conversationId: string | null,
+  agentId: string | null,
 ): Record<string, unknown> {
-  const params: Record<string, unknown> = {};
+  const params = contextPageParams(conversationId, agentId);
 
-  if (conversationId !== null) params.conversationId = conversationId;
   if (section !== null) params.section = section;
 
   return params;
