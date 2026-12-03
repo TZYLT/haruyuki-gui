@@ -21,7 +21,15 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { LocaleProvider, settingsPage, type PageDefinition, type PageProps } from "@haruyuki/ui";
+import {
+  LocaleProvider,
+  SettingsPage,
+  SettingsPageProvider,
+  settingsPage,
+  type PageDefinition,
+  type PageProps,
+  type SettingsMainActions,
+} from "@haruyuki/ui";
 
 import { resetWebviewApi } from "../bridge.js";
 import { withSettingsHome } from "../settings-page-host.js";
@@ -43,6 +51,37 @@ const connectable = {
 };
 
 const agent = { id: "agent-a", name: "Memo" };
+
+/**
+ * The settings verbs the shared page reads on one route.
+ *
+ * Only the provider read is reached by these cases; the rest are present because
+ * the page's contract requires them, and each is a stub that would fail loudly
+ * if a route this file does not select started calling it.
+ */
+function mainActions(): SettingsMainActions {
+  const unused = async () => {
+    throw new Error("this route was not selected");
+  };
+
+  const actions: SettingsMainActions = {
+    readProviders: vi.fn(async () => ({ ok: true as const, value: [provider, connectable] })),
+    connectProvider: unused,
+    disconnectProvider: unused,
+    readModels: unused,
+    readAgents: vi.fn(async () => ({ ok: true as const, value: [agent] })),
+    createAgent: unused,
+    readAllowAllNotice: unused,
+    dismissAllowAllNotice: unused,
+    readSession: unused,
+    writeCwd: unused,
+    writeToolset: unused,
+    writePermissionMode: unused,
+    openComposer: vi.fn(),
+  };
+
+  return actions;
+}
 
 /** One answered document: what it posted, and helpers to answer its requests. */
 interface DocumentDouble {
@@ -153,6 +192,38 @@ describe("the settings host entry", () => {
     });
 
     expect(await screen.findByTestId("settings-home-current")).toBeTruthy();
+  });
+
+  it("draws the same state as a provider-only mount of the shared page", async () => {
+    const document = await mountDocument();
+
+    await document.answer("readProviders", { ok: true, value: [provider, connectable] });
+
+    const vscodeEntry = await screen.findByTestId("settings-page");
+
+    // The exchange above is this shell's real entry. The second mount is the
+    // shape the desktop host uses: the same shared page under one provider with
+    // the same data. One fixture, one expected state, both paths.
+    expect(within(vscodeEntry).getByText("DeepSeek")).toBeTruthy();
+    expect(
+      within(vscodeEntry).getByRole("button", { name: "OpenAI compatible: Connect" }),
+    ).toBeTruthy();
+
+    const desktopEntry = render(
+      <LocaleProvider locale="en">
+        <SettingsPageProvider
+          value={{ actions: { main: mainActions() }, scope: null, generation: 0 }}
+        >
+          <SettingsPage />
+        </SettingsPageProvider>
+      </LocaleProvider>,
+    );
+    const desktopRoot = await within(desktopEntry.container).findByTestId("settings-page");
+
+    expect(within(desktopRoot).getByText("DeepSeek")).toBeTruthy();
+    expect(
+      within(desktopRoot).getByRole("button", { name: "OpenAI compatible: Connect" }),
+    ).toBeTruthy();
   });
 
   it("reaches the editor's own settings through the native-setting action", async () => {
