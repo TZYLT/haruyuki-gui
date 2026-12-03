@@ -257,6 +257,13 @@ exists for it yet.
   tab follows the window it is in rather than the one before it.
 - **Shared drafts are bounded**, so a long session no longer holds every
   conversation it ever showed.
+- **The VS Code first-run guide keeps the engine-home controls.** With no agent
+  yet, the guide shows the current home and can adopt the terminal home or
+  choose another folder, alongside the editor's own Engine path and Notification
+  settings. The agent-list read that chooses the guide is bounded now, so a read
+  that never answers opens the ordinary settings page with the failure and a
+  retry instead of a loading line that looks like a hang. The ordinary grouped
+  page still has exactly one engine-home location, inside its Engine group.
 
 ### Removed
 
