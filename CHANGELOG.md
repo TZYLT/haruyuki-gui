@@ -154,8 +154,23 @@ exists for it yet.
   and the engine stay where they were, and a normal machine keeps the single
   launch it had.
 
+- **Desktop settings.** Navigate by app and engine, agent, or conversation.
+  Providers shows saved connections and lets you search the catalogue when
+  adding a connection. Choose an initial model when creating an agent.
+  Opening Settings from a conversation identifies it as the settings target.
+- **Desktop composer.** The row below the input offers model and reasoning
+  controls alongside the attachment button and context reading. The legacy
+  default conversation uses the agent model, and the picker identifies that
+  scope before applying changes.
+- **Desktop agent switcher.** The top bar uses the agent name on one line.
+  The dropdown labels its purpose and marks the selected agent.
+- **Desktop agent layouts.** Tabs, splits and sidebar arrangements are saved
+  for each agent in each engine home. A card's arrow points to its destination.
+
 ### Fixed
 
+- **Desktop first message.** Creating a conversation from the workspace
+  initializes a new agent's first conversation before opening the composer.
 - **Desktop settings.** The model list shows each model the engine offers once,
   rather than one row per reasoning-effort variant that reads the same. When the
   engine refuses a change, the screen shows the engine's reason instead of only
@@ -165,7 +180,7 @@ exists for it yet.
   and focus moves to its composer. Tabs show conversation names when available,
   and context readings stay with the selected conversation and agent. Startup
   waits for the initial settings reads when the engine is still connecting.
-  Setup and Settings use the same compact provider list.
+  Setup opens one provider connection form at a time.
 - **Desktop drafts and attachments.** A normal quit saves the latest draft edit.
   Switching engine homes keeps each home's drafts separate.
   Text files accepted by the file picker can be previewed before sending, and an
