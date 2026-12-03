@@ -100,6 +100,7 @@ import type { LayoutWiring } from "./layout/wiring.js";
 import { createPrefsWiring, type PrefsWiring } from "./prefs/wiring.js";
 import { COMMAND_UNAVAILABLE, type CommandLifecycle } from "./command/lifecycle.js";
 import { createShellServices, serviceDeps } from "./services.js";
+import { settleCloseFlush } from "./close-flush.js";
 import type { LayoutSaveRequest } from "@haruyuki/protocol";
 import {
   DEFAULT_SETTINGS,
@@ -926,9 +927,8 @@ app.on("window-all-closed", () => {
 app.on("will-quit", (event) => {
   commandLifecycle?.dispose();
   commandLifecycle = null;
-  void layoutWiring?.close();
+  const closingLayout = layoutWiring;
   layoutWiring = null;
-  const prefsClosing = prefsWiring?.close() ?? Promise.resolve();
   bridge?.dispose();
   bridge = null;
   // The port's cleanup runs first, and only once. It is not awaited here: the drain
@@ -956,7 +956,7 @@ app.on("will-quit", (event) => {
       // Nothing useful to do while exiting, and a throw here would replace the
       // shutdown with a crash report about logging.
     })
-    .then(() => prefsClosing)
+    .then(() => settleCloseFlush({ layout: closingLayout, prefs: prefsWiring }))
     .then(removeBootstrapPage)
     .then(() => {
       app.quit();
