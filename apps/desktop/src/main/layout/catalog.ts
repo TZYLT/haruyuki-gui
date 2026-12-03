@@ -1,5 +1,6 @@
 /**
- * The shell's page catalogue and first-run layout.
+ * The shell's page catalogue, and the first-run layout under the name the main
+ * process imports.
  *
  * The renderer owns the page implementations; the main process needs only the
  * ids, because C4 has to tell "unknown page" from "invalid document" before a
@@ -8,13 +9,18 @@
  * `@haruyuki/protocol`, so this is a copy of a contract, not a second source of
  * truth.
  *
- * The default document is the first-run three-column arrangement: navigation
- * on the left, conversation in the main area, file tree on the right. It is
- * deliberately small -- a user's first drag is what makes it theirs.
+ * The default document is not written here. The renderer needs the same document
+ * for its first paint before the bridge answers, and two literals would be two
+ * answers to "what does a new workspace look like" -- the kind that differ only
+ * after someone edits one of them. `../../shared/workspace-default-layout.ts`
+ * owns the document; this module re-exports it under the name the composition
+ * root and the layout wiring already use, so there is one value and no copy to
+ * drift.
  */
 
-import { LAYOUT_DOC_VERSION } from "@haruyuki/protocol";
 import type { LayoutDoc } from "@haruyuki/protocol";
+
+import { WORKSPACE_DEFAULT_LAYOUT } from "../../shared/workspace-default-layout.js";
 
 /** Every page id the layout contract defines, including pages the default layout omits. */
 export const PAGE_IDS: ReadonlySet<string> = new Set([
@@ -31,33 +37,10 @@ export const PAGE_IDS: ReadonlySet<string> = new Set([
   "topics",
 ]);
 
-/** The first-run layout: nav | conversation | tree. */
-export const DEFAULT_LAYOUT: LayoutDoc = {
-  version: LAYOUT_DOC_VERSION,
-  activePanelId: "main",
-  root: {
-    type: "split",
-    orientation: "horizontal",
-    sizes: [0.2, 0.6, 0.2],
-    children: [
-      {
-        type: "panel",
-        id: "nav",
-        tabs: [{ tabId: "nav", pageId: "nav" }],
-        activeTabId: "nav",
-      },
-      {
-        type: "panel",
-        id: "main",
-        tabs: [{ tabId: "conversation", pageId: "conversation" }],
-        activeTabId: "conversation",
-      },
-      {
-        type: "panel",
-        id: "tree",
-        tabs: [{ tabId: "tree", pageId: "tree" }],
-        activeTabId: "tree",
-      },
-    ],
-  },
-};
+/**
+ * The first-run layout: one empty main panel, no side rails and no tab.
+ *
+ * An alias rather than a copy: the object is the one the renderer's first paint
+ * also holds, so the two processes cannot show different defaults.
+ */
+export const DEFAULT_LAYOUT: LayoutDoc = WORKSPACE_DEFAULT_LAYOUT;
