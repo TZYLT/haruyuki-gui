@@ -41,7 +41,15 @@
 
 import { useId, useState, type ReactElement, type ReactNode } from "react";
 
-import { Button, ContextChip, ErrorState, Icon, Skeleton, Tag } from "@haruyuki/ui";
+import {
+  Button,
+  ContextChip,
+  ErrorState,
+  hasContextFigure,
+  Icon,
+  Skeleton,
+  Tag,
+} from "@haruyuki/ui";
 
 import {
   WORKSPACE_SIDEBAR_COMMAND,
@@ -276,10 +284,14 @@ function bandCell(
   const { copy, band } = state;
 
   if (key === "context") {
-    return band.context === null ? (
-      <span>{copy.unknown}</span>
-    ) : (
+    // The reading can exist without a figure: a stated window and no usage
+    // report still reach this band. Ask the chip's own rule whether there is a
+    // number to draw, so an unmatched reading says Unknown instead of leaving
+    // the cell empty -- and never becomes a zero nobody measured.
+    return hasContextFigure(band.context) ? (
       <ContextChip view={band.context} />
+    ) : (
+      <span>{copy.unknown}</span>
     );
   }
 

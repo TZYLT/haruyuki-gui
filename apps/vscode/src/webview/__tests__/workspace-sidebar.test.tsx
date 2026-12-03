@@ -217,6 +217,33 @@ describe("the mixed sidebar's ready layout", () => {
     expect(screen.getByRole("region", { name: "External" })).toBeTruthy();
   });
 
+  it("writes Unknown when a reported context reading carries no figure", () => {
+    // A reading with a stated window but no measured usage is a real state: the
+    // store publishes it as soon as it knows a limit. The band must say Unknown
+    // rather than leave the cell empty, and must not print a zero it never read.
+    for (const tokens of [null, 0]) {
+      const { container, unmount } = draw(
+        readyState({
+          band: {
+            permissionMode: "standard",
+            permissionWritable: true,
+            permissionReason: null,
+            context: { ...CONTEXT, tokens },
+            pendingApprovals: 2,
+            concurrency: 1,
+          },
+        }),
+      );
+
+      const cell = container.querySelector('dl[aria-label="Status"]')?.querySelectorAll("dd")[1];
+
+      expect(cell?.textContent).toBe("Unknown");
+      expect(container.querySelector(".ui-context-chip")).toBeNull();
+
+      unmount();
+    }
+  });
+
   it("makes unavailable entries in-place disclosures rather than destinations", async () => {
     const user = userEvent.setup();
     const drawn = draw(readyState());
