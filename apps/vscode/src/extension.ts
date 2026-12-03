@@ -43,6 +43,7 @@ import {
 import { createWorkspaceFirstConversation } from "./host/workspace-first-conversation.js";
 import { OUTPUT_CHANNEL_NAME } from "./shared/channels.js";
 import { PANEL_PAGE_DECLARATIONS } from "./shared/panel-pages.js";
+import { isNativeSettingKey } from "./shared/settings-panel.js";
 import { APP_VERSION } from "./shared/version.js";
 
 /**
@@ -179,6 +180,15 @@ const panelActionEditor: ControllerEditor = {
 
   openSettings(): void {
     void vscode.commands.executeCommand("workbench.action.openSettings", "haruyuki.enginePath");
+  },
+
+  openNativeSetting(key): void {
+    // The closed union already limits this to the two static settings this page
+    // owns; the runtime check is the entry's own, because the command string is
+    // built here and must never accept an arbitrary key from a document.
+    if (!isNativeSettingKey(key)) return;
+
+    void vscode.commands.executeCommand("workbench.action.openSettings", `haruyuki.${key}`);
   },
 
   openFolder(): void {

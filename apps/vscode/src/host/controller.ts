@@ -515,7 +515,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
       // A page opened over an already-settled conversation needs the child to
       // hold the same pair before its first settings action arrives.
       settings.notify();
-      return createSettingsLink(settingsDeps, concrete);
+      return createSettingsLink(settingsDeps, concrete, options.editor);
     }
 
     const pageHome = servedHome();

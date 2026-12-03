@@ -18,6 +18,7 @@ import type { ShellLog } from "./log.js";
 import type { PanelHost, PanelLinkFactory } from "./panel.js";
 import type { PanelPrefsStore } from "./prefs.js";
 import type { StatusBar, StatusState } from "./status.js";
+import type { SettingsNativeSettingKey } from "../shared/settings-panel.js";
 
 /** One resolved engine, as the success arm of the resolver reports it. */
 export type FoundEngine = Extract<EngineResolution, { ok: true }>;
@@ -58,6 +59,14 @@ export interface ControllerEditor {
    * not an error, and no home action may proceed without a `true`.
    */
   confirmHome?(home: string): Promise<boolean>;
+  /**
+   * Open the editor's own settings UI on one static extension setting.
+   *
+   * The key is the closed union the settings wire accepts, so the entry can only
+   * ever be asked for a setting this page owns; it still checks the value before
+   * building the command.
+   */
+  openNativeSetting?(key: SettingsNativeSettingKey): void;
 }
 
 /** Everything the assembly needs, all of it injected. */

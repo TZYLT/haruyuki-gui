@@ -65,6 +65,26 @@ export const SETTINGS_HOME_COPY = {
   unreachable: "The host could not be reached.",
 } as const;
 
+/**
+ * The editor settings the settings page may ask the editor to open.
+ *
+ * A closed list, not a string the page chooses: the command the host runs is
+ * `workbench.action.openSettings` with a prefixed key, and a page that could name
+ * an arbitrary key would be able to open any setting in the editor. The two
+ * entries are the static `package.json` settings a reader of this page owns.
+ */
+export const SETTINGS_NATIVE_SETTING_KEYS = ["enginePath", "notifications.enabled"] as const;
+
+/** One editor setting this page may open. */
+export type SettingsNativeSettingKey = (typeof SETTINGS_NATIVE_SETTING_KEYS)[number];
+
+/** Whether a value names one of the settings this page may open. */
+export function isNativeSettingKey(value: unknown): value is SettingsNativeSettingKey {
+  return (
+    typeof value === "string" && (SETTINGS_NATIVE_SETTING_KEYS as readonly string[]).includes(value)
+  );
+}
+
 /** Longest request id this family accepts. */
 export const SETTINGS_PANEL_MAX_REQUEST_ID = 64;
 
@@ -149,6 +169,11 @@ export type SettingsHomeSelectionOutcome =
  * One closed list rather than one message kind per action: the list is the
  * page's own method names, and a second spelling here would need a mapping table
  * that can silently miss a method. The host refuses anything outside it.
+ *
+ * `openNativeSetting` is the one entry that is not an engine verb: it asks the
+ * extension host to open the editor's own settings UI on a static setting. It
+ * stays in this list so the page has one channel, and the host intercepts it
+ * before the wire to the child.
  */
 export const SETTINGS_ACTION_NAMES = [
   "readProviders",
@@ -170,6 +195,7 @@ export const SETTINGS_ACTION_NAMES = [
   "recallCancel",
   "hiddenList",
   "hiddenRead",
+  "openNativeSetting",
 ] as const;
 
 /** One settings action name the wire accepts. */
@@ -490,6 +516,12 @@ export function readSettingsPanelRequest(raw: unknown): SettingsPanelRequest | n
       if (!(SETTINGS_ACTION_NAMES as readonly string[]).includes(action)) return null;
       if (!isJsonValue(params)) return null;
       if ((JSON.stringify(params) ?? "").length > SETTINGS_PANEL_MAX_PARAMS) return null;
+      // The native-settings action is the one whose parameters name a surface
+      // outside this document. Its key is checked against the closed list here,
+      // so a document cannot ask the host to open an arbitrary editor setting.
+      if (action === "openNativeSetting" && !isNativeSettingKey(record(params)?.["key"])) {
+        return null;
+      }
 
       return { kind, requestId, action: action as SettingsActionName, params };
     }

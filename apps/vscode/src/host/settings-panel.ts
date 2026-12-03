@@ -32,6 +32,7 @@ import type { HomeSelectionOutcome } from "./controller-contract.js";
 import type { PanelLink } from "./panel.js";
 import type { ShellLog } from "./log.js";
 import {
+  isNativeSettingKey,
   readSettingsPanelMessage,
   readSettingsPanelRequest,
   SETTINGS_PANEL_MAX_ID,
@@ -39,6 +40,7 @@ import {
   type SettingsActionName,
   type SettingsHomeSelectionOutcome,
   type SettingsHomeState,
+  type SettingsNativeSettingKey,
   type SettingsPanelMessage,
 } from "../shared/settings-panel.js";
 
@@ -144,6 +146,14 @@ export interface SettingsPanelDeps {
   readonly confirmHome?: (home: string) => Promise<boolean>;
   /** The diagnostic sink; never handed a directory or a message body. */
   readonly log: ShellLog;
+  /**
+   * Open the editor's own settings UI on one static extension setting.
+   *
+   * This is an editor surface, not an engine verb, so the link answers it here
+   * and never forwards it to the child. Absent means this build has no editor
+   * settings surface wired, and the page is told so explicitly.
+   */
+  readonly openNativeSetting?: (key: SettingsNativeSettingKey) => void;
 }
 
 /**
@@ -211,16 +221,40 @@ type Concrete = Parameters<PanelLink["receive"]>[0] & {
 };
 
 /**
+ * The editor seam the settings link may ask for a native settings surface.
+ *
+ * Structural rather than imported from the composition root: this module must
+ * stay testable without the editor type, and the one member it reads is the one
+ * the root binds.
+ */
+export interface NativeSettingEditor {
+  /** Open the editor's own Settings UI on one static extension setting. */
+  openNativeSetting?(key: SettingsNativeSettingKey): void;
+}
+
+/**
  * Build the settings document's link.
  *
  * @param deps the injected actions, native surfaces and log
  * @param concrete the panel's webview, through which answers are posted
+ * @param editor the editor seam, when this build has one
  * @returns the link the panel host installs
  */
 /** How long one settings action may stay unanswered before the page is told. */
 const ACTION_TIMEOUT_MS = 60_000;
 
-export function createSettingsLink(deps: SettingsPanelDeps, concrete: Concrete): PanelLink {
+export function createSettingsLink(
+  deps: SettingsPanelDeps,
+  concrete: Concrete,
+  editor?: NativeSettingEditor,
+): PanelLink {
+  // The editor surface is a host fact, not an engine verb: resolving it here
+  // keeps the link's deps built in one place by the composition root while the
+  // action stays answered by the host.
+  const openNativeSetting = editor?.openNativeSetting?.bind(editor);
+
+  if (openNativeSetting !== undefined) deps = { ...deps, openNativeSetting };
+
   let disposed = false;
   let mutating = false;
 
@@ -411,6 +445,28 @@ export function createSettingsLink(deps: SettingsPanelDeps, concrete: Concrete):
   ): Promise<void> {
     if (deps.settings === undefined) {
       actionFailed(requestId, UNAVAILABLE_SENTENCE);
+      return;
+    }
+
+    // The native-settings verb names an editor surface, not the child. It is
+    // answered here, before readiness and scope checks, and is never forwarded.
+    if (action === "openNativeSetting") {
+      const record =
+        typeof params === "object" && params !== null ? (params as Record<string, unknown>) : null;
+      const key = record?.["key"];
+
+      if (!isNativeSettingKey(key)) {
+        actionFailed(requestId, "That editor setting cannot be opened from this page.");
+        return;
+      }
+
+      if (deps.openNativeSetting === undefined) {
+        actionFailed(requestId, UNAVAILABLE_SENTENCE);
+        return;
+      }
+
+      deps.openNativeSetting(key);
+      post({ kind: "settings.action.result", requestId, value: null });
       return;
     }
 
