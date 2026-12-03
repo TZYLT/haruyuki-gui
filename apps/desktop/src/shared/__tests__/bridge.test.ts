@@ -272,6 +272,7 @@ describe("allowlist", () => {
       "bridge:control.update.check",
       "bridge:control.about.info",
       "bridge:control.about.open",
+      "bridge:control.about.reveal",
     ]);
     expect(new Set(CHANNEL_ALLOWLIST).size).toBe(CHANNEL_ALLOWLIST.length);
   });

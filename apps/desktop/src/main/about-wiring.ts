@@ -13,14 +13,23 @@
  * document with no handler would be wrong about the only thing its button does.
  */
 
-import { app, shell, type App, type IpcMain } from "electron";
+import { app, shell, type App, type BrowserWindow, type IpcMain } from "electron";
 import path from "node:path";
 
+import { ABOUT_REVEAL_CHANNEL } from "../shared/channels/about.js";
 import { registerAboutIpc } from "./about-ipc.js";
 import { registerUpdateIpc } from "./update-check.js";
 import { closeAboutWindow, openAboutWindow, type AboutWindowDeps } from "./about-window.js";
 import type { Logger } from "./log.js";
 import { computeRuntimeLayout } from "./runtime/layout.js";
+
+export function revealAbout(window: BrowserWindow | null, fallback: () => void): void {
+  if (window === null || window.isDestroyed()) {
+    fallback();
+    return;
+  }
+  window.webContents.send(ABOUT_REVEAL_CHANNEL, true);
+}
 
 /** Everything the composition root has to tell this module. */
 export interface AboutInstallDeps {

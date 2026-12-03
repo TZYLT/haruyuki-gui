@@ -48,7 +48,12 @@ export {
   type TopicBoundariesRequest,
 } from "./channels/conversation.js";
 export { DIAGNOSTICS_CHANNELS } from "./channels/diagnostics.js";
-export { ABOUT_INFO_CHANNEL, ABOUT_OPEN_CHANNEL, UPDATE_CHECK_CHANNEL } from "./channels/about.js";
+export {
+  ABOUT_INFO_CHANNEL,
+  ABOUT_OPEN_CHANNEL,
+  ABOUT_REVEAL_CHANNEL,
+  UPDATE_CHECK_CHANNEL,
+} from "./channels/about.js";
 export {
   HOME_SETTINGS_CHANNELS,
   PREF_FONT_SCALES,

@@ -76,7 +76,7 @@ describe("openConversationPage", () => {
     if (root.type !== "panel") return;
 
     expect(root.tabs).toHaveLength(2);
-    expect(root.tabs.at(-1)?.props).toEqual(PAIR);
+    expect(root.tabs.at(-1)?.props).toEqual({ ...PAIR, followsWindow: false });
     expect(save).toHaveBeenCalledTimes(1);
   });
 });

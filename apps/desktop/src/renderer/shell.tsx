@@ -12,34 +12,67 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactElement } from "react";
 
 import type { ConversationListPage } from "@haruyuki/core";
-import type { LayoutDoc, LayoutState } from "@haruyuki/protocol";
-import { AppFrame, LocaleProvider, SettingsFirstRunSurface, TopBar } from "@haruyuki/ui";
+import type { LayoutDoc, LayoutSaveAck, LayoutState } from "@haruyuki/protocol";
+import { LocaleProvider } from "@haruyuki/ui";
 
-import { BRIDGE_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS } from "../shared/bridge.js";
-import { DesktopPageScope, DraftShareBoundary } from "./boundaries.js";
+import { BRIDGE_CHANNEL_NAMES, type SettingsScope } from "../shared/bridge.js";
 import { boot, shellBridge } from "./boot.js";
 import { CommandSample } from "./CommandSample.js";
+import type { ConversationIdentity } from "./conversation-feed-host.js";
 import { CrashPage } from "./crash-page.js";
-import { DEFAULT_LAYOUT } from "./default-layout.js";
 import { DiagnosticsPanel } from "./diagnostics-panel.js";
 import { ErrorBoundary, RendererErrorPage } from "./error-page.js";
-import { frameRegistry } from "./frame-registry.js";
-import {
-  openConversationPage,
-  openSettingsPage,
-  SettingsPageHost,
-  settingsIsActive,
-} from "./settings-page-host.js";
+import { SettingsPageHost } from "./settings-page-host.js";
 import {
   fillConversationParams,
   layoutView,
+  installLayoutReceiver,
   publishLayout,
+  receiveLayout,
   runtimeConversationIdentity,
   stripDerivedConversationParams,
   subscribeLayout,
   subscribeRuntimeConversation,
 } from "./stores.js";
 import { RuntimeGate } from "./runtime-gate-view.js";
+import { WorkspaceWindow, type WorkspaceStartRequest } from "./workspace-window.js";
+import { createWorkspaceLayoutWriter } from "./workspace-layout-writer.js";
+
+/**
+ * The engine's id for an agent's direct conversation.
+ *
+ * The engine keys that conversation per agent and the listing never returns it,
+ * so an agent-only bind answers with this id before any real conversation exists.
+ * It is a first-bind placeholder, not a conversation the reader can name.
+ */
+const AGENT_DIRECT_CONVERSATION_ID = "default";
+
+/**
+ * Turn the pair an explicit bind returned into the workspace's request.
+ *
+ * A real conversation id names something that exists, so the window opens that
+ * pair and never creates a replacement. The agent-direct `default` id is only
+ * opened when the window is already bound to the same agent; otherwise it is the
+ * empty placeholder an agent-only bind creates -- the first launch of a
+ * workspace, or an agent created during this run -- and the workspace has to
+ * resolve the real new conversation a send must use instead of adopting the
+ * placeholder.
+ *
+ * @param pair the pair the main process bound
+ * @param conversation the pair the window is already showing, or `null` before one exists
+ * @returns the request the workspace acts on
+ */
+export function startRequestFor(
+  pair: SettingsScope,
+  conversation: ConversationIdentity | null,
+): WorkspaceStartRequest {
+  const namesRealConversation = pair.conversationId !== AGENT_DIRECT_CONVERSATION_ID;
+  const sameAgent = conversation !== null && conversation.agentId === pair.agentId;
+
+  return namesRealConversation || sameAgent
+    ? { agentId: pair.agentId, conversationId: pair.conversationId }
+    : { agentId: pair.agentId };
+}
 
 async function loadConversations(after: string | null): Promise<ConversationListPage> {
   if (shellBridge === undefined) return { ok: false, reason: "The engine is unavailable." };
@@ -65,7 +98,25 @@ async function loadConversations(after: string | null): Promise<ConversationList
  */
 export function Shell(): ReactElement {
   const [locale] = useState(boot.locale);
+  const [startRequest, setStartRequest] = useState<WorkspaceStartRequest | null>(null);
   const layout = useSyncExternalStore(subscribeLayout, () => layoutView);
+  const [layoutFailure, setLayoutFailure] = useState<string | null>(null);
+  const [layoutWriter] = useState(() =>
+    createWorkspaceLayoutWriter(layoutView, {
+      show: publishLayout,
+      onFailure: setLayoutFailure,
+      async save(doc, baseRevision) {
+        const result = (await shellBridge?.invoke(BRIDGE_CHANNEL_NAMES.layoutSave, {
+          doc,
+          baseRevision,
+        })) as LayoutSaveAck | undefined;
+        return typeof result?.revision === "number"
+          ? result
+          : { ok: false, code: "LAYOUT_IO_ERROR", revision: baseRevision };
+      },
+    }),
+  );
+  useEffect(() => installLayoutReceiver(layoutWriter.receive), [layoutWriter]);
 
   // The pair the window is bound to: the status channel's answer once one has
   // arrived, the boot URL's before that. It is the same resolution the feed and
@@ -98,33 +149,12 @@ export function Shell(): ReactElement {
         const state = value as LayoutState | undefined;
 
         if (state !== undefined && state.doc !== undefined)
-          publishLayout(state.doc, state.revision);
+          receiveLayout(state.doc, state.revision);
       })
       .catch((error: unknown) => console.error("layout state failed", error));
   }, []);
 
-  const saveLayout = (doc: LayoutDoc): void => {
-    if (shellBridge === undefined) return;
-
-    void shellBridge
-      .invoke(BRIDGE_CHANNEL_NAMES.layoutSave, {
-        baseRevision: layoutView.revision,
-        // The frame hands back the document it drew, which carries the window's
-        // pair on the tabs that follow it. That pair is derived, not chosen, so it
-        // must not reach the file.
-        doc: stripDerivedConversationParams(doc),
-      })
-      .then((value) => {
-        const ack = value as { ok?: boolean; revision?: number } | undefined;
-
-        if (ack?.ok === true && typeof ack.revision === "number") {
-          // Keep the document identity: only the revision moved, so the frame
-          // must not re-apply its own save.
-          publishLayout(layoutView.doc, ack.revision);
-        }
-      })
-      .catch((error: unknown) => console.error("layout save failed", error));
-  };
+  const saveLayout = (doc: LayoutDoc) => layoutWriter.save(stripDerivedConversationParams(doc));
 
   // The document's own `lang` follows the resolved locale: a screen reader picks its
   // voice from this attribute, and a page that says `en` while showing Chinese is read
@@ -138,7 +168,7 @@ export function Shell(): ReactElement {
       <ErrorBoundary
         fallback={(error, reset) => <RendererErrorPage error={error} onRetry={reset} />}
       >
-        <RuntimeGate>
+        <RuntimeGate showWorkspaceStatus={false}>
           {boot.crash !== null ? (
             <>
               <CrashPage />
@@ -168,46 +198,18 @@ export function Shell(): ReactElement {
               <SettingsPageHost
                 locale={locale}
                 scope={conversation ?? null}
-                onOpenConversation={(pair) => openConversationPage(saveLayout, pair)}
+                onOpenConversation={(pair) => setStartRequest(startRequestFor(pair, conversation))}
               >
-                <div style={{ display: "flex", flexDirection: "column", height: "100vh" }}>
-                  <TopBar
-                    hasSettings={frameRegistry.get("settings") !== undefined}
-                    hasUpdates={false}
-                    onOpenSettings={() => openSettingsPage(saveLayout)}
-                    onExportDiagnostics={() => {
-                      if (shellBridge === undefined) return;
-
-                      void shellBridge
-                        .invoke(DIAGNOSTICS_CHANNELS.export, {
-                          kind: "open",
-                          sessionAvailable: false,
-                        })
-                        .catch((error: unknown) => console.error("diagnostics open failed", error));
-                    }}
-                    onResetLayout={() => {
-                      publishLayout(DEFAULT_LAYOUT, layoutView.revision);
-                      saveLayout(DEFAULT_LAYOUT);
-                    }}
-                  />
-                  {/* Same-conversation tabs share drafts within this window. */}
-                  {liveConversation === null && !settingsIsActive(layout.doc) ? (
-                    <div style={{ flex: "1 1 auto", minHeight: 0 }}>
-                      <SettingsFirstRunSurface />
-                    </div>
-                  ) : (
-                    <DraftShareBoundary>
-                      <AppFrame
-                        registry={frameRegistry}
-                        doc={doc}
-                        revision={layout.revision}
-                        onLayoutChange={saveLayout}
-                        pageScope={DesktopPageScope}
-                        loadConversations={loadConversations}
-                      />
-                    </DraftShareBoundary>
-                  )}
-                </div>
+                <WorkspaceWindow
+                  doc={doc}
+                  revision={layout.revision}
+                  initialAgentId={conversation?.agentId ?? null}
+                  startRequest={startRequest}
+                  save={saveLayout}
+                  saveFailed={layoutFailure !== null}
+                  retrySave={layoutWriter.retry}
+                  loadConversations={loadConversations}
+                />
               </SettingsPageHost>
               {/*
                * Mounted hidden on the default route so the menu's `open` message has a

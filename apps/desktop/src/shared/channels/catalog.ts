@@ -10,7 +10,12 @@
  *   file; the list they are collected into stays single, flat and exact.
  */
 
-import { ABOUT_INFO_CHANNEL, ABOUT_OPEN_CHANNEL, UPDATE_CHECK_CHANNEL } from "./about.js";
+import {
+  ABOUT_INFO_CHANNEL,
+  ABOUT_OPEN_CHANNEL,
+  ABOUT_REVEAL_CHANNEL,
+  UPDATE_CHECK_CHANNEL,
+} from "./about.js";
 import { CONVERSATION_CHANNEL_NAMES, CONVERSATION_HISTORY_CHANNEL } from "./conversation.js";
 import { CONTEXT_PENDING_CHANNEL } from "./context-pending.js";
 import { DIAGNOSTICS_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS } from "./diagnostics.js";
@@ -157,4 +162,5 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   UPDATE_CHECK_CHANNEL,
   ABOUT_INFO_CHANNEL,
   ABOUT_OPEN_CHANNEL,
+  ABOUT_REVEAL_CHANNEL,
 ]);

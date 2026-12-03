@@ -134,6 +134,11 @@ export function SettingsPageHost(props: SettingsPageHostProps): ReactElement {
       ...(copy.recallCopy === undefined ? {} : { recallCopy: copy.recallCopy }),
       scope: props.scope,
       generation,
+      // The desktop's settings panel is a long column of sections, so the
+      // provider section draws unconfigured providers as one row each and opens
+      // a single connection form on demand. The editor webview does not pass
+      // this and keeps the default presentation.
+      providerPresentation: "compact" as const,
       extraSection: <EngineHomeSection />,
     }),
     [actions, copy, generation, props.scope],
@@ -333,13 +338,15 @@ function withConversationTab(doc: LayoutDoc, pair: SettingsScope): LayoutDoc | n
       (candidate) =>
         candidate.pageId === "conversation" &&
         (candidate.props?.["conversationId"] === undefined ||
-          candidate.props["conversationId"] === pair.conversationId),
+          (candidate.props["conversationId"] === pair.conversationId &&
+            candidate.props["agentId"] === pair.agentId)),
     );
 
     if (tab !== undefined) {
       const { hidden: _hidden, ...visible } = tab;
+      const pinned = { ...visible, props: { ...visible.props, ...pair, followsWindow: false } };
       const tabs = existing.tabs.map((candidate) =>
-        candidate.tabId === tab.tabId ? visible : candidate,
+        candidate.tabId === tab.tabId ? pinned : candidate,
       );
 
       return {
@@ -364,7 +371,7 @@ function withConversationTab(doc: LayoutDoc, pair: SettingsScope): LayoutDoc | n
   const tab: LayoutTab = {
     tabId: uniqueTabId("conversation", used),
     pageId: "conversation",
-    props: { agentId: pair.agentId, conversationId: pair.conversationId },
+    props: { ...pair, followsWindow: false },
   };
 
   return {

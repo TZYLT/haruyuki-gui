@@ -1,0 +1,10 @@
+body:has(.hz-desktop-workspace) {
+  overflow: hidden;
+}
+
+.hz-desktop-workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  min-width: 0;
+}

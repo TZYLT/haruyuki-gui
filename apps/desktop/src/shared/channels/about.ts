@@ -19,3 +19,4 @@
 export const UPDATE_CHECK_CHANNEL = "bridge:control.update.check" as const;
 export const ABOUT_INFO_CHANNEL = "bridge:control.about.info" as const;
 export const ABOUT_OPEN_CHANNEL = "bridge:control.about.open" as const;
+export const ABOUT_REVEAL_CHANNEL = "bridge:control.about.reveal" as const;

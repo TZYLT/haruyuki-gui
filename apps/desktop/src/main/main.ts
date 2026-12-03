@@ -83,7 +83,7 @@ import { showCrashPage, crashVersions } from "./crash/wiring.js";
 import { crashDirFor, readCrashRecords, type CrashRecord } from "./crash/records.js";
 import { runBootSequence, sweepShell } from "./boot-sequence.js";
 import { registerMainDiagnosticsIpc } from "./diagnostics/main-ipc.js";
-import { installAboutForRoot, type AboutInstall } from "./about-wiring.js";
+import { installAboutForRoot, revealAbout, type AboutInstall } from "./about-wiring.js";
 import { getSessionDiagnosticsSource } from "./diagnostics/session.js";
 import { runBootSupervision, type StaleCandidate } from "./supervision/boot.js";
 import { startRuntimeShell } from "./runtime/shell.js";
@@ -849,9 +849,7 @@ async function main(): Promise<void> {
       staleCandidates = next;
     },
     sessionAvailable: () => getSessionDiagnosticsSource() !== null,
-    openAbout: () => {
-      about?.open();
-    },
+    openAbout: () => revealAbout(mainWindow, () => about?.open()),
     logger,
   });
 
@@ -859,6 +857,7 @@ async function main(): Promise<void> {
 
   mainWindow.setTitle(APP_NAME);
   void retryDeferredLayoutMigration(layoutWiring, { log: logSupervision });
+
   logger.info("shell.ready", { locale, allowRoot });
 
   registerMainDiagnosticsIpc({

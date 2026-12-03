@@ -4,6 +4,7 @@ import { CONTEXT_PENDING_CHANNEL } from "../../../shared/channels/context-pendin
 import {
   ABOUT_INFO_CHANNEL,
   ABOUT_OPEN_CHANNEL,
+  ABOUT_REVEAL_CHANNEL,
   CHANNEL_ALLOWLIST,
   BRIDGE_CHANNEL_NAMES,
   BRIDGE_VERSION as SHARED_VERSION,
@@ -132,6 +133,7 @@ describe("bridge channel names", () => {
         UPDATE_CHECK_CHANNEL,
         ABOUT_INFO_CHANNEL,
         ABOUT_OPEN_CHANNEL,
+        ABOUT_REVEAL_CHANNEL,
       ].sort(),
     );
   });
