@@ -14,9 +14,8 @@
  *   item asks for it. A build that installs no opener would say so in the log
  *   and open nothing, which is why the seam stays optional.
  *
- * The activity bar opens the native conversation tree. Its launcher opens the
- * primary conversation, its page row opens the context page through the same
- * command the palette uses, and its conversation rows ask for a target column.
+ * The activity bar opens one workspace view and the native conversation tree.
+ * The workspace view and palette use the same workspace commands.
  */
 
 import { mkdirSync } from "node:fs";
@@ -26,22 +25,19 @@ import * as vscode from "vscode";
 
 import { createTranslator, type PageId } from "@haruyuki/ui";
 
-import { createController, type Controller, type ControllerEditor } from "./host/controller.js";
+import { createController, type ControllerEditor } from "./host/controller.js";
 import { createConversationTree } from "./host/conversation-tree.js";
 import { createVSCodeEngineSettings } from "./host/engine-source.js";
 import { createVSCodeHomeSettings } from "./host/home-settings.js";
 import { createLifecycle, type Lifecycle, type LifecycleCoreHost } from "./host/lifecycle.js";
 import { createShellLog, type ShellLog } from "./host/log.js";
-import { createOpenPageCommand } from "./host/open-page-command.js";
 import { createPanelHost, type PanelLinkFactory, type PanelTitles } from "./host/panel.js";
 import { createStatusBar, type StatusBar } from "./host/status.js";
-import {
-  COMMAND_OPEN_PANEL,
-  COMMAND_OPEN_PANEL_BESIDE,
-  COMMAND_OPEN_SETTINGS,
-  OUTPUT_CHANNEL_NAME,
-  VIEW_LAUNCHER,
-} from "./shared/channels.js";
+import { createWorkspaceFeature } from "./host/workspace-feature.js";
+import { createConversationTreeCommands } from "./host/workspace-conversation-tree-commands.js";
+import { CONVERSATION_ACTION_REASONS, createWorkspaceCommands } from "./host/workspace-commands.js";
+import { createWorkspaceFirstConversation } from "./host/workspace-first-conversation.js";
+import { OUTPUT_CHANNEL_NAME } from "./shared/channels.js";
 import { PANEL_PAGE_DECLARATIONS } from "./shared/panel-pages.js";
 import { APP_VERSION } from "./shared/version.js";
 
@@ -73,7 +69,12 @@ export interface PanelOpener {
    * @param pageId the page to show
    * @param params the instance to show, in the page's own vocabulary
    */
-  openInstance?(pageId: PageId, params: Readonly<Record<string, unknown>>, column?: number): void;
+  openInstance?(
+    pageId: PageId,
+    params: Readonly<Record<string, unknown>>,
+    column?: number,
+    home?: string,
+  ): void;
   activeConversation?(): Readonly<Record<string, unknown>> | undefined;
   /** Release the panel and everything it owns. Called once, from `deactivate`. */
   close?(): Promise<void>;
@@ -423,25 +424,6 @@ export async function openPanelBeside(): Promise<void> {
 }
 
 /**
- * The one item the launcher view shows.
- *
- * `command` is what makes the activity-bar icon do something: without it the
- * item is a label that selects and nothing else.
- */
-function createLauncherItem(): vscode.TreeItem {
-  const item = new vscode.TreeItem("Haruyuki", vscode.TreeItemCollapsibleState.None);
-
-  item.id = VIEW_LAUNCHER;
-  item.tooltip = "Open the Haruyuki panel";
-  item.command = {
-    command: COMMAND_OPEN_PANEL,
-    title: "Open Haruyuki Panel",
-  };
-
-  return item;
-}
-
-/**
  * Activate the extension.
  *
  * Everything it does is registration: no child process, no port, no engine
@@ -467,39 +449,11 @@ export function activate(context: vscode.ExtensionContext): void {
 
   statusBar = status;
 
-  const command = vscode.commands.registerCommand(COMMAND_OPEN_PANEL, () => {
-    openPanel();
-  });
-
-  // Registered beside the first one because it is the same entry point with a
-  // different answer: the same conversation, in a column of its own. Both go
-  // through the opener the assembly installs, so neither can start the child a
-  // second time.
-  const besideCommand = vscode.commands.registerCommand(COMMAND_OPEN_PANEL_BESIDE, () => {
-    void openPanelBeside();
-  });
-
-  const settingsCommand = vscode.commands.registerCommand(COMMAND_OPEN_SETTINGS, () => {
-    openSettingsPanel();
-  });
-
-  // The palette's "which page?" and the sidebar row's "this page" are one
-  // command; the row hands it an id, the palette hands it nothing. It reads the
-  // shared declarations, so the pages it offers are the pages the registry
-  // registers rather than a second list that could drift from it.
-  const pageCommand = createOpenPageCommand({
-    locale: vscode.env.language,
-    open: (pageId, params) => {
-      openPanelPage(pageId, params);
-    },
-    log,
-  });
-
   // The assembly itself. Built here but started later: constructing it builds a
   // host port, a secret store and two subscriptions, and starts no process, so
   // activation still costs nothing and the seam is filled by the time any entry
   // point can be reached. `open` is what forks the child, and it does so once.
-  const controller: Controller = createController({
+  const controller = createController({
     extensionPath: context.extensionUri.fsPath,
     secrets: context.secrets,
     storageRoot: context.globalStorageUri.fsPath,
@@ -548,27 +502,110 @@ export function activate(context: vscode.ExtensionContext): void {
     editor: panelActionEditor,
   });
 
-  setPanelOpener({
+  const workspace = createWorkspaceFeature(context.extensionUri, controller, log);
+  const installedOpener: PanelOpener = {
     open: () => {
       controller.open();
     },
-    openInstance: (pageId, params, column) => {
+    openInstance: (pageId, params, column, home) => {
+      if (home !== undefined && home !== controller.workspace.connection().home) return;
+      if (pageId === "context") {
+        const focused = workspace.scopes.focused();
+        if (focused !== null) {
+          controller.open(
+            pageId,
+            { ...params, agentId: focused.agentId, conversationId: focused.conversationId },
+            column,
+          );
+          return;
+        }
+      }
       controller.open(pageId, params, column);
     },
     activeConversation: controller.activeConversation,
     close: async () => {
       await controller.close();
     },
-  });
+  };
+  setPanelOpener(installedOpener);
 
+  const firstConversation = createWorkspaceFirstConversation({
+    selection: workspace.scopes.selection,
+    runtime: controller.workspace,
+    log: (code, fields) => log.event(code, fields),
+  });
+  const commands = createWorkspaceCommands({
+    locale: vscode.env.language,
+    panel: () => panelOpener,
+    connection: controller.workspace.connection,
+    conversations: {
+      normalOpen() {
+        if (panelOpener === installedOpener) return workspace.normalOpen();
+        panelOpener?.open();
+        return Promise.resolve({ kind: "handled" });
+      },
+      async create() {
+        const connection = await controller.workspace.connect();
+        if (connection.phase !== "connected") {
+          controller.open();
+          return { kind: "handled" };
+        }
+        const result = await firstConversation.prepare();
+        if (result.status === "needs-setup") {
+          controller.open("settings");
+          return { kind: "handled" };
+        }
+        if (result.status === "ready") {
+          const { scope, agentId, conversationId } = result.conversation.target;
+          return { kind: "created", target: { home: scope.home, agentId, conversationId } };
+        }
+        return {
+          kind: "unavailable",
+          reason: { code: result.code, reasonKey: "page.workspace.createFailed" },
+        };
+      },
+      async reconnect() {
+        const connection = await controller.workspace.connect(true);
+        return connection.phase === "connected"
+          ? { kind: "connected" }
+          : {
+              kind: "unavailable",
+              reason: CONVERSATION_ACTION_REASONS.reconnectFailed,
+            };
+      },
+    },
+    unavailable: workspace.showUnavailable,
+    log,
+  });
+  const tree = createConversationTree({
+    navigation: workspace.scopes.navigation,
+    pins: workspace.pins,
+    selection: workspace.scopes.selection,
+    read: workspace.readConversation,
+    connection: controller.workspace.connection,
+    onConnectionChanged: controller.workspace.onConnectionChanged,
+    live: workspace.live,
+    log: (code, fields) => log.event(code, fields),
+  });
+  const treeCommands = createConversationTreeCommands({
+    tree,
+    pins: workspace.pins,
+    actions: workspace.actions,
+    navigation: workspace.scopes.navigation,
+    connection: controller.workspace.connection,
+    onConversationUnavailable: (scope, detail) => {
+      controller.panelHost().invalidateConversation?.(scope, detail);
+    },
+    log: (code, fields) => log.event(code, fields),
+  });
   context.subscriptions.push(
     channel,
     item,
-    command,
-    besideCommand,
-    settingsCommand,
-    pageCommand,
-    ...createConversationTree(controller, createLauncherItem),
+    ...commands.disposables,
+    workspace,
+    firstConversation,
+    ...tree.disposables,
+    ...treeCommands,
   );
 }
 

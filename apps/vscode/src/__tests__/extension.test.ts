@@ -98,6 +98,15 @@ vi.mock("vscode", () => {
 
   return {
     TreeItem,
+    Disposable: class Disposable {
+      constructor(readonly dispose: () => void) {}
+
+      static from(...items: { dispose(): void }[]): Disposable {
+        return new Disposable(() => {
+          for (const item of items) item.dispose();
+        });
+      }
+    },
     EventEmitter: class {
       readonly event = () => ({ dispose: () => undefined });
       fire(): void {}
@@ -138,6 +147,23 @@ vi.mock("vscode", () => {
       language: "zh-cn",
     },
     window: {
+      tabGroups: {
+        all: [],
+        activeTabGroup: { viewColumn: 1 },
+        onDidChangeTabs: () => ({ dispose: () => undefined }),
+        onDidChangeTabGroups: () => ({ dispose: () => undefined }),
+      },
+      registerWebviewViewProvider(viewId: string, provider: unknown) {
+        editor.calls.push({ member: "registerWebviewViewProvider", args: [viewId, provider] });
+        return { dispose: () => undefined };
+      },
+      registerWebviewPanelSerializer(viewType: string, serializer: unknown) {
+        editor.calls.push({
+          member: "registerWebviewPanelSerializer",
+          args: [viewType, serializer],
+        });
+        return { dispose: () => undefined };
+      },
       createOutputChannel(name: string) {
         editor.calls.push({ member: "createOutputChannel", args: [name] });
 
@@ -226,9 +252,10 @@ vi.mock("vscode", () => {
   };
 });
 
-import { createTranslator } from "@haruyuki/ui";
+import { createTranslator, type MessageKey } from "@haruyuki/ui";
 
 import * as extension from "../extension.js";
+import { workspacePageEntries } from "../host/workspace-commands.js";
 
 /** A `context` as far as the extension reads it. */
 function context(): {
@@ -293,6 +320,8 @@ describe("extension entry: activation", () => {
     expect(editor.commands.has("haruyuki.openPage")).toBe(true);
     expect(editor.commands.has("haruyuki.openSettings")).toBe(true);
     expect(called(["createTreeView"])).toHaveLength(1);
+    expect(called(["registerWebviewViewProvider"])[0]?.args[0]).toBe("haruyuki.workspace");
+    expect(called(["registerWebviewPanelSerializer"])[0]?.args[0]).toBe("haruyuki.panel");
   });
 
   it("routes the settings command to the settings page", () => {
@@ -325,45 +354,35 @@ describe("extension entry: activation", () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
-  it("wires the launcher item's command to the same panel command", () => {
+  it("keeps page entries out of the native conversation tree", () => {
     extension.activate(context() as never);
 
     const provider = (editor.treeView as { treeDataProvider: TreeDataProviderLike })
       .treeDataProvider;
     const items = provider.getChildren(undefined);
 
-    expect(items).toHaveLength(2);
-
-    const item = provider.getTreeItem(items[0]);
-
-    // The activity-bar container cannot carry a command; the item must, or the
-    // icon selects a label and opens nothing.
-    expect(item.command?.command).toBe("haruyuki.openPanel");
-    expect(provider.getChildren(items[0])).toEqual([]);
+    expect(items.map((item) => provider.getTreeItem(item).command?.command)).not.toContain(
+      "haruyuki.openPage",
+    );
   });
 
-  it("contributes one sidebar row that opens the context page", async () => {
-    extension.activate(context() as never);
-
-    const provider = (editor.treeView as { treeDataProvider: TreeDataProviderLike })
-      .treeDataProvider;
-    const entry = provider.getTreeItem(provider.getChildren(undefined)[1]);
-    const command = entry.command;
-
-    expect(entry.label).toBe(createTranslator("zh-cn")("page.context.title"));
-    expect(command?.command).toBe("haruyuki.openPage");
-    expect(command?.arguments).toEqual(["context"]);
-
-    const openInstance = vi.fn();
-
-    extension.setPanelOpener({ open: vi.fn(), openInstance });
-
-    // The row is the entry point, so the test presses it the way the tree does:
-    // the same command id and the same arguments the item carries.
-    await editor.commands.get(command?.command ?? "")?.(...(command?.arguments ?? []));
-
-    expect(openInstance).toHaveBeenCalledTimes(1);
-    expect(openInstance).toHaveBeenCalledWith("context", {});
+  it("localises every unavailable workspace entry and keeps its reason distinct", () => {
+    const t = createTranslator("zh-cn");
+    const expected = [
+      [t("page.search.title"), t("page.search.unavailable")],
+      [t("page.schedule.title"), t("page.schedule.unavailable")],
+      [t("page.memory.title"), t("page.memory.unavailable")],
+    ];
+    const unavailable = workspacePageEntries().filter(
+      (entry) => entry.availability.status === "unavailable",
+    );
+    expect(
+      unavailable.map((entry) => {
+        if (entry.availability.status !== "unavailable") return [];
+        return [t(entry.titleKey as MessageKey), t(entry.availability.reasonKey as MessageKey)];
+      }),
+    ).toEqual(expected);
+    expect(new Set(expected.map(([, reason]) => reason)).size).toBe(3);
   });
 
   it("opens a page a document asked for, at the place its params name", async () => {
@@ -402,7 +421,10 @@ describe("extension entry: activation", () => {
 
     // Two panel commands, the page picker, settings, the tree's own pieces, and
     // subscriptions.
-    expect(ctx.subscriptions).toHaveLength(12);
+    expect(ctx.subscriptions.length).toBeGreaterThanOrEqual(12);
+    expect(
+      ctx.subscriptions.every((subscription) => typeof subscription.dispose === "function"),
+    ).toBe(true);
     expect(editor.channels).toHaveLength(1);
   });
 

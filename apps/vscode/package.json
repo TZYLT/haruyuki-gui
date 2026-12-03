@@ -16,9 +16,14 @@
   "activationEvents": [
     "onCommand:haruyuki.openPanel",
     "onCommand:haruyuki.openPanelBeside",
+    "onCommand:haruyuki.openConversation",
+    "onCommand:haruyuki.newConversation",
     "onCommand:haruyuki.openPage",
     "onCommand:haruyuki.openSettings",
-    "onView:haruyuki.launcher"
+    "onCommand:haruyuki.reconnect",
+    "onView:haruyuki.workspace",
+    "onView:haruyuki.launcher",
+    "onWebviewPanel:haruyuki.panel"
   ],
   "contributes": {
     "commands": [
@@ -37,6 +42,46 @@
       {
         "command": "haruyuki.openSettings",
         "title": "Open Haruyuki Settings"
+      },
+      {
+        "command": "haruyuki.openConversation",
+        "title": "Open Conversation",
+        "category": "Haruyuki"
+      },
+      {
+        "command": "haruyuki.newConversation",
+        "title": "New Conversation",
+        "category": "Haruyuki",
+        "icon": "$(add)"
+      },
+      {
+        "command": "haruyuki.reconnect",
+        "title": "Reconnect",
+        "category": "Haruyuki"
+      },
+      {
+        "command": "haruyuki.openConversationInGroup",
+        "title": "Open in Editor Group"
+      },
+      {
+        "command": "haruyuki.renameConversation",
+        "title": "Rename Conversation"
+      },
+      {
+        "command": "haruyuki.forkConversation",
+        "title": "Fork Conversation"
+      },
+      {
+        "command": "haruyuki.deleteConversation",
+        "title": "Delete Conversation"
+      },
+      {
+        "command": "haruyuki.pinConversation",
+        "title": "Pin Conversation"
+      },
+      {
+        "command": "haruyuki.unpinConversation",
+        "title": "Unpin Conversation"
       }
     ],
     "viewsContainers": {
@@ -51,9 +96,81 @@
     "views": {
       "haruyuki": [
         {
+          "type": "webview",
+          "id": "haruyuki.workspace",
+          "name": "Workspace"
+        },
+        {
           "id": "haruyuki.launcher",
-          "name": "Haruyuki",
+          "name": "Conversations",
           "icon": "media/haruyuki.svg"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "haruyuki.newConversation",
+          "when": "view == haruyuki.launcher",
+          "group": "navigation"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "haruyuki.openConversationInGroup",
+          "when": "view == haruyuki.launcher && viewItem =~ /^haruyuki\\.conversation(?:\\.pinned)?$/",
+          "group": "1_open"
+        },
+        {
+          "command": "haruyuki.renameConversation",
+          "when": "view == haruyuki.launcher && viewItem =~ /^haruyuki\\.conversation(?:\\.pinned)?$/",
+          "group": "2_edit@1"
+        },
+        {
+          "command": "haruyuki.forkConversation",
+          "when": "view == haruyuki.launcher && viewItem =~ /^haruyuki\\.conversation(?:\\.pinned)?$/",
+          "group": "2_edit@2"
+        },
+        {
+          "command": "haruyuki.pinConversation",
+          "when": "view == haruyuki.launcher && viewItem == haruyuki.conversation",
+          "group": "2_edit@3"
+        },
+        {
+          "command": "haruyuki.unpinConversation",
+          "when": "view == haruyuki.launcher && viewItem == haruyuki.conversation.pinned",
+          "group": "2_edit@3"
+        },
+        {
+          "command": "haruyuki.deleteConversation",
+          "when": "view == haruyuki.launcher && viewItem =~ /^haruyuki\\.conversation(?:\\.pinned)?$/",
+          "group": "3_delete"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "haruyuki.openConversationInGroup",
+          "when": "false"
+        },
+        {
+          "command": "haruyuki.renameConversation",
+          "when": "false"
+        },
+        {
+          "command": "haruyuki.forkConversation",
+          "when": "false"
+        },
+        {
+          "command": "haruyuki.deleteConversation",
+          "when": "false"
+        },
+        {
+          "command": "haruyuki.pinConversation",
+          "when": "false"
+        },
+        {
+          "command": "haruyuki.unpinConversation",
+          "when": "false"
         }
       ]
     },
@@ -71,6 +188,12 @@
           "default": "",
           "scope": "machine",
           "description": "Absolute directory to use as the Haruyuki engine home, or empty to use this extension's own storage. A home is local to this machine, so the setting is not synchronized."
+        },
+        "haruyuki.notifications.enabled": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "description": "Whether Haruyuki can show notifications when notification delivery is available."
         }
       }
     }
