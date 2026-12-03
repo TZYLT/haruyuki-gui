@@ -171,6 +171,30 @@ describe("catalogues", () => {
   });
 });
 
+/**
+ * The one terminology rule the product states in words: an agent is an Agent.
+ *
+ * "代理" is the ordinary Chinese word for a *proxy*, and the catalogue used it
+ * for the agent itself -- including the settings section that creates one. The
+ * product keeps the term as a name (like "Haruyuki"), and a subagent stays 子代理,
+ * so the only permitted use of 代理 is inside a key about subagents.
+ */
+describe("terminology", () => {
+  it("never calls an agent 代理", () => {
+    for (const [key, value] of Object.entries(CATALOGUES["zh-CN"])) {
+      if (!value.includes("代理")) continue;
+
+      expect(key, `${key} names an agent 代理`).toContain("subagent");
+    }
+  });
+
+  it("names the agent section Agent in Chinese, like every other locale", () => {
+    expect(CATALOGUES["zh-CN"]["page.settings.agent.title"]).toBe("Agent");
+    expect(CATALOGUES["zh-CN"]["page.recall.agentLabel"]).toBe("Agent");
+    expect(CATALOGUES["zh-CN"]["page.hidden.agentLabel"]).toBe("Agent");
+  });
+});
+
 describe("translator", () => {
   it("exposes the locale it formats in", () => {
     expect(createTranslator("zh-CN").locale).toBe("zh-CN");

@@ -43,6 +43,7 @@ import type {
   SettingsMainCopy,
 } from "./contract.js";
 import { credentialsComplete, credentialFields } from "./first-run.js";
+import { FailureDetail } from "./failure-detail.js";
 import { failureSentence } from "./failure-copy.js";
 
 /** Props of {@link ProviderConnectForm}. */
@@ -253,9 +254,12 @@ export function ProviderConnectForm({
         </Button>
 
         {failure === null ? null : (
-          <p className="hz-settings-main__status" data-tone="danger" role="alert">
-            {failureSentence(failure, copy)}
-          </p>
+          <>
+            <p className="hz-settings-main__status" data-tone="danger" role="alert">
+              {failureSentence(failure, copy)}
+            </p>
+            <FailureDetail failure={failure} />
+          </>
         )}
 
         {!complete && showRequired ? (

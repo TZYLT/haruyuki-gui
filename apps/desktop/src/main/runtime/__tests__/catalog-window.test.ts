@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 
 import { createSessionStore, type CommandCall, type CommandReply } from "@haruyuki/core";
 import type { ContextView, SessionStore } from "@haruyuki/protocol";
+import type { ModelEntry } from "@haruyuki/ui";
 
 import { installConversationListStore } from "../page-channels.js";
 import { actionsFor, answered } from "./settings-actions-fixtures.js";
@@ -178,5 +179,67 @@ describe("a catalogue read files the window it states", () => {
 
     expect((await actions.readModels()).ok).toBe(true);
     expect(writes).toEqual([]);
+  });
+});
+
+describe("the page's rows are one per model handle", () => {
+  /** The shape a measured engine answers: one entry per reasoning effort. */
+  const EFFORTS = [
+    { id: "deepseek-v4-pro-none", handle: "deepseek/deepseek-v4-pro", label: "DeepSeek V4 Pro" },
+    { id: "deepseek-v4-pro-high", handle: "deepseek/deepseek-v4-pro", label: "DeepSeek V4 Pro" },
+    { id: "deepseek-v4-pro-max", handle: "deepseek/deepseek-v4-pro", label: "DeepSeek V4 Pro" },
+    { id: "deepseek-flash-none", handle: "deepseek/deepseek-flash", label: "DeepSeek V4.1 Flash" },
+    { id: "deepseek-flash-max", handle: "deepseek/deepseek-flash", label: "DeepSeek V4.1 Flash" },
+  ];
+
+  /** The rows the page would draw for one catalogue answer. */
+  async function rowsFor(entries: readonly unknown[]): Promise<readonly ModelEntry[]> {
+    const { actions } = actionsFor((call: CommandCall) =>
+      call.capability === "model.list" ? answered({ entries }) : agentList(null),
+    );
+
+    const result = await actions.readModels();
+
+    if (!result.ok) throw new Error("the catalogue read failed");
+
+    return result.value;
+  }
+
+  it("draws one row for a handle the engine repeated per reasoning effort", async () => {
+    // Red when: the projection maps every entry through, which is what put three
+    // identical "DeepSeek V4 Pro" radio buttons (and three identical React keys)
+    // on a measured page.
+    const rows = await rowsFor(EFFORTS);
+
+    expect(rows.map((row) => row.handle)).toEqual([
+      "deepseek/deepseek-v4-pro",
+      "deepseek/deepseek-flash",
+    ]);
+    expect(rows.map((row) => row.label)).toEqual(["DeepSeek V4 Pro", "DeepSeek V4.1 Flash"]);
+  });
+
+  it("keeps the engine's order of first appearance, not a sorted order", async () => {
+    // Red when: the fold sorts by handle, which would reorder a catalogue the
+    // engine already ordered (and would move a featured default off the top).
+    const rows = await rowsFor([
+      { id: "z", handle: "z/model", label: "Zed" },
+      { id: "a", handle: "a/model", label: "Ay" },
+      { id: "z2", handle: "z/model", label: "Zed again" },
+    ]);
+
+    expect(rows.map((row) => row.handle)).toEqual(["z/model", "a/model"]);
+  });
+
+  it("keeps the first entry's own fields for a repeated handle", async () => {
+    // Red when: the fold keeps the last occurrence, or composes a row from two
+    // entries (the second's description and default mark must not win).
+    const rows = await rowsFor([
+      { id: "first", handle: "m/one", label: "First", description: "kept", isDefault: true },
+      { id: "second", handle: "m/one", label: "Second", description: "dropped" },
+    ]);
+
+    expect(rows).toEqual([
+      { handle: "m/one", label: "First", description: "kept", isDefault: true },
+    ]);
   });
 });

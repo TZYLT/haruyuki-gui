@@ -27,3 +27,25 @@ export function failureSentence(failure: SettingsFailure, copy: SettingsMainCopy
       return copy.effectUnconfirmed;
   }
 }
+
+/**
+ * The host's own reason for a failure, or `null` when it sent none.
+ *
+ * The phase sentence says what to do next; it cannot say *why*. A refused create
+ * that reported only "the engine refused the change" left a measured page with
+ * nothing to act on, while the reply carried a concrete reason the reader could
+ * have used. The reason is returned verbatim -- it is the engine's or the host's
+ * own words, already redacted by the layer that received them -- and the sentence
+ * that frames it belongs to the catalogue, so this function never composes copy.
+ *
+ * An all-whitespace reason is `null`: a detail line holding nothing but spaces
+ * would draw as an empty row under the phase sentence.
+ *
+ * @param failure the failure the host reported
+ * @returns the trimmed reason, or `null`
+ */
+export function failureDetailOf(failure: SettingsFailure): string | null {
+  const detail = failure.detail?.trim() ?? "";
+
+  return detail === "" ? null : detail;
+}

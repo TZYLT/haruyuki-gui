@@ -140,6 +140,8 @@ exists for it yet.
 
 ### Changed
 
+- **Agent is a product term.** The setup guide, settings and recall pages keep
+  "Agent" untranslated in Chinese; "subagent" keeps its existing term.
 - **Desktop workspace upgrade.** The page tray and action search take over
   from the window's general page picker. On startup, old starter layouts
   remove sample tabs and keep recoverable user tabs. Sidebar visibility
@@ -154,6 +156,11 @@ exists for it yet.
 
 ### Fixed
 
+- **Desktop settings.** The model list shows each model the engine offers once,
+  rather than one row per reasoning-effort variant that reads the same. When the
+  engine refuses a change, the screen shows the engine's reason instead of only
+  a generic refusal. The setup guide and settings translate their engine-home
+  messages instead of showing English placeholders.
 - **Desktop first chat.** After setup opens a conversation, the guide closes
   and focus moves to its composer. Tabs show conversation names when available,
   and context readings stay with the selected conversation and agent. Startup

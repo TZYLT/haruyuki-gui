@@ -37,6 +37,7 @@ import { useT } from "../../i18n/index.js";
 
 import { AGENT_PERSONALITIES } from "./contract.js";
 import type { AgentRow, ModelEntry, SettingsMainActions, SettingsMainCopy } from "./contract.js";
+import { FailureDetail, failureDetailProps } from "./failure-detail.js";
 import { failureSentence } from "./failure-copy.js";
 import {
   beginAgentCreate,
@@ -158,7 +159,11 @@ export function AgentSection({
         <h3 className="hz-settings-main__section-title">{copy.modelTitle}</h3>
 
         {models.state === "failed" ? (
-          <ErrorState title={failureSentence(models.failure, copy)} onRetry={onRetryModels} />
+          <ErrorState
+            title={failureSentence(models.failure, copy)}
+            {...failureDetailProps(models.failure, t)}
+            onRetry={onRetryModels}
+          />
         ) : null}
 
         {models.state === "loading" ? (
@@ -194,7 +199,11 @@ export function AgentSection({
         <h3 className="hz-settings-main__section-title">{copy.agentTitle}</h3>
 
         {agents.state === "failed" ? (
-          <ErrorState title={failureSentence(agents.failure, copy)} onRetry={onRetryAgents} />
+          <ErrorState
+            title={failureSentence(agents.failure, copy)}
+            {...failureDetailProps(agents.failure, t)}
+            onRetry={onRetryAgents}
+          />
         ) : null}
 
         {agents.state === "loading" ? (
@@ -268,9 +277,12 @@ export function AgentSection({
         </div>
 
         {draft.createFailure === null ? null : (
-          <p className="hz-settings-main__status" data-tone="danger" role="alert">
-            {failureSentence(draft.createFailure, copy)}
-          </p>
+          <>
+            <p className="hz-settings-main__status" data-tone="danger" role="alert">
+              {failureSentence(draft.createFailure, copy)}
+            </p>
+            <FailureDetail failure={draft.createFailure} />
+          </>
         )}
       </section>
     </>

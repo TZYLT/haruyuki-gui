@@ -89,6 +89,47 @@ describe("provider projections", () => {
   });
 });
 
+describe("a refused create", () => {
+  it("hands the engine's own words to the page, not the client's wrapper", async () => {
+    // The acceptance failure: the engine created the agent and then failed to
+    // initialize its memory repository ("env: failed to run command
+    // '.git/hooks/pre-commit': Permission denied"). The page drew only "the
+    // engine refused the change", because the reason never left this action.
+    // Red when: the failure carries the client's sentence, which prefixes the
+    // reason with "the engine refused request <id>: ".
+    const engineText =
+      "Command failed: git commit -m chore: initialize local memory\n" +
+      "env: failed to run command '.git/hooks/pre-commit': Permission denied";
+    const { actions } = actionsFor(() => ({
+      ok: false,
+      code: "REJECTED",
+      detail: `the engine refused request req-1: ${engineText}`,
+      engineText,
+    }));
+
+    const result = await actions.createAgent({ personality: "blank", modelHandle: "h" });
+
+    expect(result).toMatchObject({ ok: false, failure: { phase: "save", detail: engineText } });
+  });
+
+  it("falls back to the client's sentence when the engine said nothing", async () => {
+    // Red when: an absent engine text becomes undefined in the page's failure,
+    // which drops the only reason the shell has.
+    const { actions } = actionsFor(() => ({
+      ok: false,
+      code: "REJECTED",
+      detail: "the engine refused request req-1",
+    }));
+
+    const result = await actions.createAgent({ personality: "blank", modelHandle: "h" });
+
+    expect(result).toMatchObject({
+      ok: false,
+      failure: { phase: "save", detail: "the engine refused request req-1" },
+    });
+  });
+});
+
 describe("the explicit-create handoff", () => {
   it("binds a newly created agent at standard, then rebinds it without a mode", async () => {
     const bodies: Record<string, unknown>[] = [];

@@ -343,6 +343,18 @@ export const SETTINGS_MAIN_CSS = `
   color: var(--ui-color-warning-1);
 }
 
+/* The host's own reason under a failure sentence. Smaller and neutral: it is a
+   quotation, not a second heading, and an engine report often carries newlines
+   that must stay readable instead of collapsing into one long line. */
+.hz-settings-main__failure-detail {
+  margin: var(--ui-space-0);
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+  line-height: var(--ui-font-lineHeight-2);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 /* A secret field: the component decides the type, this keeps a host stylesheet
    from making the value legible by widening the glyphs. Nothing here reveals a
    length beyond what a password box already does. */

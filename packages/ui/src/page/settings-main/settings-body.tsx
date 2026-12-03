@@ -45,6 +45,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactElement } fr
 
 import { AgentSection } from "./agent-section.js";
 import { AllowAllNotice } from "./allow-all-notice.js";
+import { FailureDetail, failureDetailProps } from "./failure-detail.js";
 import { failureSentence } from "./failure-copy.js";
 import { ProviderSection, type ProviderPresentation } from "./provider-section.js";
 import { PermissionModeControl } from "./permission-mode-control.js";
@@ -390,7 +391,11 @@ function SessionSection({
       </div>
 
       {state.load === "failed" && state.failure !== null ? (
-        <ErrorState title={failureSentence(state.failure, copy)} onRetry={refresh} />
+        <ErrorState
+          title={failureSentence(state.failure, copy)}
+          {...failureDetailProps(state.failure, t)}
+          onRetry={refresh}
+        />
       ) : null}
 
       {state.load === "loading" ? (
@@ -530,9 +535,12 @@ function SessionSection({
       )}
 
       {state.failure !== null && state.load !== "failed" ? (
-        <p className="hz-settings-main__status" data-tone="danger" role="alert">
-          {failureSentence(state.failure, copy)}
-        </p>
+        <>
+          <p className="hz-settings-main__status" data-tone="danger" role="alert">
+            {failureSentence(state.failure, copy)}
+          </p>
+          <FailureDetail failure={state.failure} />
+        </>
       ) : null}
     </section>
   );

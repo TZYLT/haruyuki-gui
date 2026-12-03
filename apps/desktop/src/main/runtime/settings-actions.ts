@@ -628,7 +628,9 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
         personality: request.personality,
       });
 
-      if (!result.ok) return failed("save", result.error.message);
+      // The engine's own words when it gave any: `message` prefixes them with
+      // "the engine refused request <id>", which buries the actionable reason.
+      if (!result.ok) return failed("save", result.error.engineText ?? result.error.message);
 
       // Record before the id leaves this process: a crash after the reply but
       // before the first bind must still make the next bind initialize the tier.

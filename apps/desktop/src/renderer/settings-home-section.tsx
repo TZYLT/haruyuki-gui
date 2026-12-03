@@ -18,7 +18,8 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 
 import type { HomeDiscovery } from "@haruyuki/core";
-import { Button } from "@haruyuki/ui";
+import { Button, useT } from "@haruyuki/ui";
+import type { Translator } from "@haruyuki/ui";
 
 import {
   HOME_SETTINGS_CHANNELS,
@@ -89,29 +90,21 @@ function createHomeSettingsPort(bridge: SettingsBridge | undefined): HomeSetting
 /** The port this window's section uses. */
 const homeSettingsPort = createHomeSettingsPort(shellBridge as SettingsBridge | undefined);
 
-/** The section's wording, local until the catalogue owns home-settings keys. */
-const COPY = {
-  section: "Engine home",
-  intro:
-    "The engine keeps your sessions, agents and credentials in one directory. Choosing another folder only checks it; the engine restarts there after you confirm.",
-  current: "In use now",
-  standard: "Terminal home",
-  picked: "Chosen folder",
-  apply: "Use this home",
-  choose: "Choose another folder",
-  checkAgain: "Check again",
-  reading: "Reading the current home...",
-  choosing: "Waiting for the folder chooser...",
-  confirming: "Restarting the engine with this home...",
-  readFailed: "The engine home could not be read.",
-  noStandard: "No terminal home was found at the standard location.",
-  currentNote: "This is the home in use.",
-  notAdoptable: "This folder cannot be used. Choose another one.",
-  chosenNote: "Checked but not active until you confirm.",
-  success: "The engine restarted with this home.",
-  failedSpec: "The engine could not start with this home.",
-  retry: "Retry",
-} as const;
+/**
+ * The reason line the shell's own replies carry.
+ *
+ * The home verbs answer with a detail, and that detail is the host's words (a
+ * transport error, a start failure), not a catalogue sentence. Framing it as a
+ * quotation is the only honest option: the catalogue frames, it does not
+ * translate, and a reader who sees only the frame learns nothing about why.
+ *
+ * @param detail the host's own words
+ * @param t the translator of the running locale
+ * @returns the framed sentence
+ */
+function reasonSentence(detail: string, t: Translator): string {
+  return t("page.settings.home.detail", { detail });
+}
 
 /** How far the section's one read has got. */
 type PagePhase = "loading" | "ready" | "error" | "failed-spec";
@@ -147,20 +140,20 @@ const INITIAL: SettingsView = {
 };
 
 /** The sentence for one candidate's classified status. */
-function statusSentence(status: HomeDiscovery["current"]["status"]): string {
+function statusSentence(status: HomeDiscovery["current"]["status"], t: Translator): string {
   switch (status) {
     case "ready":
-      return "Ready to use";
+      return t("page.settings.home.statusReady");
     case "missing":
-      return "This folder does not exist yet";
+      return t("page.settings.home.statusMissing");
     case "not-directory":
-      return "This path is not a directory";
+      return t("page.settings.home.statusNotDirectory");
     case "unreadable":
-      return "This folder cannot be read or written";
+      return t("page.settings.home.statusUnreadable");
     case "unrecognised":
-      return "This folder holds no engine data";
+      return t("page.settings.home.statusUnrecognised");
     case "occupied":
-      return "Another engine is using this folder";
+      return t("page.settings.home.statusOccupied");
   }
 }
 
@@ -172,6 +165,7 @@ function Candidate(props: {
   readonly pendingPath: string | null;
   readonly onConfirm: (path: string) => void;
 }): ReactElement {
+  const t = useT();
   const candidate = props.view;
   const confirming = props.busy === "confirm" && props.pendingPath === candidate.path;
 
@@ -181,8 +175,8 @@ function Candidate(props: {
         <strong>{props.origin}</strong>
       </p>
       <p>{candidate.path}</p>
-      <p>{statusSentence(candidate.status)}</p>
-      {candidate.isCurrent ? <p>{COPY.currentNote}</p> : null}
+      <p>{statusSentence(candidate.status, t)}</p>
+      {candidate.isCurrent ? <p>{t("page.settings.home.currentNote")}</p> : null}
       {candidate.adoptable ? (
         <Button
           variant="primary"
@@ -190,10 +184,10 @@ function Candidate(props: {
           loading={confirming}
           onClick={() => props.onConfirm(candidate.path)}
         >
-          {COPY.apply}
+          {t("page.settings.home.apply")}
         </Button>
       ) : candidate.isCurrent ? null : (
-        <p>{COPY.notAdoptable}</p>
+        <p>{t("page.settings.home.notAdoptable")}</p>
       )}
     </li>
   );
@@ -208,6 +202,7 @@ function Candidate(props: {
  * @returns the section body, without its own surface or scroll container
  */
 export function EngineHomeSection(): ReactElement {
+  const t = useT();
   const [view, setView] = useState<SettingsView>(INITIAL);
   const mounted = useRef(true);
 
@@ -263,7 +258,10 @@ export function EngineHomeSection(): ReactElement {
       setView((current) => ({
         ...current,
         busy: null,
-        notice: picked.canceled ? null : { tone: "failure", text: picked.detail },
+        notice:
+          picked.canceled === true
+            ? null
+            : { tone: "failure", text: reasonSentence(picked.detail, t) },
       }));
 
       return;
@@ -275,7 +273,7 @@ export function EngineHomeSection(): ReactElement {
 
     setView((current) => ({
       ...current,
-      notice: { tone: "success", text: COPY.chosenNote },
+      notice: { tone: "success", text: t("page.settings.home.chosenNote") },
     }));
   };
 
@@ -303,7 +301,8 @@ export function EngineHomeSection(): ReactElement {
         busy: null,
         pendingPath: null,
         detail: reply.detail,
-        notice: failedSpec === null ? { tone: "failure", text: reply.detail } : null,
+        notice:
+          failedSpec === null ? { tone: "failure", text: reasonSentence(reply.detail, t) } : null,
       }));
 
       return;
@@ -317,16 +316,19 @@ export function EngineHomeSection(): ReactElement {
       ...current,
       phase: "ready",
       failedPath: null,
-      notice: { tone: "success", text: `${COPY.success} ${reply.home}` },
+      notice: {
+        tone: "success",
+        text: t("page.settings.home.success", { home: reply.home }),
+      },
     }));
   };
 
   const disabled = view.busy !== null;
 
   return (
-    <section aria-label={COPY.section}>
-      <h2>{COPY.section}</h2>
-      <p>{COPY.intro}</p>
+    <section aria-label={t("page.settings.home.title")}>
+      <h2>{t("page.settings.home.title")}</h2>
+      <p>{t("page.settings.home.intro")}</p>
 
       {view.notice !== null ? (
         <p role={view.notice.tone === "failure" ? "alert" : "status"}>{view.notice.text}</p>
@@ -334,36 +336,36 @@ export function EngineHomeSection(): ReactElement {
 
       {view.phase === "failed-spec" && view.failedPath !== null ? (
         <div>
-          <p role="alert">{COPY.failedSpec}</p>
+          <p role="alert">{t("page.settings.home.failedSpec")}</p>
           <p>{view.failedPath}</p>
-          {view.detail === null ? null : <p>{view.detail}</p>}
+          {view.detail === null ? null : <p>{reasonSentence(view.detail, t)}</p>}
           <Button
             variant="primary"
             disabled={disabled}
             loading={view.busy === "confirm"}
             onClick={() => void confirm(view.failedPath!)}
           >
-            {COPY.retry}
+            {t("page.settings.home.retry")}
           </Button>
           <Button variant="secondary" disabled={disabled} onClick={() => void load()}>
-            {COPY.checkAgain}
+            {t("page.settings.home.checkAgain")}
           </Button>
         </div>
       ) : view.phase === "error" ? (
         <div>
-          <p role="alert">{COPY.readFailed}</p>
-          {view.detail === null ? null : <p>{view.detail}</p>}
+          <p role="alert">{t("page.settings.home.readFailed")}</p>
+          {view.detail === null ? null : <p>{reasonSentence(view.detail, t)}</p>}
           <Button variant="secondary" onClick={() => void load()}>
-            {COPY.retry}
+            {t("page.settings.home.retry")}
           </Button>
         </div>
       ) : view.discovery === null ? (
-        <p role="status">{COPY.reading}</p>
+        <p role="status">{t("page.settings.home.reading")}</p>
       ) : (
         <div>
-          <h3>{COPY.current}</h3>
+          <h3>{t("page.settings.home.currentLabel")}</h3>
           <p>{view.discovery.current.path}</p>
-          <p>{statusSentence(view.discovery.current.status)}</p>
+          <p>{statusSentence(view.discovery.current.status, t)}</p>
 
           <div>
             <Button
@@ -372,24 +374,26 @@ export function EngineHomeSection(): ReactElement {
               loading={view.busy === "pick"}
               onClick={() => void choose()}
             >
-              {COPY.choose}
+              {t("page.settings.home.choose")}
             </Button>
             <Button variant="ghost" disabled={disabled} onClick={() => void load()}>
-              {COPY.checkAgain}
+              {t("page.settings.home.checkAgain")}
             </Button>
           </div>
 
-          {view.busy === "confirm" ? <p role="status">{COPY.confirming}</p> : null}
-          {view.busy === "pick" ? <p role="status">{COPY.choosing}</p> : null}
-          {view.busy === "discover" ? <p role="status">{COPY.reading}</p> : null}
+          {view.busy === "confirm" ? (
+            <p role="status">{t("page.settings.home.confirming")}</p>
+          ) : null}
+          {view.busy === "pick" ? <p role="status">{t("page.settings.home.choosing")}</p> : null}
+          {view.busy === "discover" ? <p role="status">{t("page.settings.home.reading")}</p> : null}
 
           <ul>
             {view.discovery.standard === null ? (
-              <li>{COPY.noStandard}</li>
+              <li>{t("page.settings.home.noStandard")}</li>
             ) : (
               <Candidate
                 view={view.discovery.standard}
-                origin={COPY.standard}
+                origin={t("page.settings.home.standardLabel")}
                 busy={view.busy}
                 pendingPath={view.pendingPath}
                 onConfirm={(path) => void confirm(path)}
@@ -398,7 +402,7 @@ export function EngineHomeSection(): ReactElement {
             {view.discovery.picked === null ? null : (
               <Candidate
                 view={view.discovery.picked}
-                origin={COPY.picked}
+                origin={t("page.settings.home.pickedLabel")}
                 busy={view.busy}
                 pendingPath={view.pendingPath}
                 onConfirm={(path) => void confirm(path)}

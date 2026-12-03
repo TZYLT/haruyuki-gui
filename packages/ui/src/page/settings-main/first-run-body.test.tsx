@@ -212,6 +212,11 @@ describe("the provider step", () => {
     await user.click(screen.getByRole("button", { name: "Connect" }));
 
     expect(await screen.findByRole("alert")).toBeDefined();
+    // The phase sentence says the write was refused; the reason is the only
+    // part that says why, and a measured refusal carried one all along.
+    expect(screen.getByTestId("settings-main-failure-detail").textContent).toBe(
+      "The engine reported: refused",
+    );
     expect(screen.getByLabelText("API key")).toHaveProperty("value", "typed-key");
   });
 
@@ -517,6 +522,53 @@ describe("the agent step", () => {
     await user.click(await screen.findByRole("button", { name: "Open conversation" }));
 
     expect(actions.openComposer).toHaveBeenCalledWith({ agentId: "agent-local-abc" });
+  });
+
+  it("quotes the engine's reason when the create is refused", async () => {
+    // The acceptance failure: a create the engine refused (its memory repo's
+    // commit could not run a git hook) drew only "the engine refused the
+    // change", so the reader had nothing to act on. Red when the phase sentence
+    // is rendered without the reason the reply carried.
+    const user = userEvent.setup();
+    const reason =
+      "Command failed: git commit -m chore: initialize local memory\n" +
+      "env: failed to run command '.git/hooks/pre-commit': Permission denied";
+    const actions = baseActions({
+      readProviders: vi.fn(async () =>
+        ok([{ ...deepseek, configured: true }] as readonly ProviderRow[]),
+      ),
+      createAgent: vi.fn(async () => failed<AgentCreateReply>("save", reason)),
+    });
+    renderBody(actions);
+
+    await user.click(await screen.findByRole("radio", { name: /Mock Echo/ }));
+    await user.click(screen.getByRole("radio", { name: /Memo/ }));
+    await user.click(screen.getByRole("button", { name: "Create" }));
+
+    expect(await screen.findByText("Could not save")).toBeDefined();
+    expect(screen.getByTestId("settings-main-failure-detail").textContent).toBe(
+      `The engine reported: ${reason}`,
+    );
+  });
+
+  it("draws no reason line when the refusal carried none", async () => {
+    // An empty quotation row is worse than none: the phase sentence alone is the
+    // honest answer when the host sent no reason.
+    const user = userEvent.setup();
+    const actions = baseActions({
+      readProviders: vi.fn(async () =>
+        ok([{ ...deepseek, configured: true }] as readonly ProviderRow[]),
+      ),
+      createAgent: vi.fn(async () => failed<AgentCreateReply>("save", null)),
+    });
+    renderBody(actions);
+
+    await user.click(await screen.findByRole("radio", { name: /Mock Echo/ }));
+    await user.click(screen.getByRole("radio", { name: /Memo/ }));
+    await user.click(screen.getByRole("button", { name: "Create" }));
+
+    expect(await screen.findByText("Could not save")).toBeDefined();
+    expect(screen.queryByTestId("settings-main-failure-detail")).toBeNull();
   });
 
   it("does not claim the conversation started", async () => {

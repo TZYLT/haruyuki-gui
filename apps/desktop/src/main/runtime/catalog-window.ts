@@ -36,7 +36,7 @@
  * a reason to refuse it.
  */
 
-import { fileCatalogWindow, type ProviderSettingsActions } from "@haruyuki/core";
+import { fileCatalogWindow, type ModelSummary, type ProviderSettingsActions } from "@haruyuki/core";
 import type { SessionStore } from "@haruyuki/protocol";
 import type { ModelEntry, Settled } from "@haruyuki/ui";
 
@@ -146,11 +146,47 @@ export async function readModelCatalogue(
 
   return {
     ok: true,
-    value: result.value.entries.map((entry) => ({
+    value: rowsOf(result.value.entries),
+  };
+}
+
+/**
+ * The page's rows: one per model handle.
+ *
+ * Why this folds entries together
+ *   The engine's catalogue is keyed by entry id, not by handle, and it answers one
+ *   entry per reasoning effort: a measured engine sent `deepseek/deepseek-v4-pro`
+ *   three times (`…-none`, `…-high`, `…-max`, identical label) and
+ *   `deepseek/deepseek-flash` four times. Those ids are distinct and the entries
+ *   really are different -- but this page selects with the handle alone (the
+ *   create request carries `model` and no effort), so drawing all seven rows gives
+ *   three identical radio buttons that all check together, and three identical
+ *   React keys in one list.
+ *
+ * Why the first occurrence wins
+ *   Order is the engine's, and the first entry for a handle is the one the engine
+ *   lists for that model first. Keeping it leaves the page's order unchanged and
+ *   keeps the entry's own label, description and default mark, instead of
+ *   composing a row from two entries the engine never joined.
+ *
+ * @param entries the catalogue's entries, as the read answered them
+ * @returns the page's rows, one per handle, in the catalogue's order
+ */
+function rowsOf(entries: readonly ModelSummary[]): readonly ModelEntry[] {
+  const seen = new Set<string>();
+  const rows: ModelEntry[] = [];
+
+  for (const entry of entries) {
+    if (seen.has(entry.handle)) continue;
+
+    seen.add(entry.handle);
+    rows.push({
       handle: entry.handle,
       label: entry.label.trim() === "" ? entry.handle : entry.label,
       description: entry.description.trim() === "" ? null : entry.description,
       ...(entry.isDefault ? { isDefault: true } : {}),
-    })),
-  };
+    });
+  }
+
+  return rows;
 }

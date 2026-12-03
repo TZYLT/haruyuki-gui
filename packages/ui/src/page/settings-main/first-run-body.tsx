@@ -65,6 +65,7 @@ import {
   stepOf,
   type FirstRunState,
 } from "./first-run.js";
+import { FailureDetail, failureDetailProps } from "./failure-detail.js";
 import { failureSentence } from "./failure-copy.js";
 import { ProviderConnectForm } from "./provider-connect-form.js";
 import { CompactProviderList, type ProviderPresentation } from "./provider-section.js";
@@ -219,9 +220,12 @@ function ConfiguredProvider({
         )}
 
         {failure === null ? null : (
-          <p className="hz-settings-main__status" data-tone="danger" role="alert">
-            {failureSentence(failure, copy)}
-          </p>
+          <>
+            <p className="hz-settings-main__status" data-tone="danger" role="alert">
+              {failureSentence(failure, copy)}
+            </p>
+            <FailureDetail failure={failure} />
+          </>
         )}
       </div>
     </div>
@@ -398,6 +402,7 @@ export function FirstRunBody({
         {state.providers.state === "failed" ? (
           <ErrorState
             title={failureSentence(state.providers.failure, copy)}
+            {...failureDetailProps(state.providers.failure, t)}
             onRetry={() => {
               retry("providers");
             }}
@@ -469,6 +474,7 @@ export function FirstRunBody({
           {state.models.state === "failed" ? (
             <ErrorState
               title={failureSentence(state.models.failure, copy)}
+              {...failureDetailProps(state.models.failure, t)}
               onRetry={() => {
                 retry("models");
               }}
@@ -516,6 +522,7 @@ export function FirstRunBody({
           {state.agents.state === "failed" ? (
             <ErrorState
               title={failureSentence(state.agents.failure, copy)}
+              {...failureDetailProps(state.agents.failure, t)}
               onRetry={() => {
                 retry("agents");
               }}
@@ -588,9 +595,12 @@ export function FirstRunBody({
           </div>
 
           {state.createFailure === null ? null : (
-            <p className="hz-settings-main__status" data-tone="danger" role="alert">
-              {failureSentence(state.createFailure, copy)}
-            </p>
+            <>
+              <p className="hz-settings-main__status" data-tone="danger" role="alert">
+                {failureSentence(state.createFailure, copy)}
+              </p>
+              <FailureDetail failure={state.createFailure} />
+            </>
           )}
 
           {agentId === null ? null : (

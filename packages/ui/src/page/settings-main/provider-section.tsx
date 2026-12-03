@@ -50,6 +50,7 @@ import type {
   SettingsMainActions,
   SettingsMainCopy,
 } from "./contract.js";
+import { FailureDetail, failureDetailProps } from "./failure-detail.js";
 import { failureSentence } from "./failure-copy.js";
 import type { Section } from "./first-run.js";
 import { ProviderConnectForm } from "./provider-connect-form.js";
@@ -206,9 +207,12 @@ function StoredProviderRow({
         )}
 
         {failure === null ? null : (
-          <p className="hz-settings-main__status" data-tone="danger" role="alert">
-            {failureSentence(failure, copy)}
-          </p>
+          <>
+            <p className="hz-settings-main__status" data-tone="danger" role="alert">
+              {failureSentence(failure, copy)}
+            </p>
+            <FailureDetail failure={failure} />
+          </>
         )}
       </div>
     </div>
@@ -499,7 +503,11 @@ export function ProviderSection({
       ) : null}
 
       {providers.state === "failed" ? (
-        <ErrorState title={failureSentence(providers.failure, copy)} onRetry={onRetry} />
+        <ErrorState
+          title={failureSentence(providers.failure, copy)}
+          {...failureDetailProps(providers.failure, t)}
+          onRetry={onRetry}
+        />
       ) : null}
 
       {providers.state === "loading" ? (
