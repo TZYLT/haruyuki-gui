@@ -18,7 +18,8 @@
  *   The renderer may not decide which session it is configuring or when the
  *   connection was replaced: the main process authorises every scoped verb
  *   against the pair it actually bound and the generation it is serving. The
- *   renderer's copy exists only to stamp a request the main process will check.
+ *   renderer's copy stamps the request and carries a verified pane token when
+ *   Settings was opened from another conversation.
  *
  * Why the page owns its own entry
  *   The top bar can only ask the frame to show a page through the layout
@@ -29,7 +30,17 @@
  *   callback and no knowledge of the document shape.
  */
 
-import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
 import {
   SettingsPageProvider,
@@ -50,7 +61,15 @@ import {
 } from "./settings-actions.js";
 import { EngineHomeSection } from "./settings-home-section.js";
 import { shellBridge } from "./boot.js";
-import { layoutView, publishLayout, publishRuntimeConversation } from "./stores.js";
+import { claimPane, releasePane } from "./reload-command.js";
+import { useWorkspaceSelection } from "./workspace-selection.js";
+import {
+  layoutView,
+  publishLayout,
+  publishRuntimeConversation,
+  subscribeLayout,
+  workspaceAgentLayoutFence,
+} from "./stores.js";
 import type { SettingsScope } from "../shared/bridge.js";
 
 /* ------------------------------------------------------------------------- */
@@ -85,6 +104,18 @@ export function SettingsPageHost(props: SettingsPageHostProps): ReactElement {
   const [bindFailure, setBindFailure] = useState<string | null>(null);
   const openRef = useRef(props.onOpenConversation);
   openRef.current = props.onOpenConversation;
+  const target = useSettingsTarget(props.scope, generation);
+  const claimedAgent = target.scope?.agentId;
+  const bridge = useMemo<SettingsActionsBridge | undefined>(() => {
+    const transport = shellBridge;
+    if (transport === undefined || target.claim === null || claimedAgent === undefined)
+      return transport;
+    return {
+      invoke: (channel, payload) => transport.invoke(channel, payload),
+      on: (channel, listener) => transport.on(channel, listener),
+      scopeClaim: { token: target.claim, agentId: claimedAgent },
+    };
+  }, [claimedAgent, target.claim]);
 
   useEffect(() => {
     let live = true;
@@ -109,7 +140,7 @@ export function SettingsPageHost(props: SettingsPageHostProps): ReactElement {
   const actions = useMemo(
     () =>
       createDesktopSettingsActions(
-        shellBridge as SettingsActionsBridge | undefined,
+        bridge,
         (pair) => {
           setBindFailure(null);
           openRef.current(pair);
@@ -118,13 +149,15 @@ export function SettingsPageHost(props: SettingsPageHostProps): ReactElement {
           setBindFailure(detail);
         },
       ),
-    [],
+    [bridge],
   );
 
   const copy = useMemo(() => settingsCopyFor(createTranslator(props.locale)), [props.locale]);
 
   const value = useMemo(
     () => ({
+      presentation: "desktop" as const,
+      providerPresentation: "compact" as const,
       actions: {
         main: actions.main,
         recall: actions.recall,
@@ -132,16 +165,12 @@ export function SettingsPageHost(props: SettingsPageHostProps): ReactElement {
       },
       copy: copy.copy,
       ...(copy.recallCopy === undefined ? {} : { recallCopy: copy.recallCopy }),
-      scope: props.scope,
+      scope: target.scope,
+      firstRunScope: props.scope,
       generation,
-      // The desktop's settings panel is a long column of sections, so the
-      // provider section draws unconfigured providers as one row each and opens
-      // a single connection form on demand. The editor webview does not pass
-      // this and keeps the default presentation.
-      providerPresentation: "compact" as const,
       extraSection: <EngineHomeSection />,
     }),
-    [actions, copy, generation, props.scope],
+    [actions, copy, generation, props.scope, target.scope],
   );
 
   return (
@@ -167,6 +196,85 @@ export function SettingsPageHost(props: SettingsPageHostProps): ReactElement {
       )}
     </SettingsPageProvider>
   );
+}
+
+function settingsPaneVisible(node: LayoutNode): boolean {
+  if (node.type === "split") return node.children.some(settingsPaneVisible);
+  return node.tabs.some(
+    (tab) => tab.tabId === node.activeTabId && tab.pageId === "settings" && !tab.hidden,
+  );
+}
+
+function useSettingsTarget(fallback: SessionScope | null, generation: number) {
+  const doc = useSyncExternalStore(subscribeLayout, () => layoutView.doc);
+  const { home, agentId, generation: activation } = workspaceAgentLayoutFence();
+  const instance = useId();
+  const workspace = JSON.stringify([home, agentId]);
+  const last = useRef(new Map<string, SessionScope>());
+  const selected = useWorkspaceSelection();
+  const focus = useMemo(() => {
+    return selected.agentId === null || selected.conversationId === null
+      ? null
+      : { agentId: selected.agentId, conversationId: selected.conversationId };
+  }, [selected]);
+  const inWorkspace = (scope: SessionScope | null) =>
+    scope !== null && (agentId === null || agentId === scope.agentId) ? scope : null;
+  const current = inWorkspace(focus);
+
+  useLayoutEffect(() => {
+    if (current !== null) last.current.set(workspace, current);
+  }, [current, workspace]);
+
+  const chosen = current ?? last.current.get(workspace) ?? null;
+  const alreadyBound =
+    chosen !== null &&
+    fallback !== null &&
+    chosen.agentId === fallback.agentId &&
+    chosen.conversationId === fallback.conversationId;
+  const wantsClaim = chosen !== null && !alreadyBound && settingsPaneVisible(doc.root);
+  const claimKey =
+    wantsClaim && chosen !== null
+      ? JSON.stringify([workspace, activation, generation, chosen.agentId, chosen.conversationId])
+      : null;
+  const [verified, setVerified] = useState<{ readonly key: string; readonly token: string } | null>(
+    null,
+  );
+  const chosenAgent = chosen?.agentId;
+  const chosenConversation = chosen?.conversationId;
+
+  useEffect(() => {
+    const bridge = shellBridge;
+    setVerified(null);
+    if (
+      bridge === undefined ||
+      claimKey === null ||
+      chosenAgent === undefined ||
+      chosenConversation === undefined
+    )
+      return;
+    let live = true;
+    let token: string | null = null;
+    void claimPane(bridge, {
+      tabId: `settings-${instance}`,
+      agentId: chosenAgent,
+      conversationId: chosenConversation,
+    }).then((reply) => {
+      if (reply.kind !== "claimed") return;
+      if (!live) {
+        releasePane(bridge, reply.token);
+        return;
+      }
+      token = reply.token;
+      setVerified({ key: claimKey, token });
+    });
+    return () => {
+      live = false;
+      if (token !== null) releasePane(bridge, token);
+    };
+  }, [claimKey, chosenAgent, chosenConversation, instance]);
+
+  const claim = verified?.key === claimKey ? verified.token : null;
+  return { scope: alreadyBound || claim !== null ? chosen : null, claim };
 }
 
 /* ------------------------------------------------------------------------- */

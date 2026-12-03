@@ -54,7 +54,8 @@ export function SettingsFirstRunSurface(): ReactElement {
   // The provider presentation is the shell's choice about the settings surface;
   // the guide is the same surface before the ordinary page is worth opening, so it
   // reads the same value. Omitting it keeps the forms presentation.
-  const { scope, providerPresentation } = injection;
+  const { providerPresentation } = injection;
+  const scope = injection.firstRunScope === undefined ? injection.scope : injection.firstRunScope;
 
   return (
     <PageSurface scroll="surface">

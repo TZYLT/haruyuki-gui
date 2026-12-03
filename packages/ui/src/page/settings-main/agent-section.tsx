@@ -58,6 +58,7 @@ import {
 
 /** Props of {@link AgentSection}. */
 export interface AgentSectionProps {
+  readonly compact?: boolean;
   /** The model catalogue from the body's read. */
   readonly models: Section<readonly ModelEntry[]>;
   /** The agents that already exist, from the body's read. */
@@ -121,6 +122,7 @@ export function AgentSection({
   copy,
   onRetryModels,
   onRetryAgents,
+  compact = false,
 }: AgentSectionProps): ReactElement {
   const t = useT();
   const [draft, setDraft] = useState<FirstRunState>(initialFirstRunState);
@@ -150,50 +152,125 @@ export function AgentSection({
     void (async () => {
       const settled = await actionsRef.current.createAgent(planned.request);
       setDraft((current) => settleAgentCreate(current, settled));
+      if (compact && settled.ok) onRetryAgents();
     })();
-  }, []);
+  }, [compact, onRetryAgents]);
+
+  const modelChoice = (
+    <section className="hz-settings-main__section" data-testid="settings-main-models">
+      {compact ? null : <h3 className="hz-settings-main__section-title">{copy.modelTitle}</h3>}
+
+      {models.state === "failed" ? (
+        <ErrorState
+          title={failureSentence(models.failure, copy)}
+          {...failureDetailProps(models.failure, t)}
+          onRetry={onRetryModels}
+        />
+      ) : null}
+
+      {models.state === "loading" ? (
+        <p className="hz-settings-main__status">{t("common.state.loading")}</p>
+      ) : null}
+
+      {entries === null ? null : entries.length === 0 ? (
+        <EmptyState title={copy.modelsEmpty} />
+      ) : compact ? (
+        <label className="hz-desktop-settings__select">
+          {t("page.settings.desktop.agentDefaultModel")}
+          <select
+            value={draft.chosenModel ?? ""}
+            onChange={(event) => {
+              const handle = event.currentTarget.value;
+              setDraft((current) => chooseModel(current, handle));
+            }}
+          >
+            <option value="" disabled>
+              {t("page.settings.desktop.agentDefaultModel")}
+            </option>
+            {entries.map((entry) => (
+              <option key={entry.handle} value={entry.handle}>
+                {entry.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : (
+        <ul className="hz-settings-main__list">
+          {entries.map((entry) => (
+            <li className="hz-settings-main__choice" key={entry.handle}>
+              <label>
+                <input
+                  type="radio"
+                  name="settings-main-model"
+                  value={entry.handle}
+                  checked={draft.chosenModel === entry.handle}
+                  onChange={() => {
+                    setDraft((current) => chooseModel(current, entry.handle));
+                  }}
+                />{" "}
+                {entry.label}
+              </label>
+              <span className="hz-settings-main__choice-handle">{entry.handle}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+  const personalityFields = (
+    <fieldset className="hz-settings-main__fieldset" disabled={draft.creating}>
+      {/* The preset, not a name: the registered create action takes a personality
+            and an optional model, and has no parameter for a name. The list is the
+            contract's own closed set. */}
+      <legend className="hz-settings-main__field-label">{copy.personalityLabel}</legend>
+      <ul className="hz-settings-main__list">
+        {AGENT_PERSONALITIES.map((personality) => (
+          <li className="hz-settings-main__choice" key={personality}>
+            <label>
+              <input
+                type="radio"
+                name="settings-main-personality"
+                value={personality}
+                checked={draft.chosenPersonality === personality}
+                onChange={() => {
+                  setDraft((current) => choosePersonality(current, personality));
+                }}
+              />{" "}
+              {copy.personalityLabels[personality]}
+            </label>
+            <span className="hz-settings-main__choice-handle">{personality}</span>
+          </li>
+        ))}
+      </ul>
+    </fieldset>
+  );
+  const createButton = (
+    <Button variant="primary" disabled={!plan.ok} loading={draft.creating} onClick={create}>
+      {draft.creating ? copy.creatingAgent : copy.createAgent}
+    </Button>
+  );
+  const failure =
+    draft.createFailure === null ? null : (
+      <>
+        <p className="hz-settings-main__status" data-tone="danger" role="alert">
+          {failureSentence(draft.createFailure, copy)}
+        </p>
+        <FailureDetail failure={draft.createFailure} />
+      </>
+    );
+  const openButton = (chosen: string | null) =>
+    chosen === null ? null : (
+      <Button
+        variant="secondary"
+        onClick={() => actionsRef.current.openComposer({ agentId: chosen })}
+      >
+        {copy.openConversation}
+      </Button>
+    );
 
   return (
     <>
-      <section className="hz-settings-main__section" data-testid="settings-main-models">
-        <h3 className="hz-settings-main__section-title">{copy.modelTitle}</h3>
-
-        {models.state === "failed" ? (
-          <ErrorState
-            title={failureSentence(models.failure, copy)}
-            {...failureDetailProps(models.failure, t)}
-            onRetry={onRetryModels}
-          />
-        ) : null}
-
-        {models.state === "loading" ? (
-          <p className="hz-settings-main__status">{t("common.state.loading")}</p>
-        ) : null}
-
-        {entries === null ? null : entries.length === 0 ? (
-          <EmptyState title={copy.modelsEmpty} />
-        ) : (
-          <ul className="hz-settings-main__list">
-            {entries.map((entry) => (
-              <li className="hz-settings-main__choice" key={entry.handle}>
-                <label>
-                  <input
-                    type="radio"
-                    name="settings-main-model"
-                    value={entry.handle}
-                    checked={draft.chosenModel === entry.handle}
-                    onChange={() => {
-                      setDraft((current) => chooseModel(current, entry.handle));
-                    }}
-                  />{" "}
-                  {entry.label}
-                </label>
-                <span className="hz-settings-main__choice-handle">{entry.handle}</span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {compact ? null : modelChoice}
 
       <section className="hz-settings-main__section" data-testid="settings-main-agents">
         <h3 className="hz-settings-main__section-title">{copy.agentTitle}</h3>
@@ -233,55 +310,30 @@ export function AgentSection({
           </ul>
         )}
 
-        {/* The preset, not a name: the registered create action takes a personality
-            and an optional model, and has no parameter for a name. The list is the
-            contract's own closed set. */}
-        <fieldset className="hz-settings-main__fieldset" disabled={draft.creating}>
-          <legend className="hz-settings-main__field-label">{copy.personalityLabel}</legend>
-          <ul className="hz-settings-main__list">
-            {AGENT_PERSONALITIES.map((personality) => (
-              <li className="hz-settings-main__choice" key={personality}>
-                <label>
-                  <input
-                    type="radio"
-                    name="settings-main-personality"
-                    value={personality}
-                    checked={draft.chosenPersonality === personality}
-                    onChange={() => {
-                      setDraft((current) => choosePersonality(current, personality));
-                    }}
-                  />{" "}
-                  {copy.personalityLabels[personality]}
-                </label>
-                <span className="hz-settings-main__choice-handle">{personality}</span>
-              </li>
-            ))}
-          </ul>
-        </fieldset>
-
-        <div className="hz-settings-main__controls">
-          <Button variant="primary" disabled={!plan.ok} loading={draft.creating} onClick={create}>
-            {draft.creating ? copy.creatingAgent : copy.createAgent}
-          </Button>
-
-          {agentId === null ? null : (
-            <Button
-              variant="secondary"
-              onClick={() => {
-                actionsRef.current.openComposer({ agentId });
-              }}
-            >
-              {copy.openConversation}
-            </Button>
-          )}
-        </div>
-
-        {draft.createFailure === null ? null : (
+        {compact ? (
           <>
-            <p className="hz-settings-main__status" data-tone="danger" role="alert">
-              {failureSentence(draft.createFailure, copy)}
-            </p>
-            <FailureDetail failure={draft.createFailure} />
+            <div className="hz-settings-main__controls">
+              {openButton(continueAgentId({ ...draft, createdAgent: null }))}
+            </div>
+            <details className="hz-desktop-settings__create-agent">
+              <summary>{copy.createAgent}</summary>
+              {modelChoice}
+              {personalityFields}
+              <div className="hz-settings-main__controls">
+                {createButton}
+                {openButton(draft.createdAgent?.agentId ?? null)}
+              </div>
+              {failure}
+            </details>
+          </>
+        ) : (
+          <>
+            {personalityFields}
+            <div className="hz-settings-main__controls">
+              {createButton}
+              {openButton(agentId)}
+            </div>
+            {failure}
           </>
         )}
       </section>

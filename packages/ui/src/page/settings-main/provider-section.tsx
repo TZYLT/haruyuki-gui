@@ -56,7 +56,7 @@ import type { Section } from "./first-run.js";
 import { ProviderConnectForm } from "./provider-connect-form.js";
 
 /** How {@link ProviderSection} presents the providers that are not configured. */
-export type ProviderPresentation = "forms" | "compact";
+export type ProviderPresentation = "forms" | "compact" | "search";
 
 /**
  * The row that stays open once a write finishes.
@@ -353,6 +353,7 @@ export interface CompactProviderListProps {
    * starts on its own.
    */
   readonly busyLabel?: string;
+  readonly searchable?: boolean;
 }
 
 /**
@@ -378,10 +379,20 @@ export function CompactProviderList({
   mutationPending = false,
   onBusyChange,
   busyLabel = copy.connecting,
+  searchable = false,
 }: CompactProviderListProps): ReactElement {
+  const t = useT();
   // The one provider whose form is open. A single id is the whole rule: opening a
   // second row replaces it, so two forms are never open at once.
   const [openId, setOpenId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLocaleLowerCase();
+  const visibleRows = searchable
+    ? rows.filter(
+        (row) =>
+          row.id === openId || `${row.displayName} ${row.id}`.toLocaleLowerCase().includes(needle),
+      )
+    : rows;
 
   // A re-read can drop the row whose form is open -- it was connected somewhere
   // else, or the catalogue changed. Keeping the id would silently reopen the form
@@ -393,9 +404,9 @@ export function CompactProviderList({
     setOpenId(null);
   }, [openId, rows]);
 
-  return (
+  const list = (
     <ul className="hz-settings-main__list" data-testid="settings-main-providers-connectable">
-      {rows.map((row) => (
+      {visibleRows.map((row) => (
         <CompactProviderRow
           key={row.id}
           row={row}
@@ -423,6 +434,26 @@ export function CompactProviderList({
       ))}
     </ul>
   );
+  if (!searchable) return list;
+
+  return (
+    <details className="hz-desktop-settings__provider-picker">
+      <summary>{t("page.settings.desktop.providerAdd")}</summary>
+      <label>
+        {t("page.settings.desktop.providerSearch")}
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+        />
+      </label>
+      {visibleRows.length === 0 ? (
+        <p role="status">{t("page.settings.desktop.providerNoMatches")}</p>
+      ) : (
+        list
+      )}
+    </details>
+  );
 }
 
 /**
@@ -440,6 +471,7 @@ export function ProviderSection({
   presentation = "forms",
 }: ProviderSectionProps): ReactElement {
   const t = useT();
+  const compact = presentation !== "forms";
   // Compact mode keeps a single mutation in flight so a returned catalogue
   // cannot overwrite the result of a concurrent connect or disconnect.
   const [busyProvider, setBusyProvider] = useState<{
@@ -491,13 +523,17 @@ export function ProviderSection({
   return (
     <section
       className={
-        presentation === "compact"
+        compact
           ? "hz-settings-main__section hz-settings-main__section--provider-compact"
           : "hz-settings-main__section"
       }
       data-testid="settings-main-providers"
     >
-      <h3 className="hz-settings-main__section-title">{copy.providerTitle}</h3>
+      <h3 className="hz-settings-main__section-title">
+        {presentation === "search"
+          ? t("page.settings.desktop.providerConfigured")
+          : copy.providerTitle}
+      </h3>
       {presentation === "forms" ? (
         <p className="hz-settings-main__hint">{copy.providerHint}</p>
       ) : null}
@@ -521,6 +557,11 @@ export function ProviderSection({
           {/* The rows with a stored connection come first: what is already
               configured is the fact a reader opens this section to check, and a
               connectable row never pushes it down. */}
+          {presentation === "search" && stored.length === 0 ? (
+            <p className="hz-settings-main__status">
+              {t("page.settings.desktop.providerNoneConfigured")}
+            </p>
+          ) : null}
           {stored.map((row) => (
             <StoredProviderRow
               key={row.id}
@@ -531,13 +572,13 @@ export function ProviderSection({
               // catalogue answer is drawn as it arrives. Only the compact list,
               // whose writes are serialised, orders them by ticket.
               onChanged={
-                presentation === "compact"
+                compact
                   ? (next, ticket) => {
                       acceptRows(next, ticket);
                     }
                   : onRows
               }
-              {...(presentation === "compact"
+              {...(compact
                 ? {
                     beginWrite,
                     mutationPending: busyProvider !== null && busyProvider.id !== row.id,
@@ -547,7 +588,7 @@ export function ProviderSection({
             />
           ))}
 
-          {connectable.length === 0 ? null : presentation === "compact" ? (
+          {connectable.length === 0 ? null : compact ? (
             <CompactProviderList
               rows={connectable}
               copy={copy}
@@ -559,6 +600,7 @@ export function ProviderSection({
                 updateBusy(providerId, "connect", busy);
               }}
               busyLabel={busyLabel}
+              searchable={presentation === "search"}
             />
           ) : (
             // A form for every row the catalogue lists without a stored connection:

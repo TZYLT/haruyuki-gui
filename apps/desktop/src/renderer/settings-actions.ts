@@ -47,6 +47,7 @@ import {
 export interface SettingsActionsBridge {
   invoke(channel: string, payload?: unknown): Promise<unknown>;
   on(channel: string, listener: (payload: unknown) => void): () => void;
+  readonly scopeClaim?: { readonly token: string; readonly agentId: string };
 }
 
 /** One settled transport failure, in the page's own shape. */
@@ -70,9 +71,16 @@ async function request<T>(
     throw new Error("the shell bridge is unavailable");
   }
 
+  const claim = bridge.scopeClaim;
+  const notice = action === "readAllowAllNotice" || action === "dismissAllowAllNotice";
+  const noticeAgent =
+    typeof body === "object" && body !== null && "agentId" in body ? body.agentId : undefined;
   return (await bridge.invoke(SETTINGS_CHANNELS.invoke, {
     action,
     ...(body === undefined ? {} : { request: body }),
+    ...(claim === undefined || (notice && noticeAgent !== claim.agentId)
+      ? {}
+      : { claim: claim.token }),
   })) as T;
 }
 

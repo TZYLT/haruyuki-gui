@@ -87,6 +87,7 @@ import {
   type SettingsPageParams,
 } from "./contract.js";
 import { useSettingsPageInjection } from "./provider.js";
+import { DesktopSettings } from "./desktop-settings.js";
 import { ensureSettingsPageStyles } from "./styles.js";
 
 /** The page id this definition answers to; the frozen catalogue already lists it. */
@@ -186,6 +187,73 @@ export function SettingsPage(): ReactElement {
   const { scope } = injection;
   const actions: SettingsPageActions = injection.actions;
   const generation = normalizeGeneration(injection.generation);
+  const recall =
+    scope === null || actions.recall === undefined ? null : (
+      <RecallSection
+        scope={scope}
+        actions={actions.recall}
+        generation={generation}
+        copy={recallCopy}
+      />
+    );
+  const records =
+    scope === null || actions.hidden === undefined ? null : (
+      <HiddenSection
+        agentId={scope.agentId}
+        actions={actions.hidden}
+        generation={generation}
+        copy={recallCopy}
+      />
+    );
+
+  if (injection.presentation === "desktop") {
+    const body = { actions: actions.main, copy, scope, generation };
+    return (
+      <PageSurface scroll="page">
+        <DesktopSettings
+          agent={
+            scope === null ? null : t("page.settings.desktop.scopeAgent", { name: scope.agentId })
+          }
+          conversation={
+            scope === null
+              ? null
+              : t("page.settings.desktop.scopeConversation", {
+                  name: scope.conversationId,
+                  agent: scope.agentId,
+                })
+          }
+          pages={{
+            providers: (
+              <SettingsBody
+                key={`providers-${generation}`}
+                {...body}
+                view="providers"
+                providerPresentation="search"
+              />
+            ),
+            engine: injection.extraSection,
+            agents: <SettingsBody key={`agents-${generation}`} {...body} view="agents" />,
+            recall:
+              recall === null ? null : (
+                <>
+                  <p>{t("page.settings.desktop.recallScope")}</p>
+                  {recall}
+                </>
+              ),
+            records,
+            execution:
+              scope === null ? null : (
+                <SettingsBody
+                  key={JSON.stringify([generation, scope.agentId, scope.conversationId])}
+                  {...body}
+                  view="session"
+                />
+              ),
+          }}
+        />
+      </PageSurface>
+    );
+  }
 
   return (
     <PageSurface scroll="surface">
@@ -198,23 +266,8 @@ export function SettingsPage(): ReactElement {
           providerPresentation={injection.providerPresentation ?? "forms"}
         />
 
-        {scope === null || actions.recall === undefined ? null : (
-          <RecallSection
-            scope={scope}
-            actions={actions.recall}
-            generation={generation}
-            copy={recallCopy}
-          />
-        )}
-
-        {scope === null || actions.hidden === undefined ? null : (
-          <HiddenSection
-            agentId={scope.agentId}
-            actions={actions.hidden}
-            generation={generation}
-            copy={recallCopy}
-          />
-        )}
+        {recall}
+        {records}
 
         {/* Host-owned content last, in the page's own section spacing and inside
             its single scroll region, so a host section cannot become a second

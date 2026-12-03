@@ -224,6 +224,48 @@ function renderPage(value: SettingsPageInjection): ReturnType<typeof render> {
 }
 
 describe("the assembled settings page", () => {
+  it("opens only the selected desktop settings route and searches available providers", async () => {
+    const user = userEvent.setup();
+    const main = mainActions({
+      readProviders: vi.fn(async () =>
+        ok([
+          provider,
+          { ...provider, id: "anthropic", displayName: "Anthropic", configured: false },
+          { ...provider, id: "bedrock", displayName: "AWS Bedrock", configured: false },
+        ]),
+      ),
+    });
+    renderPage(
+      injection({
+        presentation: "desktop",
+        actions: { main },
+        extraSection: <p>Engine directory control</p>,
+      }),
+    );
+
+    expect(await screen.findByTestId("settings-main-provider-deepseek")).toBeTruthy();
+    expect(main.readModels).not.toHaveBeenCalled();
+    expect(main.readSession).not.toHaveBeenCalled();
+    const add = screen.getByText("Add a provider");
+    expect(add.closest("details")?.open).toBe(false);
+    await user.click(add);
+    await user.type(screen.getByRole("searchbox", { name: "Search providers" }), "anthr");
+    expect(screen.getByTestId("settings-main-provider-anthropic")).toBeTruthy();
+    expect(screen.queryByTestId("settings-main-provider-bedrock")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Execution" }));
+    expect(screen.getByRole("heading", { name: "Execution" })).toBeTruthy();
+    expect(screen.getByText("Conversation conversation-1 · agent-a")).toBeTruthy();
+    await waitFor(() =>
+      expect(main.readSession).toHaveBeenCalledWith({ scope: scopeA, generation: 1 }),
+    );
+    expect(screen.queryByTestId("settings-main-providers")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Engine home" }));
+    expect(screen.getByText("Engine directory control")).toBeTruthy();
+    expect(screen.queryByTestId("settings-main-session")).toBeNull();
+  });
+
   it("draws the three delivered bodies from one injection", async () => {
     const recall = recallActions();
     const hidden = hiddenActions();

@@ -94,6 +94,8 @@ export interface SettingsPageActions {
  * go stale.
  */
 export interface SettingsPageInjection {
+  /** Use the desktop's scoped settings navigation. */
+  readonly presentation?: "desktop";
   /** The verbs, grouped by the body that calls them. */
   readonly actions: SettingsPageActions;
   /**
@@ -139,6 +141,8 @@ export interface SettingsPageInjection {
    * without one would be asking the engine a question with no subject.
    */
   readonly scope: SessionScope | null;
+  /** The setup guide's bound runtime when Settings follows a different pane. */
+  readonly firstRunScope?: SessionScope | null;
   /**
    * The host's connection generation, when it tracks one.
    *

@@ -85,6 +85,8 @@ import { ensureSettingsMainStyles } from "./styles.js";
 
 /** Props of {@link SettingsBody}. */
 export interface SettingsBodyProps {
+  /** The specific section requested by desktop navigation. */
+  readonly view?: "providers" | "agents" | "session";
   /** The host's narrow actions. */
   readonly actions: SettingsMainActions;
   /** The injected wording. */
@@ -676,6 +678,7 @@ export function SettingsBody({
   scope,
   generation,
   providerPresentation,
+  view,
 }: SettingsBodyProps): ReactElement {
   ensureSettingsMainStyles();
 
@@ -705,8 +708,11 @@ export function SettingsBody({
   // travelling and that read is dropped. The default presentation keeps the rule it
   // has always used -- a read paints unless its mount or its generation is gone --
   // and a write's catalogue is drawn exactly when it lands, in arrival order.
-  const orderProviderWrites = useRef(providerPresentation === "compact");
-  orderProviderWrites.current = providerPresentation === "compact";
+  const orderProviderWrites = useRef(
+    providerPresentation !== undefined && providerPresentation !== "forms",
+  );
+  orderProviderWrites.current =
+    providerPresentation !== undefined && providerPresentation !== "forms";
 
   // The newest provider reading asked for, used only when the ordering above is on.
   const providersTicket = useRef(0);
@@ -750,38 +756,31 @@ export function SettingsBody({
 
   const readStored = useCallback(
     (expected: number): void => {
+      if (!liveRef.current || generationRef.current !== expected) return;
       const loading = { state: "loading" } as const;
 
-      setProviders(loading);
-      setAgents(loading);
+      if (view === undefined || view === "providers") {
+        setProviders(loading);
+        const providerTicket = orderProviderWrites.current ? ++providersTicket.current : null;
+        void (async () => {
+          const result = await settledRead(actionsRef.current.readProviders());
+          if (!liveRef.current || generationRef.current !== expected) return;
+          if (providerTicket !== null && providersTicket.current !== providerTicket) return;
+          setProviders(sectionOf(result));
+        })();
+      }
 
-      // The provider and agent reads settle on their own. A panel that waited for the
-      // slowest one would keep the provider rows in "loading" while a model catalogue
-      // is fetched over the network, which is exactly when a reader wants to
-      // disconnect.
-      //
-      // `null` means this presentation does not order provider answers: no ticket is
-      // minted and the read paints as it always has.
-      const providerTicket = orderProviderWrites.current ? ++providersTicket.current : null;
-
-      void (async () => {
-        const result = await settledRead(actionsRef.current.readProviders());
-        if (!liveRef.current || generationRef.current !== expected) return;
-        if (providerTicket !== null && providersTicket.current !== providerTicket) return;
-        setProviders(sectionOf(result));
-      })();
-
-      void (async () => {
-        const result = await settledRead(actionsRef.current.readAgents());
-        if (!liveRef.current || generationRef.current !== expected) return;
-        setAgents(sectionOf(result));
-      })();
-
-      // The model arm is the same read the narrow refresh uses, so the resync cannot
-      // drift from it.
-      refreshModels(expected);
+      if (view === undefined || view === "agents") {
+        setAgents(loading);
+        void (async () => {
+          const result = await settledRead(actionsRef.current.readAgents());
+          if (!liveRef.current || generationRef.current !== expected) return;
+          setAgents(sectionOf(result));
+        })();
+        refreshModels(expected);
+      }
     },
-    [refreshModels],
+    [refreshModels, view],
   );
 
   useEffect(() => {
@@ -798,41 +797,50 @@ export function SettingsBody({
 
   return (
     <div className="hz-settings-main" data-testid="settings-main">
-      <h2 className="hz-settings-main__title">{copy.settingsTitle}</h2>
+      {view === undefined ? (
+        <h2 className="hz-settings-main__title">{copy.settingsTitle}</h2>
+      ) : null}
 
-      <ProviderSection
-        providers={providers}
-        actions={actions}
-        copy={copy}
-        presentation={providerPresentation ?? "forms"}
-        onRows={(rows) => {
-          // A write accepted by the compact list is newer than any provider read
-          // already travelling. The default presentation lets that read land, as it
-          // always has.
-          if (orderProviderWrites.current) providersTicket.current += 1;
-          setProviders({ state: "ready", value: rows });
-          // A different stored connection can list a different catalogue.
-          refreshModels();
-        }}
-        onRetry={() => {
-          readStored(generationRef.current);
-        }}
-      />
+      {view === undefined || view === "providers" ? (
+        <ProviderSection
+          providers={providers}
+          actions={actions}
+          copy={copy}
+          presentation={providerPresentation ?? "forms"}
+          onRows={(rows) => {
+            // A write accepted by the compact list is newer than any provider read
+            // already travelling. The default presentation lets that read land, as it
+            // always has.
+            if (orderProviderWrites.current) providersTicket.current += 1;
+            setProviders({ state: "ready", value: rows });
+            // A different stored connection can list a different catalogue.
+            if (view === undefined) refreshModels();
+          }}
+          onRetry={() => {
+            readStored(generationRef.current);
+          }}
+        />
+      ) : null}
 
-      <AgentSection
-        models={models}
-        agents={agents}
-        actions={actions}
-        copy={copy}
-        onRetryModels={() => {
-          refreshModels();
-        }}
-        onRetryAgents={() => {
-          readStored(generationRef.current);
-        }}
-      />
+      {view === undefined || view === "agents" ? (
+        <AgentSection
+          models={models}
+          agents={agents}
+          actions={actions}
+          copy={copy}
+          compact={view === "agents"}
+          onRetryModels={() => {
+            refreshModels();
+          }}
+          onRetryAgents={() => {
+            readStored(generationRef.current);
+          }}
+        />
+      ) : null}
 
-      <SessionSection scope={scope} generation={generation} actions={actions} copy={copy} />
+      {view === undefined || view === "session" ? (
+        <SessionSection scope={scope} generation={generation} actions={actions} copy={copy} />
+      ) : null}
     </div>
   );
 }

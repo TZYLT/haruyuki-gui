@@ -9,6 +9,26 @@
  */
 
 export const pageSettings = {
+  "page.settings.desktop.workspace": "App & engine",
+  "page.settings.desktop.agent": "Current agent",
+  "page.settings.desktop.conversation": "Current conversation",
+  "page.settings.desktop.providers": "Providers",
+  "page.settings.desktop.engine": "Engine home",
+  "page.settings.desktop.agents": "Manage agents",
+  "page.settings.desktop.recall": "Memory index",
+  "page.settings.desktop.records": "Hidden records",
+  "page.settings.desktop.execution": "Execution",
+  "page.settings.desktop.noScope": "Open a conversation to view these settings.",
+  "page.settings.desktop.providerAdd": "Add a provider",
+  "page.settings.desktop.providerConfigured": "Saved connections",
+  "page.settings.desktop.providerNoneConfigured": "No providers have been configured.",
+  "page.settings.desktop.providerSearch": "Search providers",
+  "page.settings.desktop.providerNoMatches": "No matching providers.",
+  "page.settings.desktop.agentDefaultModel": "Initial model",
+  "page.settings.desktop.scopeAgent": "Agent {name}",
+  "page.settings.desktop.scopeConversation": "Conversation {name} · {agent}",
+  "page.settings.desktop.recallScope":
+    "Index status and rebuilds apply to this agent. The enable switch applies to the active engine home.",
   // The settings page's wording. It composes three bodies: the settings and
   // first-run body, the recall index and the hidden-record reader. The first
   // takes its sentences as an injected object rather than reading keys (a host
