@@ -238,6 +238,8 @@ export type NavRow = {
   readonly badge: number;
   /** True when the badge exceeded its cap, so a page renders the capped form. */
   readonly badgeCapped: boolean;
+  /** Unread turns alone, when the session store reported that figure. */
+  readonly unread?: number;
   readonly streaming: boolean;
   readonly incomplete: boolean;
   readonly pinned: boolean;

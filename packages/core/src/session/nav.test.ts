@@ -250,6 +250,7 @@ describe("navigation: derived figures come from their owners", () => {
 
     expect(view.rows.map((entry) => entry.badge)).toEqual([3, 104]);
     expect(view.rows.map((entry) => entry.badgeCapped)).toEqual([false, true]);
+    expect(view.rows.map((entry) => entry.unread)).toEqual([2, 99]);
   });
 
   it("adds the owner's parts only when the owner named no whole figure", () => {
@@ -276,6 +277,7 @@ describe("navigation: derived figures come from their owners", () => {
 
     expect(view.rows[0]?.badge).toBe(3);
     expect(view.rows[0]?.badgeCapped).toBe(false);
+    expect(view.rows[0]).not.toHaveProperty("unread");
 
     const other = buildNavView({
       rows: [row("c-1")],
@@ -368,6 +370,7 @@ describe("navigation: the row is the protocol's row", () => {
       conversationId: "c-1",
       title: "title c-1",
       badge: 0,
+      unread: 0,
       badgeCapped: false,
       streaming: false,
       incomplete: false,

@@ -208,6 +208,7 @@ export function buildNavView(input: NavBuildInput): NavView {
   ): {
     readonly badge: number;
     readonly badgeCapped: boolean;
+    readonly unread?: number;
   } => {
     const reading: NavBadgeReading | null | undefined = attempt(
       () => badgeOf(conversationId),
@@ -227,6 +228,7 @@ export function buildNavView(input: NavBuildInput): NavView {
 
             return {
               named: whole ?? known,
+              unread,
               capped: typeof reading.badgeCapped === "boolean" ? reading.badgeCapped : null,
             };
           }, null);
@@ -242,6 +244,7 @@ export function buildNavView(input: NavBuildInput): NavView {
     return {
       badge: asked.named,
       badgeCapped: asked.capped ?? asked.named > UNREAD_CAP,
+      ...(asked.unread === null ? {} : { unread: asked.unread }),
     };
   };
 
@@ -268,8 +271,7 @@ export function buildNavView(input: NavBuildInput): NavView {
     return Object.freeze({
       conversationId,
       title: readText(attempt(() => source.title, null)),
-      badge: figures.badge,
-      badgeCapped: figures.badgeCapped,
+      ...figures,
       streaming,
       incomplete,
       pinned: pinned.has(conversationId),

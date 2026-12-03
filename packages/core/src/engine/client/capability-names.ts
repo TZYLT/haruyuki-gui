@@ -202,11 +202,14 @@ export const CAPABILITY_NAMES: readonly CapabilityName[] = Object.freeze(
 
 const CAPABILITY_NAME_SET: ReadonlySet<string> = new Set<string>(CAPABILITY_NAMES);
 
-/** Capability names used by the desktop's conversation actions. */
+/** Capability names used by shell-owned conversation actions. */
 export const CONVERSATION_ACTION_CAPABILITIES = {
   readAgent: "agent.get",
   readConversation: "conversation.get",
   create: "conversation.create",
+  update: "conversation.update",
+  fork: "conversation.fork",
+  delete: "conversation.delete",
   bind: "conversation.switch",
   listModels: "model.list",
   changeModel: "model.update",

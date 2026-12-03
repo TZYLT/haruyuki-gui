@@ -112,7 +112,14 @@ describe("the conversation listing's store half", () => {
 
     await expect(handle({ agentId: "agent-b", after: null })).resolves.toEqual({
       ok: true,
-      rows: [{ agentId: "agent-b", conversationId: "conv-b", title: "conv-b" }],
+      rows: [
+        {
+          activityAt: "2024-01-01T00:00",
+          agentId: "agent-b",
+          conversationId: "conv-b",
+          title: "conv-b",
+        },
+      ],
       next: null,
     });
     expect(invoke).toHaveBeenCalledWith({
