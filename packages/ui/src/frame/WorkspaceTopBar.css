@@ -1,0 +1,95 @@
+/* The desktop workspace top bar.
+
+   One row, not two: the rail toggles and the connected application entries share
+   the bar's own height rather than growing a second strip of chrome underneath
+   it. The two clusters push apart, so the rail controls stay against the edge
+   the rails live on and the entries stay where a window's actions are reached
+   for.
+
+   Colours come from the frame's tokens only. The bar deliberately carries no
+   background of its own: it sits on whatever surface the shell paints, which is
+   the same rule the frame's own stylesheet follows. */
+
+.hz-workspace-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2);
+  min-height: 40px;
+  padding: 0 var(--ui-space-3);
+  border-block-end: 1px solid var(--ui-color-neutral-3);
+  background: var(--ui-color-surface-2);
+}
+
+.hz-workspace-topbar__rails,
+.hz-workspace-topbar__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+}
+
+/* A square-ish hit area rather than bare text: the bar is one row tall, so the
+   padding is what makes an entry easy to press without making the row taller. */
+.hz-workspace-topbar__button {
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border: 0;
+  border-radius: var(--ui-radius-1);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.hz-workspace-topbar__button[aria-pressed="true"],
+.hz-workspace-topbar__button:hover {
+  background: var(--ui-color-surface-3);
+}
+
+/* Keyboard-only, and never suppressed: the bar is reached by Tab, so an entry
+   without a ring is an entry a keyboard user cannot see they are standing on. */
+.hz-workspace-topbar__button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+/* The overflow entry anchors its menu. The menu opens to the right edge's
+   inside so it cannot be clipped by the window, and it floats over the page
+   rather than displacing the bar's row. */
+.hz-workspace-topbar__more {
+  position: relative;
+}
+
+.hz-workspace-topbar__menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  padding: var(--ui-space-1);
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-2);
+  background: var(--ui-color-surface-1);
+  box-shadow: 0 8px 24px var(--ui-color-shadow);
+}
+
+.hz-workspace-topbar__menu button {
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border: 0;
+  border-radius: var(--ui-radius-1);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hz-workspace-topbar__menu button:hover {
+  background: var(--ui-color-surface-3);
+}
+
+.hz-workspace-topbar__menu button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}

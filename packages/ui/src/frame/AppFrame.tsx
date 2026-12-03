@@ -24,16 +24,7 @@
  * wide but has a panel open beside it should still get the compact treatment.
  */
 
-import {
-  Component,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ErrorInfo,
-  type ReactElement,
-  type ReactNode,
-} from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import {
   DockviewReact,
   type AddPanelOptions,
@@ -61,6 +52,15 @@ import { createBadgeStore } from "./badge.js";
 import { Banner, type BannerProps } from "./Banner.js";
 import { ConversationPicker, type ConversationColumn } from "./ConversationPicker.js";
 import { FallbackFrame } from "./FallbackFrame.js";
+import { FrameBoundary } from "./FrameBoundary.js";
+import { FrameControls } from "./FrameControls.js";
+import {
+  conversationKey,
+  openConversationKeys,
+  withoutLayoutExtras,
+  openWorkspaceConversation,
+  type WorkspaceSlots,
+} from "./workspace-slots.js";
 import { FrameHostProvider, type FrameHost } from "./host-context.js";
 import { firstInstanceOf, instanceOf, pageIdOfPanel, pageParamsOf } from "./instance.js";
 import { hiddenTabCount, hideTab as hideTabInDoc } from "./layout/hidden.js";
@@ -71,7 +71,7 @@ import { PageTab } from "./PageTab.js";
 import { PagePicker } from "./PagePicker.js";
 import { PageTray } from "./PageTray.js";
 import { reopenInstance } from "./reopen.js";
-import { CompactSideRail, SideRail, type SideRailSide } from "./SideRail.js";
+import { SideRail, type SideRailSide } from "./SideRail.js";
 import type { DockPageDefinition, DockPlacement, OpenTarget } from "./types.js";
 
 /** Content width below which only one main tab is shown, in px. */
@@ -86,6 +86,7 @@ export interface AppFrameProps {
   readonly onLayoutChange: (doc: LayoutDoc) => void;
   readonly pageScope?: FrameHost["pageScope"];
   readonly loadConversations?: (after: string | null) => Promise<ConversationListPage>;
+  readonly workspace?: WorkspaceSlots;
   /**
    * A notice pushed by the shell, for a layout that could not be read or came
    * from a newer version, and for a disconnected engine. The frame does not read
@@ -172,6 +173,8 @@ export function AppFrame(props: AppFrameProps): ReactElement {
   const saveRef = useRef(props.onLayoutChange);
   const maximizedGroup = useRef<string | null>(null);
   const lastMainGroup = useRef<string | null>(null);
+  const [openConversations, setOpenConversations] = useState<ReadonlySet<string>>(() => new Set());
+  const lastTerminal = useRef<string | null>(null);
   const temporary = useRef(new Set<string>());
   saveRef.current = props.onLayoutChange;
   const [compact, setCompact] = useState(false);
@@ -398,14 +401,19 @@ export function AppFrame(props: AppFrameProps): ReactElement {
    */
   const openFromTray = (pageId: string): void => {
     const api = apiRef.current;
-    const existing = api === null ? undefined : firstInstanceOf(api.panels, pageId);
+    // A workspace host keeps the last-visited terminal; the default focuses the first.
+    const recent =
+      props.workspace !== undefined && pageId === "terminal" && lastTerminal.current !== null
+        ? api?.getPanel(lastTerminal.current)
+        : undefined;
+    const existing = recent ?? (api === null ? undefined : firstInstanceOf(api.panels, pageId));
 
     if (existing !== undefined) {
       existing.api.setActive();
       return;
     }
 
-    openPage(pageId, undefined, "main");
+    openPage(pageId, undefined, props.workspace === undefined ? "main" : "focused");
   };
 
   /**
@@ -442,7 +450,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
     applying.current = true;
 
     try {
-      api.fromJSON(toDockview(next, size()).serialized as never);
+      api.fromJSON(dockviewSerialized(next) as never);
       applyPanelTitles(api);
     } finally {
       applying.current = false;
@@ -500,6 +508,14 @@ export function AppFrame(props: AppFrameProps): ReactElement {
   });
 
   /**
+   * Dockview's shape for a document: a workspace host restores the frame's own
+   * tab header, the default path leaves the restored tab to dockview's header.
+   */
+  const dockviewSerialized = (doc: LayoutDoc) =>
+    toDockview(doc, size(), props.workspace === undefined ? {} : { tabComponent: "__tab__" })
+      .serialized;
+
+  /**
    * Replace dockview's default tab title with the page's localized title.
    *
    * `toDockview` is a pure document mapping and has no translator, so the title
@@ -527,13 +543,21 @@ export function AppFrame(props: AppFrameProps): ReactElement {
 
     applying.current = true;
 
-    const { serialized } = toDockview(latest.current, size());
-    event.api.fromJSON(serialized as never);
+    event.api.fromJSON(dockviewSerialized(latest.current) as never);
     applyPanelTitles(event.api);
     applying.current = false;
     setActivePageId(pageIdOfPanel(event.api.activePanel));
+    const publishOpenConversations = () => {
+      if (props.workspace === undefined) return;
+      const next = openConversationKeys(event.api.panels);
+      setOpenConversations((current) =>
+        current.size === next.size && [...next].every((key) => current.has(key)) ? current : next,
+      );
+    };
+    publishOpenConversations();
 
     event.api.onDidLayoutChange(() => {
+      publishOpenConversations();
       if (applying.current) return;
 
       // A compact tab the user closed is no longer "temporary"; keeping the id
@@ -556,8 +580,14 @@ export function AppFrame(props: AppFrameProps): ReactElement {
         if (compactRef.current) applyCompact(event.api);
         const panel = change.panel;
         const active = pageIdOfPanel(panel);
+        if (props.workspace !== undefined && active === "terminal" && panel !== undefined) {
+          lastTerminal.current = panel.id;
+        }
 
-        if (panel !== undefined && props.registry.get(active)?.zone === "main") {
+        if (
+          panel !== undefined &&
+          (props.workspace !== undefined || props.registry.get(active)?.zone === "main")
+        ) {
           lastMainGroup.current = panel.group?.id ?? null;
         }
 
@@ -575,7 +605,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
 
     const measure = (width: number): void => {
       if (width <= 0) return;
-      compactRef.current = width < COMPACT_WIDTH;
+      compactRef.current = props.workspace === undefined && width < COMPACT_WIDTH;
       setCompact(compactRef.current);
     };
 
@@ -655,7 +685,11 @@ export function AppFrame(props: AppFrameProps): ReactElement {
 
     if (api === null) return;
 
-    if (docEquals(props.doc, latest.current)) {
+    const displayed = props.workspace === undefined ? props.doc : withoutLayoutExtras(props.doc);
+    const live =
+      props.workspace === undefined ? latest.current : withoutLayoutExtras(latest.current);
+    if (docEquals(displayed, live)) {
+      latest.current = props.doc;
       applied.current = props.doc;
       return;
     }
@@ -665,7 +699,9 @@ export function AppFrame(props: AppFrameProps): ReactElement {
     // page and discards the state inside them. The caller's document is compared
     // too, because `latest` is the frame's grid and can hold a prop the caller
     // strips from the save it echoes back.
-    if (sameSelection(props.doc, latest.current) || sameSelection(props.doc, applied.current)) {
+    const previous =
+      props.workspace === undefined ? applied.current : withoutLayoutExtras(applied.current);
+    if (sameSelection(displayed, live) || sameSelection(displayed, previous)) {
       applying.current = true;
 
       try {
@@ -681,8 +717,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
     }
 
     applying.current = true;
-    const { serialized } = toDockview(props.doc, size());
-    api.fromJSON(serialized as never);
+    api.fromJSON(dockviewSerialized(props.doc) as never);
     applyPanelTitles(api);
     applying.current = false;
     latest.current = props.doc;
@@ -818,6 +853,13 @@ export function AppFrame(props: AppFrameProps): ReactElement {
     applyCompact(api);
   };
 
+  const workspaceActions = {
+    openConversation: (scope: { agentId: string; conversationId: string }) =>
+      openWorkspaceConversation(apiRef.current, lastMainGroup.current, scope, openPage),
+    isConversationOpen: (scope: { agentId: string; conversationId: string }) =>
+      openConversations.has(conversationKey(scope)),
+    openPage: openFromTray,
+  };
   const banners: ReactElement[] = [];
 
   if (props.banner !== undefined) {
@@ -854,43 +896,18 @@ export function AppFrame(props: AppFrameProps): ReactElement {
           {banners}
         </div>
       )}
-      {compact ? null : (
-        <div className="hz-frame__bar">
-          <Button
-            variant="secondary"
-            size="sm"
-            aria-expanded={pickerOpen}
-            onClick={() => setPickerOpen((open) => !open)}
-          >
-            {t("page.frame.empty.open")}
-          </Button>
-        </div>
+      {props.workspace === undefined && (
+        <FrameControls
+          compact={compact}
+          pickerOpen={pickerOpen}
+          menuOpen={menuOpen}
+          togglePicker={() => setPickerOpen((open) => !open)}
+          toggleMenu={() => setMenuOpen((open) => !open)}
+          returnToLayout={returnToLayout}
+          sidePages={sidePages}
+          openFromCompact={openFromCompact}
+        />
       )}
-      {compact ? (
-        <div className="hz-compact-bar">
-          <Button
-            variant="secondary"
-            size="sm"
-            aria-expanded={menuOpen}
-            aria-controls="hz-compact-pages"
-            onClick={() => setMenuOpen((open) => !open)}
-          >
-            {t("page.frame.sideRail.title")}
-          </Button>
-          <Button variant="ghost" size="sm" onClick={returnToLayout}>
-            {t("page.frame.compact.back")}
-          </Button>
-          {menuOpen ? (
-            <div className="hz-compact-bar__menu" id="hz-compact-pages">
-              <CompactSideRail
-                left={sidePages("left")}
-                right={sidePages("right")}
-                onOpen={openFromCompact}
-              />
-            </div>
-          ) : null}
-        </div>
-      ) : null}
       <FrameHostProvider value={host}>
         {conversationPicker === null || props.loadConversations === undefined ? null : (
           <ConversationPicker
@@ -901,7 +918,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
           />
         )}
         <div className={compact ? "hz-frame hz-frame--compact" : "hz-frame"}>
-          <PageTray onOpen={openFromTray} />
+          {props.workspace?.renderTray(openFromTray) ?? <PageTray onOpen={openFromTray} />}
           {pickerOpen ? (
             <div className="hz-frame__picker">
               <PagePicker onOpen={() => setPickerOpen(false)} />
@@ -910,7 +927,9 @@ export function AppFrame(props: AppFrameProps): ReactElement {
               </Button>
             </div>
           ) : null}
-          {compact ? null : (
+          {props.workspace !== undefined ? (
+            props.workspace.renderRail("left", workspaceActions)
+          ) : compact ? null : (
             <SideRail
               side="left"
               pages={sidePages("left")}
@@ -934,28 +953,34 @@ export function AppFrame(props: AppFrameProps): ReactElement {
               tabComponents={{ __tab__: PageTab }}
               onReady={onReady}
               getTabContextMenuItems={contextMenu}
-              watermarkComponent={() => (
-                <div className="hz-frame__empty">
-                  <EmptyState
-                    title={t("page.frame.empty.title")}
-                    action={
-                      <Button
-                        onClick={() => {
-                          const first = props.registry.list().find((page) => page.zone === "main");
+              watermarkComponent={() =>
+                props.workspace?.renderEmpty(workspaceActions) ?? (
+                  <div className="hz-frame__empty">
+                    <EmptyState
+                      title={t("page.frame.empty.title")}
+                      action={
+                        <Button
+                          onClick={() => {
+                            const first = props.registry
+                              .list()
+                              .find((page) => page.zone === "main");
 
-                          if (first !== undefined) openPage(first.id, undefined, "main");
-                        }}
-                      >
-                        {t("page.frame.empty.open")}
-                      </Button>
-                    }
-                  />
-                  <PagePicker onOpen={() => undefined} />
-                </div>
-              )}
+                            if (first !== undefined) openPage(first.id, undefined, "main");
+                          }}
+                        >
+                          {t("page.frame.empty.open")}
+                        </Button>
+                      }
+                    />
+                    <PagePicker onOpen={() => undefined} />
+                  </div>
+                )
+              }
             />
           </FrameBoundary>
-          {compact ? null : (
+          {props.workspace !== undefined ? (
+            props.workspace.renderRail("right", workspaceActions)
+          ) : compact ? null : (
             <SideRail
               side="right"
               pages={sidePages("right")}
@@ -970,27 +995,4 @@ export function AppFrame(props: AppFrameProps): ReactElement {
       </FrameHostProvider>
     </div>
   );
-}
-
-/** Catches a dockview mount failure and hands it to the fallback. */
-class FrameBoundary extends Component<
-  { readonly children: ReactNode; readonly onError: () => void },
-  { readonly failed: boolean }
-> {
-  state = { failed: false };
-
-  static getDerivedStateFromError(): { failed: boolean } {
-    return { failed: true };
-  }
-
-  componentDidCatch(error: Error, info: ErrorInfo): void {
-    console.error("dockview mount failed", error, info.componentStack);
-    this.props.onError();
-  }
-
-  render(): ReactNode {
-    if (this.state.failed) return null;
-
-    return this.props.children;
-  }
 }

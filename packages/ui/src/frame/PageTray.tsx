@@ -65,7 +65,9 @@ export interface PageTrayProps {
    *
    * The tray does not decide what "show" means: an entry for an open page has to
    * focus its tab instead of opening a second copy, and only the frame knows what
-   * is open.
+   * is open. Which instance counts as the open one -- the most recent one, for a
+   * page the dock may hold several copies of -- is the frame's answer too, so the
+   * callback below is the whole contract and the tray reads no session state.
    *
    * @param pageId the page the clicked entry names
    */

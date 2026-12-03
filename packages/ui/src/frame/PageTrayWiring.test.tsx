@@ -23,8 +23,10 @@ import type { LayoutDoc } from "@haruyuki/protocol";
 import { createTranslator, LocaleProvider } from "../i18n/index.js";
 
 import { AppFrame } from "./AppFrame.js";
+import { PageTray } from "./PageTray.js";
 import { createDockPageRegistry } from "./registry.js";
 import type { DockPageDefinition } from "./types.js";
+import type { WorkspaceSlots } from "./workspace-slots.js";
 
 /** One fake dock panel, shaped like the part of the panel the frame reads. */
 interface FakePanel {
@@ -40,6 +42,8 @@ const state = vi.hoisted(() => ({
   added: [] as Record<string, unknown>[],
   /** Ids of the panels the frame asked to focus, in order. */
   activated: [] as string[],
+  /** The frame's listener for the dock's active-panel change, once registered. */
+  activeListener: null as null | ((change: { panel?: FakePanel }) => void),
 }));
 
 vi.mock("dockview-react", () => ({
@@ -57,7 +61,9 @@ vi.mock("dockview-react", () => ({
           fromJSON: () => undefined,
           toJSON: () => ({ grid: {}, panels: {} }),
           onDidLayoutChange: () => undefined,
-          onDidActivePanelChange: () => undefined,
+          onDidActivePanelChange: (listener: (change: { panel?: FakePanel }) => void) => {
+            state.activeListener = listener;
+          },
           get panels() {
             return state.panels;
           },
@@ -143,11 +149,26 @@ function trayEntry(pageId: string): HTMLElement {
   return found;
 }
 
+/** @returns the slots a workspace host provides, with a tray that names pages */
+function workspace(): WorkspaceSlots {
+  return {
+    renderTray: (openPage) => <PageTray onOpen={openPage} />,
+    renderRail: () => null,
+    renderEmpty: () => null,
+  };
+}
+
 /** @returns the frame, mounted on the current fake dock state */
-function mountFrame(): void {
+function mountFrame(slots?: WorkspaceSlots): void {
   render(
     <LocaleProvider locale="en">
-      <AppFrame registry={registry()} doc={doc} revision={1} onLayoutChange={vi.fn()} />
+      <AppFrame
+        registry={registry()}
+        doc={doc}
+        revision={1}
+        onLayoutChange={vi.fn()}
+        {...(slots === undefined ? {} : { workspace: slots })}
+      />
     </LocaleProvider>,
   );
 }
@@ -157,6 +178,7 @@ describe("the tray inside the frame", () => {
     state.panels = [];
     state.added = [];
     state.activated = [];
+    state.activeListener = null;
   });
 
   it("opens a page that is not open, in the main area", async () => {
@@ -184,7 +206,7 @@ describe("the tray inside the frame", () => {
     expect(state.added).toEqual([]);
   });
 
-  it("focuses one terminal when several are open, and opens none", async () => {
+  it("focuses the first terminal in dock order when several are open, and opens none", async () => {
     const user = userEvent.setup();
 
     state.panels = [panel("terminal-1", "terminal"), panel("terminal-2", "terminal")];
@@ -192,7 +214,39 @@ describe("the tray inside the frame", () => {
     mountFrame();
     await user.click(trayEntry("terminal"));
 
-    expect(state.activated).toHaveLength(1);
+    // The default frame keeps no memory of which terminal the reader visited:
+    // a tray entry names a page, and the page is its first instance in dock
+    // order.
+    expect(state.activated).toEqual(["terminal-1"]);
+    expect(state.added).toEqual([]);
+  });
+
+  it("keeps dock order when the terminal visited last is not the first", async () => {
+    const user = userEvent.setup();
+
+    state.panels = [panel("terminal-1", "terminal"), panel("terminal-2", "terminal")];
+
+    mountFrame();
+    // The reader switches to the second terminal before clicking the tray.
+    state.activeListener?.({ panel: state.panels[1] });
+
+    await user.click(trayEntry("terminal"));
+
+    expect(state.activated).toEqual(["terminal-1"]);
+    expect(state.added).toEqual([]);
+  });
+
+  it("follows the terminal visited last when the host provides a workspace", async () => {
+    const user = userEvent.setup();
+
+    state.panels = [panel("terminal-1", "terminal"), panel("terminal-2", "terminal")];
+
+    mountFrame(workspace());
+    state.activeListener?.({ panel: state.panels[1] });
+
+    await user.click(trayEntry("terminal"));
+
+    expect(state.activated).toEqual(["terminal-2"]);
     expect(state.added).toEqual([]);
   });
 

@@ -81,7 +81,7 @@ describe("PageTray", () => {
     }
   });
 
-  it("reports the clicked page id and does nothing else", async () => {
+  it("reports each clicked page id, once per press", async () => {
     const user = userEvent.setup();
     const onOpen = vi.fn();
 
@@ -91,10 +91,14 @@ describe("PageTray", () => {
       </LocaleProvider>,
     );
 
-    await user.click(screen.getByRole("button", { name: labelOf("context") }));
+    for (const pageId of PAGES) {
+      await user.click(screen.getByRole("button", { name: labelOf(pageId) }));
+    }
 
-    expect(onOpen).toHaveBeenCalledTimes(1);
-    expect(onOpen).toHaveBeenCalledWith("context");
+    // One report per press, in the order pressed: focusing an already-open
+    // instance or opening a new one is the frame's decision, and the tray's
+    // whole contract is which page it asked for.
+    expect(onOpen.mock.calls).toEqual(PAGES.map((pageId) => [pageId]));
   });
 
   it("carries no open or current state", () => {

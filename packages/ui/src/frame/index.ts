@@ -22,6 +22,7 @@ export const FRAME_LAYER = "frame" as const;
 
 export { AppFrame, COMPACT_WIDTH } from "./AppFrame.js";
 export type { AppFrameProps } from "./AppFrame.js";
+export type { WorkspaceSlots } from "./workspace-slots.js";
 export type { FramePageScopeProps } from "./host-context.js";
 export {
   EMPTY_APPROVALS,
@@ -66,8 +67,8 @@ export { CompactSideRail, SideRail } from "./SideRail.js";
 export type { CompactSideRailProps, SideRailProps, SideRailSide } from "./SideRail.js";
 export { PageTray } from "./PageTray.js";
 export type { PageTrayProps } from "./PageTray.js";
-export { TopBar } from "./TopBar.js";
-export type { EditAction, TopBarProps } from "./TopBar.js";
+export { TopBar, WorkspaceTopBar } from "./TopBar.js";
+export type { EditAction, TopBarProps, WorkspaceTopBarProps } from "./TopBar.js";
 export { createBadgeStore, badgeText } from "./badge.js";
 export type { BadgeStore } from "./badge.js";
 export { createDockPageRegistry, DOCK_CAPABILITIES, SAMPLE_PLACEMENTS } from "./registry.js";

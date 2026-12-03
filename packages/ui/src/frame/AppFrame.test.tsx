@@ -107,6 +107,7 @@ import { conversationPage, registerSamplePages } from "../page/index.js";
 
 import { AppFrame } from "./AppFrame.js";
 import { createDockPageRegistry } from "./registry.js";
+import type { WorkspaceSlots } from "./workspace-slots.js";
 
 /** The document the frame starts from: one panel per zone. */
 const doc: LayoutDoc = {
@@ -297,6 +298,15 @@ function serialized(): Record<string, unknown> {
   };
 }
 
+/** @returns the slots a workspace host provides, drawing nothing itself */
+function workspace(): WorkspaceSlots {
+  return {
+    renderTray: () => null,
+    renderRail: () => null,
+    renderEmpty: () => null,
+  };
+}
+
 describe("AppFrame", () => {
   beforeEach(() => {
     state.fromJSON.mockClear();
@@ -326,6 +336,43 @@ describe("AppFrame", () => {
     expect(state.props?.["tabComponents"]).toHaveProperty("__tab__");
     expect(state.props?.["theme"]).toMatchObject({ className: "dockview-theme-light" });
     expect(state.fromJSON).toHaveBeenCalledTimes(1);
+  });
+
+  it("restores no tab header of its own for the default host", () => {
+    render(
+      <LocaleProvider locale="en">
+        <AppFrame registry={registry()} doc={doc} revision={1} onLayoutChange={vi.fn()} />
+      </LocaleProvider>,
+    );
+
+    const restored = state.fromJSON.mock.calls[0]?.[0] as {
+      panels: Record<string, { tabComponent?: string }>;
+    };
+
+    // Dockview draws its own tab header: the frame registers `__tab__` for the
+    // panels it opens, but a restored panel is not one of them unless a host
+    // provides a workspace.
+    expect(restored.panels["nav"]?.tabComponent).toBeUndefined();
+  });
+
+  it("restores the custom tab header when the host provides a workspace", () => {
+    render(
+      <LocaleProvider locale="en">
+        <AppFrame
+          registry={registry()}
+          doc={doc}
+          revision={1}
+          onLayoutChange={vi.fn()}
+          workspace={workspace()}
+        />
+      </LocaleProvider>,
+    );
+
+    const restored = state.fromJSON.mock.calls[0]?.[0] as {
+      panels: Record<string, { tabComponent?: string }>;
+    };
+
+    expect(restored.panels["nav"]?.tabComponent).toBe("__tab__");
   });
 
   it("uses the dark dock theme when the shell is dark", () => {
