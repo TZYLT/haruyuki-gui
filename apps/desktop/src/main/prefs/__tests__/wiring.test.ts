@@ -86,6 +86,66 @@ async function waitForStored(file: string, expected: string): Promise<void> {
 }
 
 describe("the preferences wiring", () => {
+  it("acknowledges rail preferences only after writing them without replacing display preferences", async () => {
+    const userData = temporaryUserData();
+    const { ipc, handlers } = createFakeIpc();
+    const wiring = await createPrefsWiring({ userData, ipc });
+    const save = handlers.get(PREFS_SAVE);
+    const state = handlers.get(PREFS_STATE);
+    wiring.setFontScale("l");
+
+    const rails = { leftHidden: true, rightHidden: false };
+    await expect(save?.({}, { rails })).resolves.toEqual({ ok: true });
+    expect(readValues(prefsPath(userData, "desktop"))).toMatchObject({
+      "ui.fontScale": "l",
+      "rail.leftHidden": true,
+      "rail.rightHidden": false,
+    });
+    expect(state?.({}, { rails: true })).toMatchObject({ ok: true, rails });
+
+    await wiring.close();
+    const reopened = await createPrefsWiring({ userData, ipc });
+    expect(reopened.rails()).toEqual(rails);
+    await reopened.close();
+  });
+
+  it("migrates only missing valid rail preferences", async () => {
+    const userData = temporaryUserData();
+    const file = prefsPath(userData, "desktop");
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        values: { "rail.leftHidden": false, "rail.rightHidden": "invalid", untouched: 7 },
+      }),
+    );
+    const wiring = await createPrefsWiring({ userData, ipc: createFakeIpc().ipc });
+    expect(await wiring.migrateRails({ leftHidden: true, rightHidden: false })).toBe(true);
+    expect(readValues(file)).toMatchObject({
+      "rail.leftHidden": false,
+      "rail.rightHidden": false,
+      untouched: 7,
+    });
+    await wiring.close();
+  });
+
+  it("reports a failed rail write and makes the same request retryable", async () => {
+    const userData = temporaryUserData();
+    const { ipc, handlers } = createFakeIpc();
+    const wiring = await createPrefsWiring({ userData, ipc });
+    const file = prefsPath(userData, "desktop");
+    mkdirSync(file, { recursive: true });
+    const save = handlers.get(PREFS_SAVE);
+    const rails = { leftHidden: true, rightHidden: false };
+    await expect(save?.({}, { rails })).resolves.toEqual({ ok: false, code: "PREFS_WRITE_FAILED" });
+
+    rmSync(file, { recursive: true });
+    await expect(save?.({}, { rails })).resolves.toEqual({ ok: true });
+    expect(readValues(file)).toMatchObject({ "rail.leftHidden": true, "rail.rightHidden": false });
+    await wiring.close();
+  });
+
   it("creates no file on a launch that writes nothing", async () => {
     const userData = temporaryUserData();
     const { ipc } = createFakeIpc();

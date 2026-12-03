@@ -33,10 +33,13 @@ import {
   asPrefThemeMode,
   isPrefFontScale,
 } from "../../shared/bridge.js";
+import { DEFAULT_RAIL_VISIBILITY, type RailVisibility } from "../../shared/channels/settings.js";
 import { registerPrefsIpc, type IpcMainLike, type PrefsChannelLike } from "../bridge/register.js";
 
 /** This shell's fixed key; the two shells never share a preferences file. */
 const SHELL = "desktop" as const;
+const LEFT_RAIL_KEY = "rail.leftHidden";
+const RIGHT_RAIL_KEY = "rail.rightHidden";
 
 /** What the composition root supplies. */
 export interface PrefsWiringOptions {
@@ -52,6 +55,10 @@ export interface PrefsWiringOptions {
 
 /** What the composition root keeps: the read, the write and the lifecycle. */
 export interface PrefsWiring extends PrefsChannelLike {
+  rails(): RailVisibility;
+  setRails(value: RailVisibility): Promise<boolean>;
+  /** Copy legacy rail values only when the corresponding preference is missing. */
+  migrateRails(value: Partial<RailVisibility>): Promise<boolean>;
   /** The boot URL parameters this preference contributes, or none. */
   bootParams(): Record<string, string>;
   /** Remove the handlers, then land a pending write and refuse later ones. */
@@ -79,7 +86,37 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
   // one, so a first launch that never writes a preference leaves no file behind.
   await store.load();
 
+  let railWrites = Promise.resolve();
+  let closed = false;
+  const readRail = (key: string): boolean | undefined => {
+    const value = store.get(key);
+    return typeof value === "boolean" ? value : undefined;
+  };
+  const rails = (): RailVisibility => ({
+    leftHidden: readRail(LEFT_RAIL_KEY) ?? DEFAULT_RAIL_VISIBILITY.leftHidden,
+    rightHidden: readRail(RIGHT_RAIL_KEY) ?? DEFAULT_RAIL_VISIBILITY.rightHidden,
+  });
+  function persistRails(value: Partial<RailVisibility>, migrate = false): Promise<boolean> {
+    if (closed) return Promise.resolve(false);
+    const result = railWrites.then(async () => {
+      if (value.leftHidden !== undefined && (!migrate || readRail(LEFT_RAIL_KEY) === undefined)) {
+        store.set(LEFT_RAIL_KEY, value.leftHidden);
+      }
+      if (value.rightHidden !== undefined && (!migrate || readRail(RIGHT_RAIL_KEY) === undefined)) {
+        store.set(RIGHT_RAIL_KEY, value.rightHidden);
+      }
+      return store.flushPersisted();
+    });
+    railWrites = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
   const prefs: PrefsChannelLike = {
+    rails,
+    setRails: persistRails,
     fontScale() {
       const value = store.get(PREF_FONT_SCALE_KEY);
 
@@ -111,9 +148,10 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
 
   const disposeIpc = registerPrefsIpc({ ipc: options.ipc, prefs });
 
-  let closed = false;
-
   return {
+    rails,
+    setRails: persistRails,
+    migrateRails: (value) => persistRails(value, true),
     fontScale: prefs.fontScale,
     setFontScale: prefs.setFontScale,
     theme: prefs.theme,
@@ -141,6 +179,7 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
       // window is holding before the process goes away.
       disposeIpc();
 
+      await railWrites;
       await store.close();
     },
   };

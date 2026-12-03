@@ -36,6 +36,7 @@ import {
   type PrefsSaveReply,
   type PrefsStateReply,
 } from "../../shared/bridge.js";
+import { readRailVisibility, type RailVisibility } from "../../shared/channels/settings.js";
 import { APP_PING, FRAME_SUBMIT, LAYOUT_SAVE, TERMINAL_ACK } from "./channels.js";
 import type { BridgeSessionHost } from "./types.js";
 
@@ -91,6 +92,8 @@ export interface PrefsChannelLike {
   theme(): PrefTheme | null;
   /** Store a mode and a contrast; the store decides when the file lands. */
   setTheme(value: PrefTheme): void;
+  rails?(): RailVisibility;
+  setRails?(value: RailVisibility): Promise<boolean>;
 }
 
 /** What the preferences registrar takes. */
@@ -216,11 +219,17 @@ export function registerBridgeIpc(deps: BridgeIpcDeps): () => void {
 export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
   const { ipc, prefs } = deps;
 
-  ipc.handle(PREFS_STATE, (): PrefsStateReply => {
+  ipc.handle(PREFS_STATE, (_event, request): PrefsStateReply => {
     if (prefs === null) return { ok: false, code: PREFS_UNAVAILABLE };
 
     const fontScale = prefs.fontScale();
     const theme = prefs.theme();
+    const wantsRails =
+      typeof request === "object" &&
+      request !== null &&
+      "rails" in request &&
+      request.rails === true;
+    const rails = wantsRails ? prefs.rails?.() : undefined;
 
     // An absent field rather than `"m"` or `"light"`: the defaults are the token
     // layer's, and a second copy here would be a default that drifts from the
@@ -229,11 +238,23 @@ export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
       ok: true,
       ...(fontScale === null ? {} : { fontScale }),
       ...(theme === null ? {} : { theme }),
+      ...(rails === undefined ? {} : { rails }),
     };
   });
 
-  ipc.handle(PREFS_SAVE, (_event, request): PrefsSaveReply => {
+  ipc.handle(PREFS_SAVE, (_event, request): PrefsSaveReply | Promise<PrefsSaveReply> => {
     if (prefs === null) return { ok: false, code: PREFS_UNAVAILABLE };
+
+    if (typeof request === "object" && request !== null && "rails" in request) {
+      const rails = readRailVisibility(request.rails);
+      if (rails === null || "fontScale" in request || "theme" in request) {
+        return { ok: false, code: BAD_PAYLOAD };
+      }
+      if (prefs.setRails === undefined) return { ok: false, code: PREFS_UNAVAILABLE };
+      return prefs
+        .setRails(rails)
+        .then((saved) => (saved ? { ok: true } : { ok: false, code: "PREFS_WRITE_FAILED" }));
+    }
 
     const fontScale = readFontScale(request);
     const theme = readTheme(request);

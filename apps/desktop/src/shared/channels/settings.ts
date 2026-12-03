@@ -284,8 +284,30 @@ export function asPrefTheme(value: unknown): PrefTheme | null {
  * belong to the token layer that decides what a medium density and a light theme
  * are, and a second copy in the main process would be a default that drifts from it.
  */
+export interface RailVisibility {
+  readonly leftHidden: boolean;
+  readonly rightHidden: boolean;
+}
+
+export const DEFAULT_RAIL_VISIBILITY: RailVisibility = Object.freeze({
+  leftHidden: false,
+  rightHidden: true,
+});
+
+export function readRailVisibility(value: unknown): RailVisibility | null {
+  if (typeof value !== "object" || value === null) return null;
+  if (!("leftHidden" in value) || typeof value.leftHidden !== "boolean") return null;
+  if (!("rightHidden" in value) || typeof value.rightHidden !== "boolean") return null;
+  return { leftHidden: value.leftHidden, rightHidden: value.rightHidden };
+}
+
 export type PrefsStateReply =
-  | { readonly ok: true; readonly fontScale?: PrefFontScale; readonly theme?: PrefTheme }
+  | {
+      readonly ok: true;
+      readonly fontScale?: PrefFontScale;
+      readonly theme?: PrefTheme;
+      readonly rails?: RailVisibility;
+    }
   | { readonly ok: false; readonly code: string };
 
 /**
