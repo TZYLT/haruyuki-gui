@@ -156,8 +156,18 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
    */
   const pendingSend = useRef<((outcome: SendOutcome) => void)[]>([]);
 
-  /** The draft read that is waiting, if one is. */
-  const pendingDraft = useRef<((text: string | null) => void) | null>(null);
+  /**
+   * The draft read that is waiting, if one is.
+   *
+   * Both halves are kept because "the host could not read the store" is not
+   * "there is no stored draft": the page records the second as a fact about the
+   * conversation, and a failure recorded that way would keep a sentence the
+   * reader still has on disk from ever being handed back.
+   */
+  const pendingDraft = useRef<{
+    readonly resolve: (text: string | null) => void;
+    readonly reject: (error: Error) => void;
+  } | null>(null);
 
   /** The store the advertisement arrives through; a no-op one when absent. */
   const views = props.sessionViews ?? NO_VIEWS;
@@ -258,12 +268,19 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
       }
 
       if (kind === "draft.read.result") {
-        const text = (data as { text?: unknown }).text;
-        const resolved = typeof text === "string" ? text : null;
+        const loaded = (data as { text?: unknown }).text;
         const settle = pendingDraft.current;
 
         pendingDraft.current = null;
-        settle?.(resolved);
+
+        // A string is the stored text and `null` is a completed read of none.
+        // Anything else -- including a message that lost its `text` entirely, or
+        // carries a shape this build does not recognise -- is the host saying it
+        // could not answer. Rejecting leaves the page's slot unread, which is the
+        // truth, and keeps the draft that is still on disk restorable; resolving
+        // `null` here would mark the conversation as having no draft at all.
+        if (typeof loaded === "string" || loaded === null) settle?.resolve(loaded);
+        else settle?.reject(new Error("the panel could not read the stored draft"));
       }
     };
 
@@ -303,8 +320,8 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
     // another window.
     if (api === null) return Promise.resolve(null);
 
-    return new Promise<string | null>((resolve) => {
-      pendingDraft.current = resolve;
+    return new Promise<string | null>((resolve, reject) => {
+      pendingDraft.current = { resolve, reject };
       api.postMessage({ kind: "draft.read" });
     });
   }, []);

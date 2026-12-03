@@ -420,7 +420,7 @@ export function createPageLink(
           if (!closed) post({ kind: "draft.read.result", text });
         })
         .catch(() => {
-          if (!closed) post({ kind: "draft.read.result", text: null });
+          if (!closed) post({ kind: "draft.read.result" });
         });
 
       return;

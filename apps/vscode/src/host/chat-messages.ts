@@ -45,10 +45,10 @@ export interface DraftReadRequest {
   readonly kind: "draft.read";
 }
 
-/** Host to webview: the stored draft, or `null` when there is none. */
+/** Host to webview: the stored draft, `null` for an empty slot, or no text on failure. */
 export interface DraftReadResult {
   readonly kind: "draft.read.result";
-  readonly text: string | null;
+  readonly text?: string | null;
 }
 
 /** Webview to host: write the draft back. The page debounces. */

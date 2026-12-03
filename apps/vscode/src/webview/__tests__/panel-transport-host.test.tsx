@@ -213,6 +213,20 @@ describe("the panel's transport", () => {
     await expect(pending).resolves.toBeNull();
   });
 
+  it("rejects a draft the host could not answer, instead of claiming there is none", async () => {
+    const verbs = mount();
+
+    const pending = verbs.read("conv-1");
+
+    // The host says it reached no answer at all. A completed read of "no draft"
+    // is `text: null`, so this must stay apart from it: the page records `null`
+    // as a fact and would never ask again, which is how a stored sentence stays
+    // lost while it is still on disk.
+    fromHost({ kind: "draft.read.result" });
+
+    await expect(pending).rejects.toThrow("could not read");
+  });
+
   it("posts the draft as it is written", () => {
     const verbs = mount();
 
