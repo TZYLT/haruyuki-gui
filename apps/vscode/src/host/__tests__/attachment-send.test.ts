@@ -181,6 +181,114 @@ describe("the send path with files", () => {
   });
 });
 
+/** A promise a test settles to make the engine answer late. */
+function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
+  let resolve = (_value: T): void => undefined;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+
+  return { promise, resolve };
+}
+
+/** Wait until one of the fake engine's calls happened. */
+async function waitUntil(check: () => boolean, what: string): Promise<void> {
+  for (let round = 0; round < 200; round += 1) {
+    if (check()) return;
+    await new Promise((resolve) => {
+      setTimeout(resolve, 5);
+    });
+  }
+
+  throw new Error(`the ${what} never happened`);
+}
+
+describe("the fence across a send's waits", () => {
+  const files = {
+    attachments: [{ kind: "text" as const, name: "note.txt", text: "Line one\n" }],
+  };
+
+  it("does not send when the home changes while the baseline is read", async () => {
+    let home = "home-a";
+    const baseline = deferred<CommandReply>();
+    const calls: string[] = [];
+    const invoke = vi.fn(async (call: CommandCall) => {
+      calls.push(call.capability);
+
+      if (call.capability === "conversation.switch")
+        return answered({
+          runtime: { agent_id: PAIR.agentId, conversation_id: PAIR.conversationId },
+          mode_applied: true,
+        });
+
+      if (call.capability === "message.list") return baseline.promise;
+
+      return answered({ disposition: "started" });
+    });
+    const sender = createPanelSender({
+      invoke: invoke as never,
+      fence: { capture: () => home, current: (token) => token === home },
+    });
+
+    const sending = sender.send("hello", files);
+
+    await waitUntil(() => calls.includes("message.list"), "baseline read");
+
+    // Another home now serves the same agent and conversation ids. The baseline
+    // still answers for the old one, and the send must not reach the new one.
+    home = "home-b";
+    baseline.resolve(answered({ messages: [] }));
+
+    await expect(sending).resolves.toEqual({
+      ok: false,
+      code: "REJECTED",
+      engineText: null,
+      detail: "The engine home changed; reopen this conversation.",
+    });
+    expect(calls).not.toContain("message.send");
+    expect(calls.filter((capability) => capability === "message.list")).toHaveLength(1);
+  });
+
+  it("reports a send that already left as unconfirmed and reads nothing back", async () => {
+    let home = "home-a";
+    const calls: string[] = [];
+    const invoke = vi.fn(async (call: CommandCall) => {
+      calls.push(call.capability);
+
+      if (call.capability === "conversation.switch")
+        return answered({
+          runtime: { agent_id: PAIR.agentId, conversation_id: PAIR.conversationId },
+          mode_applied: true,
+        });
+
+      if (call.capability === "message.list") return answered({ messages: [] });
+
+      if (call.capability === "message.send") {
+        // The message left the old connection; the home is replaced while the
+        // acknowledgement travels back.
+        home = "home-b";
+
+        return answered({ disposition: "started" });
+      }
+
+      return answered({});
+    });
+    const sender = createPanelSender({
+      invoke: invoke as never,
+      fence: { capture: () => home, current: (token) => token === home },
+    });
+
+    await expect(sender.send("hello", files)).resolves.toEqual({
+      ok: true,
+      disposition: "started",
+      attachmentStored: false,
+    });
+    // The baseline is the only history read: the receipt never asked the new
+    // engine whether it stored a message it never received.
+    expect(calls.filter((capability) => capability === "message.list")).toHaveLength(1);
+  });
+});
+
 describe("a page send with files through the real link", () => {
   /** What the host's post function delivered into the page. */
   interface Sent {

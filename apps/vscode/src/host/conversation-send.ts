@@ -76,6 +76,18 @@ const DEFAULT_CONVERSATION_ID = "default";
 const DEFAULT_AGENT_NAME = "Haruyuki";
 const DEFAULT_AGENT_MODEL = "deepseek/deepseek-flash";
 
+/**
+ * The refusal when the engine home, or the child generation serving it, changed
+ * while this send was waiting.
+ *
+ * The panel's own home guard has already passed by the time the sender runs, and
+ * the engine ids the pair carries are not unique across homes: another engine can
+ * hold the same agent and conversation. A send that noticed the change therefore
+ * stops before the engine call, and one that already left reports its receipt as
+ * unconfirmed rather than reading the new home.
+ */
+const HOME_CHANGED = "The engine home changed; reopen this conversation.";
+
 /** One command, as this host issues it. */
 export type PanelCommandInvoker = (call: {
   readonly capability: string;
@@ -447,13 +459,30 @@ export function createPanelSender(options: PanelSendOptions): PanelSender {
       };
     }
 
+    // Captured before the bind, so a home that changes during it is caught too.
+    // The bind path checks the fence itself; the checks below cover the waits
+    // after the bind, which are what the panel's own guards cannot see.
+    const fenceToken = options.fence?.capture();
+    const fenceLost = (): boolean =>
+      fenceToken !== undefined && options.fence?.current(fenceToken) !== true;
+    const lost = (): PanelSendResult => ({
+      ok: false,
+      code: "REJECTED",
+      engineText: null,
+      detail: HOME_CHANGED,
+    });
+
+    if (fenceLost()) return lost();
+
     const started = await ensure(bound?.pair ?? null);
 
     if (!started.ok) return started;
+    if (fenceLost()) return lost();
 
     const pair = started.pair;
     // The baseline is read before the send, because the confirmation has to tell
-    // the new row from the rows that were already there.
+    // the new row from the rows that were already there. It is a command like any
+    // other: the fence is checked after it, before the message may leave.
     const receipt =
       attachments === undefined
         ? null
@@ -461,7 +490,10 @@ export function createPanelSender(options: PanelSendOptions): PanelSender {
             options.invoke,
             { agentId: pair.agentId, conversationId: pair.conversationId, text },
             attachments,
+            { stillCurrent: () => !fenceLost() },
           );
+
+    if (fenceLost()) return lost();
 
     let reply: CommandReply;
 
@@ -494,9 +526,16 @@ export function createPanelSender(options: PanelSendOptions): PanelSender {
 
     const result = mapInputAccepted(reply);
 
-    return result.ok && receipt !== null
-      ? { ...result, attachmentStored: await receipt() }
-      : result;
+    if (!result.ok || receipt === null) return result;
+
+    // The message left the old connection, but the confirmation would read the
+    // new one. Saying "not stored" would be a claim nobody made, so the receipt is
+    // reported as unconfirmed and the page keeps the files and the draft.
+    if (fenceLost()) return { ...result, attachmentStored: false };
+
+    const stored = await receipt();
+
+    return { ...result, attachmentStored: fenceLost() ? false : stored };
   }
 
   return { start: ensure, send };

@@ -113,6 +113,24 @@ async function history(
 }
 
 /**
+ * What a receipt needs besides the command path.
+ *
+ * A send is scoped to the engine home and child generation it started on. Those
+ * ids are not proof on their own: another home can hold an agent and conversation
+ * with the same ids, and a read that ran after the switch would describe that
+ * other engine. Every read below is therefore guarded by the caller's fence.
+ */
+export interface AttachmentReceiptOptions {
+  /**
+   * Whether the send still belongs to the connection it started on.
+   *
+   * Read before and after every command, so a read that outlives the connection
+   * is discarded instead of being matched against another home's rows.
+   */
+  readonly stillCurrent?: () => boolean;
+}
+
+/**
  * Build the confirmation for one send that carries attachments.
  *
  * The baseline is read before the send leaves, which is what lets the
@@ -123,6 +141,7 @@ async function history(
  * @param invoke the command path
  * @param target the pair the send used and the text it carried
  * @param files the attachments the send carried
+ * @param options the fence the connection is checked against
  * @returns a function that answers whether the row is stored, after the send
  */
 export async function attachmentReceipt(
@@ -133,9 +152,17 @@ export async function attachmentReceipt(
     readonly text: string;
   },
   files: MessageAttachments,
+  options: AttachmentReceiptOptions = {},
 ): Promise<() => Promise<boolean>> {
+  const stillCurrent = options.stillCurrent ?? ((): boolean => true);
+
+  // A connection that is already gone gets no read at all: the caller will not
+  // send either, and a baseline from the new home would be the wrong "before".
+  if (!stillCurrent()) return async () => false;
+
   const before = await history(invoke, target, BASELINE_TIMEOUT_MS);
 
+  if (!stillCurrent()) return async () => false;
   if (before === null) return async () => false;
 
   const previous = before[0]?.["id"];
@@ -145,7 +172,17 @@ export async function attachmentReceipt(
     const deadline = Date.now() + RECEIPT_TIMEOUT_MS;
 
     while (Date.now() < deadline) {
+      // No read once the connection is gone: the same ids in the next home are a
+      // different conversation, and a match there would clear files for a message
+      // that home never received.
+      if (!stillCurrent()) return false;
+
       const after = await history(invoke, target, Math.max(1, deadline - Date.now()));
+
+      // The read itself may have outlived the connection. Its rows answer for
+      // another engine, so they are discarded rather than matched.
+      if (!stillCurrent()) return false;
+
       const boundary =
         previous === undefined
           ? after?.length
@@ -167,7 +204,9 @@ export async function attachmentReceipt(
           return content.every((expected, index) => matchesPart(parts[start + index], expected));
         })
       )
-        return true;
+        // The match only counts while the connection that answered is still the
+        // one the send started on.
+        return stillCurrent();
 
       if (Date.now() < deadline) await delay(200);
     }
