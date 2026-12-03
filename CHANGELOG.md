@@ -28,6 +28,24 @@ exists for it yet.
 
 ### Added
 
+- **Desktop workspace.** Choose an agent in the top bar, then open its history
+  or create a conversation in the sidebar. Use the sidebar handles to show or
+  hide the sidebars. Drag cards by their titles to place them or use their move
+  buttons to send them to the opposite sidebar. Use Ctrl+B and Ctrl+Shift+B
+  to toggle the left and right sidebars, Ctrl+Shift+P to search actions, and
+  Alt+arrow keys on a focused card handle to move the card.
+- **Desktop setup guide.** On a fresh profile, the guide resumes at the next
+  missing setup step and can be skipped and resumed from Settings.
+- **Desktop conversation and settings.** The context reading appears below the
+  composer, and the context page groups the reported usage, limit and share.
+  Settings lists configured providers first and opens a single new provider
+  form at a time.
+- **Desktop conversation attachments.** Attach images and preview and confirm
+  UTF-8 files before sending. The composer keeps attachments and draft text when
+  storage cannot be confirmed. Each message can carry up to four images
+  and four text files. Image limits are 4 MiB per image, 8 MiB combined and
+  2,000 pixels per side. The combined text limit is 128 KiB.
+
 - **Two composer commands that act on the context window.** In Desktop,
   `/context-limit <tokens> [--override]` sets this conversation's maximum
   context window: it changes the engine's setting, writes the result back to
@@ -122,6 +140,10 @@ exists for it yet.
 
 ### Changed
 
+- **Desktop workspace upgrade.** The page tray and action search take over
+  from the window's general page picker. On startup, old starter layouts
+  remove sample tabs and keep recoverable user tabs. Sidebar visibility
+  moves into Desktop preferences.
 - **The Desktop developer start works on a workspace the Electron runtime cannot
   start from.** On some protected trees the installed runtime exits with
   `STATUS_BREAKPOINT` before any application code runs, while the same binary
@@ -132,13 +154,22 @@ exists for it yet.
 
 ### Fixed
 
+- **Desktop first chat.** After setup opens a conversation, the guide closes
+  and focus moves to its composer. Tabs show conversation names when available,
+  and context readings stay with the selected conversation and agent.
+- **Desktop drafts and attachments.** A normal quit saves the latest draft edit.
+  Text files accepted by the file picker can be previewed before sending, and an
+  attachment still loading is cleared when its conversation's last view closes.
+- **Conversation controls.** A delayed send acknowledgement leaves Stop
+  available while a response streams. The Desktop agent picker and overflow
+  menu return keyboard focus to their trigger when dismissed.
 - **The context page's "open the compaction panel" entry opens the panel and it
   stays open.** It used to flash and vanish: opening the conversation page
   activated its tab, the shell saved that as a layout change, and the frame
   rebuilt the whole dock from the saved document, which remounted the page and
   dropped the one-shot request. Bringing a tab to the front no longer rebuilds
   the dock, so a page keeps its state when its tab is activated.
-- **The "context x%" figure in a conversation's title band opens the context
+- **The "context x%" figure in a conversation opens the context
   page.** It is a real control now: Tab reaches it, it draws the shared focus
   ring, Enter or Space works, and it carries both the figure and the action as
   its accessible name. It used to be a bordered figure that looked pressable and
