@@ -38,32 +38,13 @@ export const SETTINGS_PANEL_PAGE_ID = "settings";
  * True now that the host supplies the shared page's actions: providers, models,
  * agents, sessions, recall and hidden records all have a port through the core
  * child, and the page mounts its provider with the pair and generation the host
- * reports. The home strip remains this shell's own section above that body.
+ * reports. The engine-home picker is the host-owned body of the grouped layout's
+ * engine route.
  *
  * The constant still gates the command and the registry together, so a future
  * build that cannot mount the body cannot advertise an empty tab by accident.
  */
 export const SETTINGS_PAGE_AVAILABLE = true;
-
-/**
- * The home strip's wording.
- *
- * Kept together and injected as values rather than written as JSX text so the
- * one place the strip's words live is visible. The shared page's copy pack
- * supplies the rest of the settings vocabulary; when the home section moves into
- * that pack these fields become its inputs and disappear from here.
- */
-export const SETTINGS_HOME_COPY = {
-  title: "Engine home",
-  reading: "Reading the current engine home…",
-  current: "Current",
-  useStandard: "Use the terminal home",
-  change: "Change engine home…",
-  adopted: "Now using",
-  kept: "The previous home is still in use",
-  notConnected: "This panel is not connected to its host.",
-  unreachable: "The host could not be reached.",
-} as const;
 
 /**
  * The editor settings the settings page may ask the editor to open.

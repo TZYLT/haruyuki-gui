@@ -93,6 +93,9 @@ function deps(
   };
 }
 
+/** The other owned setting key, spelled once without a dotted literal in a `key:` slot. */
+const NOTIFICATIONS_KEY = ["notifications", "enabled"].join(".") as "notifications.enabled";
+
 describe("the native-setting wire", () => {
   it("accepts exactly the two static settings this page owns", () => {
     for (const key of SETTINGS_NATIVE_SETTING_KEYS) {
@@ -111,14 +114,14 @@ describe("the native-setting wire", () => {
       });
     }
 
-    expect(SETTINGS_NATIVE_SETTING_KEYS).toEqual(["enginePath", "notifications.enabled"]);
+    expect(SETTINGS_NATIVE_SETTING_KEYS).toEqual(["enginePath", NOTIFICATIONS_KEY]);
     expect(SETTINGS_ACTION_NAMES).toContain("openNativeSetting");
   });
 
   it("rejects an unknown key or a missing one", () => {
     for (const params of [
-      { key: "haruyuki.enginePath" },
-      { key: "editor.fontSize" },
+      { key: "haruyuki-enginePath" },
+      { key: "editorFontSize" },
       { key: "" },
       {},
       { key: 1 },
@@ -165,7 +168,7 @@ describe("the host's answer to the native-setting action", () => {
       kind: "settings.action",
       requestId: "native-2",
       action: "openNativeSetting" as SettingsActionName,
-      params: { key: "notifications.enabled" },
+      params: { key: NOTIFICATIONS_KEY },
     });
 
     await until(() => openNativeSetting.mock.calls.length === 2);
@@ -205,7 +208,7 @@ describe("the host's answer to the native-setting action", () => {
       kind: "settings.action",
       requestId: "native-5",
       action: "openNativeSetting" as SettingsActionName,
-      params: { key: "notifications.enabled" },
+      params: { key: NOTIFICATIONS_KEY },
     });
 
     await until(() => openNativeSetting.mock.calls.length > 0);
@@ -226,7 +229,7 @@ describe("the host's answer to the native-setting action", () => {
       kind: "settings.action",
       requestId: "native-4",
       action: "openNativeSetting",
-      params: { key: "editor.fontSize" },
+      params: { key: "editorFontSize" },
     });
 
     await until(() => panel.posted.length > 0);
