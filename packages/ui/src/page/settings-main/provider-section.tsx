@@ -22,9 +22,22 @@
  *
  * `configured` is a fact about a file. The verification badge is the host's verdict,
  * and it is drawn beside the stored fact, never inferred from it.
+ *
+ * ## Why there are two presentations of the connectable rows
+ *
+ * A surface with one short provider list can afford a form per provider. A
+ * settings panel that has grown into a long column of sections cannot: several
+ * open credential forms push every section below them off the first screen. So
+ * the host chooses. `forms` is the default and what this section has always
+ * drawn -- one form per connectable provider, all open. `compact` draws one
+ * disclosure row per connectable provider and opens a single form at a time;
+ * the row keeps the provider's real name and its `aria-expanded` state, and the
+ * open form is the same shared component with the same actions and the same
+ * failures. Neither presentation invents a connection state, and the stored rows
+ * above them are identical in both.
  */
 
-import { useCallback, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react";
 
 import { Button } from "../../components/Button.js";
 import { EmptyState } from "../../components/EmptyState.js";
@@ -41,6 +54,24 @@ import { failureSentence } from "./failure-copy.js";
 import type { Section } from "./first-run.js";
 import { ProviderConnectForm } from "./provider-connect-form.js";
 
+/** How {@link ProviderSection} presents the providers that are not configured. */
+export type ProviderPresentation = "forms" | "compact";
+
+/**
+ * The row that stays open once a write finishes.
+ *
+ * A write can finish after the reader moved on, and a completion that closed the
+ * row in front of them would erase a form they were filling in. Only the write
+ * that started from the open row closes it.
+ *
+ * @param current the row the reader has open, if any
+ * @param origin the provider whose write just finished
+ * @returns the row to keep open
+ */
+export function openIdAfterWrite(current: string | null, origin: string): string | null {
+  return current === origin ? null : current;
+}
+
 /** Props of {@link ProviderSection}. */
 export interface ProviderSectionProps {
   /** The catalogue and its stored rows. */
@@ -53,6 +84,16 @@ export interface ProviderSectionProps {
   readonly onRows: (rows: readonly ProviderRow[]) => void;
   /** Called to read the catalogue again. */
   readonly onRetry: () => void;
+  /**
+   * How the connectable providers are drawn.
+   *
+   * `forms` (the default, and what every existing mount draws) mounts one
+   * credential form per connectable provider, all open at once. `compact` mounts
+   * one disclosure row per provider and opens a single form at a time. The stored
+   * rows, their disconnect confirmation and every failure sentence are the same
+   * in both.
+   */
+  readonly presentation?: ProviderPresentation;
 }
 
 /**
@@ -68,34 +109,52 @@ function StoredProviderRow({
   copy,
   actions,
   onChanged,
+  beginWrite,
+  mutationPending = false,
+  onBusyChange,
 }: {
   readonly row: ProviderRow;
   readonly copy: SettingsMainCopy;
   readonly actions: SettingsMainActions;
-  readonly onChanged: (rows: readonly ProviderRow[]) => void;
+  readonly onChanged: (rows: readonly ProviderRow[], ticket?: number) => void;
+  /**
+   * Starts a write and answers with its ticket.
+   *
+   * Omitted by the default presentation, which accepts every catalogue answer as
+   * it arrives -- the rule this row has always followed. The compact list passes
+   * it so a write that started earlier cannot replace a newer one there.
+   */
+  readonly beginWrite?: () => number;
+  readonly mutationPending?: boolean;
+  readonly onBusyChange?: (busy: boolean) => void;
 }): ReactElement {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<SettingsFailure | null>(null);
   const [confirming, setConfirming] = useState(false);
 
   const disconnect = useCallback(async () => {
-    if (busy) return;
+    if (busy || mutationPending) return;
+
+    const ticket = beginWrite?.();
 
     setBusy(true);
+    onBusyChange?.(true);
     setFailure(null);
 
-    const settled = await actions.disconnectProvider({ providerId: row.id });
+    const settled = await actions.disconnectProvider({ providerId: row.id }).finally(() => {
+      setBusy(false);
+      onBusyChange?.(false);
+    });
 
-    setBusy(false);
     setConfirming(false);
 
     if (settled.ok) {
-      onChanged(settled.value);
+      onChanged(settled.value, ticket);
       return;
     }
 
     setFailure(settled.failure);
-  }, [actions, busy, onChanged, row.id]);
+  }, [actions, beginWrite, busy, mutationPending, onBusyChange, onChanged, row.id]);
 
   return (
     <div className="hz-settings-main__row" data-testid={`settings-main-provider-${row.id}`}>
@@ -115,7 +174,12 @@ function StoredProviderRow({
           <>
             <p className="hz-settings-main__warning">{copy.disconnectWarning}</p>
             <div className="hz-settings-main__controls">
-              <Button variant="danger" loading={busy} onClick={() => void disconnect()}>
+              <Button
+                variant="danger"
+                loading={busy}
+                disabled={mutationPending}
+                onClick={() => void disconnect()}
+              >
                 {busy ? copy.disconnecting : copy.disconnectConfirm}
               </Button>
               <Button
@@ -131,7 +195,11 @@ function StoredProviderRow({
           </>
         ) : (
           <div className="hz-settings-main__controls">
-            <Button variant="secondary" onClick={() => setConfirming(true)}>
+            <Button
+              variant="secondary"
+              disabled={mutationPending}
+              onClick={() => setConfirming(true)}
+            >
               {copy.disconnect}
             </Button>
           </div>
@@ -148,6 +216,95 @@ function StoredProviderRow({
 }
 
 /**
+ * One connectable provider as a single compact row.
+ *
+ * The row keeps the same shape as a stored one -- the provider's real name in the
+ * label column, an action in the value column -- so a reader scans the whole
+ * section as one list. It says nothing about the provider beyond its name: an
+ * unconfigured provider has no connection state to report, and the surface does
+ * not invent one. The action is the disclosure control: it names both the
+ * provider and the step it starts, carries `aria-expanded`, and owns the one
+ * region below it that the open form mounts into.
+ */
+function CompactProviderRow({
+  row,
+  copy,
+  actions,
+  open,
+  mutationPending,
+  busyLabel,
+  onToggle,
+  onConnected,
+  onBusyChange,
+  beginWrite,
+}: {
+  readonly row: ProviderRow;
+  readonly copy: SettingsMainCopy;
+  readonly actions: SettingsMainActions;
+  readonly open: boolean;
+  readonly mutationPending: boolean;
+  readonly busyLabel: string;
+  readonly onToggle: () => void;
+  readonly onConnected: (rows: readonly ProviderRow[], ticket?: number) => void;
+  readonly onBusyChange: (busy: boolean) => void;
+  readonly beginWrite: () => number;
+}): ReactElement {
+  // A settings surface can be open in two panes, so an id built from the provider
+  // id alone would appear twice in one document; the instance id keeps every
+  // `aria-controls` pointing at its own region.
+  const instanceId = useId();
+  const nameId = `${instanceId}-name`;
+  const regionId = `${instanceId}-region`;
+  const action = open ? copy.cancel : copy.connect;
+
+  return (
+    <li className="hz-settings-main__row" data-testid={`settings-main-provider-${row.id}`}>
+      <span className="hz-settings-main__label" id={nameId}>
+        {row.displayName}
+      </span>
+      <div className="hz-settings-main__value hz-settings-main__value--text">
+        <div className="hz-settings-main__controls">
+          <Button
+            variant="secondary"
+            size="sm"
+            // The visible word is the step the press starts; the accessible name
+            // says which provider it belongs to, so two rows never read alike.
+            aria-label={`${row.displayName}: ${action}`}
+            aria-expanded={open}
+            aria-controls={regionId}
+            disabled={mutationPending}
+            title={mutationPending ? busyLabel : undefined}
+            onClick={onToggle}
+          >
+            {action}
+          </Button>
+        </div>
+        {/* The region is always in the document so `aria-controls` resolves in both
+            states; the form itself is mounted only while open, so a closed row costs
+            nothing and holds no typed secret. */}
+        <div id={regionId} data-testid={`settings-main-provider-region-${row.id}`}>
+          {open ? (
+            <ProviderConnectForm
+              row={row}
+              copy={copy}
+              actions={actions}
+              onConnected={onConnected}
+              onBusyChange={onBusyChange}
+              beginWrite={beginWrite}
+              disabled={mutationPending}
+              // The row's name already labels this provider, and the required
+              // sentence waits for the reader's own act on the form they opened.
+              labelledBy={nameId}
+              requiredTiming="after-interaction"
+            />
+          ) : null}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+/**
  * The provider section.
  *
  * @param props the catalogue, actions, wording and callbacks
@@ -159,17 +316,71 @@ export function ProviderSection({
   copy,
   onRows,
   onRetry,
+  presentation = "forms",
 }: ProviderSectionProps): ReactElement {
   const t = useT();
+  // The one provider whose form is open, in the compact presentation. A single
+  // id is the whole rule: opening a second row replaces it, so two forms are
+  // never open at once.
+  const [openId, setOpenId] = useState<string | null>(null);
+  // Compact mode keeps a single mutation in flight so a returned catalogue
+  // cannot overwrite the result of a concurrent connect or disconnect.
+  const [busyProvider, setBusyProvider] = useState<{
+    id: string;
+    action: "connect" | "disconnect";
+  } | null>(null);
+  const busyLabel = busyProvider?.action === "disconnect" ? copy.disconnecting : copy.connecting;
+  const updateBusy = (id: string, action: "connect" | "disconnect", busy: boolean): void => {
+    setBusyProvider((current) => (busy ? { id, action } : current?.id === id ? null : current));
+  };
+  // Tickets are handed out when a write starts, so a catalogue answer can be
+  // compared with the ones that started after it.
+  const writeSeq = useRef(0);
+  const appliedWrite = useRef(0);
+
+  const beginWrite = useCallback((): number => {
+    writeSeq.current += 1;
+
+    return writeSeq.current;
+  }, []);
+
+  /**
+   * Take one write's catalogue.
+   *
+   * A write that started earlier but answered later must not overwrite a newer
+   * one, and a write never closes a form it did not start from.
+   */
+  const acceptRows = useCallback(
+    (next: readonly ProviderRow[], ticket: number | undefined, origin: string): void => {
+      if (ticket !== undefined && ticket <= appliedWrite.current) return;
+      if (ticket !== undefined) appliedWrite.current = ticket;
+
+      setOpenId((current) => openIdAfterWrite(current, origin));
+      onRows(next);
+    },
+    [onRows],
+  );
 
   const rows = providers.state === "ready" ? providers.value : null;
   const stored = rows?.filter((row) => row.configured) ?? [];
   const connectable = rows?.filter((row) => !row.configured) ?? [];
 
+  // A re-read can drop the row whose form is open -- it was connected somewhere
+  // else, or the catalogue changed. Keeping the id would silently reopen the form
+  // if that provider came back as connectable later.
+  useEffect(() => {
+    if (openId === null || rows === null) return;
+    if (rows.some((row) => !row.configured && row.id === openId)) return;
+
+    setOpenId(null);
+  }, [openId, rows]);
+
   return (
     <section className="hz-settings-main__section" data-testid="settings-main-providers">
       <h3 className="hz-settings-main__section-title">{copy.providerTitle}</h3>
-      <p className="hz-settings-main__hint">{copy.providerHint}</p>
+      {presentation === "forms" ? (
+        <p className="hz-settings-main__hint">{copy.providerHint}</p>
+      ) : null}
 
       {providers.state === "failed" ? (
         <ErrorState title={failureSentence(providers.failure, copy)} onRetry={onRetry} />
@@ -183,28 +394,77 @@ export function ProviderSection({
         <EmptyState title={copy.providersEmpty} />
       ) : (
         <>
+          {/* The rows with a stored connection come first: what is already
+              configured is the fact a reader opens this section to check, and a
+              connectable row never pushes it down. */}
           {stored.map((row) => (
             <StoredProviderRow
               key={row.id}
               row={row}
               copy={copy}
               actions={actions}
-              onChanged={onRows}
+              // The default presentation keeps the rule it has always had: every
+              // catalogue answer is drawn as it arrives. Only the compact list,
+              // whose writes are serialised, orders them by ticket.
+              onChanged={
+                presentation === "compact"
+                  ? (next, ticket) => {
+                      acceptRows(next, ticket, row.id);
+                    }
+                  : onRows
+              }
+              {...(presentation === "compact"
+                ? {
+                    beginWrite,
+                    mutationPending: busyProvider !== null && busyProvider.id !== row.id,
+                    onBusyChange: (busy: boolean) => updateBusy(row.id, "disconnect", busy),
+                  }
+                : {})}
             />
           ))}
 
-          {/* A form for every row the catalogue lists without a stored connection:
-              this is also the state a row is in right after it was disconnected, so
-              reconnecting needs no second control. */}
-          {connectable.map((row) => (
-            <ProviderConnectForm
-              key={row.id}
-              row={row}
-              copy={copy}
-              actions={actions}
-              onConnected={onRows}
-            />
-          ))}
+          {connectable.length === 0 ? null : presentation === "compact" ? (
+            <ul
+              className="hz-settings-main__list"
+              data-testid="settings-main-providers-connectable"
+            >
+              {connectable.map((row) => (
+                <CompactProviderRow
+                  key={row.id}
+                  row={row}
+                  copy={copy}
+                  actions={actions}
+                  open={openId === row.id}
+                  mutationPending={busyProvider !== null}
+                  busyLabel={busyLabel}
+                  onToggle={() => {
+                    setOpenId((current) => (current === row.id ? null : row.id));
+                  }}
+                  onConnected={(next, ticket) => {
+                    acceptRows(next, ticket, row.id);
+                  }}
+                  onBusyChange={(busy) => {
+                    updateBusy(row.id, "connect", busy);
+                  }}
+                  beginWrite={beginWrite}
+                />
+              ))}
+            </ul>
+          ) : (
+            // A form for every row the catalogue lists without a stored connection:
+            // this is also the state a row is in right after it was disconnected, so
+            // reconnecting needs no second control. This branch is unchanged from
+            // the baseline: no ticket, no ordering, every answer drawn as it lands.
+            connectable.map((row) => (
+              <ProviderConnectForm
+                key={row.id}
+                row={row}
+                copy={copy}
+                actions={actions}
+                onConnected={onRows}
+              />
+            ))
+          )}
         </>
       )}
     </section>

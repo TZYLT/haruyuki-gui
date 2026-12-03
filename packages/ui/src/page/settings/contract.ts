@@ -97,6 +97,19 @@ export interface SettingsPageInjection {
   /** The verbs, grouped by the body that calls them. */
   readonly actions: SettingsPageActions;
   /**
+   * How the provider section presents the providers a reader can connect.
+   *
+   * The host chooses; the body does not infer it. Omitted means `forms`, which
+   * is the presentation every existing mount already draws -- one credential
+   * form per connectable provider, all of them open at once. A shell whose
+   * settings panel is a long list of sections asks for `compact` instead, where
+   * an unconfigured provider is a single row that opens one form at a time.
+   *
+   * Nothing else about the section changes: the stored connection rows, the
+   * disconnect confirmation and every failure sentence are the same in both.
+   */
+  readonly providerPresentation?: "forms" | "compact";
+  /**
    * The wording for the settings body.
    *
    * Optional because the page can build a pack for the active locale from the

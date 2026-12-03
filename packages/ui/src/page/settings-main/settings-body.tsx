@@ -46,7 +46,7 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactElement } fr
 import { AgentSection } from "./agent-section.js";
 import { AllowAllNotice } from "./allow-all-notice.js";
 import { failureSentence } from "./failure-copy.js";
-import { ProviderSection } from "./provider-section.js";
+import { ProviderSection, type ProviderPresentation } from "./provider-section.js";
 import { PermissionModeControl } from "./permission-mode-control.js";
 import { modeEditorOffered } from "./mode-editor-state.js";
 import { Button } from "../../components/Button.js";
@@ -103,6 +103,15 @@ export interface SettingsBodyProps {
    * disagree with the host after a reconnect.
    */
   readonly generation: number;
+  /**
+   * How the provider section presents the providers a reader can connect.
+   *
+   * Omitted means `forms`, the presentation this body has always drawn: one
+   * credential form per connectable provider, all open. `compact` draws one
+   * disclosure row per provider and opens a single form at a time. The choice
+   * belongs to the host; nothing else about the provider section changes with it.
+   */
+  readonly providerPresentation?: ProviderPresentation;
 }
 
 /**
@@ -658,6 +667,7 @@ export function SettingsBody({
   copy,
   scope,
   generation,
+  providerPresentation,
 }: SettingsBodyProps): ReactElement {
   ensureSettingsMainStyles();
 
@@ -679,6 +689,19 @@ export function SettingsBody({
   // read, and only the newest one may paint: the read it overtook describes a
   // connection that no longer exists.
   const modelsTicket = useRef(0);
+
+  // Whether this body orders provider answers at all.
+  //
+  // Only the compact list does: it is the presentation that keeps a single mutation
+  // in flight, so an accepted write there is newer than a provider read already
+  // travelling and that read is dropped. The default presentation keeps the rule it
+  // has always used -- a read paints unless its mount or its generation is gone --
+  // and a write's catalogue is drawn exactly when it lands, in arrival order.
+  const orderProviderWrites = useRef(providerPresentation === "compact");
+  orderProviderWrites.current = providerPresentation === "compact";
+
+  // The newest provider reading asked for, used only when the ordering above is on.
+  const providersTicket = useRef(0);
 
   // Whether this body is still mounted. A read that answers after the panel closed
   // must not call a state setter, and unlike the generation this cannot be inferred
@@ -728,9 +751,15 @@ export function SettingsBody({
       // slowest one would keep the provider rows in "loading" while a model catalogue
       // is fetched over the network, which is exactly when a reader wants to
       // disconnect.
+      //
+      // `null` means this presentation does not order provider answers: no ticket is
+      // minted and the read paints as it always has.
+      const providerTicket = orderProviderWrites.current ? ++providersTicket.current : null;
+
       void (async () => {
         const result = await settledRead(actionsRef.current.readProviders());
         if (!liveRef.current || generationRef.current !== expected) return;
+        if (providerTicket !== null && providersTicket.current !== providerTicket) return;
         setProviders(sectionOf(result));
       })();
 
@@ -767,7 +796,12 @@ export function SettingsBody({
         providers={providers}
         actions={actions}
         copy={copy}
+        presentation={providerPresentation ?? "forms"}
         onRows={(rows) => {
+          // A write accepted by the compact list is newer than any provider read
+          // already travelling. The default presentation lets that read land, as it
+          // always has.
+          if (orderProviderWrites.current) providersTicket.current += 1;
           setProviders({ state: "ready", value: rows });
           // A different stored connection can list a different catalogue.
           refreshModels();

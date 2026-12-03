@@ -269,21 +269,22 @@ describe("telling several connect forms apart", () => {
   });
 
   it("keeps each provider's field inside its own form", async () => {
-    const { container } = renderBody(twoUnconfigured());
+    renderBody(twoUnconfigured());
 
     const deepseekForm = await screen.findByTestId("settings-main-connect-form-deepseek");
     const compatibleForm = screen.getByTestId("settings-main-connect-form-openai-compatible");
 
-    const apiKey = container.querySelector("#deepseek-apiKey");
-    const baseUrl = container.querySelector("#openai-compatible-baseUrl");
+    const apiKey = within(deepseekForm).getByLabelText("API key");
+    const baseUrl = within(compatibleForm).getByLabelText("Base URL");
 
-    expect(apiKey).not.toBeNull();
     expect(deepseekForm.contains(apiKey)).toBe(true);
+    expect(compatibleForm.contains(apiKey)).toBe(false);
+    expect(compatibleForm.contains(baseUrl)).toBe(true);
     expect(deepseekForm.contains(baseUrl)).toBe(false);
 
-    expect(baseUrl).not.toBeNull();
-    expect(compatibleForm.contains(baseUrl)).toBe(true);
-    expect(compatibleForm.contains(apiKey)).toBe(false);
+    // The ids are per-form instance ids, so two forms -- or the same form in two
+    // settings panes -- can never make one label name the other provider's box.
+    expect(apiKey.id).not.toBe(baseUrl.id);
   });
 
   it("labels each field by the engine's own key inside that provider's form", async () => {

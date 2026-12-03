@@ -30,7 +30,7 @@
  * how a reader ends up pasting the wrong thing twice.
  */
 
-import { useCallback, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react";
 
 import { Button } from "../../components/Button.js";
 import { Input } from "../../components/Input.js";
@@ -47,6 +47,7 @@ import { failureSentence } from "./failure-copy.js";
 
 /** Props of {@link ProviderConnectForm}. */
 export interface ProviderConnectFormProps {
+  readonly disabled?: boolean;
   /** The provider this form connects. Its fields and name come from here. */
   readonly row: ProviderRow;
   /** The injected wording. */
@@ -54,7 +55,45 @@ export interface ProviderConnectFormProps {
   /** The host's narrow actions. */
   readonly actions: SettingsMainActions;
   /** Called with the catalogue after a successful connect. */
-  readonly onConnected: (rows: readonly ProviderRow[]) => void;
+  readonly onConnected: (rows: readonly ProviderRow[], ticket?: number) => void;
+  /**
+   * Notes that this form is waiting for the host, and that it has stopped.
+   *
+   * The section that lists several providers disables its disclosure controls
+   * while a connect is travelling, so a press cannot unmount the busy form and
+   * leave its outcome unseen. Omitted: nothing is observed, which is the default
+   * the first-run step and a single-form surface want.
+   */
+  readonly onBusyChange?: (busy: boolean) => void;
+  /**
+   * Starts a write and answers with its ticket.
+   *
+   * The ticket is handed back with the rows so a list that accepts several
+   * submissions can drop a catalogue that a newer submission already replaced.
+   * Omitted: no ticket, and the answer is accepted as it comes.
+   */
+  readonly beginWrite?: () => number;
+  /**
+   * When the required-field sentence appears.
+   *
+   * `always` is the default the first-run step and the settings section share: the
+   * sentence is in view from the first render, so an empty required form says why
+   * its action is unavailable. `after-interaction` waits until the reader has
+   * typed in a field or pressed the action, so a form that was opened by a
+   * deliberate gesture does not open already marked as wrong. The sentence itself
+   * is the same; only its moment changes.
+   */
+  readonly requiredTiming?: "always" | "after-interaction";
+  /**
+   * An element outside this form that already names the provider.
+   *
+   * When supplied the form draws no heading of its own and takes that element as
+   * its accessible name. A compact list names each provider on the row that
+   * opens its form, and drawing the name a second time inside the form would
+   * read as two providers. Omitted draws the heading, which is the form's own
+   * name and the default.
+   */
+  readonly labelledBy?: string;
 }
 
 /**
@@ -87,53 +126,93 @@ export function ProviderConnectForm({
   copy,
   actions,
   onConnected,
+  disabled = false,
+  requiredTiming = "always",
+  labelledBy,
+  onBusyChange,
+  beginWrite,
 }: ProviderConnectFormProps): ReactElement {
   const t = useT();
+  const formId = useId();
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<SettingsFailure | null>(null);
+  // Whether the reader has done anything this form can call their own act: typed
+  // in a field, or pressed the action. Only the opt-in timing reads these.
+  const [touched, setTouched] = useState(false);
+  const [attempted, setAttempted] = useState(false);
   const fields = credentialFields(row);
   const complete = credentialsComplete(row, values);
+  const showRequired = requiredTiming === "always" || touched || attempted;
+
+  // The busy notice must survive a re-render without re-running: only the
+  // unmount below is a reason to tell the section that nothing is travelling.
+  const notifyBusy = useRef(onBusyChange);
+  notifyBusy.current = onBusyChange;
+
+  useEffect(
+    () => () => {
+      // A form removed while its request is still out leaves the section with a
+      // stale "busy" flag otherwise, and every disclosure control would stay
+      // disabled. The request keeps running; only the flag is withdrawn.
+      notifyBusy.current?.(false);
+    },
+    [],
+  );
 
   const submit = useCallback(async () => {
-    if (busy || !complete) return;
+    // Recorded before the guard: pressing the action on an incomplete form is
+    // exactly the moment the required sentence is supposed to appear.
+    setAttempted(true);
+
+    if (disabled || busy || !complete) return;
+
+    const ticket = beginWrite?.();
 
     setBusy(true);
+    notifyBusy.current?.(true);
     setFailure(null);
 
     const settled = await actions.connectProvider({ providerId: row.id, fields: values });
 
     setBusy(false);
+    notifyBusy.current?.(false);
 
     if (settled.ok) {
       setValues({});
       setFailure(null);
-      onConnected(settled.value);
+      setTouched(false);
+      setAttempted(false);
+      onConnected(settled.value, ticket);
       return;
     }
 
     setFailure(settled.failure);
-  }, [actions, busy, complete, onConnected, row.id, values]);
+  }, [actions, beginWrite, busy, complete, disabled, onConnected, row.id, values]);
 
-  const headingId = `settings-main-connect-name-${row.id}`;
+  const headingId = `${formId}-name`;
 
   return (
     <div className="hz-settings-main__provider">
-      <h4 className="hz-settings-main__provider-name" id={headingId}>
-        {row.displayName}
-      </h4>
+      {labelledBy === undefined ? (
+        <h4 className="hz-settings-main__provider-name" id={headingId}>
+          {row.displayName}
+        </h4>
+      ) : null}
 
       <form
         className="hz-settings-main__controls"
         data-testid={`settings-main-connect-form-${row.id}`}
-        aria-labelledby={headingId}
+        aria-labelledby={labelledBy ?? headingId}
         onSubmit={(event) => {
           event.preventDefault();
           void submit();
         }}
       >
         {fields.map((field) => {
-          const fieldId = `${row.id}-${field.key}`;
+          // The form's own instance id keeps two settings panes from sharing a
+          // field id, which would make one pane's label point at the other's box.
+          const fieldId = `${formId}-${field.key}`;
 
           return (
             <div className="hz-settings-main__field" key={field.key}>
@@ -151,6 +230,7 @@ export function ProviderConnectForm({
                   value={values[field.key] ?? ""}
                   disabled={busy}
                   onChange={(next) => {
+                    setTouched(true);
                     setValues((current) => ({ ...current, [field.key]: next }));
                   }}
                 />
@@ -159,7 +239,16 @@ export function ProviderConnectForm({
           );
         })}
 
-        <Button type="submit" variant="primary" disabled={!complete} loading={busy}>
+        <Button
+          type="submit"
+          variant="primary"
+          // The default timing keeps the action unavailable until the form is
+          // complete, because the sentence beside it explains why. The opt-in
+          // timing keeps it pressable so the press itself can be what asks for
+          // the sentence; the submit guard still refuses the request.
+          disabled={disabled || (requiredTiming === "always" && !complete)}
+          loading={busy}
+        >
           {busy ? copy.connecting : copy.connect}
         </Button>
 
@@ -169,11 +258,11 @@ export function ProviderConnectForm({
           </p>
         )}
 
-        {complete ? null : (
+        {!complete && showRequired ? (
           <p className="hz-settings-main__status" data-testid="settings-main-connect-incomplete">
             {t("component.form.required")}
           </p>
-        )}
+        ) : null}
       </form>
     </div>
   );

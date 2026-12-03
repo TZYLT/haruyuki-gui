@@ -157,6 +157,7 @@ export interface ModelEntry {
 
 /** One agent the reader may continue with. */
 export interface AgentRow {
+  readonly description?: string;
   /** The engine's agent id. */
   readonly id: string;
   /** The name it was created with, when the engine reports one. */

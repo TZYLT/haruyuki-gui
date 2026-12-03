@@ -190,7 +190,13 @@ export function SettingsPage(): ReactElement {
   return (
     <PageSurface scroll="surface">
       <div className="hz-settings-page" data-testid="settings-page">
-        <SettingsBody actions={actions.main} copy={copy} scope={scope} generation={generation} />
+        <SettingsBody
+          actions={actions.main}
+          copy={copy}
+          scope={scope}
+          generation={generation}
+          providerPresentation={injection.providerPresentation ?? "forms"}
+        />
 
         {scope === null || actions.recall === undefined ? null : (
           <RecallSection

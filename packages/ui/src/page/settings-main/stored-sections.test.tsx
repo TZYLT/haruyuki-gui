@@ -110,6 +110,61 @@ describe("the provider section after a disconnect", () => {
   });
 });
 
+describe("a provider re-read that answered after a write", () => {
+  it("paints the read, as the body has always done", async () => {
+    const user = userEvent.setup();
+    const disconnected: ProviderRow = { ...provider, configured: false };
+    let settleWrite: ((value: Settled<readonly ProviderRow[]>) => void) | null = null;
+    let settleReread: ((value: Settled<readonly ProviderRow[]>) => void) | null = null;
+
+    const readProviders = vi
+      .fn()
+      .mockResolvedValueOnce(ok([provider] as readonly ProviderRow[]))
+      .mockImplementationOnce(
+        () =>
+          new Promise<Settled<readonly ProviderRow[]>>((resolve) => {
+            settleReread = resolve;
+          }),
+      );
+    const actionSet = actions({
+      readProviders,
+      disconnectProvider: vi.fn(
+        () =>
+          new Promise<Settled<readonly ProviderRow[]>>((resolve) => {
+            settleWrite = resolve;
+          }),
+      ),
+    });
+
+    const { rerender } = renderBody(actionSet);
+
+    expect(await screen.findByTestId("settings-main-provider-deepseek-state")).toBeDefined();
+
+    await user.click(screen.getByRole("button", { name: "Disconnect" }));
+    await user.click(screen.getByRole("button", { name: "Disconnect now" }));
+
+    // A new connection generation re-reads while that write is still travelling.
+    rerender(
+      <LocaleProvider locale="en">
+        <SettingsBody actions={actionSet} copy={copy} scope={scope} generation={2} />
+      </LocaleProvider>,
+    );
+
+    // The write lands first, then the re-read for the new generation answers.
+    await act(async () => {
+      settleWrite?.(ok([disconnected] as readonly ProviderRow[]));
+    });
+    await act(async () => {
+      settleReread?.(ok([provider] as readonly ProviderRow[]));
+    });
+
+    // The default presentation drops no provider answer for having a write in
+    // front of it: the stored row is what the newest read said.
+    expect(await screen.findByTestId("settings-main-provider-deepseek-state")).toBeDefined();
+    expect(screen.queryByTestId("settings-main-connect-form-deepseek")).toBeNull();
+  });
+});
+
 describe("the model catalogue after a connection changes", () => {
   const compatible: ProviderRow = {
     id: "openai-compatible",
