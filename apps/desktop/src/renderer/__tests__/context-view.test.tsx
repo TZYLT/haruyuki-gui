@@ -42,8 +42,11 @@ const wire = vi.hoisted(() => {
   const frames: string[] = [];
   /** What the usage state channel answers; `undefined` is a refusal. */
   const usage: { current: unknown } = { current: undefined };
+  /** The usage channel's push listeners, so a case can deliver one. */
+  const listeners = new Set<(payload: unknown) => void>();
 
-  const invoke = vi.fn((channel: string, payload?: unknown) => {
+  /** The bridge's ordinary answer, replaced by a case that needs to defer one. */
+  function defaultInvoke(channel: string, payload?: unknown): Promise<unknown> {
     if (typeof payload === "string") frames.push(payload);
 
     if (channel === "bridge:control.usage.state") {
@@ -51,14 +54,23 @@ const wire = vi.hoisted(() => {
     }
 
     return Promise.resolve({ ok: true });
+  }
+
+  const invoke = vi.fn(defaultInvoke);
+
+  const on = vi.fn((channel: string, listener: (payload: unknown) => void) => {
+    if (channel === "bridge:control.usage.state") {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
+    }
+
+    return () => undefined;
   });
 
-  return {
-    frames,
-    invoke,
-    usage,
-    on: vi.fn(() => () => undefined),
-  };
+  return { frames, invoke, usage, listeners, defaultInvoke, on };
 });
 
 vi.mock("../boot.js", () => ({
@@ -203,10 +215,41 @@ function mountPage(
 
 beforeEach(() => {
   wire.frames.length = 0;
-  wire.invoke.mockClear();
+  wire.invoke.mockReset();
+  wire.invoke.mockImplementation(wire.defaultInvoke);
   wire.usage.current = undefined;
+  wire.listeners.clear();
   publishRuntimeConversation(null);
 });
+
+/**
+ * Deliver one state on the usage channel.
+ *
+ * @param state the state the main process would push
+ */
+function pushUsage(state: unknown): void {
+  for (const listener of wire.listeners) listener(state);
+}
+
+/** One measured usage state for one agent. */
+function usageState(agentId: string, tokens: number): unknown {
+  return {
+    status: "read",
+    agentId,
+    reading: {
+      totals: {
+        prompt: tokens,
+        cachedInput: 0,
+        cacheWrite: 0,
+        completion: 0,
+        reasoning: 0,
+      },
+      runs: [],
+      buckets: [],
+    },
+    readAt: 1,
+  };
+}
 
 describe("the context view store", () => {
   it("subscribes with the conversation the window shows and keeps the raw figures", () => {
@@ -676,6 +719,61 @@ describe("the desktop context page", () => {
 
     await waitFor(() => expect(screen.getAllByTestId("context-share")).toHaveLength(1));
     expect(screen.getAllByText("30 tokens").length).toBeGreaterThan(0);
+  });
+
+  it("moves the usage section to the new agent and drops the previous agent's late answer", async () => {
+    publishRuntimeConversation({ agentId: "agent-a", conversationId: "conv-1" });
+
+    const pending: { readonly agentId: string; readonly resolve: (value: unknown) => void }[] = [];
+
+    wire.invoke.mockImplementation((channel: string, payload?: unknown) => {
+      if (typeof payload === "string") wire.frames.push(payload);
+
+      if (channel !== "bridge:control.usage.state") return Promise.resolve({ ok: true });
+
+      const agentId = String((payload as { readonly agentId?: unknown }).agentId ?? "");
+
+      return new Promise((resolve) => pending.push({ agentId, resolve }));
+    });
+
+    mountPage();
+
+    await waitFor(() => expect(pending.map((ask) => ask.agentId)).toEqual(["agent-a"]));
+
+    act(() => {
+      deliverConversationFrame(viewFrame(VIEW, 1, "conv-1"));
+    });
+
+    await waitFor(() => expect(screen.getAllByTestId("context-share")).toHaveLength(1));
+
+    // The window moves to another agent's conversation. The aggregate is per
+    // agent, so the store lets go of the old one before asking for the new.
+    act(() => {
+      publishRuntimeConversation({ agentId: "agent-b", conversationId: "conv-2" });
+    });
+
+    await waitFor(() => expect(pending.map((ask) => ask.agentId)).toEqual(["agent-a", "agent-b"]));
+
+    // The previous agent's read answers late. It is a real reading for a real
+    // agent, and it is no longer this page's answer.
+    act(() => {
+      pending[0]?.resolve({ ok: true, state: usageState("agent-a", 999) });
+    });
+
+    await waitFor(() => expect(screen.queryByText("999 tokens")).toBeNull());
+
+    act(() => {
+      deliverConversationFrame(viewFrame(VIEW, 1, "conv-2"));
+    });
+
+    await waitFor(() => expect(screen.getAllByTestId("context-share")).toHaveLength(1));
+
+    act(() => {
+      pending[1]?.resolve({ ok: true, state: usageState("agent-b", 7) });
+    });
+
+    await waitFor(() => expect(screen.getAllByText("7 tokens").length).toBeGreaterThan(0));
+    expect(screen.queryByText("999 tokens")).toBeNull();
   });
 
   it("draws the unavailable state, with no numbers, when no conversation is bound", async () => {
