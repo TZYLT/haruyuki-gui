@@ -29,7 +29,7 @@ import type {
 } from "@haruyuki/protocol";
 import { LAYOUT_DOC_VERSION, LAYOUT_LIMITS } from "@haruyuki/protocol";
 
-import { validateLayoutDoc, type LayoutValidation } from "./layout-validate";
+import { repairDuplicateTabIds, validateLayoutDoc, type LayoutValidation } from "./layout-validate";
 
 /** `packages/core/src/layout/` -> repo root, then the frozen sample directory. */
 const FIXTURE_DIR = fileURLToPath(new URL("../../../../fixtures/layout/", import.meta.url));
@@ -556,5 +556,90 @@ describe("soft repairs leave a trace", () => {
     });
 
     expect(entries).not.toContain("LAYOUT_REPAIRED");
+  });
+});
+
+describe("repairing repeated tab ids a load refused", () => {
+  it("keeps the first occurrence and renames every later one", () => {
+    const value = doc(
+      split([
+        panel("left", [
+          { tabId: "same", pageId: "p" },
+          { tabId: "other", pageId: "q" },
+        ]),
+        panel("right", [{ tabId: "same", pageId: "r" }]),
+      ]),
+    );
+
+    // The validator stays strict for a candidate; this is the load-path repair.
+    reject(value, "LAYOUT_INVALID");
+
+    const repaired = repairDuplicateTabIds(value);
+    const root = asRecord(repaired.doc).root as LayoutSplit;
+    const [left, right] = root.children as LayoutPanel[];
+
+    expect(left?.tabs.map((tab) => tab.tabId)).toEqual(["same", "other"]);
+    expect(right?.tabs.map((tab) => tab.tabId)).toEqual(["same-2"]);
+    expect(repaired.fields).toEqual(["root.children[1].tabs[0].tabId"]);
+    // The repaired document is the kind the validator accepts.
+    accept(repaired.doc, KNOWN_PAGE_IDS);
+  });
+
+  it("moves a panel's activeTabId onto the renamed copy in that panel", () => {
+    const value = doc(
+      split([
+        panel("left", [{ tabId: "same", pageId: "p" }], "same"),
+        panel("right", [{ tabId: "same", pageId: "q" }], "same"),
+      ]),
+    );
+
+    const repaired = repairDuplicateTabIds(value);
+    const root = asRecord(repaired.doc).root as LayoutSplit;
+    const [left, right] = root.children as LayoutPanel[];
+
+    // The left panel still names the copy it kept; the right one named the copy
+    // that was renamed, so its selection follows the rename.
+    expect(left?.activeTabId).toBe("same");
+    expect(right?.activeTabId).toBe("same-2");
+  });
+
+  it("does not reuse an id that already appears later in the document", () => {
+    const value = doc(
+      split([
+        panel("left", [{ tabId: "same", pageId: "p" }]),
+        panel("right", [
+          { tabId: "same-2", pageId: "q" },
+          { tabId: "same", pageId: "r" },
+        ]),
+      ]),
+    );
+
+    const repaired = repairDuplicateTabIds(value);
+    const root = asRecord(repaired.doc).root as LayoutSplit;
+    const [, right] = root.children as LayoutPanel[];
+
+    expect(right?.tabs.map((tab) => tab.tabId)).toEqual(["same-2", "same-3"]);
+  });
+
+  it("returns the value untouched when no tab id repeats", () => {
+    const value = simpleDoc();
+
+    expect(repairDuplicateTabIds(value)).toEqual({ doc: value, fields: [] });
+  });
+
+  it("keeps the caller's value and every unknown field", () => {
+    const value = doc(
+      split([
+        panel("left", [{ tabId: "same", pageId: "p", props: { seed: 7 } }]),
+        panel("right", [{ tabId: "same", pageId: "q" }]),
+      ]),
+    );
+    asRecord(value.root)["x-split"] = "keep";
+
+    const repaired = repairDuplicateTabIds(value);
+
+    expect(asRecord(value.root)["x-split"]).toBe("keep");
+    expect(asRecord(repaired.doc).root).not.toBe(value.root);
+    expect(asRecord(repaired.doc).root).toMatchObject({ "x-split": "keep" });
   });
 });

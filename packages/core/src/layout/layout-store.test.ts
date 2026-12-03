@@ -25,12 +25,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { LayoutDoc } from "@haruyuki/protocol";
+import type { LayoutDoc, LayoutPanel } from "@haruyuki/protocol";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createNodeLayoutFs } from "./layout-fs";
 import type { LayoutFs } from "./layout-fs";
 import { createLayoutStore } from "./layout-store";
+import { validateLayoutDoc } from "./layout-validate";
 import type { LayoutLoadResult, LayoutStore } from "./layout-store";
 
 const FIXTURES = fileURLToPath(new URL("../../../../fixtures/layout/", import.meta.url));
@@ -723,5 +724,148 @@ describe("unknown panels that cannot be recovered", () => {
     );
     expect(dropped).toBeDefined();
     expect(dropped?.detail?.["dropped"]).toBe(1);
+  });
+});
+
+describe("load: a document whose tabs repeat an id", () => {
+  /**
+   * A document an older build can leave on disk: the same tab id in two panels.
+   * The bottom copy is the one carrying params, and an unknown page sits beside
+   * it, so a fallback that keeps only unknown tabs would lose a known one.
+   */
+  function duplicateTabDoc(): Record<string, unknown> {
+    return {
+      version: 1,
+      activePanelId: "top",
+      root: {
+        type: "split",
+        orientation: "vertical",
+        sizes: [0.5, 0.5],
+        children: [
+          {
+            type: "panel",
+            id: "top",
+            tabs: [
+              { tabId: "sample.conversation", pageId: "sample.conversation" },
+              { tabId: "sample.settings", pageId: "sample.settings" },
+            ],
+            activeTabId: "sample.conversation",
+          },
+          {
+            type: "panel",
+            id: "bottom",
+            tabs: [
+              {
+                tabId: "sample.conversation",
+                pageId: "sample.conversation",
+                props: { conversationId: "conv-9" },
+              },
+              { tabId: "vendor.future", pageId: "vendor.future", props: { seed: 7 } },
+            ],
+            activeTabId: "sample.conversation",
+          },
+        ],
+      },
+    };
+  }
+
+  /** One panel of a loaded document; a missing panel is a test bug. */
+  function panelNode(loadedDoc: LayoutDoc, id: string): LayoutPanel {
+    const visit = (node: LayoutDoc["root"]): LayoutPanel | null => {
+      if (node.type === "panel") return node.id === id ? node : null;
+
+      for (const child of node.children) {
+        const found = visit(child);
+
+        if (found !== null) return found;
+      }
+
+      return null;
+    };
+
+    const panel = visit(loadedDoc.root);
+
+    if (panel === null) throw new Error(`test document has no panel ${id}`);
+
+    return panel;
+  }
+
+  it("keeps every identifiable tab, renames the later copy, and backs the file up", async () => {
+    const text = JSON.stringify(duplicateTabDoc());
+    await seedFile(text);
+
+    const entries: Array<{ code: string; detail: Record<string, unknown> | undefined }> = [];
+    const store = makeStore({
+      log: (code, detail) => {
+        entries.push({ code, detail });
+      },
+    });
+
+    const result = loaded(await store.load());
+
+    // The loaded document is usable: no fallback, no lost page.
+    expect(result.outcome).toBe("ok");
+    expect(result.writable).toBe(true);
+    expect(result.foundVersion).toBe(1);
+    expect(result.unknownPageIds).toEqual(["vendor.future"]);
+
+    const top = panelNode(result.doc, "top");
+    const bottom = panelNode(result.doc, "bottom");
+
+    expect(top.tabs.map((tab) => tab.tabId)).toEqual(["sample.conversation", "sample.settings"]);
+    expect(top.activeTabId).toBe("sample.conversation");
+
+    // The later occurrence keeps its page and its params under a deterministic id
+    // the store derived from the document, not from a clock or a random source.
+    expect(bottom.tabs.map((tab) => tab.tabId)).toEqual(["sample.conversation-2", "vendor.future"]);
+    expect(bottom.activeTabId).toBe("sample.conversation-2");
+    expect(bottom.tabs[0]?.props).toEqual({ conversationId: "conv-9" });
+
+    // The repaired document is one the same validator accepts.
+    expect(validateLayoutDoc(result.doc, KNOWN).ok).toBe(true);
+
+    // The original bytes stay on disk, and the load copied them aside before it
+    // treated the repaired document as the one to serve.
+    expect(await readFile(targetPath(), "utf8")).toBe(text);
+
+    const copies = await backups();
+
+    expect(copies).toHaveLength(1);
+    expect(await readFile(join(layoutDirectory(), copies[0] as string), "utf8")).toBe(text);
+
+    // Renaming a tab is a change the user can see in the document, so the load
+    // leaves a trace instead of doing it silently.
+    const repair = entries.find(
+      (entry) => entry.code === "LAYOUT_REPAIRED" && entry.detail?.["step"] === "duplicate-tab-id",
+    );
+
+    expect(repair).toBeDefined();
+    expect(repair?.detail?.["count"]).toBe(1);
+    expect(repair?.detail?.["fields"]).toEqual(["root.children[1].tabs[0].tabId"]);
+  });
+
+  it("serves the same document to the next start", async () => {
+    await seedFile(JSON.stringify(duplicateTabDoc()));
+
+    const first = loaded(await makeStore().load());
+    const second = loaded(await makeStore().load());
+
+    expect(second.doc).toEqual(first.doc);
+    expect(second.unknownPageIds).toEqual(["vendor.future"]);
+  });
+
+  it("writes the repaired document through a normal save", async () => {
+    await seedFile(JSON.stringify(duplicateTabDoc()));
+
+    const store = makeStore();
+    const result = loaded(await store.load());
+
+    expect(await store.save(result.doc)).toEqual({ ok: true, revision: 1 });
+    expect(store.getStatus().outcome).toBe("ok");
+
+    const onDisk = JSON.parse(await readFile(targetPath(), "utf8")) as LayoutDoc;
+
+    expect(validateLayoutDoc(onDisk, KNOWN).ok).toBe(true);
+    expect(onDisk).toEqual(result.doc);
   });
 });

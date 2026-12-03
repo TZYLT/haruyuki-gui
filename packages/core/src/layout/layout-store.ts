@@ -20,11 +20,15 @@
  *   2. Version check before structure: a newer document is left untouched and
  *      the store becomes read-only (`unsupported-version`). A missing version
  *      is treated as v1 and is writable.
- *   3. Structure: an invalid but parseable document is backed up, its unknown
- *      tabs are scanned defensively (the tree may not even be a tree), and the
- *      default document is extended with a recovery panel holding those tabs.
- *      That is the only way "fall back to default" and "never lose an unknown
- *      panel" can both be true.
+ *   3. Structure: a document whose only defect is a repeated tab id is repaired
+ *      before the fallback -- the first occurrence keeps the id and each later
+ *      one is renamed -- then validated again; the bytes are backed up first,
+ *      because the file is still the user's only copy, and the repaired document
+ *      is served with outcome `ok` only when that copy landed. Any other invalid
+ *      document is backed up, its unknown tabs are scanned defensively (the tree
+ *      may not even be a tree), and the default document is extended with a
+ *      recovery panel holding those tabs. That is the only way "fall back to
+ *      default" and "never lose an unknown panel" can both be true.
  *   4. A valid document loads as `ok`, with dangling selections soft-repaired
  *      by the validator.
  *
@@ -60,7 +64,7 @@ import { atomicWrite, backupFile, pruneBackups } from "./layout-fs";
 import type { LayoutFs } from "./layout-fs";
 import { collectUnknownTabs, mergeUnknownTabs } from "./layout-merge";
 import { backupPathFor, corruptionPrefix, formatTimestamp } from "./layout-paths";
-import { validateLayoutDoc } from "./layout-validate";
+import { validateLayoutDoc, repairDuplicateTabIds } from "./layout-validate";
 import type { LayoutValidation } from "./layout-validate";
 
 /**
@@ -328,6 +332,35 @@ export function createLayoutStore(options: LayoutStoreOptions): LayoutStore {
 
     if (validation.ok) {
       return settle(validation.doc, "ok", true, numericVersion);
+    }
+
+    // A repeated tab id is the one structural defect this build can undo without
+    // guessing: the first occurrence keeps the id and every later one is
+    // renamed, so the pages the user can see are kept instead of being replaced
+    // by the default document. The repaired copy has to pass the validator on its
+    // own merits; a collision is not a licence to accept a broken tree.
+    if (validation.code === "LAYOUT_INVALID") {
+      const repair = repairDuplicateTabIds(parsed);
+
+      if (repair.fields.length > 0) {
+        const repaired = validateLayoutDoc(repair.doc, known, log);
+
+        if (repaired.ok) {
+          // The file on disk is still the only copy of the document the repair
+          // was derived from, so it is copied aside before the result may be
+          // overwritten -- exactly as the fallback branches below do.
+          const copied = await backUp();
+
+          log?.("LAYOUT_REPAIRED", {
+            file: basename(layoutPath),
+            step: "duplicate-tab-id",
+            count: repair.fields.length,
+            fields: repair.fields,
+          });
+
+          return recovered(repaired.doc, "ok", numericVersion, copied);
+        }
+      }
     }
 
     // Parseable but unusable. Back it up first, then decide whether the

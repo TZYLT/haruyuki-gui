@@ -40,6 +40,16 @@
  *   document over a stale selection would turn "the last panel was removed"
  *   into "the layout could not be loaded", which is the failure this document
  *   exists to avoid.
+ *
+ * Repeated tab ids a load must not lose
+ *   A duplicate `tabId` is an error for a candidate document, because writing
+ *   one would give two tabs one identity. A document already on disk is not a
+ *   candidate: the store's load path calls `repairDuplicateTabIds`, which gives
+ *   every occurrence after the first its own id, then validates the result
+ *   again. That keeps the user's pages instead of replacing the whole document
+ *   with the default one, and the validator itself stays strict -- the repair is
+ *   an explicit step, and a document invalid for any other reason is still
+ *   refused.
  */
 
 import type {
@@ -289,6 +299,214 @@ function validateTab(tab: unknown, path: string, state: WalkState): void {
     state.unknownPages.add(pageId);
     state.unknownPageIds.push(pageId);
   }
+}
+
+/** One tab record a repair walk found, and the panel whose `tabs` holds it. */
+interface TabSite {
+  /** The tab object, as it appears in the walked value. */
+  readonly tab: Record<string, unknown>;
+  /** The node whose `tabs` array holds it. */
+  readonly panel: Record<string, unknown>;
+  /** Document path of `tab.tabId`, in the form the validator's messages use. */
+  readonly path: string;
+  /** The tab's id as the walk found it; a non-empty string by construction. */
+  readonly tabId: string;
+}
+
+/**
+ * Collect every tab with a non-empty string id, in document order.
+ *
+ * The walk is deliberately tolerant: it runs on a document the validator has
+ * already refused, so `root`, `tabs` and `children` may be of any type. It
+ * follows the same shape the validator does -- a node's `tabs` before its
+ * `children` -- and starts at the document's `root`, so the paths it reports are
+ * the ones a reader of the validator's own messages can follow.
+ */
+function collectTabSites(document: unknown): TabSite[] {
+  const sites: TabSite[] = [];
+  const visited = new Set<Record<string, unknown>>();
+
+  const visit = (node: unknown, path: string): void => {
+    if (!isRecord(node) || visited.has(node)) {
+      return;
+    }
+
+    visited.add(node);
+
+    const tabs = node["tabs"];
+
+    if (Array.isArray(tabs)) {
+      for (let index = 0; index < tabs.length; index += 1) {
+        const tab: unknown = tabs[index];
+
+        if (!isRecord(tab)) {
+          continue;
+        }
+
+        const tabId = tab["tabId"];
+
+        if (typeof tabId !== "string" || tabId.length === 0) {
+          continue;
+        }
+
+        sites.push({ tab, panel: node, path: `${path}.tabs[${index}].tabId`, tabId });
+      }
+    }
+
+    const children = node["children"];
+
+    if (Array.isArray(children)) {
+      for (let index = 0; index < children.length; index += 1) {
+        visit(children[index], `${path}.children[${index}]`);
+      }
+    }
+  };
+
+  visit(isRecord(document) ? document["root"] : undefined, "root");
+
+  return sites;
+}
+
+/** The result of a duplicate-tab-id repair. */
+export interface DuplicateTabRepair {
+  /** The repaired document; the input value itself when nothing was renamed. */
+  readonly doc: unknown;
+  /** Paths of the renamed `tabId` fields, in document order. */
+  readonly fields: string[];
+}
+
+/**
+ * Give every repeated `tabId` after the first occurrence its own id.
+ *
+ * Why this exists
+ *   A candidate document with two tabs of one id must not be written, so
+ *   {@link validateLayoutDoc} refuses it. A document already on disk is a
+ *   different position: the user cannot be handed her own file back as an
+ *   error, and the fallback path would keep only the tabs whose page this build
+ *   does not know, silently dropping the pages it does. So the store's load path
+ *   calls this before it gives up: the first occurrence keeps the id, each later
+ *   one becomes `<id>-<n>` for the smallest n not already used in the document,
+ *   and a panel whose `activeTabId` named the copy renamed inside that panel
+ *   follows the rename. The result is validated again afterwards -- a collision
+ *   is not a licence to accept a tree that is broken for another reason.
+ *
+ * Determinism and preservation
+ *   The rename depends only on the document: no clock, no randomness, so loading
+ *   the same file twice produces the same ids. A JSON clone is repaired, so the
+ *   caller keeps the value it passed in and every unknown key survives the copy.
+ *   The rename is applied positionally, in the same document order the walk
+ *   produced, which is what makes it stable.
+ *
+ * @param value a parsed document the validator refused
+ * @returns the repaired copy and the paths it renamed, or the input unchanged
+ */
+export function repairDuplicateTabIds(value: unknown): DuplicateTabRepair {
+  const sites = collectTabSites(value);
+
+  if (sites.length === 0) {
+    return { doc: value, fields: [] };
+  }
+
+  const used = new Set(sites.map((site) => site.tabId));
+  const seen = new Set<string>();
+  const renamed = new Map<number, string>();
+  const fields: string[] = [];
+
+  for (let index = 0; index < sites.length; index += 1) {
+    const site = sites[index];
+
+    if (site === undefined) {
+      continue;
+    }
+
+    if (!seen.has(site.tabId)) {
+      seen.add(site.tabId);
+
+      continue;
+    }
+
+    let counter = 2;
+    let candidate = `${site.tabId}-${String(counter)}`;
+
+    while (used.has(candidate)) {
+      counter += 1;
+      candidate = `${site.tabId}-${String(counter)}`;
+    }
+
+    used.add(candidate);
+    renamed.set(index, candidate);
+    fields.push(site.path);
+  }
+
+  if (renamed.size === 0) {
+    return { doc: value, fields: [] };
+  }
+
+  // The document is JSON by contract; the round trip is how the caller keeps its
+  // own value and how every key this module does not name survives the repair.
+  const doc = JSON.parse(JSON.stringify(value)) as unknown;
+  const copies = collectTabSites(doc);
+
+  // A walk of the clone must find the same tabs in the same order. When it does
+  // not, the input was not the JSON document this function may touch, so no
+  // repair is offered and the load falls back exactly as it did before.
+  if (copies.length !== sites.length) {
+    return { doc: value, fields: [] };
+  }
+
+  const keptByPanel = new Map<Record<string, unknown>, Set<string>>();
+  const renamedByPanel = new Map<Record<string, unknown>, Array<{ from: string; to: string }>>();
+
+  for (let index = 0; index < copies.length; index += 1) {
+    const copy = copies[index];
+
+    if (copy === undefined) {
+      continue;
+    }
+
+    const newId = renamed.get(index);
+
+    if (newId === undefined) {
+      const kept = keptByPanel.get(copy.panel) ?? new Set<string>();
+
+      kept.add(copy.tabId);
+      keptByPanel.set(copy.panel, kept);
+
+      continue;
+    }
+
+    const from = copy.tabId;
+
+    copy.tab["tabId"] = newId;
+
+    const renamedInPanel = renamedByPanel.get(copy.panel) ?? [];
+
+    renamedInPanel.push({ from, to: newId });
+    renamedByPanel.set(copy.panel, renamedInPanel);
+  }
+
+  for (const [panel, renamedInPanel] of renamedByPanel) {
+    const activeTabId = panel["activeTabId"];
+
+    if (typeof activeTabId !== "string") {
+      continue;
+    }
+
+    // A panel that still holds an un-renamed tab with this id keeps pointing at
+    // it: that panel was ambiguous before the repair and the surviving id is the
+    // one the validator will accept.
+    if (keptByPanel.get(panel)?.has(activeTabId) === true) {
+      continue;
+    }
+
+    const match = renamedInPanel.find((entry) => entry.from === activeTabId);
+
+    if (match !== undefined) {
+      panel["activeTabId"] = match.to;
+    }
+  }
+
+  return { doc, fields };
 }
 
 /**
