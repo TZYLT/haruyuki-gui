@@ -1,15 +1,32 @@
 /**
- * The runtime failure route: the status watch, the page a failure renders, and the
- * four channel-backed actions that page offers.
+ * The runtime gate's route: the status watch, the first-run posture it derives,
+ * the page a failure renders, and the four channel-backed actions those pages offer.
  *
  * Why the watch is here rather than in the entry point
  *   The watch is a component effect: it starts when the gate mounts and stops when
  *   it unmounts. Keeping it beside the page it drives means the race it exists for
  *   (a failure pushed before mount) is readable in one place, and the entry point
  *   has no timers of its own.
+ *
+ * Why the posture is drawn here
+ *   The engine's answer and the three first-run reads are already this route's
+ *   business -- the watch is what learns that the engine came up, and the gate is
+ *   what holds the read passes. Drawing the derived posture in the same component
+ *   keeps one owner for "what the window knows about the workspace": the failure
+ *   page, the notice and the posture are three projections of one state, and a
+ *   second surface reading the gate for itself would be a second place that could
+ *   disagree about which of them applies.
+ *
+ *   The retry has two origins and they are not interchangeable. A failed start is
+ *   retried by asking the status channel again (`RuntimeErrorPage`'s own button,
+ *   through the watch that is already running); a failed read is retried by asking
+ *   the reader again, which the gate numbers so the retry cannot race the pass it
+ *   replaced.
  */
 
-import { useEffect, useSyncExternalStore, type ReactElement } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactElement } from "react";
+
+import { EmptyState, ErrorState, useT } from "@haruyuki/ui";
 
 import type { RuntimeFailure } from "../shared/runtime.js";
 import {
@@ -26,13 +43,24 @@ import { DIAGNOSTICS_CHANNELS } from "../shared/bridge.js";
 import { HomeConflictPage } from "./home-conflict-page.js";
 import { RuntimeErrorPage } from "./runtime-error.js";
 import { asRuntimeFailure, isRuntimeLogResult } from "./runtime-values.js";
-import { WATCH_INTERVAL_MS, pushNeedsPoll, readRuntimeStatus } from "./runtime-gate.js";
-import { runtimeGate, showFailure } from "./runtime-wiring.js";
+import { createDesktopSettingsActions } from "./settings-actions.js";
+import {
+  WATCH_INTERVAL_MS,
+  pushNeedsPoll,
+  readRuntimeStatus,
+  type RuntimeGate,
+} from "./runtime-gate.js";
+import { runtimeGate } from "./runtime-wiring.js";
+import {
+  firstRunReaderOf,
+  type WorkspaceFirstRunGap,
+  type WorkspaceFirstRunStatus,
+} from "./workspace-first-run-state.js";
 
 /**
- * Show the runtime error page when the engine could not start, and keep watching
- * readiness until the page knows both that the engine is up and which conversation
- * it shows.
+ * Show the runtime error page when the engine could not start, draw the workspace's
+ * first-run posture, and keep watching readiness until the page knows both that the
+ * engine is up and which conversation it shows.
  *
  * The failed push can arrive before this component mounts; the status request on
  * mount covers that race. The reverse (a failure arriving twice) is harmless:
@@ -48,16 +76,37 @@ import { runtimeGate, showFailure } from "./runtime-wiring.js";
  * auto-started, the conversation pair was never published, and a reload was the
  * only way to notice the engine.
  *
- * @param props the routed children
- * @returns the error page, or the children
+ * @param props the routed children, and the gate to drive (a test builds its own)
+ * @returns the error page, or the children under the posture it derived
  */
-export function RuntimeGate({ children }: { children: ReactElement }): ReactElement {
-  const { failure, notice } = useSyncExternalStore(runtimeGate.subscribe, runtimeGate.get);
+export function RuntimeGate({
+  children,
+  gate = runtimeGate,
+  showWorkspaceStatus = true,
+}: {
+  children: ReactElement;
+  gate?: RuntimeGate;
+  showWorkspaceStatus?: boolean;
+}): ReactElement {
+  const { failure, notice, workspace } = useSyncExternalStore(gate.subscribe, gate.get);
+
+  // The failure page's retry has to reach the watch that lives in the effect below.
+  // A ref rather than state: the page is a sibling of the watch, and storing the
+  // callback in state would re-render the tree to install a function pointer.
+  const retryStatus = useRef<() => void>(() => undefined);
 
   useEffect(() => {
     const bridge = window.haruyuki;
 
     if (bridge === undefined) return;
+
+    // The first-run facts are the settings page's own three reads; the gate owns
+    // when they are asked and which answer counts, and this effect only hands it the
+    // bridge it has. No failure here is silent: a read that rejects reaches the gate
+    // as a failed pass with its own retry.
+    gate.attachFirstRunReader(
+      firstRunReaderOf(createDesktopSettingsActions(bridge, () => undefined).main),
+    );
 
     let stopped = false;
     let pending: ReturnType<typeof setTimeout> | undefined;
@@ -81,7 +130,7 @@ export function RuntimeGate({ children }: { children: ReactElement }): ReactElem
           // "nothing usable" answer: the gate then treats the runtime as not up and
           // the watch asks again, which is the safe direction for a window that
           // cannot tell what the engine is doing.
-          const wait = runtimeGate.applyStatus(readRuntimeStatus(value) ?? undefined);
+          const wait = gate.applyStatus(readRuntimeStatus(value) ?? undefined);
 
           if (wait !== false) schedule(wait);
         })
@@ -113,12 +162,14 @@ export function RuntimeGate({ children }: { children: ReactElement }): ReactElem
       }, delayMs);
     };
 
+    retryStatus.current = ask;
+
     const off = bridge.on(RUNTIME_FAILED_CHANNEL, (payload) => {
       const next = asRuntimeFailure(payload);
 
       if (next === null) return;
 
-      runtimeGate.setFailure(next);
+      gate.setFailure(next);
       // A failure can arrive after the watch had settled on ready, because a
       // restart from a running window is a fresh start: the failure page's answer
       // is another restart, and the watch has to be running to notice it succeed.
@@ -135,7 +186,7 @@ export function RuntimeGate({ children }: { children: ReactElement }): ReactElem
 
       if (next === null) return;
 
-      runtimeGate.applyStatus(next);
+      gate.applyStatus(next);
 
       if (pushNeedsPoll(next)) schedule(WATCH_INTERVAL_MS);
     });
@@ -144,14 +195,37 @@ export function RuntimeGate({ children }: { children: ReactElement }): ReactElem
 
     return () => {
       stopped = true;
+      retryStatus.current = () => undefined;
+      // The pass in flight belongs to this window; a reply that arrives after the
+      // gate mounted again must not be applied to the next one's posture.
+      gate.attachFirstRunReader(null);
       off();
       offChanged();
 
       if (pending !== undefined) clearTimeout(pending);
     };
-  }, []);
+  }, [gate]);
 
-  if (failure !== null) return <RuntimeFailureView failure={failure} setFailure={showFailure} />;
+  if (failure !== null) {
+    return (
+      <RuntimeFailureView
+        failure={failure}
+        setFailure={(next) => {
+          // The page's own actions answered: a restart either replaced the engine
+          // (dismiss the page) or failed again (show the new reason). Routed through
+          // the gate the route was handed, so a window and a test agree on which
+          // state they are watching.
+          if (next === null) {
+            gate.clearFailure();
+            return;
+          }
+
+          gate.setFailure(next);
+        }}
+        onRetry={() => retryStatus.current()}
+      />
+    );
+  }
 
   return (
     <>
@@ -160,18 +234,152 @@ export function RuntimeGate({ children }: { children: ReactElement }): ReactElem
           {notice}
         </p>
       ) : null}
+      {showWorkspaceStatus && (
+        <WorkspaceFirstRunView status={workspace} onRetry={() => gate.retryFirstRun()} />
+      )}
       {children}
     </>
   );
+}
+
+/**
+ * The workspace's posture, drawn above the frame.
+ *
+ * `ready` draws nothing: a configured workspace with a conversation is the app as
+ * usual, and a sentence announcing that would be chrome. The other four states are
+ * drawn as the smallest honest statement of what is true -- loading, a named gap
+ * with the engine's own entries, "no conversation yet", or the failed read with its
+ * retry -- because the setup guide itself is a later surface and this route is not
+ * the place to grow a second one.
+ *
+ * @param props the posture and the retry for a failed read
+ * @returns the strip, or `null` when there is nothing to say
+ */
+function WorkspaceFirstRunView({
+  status,
+  onRetry,
+}: {
+  status: WorkspaceFirstRunStatus;
+  onRetry: () => void;
+}): ReactElement | null {
+  const t = useT();
+
+  switch (status.phase) {
+    case "reading":
+      return (
+        <p
+          role="status"
+          data-testid="workspace-first-run"
+          data-phase="reading"
+          data-waiting={status.waitingFor}
+        >
+          {t("common.state.loading")}
+        </p>
+      );
+    case "failed":
+      // Only a failed read reaches this component: a failed start is the failure
+      // page above, which keeps the engine's sentence and its own recovery actions.
+      // The host's sentence is shown verbatim, because "the settings could not be
+      // read" is the summary and the reason is what a reader reports.
+      return (
+        <div data-testid="workspace-first-run" data-phase="failed" data-origin="read">
+          <ErrorState
+            title={t("page.settings.failure.read")}
+            {...(status.detail === "" ? {} : { detail: status.detail })}
+            onRetry={onRetry}
+          />
+        </div>
+      );
+    case "missing":
+      return (
+        <div
+          data-testid="workspace-first-run"
+          data-phase="missing"
+          data-step={status.step}
+          data-gap={status.gap.kind}
+        >
+          <FirstRunGapView step={status.step} gap={status.gap} />
+        </div>
+      );
+    case "ready-no-conversation":
+      return (
+        <div data-testid="workspace-first-run" data-phase="ready-no-conversation">
+          <EmptyState
+            title={t("page.conversation.empty.title")}
+            description={t("page.conversation.empty.description")}
+          />
+        </div>
+      );
+    case "ready":
+      return null;
+  }
+}
+
+/**
+ * One named gap, using the first-run body's own section wording.
+ *
+ * The heading is the section the next step would configure. The line is the
+ * catalogue's sentence when the engine listed nothing, and the engine's own names
+ * when it listed entries and none of them answers the step -- there is no sentence
+ * in the catalogue for that second shape, and borrowing the first one would state
+ * something false.
+ *
+ * @param props the step and its gap
+ * @returns the empty state
+ */
+function FirstRunGapView({
+  step,
+  gap,
+}: {
+  step: "provider" | "model" | "agent";
+  gap: WorkspaceFirstRunGap;
+}): ReactElement {
+  const t = useT();
+  const candidates = gap.candidates.join(", ");
+
+  const description =
+    gap.kind === "no-agent"
+      ? t("page.settings.agent.empty")
+      : gap.kind.endsWith("listed")
+        ? emptySentence(t, step)
+        : candidates;
+
+  return <EmptyState title={titleOfStep(t, step)} description={description} />;
+}
+
+/** The section heading for one first-run step. */
+function titleOfStep(t: ReturnType<typeof useT>, step: "provider" | "model" | "agent"): string {
+  switch (step) {
+    case "provider":
+      return t("page.settings.provider.title");
+    case "model":
+      return t("page.settings.model.title");
+    case "agent":
+      return t("page.settings.agent.title");
+  }
+}
+
+/** The catalogue's "the engine listed nothing" sentence for one section. */
+function emptySentence(t: ReturnType<typeof useT>, step: "provider" | "model" | "agent"): string {
+  switch (step) {
+    case "provider":
+      return t("page.settings.provider.empty");
+    case "model":
+      return t("page.settings.model.empty");
+    case "agent":
+      return t("page.settings.agent.empty");
+  }
 }
 
 /** The error page with its four channel-backed actions. */
 function RuntimeFailureView({
   failure,
   setFailure,
+  onRetry,
 }: {
   failure: RuntimeFailure;
   setFailure: (failure: RuntimeFailure | null) => void;
+  onRetry: () => void;
 }): ReactElement {
   // A home another process owns has a different answer set, so it gets its own
   // screen: "pick an engine folder" would relaunch into the same refusal, and the
@@ -192,6 +400,7 @@ function RuntimeFailureView({
   return (
     <RuntimeErrorPage
       failure={failure}
+      onRetry={onRetry}
       onPick={() => {
         void pickRuntimeEngine(setFailure);
       }}
