@@ -109,4 +109,16 @@ export const pageFrame = {
   "page.frame.banner.readOnly":
     "This layout came from a newer version; it is read-only here and will not be overwritten until you upgrade.",
   "page.frame.badge.count": "{count} items need attention",
+  "page.workspace.sidebar.reconnectFailed":
+    "Could not reconnect to Haruyuki. Open the conversation panel for details.",
+  "page.search.title": "Search",
+  "page.search.unavailable": "Conversation search is not available in this version.",
+  "page.schedule.title": "Schedule",
+  "page.schedule.unavailable": "Scheduled tasks are not available in this version.",
+  "page.memory.title": "Memory folder",
+  "page.memory.unavailable": "The memory folder cannot be opened from VS Code in this version.",
+  "page.conversation.homeChanged":
+    "The engine home changed. Choose a conversation from the current home.",
+  "page.conversation.homeUnconfirmed":
+    "The engine home could not be confirmed. Reconnect and try again.",
 };

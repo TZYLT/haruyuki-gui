@@ -42,6 +42,18 @@ export const COMMAND_OPEN_SETTINGS = "haruyuki.openSettings";
  */
 export const COMMAND_OPEN_PAGE = "haruyuki.openPage";
 
+export const COMMAND_OPEN_CONVERSATION = "haruyuki.openConversation";
+export const COMMAND_NEW_CONVERSATION = "haruyuki.newConversation";
+export const COMMAND_RECONNECT = "haruyuki.reconnect";
+export const COMMAND_OPEN_CONVERSATION_IN_GROUP = "haruyuki.openConversationInGroup";
+export const COMMAND_RENAME_CONVERSATION = "haruyuki.renameConversation";
+export const COMMAND_FORK_CONVERSATION = "haruyuki.forkConversation";
+export const COMMAND_DELETE_CONVERSATION = "haruyuki.deleteConversation";
+export const COMMAND_PIN_CONVERSATION = "haruyuki.pinConversation";
+export const COMMAND_UNPIN_CONVERSATION = "haruyuki.unpinConversation";
+
+export const VIEW_WORKSPACE = "haruyuki.workspace";
+
 /**
  * The activity-bar view. The activity-bar container itself cannot carry a
  * command, so this id is what the tree view is created with and the click

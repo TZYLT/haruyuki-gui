@@ -229,4 +229,31 @@ describe("the page command", () => {
 
     disposable.dispose();
   });
+
+  it("refuses an injected entry this build keeps but cannot draw, with its reason", async () => {
+    const open = vi.fn();
+    const log = quietLog();
+    const unavailable = vi.fn();
+    const reason = { code: "PAGE_SEARCH_UNAVAILABLE", reasonKey: "page.search.unavailable" };
+
+    createOpenPageCommand({
+      locale: "en",
+      open,
+      log,
+      pages: [
+        { id: "context", titleKey: "page.context.title", available: true },
+        { id: "search", titleKey: "page.search.title", available: false, reason },
+      ],
+      unavailable,
+    });
+
+    await invoke("search");
+
+    // The entry exists so the reader can be told why the feature is missing; it
+    // must not open the unknown-page placeholder or a stand-in page instead.
+    expect(open).not.toHaveBeenCalled();
+    expect(editor.picks).toHaveLength(0);
+    expect(unavailable).toHaveBeenCalledWith("search", reason);
+    expect(log.events.map(([code]) => code)).toContain("OPEN_PAGE_UNAVAILABLE");
+  });
 });

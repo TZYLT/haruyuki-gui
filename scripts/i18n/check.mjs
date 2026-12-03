@@ -117,6 +117,7 @@ const NAMESPACES = new Set(["common", "component", "page", "error", "a11y"]);
  * instead of silently turning five live keys into five "unused" reports.
  */
 const SHELL_ERROR_TABLE = "apps/desktop/src/shared/shell-error.ts";
+const WORKSPACE_PAGE_TABLE = "apps/vscode/src/host/workspace-commands.ts";
 
 /**
  * Files that build catalogue keys from a table instead of calling `t()` with a
@@ -600,6 +601,15 @@ function collectViolations(args) {
 
         if (key === undefined) continue;
         if (!referenced.has(key)) referenced.set(key, source.file);
+      }
+      if (source.file === WORKSPACE_PAGE_TABLE) {
+        // The command table shares its labels and refusal reasons with the host views.
+        for (const match of source.text.matchAll(
+          /\b(?:titleKey|reasonKey):\s*["'](page\.[a-zA-Z0-9.]+)["']/g,
+        )) {
+          const key = match[1];
+          if (key !== undefined && !referenced.has(key)) referenced.set(key, source.file);
+        }
       }
     }
 

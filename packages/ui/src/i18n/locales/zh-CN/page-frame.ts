@@ -106,4 +106,13 @@ export const pageFrame = {
   "page.frame.banner.corrupt": "布局未能恢复，已使用默认布局。",
   "page.frame.banner.readOnly": "布局来自更新版本，当前版本只读，升级前不会覆盖它。",
   "page.frame.badge.count": "{count} 项待处理",
+  "page.workspace.sidebar.reconnectFailed": "无法重新连接 Haruyuki。请打开对话面板查看原因。",
+  "page.search.title": "搜索",
+  "page.search.unavailable": "当前版本暂不支持会话搜索。",
+  "page.schedule.title": "排程",
+  "page.schedule.unavailable": "当前版本暂不支持排程任务。",
+  "page.memory.title": "记忆文件夹",
+  "page.memory.unavailable": "当前版本暂不能在 VS Code 中打开记忆文件夹。",
+  "page.conversation.homeChanged": "引擎目录已切换，请从当前目录选择会话。",
+  "page.conversation.homeUnconfirmed": "无法确认引擎目录，请重连后再试。",
 };
