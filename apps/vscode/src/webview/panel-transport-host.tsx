@@ -699,6 +699,11 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
   const value = useMemo<ConversationTransport>(
     () => ({
       conversationId: props.conversationId,
+      // The trusted owner the host resolved, when it knows one. The page's own
+      // params answer for a pane opened on another conversation; this is the
+      // ordinary case, where the shell's pair is the page's and the attach
+      // control has no params to read.
+      ...(agentId === null ? {} : { agentId }),
       send,
       stop,
       readDraft,
@@ -713,6 +718,7 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
     }),
     [
       props.conversationId,
+      agentId,
       send,
       stop,
       readDraft,

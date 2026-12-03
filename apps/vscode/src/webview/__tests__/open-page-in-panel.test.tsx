@@ -153,7 +153,7 @@ describe("a page asking for another page", () => {
         {
           kind: PAGE_OPEN_KIND,
           pageId: "context",
-          params: { conversationId: "conv-1", section: "usage" },
+          params: { conversationId: "conv-1", agentId: "agent-1", section: "usage" },
         },
       ]);
     });
@@ -172,7 +172,11 @@ describe("a page asking for another page", () => {
       // The conversation binds the tab; the section is absent because `/context`
       // asks for the page's ordinary first view rather than for a place in it.
       expect(requests()).toEqual([
-        { kind: PAGE_OPEN_KIND, pageId: "context", params: { conversationId: "conv-1" } },
+        {
+          kind: PAGE_OPEN_KIND,
+          pageId: "context",
+          params: { conversationId: "conv-1", agentId: "agent-1" },
+        },
       ]);
     });
   });
