@@ -108,20 +108,14 @@ export interface SettingsPageInjection {
    */
   readonly firstRunProviderPresentation?: "forms" | "compact";
   /**
-   * The flat page's arrangement switch, accepted and ignored.
-   *
-   * The grouped layout is the page's only arrangement now. The flat component
-   * and the callers that ask for it are removed in later steps, and their
-   * regression test still compiles against this contract until the next step
-   * replaces it, so the field is accepted and never read.
-   *
-   * @deprecated the page has one arrangement.
-   */
-  readonly presentation?: "desktop";
-  /**
    * The provider section's own presentation switch, accepted and ignored.
    *
-   * @deprecated the grouped page has no provider presentation to choose.
+   * The grouped page always draws the search rows and never reads this field.
+   * It stays accepted until the delivered bodies drop their presentation switch
+   * in the next step, because one of their tests still passes it until that
+   * step replaces the test.
+   *
+   * @deprecated the page has no provider presentation to choose.
    */
   readonly providerPresentation?: "forms" | "compact";
   /**
@@ -181,16 +175,6 @@ export interface SettingsPageInjection {
    * what come before a pair exists.
    */
   readonly engineSection?: ReactNode;
-  /**
-   * Content the flat page drew after its sections, accepted and ignored.
-   *
-   * The grouped layout's engine route is `engineSection`; the flat component
-   * that read this field no longer has a mount, and a caller that still passes
-   * it must keep compiling until the flat page's regression test is replaced.
-   *
-   * @deprecated the engine route body is `engineSection`.
-   */
-  readonly extraSection?: ReactNode;
 }
 
 /**

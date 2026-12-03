@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 /**
- * The assembling page, as a host and a reader meet it.
+ * The assembled settings page, as a host and a reader meet it.
  *
  * What these tests protect is the part the delivered bodies cannot protect on
- * their own: that one injection binds the three sections to one pair, that a
- * pair change re-reads and drops the answer for the pair the reader left, that a
- * section whose capability is missing is absent rather than disabled, that the
- * recall body never turns an accepted request into a result, and that the
- * hidden-record reader stays read-only inside the composed page. The bodies'
- * internal wording is asserted where it is behavioural; everything else is left
- * to their own tests.
+ * their own: that the grouped layout is the page's only arrangement, that one
+ * injection binds every route to one pair, that a pair change re-reads and drops
+ * the answer for the pair the reader left, that a route whose capability is
+ * missing is not offered rather than disabled, that the recall body never turns
+ * an accepted request into a result, and that the hidden-record reader stays
+ * read-only inside the composed page. The bodies' internal wording is asserted
+ * where it is behavioural; everything else is left to their own tests.
  *
  * The page is drawn through `SettingsPageProvider` exactly as a shell mounts it,
  * so a change that only works when the page is rendered directly fails here.
@@ -55,6 +55,7 @@ import { DEFAULT_SETTINGS_PAGE_COPY } from "./copy.js";
 import type { SettingsPageInjection } from "./contract.js";
 import { SettingsPageProvider } from "./provider.js";
 import { SettingsPage } from "./settings-page.js";
+import { SETTINGS_PAGE_CSS } from "./styles.js";
 
 const scopeA: SessionScope = { agentId: "agent-a", conversationId: "conversation-1" };
 const scopeB: SessionScope = { agentId: "agent-b", conversationId: "conversation-2" };
@@ -64,6 +65,14 @@ const provider: ProviderRow = {
   displayName: "DeepSeek",
   fields: [{ key: "apiKey", secret: true, required: true }],
   configured: true,
+  verification: "unchecked",
+};
+
+const connectable: ProviderRow = {
+  id: "openai-compatible",
+  displayName: "OpenAI compatible",
+  fields: [{ key: "baseUrl", secret: false, required: true }],
+  configured: false,
   verification: "unchecked",
 };
 
@@ -223,176 +232,100 @@ function renderPage(value: SettingsPageInjection): ReturnType<typeof render> {
   return render(page(value));
 }
 
+/** Open one route through the layout's navigation. */
+async function openRoute(name: string, user = userEvent.setup()): Promise<void> {
+  await user.click(await screen.findByRole("button", { name }));
+}
+
 describe("the assembled settings page", () => {
-  it("opens only the selected desktop settings route and searches available providers", async () => {
-    const user = userEvent.setup();
-    const main = mainActions({
-      readProviders: vi.fn(async () =>
-        ok([
-          provider,
-          { ...provider, id: "anthropic", displayName: "Anthropic", configured: false },
-          { ...provider, id: "bedrock", displayName: "AWS Bedrock", configured: false },
-        ]),
-      ),
-    });
+  it("draws the grouped layout with only the selected route", async () => {
+    const main = mainActions();
     renderPage(
       injection({
-        presentation: "desktop",
-        actions: { main },
-        extraSection: <p>Engine directory control</p>,
+        actions: { main, recall: recallActions(), hidden: hiddenActions() },
+        engineSection: <section data-testid="host-home">Engine directory control</section>,
       }),
     );
 
-    expect(await screen.findByTestId("settings-main-provider-deepseek")).toBeTruthy();
+    // The page opens on the provider route: no model or session read happens
+    // until a route that draws them is selected.
+    expect(await screen.findByTestId("settings-main-providers")).toBeTruthy();
     expect(main.readModels).not.toHaveBeenCalled();
     expect(main.readSession).not.toHaveBeenCalled();
-    const add = screen.getByText("Add a provider");
-    expect(add.closest("details")?.open).toBe(false);
-    await user.click(add);
-    await user.type(screen.getByRole("searchbox", { name: "Search providers" }), "anthr");
-    expect(screen.getByTestId("settings-main-provider-anthropic")).toBeTruthy();
-    expect(screen.queryByTestId("settings-main-provider-bedrock")).toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Execution" }));
-    expect(screen.getByRole("heading", { name: "Execution" })).toBeTruthy();
-    expect(screen.getByText("Conversation conversation-1 · agent-a")).toBeTruthy();
-    await waitFor(() =>
-      expect(main.readSession).toHaveBeenCalledWith({ scope: scopeA, generation: 1 }),
-    );
-    expect(screen.queryByTestId("settings-main-providers")).toBeNull();
-
-    await user.click(screen.getByRole("button", { name: "Engine home" }));
-    expect(screen.getByText("Engine directory control")).toBeTruthy();
-    expect(screen.queryByTestId("settings-main-session")).toBeNull();
+    // The three groups and their routes are the navigation.
+    const nav = screen.getByRole("navigation", { name: "Settings" });
+    expect(within(nav).getByRole("button", { name: "Providers" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "Engine home" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "Manage agents" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "Memory index" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "Hidden records" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "Execution" })).toBeTruthy();
   });
 
-  it("draws the three delivered bodies from one injection", async () => {
+  it("writes a provider connection and draws the catalogue the host returns", async () => {
+    const user = userEvent.setup();
+    const connected: ProviderRow = { ...connectable, configured: true };
+    const main = mainActions({
+      readProviders: vi.fn(async () => ok([provider, connectable] as readonly ProviderRow[])),
+      connectProvider: vi.fn(async () => ok([provider, connected] as readonly ProviderRow[])),
+    });
+    renderPage(injection({ actions: { main } }));
+
+    const toggle = await screen.findByRole("button", { name: "OpenAI compatible: Connect" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+    await user.click(toggle);
+    await user.type(screen.getByLabelText("Base URL"), "https://example.invalid");
+    await user.click(screen.getByRole("button", { name: "Connect" }));
+
+    await waitFor(() => {
+      expect(main.connectProvider).toHaveBeenCalledWith({
+        providerId: "openai-compatible",
+        fields: { baseUrl: "https://example.invalid" },
+      });
+    });
+
+    // The write's catalogue is the read-back: the connectable row is gone and the
+    // returned stored row is what the page now draws.
+    expect(
+      await screen.findByTestId("settings-main-provider-openai-compatible-state"),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "OpenAI compatible: Connect" })).toBeNull();
+    expect(screen.getByText("DeepSeek")).toBeTruthy();
+  });
+
+  it("draws the model and agent route from the same injection", async () => {
+    const user = userEvent.setup();
+    const main = mainActions({
+      readAgents: vi.fn(async () => ok([agent] as readonly AgentRow[])),
+    });
+    renderPage(injection({ actions: { main } }));
+
+    await openRoute("Manage agents");
+
+    expect(await screen.findByTestId("settings-main-agents")).toBeTruthy();
+    await waitFor(() => {
+      expect(main.readModels).toHaveBeenCalledTimes(1);
+      expect(main.readAgents).toHaveBeenCalledTimes(1);
+    });
+
+    await user.click(screen.getByText("Create agent", { selector: "summary" }));
+    expect(screen.getByLabelText("Initial model")).toBeTruthy();
+    // The existing agent row and the preset both read "Memo" in this fixture.
+    expect(screen.getAllByRole("radio", { name: /Memo/ })).toHaveLength(2);
+  });
+
+  it("draws the recall route only while a pair is bound and the capability exists", async () => {
     const recall = recallActions();
-    const hidden = hiddenActions();
+    renderPage(injection({ actions: { main: mainActions(), recall } }));
 
-    renderPage(injection({ actions: { main: mainActions(), recall, hidden } }));
+    await openRoute("Memory index");
 
-    expect(screen.getByTestId("settings-main")).toBeTruthy();
     expect(await screen.findByTestId("recall-index-panel")).toBeTruthy();
-    expect(await screen.findByTestId("hidden-records-panel")).toBeTruthy();
-
     await waitFor(() => {
       expect(recall.read).toHaveBeenCalledWith(scopeA, 1);
-      expect(hidden.list).toHaveBeenCalledWith("agent-a", 1);
     });
-
-    // No composer is drawn here, and nothing in this page can send a turn.
-    expect(screen.queryByTestId("composer-input")).toBeNull();
-    expect(screen.queryByTestId("composer-send")).toBeNull();
-  });
-
-  it("hands the host's generation to the session read unchanged", async () => {
-    const main = mainActions();
-
-    renderPage(injection({ actions: { main }, generation: 4 }));
-
-    await waitFor(() => {
-      expect(main.readSession).toHaveBeenCalledWith({ scope: scopeA, generation: 4 });
-    });
-  });
-
-  it("re-reads the mounted sections when the connection generation moves", async () => {
-    const recall = recallActions();
-    const hidden = hiddenActions();
-    const main = mainActions();
-
-    const view = renderPage(injection({ actions: { main, recall, hidden } }));
-
-    await waitFor(() => {
-      expect(recall.read).toHaveBeenCalledWith(scopeA, 1);
-      expect(hidden.list).toHaveBeenCalledWith("agent-a", 1);
-    });
-
-    // Same pair, new connection: the page stays mounted and every section that
-    // reads over the connection asks again with the host's new number.
-    view.rerender(page(injection({ actions: { main, recall, hidden }, generation: 2 })));
-
-    await waitFor(() => {
-      expect(recall.read).toHaveBeenCalledWith(scopeA, 2);
-      expect(hidden.list).toHaveBeenCalledWith("agent-a", 2);
-    });
-    // The old number is never reused for a new question.
-    expect(recall.read).not.toHaveBeenCalledWith(scopeA, 3);
-  });
-
-  it("reads at the host's zero generation instead of waiting for a bump", async () => {
-    // The desktop's counter starts at zero and its transport refuses a
-    // generation it never issued, so zero is a real generation rather than "no
-    // counter". Mapping it away would leave the page reading at a number the
-    // host never sent.
-    const main = mainActions();
-
-    renderPage(injection({ actions: { main }, generation: 0 }));
-
-    await waitFor(() => {
-      expect(main.readSession).toHaveBeenCalledWith({ scope: scopeA, generation: 0 });
-    });
-  });
-
-  it("omits a section whose capability the host does not offer", async () => {
-    renderPage(injection({ actions: { main: mainActions() } }));
-
-    expect(screen.getByTestId("settings-main")).toBeTruthy();
-    expect(screen.queryByTestId("recall-index-panel")).toBeNull();
-    expect(screen.queryByTestId("hidden-records-panel")).toBeNull();
-    expect(screen.queryByTestId("settings-page-recall")).toBeNull();
-    expect(screen.queryByTestId("settings-page-hidden")).toBeNull();
-  });
-
-  it("reads no pair and draws no pair section before a session is bound", async () => {
-    const main = mainActions();
-
-    renderPage(injection({ actions: { main }, scope: null }));
-
-    expect(await screen.findByTestId("settings-main-session")).toBeTruthy();
-    expect(screen.queryByTestId("recall-index-panel")).toBeNull();
-    expect(screen.queryByTestId("hidden-records-panel")).toBeNull();
-    expect(main.readSession).not.toHaveBeenCalled();
-  });
-
-  it("re-reads when the host moves the pair, and drops the answer for the pair it left", async () => {
-    const requests: SessionReadRequest[] = [];
-    const first: { resolve: (value: Settled<SessionReading>) => void }[] = [];
-    const readSession = vi.fn(
-      (request: SessionReadRequest) =>
-        new Promise<Settled<SessionReading>>((resolve) => {
-          requests.push(request);
-          first.push({ resolve });
-        }),
-    );
-    const main = mainActions({ readSession });
-    const view = renderPage(injection({ actions: { main }, scope: scopeA, generation: 1 }));
-
-    await waitFor(() => {
-      expect(requests).toHaveLength(1);
-    });
-    expect(requests[0]).toEqual({ scope: scopeA, generation: 1 });
-
-    view.rerender(page(injection({ actions: { main }, scope: scopeB, generation: 1 })));
-
-    await waitFor(() => {
-      expect(requests).toHaveLength(2);
-    });
-    // The pair moved but the host's counter did not, and the host refuses a
-    // generation it never issued, so the second question is stamped with the
-    // host's number. The page invalidates the first question locally instead.
-    expect(requests[1]).toEqual({ scope: scopeB, generation: 1 });
-
-    first[1]?.resolve(ok(readingFor(requests[1] as SessionReadRequest, "/work/b")));
-    expect(await screen.findByText("/work/b")).toBeTruthy();
-
-    // The answer to the question the reader left arrives late. It must not
-    // replace what is on screen, and the page must say that it was dropped.
-    first[0]?.resolve(ok(readingFor(requests[0] as SessionReadRequest, "/work/a")));
-
-    expect(await screen.findByTestId("settings-main-stale")).toBeTruthy();
-    expect(screen.queryByText("/work/a")).toBeNull();
-    expect(screen.getByText("/work/b")).toBeTruthy();
   });
 
   it("does not turn an accepted recall request into a result", async () => {
@@ -412,6 +345,7 @@ describe("the assembled settings page", () => {
     });
 
     renderPage(injection({ actions: { main: mainActions(), recall } }));
+    await openRoute("Memory index");
 
     // The completed build is drawn as the engine's report, with its caveat.
     expect((await screen.findByTestId("recall-build-reported")).textContent).toContain(
@@ -435,6 +369,7 @@ describe("the assembled settings page", () => {
     const hidden = hiddenActions();
 
     renderPage(injection({ actions: { main: mainActions(), hidden } }));
+    await openRoute("Hidden records");
 
     const section = await screen.findByTestId("settings-page-hidden");
     await user.click(within(section).getByTestId("hidden-record-item"));
@@ -455,6 +390,119 @@ describe("the assembled settings page", () => {
     expect(Object.keys(hidden).sort()).toEqual(["list", "read"]);
   });
 
+  it("draws no route for a capability the host does not offer", async () => {
+    renderPage(injection({ actions: { main: mainActions() } }));
+
+    expect(await screen.findByTestId("settings-main-providers")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Memory index" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Hidden records" })).toBeNull();
+    expect(screen.queryByTestId("recall-index-panel")).toBeNull();
+    expect(screen.queryByTestId("hidden-records-panel")).toBeNull();
+  });
+
+  it("keeps the pair-dependent routes and says a conversation is needed", async () => {
+    const main = mainActions();
+    renderPage(
+      injection({
+        actions: { main, recall: recallActions(), hidden: hiddenActions() },
+        scope: null,
+      }),
+    );
+
+    // The routes exist, because they are what the page will show once a
+    // conversation is open, and their content says so.
+    await openRoute("Memory index");
+    expect(await screen.findByText("Open a conversation to view these settings.")).toBeTruthy();
+
+    await openRoute("Execution");
+    expect(screen.getByText("Open a conversation to view these settings.")).toBeTruthy();
+    expect(main.readSession).not.toHaveBeenCalled();
+    expect(main.readProviders).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-reads the mounted route when the connection generation moves", async () => {
+    const recall = recallActions();
+    const hidden = hiddenActions();
+    const main = mainActions();
+
+    const view = renderPage(injection({ actions: { main, recall, hidden } }));
+    await openRoute("Memory index");
+
+    await waitFor(() => {
+      expect(recall.read).toHaveBeenCalledWith(scopeA, 1);
+    });
+
+    // Same pair, new connection: the route stays mounted and asks again with the
+    // host's new number.
+    view.rerender(page(injection({ actions: { main, recall, hidden }, generation: 2 })));
+
+    await waitFor(() => {
+      expect(recall.read).toHaveBeenCalledWith(scopeA, 2);
+    });
+    // The old number is never reused for a new question.
+    expect(recall.read).not.toHaveBeenCalledWith(scopeA, 3);
+  });
+
+  it("reads at the host's zero generation instead of waiting for a bump", async () => {
+    // The desktop's counter starts at zero and its transport refuses a
+    // generation it never issued, so zero is a real generation rather than "no
+    // counter". Mapping it away would leave the page reading at a number the
+    // host never sent.
+    const main = mainActions();
+
+    renderPage(injection({ actions: { main }, generation: 0 }));
+    await openRoute("Execution");
+
+    await waitFor(() => {
+      expect(main.readSession).toHaveBeenCalledWith({ scope: scopeA, generation: 0 });
+    });
+  });
+
+  it("re-reads when the host moves the pair, and drops the answer for the pair it left", async () => {
+    const user = userEvent.setup();
+    const requests: SessionReadRequest[] = [];
+    const resolvers: ((value: Settled<SessionReading>) => void)[] = [];
+    const readSession = vi.fn(
+      (request: SessionReadRequest) =>
+        new Promise<Settled<SessionReading>>((resolve) => {
+          requests.push(request);
+          if (requests.length === 1) resolvers.push(resolve);
+          else resolve(ok(readingFor(request, "/work/b")));
+        }),
+    );
+    const main = mainActions({ readSession });
+    const view = renderPage(injection({ actions: { main }, scope: scopeA, generation: 1 }));
+
+    await openRoute("Execution", user);
+
+    await waitFor(() => {
+      expect(requests).toHaveLength(1);
+    });
+    expect(requests[0]).toEqual({ scope: scopeA, generation: 1 });
+
+    view.rerender(page(injection({ actions: { main }, scope: scopeB, generation: 1 })));
+
+    await waitFor(() => {
+      expect(requests).toHaveLength(2);
+    });
+    // The pair moved but the host's counter did not, and the host refuses a
+    // generation it never issued, so the second question is stamped with the
+    // host's number. The route is rebound to the new pair and re-read.
+    expect(requests[1]).toEqual({ scope: scopeB, generation: 1 });
+
+    expect(await screen.findByText("/work/b")).toBeTruthy();
+
+    // The answer to the question the reader left arrives after the route was
+    // rebound. It belongs to a component that is gone and must not replace what
+    // is on screen.
+    resolvers[0]?.(ok(readingFor(requests[0] as SessionReadRequest, "/work/a")));
+
+    await waitFor(() => {
+      expect(screen.getByText("/work/b")).toBeTruthy();
+    });
+    expect(screen.queryByText("/work/a")).toBeNull();
+  });
+
   it("offers the delivered tier editor from the shared pack when the engine unlocks it", async () => {
     const main = mainActions({
       readSession: vi.fn(async (request: SessionReadRequest) =>
@@ -463,6 +511,7 @@ describe("the assembled settings page", () => {
     });
 
     renderPage(injection({ actions: { main } }));
+    await openRoute("Execution");
 
     // The shared product pack carries the canonical editor sentences, so a shell
     // that supplies nothing still offers the tier — and the safety gate (the
@@ -480,6 +529,7 @@ describe("the assembled settings page", () => {
     });
 
     renderPage(injection({ actions: { main } }));
+    await openRoute("Execution");
 
     // The editor wording is present, and the control is still not drawn: the
     // engine's own lock decides, not the pack.
@@ -500,6 +550,7 @@ describe("the assembled settings page", () => {
     // The conservative pack is what a host gets from
     // `resolveSettingsPageCopy(undefined)`; it is editor-free by construction.
     renderPage(injection({ actions: { main }, copy: DEFAULT_SETTINGS_PAGE_COPY }));
+    await openRoute("Execution");
 
     expect(await screen.findByTestId("settings-main-permission-mode")).toBeTruthy();
     expect(screen.getByTestId("settings-main-mode-readonly").textContent).toBe(
@@ -539,6 +590,7 @@ describe("the assembled settings page", () => {
     };
 
     renderPage(injection({ actions: { main }, copy, generation: 3 }));
+    await openRoute("Execution");
 
     const editor = await screen.findByTestId("settings-main-mode-editor");
     // The read-only row is gone because the host offered the wording: the page
@@ -555,37 +607,67 @@ describe("the assembled settings page", () => {
     });
   });
 
-  it("draws a host's own section inside the page's one scroll region", async () => {
+  it("draws the host's engine section as the engine route, and only there", async () => {
     renderPage(
       injection({
-        extraSection: <section data-testid="host-home">Engine home</section>,
+        engineSection: <section data-testid="host-home">Engine directory control</section>,
       }),
     );
 
-    const extra = await screen.findByTestId("settings-page-extra");
-    const pageRoot = screen.getByTestId("settings-page");
+    expect(await screen.findByTestId("settings-main-providers")).toBeTruthy();
+    expect(screen.queryByTestId("host-home")).toBeNull();
 
-    expect(within(extra).getByTestId("host-home")).toBeTruthy();
-    expect(extra.parentElement).toBe(pageRoot);
-    // Last, so the delivered sections keep their reading order above it.
-    expect(pageRoot.lastElementChild).toBe(extra);
+    await openRoute("Engine home");
+
+    expect(await screen.findByTestId("host-home")).toBeTruthy();
+    expect(screen.queryByTestId("settings-main-providers")).toBeNull();
+    expect(screen.queryByTestId("settings-main-session")).toBeNull();
   });
 
-  it("draws no host section when the host supplies none", async () => {
+  it("does not offer the engine route when the host supplies no engine section", async () => {
     renderPage(injection());
 
-    expect(await screen.findByTestId("settings-main")).toBeTruthy();
-    expect(screen.queryByTestId("settings-page-extra")).toBeNull();
+    expect(await screen.findByTestId("settings-main-providers")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Engine home" })).toBeNull();
+  });
+
+  it("keeps one scroll region and a usable navigation in a narrow panel", async () => {
+    renderPage(injection());
+
+    // Exactly one element is the page's scroll region; the body's own scroller
+    // is switched off inside the layout by the stylesheet. The navigation
+    // sections are named groups, not scrollers.
+    const scroll = screen.getByTestId("settings-scroll");
+    expect(scroll.getAttribute("role")).toBe("region");
+    expect(document.querySelectorAll(".hz-settings-layout__scroll")).toHaveLength(1);
+    expect(within(scroll).getByTestId("settings-main-providers")).toBeTruthy();
+    // A body scroller inside the layout would be a second scroll region.
+    expect(SETTINGS_PAGE_CSS).toMatch(
+      /\.hz-settings-layout__content \.hz-settings-main \{[\s\S]*?overflow-y: visible/,
+    );
+
+    // The narrow arrangement is a container query on the layout's container: the
+    // navigation becomes a wrapping strip with no scroller of its own, and the
+    // content keeps the only scroll region.
+    const container = screen.getByTestId("settings-page").closest(".hz-settings-layout-container");
+    expect(container).not.toBeNull();
+    expect(SETTINGS_PAGE_CSS).toContain(".hz-settings-layout-container");
+    expect(SETTINGS_PAGE_CSS).toContain("container-type: inline-size");
+    expect(SETTINGS_PAGE_CSS).toMatch(/@container \(max-width: 40rem\)/);
+    expect(SETTINGS_PAGE_CSS).toMatch(
+      /@container \(max-width: 40rem\)[\s\S]*?grid-template-columns: minmax\(0, 1fr\)/,
+    );
+    expect(SETTINGS_PAGE_CSS).toMatch(
+      /@container \(max-width: 40rem\)[\s\S]*?\.hz-settings-layout__nav \{[\s\S]*?overflow: visible/,
+    );
   });
 
   it("uses the shared default wording when the host supplies none", async () => {
     renderPage(injection());
 
-    expect(
-      await screen.findByRole("heading", { name: DEFAULT_SETTINGS_PAGE_COPY.settingsTitle }),
-    ).toBeTruthy();
-    expect(screen.getByTestId("settings-main-mode-readonly").textContent).toBe(
-      DEFAULT_SETTINGS_PAGE_COPY.permissionReadOnly,
+    expect(await screen.findByRole("heading", { name: "Providers" })).toBeTruthy();
+    expect((await screen.findByTestId("settings-main-providers")).textContent).toContain(
+      "Saved connections",
     );
   });
 

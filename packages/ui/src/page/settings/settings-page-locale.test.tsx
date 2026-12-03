@@ -10,7 +10,8 @@
  * which may mount the page before the locale arrives.
  */
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -154,26 +155,43 @@ function draw(locale: string | null, value: SettingsPageInjection): ReturnType<t
   );
 }
 
+/** Open one route through the layout's navigation. */
+async function openRoute(name: string): Promise<void> {
+  await userEvent.setup().click(await screen.findByRole("button", { name }));
+}
+
 describe("the settings page wording", () => {
-  it("draws the Chinese pack when the locale is Chinese", async () => {
+  it("draws the Chinese catalogue when the locale is Chinese", async () => {
     const pack = settingsCopyFor(zh);
 
     draw("zh-CN", injection());
 
-    expect(await screen.findByRole("heading", { name: pack.copy.settingsTitle })).toBeTruthy();
-    expect(screen.getByTestId("settings-main-mode-editor")).toBeTruthy();
-    expect(screen.getByText(pack.recallCopy["page.recall.title"])).toBeTruthy();
-    expect(screen.getByText(pack.recallCopy["page.hidden.title"])).toBeTruthy();
+    // The layout's navigation and route title come from the catalogue.
+    expect(await screen.findByRole("button", { name: "供应商" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "供应商" })).toBeTruthy();
+
+    await openRoute("记忆索引");
+    expect(await screen.findByText(pack.recallCopy["page.recall.title"])).toBeTruthy();
+
+    await openRoute("隐藏记录");
+    expect(await screen.findByText(pack.recallCopy["page.hidden.title"])).toBeTruthy();
+
+    await openRoute("会话执行");
+    expect(await screen.findByTestId("settings-main-mode-editor")).toBeTruthy();
   });
 
-  it("draws the English pack when the locale is English", async () => {
+  it("draws the English catalogue when the locale is English", async () => {
     const pack = settingsCopyFor(en);
 
     draw("en", injection());
 
-    expect(await screen.findByRole("heading", { name: pack.copy.settingsTitle })).toBeTruthy();
-    expect(screen.getByText(pack.recallCopy["page.recall.title"])).toBeTruthy();
-    expect(screen.getByText(pack.recallCopy["page.hidden.title"])).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Providers" })).toBeTruthy();
+
+    await openRoute("Memory index");
+    expect(await screen.findByText(pack.recallCopy["page.recall.title"])).toBeTruthy();
+
+    await openRoute("Hidden records");
+    expect(await screen.findByText(pack.recallCopy["page.hidden.title"])).toBeTruthy();
   });
 
   it("falls back to English when no locale provider is above the page", async () => {
@@ -181,37 +199,42 @@ describe("the settings page wording", () => {
 
     draw(null, injection());
 
-    expect(await screen.findByRole("heading", { name: pack.copy.settingsTitle })).toBeTruthy();
-    expect(screen.getByText(pack.recallCopy["page.recall.title"])).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Providers" })).toBeTruthy();
+
+    await openRoute("Memory index");
+    expect(await screen.findByText(pack.recallCopy["page.recall.title"])).toBeTruthy();
   });
 
   it("switches packs when the locale changes", async () => {
     const view = draw("zh-CN", injection());
 
-    expect(
-      await screen.findByRole("heading", { name: settingsCopyFor(zh).copy.settingsTitle }),
-    ).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "供应商" })).toBeTruthy();
 
     view.rerender(<LocaleProvider locale="en">{tree(injection())}</LocaleProvider>);
 
-    expect(
-      await screen.findByRole("heading", { name: settingsCopyFor(en).copy.settingsTitle }),
-    ).toBeTruthy();
-    expect(screen.getByText(settingsCopyFor(en).recallCopy["page.recall.title"])).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Providers" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Providers" })).toBeTruthy();
   });
 
   it("lets a host's settings pack win over the locale pack, without touching the recall pack", async () => {
     const zhPack = settingsCopyFor(zh);
 
-    draw("zh-CN", injection({ copy: { ...zhPack.copy, settingsTitle: "Host settings" } }));
+    draw("zh-CN", injection({ copy: { ...zhPack.copy, sessionTitle: "Host session" } }));
 
-    expect(await screen.findByRole("heading", { name: "Host settings" })).toBeTruthy();
-    // The recall section was not overridden, so it still speaks the page's locale.
-    expect(screen.getByText(zhPack.recallCopy["page.recall.title"])).toBeTruthy();
+    await openRoute("会话执行");
+
+    expect(await screen.findByRole("heading", { name: "Host session" })).toBeTruthy();
+    // The recall route was not overridden, so it still speaks the page's locale.
+    await openRoute("记忆索引");
+    await waitFor(() => {
+      expect(screen.getByText(zhPack.recallCopy["page.recall.title"])).toBeTruthy();
+    });
   });
 
   it("lets a host's recall pack win over the locale pack", async () => {
     draw("zh-CN", injection({ recallCopy: { "page.recall.title": "Host recall" } }));
+
+    await openRoute("记忆索引");
 
     expect(await screen.findByText("Host recall")).toBeTruthy();
   });
