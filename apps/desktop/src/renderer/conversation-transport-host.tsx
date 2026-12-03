@@ -32,6 +32,7 @@ import {
 } from "@haruyuki/core/compaction";
 import {
   ConversationTransportProvider,
+  createConversationAttachments,
   NO_CONTEXT_VIEW_SUBSCRIPTION,
   UNAVAILABLE_TRANSPORT,
   useFrameContextView,
@@ -46,6 +47,7 @@ import {
 
 import { BRIDGE_CHANNEL_NAMES } from "../shared/bridge.js";
 import { CONTEXT_PENDING_CHANNEL } from "../shared/channels/context-pending.js";
+import { workspaceDraftKey } from "../shared/workspace-draft-key.js";
 import { claimPane, releasePane, runReload } from "./reload-command.js";
 import { engineReady } from "./runtime-wiring.js";
 import type { ReloadAvailability, ReloadAvailabilityStore } from "./reload-availability.js";
@@ -309,6 +311,8 @@ function asCommandReply(reply: unknown): CommandReply {
   return reply as CommandReply;
 }
 
+const conversationFiles = createConversationAttachments();
+
 export function ConversationTransportHost(props: ConversationTransportHostProps): ReactElement {
   const { bridge, conversationId, agentId } = props;
 
@@ -345,6 +349,33 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
     },
     [agentId, bridge, conversationId, props.selected],
   );
+
+  const files = useMemo<ConversationTransport["files"]>(() => {
+    if (bridge === null || agentId === null || conversationId === null) return undefined;
+    return {
+      memory: conversationFiles,
+      async send(text, attachments) {
+        try {
+          const reply = await bridge.invoke(BRIDGE_CHANNEL_NAMES.conversationSend, {
+            text,
+            attachments,
+            clientMessageId: crypto.randomUUID(),
+            target: { agentId, conversationId },
+          });
+          return {
+            outcome: readSendReply(reply),
+            stored:
+              typeof reply === "object" &&
+              reply !== null &&
+              "attachmentStored" in reply &&
+              reply.attachmentStored === true,
+          };
+        } catch (error) {
+          return { outcome: { kind: "failed", reason: String(error) }, stored: false };
+        }
+      },
+    };
+  }, [agentId, bridge, conversationId]);
 
   const stop = useCallback((): void => {
     if (bridge === null || conversationId === null || agentId === null) return;
@@ -711,6 +742,9 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
   const value = useMemo<ConversationTransport>(
     () => ({
       conversationId,
+      ...(agentId === null ? {} : { agentId }),
+      draftKeyOf: workspaceDraftKey,
+      ...(files === undefined ? {} : { files }),
       send,
       stop,
       readDraft,
@@ -722,6 +756,8 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
     }),
     [
       conversationId,
+      agentId,
+      files,
       send,
       stop,
       readDraft,

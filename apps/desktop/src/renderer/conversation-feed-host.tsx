@@ -372,6 +372,7 @@ export function ConversationFeedHost({
   // read -- a reload is for a different conversation, never for a new wrapper.
   const agentId = identity?.agentId ?? null;
   const conversationId = identity?.conversationId ?? null;
+  const identityPending = identity === undefined;
   const known = useMemo<ConversationIdentity | null>(
     () => (agentId === null || conversationId === null ? null : { agentId, conversationId }),
     [agentId, conversationId],
@@ -531,7 +532,7 @@ export function ConversationFeedHost({
     // page has to say "wait" rather than "there is nothing here". The two were
     // the same value before, which is why the first few seconds of every launch
     // looked like a conversation that had been lost.
-    if (identity === undefined) {
+    if (identityPending) {
       setState(LOADING);
 
       return;
@@ -551,7 +552,7 @@ export function ConversationFeedHost({
       generation.current += 1;
       pending.current = false;
     };
-  }, [bridge, identity, known, load]);
+  }, [bridge, identityPending, known, load]);
 
   const loadOlder = useCallback(async (): Promise<void> => {
     // The error state's retry is the same request: with no cursor it asks for the
