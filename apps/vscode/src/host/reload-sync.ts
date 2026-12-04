@@ -287,7 +287,7 @@ export function createPanelReloadSync(log: (code: string) => void) {
 
       const held = entries.get(keyOf(target));
 
-      if (held === undefined || held.token !== token) return;
+      if (held === undefined || held.token !== token || held.state.kind !== "pending") return;
 
       record(target, token, state);
     },

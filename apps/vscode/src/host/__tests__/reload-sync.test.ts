@@ -93,6 +93,18 @@ function createFixture(): {
 }
 
 describe("reload state across editor panels", () => {
+  it("keeps the unknown outcome after a disconnected request returns", () => {
+    const { sync, first, second } = createFixture();
+    const started = sync.begin(FIRST);
+    if (started.kind !== "started") throw new Error("the first press must start");
+
+    sync.failAll();
+    sync.settle(FIRST, started.token, { kind: "completed", output: "late reply" });
+
+    expect(statesOf(first.received)).toEqual([{ kind: "pending" }, { kind: "unknown" }]);
+    expect(statesOf(second.received)).toEqual(statesOf(first.received));
+  });
+
   it("keeps two conversations from seeing each other's reload", () => {
     const { sync, first, second } = createFixture();
 
