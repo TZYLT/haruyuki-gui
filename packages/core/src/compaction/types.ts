@@ -58,6 +58,8 @@ export type CompactionPhase =
 export interface CompactionBlockView {
   /** 1-based, stable across renders; the row's own `index`. */
   readonly index: number;
+  /** Stable identity for matching a topic selected before the preview was prepared. */
+  readonly boundaryMessageId?: string;
   /** The topic that ends at this row; `null` for a topic still open. */
   readonly title: string | null;
   readonly createdBy: "agent" | "user" | "summarizer" | null;

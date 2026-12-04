@@ -154,6 +154,7 @@ function readBlock(value: unknown): CompactionBlockView | undefined {
   const messageCount = value["message_count"];
   const tokens = value["tokens"];
   const startsAt = value["starts_at"];
+  const boundary = value["boundary_message_id"];
   const title = textOrNull(value["title"]);
   const createdBy = creatorOrNull(value["created_by"]);
 
@@ -165,6 +166,9 @@ function readBlock(value: unknown): CompactionBlockView | undefined {
 
   return {
     index,
+    ...(typeof boundary === "string" && boundary.trim() !== ""
+      ? { boundaryMessageId: boundary }
+      : {}),
     title,
     createdBy,
     messageCount,

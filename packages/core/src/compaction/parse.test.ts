@@ -119,6 +119,18 @@ function failureOf(phase: CompactionPhase) {
 }
 
 describe("compaction preview", () => {
+  it("keeps the stable boundary identity and reads older previews without it", () => {
+    const withIdentity = previewOf(parseCompactionPrepareReply(prepared(report())));
+    const withoutIdentity = previewOf(
+      parseCompactionPrepareReply(
+        prepared(report({ blocks: [block({ boundary_message_id: "" })] })),
+      ),
+    );
+
+    expect(withIdentity.blocks[0]?.boundaryMessageId).toBe("ui-msg-1");
+    expect(withoutIdentity.blocks[0]).not.toHaveProperty("boundaryMessageId");
+  });
+
   it("reports an empty row table as nothing to compact even though the engine succeeded", () => {
     const phase = parseCompactionPrepareReply(
       prepared(report({ blocks: [], numbered_blocks: 0, overview: "" })),
