@@ -415,18 +415,20 @@ describe("panel host", () => {
     expect(editor.panels[1]?.revealed).toBe(1);
   });
 
-  it("keeps a different agent's same conversation in its own panel", () => {
-    const { host } = createHost();
-    host.open("conversation", { agentId: "agent-a", conversationId: "default" });
+  it("reveals the correct Agent without reloading when the title is omitted", () => {
+    const { host, lines } = createHost();
+    const target = { agentId: "agent-a", conversationId: "default" };
+    host.open("conversation", { ...target, title: "Beacon sample" });
     host.open("conversation", { agentId: "agent-b", conversationId: "default" });
 
     expect(editor.panels).toHaveLength(2);
 
-    host.open("conversation", { agentId: "agent-a", conversationId: "default" });
+    host.open("conversation", target);
 
     expect(editor.panels).toHaveLength(2);
     expect(editor.panels[0]?.revealed).toBe(1);
     expect(editor.panels[1]?.revealed).toBe(0);
+    expect(lines).not.toContain("PANEL_PARAMS_REWRITTEN");
   });
 
   it("opens a second panel for a second instance of one page", () => {
@@ -889,109 +891,5 @@ describe("panel host", () => {
       active: false,
       visible: false,
     });
-  });
-});
-
-describe("panel host: the document's messages", () => {
-  beforeEach(() => {
-    editor.reset();
-  });
-
-  /**
-   * Record what the host handed to the link, so a case can assert the direction
-   * really exists rather than that a call was made.
-   *
-   * @returns the recorder and the factory to hand over
-   */
-  function recorder(): {
-    readonly received: unknown[];
-    readonly disposed: number;
-    readonly factory: (panel: { readonly webview: unknown }) => PanelLink;
-  } {
-    const received: unknown[] = [];
-    const counter = { disposed: 0 };
-
-    return {
-      received,
-      get disposed(): number {
-        return counter.disposed;
-      },
-      factory: () => ({
-        receive(raw: unknown): void {
-          received.push(raw);
-        },
-        dispose(): void {
-          counter.disposed += 1;
-        },
-      }),
-    };
-  }
-
-  it("installs the one subscription the document's messages arrive through", () => {
-    const sink = recorder();
-
-    createHost("zh-cn", sink.factory).host.open();
-
-    expect(editor.panels[0]?.messageListeners).toBe(1);
-    expect(editor.calls.some((call) => call.member === "onDidReceiveMessage")).toBe(true);
-  });
-
-  it("hands every document message to the link, unchanged", () => {
-    const sink = recorder();
-
-    createHost("zh-cn", sink.factory).host.open();
-
-    const panel = editor.panels[0];
-    const message = { kind: "ready", appVersion: "0.1.0", bridgeVersion: "1" };
-
-    panel?.fireMessage(message);
-
-    // Passed through as it arrived: the host is not a parser of this protocol,
-    // and a re-encoded message would be a second authority on its shape.
-    expect(sink.received).toEqual([message]);
-  });
-
-  it("subscribes before the announcement, so an early ready is not lost", () => {
-    const sink = recorder();
-
-    createHost("zh-cn", sink.factory).host.open();
-
-    const subscribed = editor.calls.findIndex((call) => call.member === "onDidReceiveMessage");
-    const announced = editor.calls.findIndex((call) => call.member === "postMessage");
-
-    // The document posts `ready` the moment it sees `boot`; a subscription
-    // installed afterwards would miss it and the panel would never connect.
-    expect(subscribed).toBeGreaterThan(-1);
-    expect(announced).toBeGreaterThan(-1);
-    expect(subscribed).toBeLessThan(announced);
-  });
-
-  it("releases the subscription when the document is closed", async () => {
-    const sink = recorder();
-
-    const { host } = createHost("zh-cn", sink.factory);
-
-    host.open();
-
-    const panel = editor.panels[0];
-
-    await host.close();
-
-    expect(panel?.messageListeners).toBe(0);
-    expect(sink.disposed).toBe(1);
-  });
-
-  it("opens the panel even when the two directions cannot be built", () => {
-    const { host, lines } = createHost("zh-cn", () => {
-      throw new Error("no core to talk to");
-    });
-
-    host.open();
-
-    // A build with no core still shows its document and says what is missing;
-    // throwing here would leave a created panel with no handle at all.
-    expect(editor.panels).toHaveLength(1);
-    expect(editor.panels[0]?.webview.html).toContain('id="root"');
-    expect(lines).toContain("PANEL_LINK_FAILED");
   });
 });

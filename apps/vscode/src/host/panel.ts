@@ -651,8 +651,13 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
         // The document reads its params once, so the only way to land the reader
         // there is to fill it again; an identical set is a pure reveal and does
         // not reload a page nobody asked to move.
-        if (!sameParams(existing.params, params)) {
-          existing.applyParams(params);
+        const knownTitle = existing.params["title"];
+        const nextParams =
+          selection && params["title"] === undefined && typeof knownTitle === "string"
+            ? { ...params, title: knownTitle }
+            : params;
+        if (!sameParams(existing.params, nextParams)) {
+          existing.applyParams(nextParams);
 
           log("PANEL_PARAMS_REWRITTEN", { page: pageId });
         }
