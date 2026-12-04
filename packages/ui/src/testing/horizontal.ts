@@ -375,7 +375,7 @@ export const SETTINGS_HORIZONTAL_DRAWING: SettingsDrawing = {
   scrollCount: 1,
   heading: "Providers",
   headingCount: 1,
-  workspaceRoutes: ["Providers", "Engine home", "Manage agents"],
+  workspaceRoutes: ["Providers", "Engine home", "Manage agents", "Experiments"],
   providers: [
     {
       id: SETTINGS_STORED_PROVIDER.id,

@@ -228,7 +228,7 @@ export function ExperimentSettingsPanel({
         <div className="hz-gap-panel__state" data-testid="experiment-read-failed">
           <ErrorState
             title={copy["page.experiments.readFailed"]}
-            detail={state.read.failure?.detail ?? undefined}
+            {...(state.read.failure?.detail != null ? { detail: state.read.failure.detail } : {})}
           />
           <div className="hz-gap-panel__row-actions">
             <Button variant="secondary" size="sm" onClick={retry} data-testid="experiment-retry">

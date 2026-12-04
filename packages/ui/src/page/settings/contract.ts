@@ -70,6 +70,7 @@ import type {
   RecallCopyOverrides,
 } from "../settings-recall/index.js";
 
+import type { CompactionScope, CompactionSettingsActions } from "./compaction-settings-state.js";
 import type { ExperimentSettingsActions } from "./experiment-settings-state.js";
 import type { SecretSettingsActions } from "./secret-settings-state.js";
 
@@ -89,6 +90,7 @@ export interface SettingsPageActions {
   readonly hidden?: HiddenRecordsActions;
   readonly secrets?: SecretSettingsActions;
   readonly experiments?: ExperimentSettingsActions;
+  readonly compaction?: CompactionSettingsActions;
 }
 
 /**
@@ -153,6 +155,8 @@ export interface SettingsPageInjection {
    * page's readings on its own.
    */
   readonly generation?: number;
+  /** The current engine home and generation, when compaction is available. */
+  readonly compactionScope?: CompactionScope;
   /**
    * The host's own content for the grouped layout's engine route.
    *

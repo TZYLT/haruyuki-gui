@@ -59,11 +59,12 @@
 import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from "react";
 
 import { useT } from "../../i18n/index.js";
+import { focusSettingsField, type SettingsFieldAnchorName } from "./settings-field-anchor.js";
 
 /** The routes one settings page can show, in navigation order. */
 const GROUPS = [
   { id: "workspace", pages: ["providers", "engine", "agents", "experiments"] },
-  { id: "agent", pages: ["recall", "records", "secrets"] },
+  { id: "agent", pages: ["recall", "records", "secrets", "compaction"] },
   { id: "conversation", pages: ["execution"] },
 ] as const;
 
@@ -115,6 +116,7 @@ export function isSettingsSectionId(value: unknown): value is SettingsSectionId 
 export type SettingsLocation = {
   /** The route to select and put in front of the reader. */
   readonly section: SettingsSectionId;
+  readonly field?: SettingsFieldAnchorName;
   /** The shell's token for the entry that asked; see the module note. */
   readonly request: string;
 };
@@ -258,6 +260,12 @@ export function SettingsLayout({
     if (target === null) return;
 
     landed.current = landing.request;
+    if (
+      location.field !== undefined &&
+      scroll.current !== null &&
+      focusSettingsField(location.field, scroll.current)
+    )
+      return;
     scroll.current?.scrollTo?.({ top: 0 });
     target.scrollIntoView?.({ block: "start" });
     // A script target, not a tab stop: the route heading takes focus once so
@@ -265,6 +273,32 @@ export function SettingsLayout({
     // unchanged everywhere else.
     target.focus();
   });
+
+  const field = landing?.location?.field;
+  const fieldRequest = landing?.request;
+  const fieldRoute = landing?.location?.section;
+  useEffect(() => {
+    const root = scroll.current;
+    if (
+      !visible ||
+      field === undefined ||
+      fieldRoute !== active ||
+      fieldRequest === undefined ||
+      root === null
+    )
+      return;
+    if (root.ownerDocument.activeElement !== heading.current) return;
+    if (focusSettingsField(field, root)) return;
+
+    // The requested row may mount after the section reads from the engine.
+    const observer = new MutationObserver(() => {
+      if (root.ownerDocument.activeElement !== heading.current || focusSettingsField(field, root)) {
+        observer.disconnect();
+      }
+    });
+    observer.observe(root, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [active, field, fieldRequest, fieldRoute, visible]);
 
   if (active === null) return null;
 
@@ -279,6 +313,7 @@ export function SettingsLayout({
     records: t("page.settings.desktop.records"),
     execution: t("page.settings.desktop.execution"),
     secrets: t("page.secrets.title"),
+    compaction: t("page.settings.compaction.title"),
     experiments: t("page.experiments.title"),
   };
   const group = GROUPS.find(({ pages: routes }) => routes.some((page) => page === active))!.id;

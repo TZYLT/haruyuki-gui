@@ -102,11 +102,14 @@ import type {
   RecallScope,
 } from "../settings-recall/index.js";
 
+import { compactionCopyFor } from "./compaction-settings-copy.js";
+import { CompactionSettingsPanel } from "./compaction-settings-panel.js";
 import { settingsCopyFor } from "./copy.js";
 import { normalizeGeneration, type SettingsPageActions } from "./contract.js";
 import { ExperimentSettingsPanel } from "./experiment-settings-panel.js";
 import { useSettingsPageInjection } from "./provider.js";
 import { SecretSettingsPanel } from "./secret-settings-panel.js";
+import { isSettingsFieldAnchor, type SettingsFieldAnchorName } from "./settings-field-anchor.js";
 import { experimentCopyFor, secretCopyFor } from "./settings-gap-copy.js";
 import {
   isSettingsSectionId,
@@ -142,6 +145,7 @@ export type { SettingsLanding, SettingsLocation, SettingsSectionId } from "./set
 export type SettingsPageParams = {
   /** Where to land when the page opens. */
   readonly section?: SettingsSectionId;
+  readonly field?: SettingsFieldAnchorName;
   /** The shell's token for the entry that asked; see the module note. */
   readonly request?: string;
 };
@@ -183,7 +187,11 @@ export function settingsLocationFromParams(
   const token = params?.request;
   const request = typeof token === "string" && token.trim() !== "" ? token : requested;
 
-  return { kind: "located", location: { section: requested, request } };
+  const field = params?.field;
+  return {
+    kind: "located",
+    location: { section: requested, request, ...(isSettingsFieldAnchor(field) ? { field } : {}) },
+  };
 }
 
 /**
@@ -319,6 +327,7 @@ export function SettingsPage({ params, visible = true }: SettingsPageInput = {})
   const pack = useMemo(() => settingsCopyFor(t), [t]);
   // The host's own pack wins wholesale: this page does not merge two vocabularies,
   // and a shell that has the catalogue keeps ownership of its wording.
+  const compactionCopy = useMemo(() => compactionCopyFor(t), [t]);
   const secretCopy = useMemo(() => secretCopyFor(t), [t]);
   const experimentCopy = useMemo(() => experimentCopyFor(t), [t]);
   const copy = injection.copy ?? pack.copy;
@@ -373,6 +382,19 @@ export function SettingsPage({ params, visible = true }: SettingsPageInput = {})
                 agentId={scope.agentId}
                 actions={actions.secrets}
                 copy={secretCopy}
+              />
+            ),
+        }),
+    ...(actions.compaction === undefined
+      ? {}
+      : {
+          compaction:
+            scope === null || injection.compactionScope === undefined ? null : (
+              <CompactionSettingsPanel
+                agentId={scope.agentId}
+                scope={injection.compactionScope}
+                actions={actions.compaction}
+                copy={compactionCopy}
               />
             ),
         }),

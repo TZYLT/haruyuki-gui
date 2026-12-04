@@ -14,7 +14,7 @@
  * fails here.
  */
 
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -212,6 +212,16 @@ describe("a settings entry landing on a route", () => {
     expect(await screen.findByTestId("settings-main-session")).toBeTruthy();
     expect(main.readSession).toHaveBeenCalledWith({ scope, generation: 1 });
     expect(document.activeElement).toBe(await routeHeading("Execution"));
+  });
+
+  it("focuses the working-directory control once the session reading populates it", async () => {
+    const scrolled = recordScrolls();
+
+    draw(injection(), { section: "execution", field: "cwd", request: "entry-cwd" });
+
+    const field = await screen.findByTestId("settings-field-cwd");
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect(scrolled.at(-1)).toBe(field);
   });
 
   it("draws a pair-dependent route without a pair and says what is missing", async () => {

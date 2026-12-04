@@ -230,7 +230,9 @@ export function SecretSettingsPanel({
             <div className="hz-gap-panel__state" data-testid="secret-read-failed">
               <ErrorState
                 title={copy["page.secrets.readFailed"]}
-                detail={state.read.failure?.detail ?? undefined}
+                {...(state.read.failure?.detail != null
+                  ? { detail: state.read.failure.detail }
+                  : {})}
               />
               <div className="hz-gap-panel__row-actions">
                 <Button variant="secondary" size="sm" onClick={retry} data-testid="secret-retry">
