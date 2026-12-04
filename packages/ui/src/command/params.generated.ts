@@ -37,6 +37,10 @@ export const COMMAND_PARAMS = {
   "agent.delete": [{ name: "agent_id", kind: "string", required: true }],
   "agent.get": [{ name: "agent_id", kind: "string", required: true }],
   "agent.list": [{ name: "query", kind: "value", required: false }],
+  "agent.personalityApply": [
+    { name: "agent_id", kind: "string", required: true },
+    { name: "personality", kind: "string", required: true },
+  ],
   "agent.secretApply": [
     { name: "agent_id", kind: "string", required: true },
     { name: "set", kind: "object", required: true },
