@@ -74,6 +74,29 @@ function receipt(overrides: Partial<CompactionReceiptView> = {}): CompactionRece
 }
 
 const PREVIEW: CompactionPhase = { kind: "preview", preview: preview() };
+
+/**
+ * One preview row that also carries the message it keeps.
+ *
+ * The shared view is being extended with that identity; the store reads it
+ * without the type naming it yet, so a fixture attaches it the way a build that
+ * carries the field delivers it.
+ */
+function identified(block: CompactionBlockView, boundaryMessageId: string): CompactionBlockView {
+  return { ...block, boundaryMessageId } as CompactionBlockView;
+}
+
+/** The preview whose rows name the messages they keep. */
+const IDENTIFIED_PREVIEW: CompactionPhase = {
+  kind: "preview",
+  preview: preview({
+    blocks: [
+      identified(block({ index: 1 }), "msg-1"),
+      identified(block({ index: 2, title: "Double bass background" }), "msg-2"),
+    ],
+    suggestionIndex: 2,
+  }),
+};
 const PREVIEW_WITHOUT_SUGGESTION: CompactionPhase = {
   kind: "preview",
   preview: preview({ suggestionIndex: null }),
@@ -272,6 +295,193 @@ describe("compaction store prepare", () => {
       expect(result.failure.kind).toBe("unknown");
       expect(result.failure.commandCode).toBeNull();
     }
+  });
+});
+
+describe("compaction store cut-point selection", () => {
+  it("locates the selection by the message it keeps, not by its number", async () => {
+    const h = harness();
+
+    h.prepareReply.current = async () => IDENTIFIED_PREVIEW;
+
+    // The number is the caller's description of what it read; only the message
+    // survives the preview's renumbering, so only it decides the row.
+    await h.store.prepare("conv-1", "agent-1", { number: 9, boundaryMessageId: "msg-1" });
+
+    expect(h.store.getSnapshot()).toBe(IDENTIFIED_PREVIEW);
+    expect(h.store.getPreselectedBlockIndex()).toBe(1);
+  });
+
+  it("clears the located row for a later preview asked for the engine's suggestion", async () => {
+    const h = harness();
+
+    h.prepareReply.current = async () => IDENTIFIED_PREVIEW;
+    await h.store.prepare("conv-1", "agent-1", { number: 2, boundaryMessageId: "msg-2" });
+
+    expect(h.store.getPreselectedBlockIndex()).toBe(2);
+
+    // A bare prepare is the engine's own suggestion again: a selection belongs to
+    // one request, not to the panel.
+    h.prepareReply.current = async () => PREVIEW;
+    await h.store.prepare("conv-1", "agent-1");
+
+    expect(h.store.getPreselectedBlockIndex()).toBeNull();
+  });
+
+  it("sends nothing on the strength of a selection", async () => {
+    const h = harness();
+
+    h.prepareReply.current = async () => IDENTIFIED_PREVIEW;
+    await h.store.prepare("conv-1", "agent-1", { number: 1, boundaryMessageId: "msg-1" });
+
+    // The located row is a default selection, not a decision: the commit is the
+    // reader's confirm, and nothing has pressed it.
+    expect(h.calls.commit).toHaveLength(0);
+    expect(h.calls.cancel).toHaveLength(0);
+  });
+
+  it("refuses a selection whose message the preview does not carry, releasing the handle", async () => {
+    const h = harness();
+
+    h.prepareReply.current = async () => IDENTIFIED_PREVIEW;
+
+    const phase = await h.store.prepare("conv-1", "agent-1", {
+      number: 1,
+      boundaryMessageId: "msg-gone",
+    });
+
+    expect(phase.kind).toBe("failed");
+
+    if (phase.kind === "failed") {
+      // Nothing is committed and no other row is selected in its place: the
+      // reader asked for one segment, and it is not in this preview.
+      expect(phase.failure.kind).toBe("block-index-out-of-range");
+      expect(phase.failure.commandCode).toBeNull();
+      expect(phase.failure.engineText).toBeNull();
+    }
+
+    expect(h.calls.commit).toHaveLength(0);
+    expect(h.calls.cancel).toEqual([{ conversationId: "conv-1", prepareId: "prep-1" }]);
+    expect(h.diagnostics).toContain("COMPACTION_PREVIEW_BLOCK_MISSING");
+    expect(h.store.getPreselectedBlockIndex()).toBeNull();
+  });
+
+  it("refuses when the answered preview projects no identity at all", async () => {
+    const h = harness();
+
+    // The view in this build carries no message identity for its rows, so no
+    // selection can be located. The temporary guard refuses instead of guessing.
+    const phase = await h.store.prepare("conv-1", "agent-1", {
+      number: 1,
+      boundaryMessageId: "msg-1",
+    });
+
+    expect(phase.kind).toBe("failed");
+    expect(h.calls.prepare).toHaveLength(1);
+    expect(h.calls.cancel).toEqual([{ conversationId: "conv-1", prepareId: "prep-1" }]);
+    expect(h.diagnostics).toContain("COMPACTION_PRESELECT_UNIDENTIFIED");
+    expect(h.store.getPreselectedBlockIndex()).toBeNull();
+  });
+
+  it("refuses an identity two rows carry", async () => {
+    const h = harness();
+
+    h.prepareReply.current = async (): Promise<CompactionPhase> => ({
+      kind: "preview",
+      preview: preview({
+        blocks: [
+          identified(block({ index: 1 }), "msg-shared"),
+          identified(block({ index: 2, title: "Double bass background" }), "msg-shared"),
+        ],
+      }),
+    });
+
+    const phase = await h.store.prepare("conv-1", "agent-1", {
+      number: 1,
+      boundaryMessageId: "msg-shared",
+    });
+
+    expect(phase.kind).toBe("failed");
+    expect(h.calls.cancel).toEqual([{ conversationId: "conv-1", prepareId: "prep-1" }]);
+    expect(h.diagnostics).toContain("COMPACTION_PRESELECT_AMBIGUOUS");
+  });
+
+  it("refuses a selection without a usable identity before asking the engine", async () => {
+    const h = harness();
+
+    const phase = await h.store.prepare("conv-1", "agent-1", {
+      number: 0,
+      boundaryMessageId: "msg-1",
+    });
+
+    // No command was sent: a request that cannot name a segment would be answered
+    // by the rate, which is a different decision from the one asked for.
+    expect(h.calls.prepare).toHaveLength(0);
+    expect(h.calls.cancel).toHaveLength(0);
+    expect(phase.kind).toBe("failed");
+    expect(h.diagnostics).toContain("COMPACTION_PRESELECT_UNRESOLVED");
+
+    const empty = await h.store.prepare("conv-1", "agent-1", {
+      number: 1,
+      boundaryMessageId: "   ",
+    });
+
+    expect(empty.kind).toBe("failed");
+    expect(h.calls.prepare).toHaveLength(0);
+  });
+
+  it("drops a preview this store replaces when a selection cannot be asked", async () => {
+    const h = harness();
+
+    await reachPreview(h);
+
+    // A live preview exists. The next ask carries no usable identity, so no new
+    // request will replace it; releasing it is the only way it stops being held.
+    const phase = await h.store.prepare("conv-1", "agent-1", {
+      number: 1,
+      boundaryMessageId: "",
+    });
+
+    expect(phase.kind).toBe("failed");
+    expect(h.calls.prepare).toHaveLength(1);
+    expect(h.calls.cancel).toEqual([{ conversationId: "conv-1", prepareId: "prep-1" }]);
+  });
+
+  it("does not let an ignored prepare move the selection", async () => {
+    const h = harness();
+    const answer = deferred<CompactionPhase>();
+
+    h.prepareReply.current = () => answer.promise;
+
+    const first = h.store.prepare("conv-1", "agent-1", { number: 1, boundaryMessageId: "msg-1" });
+    const ignored = h.store.prepare("conv-1", "agent-1", {
+      number: 2,
+      boundaryMessageId: "msg-2",
+    });
+
+    answer.resolve(IDENTIFIED_PREVIEW);
+    await Promise.all([first, ignored]);
+
+    // The duplicate was refused, so the row it named is not the one the preview
+    // that arrives was asked for.
+    expect(h.diagnostics).toContain("COMPACTION_PREPARE_IN_FLIGHT");
+    expect(h.store.getPreselectedBlockIndex()).toBe(1);
+  });
+
+  it("drops the located row when the preview is left", async () => {
+    const h = harness();
+
+    h.prepareReply.current = async () => IDENTIFIED_PREVIEW;
+
+    await h.store.prepare("conv-1", "agent-1", { number: 1, boundaryMessageId: "msg-1" });
+    await h.store.cancel();
+
+    expect(h.store.getPreselectedBlockIndex()).toBeNull();
+
+    await h.store.prepare("conv-1", "agent-1", { number: 2, boundaryMessageId: "msg-2" });
+    await h.store.commit(2);
+
+    expect(h.store.getPreselectedBlockIndex()).toBeNull();
   });
 });
 

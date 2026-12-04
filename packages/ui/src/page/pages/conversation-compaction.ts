@@ -27,6 +27,8 @@ import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "r
 
 import {
   createCompactionStore,
+  isUsableCompactionSelection,
+  type CompactionBlockSelection,
   type CompactionStore,
   type CompactionStoreCommands,
 } from "../compaction/index.js";
@@ -39,13 +41,28 @@ export interface ConversationCompaction {
   /** Whether a step is in flight, for the composer's own read-only state. */
   readonly busy: boolean;
   /**
+   * The 1-based preview row a selection located, or `null`.
+   *
+   * It is the row the request asked to preselect, read back from the store so the
+   * panel can draw it as the default selection. It is found by the message the
+   * chosen block keeps, never by the number the caller read: the answered preview
+   * renumbers its table. It is not a commit either -- the reader still confirms,
+   * and the confirm is what sends the row.
+   */
+  readonly preselectedBlockIndex: number | null;
+  /**
    * Ask for a preview, and answer whether the request was performed.
    *
    * A page whose conversation has not bound yet has nothing to ask about, and a
    * caller waiting to answer a host's request must not read that no-op as the
    * request having been served.
+   *
+   * @param selection the cut point named before the answer, or omitted for the
+   *   engine's own suggestion; the store locates it by the message it keeps and
+   *   refuses the whole preview when it cannot
+   * @returns whether the request was performed
    */
-  readonly prepare: () => boolean;
+  readonly prepare: (selection?: CompactionBlockSelection) => boolean;
   /** Land the preview at one row, or at the engine's suggestion. */
   readonly commit: (blockIndex?: number) => void;
   /** Drop the pending preview. */
@@ -109,18 +126,31 @@ export function useConversationCompaction(
 
   const phase = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
 
-  const prepare = useCallback((): boolean => {
-    // Without a bound conversation there is nothing to compact. The owner is
-    // resolved by the transport, which is the side that holds the window's pair:
-    // the empty string here means "the host knows", not "no owner". A pane whose
-    // params named a pair passes its own owner instead, so one pane's compaction
-    // never asks about the window's conversation.
-    if (conversationId === null) return false;
+  // Read beside the phase rather than through a second subscription: the row is
+  // set and cleared only as part of transitions that already notify, so one render
+  // sees the preview and the row it was asked for together.
+  const preselectedBlockIndex = store.getPreselectedBlockIndex();
 
-    void store.prepare(conversationId, agentId ?? "");
+  const prepare = useCallback(
+    (selection?: CompactionBlockSelection): boolean => {
+      // Without a bound conversation there is nothing to compact. The owner is
+      // resolved by the transport, which is the side that holds the window's pair:
+      // the empty string here means "the host knows", not "no owner". A pane whose
+      // params named a pair passes its own owner instead, so one pane's compaction
+      // never asks about the window's conversation.
+      if (conversationId === null) return false;
 
-    return true;
-  }, [agentId, conversationId, store]);
+      // A selection that names no usable identity cannot be located after the
+      // answer either, so the ask is refused here instead of spending a preview
+      // on it: the caller can keep the reader's input and explain.
+      if (selection !== undefined && !isUsableCompactionSelection(selection)) return false;
+
+      void store.prepare(conversationId, agentId ?? "", selection);
+
+      return true;
+    },
+    [agentId, conversationId, store],
+  );
 
   const commit = useCallback(
     (blockIndex?: number): void => {
@@ -140,6 +170,7 @@ export function useConversationCompaction(
   return {
     phase,
     busy: isBusy(phase.kind),
+    preselectedBlockIndex,
     prepare,
     commit,
     cancel,

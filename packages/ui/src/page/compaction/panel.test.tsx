@@ -100,25 +100,29 @@ function failed(kind: CompactionFailureKind, engineText: string | null = null): 
 function draw(
   phase: CompactionPhase,
   locale = "en",
-  options: { readonly locked?: boolean } = {},
+  options: { readonly locked?: boolean; readonly preselect?: number | null } = {},
 ): {
   readonly container: HTMLElement;
   readonly onConfirm: ReturnType<typeof vi.fn>;
   readonly onCancel: ReturnType<typeof vi.fn>;
   readonly onRetry: ReturnType<typeof vi.fn>;
   readonly onReprepare: ReturnType<typeof vi.fn>;
-  readonly rerender: (phase: CompactionPhase, options?: { readonly locked?: boolean }) => void;
+  readonly rerender: (
+    phase: CompactionPhase,
+    options?: { readonly locked?: boolean; readonly preselect?: number | null },
+  ) => void;
 } {
   const onConfirm = vi.fn();
   const onCancel = vi.fn();
   const onRetry = vi.fn();
   const onReprepare = vi.fn();
 
-  const tree = (nextPhase: CompactionPhase, nextLocked: boolean) => (
+  const tree = (nextPhase: CompactionPhase, nextLocked: boolean, preselect: number | null) => (
     <LocaleProvider locale={locale}>
       <CompactionPanel
         phase={nextPhase}
         locked={nextLocked}
+        preselectIndex={preselect}
         onConfirm={onConfirm}
         onCancel={onCancel}
         onRetry={onRetry}
@@ -128,7 +132,8 @@ function draw(
   );
 
   const locked = options.locked ?? false;
-  const { container, rerender } = render(tree(phase, locked));
+  const preselect = options.preselect ?? null;
+  const { container, rerender } = render(tree(phase, locked, preselect));
 
   return {
     container,
@@ -137,7 +142,13 @@ function draw(
     onRetry,
     onReprepare,
     rerender: (nextPhase, nextOptions = {}) => {
-      rerender(tree(nextPhase, nextOptions.locked ?? locked));
+      rerender(
+        tree(
+          nextPhase,
+          nextOptions.locked ?? locked,
+          nextOptions.preselect === undefined ? preselect : nextOptions.preselect,
+        ),
+      );
     },
   };
 }
@@ -444,6 +455,54 @@ describe("CompactionPanel preview pick", () => {
 
     expect(onConfirm).toHaveBeenCalledWith(20);
     expect(onConfirm).not.toHaveBeenCalledWith(1);
+  });
+
+  it("draws the row a command named as the default pick", async () => {
+    const user = userEvent.setup();
+    const { onConfirm } = draw(
+      { kind: "preview", preview: preview({ suggestionIndex: 2 }) },
+      "en",
+      { preselect: 1 },
+    );
+
+    // The name is a default, not a decision: the table draws it selected and the
+    // engine's suggestion is only the fallback when nothing was named.
+    expect(rowOf(1).getAttribute("data-selected")).toBe("true");
+    expect(rowOf(2).getAttribute("data-selected")).toBeNull();
+
+    await user.click(screen.getByTestId("compaction-confirm"));
+
+    expect(onConfirm).toHaveBeenCalledWith(1);
+  });
+
+  it("lets the reader's own pick win over the row a command named", async () => {
+    const user = userEvent.setup();
+    const { onConfirm } = draw(
+      { kind: "preview", preview: preview({ suggestionIndex: 2 }) },
+      "en",
+      { preselect: 1 },
+    );
+
+    await user.click(rowOf(2));
+
+    expect(rowOf(2).getAttribute("data-selected")).toBe("true");
+    expect(rowOf(1).getAttribute("data-selected")).toBeNull();
+
+    await user.click(screen.getByTestId("compaction-confirm"));
+
+    expect(onConfirm).toHaveBeenCalledWith(2);
+  });
+
+  it("ignores a named row this preview does not draw", () => {
+    draw({ kind: "preview", preview: preview({ suggestionIndex: null }) }, "en", {
+      preselect: 9,
+    });
+
+    // A name that answers a different table must not be drawn here, and confirm
+    // must not send a cut point this preview never offered.
+    expect(screen.getByTestId("compaction-confirm").hasAttribute("disabled")).toBe(true);
+    expect(rowOf(1).getAttribute("data-selected")).toBeNull();
+    expect(rowOf(2).getAttribute("data-selected")).toBeNull();
   });
 });
 

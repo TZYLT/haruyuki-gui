@@ -14,45 +14,83 @@ import { describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import type { CompactionPhase } from "@haruyuki/core/compaction";
+import type { CompactionBlockView, CompactionPhase } from "@haruyuki/core/compaction";
 
 import { LocaleProvider } from "../../i18n/index.js";
 import { Composer } from "../composer/index.js";
 import { createDraftShare } from "../drafts/index.js";
+import type { CompactionBlockSelection } from "../compaction/index.js";
 import type { CompactionTransport, ConversationTransport } from "../conversation-transport.js";
 import { useCompactionRequest, useConversationCompaction } from "./conversation-compaction.js";
 import { useConversationLive } from "./conversation-live.js";
 import { CompactionPanel } from "../compaction/index.js";
 
+/**
+ * One preview row that also carries the message it keeps.
+ *
+ * The shared view is being extended with that identity, and the store reads it
+ * without the type naming it yet; a fixture attaches it the way a build that
+ * carries the field delivers it.
+ */
+function withIdentity(row: CompactionBlockView, boundaryMessageId: string): CompactionBlockView {
+  return { ...row, boundaryMessageId } as CompactionBlockView;
+}
+
+/** One preview phase, so its own table can be read back by the tests. */
+type PreviewPhase = Extract<CompactionPhase, { kind: "preview" }>;
+
 /** The preview one prepare answers, shaped as the engine describes it. */
-const PREVIEW: CompactionPhase = {
+const PREVIEW: PreviewPhase = {
   kind: "preview",
   preview: {
     prepareId: "prep-1",
     model: "deepseek/deepseek-flash",
     overview: "## Open threads",
     blocks: [
-      {
-        index: 3,
-        title: "First block",
-        createdBy: "agent",
-        messageCount: 4,
-        tokens: 912,
-        startsAt: "2026-11-25T10:00:00.000Z",
-        sparse: false,
-      },
-      {
-        index: 7,
-        title: "Second block",
-        createdBy: "user",
-        messageCount: 1,
-        tokens: 120,
-        startsAt: "2026-11-25T10:30:00.000Z",
-        sparse: true,
-      },
+      withIdentity(
+        {
+          index: 3,
+          title: "First block",
+          createdBy: "agent",
+          messageCount: 4,
+          tokens: 912,
+          startsAt: "2026-11-25T10:00:00.000Z",
+          sparse: false,
+        },
+        "msg-3",
+      ),
+      withIdentity(
+        {
+          index: 7,
+          title: "Second block",
+          createdBy: "user",
+          messageCount: 1,
+          tokens: 120,
+          startsAt: "2026-11-25T10:30:00.000Z",
+          sparse: true,
+        },
+        "msg-7",
+      ),
     ],
     suggestionIndex: 3,
     degraded: null,
+  },
+};
+
+/** The same preview as a build without the row identity delivers it. */
+const UNIDENTIFIED_PREVIEW: PreviewPhase = {
+  kind: "preview",
+  preview: {
+    ...PREVIEW.preview,
+    blocks: PREVIEW.preview.blocks.map((row) => ({
+      index: row.index,
+      title: row.title,
+      createdBy: row.createdBy,
+      messageCount: row.messageCount,
+      tokens: row.tokens,
+      startsAt: row.startsAt,
+      sparse: row.sparse,
+    })),
   },
 };
 
@@ -90,6 +128,60 @@ function makeCompaction(answer: () => Promise<CompactionPhase>): {
       },
     },
   };
+}
+
+/** The receipt one commit answers, shaped as the engine describes it. */
+const RECEIPT: CompactionPhase = {
+  kind: "receipt",
+  receipt: {
+    executed: true,
+    foldedTopics: ["First block"],
+    messagesBefore: 8,
+    messagesAfter: 7,
+    requestedTitle: "Second block",
+  },
+};
+
+/** A transport that answers prepare and commit with different phases. */
+function makeSteppedCompaction(prepared: PreviewPhase = PREVIEW): {
+  readonly transport: CompactionTransport;
+  readonly calls: Calls;
+} {
+  const calls: Calls = { prepare: [], commit: [], cancel: [] };
+
+  return {
+    calls,
+    transport: {
+      prepare: (target) => {
+        calls.prepare.push({ conversationId: target.conversationId });
+
+        return Promise.resolve(prepared);
+      },
+      commit: (target) => {
+        calls.commit.push(target as Calls["commit"][number]);
+
+        return Promise.resolve(RECEIPT);
+      },
+      cancel: (target) => {
+        calls.cancel.push(target as Calls["cancel"][number]);
+
+        return Promise.resolve({ kind: "idle" });
+      },
+    },
+  };
+}
+
+/** Read the drawn preview row that carries a given engine index. */
+function previewRowOf(blockIndex: number): HTMLElement {
+  const row = screen
+    .getAllByTestId("compaction-preview-row")
+    .find((candidate) => candidate.getAttribute("data-block-index") === String(blockIndex));
+
+  if (row === undefined) {
+    throw new Error(`no drawn row carries data-block-index ${String(blockIndex)}`);
+  }
+
+  return row;
 }
 
 /** One page: the live hook, the compaction surface and the footer stack. */
@@ -271,6 +363,184 @@ describe("the compaction entry on a page", () => {
   });
 });
 
+describe("the cut point a command names", () => {
+  it("opens the preview at the row that message names, and writes nothing yet", async () => {
+    const user = userEvent.setup();
+    const { transport, calls } = makeSteppedCompaction();
+
+    render(
+      <LocaleProvider locale="en">
+        <NamedRowHarness
+          transport={transport}
+          conversationId="conv-1"
+          selection={{ number: 2, boundaryMessageId: "msg-7" }}
+        />
+      </LocaleProvider>,
+    );
+
+    // The command run is the stand-in for the parse hop: the command names the
+    // block it read by the message that block keeps, and the page asks for a
+    // preview with that message's row selected. Nothing is committed by the ask.
+    await user.click(screen.getByTestId("compaction-command-row"));
+
+    await waitFor(() => {
+      expect(calls.prepare).toEqual([{ conversationId: "conv-1" }]);
+    });
+    await waitFor(() => {
+      expect(document.querySelector('[data-state="preview"]')).not.toBeNull();
+    });
+
+    expect(previewRowOf(7).getAttribute("data-selected")).toBe("true");
+    expect(previewRowOf(3).getAttribute("data-selected")).toBeNull();
+    expect(calls.commit).toHaveLength(0);
+  });
+
+  it("locates the named block by its message, not by the number read earlier", async () => {
+    const user = userEvent.setup();
+    const { transport } = makeSteppedCompaction();
+
+    render(
+      <LocaleProvider locale="en">
+        <NamedRowHarness
+          transport={transport}
+          conversationId="conv-1"
+          selection={{ number: 1, boundaryMessageId: "msg-7" }}
+        />
+      </LocaleProvider>,
+    );
+
+    await user.click(screen.getByTestId("compaction-command-row"));
+
+    // The preview renumbered the table: the block read as row 1 is drawn at row
+    // 7, and the identity is what decides which one is selected.
+    await waitFor(() => {
+      expect(previewRowOf(7).getAttribute("data-selected")).toBe("true");
+    });
+    expect(previewRowOf(3).getAttribute("data-selected")).toBeNull();
+  });
+
+  it("commits the named row only after the confirmation, and draws the receipt", async () => {
+    const user = userEvent.setup();
+    const { transport, calls } = makeSteppedCompaction();
+
+    render(
+      <LocaleProvider locale="en">
+        <NamedRowHarness
+          transport={transport}
+          conversationId="conv-1"
+          selection={{ number: 2, boundaryMessageId: "msg-7" }}
+        />
+      </LocaleProvider>,
+    );
+
+    await user.click(screen.getByTestId("compaction-command-row"));
+    await waitFor(() => {
+      expect(previewRowOf(7).getAttribute("data-selected")).toBe("true");
+    });
+
+    expect(calls.commit).toHaveLength(0);
+
+    await user.click(screen.getByTestId("compaction-confirm"));
+
+    await waitFor(() => {
+      expect(calls.commit).toEqual([
+        { conversationId: "conv-1", prepareId: "prep-1", blockIndex: 7 },
+      ]);
+    });
+
+    // The receipt is the visible result: the reader is told the compaction ran,
+    // and the named row is reported as the cut they asked for.
+    await waitFor(() => {
+      expect(document.querySelector('[data-state="receipt"]')).not.toBeNull();
+    });
+    expect(screen.getByTestId("compaction-outcome").textContent).toBe("Compaction complete");
+    expect(screen.getByTestId("compaction-requested-title").textContent).toBe(
+      "Your chosen cut: Second block",
+    );
+  });
+
+  it("refuses a block the preview no longer carries, and releases the preview", async () => {
+    const user = userEvent.setup();
+    const { transport, calls } = makeSteppedCompaction();
+
+    render(
+      <LocaleProvider locale="en">
+        <NamedRowHarness
+          transport={transport}
+          conversationId="conv-1"
+          selection={{ number: 1, boundaryMessageId: "msg-gone" }}
+        />
+      </LocaleProvider>,
+    );
+
+    await user.click(screen.getByTestId("compaction-command-row"));
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-state="failed"]')).not.toBeNull();
+    });
+
+    // Nothing was committed, the handle was released, and the reader is told the
+    // cut point is not in this preview rather than silently given another one.
+    expect(calls.commit).toHaveLength(0);
+    expect(calls.cancel).toEqual([{ conversationId: "conv-1", prepareId: "prep-1" }]);
+    expect(screen.getByTestId("compaction-outcome").textContent).toBe(
+      "That cut point is not in this preview",
+    );
+  });
+
+  it("refuses when the preview carries no row identity, instead of guessing a row", async () => {
+    const user = userEvent.setup();
+    const { transport, calls } = makeSteppedCompaction(UNIDENTIFIED_PREVIEW);
+
+    render(
+      <LocaleProvider locale="en">
+        <NamedRowHarness
+          transport={transport}
+          conversationId="conv-1"
+          selection={{ number: 2, boundaryMessageId: "msg-7" }}
+        />
+      </LocaleProvider>,
+    );
+
+    await user.click(screen.getByTestId("compaction-command-row"));
+
+    await waitFor(() => {
+      expect(document.querySelector('[data-state="failed"]')).not.toBeNull();
+    });
+
+    // A view without identities is the pre-extension guard: no row can be
+    // located, so no row is selected, nothing is committed, and the preview is
+    // dropped rather than drawn with a guess.
+    expect(calls.commit).toHaveLength(0);
+    expect(calls.cancel).toEqual([{ conversationId: "conv-1", prepareId: "prep-1" }]);
+    expect(screen.queryAllByTestId("compaction-preview-row")).toHaveLength(0);
+  });
+
+  it("asks the engine nothing when the selection has no usable identity", async () => {
+    const user = userEvent.setup();
+    const { transport, calls } = makeSteppedCompaction();
+
+    render(
+      <LocaleProvider locale="en">
+        <NamedRowHarness
+          transport={transport}
+          conversationId="conv-1"
+          selection={{ number: 2, boundaryMessageId: "  " }}
+        />
+      </LocaleProvider>,
+    );
+
+    await user.click(screen.getByTestId("compaction-command-row"));
+
+    // The selection cannot name a segment, and a request without one would be
+    // answered by the rate: no preview was asked for, and the page stays idle so
+    // the caller can keep the reader's input and explain.
+    expect(screen.queryByTestId("compaction-panel")).toBeNull();
+    expect(calls.prepare).toHaveLength(0);
+    expect(calls.commit).toHaveLength(0);
+  });
+});
+
 describe("the host's compaction request", () => {
   it("is answered when the conversation binds, not spent before it exists", async () => {
     const { transport, calls } = makeCompaction(() => Promise.resolve(PREVIEW));
@@ -309,6 +579,39 @@ function RequestHarness(props: {
   useCompactionRequest("preview", compaction.prepare);
 
   return <span data-testid="phase">{compaction.phase.kind}</span>;
+}
+
+/** A page whose command run names a cut point before the preview exists. */
+function NamedRowHarness(props: {
+  readonly transport: CompactionTransport;
+  readonly conversationId: string | null;
+  readonly selection: CompactionBlockSelection;
+}): React.ReactElement {
+  const compaction = useConversationCompaction(props.transport, props.conversationId);
+
+  return (
+    <div>
+      {/* The command run is the seam the shared parser will call; the page itself
+          asks its store for a preview with this block selected. */}
+      <button
+        type="button"
+        data-testid="compaction-command-row"
+        onClick={() => {
+          compaction.prepare(props.selection);
+        }}
+      >
+        run the cut-point command
+      </button>
+      <CompactionPanel
+        phase={compaction.phase}
+        preselectIndex={compaction.preselectedBlockIndex}
+        onConfirm={compaction.commit}
+        onCancel={compaction.cancel}
+        onRetry={compaction.prepare}
+        onReprepare={compaction.prepare}
+      />
+    </div>
+  );
 }
 
 /** A page whose send is observable, for the "not a message" assertion. */

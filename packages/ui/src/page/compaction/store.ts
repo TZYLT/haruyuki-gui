@@ -69,9 +69,28 @@
  *   is a different decision from the one the reader was shown. The local refusal
  *   is a failed phase, not a silent no-op, and it is logged so a "the button did
  *   nothing" report has a first hop to inspect.
+ *
+ * Why a cut point named before the preview is checked by its message
+ *   A caller may name the block it wants kept before any preview exists, and that
+ *   name is a request about a table nobody has seen yet. A number cannot carry it:
+ *   the preview's table is the reader's numbering table merged with the topics the
+ *   summarizer proposed, renumbered oldest first, so the same block can sit at a
+ *   different number after the answer. What survives is the message the block
+ *   keeps, which is why a selection carries `boundaryMessageId` and the answered
+ *   preview is searched for that identity -- never for the number.
+ *
+ *   When the identity cannot be located -- the view did not project it, no row
+ *   carries it, or two rows do -- the store drops the preview whole, releases its
+ *   handle, and publishes a refusal. It never falls back to the number, to the
+ *   engine's suggestion, or to any other row: the reader asked for one segment,
+ *   and the honest answers are that segment or an explanation.
  */
 
-import type { CompactionFailure, CompactionPhase } from "@haruyuki/core/compaction";
+import type {
+  CompactionBlockView,
+  CompactionFailure,
+  CompactionPhase,
+} from "@haruyuki/core/compaction";
 
 /**
  * Diagnostic codes this store reports.
@@ -89,6 +108,17 @@ import type { CompactionFailure, CompactionPhase } from "@haruyuki/core/compacti
  *   land; nothing was sent.
  * - `COMPACTION_COMMIT_NO_ROW` - a commit arrived without a row and the engine
  *   had suggested none; refused locally.
+ * - `COMPACTION_PRESELECT_UNRESOLVED` - a selection was named without a usable
+ *   identity (an empty message id or a number below one); nothing was asked.
+ * - `COMPACTION_PRESELECT_UNIDENTIFIED` - the answered preview does not project
+ *   the identity of its rows, so no selection can be located in it; the answer
+ *   was dropped and its handle released.
+ * - `COMPACTION_PRESELECT_AMBIGUOUS` - the answered preview carries the selected
+ *   identity on more than one row; the answer was dropped and its handle
+ *   released.
+ * - `COMPACTION_PREVIEW_BLOCK_MISSING` - a selection was named and no row of the
+ *   answered preview carries its identity; the answer was dropped and its handle
+ *   released.
  * - `COMPACTION_COMMIT_DURING_CANCEL` - a commit arrived while a cancel was in
  *   flight; ignored until the cancel settles.
  * - `COMPACTION_CANCEL_DURING_COMMIT` - a cancel arrived while a commit was in
@@ -109,6 +139,10 @@ export const COMPACTION_STORE_DIAGNOSTICS = [
   "COMPACTION_PREPARE_DURING_CANCEL",
   "COMPACTION_COMMIT_WITHOUT_PREVIEW",
   "COMPACTION_COMMIT_NO_ROW",
+  "COMPACTION_PRESELECT_UNRESOLVED",
+  "COMPACTION_PRESELECT_UNIDENTIFIED",
+  "COMPACTION_PRESELECT_AMBIGUOUS",
+  "COMPACTION_PREVIEW_BLOCK_MISSING",
   "COMPACTION_COMMIT_DURING_CANCEL",
   "COMPACTION_CANCEL_DURING_COMMIT",
   "COMPACTION_STALE_PREVIEW_DISCARDED",
@@ -123,6 +157,41 @@ export type CompactionStoreDiagnostic = (typeof COMPACTION_STORE_DIAGNOSTICS)[nu
 export interface CompactionPrepareTarget {
   readonly conversationId: string;
   readonly agentId: string;
+}
+
+/**
+ * A cut point named before the preview existed.
+ *
+ * The number is the row the reader was looking at, kept so the request can be
+ * described; the identity is what the store matches, because a preview renumbers
+ * its table and the same message is the only fact that survives. Both come from
+ * the caller, which read the table before asking and resolved the number against
+ * it.
+ */
+export interface CompactionBlockSelection {
+  /** The 1-based block number in the table the caller read, for description. */
+  readonly number: number;
+  /** The first message the block keeps; the row's stable identity. */
+  readonly boundaryMessageId: string;
+}
+
+/**
+ * Whether a selection names a block this side can ask about.
+ *
+ * A request without a usable identity would be answered by the compression rate,
+ * which is a different decision from the one the reader made; it is therefore
+ * refused before any command is sent, so the caller can keep the reader's input
+ * and say why.
+ *
+ * @param selection the cut point a caller read before the preview
+ * @returns whether the store can ask the engine for it
+ */
+export function isUsableCompactionSelection(selection: CompactionBlockSelection): boolean {
+  return (
+    Number.isInteger(selection.number) &&
+    selection.number >= 1 &&
+    selection.boundaryMessageId.trim() !== ""
+  );
 }
 
 /** What a commit needs: the conversation, the handle, and the row to keep. */
@@ -187,9 +256,27 @@ export interface CompactionStore {
    *
    * @param conversationId the conversation to compact
    * @param agentId the agent that owns it
+   * @param selection the cut point named before the answer, or omitted for the
+   *   engine's own suggestion; the answered preview is searched for its identity,
+   *   and a selection that cannot be located there is refused with its handle
+   *   released rather than replaced by another row
    * @returns the phase after the attempt
    */
-  prepare(conversationId: string, agentId: string): Promise<CompactionPhase>;
+  prepare(
+    conversationId: string,
+    agentId: string,
+    selection?: CompactionBlockSelection,
+  ): Promise<CompactionPhase>;
+  /**
+   * The 1-based row of the current preview that the selection located, or `null`.
+   *
+   * Read it beside {@link getSnapshot}: it changes only as part of a transition
+   * that notifies subscribers, so a surface that reads both in one render sees the
+   * row and the preview it belongs to together.
+   *
+   * @returns the located row, or `null` when no selection was made
+   */
+  getPreselectedBlockIndex(): number | null;
   /**
    * Land the current preview at one row.
    *
@@ -224,6 +311,62 @@ function localFailure(kind: CompactionFailure["kind"]): CompactionPhase {
 }
 
 /**
+ * The stable identity one preview row carries, when the shared view projects it.
+ *
+ * The engine names every row by the message it keeps, and the view is being
+ * extended with that name. A build whose view carries no such field answers
+ * `null` for every row, which the selection path reads as "cannot be located"
+ * rather than as a reason to guess another row.
+ *
+ * @param block one preview row
+ * @returns the message the block keeps, or `null` when the view did not say
+ */
+function blockBoundaryMessageId(block: CompactionBlockView): string | null {
+  const value = (block as CompactionBlockView & { readonly boundaryMessageId?: unknown })
+    .boundaryMessageId;
+
+  return typeof value === "string" && value.trim() !== "" ? value : null;
+}
+
+/** Where a named identity sits in one preview table, or why it sits nowhere. */
+type LocatedRow =
+  | { readonly kind: "found"; readonly index: number }
+  | { readonly kind: "unidentified" }
+  | { readonly kind: "ambiguous" }
+  | { readonly kind: "missing" };
+
+/**
+ * Find the row that carries one message identity.
+ *
+ * The number a caller read is deliberately unused here: a preview renumbers its
+ * table, so only the identity can say which segment the caller meant. A table
+ * with two rows for one identity is not a table this side can pick from, and a
+ * table that projects no identity cannot answer at all.
+ *
+ * @param blocks the answered preview's rows
+ * @param boundaryMessageId the message the chosen block keeps
+ * @returns the row's own index, or the reason none can be given
+ */
+function locateSelectedRow(
+  blocks: readonly CompactionBlockView[],
+  boundaryMessageId: string,
+): LocatedRow {
+  const matches = blocks.filter((block) => blockBoundaryMessageId(block) === boundaryMessageId);
+
+  if (matches.length > 1) return { kind: "ambiguous" };
+
+  const [match] = matches;
+
+  if (match !== undefined) return { kind: "found", index: match.index };
+
+  // Nothing carries the identity: either this view projects none at all, or it
+  // does and the chosen row is gone. Telling the two apart matters in a log.
+  return blocks.some((block) => blockBoundaryMessageId(block) !== null)
+    ? { kind: "missing" }
+    : { kind: "unidentified" };
+}
+
+/**
  * Build the store one panel uses.
  *
  * @param options the injected commands and the optional diagnostic sink
@@ -246,6 +389,16 @@ export function createCompactionStore(options: CompactionStoreOptions): Compacti
   let generation = 0;
   let conversationId: string | null = null;
   let cancelInFlight = false;
+  /**
+   * The 1-based row of the current preview that the selection located, or `null`.
+   *
+   * It lives beside the phase rather than inside it because the phase is the
+   * shared vocabulary of every surface: the row is this page's answer to a
+   * selection, not a fact the engine reported. It is set only by a prepare this
+   * store accepted, so a request the store ignored cannot move the selection of a
+   * preview somebody else asked for.
+   */
+  let preselectedBlockIndex: number | null = null;
 
   /** Publish one phase, if it is a change. */
   function publish(next: CompactionPhase): void {
@@ -293,7 +446,11 @@ export function createCompactionStore(options: CompactionStoreOptions): Compacti
     void answer(() => commands.cancel({ conversationId: id, prepareId: previewId }));
   }
 
-  async function prepare(conversationIdArg: string, agentId: string): Promise<CompactionPhase> {
+  async function prepare(
+    conversationIdArg: string,
+    agentId: string,
+    selection?: CompactionBlockSelection,
+  ): Promise<CompactionPhase> {
     if (cancelInFlight) {
       // A cancel is spending this conversation's handle. Starting a prepare now
       // would race it, and whichever call the engine answers second is a fact
@@ -315,12 +472,35 @@ export function createCompactionStore(options: CompactionStoreOptions): Compacti
       return phase;
     }
 
+    // A selection without an identity is not a question this side can ask: a
+    // request without one would be answered by the rate, which is a different
+    // decision. Refuse it before the engine is called, and drop the preview this
+    // ask would have replaced, since no new one is coming.
+    if (selection !== undefined && !isUsableCompactionSelection(selection)) {
+      log("COMPACTION_PRESELECT_UNRESOLVED");
+
+      if (phase.kind === "preview" && conversationId !== null) {
+        releaseAbandoned(conversationId, phase.preview.prepareId);
+      }
+
+      preselectedBlockIndex = null;
+      publish(localFailure("block-index-out-of-range"));
+
+      return phase;
+    }
+
+    const requested = selection ?? null;
+    const id = conversationIdArg;
+
     generation += 1;
     const attempt = generation;
-    const id = conversationIdArg;
 
     conversationId = id;
     cancelInFlight = false;
+    // Recorded only now, after every guard: an ask this store refused must not
+    // change the selection of the preview it did not ask for. A bare prepare
+    // clears it, so a selection is never carried into the next preview.
+    preselectedBlockIndex = null;
     publish({ kind: "preparing" });
 
     const result = await answer(() => commands.prepare({ conversationId: id, agentId }));
@@ -338,6 +518,32 @@ export function createCompactionStore(options: CompactionStoreOptions): Compacti
       }
 
       return phase;
+    }
+
+    // A cut point named before the preview existed is located by the message it
+    // keeps, never by its number: the answered table renumbers what the caller
+    // read. A table that cannot answer for that identity is dropped whole --
+    // handle released, failure published -- rather than drawn with another row
+    // selected in its place.
+    if (result.kind === "preview" && requested !== null) {
+      const located = locateSelectedRow(result.preview.blocks, requested.boundaryMessageId);
+
+      if (located.kind !== "found") {
+        log(
+          located.kind === "unidentified"
+            ? "COMPACTION_PRESELECT_UNIDENTIFIED"
+            : located.kind === "ambiguous"
+              ? "COMPACTION_PRESELECT_AMBIGUOUS"
+              : "COMPACTION_PREVIEW_BLOCK_MISSING",
+        );
+        releaseAbandoned(id, result.preview.prepareId);
+        preselectedBlockIndex = null;
+        publish(localFailure("block-index-out-of-range"));
+
+        return phase;
+      }
+
+      preselectedBlockIndex = located.index;
     }
 
     // A prepare that answers "nothing to compact" from a zero-row success still
@@ -369,6 +575,9 @@ export function createCompactionStore(options: CompactionStoreOptions): Compacti
     }
 
     const preview = phase.preview;
+    // The preview is being decided on: the row a caller named described this
+    // table, and it is no longer a question once a commit or a refusal starts.
+    preselectedBlockIndex = null;
     const chosen = blockIndex ?? preview.suggestionIndex;
 
     if (chosen === null) {
@@ -424,6 +633,10 @@ export function createCompactionStore(options: CompactionStoreOptions): Compacti
 
       return phase;
     }
+
+    // Every path below leaves the preview: the row a command named described a
+    // table that is no longer on offer.
+    preselectedBlockIndex = null;
 
     if (phase.kind === "preparing") {
       // No handle exists yet, so there is nothing to cancel on the engine. The
@@ -483,6 +696,7 @@ export function createCompactionStore(options: CompactionStoreOptions): Compacti
     generation += 1;
     cancelInFlight = false;
     conversationId = null;
+    preselectedBlockIndex = null;
     publish(IDLE);
   }
 
@@ -496,6 +710,7 @@ export function createCompactionStore(options: CompactionStoreOptions): Compacti
 
   return {
     getSnapshot: (): CompactionPhase => phase,
+    getPreselectedBlockIndex: (): number | null => preselectedBlockIndex,
     subscribe,
     prepare,
     commit,

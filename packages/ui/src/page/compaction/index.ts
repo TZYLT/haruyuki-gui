@@ -20,6 +20,8 @@ export { CompactionPreviewTable, type CompactionPreviewTableProps } from "./prev
 export {
   COMPACTION_STORE_DIAGNOSTICS,
   createCompactionStore,
+  isUsableCompactionSelection,
+  type CompactionBlockSelection,
   type CompactionCancelTarget,
   type CompactionCommitTarget,
   type CompactionPrepareTarget,

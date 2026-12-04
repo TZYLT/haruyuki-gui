@@ -51,6 +51,11 @@
  *   new one is a new question and the pick is cleared rather than carried into a
  *   table that may not contain that row.
  *
+ *   A caller may name a row before the reader has seen the table. That name is
+ *   also only a default: it is drawn as selected, and it is sent only by the
+ *   confirm the reader presses. A row this preview does not draw is ignored here
+ *   as well, so a stale name can never pre-select a cut the table cannot show.
+ *
  * Keyboard
  *   Every action is a native button, so Tab reaches it and Enter or Space runs
  *   it. Escape leaves the panel through the same callback as the visible way out,
@@ -96,6 +101,14 @@ export interface CompactionPanelProps {
   readonly onRetry: () => void;
   /** Prepare a fresh preview after the handle expired. */
   readonly onReprepare: () => void;
+  /**
+   * The 1-based row a caller named as the cut point to keep, or `null`.
+   *
+   * It names a row of this preview's table. Only a default selection: the reader
+   * still confirms, and confirm sends the row. A row this preview does not draw
+   * is ignored, so the table never offers a cut it cannot send.
+   */
+  readonly preselectIndex?: number | null;
   /**
    * The shell says this instance must not act -- it is not the focused one.
    *
@@ -324,6 +337,7 @@ export function CompactionPanel({
   onCancel,
   onRetry,
   onReprepare,
+  preselectIndex = null,
   locked = false,
 }: CompactionPanelProps): ReactElement | null {
   ensureCompactionPanelStyles();
@@ -346,9 +360,17 @@ export function CompactionPanel({
     setPickedRow(null);
   }, [prepareId]);
 
-  // What the table draws as selected: the reader's pick wins, the engine's
-  // suggestion is the fallback, and no suggestion means no row.
-  const selectedIndex = pickedRow ?? preview?.suggestionIndex ?? null;
+  // What the table draws as selected: the reader's own pick wins, then the row a
+  // command named, then the engine's suggestion. The named row is checked against
+  // this preview's rows for the same reason the pick is: a number that answers a
+  // table this one is not must not be drawn as its selection.
+  const namedIndex =
+    preselectIndex !== null &&
+    preview !== null &&
+    preview.blocks.some((row) => row.index === preselectIndex)
+      ? preselectIndex
+      : null;
+  const selectedIndex = pickedRow ?? namedIndex ?? preview?.suggestionIndex ?? null;
 
   // What confirm may send: only a row this table actually has. The check is
   // repeated against the current rows rather than trusted from the pick, so a
