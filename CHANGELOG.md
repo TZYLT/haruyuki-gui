@@ -28,6 +28,11 @@ exists for it yet.
 
 ### Added
 
+- Browse nested conversation commands, flags, and availability in the Desktop
+  and VS Code composer. Command results appear in the composer. Moved commands
+  lead to their new action, and retired commands explain where to go.
+- Open an agent's compaction configuration with `/compact config`. The settings
+  page reads the current value and verifies a saved change against the engine.
 - Open Haruyuki settings with `/settings` in the Desktop or VS Code composer.
 - **VS Code workspace.** Switch agents from the Haruyuki activity-bar view and
   manage their conversations in a native tree. Open a conversation in another
