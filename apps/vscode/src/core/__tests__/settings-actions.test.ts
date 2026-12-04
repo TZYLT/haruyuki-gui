@@ -328,3 +328,89 @@ describe("the core settings action host", () => {
     expect(listener).not.toHaveBeenCalled();
   });
 });
+
+describe("the child's advanced settings verbs", () => {
+  it("decodes a secret list to key names and lets no value reach the page", async () => {
+    const value = "synthetic-value-must-not-travel";
+    const test = harness(async () =>
+      answered({ success: true, secrets: [{ key: "ALPHA", value }] }),
+    );
+
+    test.handle("readSecretNames", { agentId: SCOPE.agentId });
+    await until(() => test.replies.length === 1);
+
+    expect(test.calls[0]).toMatchObject({
+      capability: "agent.secretList",
+      body: { agent_id: SCOPE.agentId },
+    });
+    expect(test.replies[0]).toEqual({
+      kind: "settings.action.result",
+      requestId: "req-1",
+      value: { ok: true, value: [{ key: "ALPHA" }] },
+    });
+    expect(JSON.stringify(test.replies[0])).not.toContain(value);
+  });
+
+  it("refuses a secret list for another agent without a command", async () => {
+    const test = harness();
+
+    test.handle("readSecretNames", { agentId: "agent-b" });
+    await until(() => test.replies.length === 1);
+
+    expect(test.replies[0]).toMatchObject({
+      value: { ok: false, failure: { phase: "read" } },
+    });
+    expect(test.calls).toEqual([]);
+  });
+
+  it("applies one batch and answers the reply's key names", async () => {
+    const test = harness(async () => answered({ success: true, names: ["ALPHA"] }));
+
+    test.handle("applySecrets", {
+      agentId: SCOPE.agentId,
+      set: { ALPHA: "synthetic" },
+      unset: ["OLD"],
+    });
+    await until(() => test.replies.length === 1);
+
+    expect(test.calls[0]).toMatchObject({
+      capability: "agent.secretApply",
+      body: { agent_id: SCOPE.agentId, set: { ALPHA: "synthetic" }, unset: ["OLD"] },
+    });
+    expect(test.replies[0]).toMatchObject({
+      value: { ok: true, value: ["ALPHA"] },
+    });
+  });
+
+  it("reads and writes the device-wide switchboard and reports a disagreeing reply as unconfirmed", async () => {
+    const row = {
+      id: "ui_v2",
+      label: "Interface v2",
+      description: "The redesigned conversation surface.",
+      enabled: true,
+      source: "override",
+      override: true,
+    };
+    const test = harness(async (call) =>
+      call.capability === "settings.getExperiments"
+        ? answered({ success: true, experiments: [row] })
+        : answered({ success: true, experiments: [{ ...row, enabled: false }] }),
+    );
+
+    test.handle("readExperiments", null);
+    await until(() => test.replies.length === 1);
+    expect(test.calls[0]).toMatchObject({ capability: "settings.getExperiments", body: {} });
+    expect(test.replies[0]).toMatchObject({ value: { ok: true } });
+
+    test.handle("setExperiment", { id: "ui_v2", enabled: true }, "req-2");
+    await until(() => test.replies.length === 2);
+
+    expect(test.calls[1]).toMatchObject({
+      capability: "settings.setExperiment",
+      body: { experiment_id: "ui_v2", enabled: true },
+    });
+    expect(test.replies[1]).toMatchObject({
+      value: { ok: false, failure: { phase: "effect" } },
+    });
+  });
+});

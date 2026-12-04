@@ -47,6 +47,7 @@ import {
   type SessionSettingsReading,
   type UsageAggregateContact,
 } from "@haruyuki/core";
+import { createAdvancedSettingsRunner } from "./settings-advanced-actions.js";
 import type { CommandCall } from "@haruyuki/core";
 import type {
   AgentCreateReply,
@@ -97,6 +98,10 @@ export const CORE_SETTINGS_ACTIONS = [
   "hiddenList",
   "hiddenRead",
   "readUsage",
+  "readSecretNames",
+  "applySecrets",
+  "readExperiments",
+  "setExperiment",
 ] as const;
 
 /** One action this host accepts. */
@@ -461,6 +466,15 @@ export function createCoreSettingsHost(options: CoreSettingsOptions): CoreSettin
 
   const hidden = createHiddenTranscripts({ send: send as never });
 
+  // Secrets and experiments live in their own module: they have their own scope
+  // rule and their own failure sentences. This host hands them the child's
+  // engine port and identity facts, and keeps one call site.
+  const runAdvanced = createAdvancedSettingsRunner({
+    send: send as never,
+    generation: options.generation,
+    agentId: () => options.scope()?.agentId ?? null,
+  });
+
   /** Agents whose allow-everything notice was dismissed in this process. */
   const dismissed = new Set<string>();
 
@@ -587,6 +601,10 @@ export function createCoreSettingsHost(options: CoreSettingsOptions): CoreSettin
     const record = objectOf(params);
 
     try {
+      // The advanced verbs answer `undefined` for every action they do not own.
+      const advancedResult = await runAdvanced(action, params);
+      if (advancedResult !== undefined) return advancedResult;
+
       switch (action) {
         case "readProviders": {
           const result = await provider.listConnected(LOCAL_PROVIDER_TARGET);
