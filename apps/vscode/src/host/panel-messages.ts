@@ -62,6 +62,19 @@ export type StatusMessage = {
   readonly kind: "status";
   readonly phase: string;
   readonly failure?: ReportedFailure;
+  /**
+   * Whether `/clear` may run this host's create-and-open path right now.
+   *
+   * Carried on the status message because the proof moves with the child: a
+   * reconnect can land on a hosted backend or a build the local behaviour was
+   * not measured on, and a page holding the previous answer would offer a
+   * command whose evidence is gone. `reason` is the seam's own refusal word, for
+   * the log; the sentence a reader sees already exists for this command.
+   */
+  readonly clear?: {
+    readonly support: "supported" | "unsupported";
+    readonly reason: string | null;
+  };
 };
 
 /**

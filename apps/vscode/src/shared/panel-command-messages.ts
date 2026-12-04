@@ -47,17 +47,64 @@ export const PANEL_COMMAND_ACTIONS: readonly string[] = Object.freeze([
   "btw",
   "session rename",
   "agent rename",
+  "agent list",
+  "agent pinned",
+  "agent describe",
+  "agent pin",
+  "agent unpin",
+  "agent profile",
+  "agent personality",
+  "agent system",
+  "agent toolset",
+  "agent subagents",
+  "compact.select-topic",
+  // Maintenance reads and the one write the maintenance family carries.
+  "doctor",
+  "reflect",
+  "recompile",
+  // Session and message readings. Both act on the binding the host verified and
+  // answer with what they read, so the channel is the destination.
+  "session id",
+  "messages history",
+  // `/clear` is a path this channel carries, not a path it advertises: the page
+  // answers `supports("clear")` from the host's backend proof, so listing it here
+  // only decides whether a run the page already allowed may cross. The host
+  // re-checks the proof before it acts, and refuses with the reason when it no
+  // longer holds.
+  "clear",
 ]);
 
 /** The same list as a lookup, built once because a run checks it once. */
 const ACTION_PATHS: ReadonlySet<string> = new Set(PANEL_COMMAND_ACTIONS);
 
 /**
+ * The one prefix a runtime-declared mod command travels under.
+ *
+ * The command tree is a closed list of canonical paths, and mod ids are not in
+ * it: they appear and vanish with the runtime. One prefix carries them all, with
+ * the engine's own id grammar after it, so the whitelist learns a prefix instead
+ * of every id a mod may declare.
+ */
+const MOD_ACTION_PREFIX = "mod.";
+
+/** The engine's id grammar, mirrored: the catalog keeps only ids that match it. */
+const MOD_ACTION_ID = /^[a-z0-9][a-z0-9-]*$/;
+
+/** Longest mod id this transport carries; the runtime's own ids are far shorter. */
+const MOD_ACTION_ID_LIMIT = 100;
+
+/**
  * @param value whatever named an action
- * @returns whether it is one of {@link PANEL_COMMAND_ACTIONS}
+ * @returns whether it is one of {@link PANEL_COMMAND_ACTIONS} or a mod command
  */
 export function isPanelCommandPath(value: unknown): value is string {
-  return typeof value === "string" && ACTION_PATHS.has(value);
+  if (typeof value !== "string") return false;
+  if (ACTION_PATHS.has(value)) return true;
+  if (!value.startsWith(MOD_ACTION_PREFIX)) return false;
+
+  const id = value.slice(MOD_ACTION_PREFIX.length);
+
+  return id.length > 0 && id.length <= MOD_ACTION_ID_LIMIT && MOD_ACTION_ID.test(id);
 }
 
 /** The binding one command run is about; both halves are the host's own facts. */

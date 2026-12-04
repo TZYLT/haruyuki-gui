@@ -177,6 +177,12 @@ export const SETTINGS_ACTION_NAMES = [
   "hiddenList",
   "hiddenRead",
   "openNativeSetting",
+  "readSecretNames",
+  "applySecrets",
+  "readExperiments",
+  "setExperiment",
+  "readCompactionSettings",
+  "writeCompactionSettings",
 ] as const;
 
 /** One settings action name the wire accepts. */
@@ -278,6 +284,17 @@ export interface SettingsContextMessage {
   readonly requestId: string;
   readonly scope: { readonly agentId: string; readonly conversationId: string } | null;
   readonly generation: number;
+  /**
+   * The live engine home and connection the compaction section stamps its
+   * requests with, when the host has a connected engine.
+   *
+   * Produced by the host from the connection it actually serves, never by the
+   * document: a page that could name its own home would be asking the engine a
+   * question about another home's record. Absent means no compaction section is
+   * drawn, because a settings surface with no live connection has nothing to
+   * read.
+   */
+  readonly compactionScope?: { readonly home: string; readonly generation: number };
 }
 
 /** Every message the settings document may receive from its host. */
@@ -513,6 +530,38 @@ export function readSettingsPanelRequest(raw: unknown): SettingsPanelRequest | n
 }
 
 /**
+ * Read the optional compaction scope out of a context answer.
+ *
+ * `undefined` (absent) is the valid "this host has no live engine" answer and
+ * becomes `null`. A present-but-unusable value -- an empty home, a negative
+ * generation, an explicit `null` -- is `undefined`, the refusal signal, so a
+ * malformed field cannot silently degrade into "no engine" and hide the bug.
+ *
+ * @param value the unread field
+ * @returns the scope, `null` when absent, or `undefined` when malformed
+ */
+function readCompactionScope(
+  value: unknown,
+): { readonly home: string; readonly generation: number } | null | undefined {
+  if (value === undefined) return null;
+  if (value === null) return undefined;
+
+  const scope = record(value);
+
+  if (scope === null) return undefined;
+
+  const home = scope["home"];
+  const generation = scope["generation"];
+
+  if (!isBoundedText(home, SETTINGS_PANEL_MAX_PATH)) return undefined;
+  if (typeof generation !== "number" || !Number.isSafeInteger(generation) || generation < 0) {
+    return undefined;
+  }
+
+  return { home, generation };
+}
+
+/**
  * Read one host message from an untrusted window event.
  *
  * @param raw whatever reached the document, unvalidated
@@ -571,7 +620,19 @@ export function readSettingsPanelMessage(raw: unknown): SettingsPanelMessage | n
         return null;
       }
 
-      if (scope === null) return { kind, requestId, scope: null, generation };
+      const compaction = readCompactionScope(message["compactionScope"]);
+
+      if (compaction === undefined) return null;
+
+      if (scope === null) {
+        return {
+          kind,
+          requestId,
+          scope: null,
+          generation,
+          ...(compaction === null ? {} : { compactionScope: compaction }),
+        };
+      }
 
       const pair = record(scope);
 
@@ -583,7 +644,13 @@ export function readSettingsPanelMessage(raw: unknown): SettingsPanelMessage | n
       if (!isBoundedText(agentId, SETTINGS_PANEL_MAX_ID)) return null;
       if (!isBoundedText(conversationId, SETTINGS_PANEL_MAX_ID)) return null;
 
-      return { kind, requestId, scope: { agentId, conversationId }, generation };
+      return {
+        kind,
+        requestId,
+        scope: { agentId, conversationId },
+        generation,
+        ...(compaction === null ? {} : { compactionScope: compaction }),
+      };
     }
 
     default:
