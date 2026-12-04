@@ -89,6 +89,15 @@ type ScopeBinder = Pick<CoreHost, "bindScope">;
 export interface SettingsCoordinator {
   /** The pair and generation an open settings document draws. */
   context(): SettingsContext;
+  /**
+   * The connection generation alone, without resolving the pair.
+   *
+   * The host's connection token is read beside the pair it stamps, and reading
+   * the pair there would ask the connection for the generation that answers it.
+   * This is the half that can be read without the identity, so the two readings
+   * cannot re-enter each other.
+   */
+  generation(): number;
   /** Tell the child and every open document that the pair may have moved. */
   notify(): void;
   /** Issue the next monotonic generation for one actual child start. */
@@ -157,6 +166,7 @@ export function createSettingsCoordinator(options: {
 
   return {
     context: () => ({ scope: options.identity(), generation }),
+    generation: () => generation,
     notify,
     nextGeneration: () => {
       generation += 1;

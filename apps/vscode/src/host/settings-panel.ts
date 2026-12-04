@@ -29,6 +29,11 @@
 import type { HomeDiscovery } from "@haruyuki/core/engine";
 
 import type { HomeSelectionOutcome } from "./controller-contract.js";
+import {
+  isCompactionSettingsAction,
+  runCompactionSettingsAction,
+  type CompactionSettingsVerbs,
+} from "./compaction-settings-dispatch.js";
 import type { PanelLink } from "./panel.js";
 import type { ShellLog } from "./log.js";
 import {
@@ -38,6 +43,7 @@ import {
   SETTINGS_PANEL_MAX_ID,
   SETTINGS_PANEL_MAX_MESSAGE,
   type SettingsActionName,
+  type SettingsContextMessage,
   type SettingsHomeSelectionOutcome,
   type SettingsHomeState,
   type SettingsNativeSettingKey,
@@ -98,6 +104,15 @@ export interface SettingsPanelBackend {
   /** The engine home a create request is being sent for. */
   currentHome?(): string;
   /**
+   * The live engine home and connection generation, when one is connected.
+   *
+   * Read from the host's own runtime, not from the document and not from a
+   * cached value: the compaction section stamps its requests with this pair, and
+   * a cached one would let a page write settings in a home it is not looking at.
+   * `null` means no engine is connected and the section must not be offered.
+   */
+  compactionScope?(): { readonly home: string; readonly generation: number } | null;
+  /**
    * Persist a first-tier marker before the created agent's id reaches the page.
    *
    * The home is the one captured when the create was sent, so a home switch
@@ -132,6 +147,15 @@ export interface SettingsPanelDeps {
   readonly actions: SettingsPanelActions;
   /** The engine actions, when this build has them. */
   readonly settings?: SettingsPanelBackend;
+  /**
+   * The compaction verbs, when this build carries the section.
+   *
+   * They run in this process because they read the workspace runtime's own home
+   * and generation; the rest of the page's engine actions travel to the core
+   * child. Absent means the two action names are refused rather than answered
+   * with a value no engine produced.
+   */
+  readonly compaction?: CompactionSettingsVerbs;
   /** The persistent per-agent notice store; absent falls back to the child. */
   readonly notices?: SettingsNoticeStore;
   /** `vscode.window.showOpenDialog`; absent means this build has no native picker. */
@@ -400,35 +424,71 @@ export function createSettingsLink(
     });
   }
 
+  /**
+   * The live compaction scope, or `null` when no engine is connected.
+   *
+   * The reading comes from the runtime's own connection on every call, so a
+   * context push after a home change carries the new home and a document that
+   * still holds the old one is told to re-read instead of being confirmed
+   * against a boundary it no longer has.
+   */
+  function currentCompactionScope(): {
+    readonly home: string;
+    readonly generation: number;
+  } | null {
+    try {
+      return deps.settings?.compactionScope?.() ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The one answer to "what is this page bound to".
+   *
+   * Every publication goes through here -- the initial read, a context push and
+   * the refresh before an action -- because the document replaces its whole
+   * context with each answer. A publication that left the engine home out would
+   * retract the compaction section's scope mid-page: the reader would be looking
+   * at a page that had shown it, click an action, and watch the section turn
+   * into "open a conversation". One producer is what keeps the three answers
+   * from disagreeing about which engine is serving.
+   *
+   * @param requestId the request being answered
+   * @returns a context message with the live compaction scope when there is one
+   */
+  function contextMessage(requestId: string): SettingsContextMessage {
+    const { scope, generation } =
+      deps.settings?.context() ?? ({ scope: null, generation: 0 } as const);
+    const compactionScope = currentCompactionScope();
+
+    return {
+      kind: "settings.context",
+      requestId,
+      scope,
+      generation,
+      ...(compactionScope === null ? {} : { compactionScope }),
+    };
+  }
+
   // A home change or child restart can move the verified pair while this
   // document is open. Push the new context then, rather than waiting for a click
   // the reader has not made; the next action still has to carry this generation,
   // so an immediate push is not an authorization.
   unlistenContext =
     deps.settings?.onContextChange?.(() => {
-      const context = deps.settings?.context();
-
-      if (context === undefined) return;
-
-      const key = JSON.stringify(context);
+      const message = contextMessage("context-push");
+      const key = JSON.stringify([message.scope, message.generation, message.compactionScope]);
 
       if (key === lastContext) return;
       lastContext = key;
 
-      post({
-        kind: "settings.context",
-        requestId: "context-push",
-        scope: context.scope,
-        generation: context.generation,
-      });
+      post(message);
     }) ?? null;
 
-  /** Answer one context read with the pair and generation the host owns. */
+  /** Answer one context read with the pair, generation and engine home owned here. */
   function readContext(requestId: string): void {
-    const { scope, generation } =
-      deps.settings?.context() ?? ({ scope: null, generation: 0 } as const);
-
-    post({ kind: "settings.context", requestId, scope, generation });
+    post(contextMessage(requestId));
   }
 
   /**
@@ -506,6 +566,27 @@ export function createSettingsLink(
       return;
     }
 
+    // The compaction verbs are answered in this process: they read the
+    // workspace runtime's own home and generation, which the core child does
+    // not hold. They are never forwarded, and a build without them answers the
+    // page's ordinary unavailable failure instead of inventing a value.
+    if (isCompactionSettingsAction(action)) {
+      if (deps.compaction === undefined) {
+        actionFailed(requestId, UNAVAILABLE_SENTENCE);
+        return;
+      }
+
+      try {
+        const value = await runCompactionSettingsAction(deps.compaction, action, params);
+
+        post({ kind: "settings.action.result", requestId, value: value ?? null });
+      } catch {
+        actionFailed(requestId);
+      }
+
+      return;
+    }
+
     if (
       deps.notices !== undefined &&
       (action === "readAllowAllNotice" || action === "dismissAllowAllNotice")
@@ -541,19 +622,31 @@ export function createSettingsLink(
       return;
     }
 
+    // Secrets belong to the agent this document is bound to. The child checks
+    // the same thing again; this early refusal keeps a page that is showing one
+    // agent from asking the child about another, and it answers with the page's
+    // own sentence rather than a wire failure.
+    if (action === "readSecretNames" || action === "applySecrets") {
+      const record =
+        typeof params === "object" && params !== null ? (params as Record<string, unknown>) : null;
+      const agentId = record?.["agentId"];
+
+      if (typeof agentId !== "string" || deps.settings.context().scope?.agentId !== agentId) {
+        actionFailed(requestId, "This settings page is not bound to that agent.");
+        return;
+      }
+    }
+
     // A page that mounted before the child was ready read generation 0, and a
     // child restart moves the generation again. Publish the current context
     // before every action so the document can correct itself, but never use
     // this publication as permission to run an action tagged with an older
-    // generation: that would let a stale click authorize a write.
-    const context = deps.settings.context();
+    // generation: that would let a stale click authorize a write. The engine
+    // home travels with it too, or hearing this answer would retract the
+    // compaction section the page is drawing while the action runs.
+    const context = contextMessage(`${requestId}-context`);
 
-    post({
-      kind: "settings.context",
-      requestId: `${requestId}-context`,
-      scope: context.scope,
-      generation: context.generation,
-    });
+    post(context);
 
     const scoped =
       action === "readSession" ||

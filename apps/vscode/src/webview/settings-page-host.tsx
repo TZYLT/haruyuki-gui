@@ -262,6 +262,16 @@ type ActionWaiter = {
 /** How long one action may wait before the page gives up. */
 const ACTION_TIMEOUT_MS = 60_000;
 
+/** The answer of the page's compaction read, as the group's own contract states it. */
+type CompactionReadAnswer = Awaited<
+  ReturnType<NonNullable<SettingsPageActions["compaction"]>["readCompactionSettings"]>
+>;
+
+/** The answer of the page's compaction write. */
+type CompactionWriteAnswer = Awaited<
+  ReturnType<NonNullable<SettingsPageActions["compaction"]>["writeCompactionSettings"]>
+>;
+
 /** The fixed sentence a failed action returns. */
 const ACTION_FAILED = "The settings action failed.";
 
@@ -279,6 +289,7 @@ export function useSettingsBridge(): SettingsBridge {
   const [context, setContext] = useState<{
     readonly scope: SessionScope | null;
     readonly generation: number;
+    readonly compactionScope?: { readonly home: string; readonly generation: number };
   } | null>(null);
   const pending = useRef(new Map<string, ActionWaiter>());
   /**
@@ -336,7 +347,13 @@ export function useSettingsBridge(): SettingsBridge {
       event.stopImmediatePropagation();
 
       if (message.kind === "settings.context") {
-        setContext({ scope: message.scope, generation: message.generation });
+        setContext({
+          scope: message.scope,
+          generation: message.generation,
+          ...(message.compactionScope === undefined
+            ? {}
+            : { compactionScope: message.compactionScope }),
+        });
         return;
       }
 
@@ -408,8 +425,43 @@ export function useSettingsBridge(): SettingsBridge {
       },
     };
 
+    const secrets: NonNullable<SettingsPageActions["secrets"]> = {
+      readSecrets: (agentId) => settled("readSecretNames", { agentId }),
+      applySecrets: (batch) => settled("applySecrets", batch),
+    };
+    const experiments: NonNullable<SettingsPageActions["experiments"]> = {
+      readExperiments: () => settled("readExperiments", null),
+      setExperiment: (request) => settled("setExperiment", request),
+    };
+
+    // The compaction group travels through the same family; the host answers it
+    // locally because it is the process that holds the engine home. The page
+    // stamps every request with the scope it was given, and the host refuses a
+    // stamp that is not the live connection rather than resolving it silently.
+    // Its failure shape carries a code, so a rejected transport is folded into
+    // that shape instead of the generic settings failure.
+    const compaction: NonNullable<SettingsPageActions["compaction"]> = {
+      readCompactionSettings: async (request) => {
+        try {
+          return (await call("readCompactionSettings", request)) as CompactionReadAnswer;
+        } catch {
+          return { ok: false, failure: { phase: "read", code: "UNKNOWN", detail: ACTION_FAILED } };
+        }
+      },
+      writeCompactionSettings: async (request) => {
+        try {
+          return (await call("writeCompactionSettings", request)) as CompactionWriteAnswer;
+        } catch {
+          return { ok: false, failure: { phase: "save", code: "UNKNOWN", detail: ACTION_FAILED } };
+        }
+      },
+    };
+
     return {
       main,
+      secrets,
+      experiments,
+      compaction,
       recall: {
         read: async (scope, generation) => {
           if (generation !== generationRef.current) {
@@ -500,6 +552,9 @@ export function useSettingsBridge(): SettingsBridge {
       actions,
       scope: context?.scope ?? null,
       generation: context?.generation ?? 0,
+      ...(context?.compactionScope === undefined
+        ? {}
+        : { compactionScope: context.compactionScope }),
     },
     openNativeSetting: (key) => {
       void call("openNativeSetting", { key }).catch(() => undefined);
