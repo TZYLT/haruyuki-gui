@@ -47,6 +47,8 @@ import type {
   ChannelPool,
   CommandCall,
   CommandReply,
+  CommandRequest,
+  CommandResult,
   Endpoint,
   EngineEventFrame,
   EngineState,
@@ -242,6 +244,27 @@ export interface CommandServiceOptions {
 export interface CommandService {
   /** One command, answered with the dispatcher's three-arm reply. */
   invoke(call: CommandCall): Promise<CommandReply>;
+  /**
+   * One scoped request, written on the agent's own connection.
+   *
+   * This is the low-level sibling of {@link invoke} and exists for the one caller
+   * the dispatcher cannot serve: a runtime-declared mod command, whose answer is
+   * correlated by the caller's own request id. The dispatcher mints its own wire
+   * id and drops the engine frame, so a request sent through it cannot be
+   * attributed to the declaration it was run for. A request sent here keeps its
+   * exact id, body and runtime scope, and the channel answers with the engine's
+   * result instead of a command reply.
+   *
+   * What it refuses rather than guesses:
+   * - a request without a scope, because there is no agent connection to write on;
+   * - a request without a request id, because no answer could be attributed to it;
+   * - a request whose connection is replaced while it is out, because the answer
+   *   would then describe a link this process no longer owns.
+   *
+   * @param request the exact request to write, with the caller's request id
+   * @returns the engine's result, or a classified `NOT_CONNECTED`/`SEND_FAILED`
+   */
+  send(request: CommandRequest): Promise<CommandResult>;
   /** Whether a pool exists right now; `false` answers every invoke with a refusal. */
   readonly ready: boolean;
   /** Unsubscribe, close the pool and drop the mergers; idempotent. */
@@ -251,6 +274,21 @@ export interface CommandService {
 /** The refusal every path gives while there is no pool to send on. */
 function unavailable(): CommandReply {
   return { ok: false, code: "COMMAND_CHANNEL_UNAVAILABLE" };
+}
+
+/**
+ * The refusal a channel send gives when no live connection can be proven.
+ *
+ * `NOT_CONNECTED` rather than a thrown error: the engine client's contract makes
+ * every failure an answer, and the shared mod actions already tell this code
+ * apart from an engine refusal. The detail is a one-line English sentence for a
+ * log, never parsed into control flow.
+ *
+ * @param detail the measured fact, for a log
+ * @returns the classified failure arm of a channel result
+ */
+function sendUnavailable(detail: string): CommandResult {
+  return { ok: false, error: { code: "NOT_CONNECTED", detail } };
 }
 
 /**
@@ -285,7 +323,7 @@ function terminalEventFrame(change: MergerChange): Frame | null {
  * @returns the service; pool creation happens later, on the engine's `ready`
  */
 export function createCommandService(options: CommandServiceOptions): CommandService {
-  const { engine, send, onMergerChange, onContentChange } = options;
+  const { engine, send: sendFrame, onMergerChange, onContentChange } = options;
   const log = options.log ?? ((): void => undefined);
   // The default factory is the real one *with this service's close hook*: the
   // per-agent close is reported by the channel, and the channel is built here, so
@@ -327,7 +365,7 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
       // The only producer output in this version: terminal slices go straight to
       // the bridge, which renumbers them. The merger owns ordering and splitting,
       // the sender owns sequencing.
-      onFrame: (frame) => send(frame),
+      onFrame: (frame) => sendFrame(frame),
     });
 
     mergers.set(agentId, merger);
@@ -432,7 +470,7 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
         // renderer needs today, and nothing about it depends on C2.
         for (const change of changes) {
           const frame = terminalEventFrame(change);
-          if (frame !== null) send(frame);
+          if (frame !== null) sendFrame(frame);
         }
 
         // Then the consumer that reads every change for its own state. It runs
@@ -596,6 +634,91 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
     return dispatcher.invoke(call);
   }
 
+  /**
+   * Write one scoped request on the agent's own channel, with its exact request id.
+   *
+   * The channel is resolved the way every command path resolves one -- through
+   * `channelFor`, so the subscription is installed in the same place -- but the
+   * request is handed to `Channel.send` directly. Going through the dispatcher
+   * would rewrite the wire id, and an answer carrying a different id is exactly
+   * what the shared mod actions must report as unattributed rather than completed.
+   *
+   * The capture is the connection fence: the pool that owned the channel before
+   * the write is compared with the pool after it. A replacement means the engine
+   * handover detached the old one while the request was out, so the answer
+   * describes bytes on a link this process no longer owns and is answered as
+   * `NOT_CONNECTED` instead of being reported as the new link's outcome. Nothing
+   * is retried, replayed or re-issued against the replacement.
+   *
+   * @param request the exact request the caller built
+   * @returns the engine's result, or a classified failure that proves nothing ran
+   */
+  async function send(request: CommandRequest): Promise<CommandResult> {
+    if (disposed || pool === null) {
+      return sendUnavailable("no engine connection is attached, so nothing was sent.");
+    }
+
+    const runtime = request.runtime;
+
+    if (
+      runtime === undefined ||
+      typeof runtime.agent_id !== "string" ||
+      runtime.agent_id === "" ||
+      typeof runtime.conversation_id !== "string" ||
+      runtime.conversation_id === ""
+    ) {
+      return sendUnavailable(
+        "the request names no agent and conversation, so there is no runtime connection to send it on.",
+      );
+    }
+
+    // The caller's id is the whole attribution: without it, the answer cannot be
+    // matched to this request, so refusing before the write is the only honest
+    // answer. The request is never rewritten to carry a fresh one.
+    if (typeof request.requestId !== "string" || request.requestId === "") {
+      return sendUnavailable(
+        "the request carries no request id, so no answer could be attributed to it; nothing was sent.",
+      );
+    }
+
+    const captured = pool;
+    const agentId = runtime.agent_id;
+    const channel = channelFor(agentId, runtime.conversation_id);
+
+    if (channel === undefined) {
+      return sendUnavailable("no live channel is available for the agent this request names.");
+    }
+
+    let result: CommandResult;
+
+    try {
+      result = await channel.send(request);
+    } catch {
+      // The engine client's contract says a send resolves; a throw is a wiring
+      // fault, and the request may have left. `SEND_FAILED` keeps that ambiguity
+      // visible instead of turning it into a clean refusal.
+      log("COMMAND_SEND_FAILED", { agentId });
+
+      return {
+        ok: false,
+        error: {
+          code: "SEND_FAILED",
+          detail: "the channel threw instead of answering; whether the request left is unknown.",
+        },
+      };
+    }
+
+    if (disposed || pool !== captured) {
+      log("COMMAND_SEND_CONNECTION_MOVED", { agentId });
+
+      return sendUnavailable(
+        "the engine connection was replaced while the request was in flight, so its answer belongs to a link that no longer exists.",
+      );
+    }
+
+    return result;
+  }
+
   function dispose(): void {
     if (disposed) return;
 
@@ -613,6 +736,7 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
 
   return {
     invoke,
+    send,
     get ready() {
       return !disposed && pool !== null;
     },

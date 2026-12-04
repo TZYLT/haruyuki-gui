@@ -13,7 +13,14 @@
 import type { IpcMain } from "electron";
 
 import type { Frame } from "@haruyuki/protocol";
-import type { CommandCall, CommandReply, MergerChange } from "@haruyuki/core";
+import type {
+  CommandCall,
+  CommandReply,
+  CommandRequest,
+  CommandResult,
+  MergerChange,
+  ModCommandEngineFacts,
+} from "@haruyuki/core";
 
 import { createCommandService, type CommandService } from "./service.js";
 import { registerCommandIpc, type CommandAuthorize } from "./register.js";
@@ -124,6 +131,29 @@ export interface CommandLifecycle {
    * of a second one owned by each caller.
    */
   invoke(call: unknown): Promise<CommandReply>;
+  /**
+   * Send one scoped request on the current engine's agent connection.
+   *
+   * The narrow sibling of {@link invoke} for the routes that need the engine's
+   * own result correlated by the caller's request id (a runtime-declared mod
+   * command, for one). The same reasoning applies as on
+   * {@link CommandService.send}: the channel's id is preserved, and a request
+   * whose connection moved while it was out is refused rather than attributed to
+   * the new link.
+   *
+   * Answered with {@link COMMAND_SEND_UNAVAILABLE} when no engine has been
+   * handed over yet, so a route registered before the runtime is up still has one
+   * classified refusal instead of a missing handler.
+   */
+  send(request: CommandRequest): Promise<CommandResult>;
+  /**
+   * The live engine facts a mod command route reads.
+   *
+   * Built once for the app lifetime, because the route that consumes it is
+   * registered once; every member resolves the current host at call time so a
+   * handover or a reconnect is seen and not remembered.
+   */
+  readonly engineFacts: ModCommandEngineFacts;
   /** Remove the IPC handler, then dispose the service; idempotent. */
   dispose(): void;
 }
@@ -146,9 +176,41 @@ export const COMMAND_UNAVAILABLE: CommandReply = {
   code: "COMMAND_CHANNEL_UNAVAILABLE",
 };
 
+/**
+ * The refusal a channel send gives before any engine has been handed over.
+ *
+ * Exported for the same reason as {@link COMMAND_UNAVAILABLE}: a route that
+ * exists from app start must answer with one classified value rather than reach
+ * through a lifecycle that has no service yet. Frozen because it is handed to
+ * callers that serialize it and must not be able to make every later refusal
+ * carry their edit.
+ */
+export const COMMAND_SEND_UNAVAILABLE: CommandResult = Object.freeze({
+  ok: false,
+  error: Object.freeze({
+    code: "NOT_CONNECTED",
+    detail: "no engine connection is attached yet, so nothing was sent.",
+  }),
+});
+
 /** Wire the command channel and its per-engine service. */
 export function createCommandLifecycle(options: CommandLifecycleOptions): CommandLifecycle {
   let service: CommandService | null = null;
+  /** The current host, so the engine facts read the engine that is live now. */
+  let host: EngineHost | null = null;
+
+  /**
+   * The facts a mod command route reads.
+   *
+   * One object for the app lifetime rather than one per engine: the route is
+   * registered once, and every read reaches through `host` to the engine of the
+   * moment. A captured `Engine` would keep answering for a handover that already
+   * happened.
+   */
+  const engineFacts: ModCommandEngineFacts = {
+    ready: () => host?.engine.state === "ready",
+    appServerInfo: () => host?.engine.appServerInfo ?? null,
+  };
 
   const disposeIpc = registerCommandIpc({
     ipc: options.ipc,
@@ -159,7 +221,7 @@ export function createCommandLifecycle(options: CommandLifecycleOptions): Comman
   let disposed = false;
 
   return {
-    onHost(host) {
+    onHost(next) {
       if (disposed) return;
 
       // Before the previous service is torn down and before the new one exists:
@@ -168,8 +230,9 @@ export function createCommandLifecycle(options: CommandLifecycleOptions): Comman
       options.onHostBegin?.();
 
       service?.dispose();
+      host = next;
       service = createCommandService({
-        engine: host.engine,
+        engine: next.engine,
         send: options.send,
         ...(options.log === undefined ? {} : { log: options.log }),
         ...(options.onMergerChange === undefined ? {} : { onMergerChange: options.onMergerChange }),
@@ -185,6 +248,10 @@ export function createCommandLifecycle(options: CommandLifecycleOptions): Comman
     invoke(call) {
       return invokeOrRefuse(service, call);
     },
+    send(request) {
+      return service === null ? Promise.resolve(COMMAND_SEND_UNAVAILABLE) : service.send(request);
+    },
+    engineFacts,
     dispose() {
       if (disposed) return;
 
@@ -192,6 +259,7 @@ export function createCommandLifecycle(options: CommandLifecycleOptions): Comman
       disposeIpc();
       service?.dispose();
       service = null;
+      host = null;
 
       // Last, and once: the service is already gone, so the rest of the shell
       // cannot see a half-disposed command path. `disposed` above is what makes
