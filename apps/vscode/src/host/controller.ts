@@ -17,17 +17,19 @@ import { decideHomeSelection, type HomeDiscovery } from "@haruyuki/core/engine";
 
 import { createPageLink, type ConversationPageLinkDeps } from "./page-link.js";
 import { createPagePosters } from "./page-posters.js";
-import { createSettingsLink, type SettingsPanelDeps } from "./settings-panel.js";
+import { createSettingsLink } from "./settings-panel.js";
+import { createSettingsSession } from "./settings-origin.js";
+import { withConversationSettings } from "./conversation-settings-link.js";
+import { createControllerSettingsDeps } from "./controller-settings-deps.js";
+import { createCompactionSettingsDispatch } from "./compaction-settings-dispatch.js";
 import { createSettingsBackend } from "./settings-backend.js";
 import { canonicalHomeKey, createFirstTierBank } from "./settings-first-tier.js";
 import { createTierVerifier } from "./settings-tier-verify.js";
 import { createConversationChannel } from "./conversation-channel.js";
 import { createHomeScopedChat, createHomeScopedFeed } from "./home-scoped-chat.js";
 import { createConversationFeed } from "./conversation-feed.js";
-import { abortPanelTurn } from "./panel-abort.js";
-import { createPanelChat, type PanelChat } from "./panel-chat.js";
+import { createControllerChats } from "./controller-chats.js";
 import { createPanelDrafts } from "./panel-drafts.js";
-import { createPanelSender, type PanelCommandInvoker } from "./conversation-send.js";
 import {
   CoreProcessHost,
   type CoreHost,
@@ -65,11 +67,17 @@ import {
   createBindFence,
   createSettingsCoordinator,
   selectedConversation,
-  type SettingsScope,
 } from "./settings-coordinator.js";
 import { createSecureInboundAnswerer } from "./secrets.js";
 import { createWorkspaceActionFence } from "./workspace-conversation-action-fence.js";
 import { createWorkspaceRuntime } from "./workspace-runtime.js";
+import { controllerConversationCommands } from "./controller-conversation-commands.js";
+import {
+  createCoreModCommandAsk,
+  createPanelModCommandWiring,
+} from "./panel-mod-command-wiring.js";
+import { clearSupportOf, decideLocalClear } from "./local-backend-clear.js";
+import type { CoreStatusSnapshot } from "../core/ipc.js";
 
 export type {
   Controller,
@@ -196,6 +204,11 @@ export function createController(options: ControllerOptions): WorkspaceControlle
       secureInbound: answerSecret,
     });
 
+  // Mod reads and runs use the child's live catalog and engine connection.
+  const modCommands = createPanelModCommandWiring(createCoreModCommandAsk(core), (code, detail) =>
+    log.event(code, detail),
+  );
+
   // Which conversation the panel shows: one resolution per ready child.
   const conversation = createConversationFeed({
     invoke: (call) => core.invoke(call),
@@ -232,73 +245,36 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     () => settings.context().generation,
   );
 
-  function makeChat(target: PageTarget | null): PanelChat {
-    return createPanelChat({
-      sender: createPanelSender({
-        invoke: (call) => core.invoke(call),
-        firstTier,
-        verifyMode,
-        fence: bindFence,
-      }),
-      knownPair: () => target ?? conversation.identity,
-      boundHome: {
-        capture: () => servedHome(),
-        current: (token) => token === servedHome(),
-      },
-      ...(target !== null ? {} : { adopt: conversation.adopt }),
-      abort: (conversationId, agentId) =>
-        abortPanelTurn(
-          (call: Parameters<PanelCommandInvoker>[0]) => core.invoke(call),
-          conversationId,
-          (code, detail) => log.event(code, detail),
-          agentId,
-        ),
-      drafts,
-      draftScope: ({ agentId }) => ({ home: servedHome(), agentId }),
-      log: (code, detail) => log.event(code, detail),
-    });
-  }
-  let primaryChat = makeChat(null);
-  const selectedChats = new Map<string, PanelChat>();
-
-  function chatFor(target: PageTarget | null): PanelChat {
-    const primary = conversation.identity;
-    if (
-      target === null ||
-      (target.agentId === primary?.agentId && target.conversationId === primary.conversationId)
-    ) {
-      return primaryChat;
-    }
-
-    const key = JSON.stringify([target.agentId, target.conversationId]);
-    const chat = selectedChats.get(key) ?? makeChat(target);
-    selectedChats.set(key, chat);
-    return chat;
-  }
+  // Every chat this controller hands out, replaced together when the child it
+  // was bound to goes away. See `./controller-chats.js` for the sharing rule.
+  const chats = createControllerChats({
+    invoke: (call) => core.invoke(call),
+    firstTier,
+    verifyMode,
+    fence: bindFence,
+    conversation,
+    servedHome,
+    drafts,
+    log: (code, detail) => log.event(code, detail),
+  });
 
   let phase: Phase = "idle";
   let starting: Promise<void> | null = null;
 
-  let explicitConversation: SettingsScope | null = null;
+  /** The settings page's subject: the conversation pane it was opened from. */
+  const settingsSession = createSettingsSession({
+    connection: workspaceConnection,
+    canonicalHome: canonicalHomeKey,
+    windowIdentity: () => conversation.identity,
+    unavailable: () => homeTransition || homeWithoutLiveCore,
+    notify: () => settings.notify(),
+  });
 
   const settings = createSettingsCoordinator({
     core,
-    identity: () =>
-      homeTransition || homeWithoutLiveCore
-        ? null
-        : (explicitConversation ?? conversation.identity),
+    identity: settingsSession.identity,
     prefs,
   });
-
-  function selectSettingsTarget(next: SettingsScope | null): void {
-    if (
-      next?.agentId === explicitConversation?.agentId &&
-      next?.conversationId === explicitConversation?.conversationId
-    )
-      return;
-    explicitConversation = next;
-    settings.notify();
-  }
 
   /** Whether a child is running; `phase` only records that a start was attempted. */
   let coreStarted = false;
@@ -331,6 +307,13 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     log,
   });
 
+  // Check the page's compaction scope against the current workspace connection.
+  const compaction = createCompactionSettingsDispatch({
+    source: workspace,
+    agentId: () => settings.context().scope?.agentId ?? null,
+    log: (code, detail) => log.event(code, detail),
+  });
+
   /** Tell every open page's document; nothing happens while none is open. */
   const postStatus = (message: StatusMessage): void => {
     lastStatus = message;
@@ -361,6 +344,8 @@ export function createController(options: ControllerOptions): WorkspaceControlle
    * which for a refused start is never.
    */
   let lastStatus: StatusMessage | null = null;
+  /** The child's last status snapshot, for the `/clear` proof; read when asked. */
+  let lastCoreStatus: CoreStatusSnapshot | undefined;
 
   const start = createControllerStart({
     options: {
@@ -423,7 +408,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     const state = options.status.state;
     return {
       home: canonicalHomeKey(activeHome),
-      generation: settings.context().generation,
+      generation: settings.generation(),
       phase: homeTransition || (state === "connected" && !coreStarted) ? "starting" : state,
       ...(homeTransition || detail === undefined ? {} : { detail }),
     };
@@ -475,37 +460,22 @@ export function createController(options: ControllerOptions): WorkspaceControlle
   );
 
   settingsBackend.currentHome = () => servedHome();
+  // The same cell the page's scope comes from, so a stale pane cannot stamp a
+  // live connection the page is not looking at.
+  settingsBackend.compactionScope = () => settingsSession.compactionScope();
   settingsBackend.createdAgent = (id, home) => firstTiers.forHome(home ?? servedHome()).add(id);
   settingsBackend.permissionModeLocked = async (id) =>
     (await firstTiers.forHome(servedHome()).state(id)) !== "configured";
   settingsBackend.conversationAvailable = () => !homeTransition && phase !== "closed";
 
-  const pickHomeDirectory = options.editor?.pickHomeDirectory?.bind(options.editor);
-  const confirmHome = options.editor?.confirmHome?.bind(options.editor);
-
-  const settingsDeps: SettingsPanelDeps = {
+  const settingsDeps = createControllerSettingsDeps({
     settings: settingsBackend,
     notices: settings.notices,
-    actions: {
-      inspectHomes: (pickedHome) => {
-        if (settingsActions === null) {
-          return Promise.reject(new Error("the settings panel is not ready"));
-        }
-
-        return settingsActions.inspectHomes(pickedHome);
-      },
-      selectHome: (home) => {
-        if (settingsActions === null) {
-          return Promise.reject(new Error("the settings panel is not ready"));
-        }
-
-        return settingsActions.selectHome(home);
-      },
-    },
-    ...(pickHomeDirectory === undefined ? {} : { pickDirectory: pickHomeDirectory }),
-    ...(confirmHome === undefined ? {} : { confirmHome }),
+    compaction,
+    actions: () => settingsActions,
+    editor: options.editor,
     log,
-  };
+  });
 
   /** The two directions for one page's panel, installed the moment it exists. */
   const link: PanelLinkFactory = (concrete, pageId, instanceKey, params): PanelLink => {
@@ -537,7 +507,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
               log: (code, detail) => log.event(code, detail),
             }),
           );
-    return createPageLink(
+    const conversationLink = createPageLink(
       {
         core,
         conversation: feed,
@@ -549,9 +519,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
         publishDisplayPrefs,
         lastStatus: () => lastStatus,
         rememberStatus: (message) => {
-          // The shared replay cell is what a page opened later is told on
-          // arrival. The last page to speak wins, which is what "the status
-          // bar's word" means.
+          // Replay the latest status when a page opens.
           lastStatus = message;
         },
         handleAction: start.handleAction,
@@ -565,14 +533,22 @@ export function createController(options: ControllerOptions): WorkspaceControlle
                   : null,
               actionFence,
               reloadSync,
+              commands: modCommands.join(
+                controllerConversationCommands({
+                  core,
+                  conversation: feed,
+                  status: () => lastCoreStatus,
+                  current: options.conversationCommands,
+                }),
+              ),
               modelSync: windowSyncs.model,
               writable: () => concrete.active !== false,
             } satisfies ConversationPageLinkDeps)),
         chat: createHomeScopedChat(() => servedHome(), pageHome, {
-          send: (text, attachments) => chatFor(target).send(text, attachments),
-          stop: () => chatFor(target).stop(),
-          readDraft: () => chatFor(target).readDraft(),
-          writeDraft: (text) => chatFor(target).writeDraft(text),
+          send: (text, attachments) => chats.chatFor(target).send(text, attachments),
+          stop: () => chats.chatFor(target).stop(),
+          readDraft: () => chats.chatFor(target).readDraft(),
+          writeDraft: (text) => chats.chatFor(target).writeDraft(text),
         }),
       },
       { announcementOf: bridgeAnnouncementOf, applyDisplayPrefsChange, actionOf },
@@ -580,14 +556,18 @@ export function createController(options: ControllerOptions): WorkspaceControlle
       pageId,
       instanceKey,
     );
+
+    // A conversation document asks the settings family too, under the page's link.
+    return withConversationSettings(conversationLink, settingsDeps, concrete, options.editor);
   };
 
   /** One status snapshot from the child, to both sinks. */
   const onStatus: StatusListener = (snapshot) => {
+    lastCoreStatus = snapshot;
+
     if (snapshot.phase === "failed") {
       coreStarted = false;
-      primaryChat = makeChat(null);
-      selectedChats.clear();
+      chats.reset();
     }
 
     // A stopped child is gone too. It is not a failure the user must see, but
@@ -634,6 +614,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     postStatus({
       kind: "status",
       phase: options.status.state,
+      clear: clearSupportOf(decideLocalClear(lastCoreStatus)),
       ...(failure === undefined ? {} : { failure }),
     });
   };
@@ -655,7 +636,9 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     panelHost: () => (panel ??= options.createPanel(link)),
     openConversationSettings(home, agentId, conversationId) {
       if (homeTransition || isClosed() || home !== workspace.connection().home) return;
-      selectSettingsTarget({ agentId, conversationId });
+
+      // The band names one conversation in this home, already checked live.
+      settingsSession.follow({ home, agentId, conversationId });
       controllerHandle.open("settings");
     },
 
@@ -765,8 +748,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
 
             // A new child resolves its own conversation. Drop the old pair's chat
             // and any receipt that was waiting on the old command channel.
-            primaryChat = makeChat(null);
-            selectedChats.clear();
+            chats.reset();
             windowSyncs.failAll();
           }
 
@@ -831,12 +813,10 @@ export function createController(options: ControllerOptions): WorkspaceControlle
 
           activeHome = target;
 
-          // The old panels were opened against the previous home's agent ids. Drop
-          // their targets; a later send must re-resolve instead of binding an id
-          // the new engine may reuse for a different agent.
-          explicitConversation = null;
-          selectedChats.clear();
-          primaryChat = makeChat(null);
+          // The old panels were opened against the previous home's agent ids; the
+          // settings subject was captured in that home and is dropped with them.
+          settingsSession.clear();
+          chats.reset();
 
           // A close that landed while the trial child was booting must not let this
           // method write a setting into a shell that is already going away.
@@ -921,8 +901,27 @@ export function createController(options: ControllerOptions): WorkspaceControlle
       // selection and status.
       if (homeTransition && pageId === "conversation") return;
 
-      if (pageId === "conversation") selectSettingsTarget(selectedConversation(params));
       const host = controllerHandle.panelHost();
+
+      // A conversation opened on an explicit pair is that pair's page; one opened
+      // with no pair is the window's, which is the settings fallback.
+      if (pageId === "conversation") {
+        const pair = selectedConversation(params);
+
+        // A tab opened while the stored home is loading must not capture the default.
+        const home = workspaceConnection().phase === "connected" ? servedHome() : undefined;
+
+        settingsSession.follow(
+          pair === null ? null : { ...(home === undefined ? {} : { home }), ...pair },
+        );
+      } else if (pageId === "settings") {
+        // The pane the request came from is the subject. Read before the settings
+        // tab is created, because creating it moves the active tab.
+        const pane = host.activeConversationScope?.() ?? null;
+
+        if (pane !== null) settingsSession.follow(pane);
+      }
+
       const openHome = pageId === "conversation" || pageId === "context" ? servedHome() : undefined;
 
       host.open(pageId, params, column, openHome);

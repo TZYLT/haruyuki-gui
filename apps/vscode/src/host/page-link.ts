@@ -51,6 +51,9 @@ import { createTopicChannel } from "./topic-channel.js";
 import { createPanelSessionChannel } from "./session-channel.js";
 import { createUsageChannel } from "./usage-channel.js";
 import type { CoreHost } from "./core-host.js";
+import { createLinkDraftConsumption } from "./draft-consumption-wiring.js";
+import { connectPageAvailableSkills, createPageFrameTap } from "./page-available-skills.js";
+import { createDraftPageChannel } from "./draft-page-channel.js";
 import type { DraftActivation, DraftReader, PanelDraftSync } from "./draft-sync.js";
 import { createPageLinkActions } from "./page-link-actions.js";
 import type { WorkspaceActionFence } from "./workspace-conversation-action-fence.js";
@@ -62,13 +65,7 @@ import type { DisplayPrefsPublished, StatusMessage } from "./panel-messages.js";
 import { createModelChannel } from "./model-channel.js";
 import type { PanelModelSync } from "./model-sync.js";
 import { reloadStateOf, type PanelReloadSync } from "./reload-sync.js";
-import {
-  isKind,
-  readDraftRead,
-  readDraftWrite,
-  readSendCallId,
-  readSendRequest,
-} from "./chat-messages.js";
+import { isKind, readSendCallId, readSendRequest } from "./chat-messages.js";
 
 /** What the assembly hands over; none of it belongs to one page. */
 export interface PageLinkDeps {
@@ -166,7 +163,13 @@ export interface PageLinkDeps {
 /** Checks the conversation-only dependencies added through a conditional spread. */
 export type ConversationPageLinkDeps = Pick<
   PageLinkDeps,
-  "draftSync" | "draftActivation" | "actionFence" | "reloadSync" | "modelSync" | "writable"
+  | "draftSync"
+  | "draftActivation"
+  | "actionFence"
+  | "reloadSync"
+  | "modelSync"
+  | "writable"
+  | "commands"
 >;
 
 /** The two message readers this module needs, injected for the same reason. */
@@ -230,6 +233,32 @@ export function createPageLink(
     ...(deps.draftActivation === undefined ? {} : { activation: deps.draftActivation }),
   };
   const undraft = deps.draftSync?.connect(draftReader);
+
+  // The draft half of the page's chat vocabulary: the mirror when this build has
+  // one, the engine's own store when it does not, and an answer to every ask.
+  const draftChannel = createDraftPageChannel({
+    post,
+    closed: () => closed,
+    identity: () => deps.conversation.identity,
+    writable: () => deps.writable?.() !== false,
+    ...(deps.draftSync === undefined ? {} : { draftSync: deps.draftSync, draftReader }),
+    ...(deps.chat === undefined ? {} : { chat: deps.chat }),
+  });
+
+  // A navigating command consumes the draft it was typed into, and only this
+  // side still knows that draft once the document that typed it is gone.
+  const draftConsumption =
+    deps.draftSync === undefined || deps.draftActivation === undefined
+      ? null
+      : createLinkDraftConsumption({
+          host: deps.links,
+          instance: slot,
+          sync: deps.draftSync,
+          identity: () => deps.conversation.identity,
+          activation: deps.draftActivation,
+          active: () => deps.writable?.() !== false,
+          log: (code, detail) => deps.log.event(code, detail),
+        });
 
   // The reload receipt this document listens for. Connected before anything can
   // post, so a document opened while a reload is running is told so on arrival
@@ -299,7 +328,13 @@ export function createPageLink(
 
   // 2. The frames, subscribed before the child is ever started -- the
   //    constraint this whole path exists for.
-  const forwarder = createFrameForwarder({ host: deps.core, outbox, log: pathLog });
+  const frames = createPageFrameTap(deps.core);
+  const forwarder = createFrameForwarder({ host: frames.port, outbox, log: pathLog });
+
+  // The skills reading this document shows: one subscription per binding, read
+  // through the child's session channel and posted as its own frame. Bound on the
+  // document's announcement, released with the link.
+  const skills = connectPageAvailableSkills({ ...deps, frames, log: pathLog }, post);
 
   // 3. The page's own messages, answered over the same core and outbox.
   const commandPath = createCommandPath({
@@ -484,6 +519,10 @@ export function createPageLink(
    * still owes its ask an answer.
    */
   function chat(raw: unknown): void {
+    // The draft family answers its own messages -- including the reads it cannot
+    // pair -- before the send half reads the same message as something else.
+    if (draftChannel.receive(raw)) return;
+
     const send = readSendRequest(raw);
 
     if (send?.kind === "refused") {
@@ -572,55 +611,6 @@ export function createPageLink(
       actions.stopTurn();
 
       return;
-    }
-
-    if (isKind(raw, "draft.read")) {
-      const ask = readDraftRead(raw);
-
-      // A read this host cannot name is a read it cannot answer: the page pairs
-      // answers by name, so a text posted here would land in whichever slot the
-      // page happens to be waiting on. The failure shape is the honest answer --
-      // no text, so the page keeps its slot unread and can ask again.
-      if (ask === null) {
-        post({ kind: "draft.read.result" });
-
-        return;
-      }
-
-      const target = deps.conversation.identity;
-      const reading =
-        deps.draftSync === undefined
-          ? deps.chat?.readDraft()
-          : deps.draftSync.read(target, draftReader);
-      // Every answer names the ask it belongs to, including the one that could
-      // not be answered: a document can have two reads in flight across a
-      // re-bind, and an answer that arrived after the reader moved on must be
-      // recognizable as the old ask's rather than taken for the new one's.
-      void reading
-        ?.then((text) => {
-          if (!closed) post({ kind: "draft.read.result", requestId: ask.requestId, text });
-        })
-        .catch(() => {
-          if (!closed) post({ kind: "draft.read.result", requestId: ask.requestId });
-        });
-
-      return;
-    }
-
-    const draft = readDraftWrite(raw);
-
-    if (draft !== null && deps.writable?.() !== false) {
-      if (deps.draftSync !== undefined) {
-        const target = deps.conversation.identity;
-        if (target !== null) deps.draftSync.update(target, draft.text, draftReader);
-        return;
-      }
-
-      void deps.chat?.writeDraft(draft.text).catch(() => {
-        // A draft that cannot be written is a lost draft, not a lost message: the
-        // reader still has it on screen, and a second failure notice would bury
-        // the one that matters.
-      });
     }
   }
 
@@ -722,7 +712,16 @@ export function createPageLink(
       return true;
     }
 
+    if (deps.writable?.() === false) {
+      answer(run.nonce, run.bindingNonce, {
+        ok: false,
+        code: "REJECTED",
+        detail: "the panel is not active",
+      });
+      return true;
+    }
     runningCommands.add(run.nonce);
+    draftConsumption?.begin({ nonce: run.nonce, path: run.path });
 
     let settled: Promise<CommandReply>;
 
@@ -745,10 +744,12 @@ export function createPageLink(
     void settled.then(
       (reply) => {
         runningCommands.delete(run.nonce);
+        draftConsumption?.settle(run.nonce, reply);
         answer(run.nonce, run.bindingNonce, reply);
       },
       () => {
         runningCommands.delete(run.nonce);
+        draftConsumption?.settle(run.nonce, null);
         answer(run.nonce, run.bindingNonce, {
           ok: false,
           code: "NOT_CONNECTED",
@@ -866,6 +867,14 @@ export function createPageLink(
         // reach: first load, reload and reveal all arrive here.
         deps.publishDisplayPrefs();
         conversationChannel.publish();
+
+        // The state after the pair it is filed under: a document that hears the
+        // skills before it knows which conversation it shows would have to hold
+        // them until it is told. This is the first copy a fresh document gets,
+        // and the host does not repeat it until something changes, so the order
+        // is what keeps the first frame from arriving behind the binding it
+        // cannot be read without.
+        skills.bind();
       }
 
       // The one message here that changes a file this host owns: the reader
@@ -914,6 +923,7 @@ export function createPageLink(
     dispose(): void {
       closed = true;
       undraft?.();
+      void draftConsumption?.close();
       unreload?.();
 
       // This document's own in-flight attempts, and only those: it is the link that
@@ -946,6 +956,7 @@ export function createPageLink(
       deps.statusPosters.drop(pageId, instanceKey, mine);
       deps.prefsPosters.drop(pageId, instanceKey, post);
 
+      skills.dispose();
       forwarder.dispose();
       commandPath.dispose();
       conversationChannel.dispose();
