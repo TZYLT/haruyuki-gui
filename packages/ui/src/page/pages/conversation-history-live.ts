@@ -1,5 +1,6 @@
 import type { Block } from "@haruyuki/protocol";
 import { groupByMessage } from "../message/grouping.js";
+import { NO_BLOCK_IDS } from "../live-commit-boundary.js";
 
 function sameBody(left: Block, right: Block | undefined): boolean {
   if (right === undefined || left.role !== "user" || right.role !== "user") return false;
@@ -44,4 +45,52 @@ export function storedUserEchoes(
       echoes.add(echo.messageId);
   }
   return echoes;
+}
+
+/**
+ * Merge the history and the live turn into one list.
+ *
+ * A live block whose id already exists replaces it where it stands; anything new
+ * is appended. Appending a replacement would draw the same paragraph twice, once
+ * as history and once as it grows.
+ *
+ * @param history the blocks read from the engine
+ * @param live the blocks of the turn in flight
+ * @param superseded the live ids a committed compaction's own read replaced; a
+ *   block whose id is here and absent from `history` is dropped instead of
+ *   appended. Blocks outside this set are always kept, so an answer that is still
+ *   arriving, or one a second pane sent after the commit, survives the merge.
+ * @returns one list in reading order
+ */
+export function mergeBlocks(
+  history: readonly Block[],
+  live: readonly Block[],
+  superseded: ReadonlySet<string> = NO_BLOCK_IDS,
+): readonly Block[] {
+  if (live.length === 0) return history;
+  // Nothing read yet: the live turn is the whole list, but a block a commit's
+  // read has replaced is still gone -- the reader sent it, the fold rewrote it.
+  if (history.length === 0) {
+    return superseded.size === 0 ? live : live.filter((block) => !superseded.has(block.id));
+  }
+
+  const byId = new Map(live.map((block) => [block.id, block] as const));
+  const merged: Block[] = [];
+
+  for (const block of history) merged.push(byId.get(block.id) ?? block);
+
+  const seen = new Set(history.map((block) => block.id));
+  const echoes = storedUserEchoes(history, live);
+
+  for (const block of live) {
+    if (seen.has(block.id) || echoes.has(block.messageId)) continue;
+    // A block the authoritative history has since replaced: it is not in the
+    // list, but keeping the live copy would draw the same sentence again or
+    // resurrect a message the fold removed.
+    if (superseded.has(block.id)) continue;
+
+    merged.push(block);
+  }
+
+  return merged;
 }

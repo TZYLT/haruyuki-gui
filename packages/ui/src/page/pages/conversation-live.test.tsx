@@ -581,7 +581,7 @@ describe("commands from the conversation page", () => {
     expect(shell.sent).toEqual([]);
   });
 
-  it("offers one explicit message send for an unknown command", async () => {
+  it("keeps an unknown command editable without a message send action", async () => {
     const shell = transport({ readDraft: () => Promise.resolve("/compactx") });
     mount({ transport: shell.value });
     await waitFor(() => expect(screen.getByDisplayValue("/compactx")).toBeTruthy());
@@ -589,8 +589,8 @@ describe("commands from the conversation page", () => {
 
     expect(screen.getByText("未知命令")).toBeTruthy();
     expect(shell.sent).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "按普通消息发送" }));
-    expect(shell.sent).toEqual(["/compactx"]);
+    expect(screen.queryByRole("button", { name: "按普通消息发送" })).toBeNull();
+    expect(screen.getByDisplayValue("/compactx")).toBeTruthy();
   });
 
   it("shows a real reload receipt and preserves edits made after submission", async () => {
@@ -703,7 +703,7 @@ describe("reload state for two panes", () => {
     expect(mirror.getByText("Reload completed.")).toBeTruthy();
     expect(other.queryByText("Reload completed.")).toBeNull();
     expect(within(screen.getByTestId("conv-b:true")).queryByText("Reload completed.")).toBeNull();
-    expect(share.get("conv-a")).toBe("");
+    expect(share.get("conv-a")).toBe("/reload");
     expect(share.get("conv-b")).toBe("draft B");
   });
 });

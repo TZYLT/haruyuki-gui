@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react";
 
 import { useT } from "../../i18n/index.js";
 import type {
@@ -13,6 +13,7 @@ interface Props {
   readonly model: ConversationModelTransport;
   readonly legacy: boolean;
   readonly locked: boolean;
+  readonly request?: { readonly complete: () => void } | null;
 }
 
 function selectionOf(
@@ -31,7 +32,7 @@ function selectionOf(
   };
 }
 
-export function ConversationModelPicker({ model, legacy, locked }: Props): ReactElement {
+export function ConversationModelPicker({ model, legacy, locked, request }: Props): ReactElement {
   const t = useT();
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -46,6 +47,8 @@ export function ConversationModelPicker({ model, legacy, locked }: Props): React
   const [readRevision, setReadRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const listTicket = useRef(0);
+  const lastRequest = useRef(request);
+  const activeRequest = useRef<Props["request"]>(null);
 
   useEffect(() => {
     let live = true;
@@ -78,11 +81,13 @@ export function ConversationModelPicker({ model, legacy, locked }: Props): React
     if (!open) return;
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Node && root.current?.contains(event.target) !== true) {
+        activeRequest.current = null;
         setOpen(false);
       }
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      activeRequest.current = null;
       setOpen(false);
       trigger.current?.focus();
     };
@@ -117,7 +122,7 @@ export function ConversationModelPicker({ model, legacy, locked }: Props): React
   const effortName = (value: ModelEffort | null) =>
     value === null ? t("page.conversation.model.defaultEffort") : effortLabels[value];
 
-  const load = () => {
+  const load = useCallback(() => {
     const ticket = ++listTicket.current;
     setCatalogue(null);
     setError(null);
@@ -126,10 +131,26 @@ export function ConversationModelPicker({ model, legacy, locked }: Props): React
       if (reply.ok) setCatalogue(reply.value);
       else setError(reply.reason);
     });
-  };
+  }, [model]);
+
+  const showPicker = useCallback(() => {
+    setHandle(current?.handle ?? "");
+    setEffort(current?.effort ?? null);
+    setOpen(true);
+    load();
+  }, [current, load]);
+
+  useEffect(() => {
+    if (request === lastRequest.current) return;
+    lastRequest.current = request;
+    if (request === null || request === undefined || locked || pending) return;
+    activeRequest.current = request;
+    showPicker();
+  }, [locked, pending, request, showPicker]);
 
   const apply = async () => {
     if (selected === null || locked || pending) return;
+    const submittedRequest = activeRequest.current;
     setPending(true);
     setError(null);
     try {
@@ -143,6 +164,8 @@ export function ConversationModelPicker({ model, legacy, locked }: Props): React
         setError(t("page.conversation.model.kept"));
         return;
       }
+      activeRequest.current = null;
+      submittedRequest?.complete();
       setOpen(false);
       trigger.current?.focus();
     } finally {
@@ -167,13 +190,11 @@ export function ConversationModelPicker({ model, legacy, locked }: Props): React
         title={t("page.conversation.model.title")}
         onClick={() => {
           if (open) {
+            activeRequest.current = null;
             setOpen(false);
             return;
           }
-          setHandle(current?.handle ?? "");
-          setEffort(current?.effort ?? null);
-          setOpen(true);
-          load();
+          showPicker();
         }}
       >
         <span>{currentLabel ?? t("page.conversation.model.title")}</span>

@@ -47,6 +47,7 @@
 import {
   useCallback,
   useEffect,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
@@ -54,14 +55,15 @@ import {
 } from "react";
 
 import type { Block } from "@haruyuki/protocol";
+import { useT } from "../../i18n/index.js";
 
-import {
-  availabilityFromSupport,
-  parseComposerInput,
-  resolveComposerInput,
-  type CommandSupport,
-} from "../conversation-commands.js";
-import type { ContextLimitTransport, ReloadTransport } from "../conversation-transport.js";
+import type { CommandSupport } from "../conversation-commands.js";
+import { readConversationCommand } from "../conversation-command-tree.js";
+import type {
+  ContextLimitTransport,
+  ConversationCommandTransport,
+  ReloadTransport,
+} from "../conversation-transport.js";
 import {
   createDraftShare,
   useOptionalDraftShare,
@@ -74,22 +76,22 @@ import {
   type DraftKeyOf,
 } from "../drafts/workspace-drafts.js";
 import { createScrollFollower, type ScrollFollower } from "../scroll-follow.js";
-import { storedUserEchoes } from "./conversation-history-live.js";
+import { mergeBlocks } from "./conversation-history-live.js";
 import { useComposerState, type ComposerController, type SendOutcome } from "../use-composer.js";
 import { useLiveFeed, type LiveFeedReading } from "../live-feed.js";
-import {
-  holdRetired,
-  NO_BLOCK_IDS,
-  pruneRetired,
-  publishRetired,
-  retiredFor,
-  subscribeRetired,
-  unionOf,
-} from "../live-commit-boundary.js";
+import { unionOf } from "../live-commit-boundary.js";
 
-import { useConversationReload } from "./conversation-command-run.js";
+import { useConversationCommandBook } from "./conversation-command-book.js";
+import { useConversationCommandRun, useConversationReload } from "./conversation-command-run.js";
+import { stripConversationSecretValue } from "./conversation-settings-commands.js";
+import { localConversationCommand, opensCommandHelp } from "./conversation-command-routing.js";
 import { useCommandDescriptions } from "./conversation-local-actions.js";
 import { useLocalActionCall } from "./conversation-local-call.js";
+import { useConversationRetirement } from "./conversation-live-retirement.js";
+import {
+  useConversationSystemPromptEdit,
+  type SystemPromptEdit,
+} from "./conversation-system-prompt-edit.js";
 /** How long a keystroke waits before the draft is written, in milliseconds. */
 export { DRAFT_WRITE_DELAY_MS } from "../drafts/workspace-drafts.js";
 
@@ -124,6 +126,7 @@ export interface ConversationLiveOptions {
   /** Send one message. Never throws: a throw becomes a failed outcome. */
   readonly send: (text: string) => Promise<SendOutcome>;
   readonly hasAttachments?: boolean;
+  readonly hasPendingApproval?: boolean;
   /** Ask the engine to stop the running turn. */
   readonly stop: () => void;
   /** Read a stored draft; `null` when the conversation has none. */
@@ -196,6 +199,7 @@ export interface ConversationLiveOptions {
    * rather than falling back to a message the engine would read as prose.
    */
   readonly onCompaction?: () => void;
+  readonly onNumberedCompaction?: (number: number, complete: () => void) => Promise<string | null>;
   /**
    * The page contract's own verb for opening another page, when the host wired
    * it.
@@ -209,6 +213,8 @@ export interface ConversationLiveOptions {
    * than falling back to a message the engine would read as prose.
    */
   readonly openPage?: (pageId: string, params?: Record<string, unknown>) => void;
+  readonly openModelPicker?: (complete: () => void) => void;
+  readonly commands?: ConversationCommandTransport;
   /**
    * The phase of a commit that is being written, or `undefined`.
    *
@@ -295,8 +301,19 @@ export interface ConversationLive {
   readonly jumpToLatest: () => void;
   /** Send what is in the box, or run the one command it holds. */
   readonly submit: () => void;
-  readonly sendAsMessage: () => void;
   readonly commandIssue: CommandIssue | null;
+  readonly commandDetail: CommandDetail | null;
+  readonly selectRenameTarget: (target: "agent rename" | "session rename" | null) => void;
+  readonly commandReadiness: (path: string) => string | undefined;
+  readonly commandState: ReturnType<typeof useConversationCommandRun>["state"];
+  /**
+   * The bare `/agent system` box: the prompt the reader writes, and its verbs.
+   *
+   * Kept apart from the receipt on purpose. The box owns the text, the shared
+   * run store owns the line the host answered with, and the page owns which
+   * binding an apply is filed under.
+   */
+  readonly systemPromptEdit: SystemPromptEdit;
   /**
    * The line the last setting command left, or `null`.
    *
@@ -323,67 +340,12 @@ export interface ConversationLive {
 }
 
 type CommandIssue = "unknown-command" | "invalid-params" | "unsupported" | "unconfirmed";
-
-/**
- * Merge the history and the live turn into one list.
- *
- * A live block whose id already exists replaces it where it stands; anything new
- * is appended. Appending a replacement would draw the same paragraph twice, once
- * as history and once as it grows.
- *
- * @param history the blocks read from the engine
- * @param live the blocks of the turn in flight
- * @param superseded the live ids a committed compaction's own read replaced; a
- *   block whose id is here and absent from `history` is dropped instead of
- *   appended. Blocks outside this set are always kept, so an answer that is still
- *   arriving, or one a second pane sent after the commit, survives the merge.
- * @returns one list in reading order
- */
-/**
- * Whether a block has stopped growing.
- *
- * Not every block carries a status -- an image is finished the moment it exists --
- * so a missing one means settled, and only an explicit `streaming` is unfinished.
- *
- * @param block one block of the live turn
- * @returns true when no further frame can change it
- */
-function isSettled(block: Block): boolean {
-  return !("status" in block) || block.status === "complete";
-}
-
-export function mergeBlocks(
-  history: readonly Block[],
-  live: readonly Block[],
-  superseded: ReadonlySet<string> = NO_BLOCK_IDS,
-): readonly Block[] {
-  if (live.length === 0) return history;
-  // Nothing read yet: the live turn is the whole list, but a block a commit's
-  // read has replaced is still gone -- the reader sent it, the fold rewrote it.
-  if (history.length === 0) {
-    return superseded.size === 0 ? live : live.filter((block) => !superseded.has(block.id));
-  }
-
-  const byId = new Map(live.map((block) => [block.id, block] as const));
-  const merged: Block[] = [];
-
-  for (const block of history) merged.push(byId.get(block.id) ?? block);
-
-  const seen = new Set(history.map((block) => block.id));
-  const echoes = storedUserEchoes(history, live);
-
-  for (const block of live) {
-    if (seen.has(block.id) || echoes.has(block.messageId)) continue;
-    // A block the authoritative history has since replaced: it is not in the
-    // list, but keeping the live copy would draw the same sentence again or
-    // resurrect a message the fold removed.
-    if (superseded.has(block.id)) continue;
-
-    merged.push(block);
-  }
-
-  return merged;
-}
+type CommandDetail = {
+  readonly text: string;
+  readonly reason?: string;
+  readonly replacement?: string;
+  readonly rename?: { readonly name: string; readonly scope: string | null };
+};
 
 /**
  * Build the page's live half.
@@ -396,6 +358,7 @@ export function useConversationLive(
   options: ConversationLiveOptions,
   history: readonly Block[],
 ): ConversationLive {
+  const t = useT();
   const feed = useLiveFeed();
   const conversationId = options.conversationId;
 
@@ -423,101 +386,18 @@ export function useConversationLive(
   );
   const live: LiveFeedReading = feed.read === undefined ? feed : bucket;
 
-  /**
-   * The live ids a commit's authoritative read has replaced.
-   *
-   * The snapshot is taken when the commit starts and applied only when the read
-   * it asks for has landed. Everything settled and on screen at that start belongs
-   * to the history about to be read; a block that finishes afterwards is new
-   * content and was never in the snapshot, so it survives.
-   *
-   * The snapshot is never taken from a clock: the store publishes one phase object
-   * per transition and the page bumps one read generation per landed reload, so
-   * both ends are identities rather than times.
-   */
-  const commitSnapshot = useRef<ReadonlySet<string> | null>(null);
-  const snapshotFrom = useRef<unknown>(null);
-  const appliedRead = useRef<unknown>(null);
-  const [superseded, setSuperseded] = useState<ReadonlySet<string>>(NO_BLOCK_IDS);
-
-  // A page can be switched from one conversation -- or one agent's `default` to
-  // another's -- so a snapshot and the ids it retired describe the previous
-  // scope and must not leak into this one.
-  useEffect(() => {
-    commitSnapshot.current = null;
-    snapshotFrom.current = null;
-    appliedRead.current = null;
-    setSuperseded(NO_BLOCK_IDS);
-  }, [agentId, conversationId]);
-
-  useEffect(() => {
-    const committing = options.compactionCommitting;
-
-    if (committing === undefined || committing === null || snapshotFrom.current === committing) {
-      return;
-    }
-
-    snapshotFrom.current = committing;
-    // Only what has finished: an answer still growing was not part of the fold,
-    // and anything that finishes after this point is newer than it.
-    commitSnapshot.current = new Set(live.blocks.filter(isSettled).map((block) => block.id));
-  }, [live.blocks, options.compactionCommitting]);
-
-  useEffect(() => {
-    const read = options.compactionRead;
-
-    if (read === undefined || appliedRead.current === read) return;
-
-    appliedRead.current = read;
-
-    const snapshot = commitSnapshot.current;
-
-    // Nothing was armed, or a commit was cancelled before it wrote anything.
-    if (snapshot === null) return;
-
-    commitSnapshot.current = null;
-
-    const present = new Set(history.map((block) => block.id));
-    const next = new Set([...superseded].filter((id) => !present.has(id)));
-
-    for (const id of snapshot) {
-      // A folded-away id is retired; one the read kept is replaced by history
-      // under its own id, which the merge already prefers.
-      if (!present.has(id)) next.add(id);
-    }
-
-    if (next.size !== superseded.size || [...next].some((id) => !superseded.has(id))) {
-      setSuperseded(next);
-      // A second page on this conversation reads the same live store and needs
-      // the same verdict; publishing it here is what keeps two panes agreeing
-      // without either of them guessing from the history alone.
-      publishRetired({ agentId, conversationId }, next);
-    }
-  }, [agentId, conversationId, history, options.compactionRead, superseded]);
-
-  /*
-   * One page drawing the conversation, for as long as it is mounted: the verdict
-   * belongs to the conversation while somebody is looking at it, and the last
-   * page to leave drops it.
-   */
-  useEffect(() => holdRetired({ agentId, conversationId }), [agentId, conversationId]);
-
-  /* Keep the verdict inside the live store: an id it dropped draws nothing. */
-  useEffect(() => {
-    pruneRetired({ agentId, conversationId }, new Set(live.blocks.map((block) => block.id)));
-  }, [agentId, conversationId, live.blocks]);
-
-  /**
-   * What another page on this conversation already retired.
-   *
-   * Only a page that ran the commit knows the boundary. A mirror page never sees
-   * the phase, so it reads the verdict from here instead of inferring one from
-   * the history: a message that arrived while the other page was writing is not
-   * in that verdict and therefore survives.
-   */
-  const retiredElsewhere = useSyncExternalStore(subscribeRetired, () =>
-    retiredFor({ agentId, conversationId }),
-  );
+  // What a fold consumed, and what another page on this conversation already
+  // retired: the snapshot, the read that applies it and the shared verdict are
+  // one subject, and they live in their own hook so the merge below reads one
+  // value from each rather than six effects inline.
+  const { superseded, retiredElsewhere } = useConversationRetirement({
+    agentId,
+    conversationId,
+    history,
+    blocks: live.blocks,
+    compactionCommitting: options.compactionCommitting,
+    compactionRead: options.compactionRead,
+  });
 
   // Following, until the reader scrolls away: a page that opens at the newest
   // message should not offer to go there.
@@ -592,17 +472,53 @@ export function useConversationLive(
     readonly text: string;
     readonly kind: CommandIssue;
   } | null>(null);
+  const [detail, setDetail] = useState<
+    | (CommandDetail & {
+        readonly draftKey: string;
+        readonly draft: string;
+      })
+    | null
+  >(null);
   const [openCommandMenuSignal, setOpenCommandMenuSignal] = useState(0);
+  const instanceId = useId();
+  const settingsRequest = useRef(0);
   const commandIssue = issue?.draftKey === draftKey && issue.text === draft ? issue.kind : null;
 
   /** Replace the draft; the hook ignores this on a mirror and schedules the write. */
-  const setDraft = workspace.set;
+  const setDraft = (next: string): void => workspace.set(stripConversationSecretValue(next));
 
   /** Empty the box and its stored draft; a consumed command or a confirmed send. */
   const clearDraft = workspace.clear;
 
   const reload = useConversationReload(share, draftKey, options.reload, clearDraft);
   const reloadSupport = options.reload?.availability ?? "unknown";
+  const hasModelPicker = options.openModelPicker !== undefined;
+  // The settings entries, the skill prompts and the one readiness answer the
+  // submit path asks are one reading of the command book; the block that
+  // resolved them used to live here and moved to its own module.
+  const {
+    commands,
+    sectionFor,
+    readiness: commandReadiness,
+  } = useConversationCommandBook({
+    commands: options.commands,
+    agentId,
+    conversationId,
+    hasPendingApproval: options.hasPendingApproval === true,
+    hasAttachments: options.hasAttachments === true,
+    send: options.send,
+    reloadSupport,
+    hasModelPicker,
+    t,
+  });
+  const commandScope = commands?.scopeKey ?? null;
+  const currentCommandScope = useRef(commandScope);
+  currentCommandScope.current = commandScope;
+  const commandRun = useConversationCommandRun({
+    share,
+    scope: commandScope === null ? null : JSON.stringify(["command", commandScope]),
+    availability: commands === undefined ? "unsupported" : "supported",
+  });
 
   const composer = useComposerState({
     send: async (text) => {
@@ -717,6 +633,73 @@ export function useConversationLive(
     stillHolds,
   });
 
+  const startCommand = commandRun.run;
+  const runCommand = useCallback(
+    (path: string, args: string, draft: string): void => {
+      if (commands?.supports(path) !== true || reload.state?.kind === "pending") return;
+      const version = workspace.version();
+      const settled = startCommand(() => commands.run(path, args));
+      void settled?.then((reply) => {
+        if (reply.kind === "completed" && currentCommandScope.current === commandScope) {
+          workspace.clearSubmitted(draft, version, "command");
+          if (path === "cd")
+            openPage?.("settings", {
+              section: "execution",
+              field: "cwd",
+              request: JSON.stringify([instanceId, ++settingsRequest.current]),
+            });
+        }
+      });
+    },
+    [
+      commandScope,
+      commands,
+      instanceId,
+      openPage,
+      reload.state?.kind,
+      startCommand,
+      workspace.clearSubmitted,
+      workspace.version,
+    ],
+  );
+  /**
+   * The bare `/agent system` box.
+   *
+   * Apply goes through the same run store a typed line goes through and the
+   * same confirmed binding: one operation, one receipt, and no model message
+   * either way. The composer line that opened the box is spent only when the
+   * host completed the write and the page is still on the binding it was typed
+   * under -- the rule a typed command already follows.
+   */
+  const systemPromptEdit = useConversationSystemPromptEdit({
+    available: commandReadiness("agent system") === undefined,
+    locked,
+    run: (prompt) => {
+      if (commands?.supports("agent system") !== true) return null;
+      const submitted = workspace.read() ?? "";
+      const version = workspace.version();
+      const settled = startCommand(() => commands.run("agent system", prompt));
+      void settled?.then((reply) => {
+        if (reply.kind !== "completed") return;
+        if (currentCommandScope.current !== commandScope) return;
+        workspace.clearSubmitted(submitted, version, "command");
+      });
+      return settled;
+    },
+  });
+
+  const selectRenameTarget = (target: "agent rename" | "session rename" | null): void => {
+    if (detail?.rename === undefined || detail.draftKey !== draftKey) return;
+    setDetail(null);
+    if (
+      target !== null &&
+      !locked &&
+      detail.rename.scope === commandScope &&
+      detail.draft === workspace.read()
+    )
+      runCommand(target, detail.rename.name, detail.draft);
+  };
+
   const submit = useCallback((): void => {
     // Nothing to send while the draft is unread or absent, and an unfocused or
     // compacting panel must not send at all: its box is the reader's mirror, not
@@ -728,8 +711,14 @@ export function useConversationLive(
       return;
     }
 
-    const input = resolveComposerInput(raw, availabilityFromSupport({ reload: reloadSupport }));
+    const input = readConversationCommand(
+      raw,
+      commandReadiness,
+      commands?.runtimeWords,
+      commands?.supports("clear") === true,
+    );
     setIssue(null);
+    setDetail(null);
     switch (input.kind) {
       case "message":
         void composer.send(raw.trim());
@@ -740,47 +729,130 @@ export function useConversationLive(
       case "unknown":
         setIssue({ draftKey, text: raw, kind: "unknown-command" });
         break;
-      case "invalid-params":
+      case "invalid":
         setIssue({ draftKey, text: raw, kind: "invalid-params" });
+        setDetail({ draftKey, draft: raw, text: input.usage });
         break;
       case "unavailable":
-        setIssue({
-          draftKey,
-          text: raw,
-          kind: reloadSupport === "unsupported" ? "unsupported" : "unconfirmed",
-        });
-        break;
-      case "command":
-        if (input.definition.action.kind === "engine") {
-          reload.run();
+        // The box opens even where this build has no writer for it: the reason
+        // line below says why Apply is inert, which is more use than a dead end.
+        if (input.path === "agent system" && commands !== undefined) {
+          systemPromptEdit.openEditor();
+        }
+        if (input.path === "reload") {
+          setIssue({
+            draftKey,
+            text: raw,
+            kind: reloadSupport === "unsupported" ? "unsupported" : "unconfirmed",
+          });
           break;
         }
-
-        // The action, the words after its name, and the line it was typed into:
-        // the caller runs it and waits out the one write that answers later.
-        localCall.run(input.definition.action.localAction, input.params, raw);
+        setDetail({
+          draftKey,
+          draft: raw,
+          text: `/${input.path}`,
+          reason: input.reason,
+          ...(input.replacement === undefined ? {} : { replacement: input.replacement }),
+        });
         break;
+      case "rename-choice":
+        setDetail({
+          draftKey,
+          draft: raw,
+          text: "/rename",
+          rename: { name: input.name, scope: commandScope },
+        });
+        break;
+      case "command": {
+        // The bare form is the reader's own box: the argument is prose, and the
+        // one-line composer cannot show several lines of what is being edited.
+        if (input.path === "agent system" && input.rawArgs.trim() === "") {
+          systemPromptEdit.openEditor();
+          break;
+        }
+        if (input.path === "reload") {
+          if (commandRun.state?.kind !== "pending") reload.run();
+          break;
+        }
+        if (input.path === "model" && options.openModelPicker !== undefined) {
+          const version = workspace.version();
+          options.openModelPicker(() => workspace.clearSubmitted(raw, version, "command"));
+          break;
+        }
+        const section = sectionFor(input.path);
+        if (section !== undefined && openPage !== undefined) {
+          openPage("settings", {
+            section,
+            request: JSON.stringify([instanceId, ++settingsRequest.current]),
+          });
+          clearDraft();
+          break;
+        }
+        if (opensCommandHelp(input.path)) {
+          workspace.set(`/${input.path} `);
+          break;
+        }
+        if (input.path === "compact" && input.args[0] !== undefined) {
+          const numberOrHelp = input.args[0];
+          if (numberOrHelp === "help" || options.onNumberedCompaction === undefined) {
+            setDetail({
+              draftKey,
+              draft: raw,
+              text: "/compact [n] | /compact help",
+              reason: numberOrHelp === "help" ? "compact-help" : "compact-topic-unavailable",
+            });
+            break;
+          }
+          const version = workspace.version();
+          void options
+            .onNumberedCompaction(Number(numberOrHelp), () =>
+              workspace.clearSubmitted(raw, version, "command"),
+            )
+            .then(
+              (reason) => {
+                if (reason !== null) setDetail({ draftKey, draft: raw, text: reason });
+              },
+              () =>
+                setDetail({
+                  draftKey,
+                  draft: raw,
+                  text: "/compact",
+                  reason: "compact-topic-unavailable",
+                }),
+            );
+          break;
+        }
+        const action = localConversationCommand(input.path);
+        if (action !== undefined) localCall.run(action, input.args, raw);
+        else runCommand(input.path, input.rawArgs, raw);
+        break;
+      }
     }
   }, [
+    clearDraft,
     composer,
+    commandReadiness,
+    commandRun.state?.kind,
+    commandScope,
+    commands,
     draftKey,
+    instanceId,
     localCall.run,
     locked,
+    openPage,
     options.hasAttachments,
+    options.onNumberedCompaction,
+    options.openModelPicker,
     reload.run,
     reloadSupport,
+    runCommand,
+    sectionFor,
+    systemPromptEdit.openEditor,
+    workspace.clearSubmitted,
     workspace.read,
+    workspace.set,
+    workspace.version,
   ]);
-
-  const sendAsMessage = useCallback((): void => {
-    const raw = workspace.read();
-    if (locked || commandIssue !== "unknown-command" || raw === undefined || raw === null) return;
-    if (issue?.text !== raw || parseComposerInput(raw).kind !== "unknown") return;
-    if (composer.state === "sending" || composer.state === "streaming") return;
-
-    setIssue(null);
-    void composer.send(raw.trim());
-  }, [commandIssue, composer, draftKey, issue, locked, workspace.read]);
 
   const jumpToLatest = useCallback((): void => {
     follower.current?.jumpToLatest();
@@ -843,8 +915,12 @@ export function useConversationLive(
     following,
     jumpToLatest,
     submit,
-    sendAsMessage,
     commandIssue,
+    commandDetail: detail?.draftKey === draftKey && detail.draft === draft ? detail : null,
+    selectRenameTarget,
+    commandReadiness,
+    commandState: commandRun.state,
+    systemPromptEdit,
     contextLimitReceipt: localCall.receipt,
     reloadState: reload.state,
     reloadSupport,

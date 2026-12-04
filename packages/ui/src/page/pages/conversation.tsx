@@ -43,7 +43,11 @@ import type { CompactionPhase } from "@haruyuki/core/compaction";
 
 import { contextChip } from "../../components/index.js";
 import { useT } from "../../i18n/index.js";
-import { useCompactionRequest, useConversationCompaction } from "./conversation-compaction.js";
+import {
+  useCompactionRequest,
+  useConversationCompaction,
+  useNumberedCompaction,
+} from "./conversation-compaction.js";
 import { PageSurface } from "../PageSurface.js";
 import { Composer, returnFocusToComposer } from "../composer/index.js";
 import { CompactionPanel } from "../compaction/index.js";
@@ -58,6 +62,7 @@ import { compactionCutsFor, dividersFor, groupByMessage } from "../message/group
 import { withExpanded, type ExpandedMessageIds } from "../message/index.js";
 import type { PageDefinition, PageProps } from "../types.js";
 import { ConversationCommandFeedback } from "./conversation-command-feedback.js";
+import { conversationCommandReason } from "./conversation-command-routing.js";
 import {
   ConversationFiles,
   sendWithConversationFiles,
@@ -287,6 +292,10 @@ export type ConversationPageProps = PageProps<ConversationPageParams> & {
  */
 function ConversationPage(props: ConversationPageProps) {
   const t = useT();
+  const commandReasonText = useCallback(
+    (reason: string) => conversationCommandReason(reason, t),
+    [t],
+  );
   const feed = useConversationFeed();
   const transport = useConversationTransport();
   const modelWriting = useSyncExternalStore(
@@ -295,6 +304,8 @@ function ConversationPage(props: ConversationPageProps) {
     noModelWrite,
   );
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [modelRequest, setModelRequest] = useState<{ readonly complete: () => void } | null>(null);
+  const openModelPicker = useCallback((complete: () => void) => setModelRequest({ complete }), []);
 
   /*
    * The conversation this instance reads.
@@ -385,6 +396,11 @@ function ConversationPage(props: ConversationPageProps) {
   // passing them the other way round would make the page hold state the hook
   // already publishes.
   const compaction = useConversationCompaction(transport.compact, conversationId, paramsAgentId);
+  const numberedCompaction = useNumberedCompaction(
+    transport.compact,
+    compaction,
+    transport.commands?.scopeKey ?? transport.reload?.scopeKey ?? conversationId,
+  );
 
   // A host may open this page asking for its compaction panel; the request is
   // answered once, so a re-render or a frame arriving never asks again.
@@ -420,6 +436,8 @@ function ConversationPage(props: ConversationPageProps) {
       conversationId,
       agentId: owner,
       hasAttachments,
+      hasPendingApproval:
+        props.pendingApprovals?.some((approval) => approval.state === "pending") === true,
       send: (text) =>
         sendWithConversationFiles(
           transport.send,
@@ -435,16 +453,19 @@ function ConversationPage(props: ConversationPageProps) {
       writeDraft: transport.writeDraft,
       ...(transport.liveDrafts === undefined ? {} : { liveDrafts: transport.liveDrafts }),
       ...(transport.reload === undefined ? {} : { reload: transport.reload }),
+      ...(transport.commands === undefined ? {} : { commands: transport.commands }),
       ...(transport.contextLimit === undefined ? {} : { contextLimit: transport.contextLimit }),
       // The reading commands' one host verb. A page that opened another page
       // itself would be a second navigation policy beside the host's.
       openPage: props.openPage,
+      ...(transport.model === undefined ? {} : { openModelPicker }),
       active: props.active,
       scrollRef: scroller,
       // The word asks for a preview. The compaction surface is created above this
       // call so the hook can hand it in: one store per page, alive as long as the
       // page is, because a preview belongs to the reader looking at it.
       onCompaction: compaction.prepare,
+      ...(numberedCompaction === undefined ? {} : { onNumberedCompaction: numberedCompaction }),
       compactionBusy: compaction.busy,
       // The commit's own start arms the snapshot: a message that finishes while
       // the engine is writing is newer than the fold and must survive it. Only an
@@ -729,6 +750,7 @@ function ConversationPage(props: ConversationPageProps) {
               still has to be answered before the reader can act on the preview. */}
           <CompactionPanel
             phase={compaction.phase}
+            preselectIndex={compaction.preselectedBlockIndex}
             onConfirm={compaction.commit}
             onCancel={compaction.cancel}
             onRetry={compaction.prepare}
@@ -754,6 +776,7 @@ function ConversationPage(props: ConversationPageProps) {
                     key={JSON.stringify([owner, conversationId])}
                     model={transport.model}
                     legacy={conversationId === "default"}
+                    request={modelRequest}
                     locked={
                       live.locked ||
                       modelWriting ||
@@ -789,6 +812,11 @@ function ConversationPage(props: ConversationPageProps) {
               notice={noticeText(noticeCode, t)}
               locked={live.locked}
               commandSupport={{ reload: live.reloadSupport }}
+              commandReadiness={live.commandReadiness}
+              {...(transport.commands?.runtimeWords === undefined
+                ? {}
+                : { runtimeCommandWords: transport.commands.runtimeWords })}
+              commandReasonText={commandReasonText}
               commandMenuLabel={t("page.composer.commandMenu")}
               commandDescriptions={live.commandDescriptions}
               openCommandMenuSignal={live.openCommandMenuSignal}

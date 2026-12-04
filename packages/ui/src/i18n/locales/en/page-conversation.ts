@@ -78,11 +78,30 @@ export const pageConversation = {
   "page.composer.slashReloadDesc": "Reload settings and local mods",
   "page.composer.slashUsageDesc": "Open the context and cost page at its usage section",
   "page.composer.slashUnknown": "Unknown command",
+  "page.composer.slashTerminalOnly": "This command is available in the terminal interface.",
+  "page.composer.slashHostNative": "Use the window or editor controls for this action.",
+  "page.composer.slashBackendOnly":
+    "This command needs a backend that this connection does not provide.",
+  "page.composer.slashClearUnconfirmed":
+    "This backend has no confirmed equivalent for clearing messages.",
+  "page.composer.slashRemoved": "This command was retired.",
+  "page.composer.slashNotWired": "This action is not connected in this build yet.",
+  "page.composer.slashTryPath": "Try {path}.",
+  "page.composer.slashRenameTarget": "Choose what to rename",
+  "page.composer.slashRenameAgent": "Rename current Agent",
+  "page.composer.slashRenameConversation": "Rename current conversation",
+  "page.composer.slashRenameCancel": "Cancel",
+  "page.composer.slashCompactHelp":
+    "Preview compaction. Add a topic number to select its first message as the cut point. Confirm the preview to apply.",
+  "page.composer.slashCompactTopicsUnavailable": "The current topic index could not be read.",
+  "page.composer.slashCommandPending": "Running command…",
+  "page.composer.slashCommandCompleted": "Command completed.",
+  "page.composer.slashCommandRefused": "The command was refused.",
+  "page.composer.slashCommandUnknown": "The outcome is unknown. Check the result before retrying.",
   "page.composer.slashInvalidParams": "Remove the arguments and try again.",
   "page.composer.slashUnsupported": "This engine does not offer reload.",
   "page.composer.slashUnconfirmed":
     "Reload availability has not been confirmed for this conversation yet.",
-  "page.composer.slashSendAsMessage": "Send as a message",
   "page.composer.slashReloadPending": "Reloading…",
   "page.composer.slashReloadCompleted": "Reload completed.",
   "page.composer.slashReloadRefused": "The reload request was refused. You can try again.",
@@ -134,4 +153,17 @@ export const pageConversation = {
   "page.composer.streaming": "Answering…",
   "page.composer.stopped": "This turn was stopped",
   "page.conversation.title": "Conversation",
+  "page.composer.slashModsUnstated":
+    "The engine has not reported mod commands for this conversation yet.",
+  "page.composer.slashModsDocs": "Haruyuki mod command reference",
+  "page.composer.slashModsEmpty": "The engine reported no mod commands for this conversation.",
+  "page.composer.slashSkillUnavailable":
+    "This skill action is unavailable for the current conversation.",
+  "page.composer.slashSkillsEmpty":
+    "The engine reported no available skills for this conversation.",
+  "page.composer.slashSkillsUnstated":
+    "The engine has not reported skills for this conversation yet.",
+  "page.composer.slashSkillApproval": "Resolve the pending approval before running this command.",
+  "page.composer.slashSkillAttachments": "Remove the attachments before running this command.",
+  "page.composer.slashSkillSent": "Skill request submitted to the conversation.",
 };

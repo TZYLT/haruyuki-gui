@@ -9,7 +9,7 @@
  * property of what the reader sees rather than of a returned value.
  */
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -77,6 +77,7 @@ function mountLive(
   settings: {
     readonly openPage?: (pageId: string, params?: Record<string, unknown>) => void;
     readonly reload?: ConversationLiveOptions["reload"];
+    readonly commands?: ConversationLiveOptions["commands"];
   } = {},
 ): Mounted {
   const sent: string[] = [];
@@ -104,6 +105,7 @@ function mountLive(
     onCompaction: compaction,
     ...(settings.openPage === undefined ? {} : { openPage: settings.openPage }),
     ...(settings.reload === undefined ? {} : { reload: settings.reload }),
+    ...(settings.commands === undefined ? {} : { commands: settings.commands }),
   };
 
   render(
@@ -202,22 +204,63 @@ describe("the two reading commands", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("leaves an unknown word on the path it took before", async () => {
+  it("keeps an unknown command available to edit without sending it", async () => {
     const opened = vi.fn();
     const harness = mountLive("/cmpact", { openPage: opened });
 
     await send();
 
-    // Still a refusal with its own sentence, still nothing sent, and still the
-    // explicit second step for a reader who meant those characters literally.
     expect(opened).not.toHaveBeenCalled();
     expect(harness.sent).toEqual([]);
     expect(screen.getByRole("status").textContent).toBe("未知命令");
+    expect(screen.queryByRole("button", { name: "按普通消息发送" })).toBeNull();
+    expect(harness.share.get("conv-1")).toBe("/cmpact");
+  });
+});
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "按普通消息发送" }));
+describe("command receipts in the composer", () => {
+  it("asks for the legacy rename target and preserves the draft on cancellation", async () => {
+    const run = vi.fn(async (): Promise<ReloadCommandResult> => ({
+      kind: "completed",
+      output: "已重命名",
+    }));
+    const draft = "/rename 新会话";
+    const harness = mountLive(draft, {
+      commands: { scopeKey: "binding", supports: () => true, run },
     });
 
-    expect(harness.sent).toEqual(["/cmpact"]);
+    await send();
+    expect(run).not.toHaveBeenCalled();
+    await act(async () => screen.getByRole("button", { name: "取消" }).click());
+    expect(harness.share.get("conv-1")).toBe(draft);
+
+    await send();
+    await act(async () => screen.getByRole("button", { name: "重命名当前会话" }).click());
+    expect(run).toHaveBeenCalledExactlyOnceWith("session rename", "新会话");
+    expect(screen.getByRole("status").textContent).toBe("已重命名");
+    expect(harness.share.get("conv-1")).toBe("");
+    expect(harness.sent).toEqual([]);
+  });
+
+  it("routes an advertised mod with its raw arguments and keeps a refused command editable", async () => {
+    const run = vi.fn(async (): Promise<ReloadCommandResult> => ({
+      kind: "refused",
+      reason: "不可执行",
+    }));
+    const draft = '/lab-echo "中文  文本"';
+    const harness = mountLive(draft, {
+      commands: {
+        scopeKey: "binding",
+        supports: (path) => path === "lab-echo",
+        runtimeWords: [{ id: "lab-echo", description: "Echo", usage: "[text]" }],
+        run,
+      },
+    });
+
+    await send();
+    expect(run).toHaveBeenCalledExactlyOnceWith("lab-echo", '"中文  文本"');
+    expect(screen.getByRole("status").textContent).toBe("不可执行");
+    expect(harness.share.get("conv-1")).toBe(draft);
+    expect(harness.sent).toEqual([]);
   });
 });
