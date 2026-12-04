@@ -69,10 +69,12 @@ import {
 } from "react";
 
 import { useT } from "../../i18n/index.js";
+import { commandCopyOf } from "../conversation-command-copy.js";
 import type { DraftValue } from "../drafts/index.js";
 import {
   completeConversationCommand,
   type ConversationCommandCandidate,
+  type RuntimeCommandWord,
 } from "../conversation-command-tree.js";
 import {
   availabilityFromSupport,
@@ -241,6 +243,7 @@ export interface ComposerProps {
    * for the flat table's engine command.
    */
   readonly commandReadiness?: (path: string) => string | undefined;
+  readonly runtimeCommandWords?: readonly RuntimeCommandWord[];
   /**
    * Turn a reason code into the reader's language.
    *
@@ -454,13 +457,11 @@ export function Composer(props: ComposerProps): ReactElement {
   // and whether the typed slice already spells the row; the composer only decides
   // how an accept is written.
   const candidates: readonly ConversationCommandCandidate[] = useMemo(() => {
-    // The caller's translated description outranks the tree's own for the roots it
-    // has a translation for; every other row keeps the table's line.
     const named = (candidate: ConversationCommandCandidate): ConversationCommandCandidate => {
-      if (!candidate.insertText.startsWith("/")) return candidate;
-
-      const detail = props.commandDescriptions?.[candidate.insertText.slice(1) as CommandName];
-
+      const root = candidate.insertText.startsWith("/");
+      const path = root ? candidate.id : candidate.id.replaceAll(".", " ");
+      const override = root ? props.commandDescriptions?.[path as CommandName] : undefined;
+      const detail = override ?? commandCopyOf(path, t.locale)?.detail;
       return detail === undefined ? candidate : { ...candidate, detail };
     };
     const keep = (candidate: ConversationCommandCandidate): boolean => {
@@ -484,7 +485,7 @@ export function Composer(props: ComposerProps): ReactElement {
       // tree for the root list with the synthetic slash the tree documents, then
       // rewrites the replacement over the whole draft so a pick cannot leave the
       // old words behind it.
-      return completeConversationCommand("/", 1, readiness)
+      return completeConversationCommand("/", 1, readiness, props.runtimeCommandWords)
         .filter(keep)
         .map((candidate) => ({
           ...named(candidate),
@@ -494,8 +495,19 @@ export function Composer(props: ComposerProps): ReactElement {
         }));
     }
 
-    return completeConversationCommand(text, caret, readiness).filter(keep).map(named);
-  }, [boosted, caret, legacyHidden, props.commandDescriptions, readiness, text]);
+    return completeConversationCommand(text, caret, readiness, props.runtimeCommandWords)
+      .filter(keep)
+      .map(named);
+  }, [
+    boosted,
+    caret,
+    legacyHidden,
+    props.commandDescriptions,
+    props.runtimeCommandWords,
+    readiness,
+    t.locale,
+    text,
+  ]);
 
   // How a reason code is drawn: the host translates it, and a host that has not
   // supplied a translator still gets a readable word rather than a raw code.
