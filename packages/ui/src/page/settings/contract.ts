@@ -70,6 +70,9 @@ import type {
   RecallCopyOverrides,
 } from "../settings-recall/index.js";
 
+import type { ExperimentSettingsActions } from "./experiment-settings-state.js";
+import type { SecretSettingsActions } from "./secret-settings-state.js";
+
 /**
  * The verbs a host injects, one group per delivered body.
  *
@@ -84,6 +87,8 @@ export interface SettingsPageActions {
   readonly recall?: RecallActions;
   /** The two read-only hidden-record verbs; omit when the capability is absent. */
   readonly hidden?: HiddenRecordsActions;
+  readonly secrets?: SecretSettingsActions;
+  readonly experiments?: ExperimentSettingsActions;
 }
 
 /**

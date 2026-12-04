@@ -65,7 +65,7 @@ export function SettingsPageProvider({ value, children }: SettingsPageProviderPr
  * @throws when no {@link SettingsPageProvider} is mounted above the caller
  */
 export function useSettingsPageInjection(): SettingsPageInjection {
-  const injection = useContext(SettingsPageContext);
+  const injection = useOptionalSettingsPageInjection();
 
   if (injection === null) {
     throw new Error(
@@ -74,4 +74,9 @@ export function useSettingsPageInjection(): SettingsPageInjection {
   }
 
   return injection;
+}
+
+/** Read the actions available to pages with optional settings entry points. */
+export function useOptionalSettingsPageInjection(): SettingsPageInjection | null {
+  return useContext(SettingsPageContext);
 }

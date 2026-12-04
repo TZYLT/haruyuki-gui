@@ -477,3 +477,36 @@ describe("the layout's own reading of a location", () => {
     expect(document.activeElement).toBe(document.body);
   });
 });
+
+describe("settings routes with optional engine actions", () => {
+  it("reads key names for the provider scope after landing on Agent secrets", async () => {
+    const readSecrets = vi.fn(async () => ok([{ key: "TOOL_KEY" }]));
+    const applySecrets = vi.fn(async () => ok(["TOOL_KEY"]));
+    draw(injection({ actions: { main: mainActions(), secrets: { readSecrets, applySecrets } } }), {
+      section: "secrets",
+      request: "from-composer",
+    });
+
+    expect(await screen.findByText("TOOL_KEY")).toBeTruthy();
+    expect(document.activeElement).toBe(await routeHeading("Agent secrets"));
+    expect(readSecrets).toHaveBeenCalledExactlyOnceWith(scope.agentId);
+    expect(applySecrets).not.toHaveBeenCalled();
+  });
+
+  it("draws engine experiments only with its read and write actions", async () => {
+    const readExperiments = vi.fn(async () => ok([]));
+    const setExperiment = vi.fn(async () => ok([]));
+    draw(
+      injection({
+        actions: { main: mainActions(), experiments: { readExperiments, setExperiment } },
+      }),
+      { section: "experiments", request: "from-composer" },
+    );
+
+    expect(await screen.findByText("This engine reports no experiments.")).toBeTruthy();
+    expect(document.activeElement).toBe(await routeHeading("Experiments"));
+    expect(readExperiments).toHaveBeenCalledExactlyOnceWith();
+    expect(setExperiment).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Agent secrets" })).toBeNull();
+  });
+});

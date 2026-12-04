@@ -144,3 +144,5 @@ export type {
 } from "../settings-recall/index.js";
 
 export { DEFAULT_RECALL_COPY, RECALL_COPY_KEYS } from "../settings-recall/index.js";
+export type { ExperimentSettingsActions } from "./experiment-settings-state.js";
+export type { SecretSettingsActions } from "./secret-settings-state.js";

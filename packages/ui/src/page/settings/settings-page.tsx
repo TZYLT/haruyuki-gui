@@ -104,7 +104,10 @@ import type {
 
 import { settingsCopyFor } from "./copy.js";
 import { normalizeGeneration, type SettingsPageActions } from "./contract.js";
+import { ExperimentSettingsPanel } from "./experiment-settings-panel.js";
 import { useSettingsPageInjection } from "./provider.js";
+import { SecretSettingsPanel } from "./secret-settings-panel.js";
+import { experimentCopyFor, secretCopyFor } from "./settings-gap-copy.js";
 import {
   isSettingsSectionId,
   SettingsLayout,
@@ -316,6 +319,8 @@ export function SettingsPage({ params, visible = true }: SettingsPageInput = {})
   const pack = useMemo(() => settingsCopyFor(t), [t]);
   // The host's own pack wins wholesale: this page does not merge two vocabularies,
   // and a shell that has the catalogue keeps ownership of its wording.
+  const secretCopy = useMemo(() => secretCopyFor(t), [t]);
+  const experimentCopy = useMemo(() => experimentCopyFor(t), [t]);
   const copy = injection.copy ?? pack.copy;
   const recallCopy = injection.recallCopy ?? pack.recallCopy;
   const { scope } = injection;
@@ -358,6 +363,30 @@ export function SettingsPage({ params, visible = true }: SettingsPageInput = {})
     ...(injection.engineSection === undefined ? {} : { engine: injection.engineSection }),
     ...(actions.recall === undefined ? {} : { recall }),
     ...(actions.hidden === undefined ? {} : { records }),
+    ...(actions.secrets === undefined
+      ? {}
+      : {
+          secrets:
+            scope === null ? null : (
+              <SecretSettingsPanel
+                key={generation}
+                agentId={scope.agentId}
+                actions={actions.secrets}
+                copy={secretCopy}
+              />
+            ),
+        }),
+    ...(actions.experiments === undefined
+      ? {}
+      : {
+          experiments: (
+            <ExperimentSettingsPanel
+              scopeKey={JSON.stringify([generation, scope?.agentId, scope?.conversationId])}
+              actions={actions.experiments}
+              copy={experimentCopy}
+            />
+          ),
+        }),
   };
 
   return (

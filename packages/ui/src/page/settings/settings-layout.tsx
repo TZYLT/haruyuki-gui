@@ -62,8 +62,8 @@ import { useT } from "../../i18n/index.js";
 
 /** The routes one settings page can show, in navigation order. */
 const GROUPS = [
-  { id: "workspace", pages: ["providers", "engine", "agents"] },
-  { id: "agent", pages: ["recall", "records"] },
+  { id: "workspace", pages: ["providers", "engine", "agents", "experiments"] },
+  { id: "agent", pages: ["recall", "records", "secrets"] },
   { id: "conversation", pages: ["execution"] },
 ] as const;
 
@@ -278,6 +278,8 @@ export function SettingsLayout({
     recall: t("page.settings.desktop.recall"),
     records: t("page.settings.desktop.records"),
     execution: t("page.settings.desktop.execution"),
+    secrets: t("page.secrets.title"),
+    experiments: t("page.experiments.title"),
   };
   const group = GROUPS.find(({ pages: routes }) => routes.some((page) => page === active))!.id;
   const subject = group === "agent" ? agent : group === "conversation" ? conversation : null;
