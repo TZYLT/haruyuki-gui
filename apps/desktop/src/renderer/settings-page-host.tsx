@@ -154,6 +154,12 @@ export function SettingsPageHost(props: SettingsPageHostProps): ReactElement {
 
   const copy = useMemo(() => settingsCopyFor(createTranslator(props.locale)), [props.locale]);
 
+  // The canonical home token the frame was rendered under. It is the same token
+  // the main process serves, so the compaction section stamps its requests with
+  // the home it is actually drawing; a null home means no engine is active and
+  // the section is not offered.
+  const compactionHome = workspaceAgentLayoutFence().home;
+
   const value = useMemo(
     () => ({
       firstRunProviderPresentation: "compact" as const,
@@ -161,15 +167,19 @@ export function SettingsPageHost(props: SettingsPageHostProps): ReactElement {
         main: actions.main,
         recall: actions.recall,
         hidden: actions.hidden,
+        ...(actions.secrets === undefined ? {} : { secrets: actions.secrets }),
+        ...(actions.experiments === undefined ? {} : { experiments: actions.experiments }),
+        ...(actions.compaction === undefined ? {} : { compaction: actions.compaction }),
       },
       copy: copy.copy,
       ...(copy.recallCopy === undefined ? {} : { recallCopy: copy.recallCopy }),
       scope: target.scope,
       firstRunScope: props.scope,
       generation,
+      ...(compactionHome === null ? {} : { compactionScope: { home: compactionHome, generation } }),
       engineSection: <EngineHomeSection />,
     }),
-    [actions, copy, generation, props.scope, target.scope],
+    [actions, compactionHome, copy, generation, props.scope, target.scope],
   );
 
   return (

@@ -95,6 +95,14 @@ function fakeActions(): SettingsActions {
       error: { code: "unused", message: "unused" },
     })),
     bindAgent: vi.fn(async () => ({ ok: true as const, pair: SCOPE })),
+    secrets: {
+      readSecrets: vi.fn(async () => ({ ok: true as const, value: [{ key: "ALPHA" }] })),
+      applySecrets: vi.fn(async () => ({ ok: true as const, value: ["ALPHA"] })),
+    },
+    experiments: {
+      readExperiments: vi.fn(async () => ({ ok: true as const, value: [] })),
+      setExperiment: vi.fn(async () => ({ ok: true as const, value: [] })),
+    },
   } as unknown as SettingsActions;
 }
 
@@ -142,6 +150,47 @@ describe("sender and action authorisation", () => {
     const { ipc } = mount();
 
     expect(await ipc.invoke({ action: "context" })).toEqual({ scope: SCOPE, generation: 3 });
+  });
+});
+
+describe("scoped compaction configuration", () => {
+  it("uses the current pane claim for each read of the target", async () => {
+    const ipc = new FakeIpc();
+    const selected = { agentId: "agent-2", conversationId: "conversation-3" };
+    const request = { agentId: selected.agentId, scope: { home: "fixture-home", generation: 3 } };
+    const readings: (string | null)[] = [];
+    let live = true;
+    const read = vi.fn();
+    registerSettingsActionsIpc({
+      ipc,
+      actions: fakeActions(),
+      ledger: { keyOf: () => "window-1" },
+      currentScope: () => SCOPE,
+      generation: () => 3,
+      resolveClaim: (_sender, _key, token) => (live && token === "pane-token" ? selected : null),
+      compaction: (agentId) => ({
+        readCompactionSettings: async (payload) => {
+          read(payload);
+          readings.push(agentId());
+          live = false;
+          readings.push(agentId());
+          return { ok: false, failure: { phase: "read", code: "STALE", detail: "claim ended" } };
+        },
+        writeCompactionSettings: async () => {
+          throw new Error("unexpected write");
+        },
+      }),
+    });
+
+    await expect(
+      ipc.invoke({
+        action: "readCompactionSettings",
+        claim: "pane-token",
+        request,
+      }),
+    ).resolves.toMatchObject({ ok: false, failure: { code: "STALE" } });
+    expect(read).toHaveBeenCalledExactlyOnceWith(request);
+    expect(readings).toEqual([selected.agentId, null]);
   });
 });
 
@@ -427,5 +476,65 @@ describe("connection generation push", () => {
     expect(seen).toEqual([after]);
 
     setSettingsGenerationSink(null);
+  });
+});
+
+describe("advanced settings verbs", () => {
+  it("reads secret names only for the agent this window shows", async () => {
+    const { ipc, actions } = mount();
+
+    expect(
+      await ipc.invoke({ action: "readSecretNames", request: { agentId: "agent-1" } }),
+    ).toEqual({ ok: true, value: [{ key: "ALPHA" }] });
+    expect(actions.secrets.readSecrets).toHaveBeenCalledWith("agent-1");
+
+    const refused = await ipc.invoke({
+      action: "readSecretNames",
+      request: { agentId: "agent-2" },
+    });
+
+    expect(refused).toMatchObject({ ok: false });
+    expect(actions.secrets.readSecrets).toHaveBeenCalledTimes(1);
+  });
+
+  it("carries one secret batch to the action and refuses a malformed one", async () => {
+    const { ipc, actions } = mount();
+
+    expect(
+      await ipc.invoke({
+        action: "applySecrets",
+        request: { agentId: "agent-1", set: { ALPHA: "synthetic" }, unset: ["OLD"] },
+      }),
+    ).toEqual({ ok: true, value: ["ALPHA"] });
+    expect(actions.secrets.applySecrets).toHaveBeenCalledWith({
+      agentId: "agent-1",
+      set: { ALPHA: "synthetic" },
+      unset: ["OLD"],
+    });
+
+    const refused = await ipc.invoke({
+      action: "applySecrets",
+      request: { agentId: "agent-1", set: {}, unset: [] },
+    });
+
+    expect(refused).toMatchObject({ ok: false });
+    expect(actions.secrets.applySecrets).toHaveBeenCalledTimes(1);
+  });
+
+  it("runs the device-wide experiment verbs with no scope on the request", async () => {
+    const { ipc, actions } = mount();
+
+    expect(await ipc.invoke({ action: "readExperiments" })).toEqual({ ok: true, value: [] });
+    expect(actions.experiments.readExperiments).toHaveBeenCalledWith();
+
+    expect(
+      await ipc.invoke({ action: "setExperiment", request: { id: "ui_v2", enabled: true } }),
+    ).toEqual({ ok: true, value: [] });
+    expect(actions.experiments.setExperiment).toHaveBeenCalledWith({ id: "ui_v2", enabled: true });
+
+    const refused = await ipc.invoke({ action: "setExperiment", request: { id: "ui_v2" } });
+
+    expect(refused).toMatchObject({ ok: false });
+    expect(actions.experiments.setExperiment).toHaveBeenCalledTimes(1);
   });
 });

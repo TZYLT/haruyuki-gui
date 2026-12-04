@@ -26,6 +26,7 @@ import path from "node:path";
 
 import {
   asPermissionMode,
+  createAgentAdvancedSettings,
   createHiddenTranscripts,
   createProviderSettingsActions,
   createRecallSettingsActions,
@@ -64,10 +65,12 @@ import type {
   SessionReadRequest,
   SessionToolsetWriteRequest,
   Settled,
+  SettingsPageActions,
 } from "@haruyuki/ui";
 
 import type { SettingsContext, SettingsScope } from "../../shared/bridge.js";
 import { discardCreatedAgent } from "../command/settings-cleanup.js";
+import { createAdvancedSettingsActions } from "./settings-advanced-actions.js";
 import { readModelCatalogue } from "./catalog-window.js";
 import { createFirstConversation } from "./first-conversation.js";
 import { createPendingAgents, type PendingAgents } from "./settings-pending.js";
@@ -110,6 +113,19 @@ export interface SettingsActionDeps {
   /** Optional diagnostic sink; never receives a request body. */
   readonly log?: (code: string, detail?: Record<string, unknown>) => void;
 }
+
+/**
+/**
+ * The secret verbs, taken from the settings page's own action contract.
+ *
+ * Naming them through {@link SettingsPageActions} keeps one declaration of the
+ * shapes: the page, the renderer adapter and this process all speak the type the
+ * contract published, so a field renamed for the page breaks this file too.
+ */
+type SecretVerbSet = NonNullable<SettingsPageActions["secrets"]>;
+
+/** The device-wide experiment verbs, declared by the same contract. */
+type ExperimentVerbSet = NonNullable<SettingsPageActions["experiments"]>;
 
 /** The nine page verbs plus the host-only handoff and context read. */
 export interface SettingsActions {
@@ -201,6 +217,21 @@ export interface SettingsActions {
     | { readonly ok: true; readonly pair: SettingsScope }
     | { readonly ok: false; readonly detail: string }
   >;
+  /**
+   * The agent-secrets verbs.
+   *
+   * The typed value leaves this process exactly once, in the apply request; the
+   * list projection is key names only and the shared action drops the engine's
+   * plaintext pairs at its own boundary.
+   */
+  readonly secrets: SecretVerbSet;
+  /**
+   * The device-wide experiment verbs.
+   *
+   * Both answer the whole switchboard; experiments carry no runtime scope, so
+   * the connection generation is the only fence this process can place.
+   */
+  readonly experiments: ExperimentVerbSet;
 }
 
 /** A failed projection the page can show, attributed to its phase. */
@@ -565,6 +596,21 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
   const staleScope = <T>(phase: "read" | "save"): Settled<T> =>
     failed(phase, "the session changed before this request reached the engine");
 
+  /**
+   * The secrets and experiments verbs, over the same command port.
+   *
+   * The shared action drops the engine's plaintext pairs at its own boundary;
+   * the helper adds the before/after fence on the agent and the connection
+   * generation. The typed value a reader enters leaves this process once, inside
+   * the apply request.
+   */
+  const advancedVerbs = createAdvancedSettingsActions({
+    advanced: createAgentAdvancedSettings(port),
+    generation: deps.generation,
+    agentId: () => deps.currentScope()?.agentId ?? null,
+    staleScope,
+  });
+
   /** Start the recall adapter with the agent the scope checks authorised. */
   const recall = (agentId: string): RecallSettingsActions =>
     createRecallSettingsActions({ agentId, send: port.send });
@@ -910,6 +956,10 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
     bindAgent(agentId) {
       return first.bind(agentId);
     },
+
+    // The secrets and experiment groups, built over the same connection. Their
+    // before/after agent and generation fence lives in the helper module.
+    ...advancedVerbs,
 
     initializeConversation(agentId, conversationId, zeroHistory) {
       return first.initialize(agentId, conversationId, zeroHistory);

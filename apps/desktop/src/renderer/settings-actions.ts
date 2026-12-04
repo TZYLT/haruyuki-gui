@@ -33,6 +33,7 @@ import type {
   SessionReadRequest,
   SessionToolsetWriteRequest,
   SettingsMainActions,
+  SettingsPageActions,
   Settled,
 } from "@haruyuki/ui";
 
@@ -49,6 +50,11 @@ export interface SettingsActionsBridge {
   on(channel: string, listener: (payload: unknown) => void): () => void;
   readonly scopeClaim?: { readonly token: string; readonly agentId: string };
 }
+
+type CompactionSettingsActionName = Extract<
+  SettingsActionName,
+  "readCompactionSettings" | "writeCompactionSettings"
+>;
 
 /** One settled transport failure, in the page's own shape. */
 function transportFailure<T>(phase: "read" | "save", error: unknown): Settled<T> {
@@ -117,6 +123,23 @@ export interface DesktopSettingsActions {
   readonly main: SettingsMainActions;
   readonly recall: RecallActions;
   readonly hidden: HiddenRecordsActions;
+  /**
+   * The agent-secrets verbs, when the engine capability is reachable.
+   *
+   * Typed through the page's own action contract so the page, this adapter and
+   * the main process cannot drift: a field renamed there breaks this file.
+   */
+  readonly secrets?: NonNullable<SettingsPageActions["secrets"]>;
+  /** The device-wide experiment verbs, typed the same way. */
+  readonly experiments?: NonNullable<SettingsPageActions["experiments"]>;
+  /**
+   * The compaction verbs, delivered by the main process over the same channel.
+   *
+   * Typed through the page's own group so this adapter, the preload bridge and
+   * the main process cannot drift: a failure code or a value field renamed
+   * there breaks this file.
+   */
+  readonly compaction?: NonNullable<SettingsPageActions["compaction"]>;
 }
 
 /**
@@ -226,7 +249,92 @@ export function createDesktopSettingsActions(
       ),
   };
 
-  return { main, recall, hidden };
+  // The agent-secrets list and the device-wide switchboard. Values typed into
+  // the secret form travel inside the apply batch and nowhere else; both groups
+  // are optional on the page contract, so a host that cannot reach the
+  // capabilities simply omits them and the routes are not drawn.
+  const secrets: NonNullable<SettingsPageActions["secrets"]> = {
+    readSecrets: (agentId) => settledCall(bridge, "readSecretNames", { agentId }, "read"),
+    applySecrets: (batch) => settledCall(bridge, "applySecrets", batch, "save"),
+  };
+
+  const experiments: NonNullable<SettingsPageActions["experiments"]> = {
+    readExperiments: () => settledCall(bridge, "readExperiments", undefined, "read"),
+    setExperiment: (requestBody) => settledCall(bridge, "setExperiment", requestBody, "save"),
+  };
+
+  // The compaction verbs. The main process owns the engine protocol and the
+  // confirmation; this half only carries the page's request and folds a rejected
+  // transport into the page's own failure shape, with a code the page can draw.
+  const compaction: NonNullable<SettingsPageActions["compaction"]> = {
+    readCompactionSettings: (requestBody) =>
+      compactionRead(bridge, "readCompactionSettings", requestBody),
+    writeCompactionSettings: (requestBody) =>
+      compactionWrite(bridge, "writeCompactionSettings", requestBody),
+  };
+
+  return { main, recall, hidden, secrets, experiments, compaction };
+}
+
+/** The answer of the page's compaction read. */
+type CompactionReadAnswer = Awaited<
+  ReturnType<NonNullable<SettingsPageActions["compaction"]>["readCompactionSettings"]>
+>;
+
+/** The answer of the page's compaction write. */
+type CompactionWriteAnswer = Awaited<
+  ReturnType<NonNullable<SettingsPageActions["compaction"]>["writeCompactionSettings"]>
+>;
+
+/** @param error a rejected transport @returns its message, for a fixed failure */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Carry one compaction read, or fold the transport rejection into its failure.
+ *
+ * @param bridge the preload surface, or `undefined` when it did not load
+ * @param action the action name
+ * @param body the page's request
+ * @returns the page's settled answer
+ */
+async function compactionRead(
+  bridge: SettingsActionsBridge | undefined,
+  action: CompactionSettingsActionName,
+  body: unknown,
+): Promise<CompactionReadAnswer> {
+  try {
+    return await request<CompactionReadAnswer>(bridge, action, body);
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      failure: { phase: "read", code: "UNKNOWN", detail: messageOf(error) },
+    };
+  }
+}
+
+/**
+ * Carry one compaction write, or fold the transport rejection into its failure.
+ *
+ * @param bridge the preload surface, or `undefined` when it did not load
+ * @param action the action name
+ * @param body the page's request
+ * @returns the page's settled answer
+ */
+async function compactionWrite(
+  bridge: SettingsActionsBridge | undefined,
+  action: CompactionSettingsActionName,
+  body: unknown,
+): Promise<CompactionWriteAnswer> {
+  try {
+    return await request<CompactionWriteAnswer>(bridge, action, body);
+  } catch (error: unknown) {
+    return {
+      ok: false,
+      failure: { phase: "save", code: "UNKNOWN", detail: messageOf(error) },
+    };
+  }
 }
 
 /** Read the scope and generation the page must stamp. */

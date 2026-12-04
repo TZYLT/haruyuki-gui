@@ -82,6 +82,12 @@ export const SETTINGS_ACTION_NAMES = [
   "hiddenList",
   "hiddenRead",
   "bindAgent",
+  "readSecretNames",
+  "applySecrets",
+  "readExperiments",
+  "setExperiment",
+  "readCompactionSettings",
+  "writeCompactionSettings",
 ] as const;
 
 /** One accepted action name. */

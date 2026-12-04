@@ -50,6 +50,21 @@ import {
 import type { SettingsActions, SettingsActionScope } from "./settings-actions.js";
 import { AGENT_PRESET_PERSONALITIES, asPermissionMode } from "@haruyuki/core";
 
+import {
+  isCompactionSettingsAction,
+  runCompactionSettingsAction,
+  type CompactionSettingsVerbs,
+} from "./compaction-settings-ipc.js";
+
+function isSettingsAction(value: unknown): value is SettingsActionName {
+  return typeof value === "string" && (SETTINGS_ACTION_NAMES as readonly string[]).includes(value);
+}
+
+/** Test a raw action against the shell's closed list. */
+function isSettingsActionName(value: unknown): value is SettingsActionName {
+  return SETTINGS_ACTION_NAMES.some((action) => action === value);
+}
+
 /** The slice of `ipcMain` the registrar needs. */
 export interface SettingsIpcMain {
   handle(channel: string, listener: (event: unknown, request?: unknown) => unknown): void;
@@ -60,6 +75,7 @@ export interface SettingsIpcMain {
 export interface SettingsIpcDeps {
   readonly ipc: SettingsIpcMain;
   readonly actions: SettingsActions;
+  readonly compaction?: (readAgent: () => string | null) => CompactionSettingsVerbs;
   /** The sender ledger: a window this process does not track gets no verb. */
   readonly ledger: { keyOf(sender: unknown): string | null };
   readonly resolveClaim?: (
@@ -270,6 +286,90 @@ function readRecallScope(value: unknown): RecallScope | null {
 }
 
 /* ------------------------------------------------------------------------- */
+/* Advanced settings: secrets and experiments                                */
+/* ------------------------------------------------------------------------- */
+
+/** Longest secret name this boundary accepts, matching the shared action. */
+const MAX_SECRET_NAME = 256;
+
+/** Longest secret value this boundary will carry to the engine. */
+const MAX_SECRET_VALUE = 16_384;
+
+/** Most keys one batch may touch, set and unset together. */
+const MAX_SECRET_BATCH = 64;
+
+/** Whether a key is data rather than a prototype hook. */
+function isPlainKey(key: string): boolean {
+  return key !== "__proto__" && key !== "constructor" && key !== "prototype";
+}
+
+/** One agent id request, or `null`. */
+function readAgentIdRequest(value: unknown): string | null {
+  const record = recordOf(value);
+
+  return record === null ? null : idOf(record["agentId"]);
+}
+
+/** One secret batch, read field by field before an action sees it. */
+function readSecretBatch(value: unknown): {
+  readonly agentId: string;
+  readonly set: Readonly<Record<string, string>>;
+  readonly unset: readonly string[];
+} | null {
+  const record = recordOf(value);
+
+  if (record === null) return null;
+
+  const agentId = idOf(record["agentId"]);
+  const typed = recordOf(record["set"]);
+  const removed = record["unset"];
+
+  if (agentId === null || typed === null || !Array.isArray(removed)) return null;
+
+  const entries = Object.entries(typed);
+
+  if (entries.length + removed.length > MAX_SECRET_BATCH) return null;
+
+  const set: Record<string, string> = {};
+
+  for (const [key, entry] of entries) {
+    if (key.length === 0 || key.length > MAX_SECRET_NAME || !isPlainKey(key)) return null;
+    if (typeof entry !== "string" || entry.length > MAX_SECRET_VALUE) return null;
+
+    set[key] = entry;
+  }
+
+  const unset: string[] = [];
+
+  for (const entry of removed) {
+    if (typeof entry !== "string" || entry.length === 0 || entry.length > MAX_SECRET_NAME) {
+      return null;
+    }
+    if (!isPlainKey(entry)) return null;
+
+    unset.push(entry);
+  }
+
+  if (entries.length === 0 && unset.length === 0) return null;
+
+  return { agentId, set, unset };
+}
+
+/** One experiment switch request, or `null`. */
+function readExperimentRequest(
+  value: unknown,
+): { readonly id: string; readonly enabled: boolean } | null {
+  const record = recordOf(value);
+
+  if (record === null) return null;
+
+  const id = idOf(record["id"]);
+  const enabled = record["enabled"];
+
+  return id === null || typeof enabled !== "boolean" ? null : { id, enabled };
+}
+
+/* ------------------------------------------------------------------------- */
 /* Authorisation                                                             */
 /* ------------------------------------------------------------------------- */
 
@@ -360,22 +460,31 @@ export function registerSettingsActionsIpc(deps: SettingsIpcDeps): () => void {
     const action = envelope["action"];
     const request = envelope["request"];
 
-    if (
-      typeof action !== "string" ||
-      !(SETTINGS_ACTION_NAMES as readonly string[]).includes(action)
-    ) {
+    if (!isSettingsAction(action)) {
       return refused("the settings action is not one this build serves");
     }
 
     try {
       const claim = envelope["claim"];
-      const verified =
+      const readClaim = () =>
         claim === undefined
           ? undefined
           : typeof claim === "string"
             ? (deps.resolveClaim?.(sender, senderKey, claim) ?? null)
             : null;
-      return await dispatch(deps, action as SettingsActionName, request, verified);
+
+      if (isCompactionSettingsAction(action)) {
+        if (deps.compaction === undefined)
+          return refused("the compaction settings are unavailable");
+
+        const actions = deps.compaction(() => {
+          const verified = readClaim();
+          return (verified === undefined ? deps.currentScope() : verified)?.agentId ?? null;
+        });
+        return await runCompactionSettingsAction(actions, action, request);
+      }
+
+      return await dispatch(deps, action, request, readClaim());
     } catch {
       // No request body and no error text is put in the log. The action name is
       // enough to locate the failing verb, and a provider error can echo the
@@ -409,7 +518,7 @@ export function registerSettingsActionsIpc(deps: SettingsIpcDeps): () => void {
  */
 async function dispatch(
   deps: SettingsIpcDeps,
-  action: SettingsActionName,
+  action: Exclude<SettingsActionName, "readCompactionSettings" | "writeCompactionSettings">,
   request: unknown,
   verified: SettingsActionScope | null | undefined,
 ): Promise<unknown> {
@@ -518,6 +627,47 @@ async function dispatch(
       return verdict.ok
         ? actions.writePermissionMode(typed, ...access)
         : refusal("save", verdict.detail);
+    }
+
+    case "readSecretNames": {
+      const agentId = readAgentIdRequest(request);
+
+      if (agentId === null) return refusal("read", "an agent id is required");
+
+      // Secrets belong to an agent, and the page is mounted for one. An id from
+      // another agent is refused here rather than being sent with a scope the
+      // window is not drawing; the action checks it again after the answer.
+      if (current === null || current.agentId !== agentId) {
+        return refusal("read", "the secrets belong to an agent this window is not showing");
+      }
+
+      return actions.secrets.readSecrets(agentId);
+    }
+
+    case "applySecrets": {
+      const typed = readSecretBatch(request);
+
+      if (typed === null) return refusal("save", "the secret change request is malformed");
+
+      if (current === null || current.agentId !== typed.agentId) {
+        return refusal("save", "the secrets belong to an agent this window is not showing");
+      }
+
+      return actions.secrets.applySecrets(typed);
+    }
+
+    case "readExperiments":
+      // Device-wide by contract: the switchboard carries no agent scope, so
+      // there is no pair to compare. The action fences the connection
+      // generation before and after its own read.
+      return actions.experiments.readExperiments();
+
+    case "setExperiment": {
+      const typed = readExperimentRequest(request);
+
+      return typed === null
+        ? refusal("save", "the experiment change request is malformed")
+        : actions.experiments.setExperiment(typed);
     }
 
     case "recallRead":
