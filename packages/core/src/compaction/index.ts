@@ -25,3 +25,4 @@ export const COMPACTION_SURFACE_VERSION = 1;
 
 export * from "./parse.js";
 export * from "./types.js";
+export * from "./topic-selection.js";
