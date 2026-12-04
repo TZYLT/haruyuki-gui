@@ -156,6 +156,11 @@ export const SETTINGS_PAGE_CSS = `
   font-size: var(--ui-font-size-5);
 }
 
+.hz-settings-layout__content h1:focus {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: 2px;
+}
+
 .hz-settings-layout__subject {
   margin: -8px 0 16px;
   color: var(--ui-color-neutral-2);

@@ -180,4 +180,24 @@ describe("a page asking for another page", () => {
       ]);
     });
   });
+
+  it("opens the provider section for /config connect with a fresh request", async () => {
+    await mountConversation("conv-1");
+
+    await send("conv-1", "/config connect", 1);
+    await waitFor(() => {
+      expect(requests()).toEqual([
+        {
+          kind: PAGE_OPEN_KIND,
+          pageId: "settings",
+          params: { section: "providers", request: expect.any(String) },
+        },
+      ]);
+    });
+
+    await send("conv-1", "/config connect", 2);
+    await waitFor(() => expect(requests()).toHaveLength(2));
+    expect(requests()[1]).not.toEqual(requests()[0]);
+    expect(posted.filter((message) => message["kind"] === "conversation.send")).toEqual([]);
+  });
 });

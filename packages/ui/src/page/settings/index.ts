@@ -63,7 +63,12 @@
 /** Identifies the assembled settings page in diagnostics. */
 export const SETTINGS_PAGE_LAYER = "page/settings" as const;
 
-export { SETTINGS_PAGE_ID, SettingsPage, settingsPage } from "./settings-page.js";
+export {
+  SETTINGS_PAGE_ID,
+  SettingsPage,
+  settingsPage,
+  type SettingsPageParams,
+} from "./settings-page.js";
 export { SettingsFirstRunSurface } from "./first-run-surface.js";
 export {
   SettingsPageProvider,
@@ -81,7 +86,7 @@ export {
 } from "./copy.js";
 export { SETTINGS_PAGE_STYLE_ELEMENT_ID, ensureSettingsPageStyles } from "./styles.js";
 export { normalizeGeneration } from "./contract.js";
-export type { SettingsPageActions, SettingsPageInjection, SettingsPageParams } from "./contract.js";
+export type { SettingsPageActions, SettingsPageInjection } from "./contract.js";
 
 /*
  * The host's action contract, re-exported so a shell implements it from one

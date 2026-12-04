@@ -63,13 +63,31 @@
  * host's actions and copy through unchanged, so a host that supplies the editor
  * wording gets the delivered control and one that does not gets the read-only
  * row. Neither outcome is described here as the finished permission surface.
+ *
+ * ## Opening at a route
+ *
+ * An entry point that already has a native settings home -- a configuration
+ * command, for example -- opens this page and asks for one of its routes. The
+ * request travels as the page's own params, because that is the channel the
+ * signed page contract gives a shell for "which page, which content"; the page
+ * validates it before the layout acts on it, so a document written by another
+ * build cannot make the page throw. The layout's rules for reading a request
+ * are in `settings-layout.tsx`: one event per request token, no landing into a
+ * hidden page, and no pull-back after the reader navigates on their own.
+ *
+ * The params are a request, not page state. The page never writes them and never
+ * stores the selected route in them: `params.section` says where the entry
+ * wanted to land, and from then on the layout owns the route the reader chose. A
+ * params record that names no route is still a request -- it asks for the page
+ * and no particular route, and the layout treats it as an entry that clears the
+ * last landing rather than as a redraw of it.
  */
 
 import { useMemo, type ReactElement, type ReactNode } from "react";
 
 import { useT } from "../../i18n/index.js";
 import { PageSurface } from "../PageSurface.js";
-import type { PageDefinition } from "../types.js";
+import type { PageDefinition, PageProps } from "../types.js";
 import { SettingsBody } from "../settings-main/index.js";
 import {
   HiddenRecordsPanel,
@@ -85,17 +103,123 @@ import type {
 } from "../settings-recall/index.js";
 
 import { settingsCopyFor } from "./copy.js";
-import {
-  normalizeGeneration,
-  type SettingsPageActions,
-  type SettingsPageParams,
-} from "./contract.js";
+import { normalizeGeneration, type SettingsPageActions } from "./contract.js";
 import { useSettingsPageInjection } from "./provider.js";
-import { SettingsLayout, type SettingsLayoutPages } from "./settings-layout.js";
+import {
+  isSettingsSectionId,
+  SettingsLayout,
+  type SettingsLanding,
+  type SettingsLayoutPages,
+  type SettingsLocation,
+  type SettingsSectionId,
+} from "./settings-layout.js";
 import { ensureSettingsPageStyles } from "./styles.js";
 
 /** The page id this definition answers to; the frozen catalogue already lists it. */
 export const SETTINGS_PAGE_ID = "settings" as const;
+
+export type { SettingsLanding, SettingsLocation, SettingsSectionId } from "./settings-layout.js";
+
+/**
+ * The page's own params.
+ *
+ * `section` names the route an entry asked for, and only the routes the layout
+ * can draw are accepted -- a closed union, so a shell's own entry mapping is
+ * checked by the compiler. `request` names the entry itself. The pair the page
+ * draws is not here: it comes from the live injection, because a persisted
+ * layout must not pin settings to a conversation that no longer exists.
+ *
+ * Both keys are optional because a page's params are persisted layout data: a
+ * document written before this seam existed, or by a build that knows a route
+ * this one does not, has to render rather than throw. `request` may be omitted
+ * by a shell that can only ever hand one request per params set; a shell that
+ * can send the same route twice must supply a token, or the second entry is
+ * indistinguishable from the first one drawn again.
+ */
+export type SettingsPageParams = {
+  /** Where to land when the page opens. */
+  readonly section?: SettingsSectionId;
+  /** The shell's token for the entry that asked; see the module note. */
+  readonly request?: string;
+};
+
+/**
+ * What reading a params record found.
+ *
+ * A persisted record is not a promise about this build: the section may name a
+ * route this build no longer draws, or carry a value of the wrong type. The page
+ * renders in every case; this result is what tells it whether there is a landing
+ * to hand the layout, and it is also what a shell can assert against before it
+ * writes params.
+ */
+export type SettingsLocationRead =
+  | { readonly kind: "none" }
+  | { readonly kind: "located"; readonly location: SettingsLocation }
+  | { readonly kind: "unknown"; readonly requested: unknown };
+
+/**
+ * Turn a page's params into the landing the layout should perform.
+ *
+ * The identity of the request is `request` when the shell supplied a token, and
+ * the section's own id otherwise: a shell without a token gets one landing per
+ * distinct route request, while a shell with one gets one landing per token.
+ * Neither can make the page land twice for one entry.
+ *
+ * @param params the params the frame handed the page, possibly partial or absent
+ * @returns no request, a dated location, or the value that named nothing
+ */
+export function settingsLocationFromParams(
+  params: Readonly<Partial<SettingsPageParams>> | undefined,
+): SettingsLocationRead {
+  const requested: unknown = params?.section;
+
+  if (requested === undefined) return { kind: "none" };
+
+  if (!isSettingsSectionId(requested)) return { kind: "unknown", requested };
+
+  const token = params?.request;
+  const request = typeof token === "string" && token.trim() !== "" ? token : requested;
+
+  return { kind: "located", location: { section: requested, request } };
+}
+
+/**
+ * The layout's view of the frame's current request.
+ *
+ * `null` means no frame handed the page params at all, which is not a request.
+ * A params record that names no route is a plain "show me the settings page"
+ * request: it keeps its own identity so the layout can forget an earlier landing
+ * and honour the same route again on a later entry. A located request is named by
+ * its route and token together, so the same record drawn again names the same
+ * event while a new token names a new one.
+ *
+ * @param params the params the frame handed the page
+ * @returns the request identity and destination, or `null` without a frame
+ */
+function settingsLandingOf(
+  params: Readonly<Partial<SettingsPageParams>> | undefined,
+): SettingsLanding | null {
+  if (params === undefined) return null;
+
+  const read = settingsLocationFromParams(params);
+
+  if (read.kind !== "located") return { request: "plain", location: null };
+
+  return {
+    request: JSON.stringify([read.location.section, read.location.request]),
+    location: read.location,
+  };
+}
+
+/**
+ * The part of the frame's props this page reads.
+ *
+ * All optional so the page can be drawn without a frame -- a test that mounts
+ * the page alone, or a host that renders it before the frame has params -- while
+ * a real frame passes them through unchanged. The frame's full page props are
+ * still what the definition accepts; this is the subset this page consumes.
+ */
+export type SettingsPageInput = Partial<Pick<PageProps<SettingsPageParams>, "params" | "visible">>;
 
 /**
  * The recall section.
@@ -170,17 +294,23 @@ function HiddenSection({
 /**
  * Render the settings page.
  *
- * Takes no props on purpose: everything that varies per host instance arrives
- * through the injection, and the page has no per-instance identity to show.
+ * The frame's props are read for two things only: the params, which name a route
+ * an entry asked to land on, and `visible`, which decides whether that landing
+ * may move the reader. Everything else that varies per host instance arrives
+ * through the injection, and the page has no per-instance identity to show. The
+ * props are optional so a host or a test can mount the page without a frame; a
+ * real frame passes its `PageProps` through unchanged.
  *
+ * @param props the frame's params and visibility, when there is a frame
  * @returns the composed page
  * @throws when rendered without a {@link SettingsPageProvider} above it
  */
-export function SettingsPage(): ReactElement {
+export function SettingsPage({ params, visible = true }: SettingsPageInput = {}): ReactElement {
   ensureSettingsPageStyles();
 
   const injection = useSettingsPageInjection();
   const t = useT();
+  const landing = settingsLandingOf(params);
   // The translator is stable per locale, so the packs are rebuilt only when the
   // locale changes rather than on every render.
   const pack = useMemo(() => settingsCopyFor(t), [t]);
@@ -235,6 +365,8 @@ export function SettingsPage(): ReactElement {
       <div className="hz-settings-layout-container">
         <SettingsLayout
           pages={pages}
+          landing={landing}
+          visible={visible}
           agent={
             scope === null ? null : t("page.settings.desktop.scopeAgent", { name: scope.agentId })
           }

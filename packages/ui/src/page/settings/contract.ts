@@ -187,17 +187,6 @@ export interface SettingsPageInjection {
 }
 
 /**
- * The page's own params.
- *
- * Deliberately empty. The pair the page draws comes from the live injection, so
- * a persisted layout cannot pin settings to a conversation that no longer
- * exists. The type is named anyway because a page definition is the place a
- * reader looks for "what can I pass to this page", and the honest answer is
- * "nothing".
- */
-export type SettingsPageParams = Record<string, never>;
-
-/**
  * Normalize the host's generation to a non-negative integer.
  *
  * A value that is missing, not finite or negative is treated as "the host does
