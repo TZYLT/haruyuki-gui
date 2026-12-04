@@ -20,17 +20,14 @@ import {
   type ConversationOpenTarget,
   type LegacyConversationReading,
 } from "./workspace-conversation-list-state.js";
+import {
+  createWorkspaceSessionCommands,
+  type WorkspaceCreateOutcome,
+  type WorkspaceSessionCommands,
+  type WorkspaceResumeOutcome,
+} from "./workspace-session-commands.js";
 
 type WorkspaceActions = Parameters<WorkspaceSlots["renderRail"]>[1];
-
-interface CreateReceipt {
-  readonly ok?: unknown;
-  readonly conversationId?: unknown;
-  /** The main process's own log sentence; it is never drawn in a translated page. */
-  readonly detail?: unknown;
-  /** The closed refusal code the page maps to catalogue copy. */
-  readonly code?: unknown;
-}
 
 const NO_AGENT: AgentSelectionSnapshot = { state: { status: "loading" }, currentAgentId: null };
 const IDLE: ConversationListReading = { status: "idle" };
@@ -47,16 +44,16 @@ const DEFAULT_CONVERSATION_ID = "default";
 /**
  * The catalogue sentence that draws one conversation-create refusal.
  *
- * A create receipt carries a closed refusal code and the main process's own
- * English log sentence. A translated window draws catalogue copy for the code and
- * never that sentence: the sentence exists for the log, and putting it in a
- * Chinese alert would be an internal detail leaking into the page. Every entry
+ * The shared session action carries the main process's closed refusal code and
+ * its own English log sentence. A translated window draws catalogue copy for the
+ * code and never that sentence: the sentence exists for the log, and putting it in
+ * a Chinese alert would be an internal detail leaking into the page. Every entry
  * named here already exists in both catalogues, so this surface adds no wording
  * of its own. The literals are the arguments of `t()` here rather than a table
  * elsewhere, because the catalogue gate reads references from those calls.
  *
  * @param t the translator of the running locale
- * @param code the receipt's refusal code, or anything else when it sent none
+ * @param code the closed refusal code, or anything else when it sent none
  * @returns the translated sentence for that outcome
  */
 export function createFailureMessage(t: (key: MessageKey) => string, code: unknown): string {
@@ -76,9 +73,9 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
   const agentStore = useRef<ReturnType<typeof createAgentSelectionStore> | null>(null);
   const sessionStore = useRef<ReturnType<typeof createWorkspaceConversationListStore> | null>(null);
   const selectionEpoch = useRef(0);
-  const pending = useRef(new Map<string, Promise<unknown>>());
-  const refused = useRef(new Set<string>());
   const selection = useRef<string | null>(null);
+  /** The one session-action handle this window's rail and command entry share. */
+  const commands = useRef<WorkspaceSessionCommands | null>(null);
   const instanceId = useId();
 
   useEffect(() => {
@@ -87,12 +84,25 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
       readAgents: settings.main.readAgents,
       currentAgentId: initialAgentId,
     });
+    const transport = createWorkspaceConversationListTransport(shellBridge ?? null);
     const sessions = createWorkspaceConversationListStore({
       instanceId: `desktop-workspace-${instanceId}-${String(++selectionEpoch.current)}`,
-      transport: createWorkspaceConversationListTransport(shellBridge ?? null),
+      transport,
+    });
+    const sessionCommands = createWorkspaceSessionCommands({
+      available: () => shellBridge !== undefined,
+      createConversation: (request) =>
+        shellBridge === undefined
+          ? Promise.reject(new Error("the shell bridge is unavailable"))
+          : shellBridge.invoke(BRIDGE_CHANNEL_NAMES.conversationCreate, request),
+      readConversations: (request) => transport.readPage(request),
+      currentAgentId: () => selection.current,
+      generation: () => selectionEpoch.current,
+      onBusyChange: (busy) => setCreating(busy),
     });
     agentStore.current = agents;
     sessionStore.current = sessions;
+    commands.current = sessionCommands;
 
     const offSessions = sessions.subscribe(() => {
       setReading(sessions.get());
@@ -121,43 +131,110 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
       offGeneration();
       agents.dispose();
       sessions.dispose();
+      sessionCommands.dispose();
       agentStore.current = null;
       sessionStore.current = null;
+      commands.current = null;
     };
     // A later settings generation refreshes the directory without replacing the user's explicit choice.
   }, [instanceId, initialAgentId]);
 
-  async function create(agentId: string | null, onOpen: (scope: ConversationOpenTarget) => void) {
-    if (agentId === null || shellBridge === undefined || pending.current.has(agentId)) return;
-    const epoch = selectionEpoch.current;
-    const request = shellBridge.invoke(BRIDGE_CHANNEL_NAMES.conversationCreate, {
-      agentId,
-      retry: refused.current.has(agentId),
-    });
-    pending.current.set(agentId, request);
-    setCreating(true);
-    setCreationFailureCode(null);
-    try {
-      const result = (await request) as CreateReceipt | undefined;
-      if (result?.code === "uncertain") refused.current.add(agentId);
-      else if (result?.ok === true) refused.current.delete(agentId);
-      if (selectionEpoch.current !== epoch) return;
-      if (
-        result?.ok === true &&
-        typeof result.conversationId === "string" &&
-        result.conversationId !== ""
-      ) {
-        onOpen({ agentId, conversationId: result.conversationId });
-        sessionStore.current?.refresh();
-      } else {
-        setCreationFailureCode(typeof result?.code === "string" ? result.code : "failed");
-      }
-    } catch {
-      if (selectionEpoch.current === epoch) setCreationFailureCode("failed");
-    } finally {
-      pending.current.delete(agentId);
-      if (sessionStore.current !== null) setCreating(pending.current.size > 0);
+  /**
+   * Map one create outcome to the catalogue code this page draws, or `null` when
+   * the outcome has nothing for this surface to say.
+   *
+   * `uncertain` is the one question a reader has to see: the create may have
+   * happened, so the page shows the existing "effect unconfirmed" copy and the
+   * next press asks the main process to forget it. A request that stopped for a
+   * reason this surface cannot repair -- a duplicate while one is travelling, no
+   * agent, a released bridge -- draws nothing here; a command entry reports those
+   * in its own place.
+   *
+   * @param outcome what the shared session action answered
+   * @returns the closed code `createFailureMessage` maps, or `null`
+   */
+  function createFailureCode(outcome: WorkspaceCreateOutcome): string | null {
+    if (outcome.status === "refused") {
+      if (outcome.code === "locked") return "locked";
+      if (outcome.code === "failed") return "failed";
+      return null;
     }
+
+    if (outcome.status === "unknown") {
+      if (outcome.code === "uncertain") return "uncertain";
+      if (outcome.code === "transport" || outcome.code === "malformed") return "failed";
+    }
+
+    return null;
+  }
+
+  /**
+   * Ask for one agent's conversation through the shared session action.
+   *
+   * The action owns the single flight and the target guard; this wrapper only
+   * turns a created conversation into the frame's open request and a refusal into
+   * the page's one alert. The command entry calls this same function, so the two
+   * entries cannot drift into different bookkeeping.
+   *
+   * @param agentId the agent the request belongs to, or `null` when none is shown
+   * @param onOpen where a created conversation is handed to the frame
+   * @returns what the request did
+   */
+  async function create(
+    agentId: string | null,
+    onOpen: (scope: ConversationOpenTarget) => void,
+  ): Promise<WorkspaceCreateOutcome> {
+    const action = commands.current;
+
+    if (agentId === null || action === null) {
+      return { status: "refused", agentId, code: agentId === null ? "no-agent" : "unavailable" };
+    }
+
+    setCreationFailureCode(null);
+
+    const outcome = await action.create(agentId);
+
+    if (outcome.status === "created") {
+      onOpen({ agentId: outcome.agentId, conversationId: outcome.conversationId });
+      sessionStore.current?.refresh();
+
+      return outcome;
+    }
+
+    // An answer that outlived its target says nothing about the one on screen:
+    // clearing here would erase a newer attempt's alert.
+    if (outcome.status === "unknown" && outcome.code === "target-changed") return outcome;
+
+    setCreationFailureCode(createFailureCode(outcome));
+
+    return outcome;
+  }
+
+  /**
+   * Resolve the conversation a resume argument names, against the listing the
+   * window already reads.
+   *
+   * Opening the target stays the caller's decision -- a command surface and the
+   * rail's row both hand a pair to the frame -- so this returns the confirmed
+   * owner-and-conversation pair and nothing else. A bare request returns the
+   * first page as choices, which is the list a surface already draws.
+   *
+   * @param query the conversation id the input carried, already tokenised
+   * @returns the target, the choices, or why neither could be produced
+   */
+  function resume(query: string | null = null): Promise<WorkspaceResumeOutcome> {
+    const action = commands.current;
+
+    if (action === null) {
+      return Promise.resolve({
+        status: "refused",
+        agentId: null,
+        code: "unavailable",
+        reason: null,
+      });
+    }
+
+    return action.resolveResume(query);
   }
 
   /**
@@ -302,6 +379,8 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
     snapshot: directory,
     creating,
     create,
+    /** Resolve a resume argument against the listing this rail already reads. */
+    resume,
     render,
     /** Point the workspace at one agent; the store announces it and binds nothing. */
     select: (agentId: string) => {
