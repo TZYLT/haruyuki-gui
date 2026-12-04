@@ -34,6 +34,51 @@ import {
 } from "../compaction/index.js";
 import type { CompactionTransport } from "../conversation-transport.js";
 
+export function useNumberedCompaction(
+  transport: CompactionTransport | undefined,
+  compaction: ConversationCompaction,
+  binding: string | null,
+): ((number: number, complete: () => void) => Promise<string | null>) | undefined {
+  const current = useRef({ transport, binding });
+  const accepted = useRef<(() => void) | null>(null);
+  const pending = useRef(false);
+  useEffect(() => {
+    current.current = { transport, binding };
+    accepted.current = null;
+    return () => {
+      current.current = { transport: undefined, binding: null };
+    };
+  }, [binding, transport]);
+  useEffect(() => {
+    if (compaction.phase.kind === "receipt") accepted.current?.();
+    if (["receipt", "failed", "idle"].includes(compaction.phase.kind)) accepted.current = null;
+  }, [compaction.phase]);
+
+  const select = transport?.selectBlock;
+  const prepare = compaction.prepare;
+  const busy =
+    compaction.phase.kind !== "idle" &&
+    compaction.phase.kind !== "failed" &&
+    compaction.phase.kind !== "receipt";
+  if (!select || binding === null) return undefined;
+
+  return async (number, complete) => {
+    if (pending.current || busy) return null;
+    pending.current = true;
+    try {
+      const captured = current.current;
+      const selected = await select(number);
+      if (current.current !== captured) return null;
+      if (!selected.ok) return selected.reason;
+      accepted.current = complete;
+      if (!prepare(selected.selection)) accepted.current = null;
+      return null;
+    } finally {
+      pending.current = false;
+    }
+  };
+}
+
 /** What the page binds to one conversation. */
 export interface ConversationCompaction {
   /** The phase the panel draws. */

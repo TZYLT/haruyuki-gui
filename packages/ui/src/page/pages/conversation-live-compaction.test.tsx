@@ -25,7 +25,8 @@ import { LiveFeedProvider, type LiveFeedValue } from "../live-feed.js";
 import { LocaleProvider } from "../../i18n/index.js";
 import type { ConversationTransport } from "../conversation-transport.js";
 import type { SendOutcome } from "../use-composer.js";
-import { mergeBlocks, useConversationLive } from "./conversation-live.js";
+import { mergeBlocks } from "./conversation-history-live.js";
+import { useConversationLive } from "./conversation-live.js";
 
 /** A finished text block, the shape a stream leaves behind. */
 function text(

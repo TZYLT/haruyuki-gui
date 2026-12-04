@@ -27,6 +27,7 @@
  */
 
 import { parseTopicIndex, type CommandReply, type TopicBlockView } from "@haruyuki/core";
+import { selectTopicBlock, type TopicIndexReading } from "@haruyuki/core/compaction";
 
 /** One boundary the page draws a divider from. */
 export interface TopicBoundary {
@@ -106,6 +107,26 @@ export async function readTopicBoundaries(
   conversationId: string,
   agentId: string,
 ): Promise<TopicReading> {
+  const index = await readFullTopicIndex(invoke, conversationId, agentId);
+  return index.kind === "read"
+    ? { ok: true, boundaries: topicBoundariesOf(index.blocks) }
+    : { ok: false, reason: index.engineText ?? "the topic read failed" };
+}
+
+export async function readTopicSelection(
+  invoke: TopicInvoker,
+  conversationId: string,
+  agentId: string,
+  number: number,
+) {
+  return selectTopicBlock(await readFullTopicIndex(invoke, conversationId, agentId), number);
+}
+
+async function readFullTopicIndex(
+  invoke: TopicInvoker,
+  conversationId: string,
+  agentId: string,
+): Promise<TopicIndexReading> {
   let reply: CommandReply;
 
   try {
@@ -116,25 +137,29 @@ export async function readTopicBoundaries(
       body: { conversation_id: conversationId, agent_id: agentId },
     });
   } catch (error) {
-    return { ok: false, reason: error instanceof Error ? error.message : "the topic read failed" };
+    return {
+      kind: "unavailable",
+      engineText: error instanceof Error ? error.message : "the topic read failed",
+    };
   }
 
-  if (!reply.ok) return { ok: false, reason: reply.engineText ?? reply.detail ?? reply.code };
+  if (!reply.ok)
+    return { kind: "unavailable", engineText: reply.engineText ?? reply.detail ?? reply.code };
 
   if (reply.completion !== "answered") {
-    return { ok: false, reason: "the engine sent no topic index" };
+    return { kind: "unavailable", engineText: "the engine sent no topic index" };
   }
 
   try {
     const index = parseTopicIndex(reply.data);
 
-    return { ok: true, boundaries: topicBoundariesOf(index.blocks) };
+    return { kind: "read", blocks: index.blocks };
   } catch (error) {
     // `parseTopicIndex` throws with a sentence naming the field it could not
     // read, which is more useful to a log than any rephrasing here.
     return {
-      ok: false,
-      reason: error instanceof Error ? error.message : "the topic index could not be read",
+      kind: "unavailable",
+      engineText: error instanceof Error ? error.message : "the topic index could not be read",
     };
   }
 }
