@@ -35,6 +35,7 @@
  */
 
 import { parseTopicIndex } from "@haruyuki/core";
+import { selectTopicBlock, type TopicIndexReading } from "@haruyuki/core/compaction";
 
 import type { ConversationCommandInvoker } from "./conversation.js";
 import {
@@ -122,7 +123,31 @@ export async function readTopicBoundaries(
   invoke: ConversationCommandInvoker | undefined,
   request: TopicBoundariesRequest,
 ): Promise<TopicBoundariesReply> {
-  if (invoke === undefined) return refused(TOPICS_NO_COMMAND);
+  const reading = await readFullTopicIndex(invoke, request);
+  if (reading.kind === "unavailable") return refused(reading.engineText ?? TOPICS_NO_COMMAND);
+  return {
+    boundaries: reading.blocks.map((block) => ({
+      boundaryMessageId: block.boundaryMessageId,
+      ...(block.anchorMessageId === null ? {} : { anchorMessageId: block.anchorMessageId }),
+      title: block.title,
+    })),
+    error: null,
+  };
+}
+
+export async function readTopicSelection(
+  invoke: ConversationCommandInvoker,
+  request: TopicBoundariesRequest,
+  number: number,
+) {
+  return selectTopicBlock(await readFullTopicIndex(invoke, request), number);
+}
+
+async function readFullTopicIndex(
+  invoke: ConversationCommandInvoker | undefined,
+  request: TopicBoundariesRequest,
+): Promise<TopicIndexReading> {
+  if (invoke === undefined) return { kind: "unavailable", engineText: TOPICS_NO_COMMAND };
 
   let reply;
 
@@ -139,35 +164,23 @@ export async function readTopicBoundaries(
       },
     });
   } catch (error) {
-    return refused(messageOf(error, "the topic request failed"));
+    return { kind: "unavailable", engineText: messageOf(error, "the topic request failed") };
   }
 
-  if (!reply.ok) return refused(reply.engineText ?? reply.detail ?? reply.code);
+  if (!reply.ok)
+    return { kind: "unavailable", engineText: reply.engineText ?? reply.detail ?? reply.code };
 
-  if (reply.completion !== "answered") return refused("the engine sent no topic index");
-
-  let boundaries: readonly {
-    boundaryMessageId: string;
-    anchorMessageId?: string;
-    title: string | null;
-  }[];
+  if (reply.completion !== "answered")
+    return { kind: "unavailable", engineText: "the engine sent no topic index" };
 
   try {
-    const parsed = parseTopicIndex(reply.data);
-
-    boundaries = parsed.blocks.map((block) => ({
-      boundaryMessageId: block.boundaryMessageId,
-      // The place the marker was set, when the engine named one. Omitted rather
-      // than null so a reader that does not know the field still sees the shape it
-      // always did.
-      ...(block.anchorMessageId === null ? {} : { anchorMessageId: block.anchorMessageId }),
-      title: block.title,
-    }));
+    return { kind: "read", blocks: parseTopicIndex(reply.data).blocks };
   } catch (error) {
-    return refused(messageOf(error, "the topic index could not be read"));
+    return {
+      kind: "unavailable",
+      engineText: messageOf(error, "the topic index could not be read"),
+    };
   }
-
-  return { boundaries, error: null };
 }
 
 /**
