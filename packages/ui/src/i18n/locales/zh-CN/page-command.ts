@@ -12,6 +12,8 @@
 export const pageCommand = {
   "page.command.agentCreate.label": "创建 agent",
   "page.command.agentCreate.desc": "用请求体创建一个 agent",
+  "page.command.agentPersonalityApply.label": "应用 Agent 人格",
+  "page.command.agentPersonalityApply.desc": "为选中的 Agent 应用内置人格",
   "page.command.agentCreatePreset.label": "按预设创建 agent",
   "page.command.agentCreatePreset.desc": "按内置人格预设创建 agent",
   "page.command.agentDelete.label": "删除 agent",

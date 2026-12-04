@@ -12,6 +12,8 @@
 export const pageCommand = {
   "page.command.agentCreate.label": "Create agent",
   "page.command.agentCreate.desc": "Create an agent from a request body",
+  "page.command.agentPersonalityApply.label": "Apply an agent personality",
+  "page.command.agentPersonalityApply.desc": "Apply a built-in personality to the selected agent",
   "page.command.agentCreatePreset.label": "Create preset agent",
   "page.command.agentCreatePreset.desc": "Create an agent from a built-in personality preset",
   "page.command.agentDelete.label": "Delete agent",
