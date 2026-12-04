@@ -22,7 +22,7 @@
  */
 
 import type { ControlFrame, Frame, SessionViewBody } from "@haruyuki/protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createEventMerger } from "../merge/event-merger.js";
 import type { MergerChange } from "../merge/types.js";
@@ -61,13 +61,17 @@ function deviceMessage(overrides: Record<string, unknown> = {}): Record<string, 
 }
 
 /** One subscribe request, serialized the way a renderer sends it. */
-function subscribePayload(instanceId: string, agentId = AGENT): string {
+function subscribePayload(
+  instanceId: string,
+  agentId = AGENT,
+  selector: string = SELECTOR,
+): string {
   return JSON.stringify({
     v: 1,
     ch: "control",
     seq: 0,
     t: "session.subscribe",
-    body: { instanceId, selector: SELECTOR, params: { agentId }, active: true },
+    body: { instanceId, selector, params: { agentId }, active: true },
     reqId: `sub-${instanceId}`,
   });
 }
@@ -552,5 +556,35 @@ describe("an answer that moves without a row", () => {
 
     expect(lastValue(session.views(), "tab-1")).toBe("supported");
     expect(session.views().at(-1)?.body.epoch).toBe(1);
+  });
+});
+
+describe("the runtime command list over the session publication path", () => {
+  it("publishes changes beside reload and withdraws the correct agent only", () => {
+    const session = harness();
+    session.wiring.onControlFrame(subscribePayload("commands-a", AGENT, "view.supportedCommands"));
+    session.wiring.onControlFrame(
+      subscribePayload("commands-b", "agent-b", "view.supportedCommands"),
+    );
+
+    expect(lastValue(session.views(), "commands-a")).toBeNull();
+    expect(lastValue(session.views(), "commands-b")).toBeNull();
+    session.feed(deviceMessage({ supported_commands: ["reload", "doctor"] }));
+    session.feed(deviceMessage({ supported_commands: ["reflect"] }), "agent-b");
+    expect(lastValue(session.views(), "commands-a")).toEqual(["reload", "doctor"]);
+    expect(lastValue(session.views(), "commands-b")).toEqual(["reflect"]);
+
+    const reload = vi.fn();
+    session.advert().subscribe(AGENT, reload);
+    session.feed(deviceMessage({ supported_commands: ["reload", "reflect"] }));
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(lastValue(session.views(), "commands-a")).toEqual(["reload", "reflect"]);
+    expect(session.advert().commandsOf(AGENT)).toEqual(["reload", "reflect"]);
+
+    session.advert().withdraw(AGENT);
+    expect(lastValue(session.views(), "commands-a")).toBeNull();
+    expect(lastValue(session.views(), "commands-b")).toEqual(["reflect"]);
+    session.advert().rebind();
+    expect(lastValue(session.views(), "commands-b")).toBeNull();
   });
 });

@@ -13,6 +13,7 @@ import type { SelectResult, SessionSelectCode, SessionViewBody } from "@haruyuki
 import type { UsageAggregatePorts } from "../engine/client/usage-aggregate.js";
 import { asRecord } from "../merge/envelope.js";
 import { readLoop, type ReloadAdvertisement } from "./device.js";
+import type { ModCatalog } from "./mod-commands.js";
 import type { UsageAggregateContact } from "./usage-aggregate.js";
 
 /**
@@ -39,6 +40,7 @@ export const USAGE_HISTORY_LIMIT = 32;
  */
 export type SessionStoreDeps = {
   readonly isReservedCommandName?: (id: string) => boolean;
+  readonly onModCatalog?: (catalog: ModCatalog) => void;
   /**
    * Where a subscription's result goes when the shell routes every frame through
    * one function. A sink passed to `subscribe` is called as well.

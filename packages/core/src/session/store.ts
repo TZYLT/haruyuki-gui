@@ -339,6 +339,7 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
       noteDerived("devices", reading.advertAgentId);
     }
     if (reading.modTarget !== null) noteDerived("devices", reading.modTarget.agentId);
+    if (reading.skillTarget !== null) noteDerived("devices", reading.skillTarget.agentId);
 
     if (queues.apply(change).effect === "applied") {
       markDirty("queues");
@@ -387,7 +388,9 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
     // The command advertisement is the one view value whose owner lives outside
     // the snapshot: it is a connection fact, fed by the device fold above.
     reloadAvailabilityOf: (agentId) => device.reload.availabilityOf(agentId),
+    supportedCommandsOf: (agentId) => device.reload.commandsOf(agentId),
     modCommandsOf: ({ agentId, conversationId }) => device.mods.snapshotOf(agentId, conversationId),
+    skillsOf: ({ agentId, conversationId }) => device.skills.snapshotOf(agentId, conversationId),
   });
 
   /**
@@ -496,6 +499,7 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
   // current value, so no shell has to poll or reach into the projector. Handed
   // out after the publisher exists so a shell that withdraws inside this call
   // still gets one publication, not a movement that waits for the next frame.
+  deps.onModCatalog?.(device.mods);
   if (deps.onReloadAdvertisement !== undefined) {
     try {
       deps.onReloadAdvertisement(device.reload);

@@ -35,6 +35,7 @@ import {
 
 import type { ReloadAvailability } from "../device.js";
 import type { ModCatalogSnapshot, ModTarget } from "../mod-commands.js";
+import type { SkillCatalogSnapshot } from "../skill-declarations.js";
 import { buildNavView, type NavBadgeReading } from "../nav.js";
 import type { UnreadBadge } from "../unread.js";
 import type { SelectorOutcome } from "./entity.js";
@@ -81,7 +82,9 @@ export const VIEW_SELECTOR_NAMES = [
  */
 export const INTERNAL_VIEW_SELECTOR_NAMES = [
   "view.reloadAvailability",
+  "view.supportedCommands",
   "view.modCommands",
+  "view.availableSkills",
 ] as const;
 
 /** Every name the table answers, contract names first. */
@@ -144,7 +147,9 @@ export interface ViewSelectorDeps {
    * default for a table run with no device fold behind it.
    */
   readonly reloadAvailabilityOf?: (agentId: string) => ReloadAvailability;
+  readonly supportedCommandsOf?: (agentId: string) => readonly string[] | null;
   readonly modCommandsOf?: (target: ModTarget) => ModCatalogSnapshot | null;
+  readonly skillsOf?: (target: ModTarget) => SkillCatalogSnapshot | null;
 }
 
 /** The selector table. */
@@ -548,12 +553,25 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
 
       return { ok: true, value: reloadAvailabilityOf(agentId) };
     },
+    "view.supportedCommands": (params): SelectorOutcome => {
+      const bag = readParams(params);
+      const agentId = bag === null ? null : readId(bag["agentId"]);
+      if (agentId === null) return BAD_PARAMS;
+      return { ok: true, value: deps.supportedCommandsOf?.(agentId) ?? null };
+    },
     "view.modCommands": (params): SelectorOutcome => {
       const bag = readParams(params);
       const agentId = bag === null ? null : readId(bag["agentId"]);
       const conversationId = bag === null ? null : readId(bag["conversationId"]);
       if (agentId === null || conversationId === null) return BAD_PARAMS;
       return { ok: true, value: deps.modCommandsOf?.({ agentId, conversationId }) ?? null };
+    },
+    "view.availableSkills": (params): SelectorOutcome => {
+      const bag = readParams(params);
+      const agentId = bag === null ? null : readId(bag["agentId"]);
+      const conversationId = bag === null ? null : readId(bag["conversationId"]);
+      if (agentId === null || conversationId === null) return BAD_PARAMS;
+      return { ok: true, value: deps.skillsOf?.({ agentId, conversationId }) ?? null };
     },
   };
 

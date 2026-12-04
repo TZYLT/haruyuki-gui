@@ -133,6 +133,16 @@ export * from "./conversation/identity.js";
 export * from "./conversation/model.js";
 export * from "./conversation/send.js";
 export * from "./conversation/start.js";
+export {
+  forkConversationCall,
+  renameConversationCall,
+} from "./conversation/session-write-calls.js";
+export * from "./conversation/agent-command-actions.js";
+export * from "./conversation/agent-extension-actions.js";
+export * from "./conversation/mod-command-actions.js";
+export * from "./conversation/maintenance-command-actions.js";
+export type { ModCatalog, ModCatalogSnapshot } from "./session/mod-commands.js";
+export type { SkillCatalogSnapshot } from "./session/skill-declarations.js";
 
 /**
  * The content stream both shells feed their pages from: the end decision, the

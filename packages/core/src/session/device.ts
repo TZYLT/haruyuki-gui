@@ -34,6 +34,7 @@ import type { DeviceEntity } from "@haruyuki/protocol";
 import { asRecord } from "../merge/envelope.js";
 import type { MergerChange } from "../merge/types.js";
 import { createModCatalog, type ModCatalog, type ModTarget } from "./mod-commands.js";
+import { createSkillCatalog, type SkillCatalog, type SkillTarget } from "./skill-declarations.js";
 
 /** Most bytes the projected entity may take; the frame budget it has to fit. */
 export const DEVICE_VIEW_BYTES = 512;
@@ -97,6 +98,7 @@ export type DeviceApplyReading = DeviceReading & {
    * the other way around.
    */
   readonly modTarget: ModTarget | null;
+  readonly skillTarget: SkillTarget | null;
 };
 
 /** A value read off the payload, with the reason when it is not usable. */
@@ -322,6 +324,9 @@ export interface ReloadAdvertisement {
    */
   availabilityOf(agentId: string): ReloadAvailability;
 
+  /** Command ids from the current agent connection, or null before it advertised. */
+  commandsOf(agentId: string): readonly string[] | null;
+
   /**
    * Watch one agent's answer; the current value is delivered immediately.
    *
@@ -402,7 +407,9 @@ const RELOAD_COMMAND = "reload";
  * @param change the change being read
  * @returns the reading, or `null` when the change carries no usable list
  */
-export function readReloadAdvert(change: MergerChange): ReloadAdvertReading | null {
+function readCommandAdvert(
+  change: MergerChange,
+): { agentId: string; commands: readonly string[] } | null {
   if (change.kind !== "state.device") {
     return null;
   }
@@ -432,15 +439,22 @@ export function readReloadAdvert(change: MergerChange): ReloadAdvertReading | nu
       }
     }
 
-    return {
-      agentId,
-      availability: commands.includes(RELOAD_COMMAND) ? "supported" : "unsupported",
-    };
+    return { agentId, commands: Object.freeze([...new Set<string>(commands)]) };
   } catch {
     // Same standing as the row projection: a proxy or a throwing getter costs
     // one advertisement, never the socket callback.
     return null;
   }
+}
+
+export function readReloadAdvert(change: MergerChange): ReloadAdvertReading | null {
+  const reading = readCommandAdvert(change);
+  if (reading === null) return null;
+  return { agentId: reading.agentId, availability: reloadAvailability(reading.commands) };
+}
+
+function reloadAvailability(commands: readonly string[]): ReloadAvailability {
+  return commands.includes(RELOAD_COMMAND) ? "supported" : "unsupported";
 }
 
 /**
@@ -478,9 +492,13 @@ function createReloadAdvertisement(
 ): {
   readonly advert: ReloadAdvertisement;
   /** Record one reading; answers whether it changed the held answer. */
-  observe(agentId: string, availability: ReloadAvailability): boolean;
+  observe(agentId: string, commands: readonly string[]): boolean;
 } {
-  const held = new Map<string, ReloadAvailability>();
+  const held = new Map<string, readonly string[]>();
+  const availabilityOf = (agentId: string): ReloadAvailability => {
+    const commands = held.get(agentId);
+    return commands === undefined ? "unknown" : reloadAvailability(commands);
+  };
   const listeners = new Map<string, Set<(update: ReloadAvailabilityUpdate) => void>>();
 
   /** Tell one agent's listeners; each call is isolated from the others. */
@@ -493,7 +511,7 @@ function createReloadAdvertisement(
 
     const update: ReloadAvailabilityUpdate = Object.freeze({
       agentId,
-      availability: held.get(agentId) ?? "unknown",
+      availability: availabilityOf(agentId),
       generation: connection.value,
     });
 
@@ -507,16 +525,21 @@ function createReloadAdvertisement(
   };
 
   return {
-    observe(agentId, availability) {
-      if (held.get(agentId) === availability) {
+    observe(agentId, commands) {
+      const previous = held.get(agentId);
+      if (
+        previous?.length === commands.length &&
+        previous.every((id, index) => id === commands[index])
+      ) {
         // The engine repeats its whole snapshot on every status frame; a list
         // that says the same thing is not a change, and a menu that re-rendered
         // on it would flicker at frame rate.
         return false;
       }
 
-      held.set(agentId, availability);
-      emit(agentId);
+      const priorAvailability = availabilityOf(agentId);
+      held.set(agentId, commands);
+      if (priorAvailability !== availabilityOf(agentId)) emit(agentId);
 
       return true;
     },
@@ -526,9 +549,8 @@ function createReloadAdvertisement(
         return connection.value;
       },
 
-      availabilityOf(agentId: string): ReloadAvailability {
-        return held.get(agentId) ?? "unknown";
-      },
+      availabilityOf,
+      commandsOf: (agentId) => held.get(agentId) ?? null,
 
       subscribe(agentId, listener) {
         let watchers = listeners.get(agentId);
@@ -544,7 +566,7 @@ function createReloadAdvertisement(
         // mounts after the frame must not start blank.
         const current: ReloadAvailabilityUpdate = Object.freeze({
           agentId,
-          availability: held.get(agentId) ?? "unknown",
+          availability: availabilityOf(agentId),
           generation: connection.value,
         });
 
@@ -712,6 +734,7 @@ export interface DeviceProjector {
    * a link that has ended.
    */
   readonly mods: ModCatalog;
+  readonly skills: SkillCatalog;
   /**
    * Record the agent's loop state.
    *
@@ -790,12 +813,17 @@ export function createDeviceProjector(options: DeviceProjectorOptions = {}): Dev
       ? {}
       : { isReservedName: options.isReservedCommandName }),
   });
+  const skills = createSkillCatalog({ connection: () => connection.value });
   const { advert: reload, observe: observeReload } = createReloadAdvertisement(
     connection,
     options.onWithdrawn,
     {
-      onAgentWithdrawn: (agentId) => mods.withdrawAgent(agentId),
-      onBoundary: () => mods.rebind(),
+      onAgentWithdrawn: (agentId) => {
+        const removedMods = mods.withdrawAgent(agentId);
+        const removedSkills = skills.withdrawAgent(agentId);
+        return removedMods || removedSkills;
+      },
+      onBoundary: () => [...new Set([...mods.rebind(), ...skills.rebind()])],
     },
   );
   let readable = 0;
@@ -813,6 +841,7 @@ export function createDeviceProjector(options: DeviceProjectorOptions = {}): Dev
     },
     reload,
     mods: mods.catalog,
+    skills: skills.catalog,
     setLoop(next: string | null): void {
       loop = readLoop(next);
     },
@@ -821,10 +850,12 @@ export function createDeviceProjector(options: DeviceProjectorOptions = {}): Dev
       // independent: a row refused for an unrelated field must not throw away a
       // command list the engine did state, and a row that lands does not make a
       // missing list mean "nothing is offered".
-      const advert = readReloadAdvert(change);
+      const current =
+        receivedOnGeneration === undefined || receivedOnGeneration === connection.value;
+      const advert = current ? readCommandAdvert(change) : null;
       let advertAgentId: string | null = null;
 
-      if (advert !== null && observeReload(advert.agentId, advert.availability)) {
+      if (advert !== null && observeReload(advert.agentId, advert.commands)) {
         advertAgentId = advert.agentId;
       }
 
@@ -832,6 +863,7 @@ export function createDeviceProjector(options: DeviceProjectorOptions = {}): Dev
       // read from the frame whether or not the row survives the projection, so a
       // malformed status field cannot hide commands the runtime did state.
       const modTarget = mods.observe(change, receivedOnGeneration);
+      const skillTarget = skills.observe(change, receivedOnGeneration);
 
       const reading = projectDevice(change, loop);
 
@@ -839,7 +871,7 @@ export function createDeviceProjector(options: DeviceProjectorOptions = {}): Dev
         latest = reading.entity;
         readable += 1;
 
-        return { ...reading, advertAgentId, modTarget };
+        return { ...reading, advertAgentId, modTarget, skillTarget };
       }
 
       switch (reading.problem) {
@@ -857,7 +889,7 @@ export function createDeviceProjector(options: DeviceProjectorOptions = {}): Dev
           break;
       }
 
-      return { ...reading, advertAgentId, modTarget };
+      return { ...reading, advertAgentId, modTarget, skillTarget };
     },
   };
 }
