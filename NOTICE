@@ -258,3 +258,16 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+
+Haruyuki prompt texts (Apache License 2.0)
+Copyright 2026 TZYLT <TZY143@126.com> (fork modifications)
+Copyright 2025 Letta authors (upstream portions)
+
+packages/ui/src/page/pages/conversation-skill-templates.ts includes two texts
+from Haruyuki, a modified version of letta-code, at commit aca46e95:
+
+  src/agent/prompts/skill_creator_mode.md
+  src/skills/builtin/generating-mod-envs/SKILL.md
+
+The Apache License, Version 2.0, is provided in LICENSE. The source module
+records the full engine commit and the SHA-256 for each text.
