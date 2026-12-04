@@ -29,6 +29,7 @@ import {
   createSessionWiring,
   nextSeq,
   type MergerChange,
+  type ModCatalog,
   type ReloadAdvertisement,
   type ReloadAvailability,
   type SessionFrameSink,
@@ -172,6 +173,16 @@ export interface SessionChannel {
    * @returns the contact, or `null`
    */
   usage(): UsageAggregateContact | null;
+  /**
+   * The mod catalog this store folded, or `null` before the store was built.
+   *
+   * The child's mod command route reads declarations and the connection
+   * generation through this one object: a copy folded anywhere else would answer
+   * "may this run" against a different generation than the page was shown.
+   *
+   * @returns the catalog, or `null`
+   */
+  modCatalog(): ModCatalog | null;
   /** Release every subscription this channel holds. Idempotent. */
   dispose(): void;
 }
@@ -277,10 +288,26 @@ export function createSessionChannel(options: SessionChannelOptions): SessionCha
    */
   let usageContact: UsageAggregateContact | null = null;
 
+  /**
+   * The mod catalog, handed out once when the store is built.
+   *
+   * The store creates it with the device projector and files a weak cell of its
+   * own; this is the same cell rule as the advertisement contact, so no caller
+   * can read it before construction fills it.
+   */
+  let mods: ModCatalog | null = null;
+
   const store = createSessionStore({
     ...createBurstScheduler(),
     onReloadAdvertisement: (contact) => {
       advert = contact;
+    },
+    // The mod catalog is created with the device projector, which the store owns.
+    // The child's mod command route reads the same instance the `view.modCommands`
+    // selector answers from, so a declaration cannot be runnable here and absent
+    // there: one fold, one catalog, one connection generation.
+    onModCatalog: (catalog) => {
+      mods = catalog;
     },
     // The engine's usage aggregate: one held answer per agent, in three states.
     // The port is late-bound because the store exists before any engine does,
@@ -414,6 +441,9 @@ export function createSessionChannel(options: SessionChannelOptions): SessionCha
     },
     usage(): UsageAggregateContact | null {
       return usageContact;
+    },
+    modCatalog(): ModCatalog | null {
+      return mods;
     },
     rebase(): void {
       store.rebase();

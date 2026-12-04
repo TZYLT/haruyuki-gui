@@ -30,7 +30,13 @@
  */
 
 import { createReloadAvailabilitySync, Engine } from "@haruyuki/core";
-import type { CommandReply, EngineSpawnSpec, MergerChange } from "@haruyuki/core";
+import type {
+  AppServerInfo,
+  CommandReply,
+  EngineSpawnSpec,
+  MergerChange,
+  ModCommandChannel,
+} from "@haruyuki/core";
 import { FRAME_PROTOCOL_VERSION } from "@haruyuki/protocol";
 
 import { createCoreSettingsHost, type CoreSettingsHost } from "./settings-actions.js";
@@ -43,18 +49,21 @@ import { createCommandService, type CommandService } from "./command-service.js"
 import { createFrameOutlet, type ServiceFrameOutlet } from "./frame-path.js";
 import { createPanelContent, type PanelContent } from "./panel-content.js";
 import { createUsagePort } from "./usage-port.js";
+import { createEngineModCommandRoute, createModCommandInvoker } from "./mod-command-route.js";
 import {
   createVSCodeHostPortProxy,
   HostPortError,
   type HostPipe,
   type VSCodeHostPortProxy,
 } from "./host-port-proxy.js";
-import type { CoreInit, CorePaths } from "./ipc.js";
+import { explicitBackendOfHandshake } from "./ipc.js";
+import type { CoreEngineBackend, CoreInit, CorePaths } from "./ipc.js";
 import {
   runCoreMain,
   type CommandInvoker,
   type CoreEngine,
   type EngineStarter,
+  type ModCommandInvoker,
   type SecureStore,
   type SessionRequestConsumer,
 } from "./main.js";
@@ -237,6 +246,30 @@ async function resolveSpawnSpec(
   }
 }
 
+/**
+ * The engine facts the host is told at `ready`, taken from the handshake.
+ *
+ * Two fields, for two different readers. The backend is what lets the host decide
+ * whether a command whose meaning differs by backend may run at all, so it is
+ * read from the untouched frame: the facade's normalised field falls back to
+ * `"local"` for a word it does not recognise, and a fallback treated as proof
+ * would enable that command on a backend nobody measured. The build is the other
+ * half of the same proof, and it is the handshake's own string rather than the
+ * manifest version the host read before the start.
+ *
+ * @param info the handshake the start resolved with, or `null`
+ * @returns the backend word (or `null`) and the build, when one was reported
+ */
+function handshakeFacts(info: AppServerInfo | null): {
+  readonly backend: CoreEngineBackend | null;
+  readonly engineVersion?: string;
+} {
+  return {
+    backend: explicitBackendOfHandshake(info?.raw ?? null),
+    ...(info === null || info.engineVersion === "" ? {} : { engineVersion: info.engineVersion }),
+  };
+}
+
 /** Everything one engine lifetime owns, in the order it has to be released. */
 type EngineWiring = {
   readonly engine: Engine;
@@ -244,6 +277,8 @@ type EngineWiring = {
   readonly outlet: ServiceFrameOutlet;
   /** The settings page's engine actions, bound to this engine lifetime. */
   readonly settings: CoreSettingsHost;
+  /** The runtime-declared mod commands, fenced to this engine's connection. */
+  readonly mods: ModCommandChannel;
   /** The live conversation's assembly, kept so its counters reach a diagnostic. */
   readonly content: PanelContent;
   /** Release the outlet, close the pool and stop the engine. Idempotent. */
@@ -274,6 +309,24 @@ async function startEngineWiring(
     tokenDir: init.paths.temp,
   });
 
+  // The one pool this engine lifetime owns, and the mod route that shares it:
+  // a mod run travels on the same socket a command for that agent would use, and
+  // the route resolves it at send time so a reconnect is never answered on the
+  // link that declared nothing. The route reads the socket-close event from the
+  // pool, so the shell's own withdrawal rides the same arrival.
+  const modRoute = createEngineModCommandRoute(session, engine, {
+    onAgentClosed: (agentId) => {
+      session.withdrawReload(agentId);
+
+      // The engine's own copy of this event is why the withdrawal above needs no
+      // polling, and the same event is the moment to ask again: the next channel
+      // is a fresh connection, and the first advertisement of a fresh connection
+      // is the one a page that never clicked has to receive.
+      onAgentSocketClosed(agentId);
+    },
+  });
+  const { pool, mods } = modRoute;
+
   // A whole-engine ending withdraws every answer, and it does so whether or not
   // a new engine takes over: the panel drops what it was showing immediately,
   // and only a fresh frame on the next connection may turn a value back on. The
@@ -298,6 +351,7 @@ async function startEngineWiring(
 
   const service = createCommandService({
     engine,
+    channelPool: pool,
     // The live path is built below, because it sends through the outlet and the
     // outlet is built from the service. One hop through this cell breaks that cycle
     // without a second frame route.
@@ -309,15 +363,6 @@ async function startEngineWiring(
     conversationAgentOf: (conversationId) => session.conversationAgentOf(conversationId),
     // One agent's socket ending withdraws that agent's advertisement. The floor
     // is the child's, so the host does not have to relay a close it never sees.
-    onConnectionClosed: (event) => {
-      session.withdrawReload(event.agentId);
-
-      // The engine's own copy of this event is why the withdrawal above needs no
-      // polling, and the same event is the moment to ask again: the next channel
-      // is a fresh connection, and the first advertisement of a fresh connection
-      // is the one a page that never clicked has to receive.
-      onAgentSocketClosed(event.agentId);
-    },
     // The session store is fed from the same arrival, not a second subscription:
     // one engine event is one change, and a second listener on the channel would
     // apply it twice.
@@ -419,7 +464,7 @@ async function startEngineWiring(
     return stopping;
   };
 
-  return { engine, service, outlet, settings, content: live, stop };
+  return { engine, service, outlet, settings, mods, content: live, stop };
 }
 
 /**
@@ -434,6 +479,7 @@ async function startEngineWiring(
 function createWiring(): {
   readonly startEngine: EngineStarter;
   readonly invokeCommand: CommandInvoker;
+  readonly modCommand: ModCommandInvoker;
   readonly secureStore: SecureStore;
   readonly onSessionRequest: SessionRequestConsumer;
   readonly onSessionScope: (agentId: string | null, conversationId: string | null) => void;
@@ -807,6 +853,11 @@ function createWiring(): {
       sendReloadSync(interest, 0);
     }
 
+    // Captured with this connection and reported on the handle that owns it: the
+    // host receives the backend and build the handshake named, and loses them when
+    // this handle is replaced or stopped.
+    const handshake = handshakeFacts(wiring.engine.appServerInfo);
+
     return {
       stop: async (): Promise<void> => {
         await wiring.stop();
@@ -827,6 +878,8 @@ function createWiring(): {
         wiring.engine.onState((state) => {
           listener(state);
         }),
+      backend: handshake.backend,
+      ...(handshake.engineVersion === undefined ? {} : { engineVersion: handshake.engineVersion }),
     };
   };
 
@@ -848,6 +901,15 @@ function createWiring(): {
     return reply;
   };
 
+  /**
+   * Answer one mod command ask from the engine lifetime running now.
+   *
+   * The route decides nothing itself: it reads the store's catalog and asks the
+   * shared actions, which own every gate. A child with no engine answers a
+   * refusal rather than a fabricated reading.
+   */
+  const modCommand: ModCommandInvoker = createModCommandInvoker(() => current?.mods ?? null);
+
   const secureStore: SecureStore = {
     get: (key: string): Promise<string | undefined> => requirePort().secure.get(key),
     set: async (key: string, value: string): Promise<void> => {
@@ -861,6 +923,7 @@ function createWiring(): {
   return {
     startEngine,
     invokeCommand,
+    modCommand,
     secureStore,
     // The inbound half of the panel's session channel. The wiring decides
     // ownership and the message loop only forwards, so a frame this build does

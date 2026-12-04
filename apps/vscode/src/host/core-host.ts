@@ -62,6 +62,14 @@ import {
   type HostToCore,
   type SecureOp,
 } from "../core/ipc.js";
+import type { ModCommandReply } from "../core/mod-command-messages.js";
+import {
+  createModCommandTracker,
+  type ModCommandAsk,
+  type ModCommandTracker,
+} from "./core-host-mod-commands.js";
+
+export type { ModCommandAsk } from "./core-host-mod-commands.js";
 import type { SecureInboundAnswerer, SecureReplyMessage } from "./secrets.js";
 
 /** Fork budget for `start`: the core boots, validates `init` and answers `ready`. */
@@ -197,6 +205,19 @@ export interface CoreHost {
   start(init: CoreHostInit): Promise<void>;
   /** Send one command. A failure is a `CommandReply` failure arm, never a throw. */
   invoke(call: CommandCall): Promise<CommandReply>;
+  /**
+   * Ask the child to read or run one runtime-declared mod command.
+   *
+   * Its own request family, not a capability: the declaration and the connection
+   * generation the ask names are narrowed by the child's own message family, and
+   * its answer is the shared outcome rather than a `CommandReply`. A failure is a
+   * reply arm, never a rejection -- the same policy `invoke` keeps, for the same
+   * reason: every caller branches on `ok`.
+   *
+   * @param ask the target, operation and payload, without the kind
+   * @returns the child's answer, addressed to the call id the ask named
+   */
+  modCommand?(ask: ModCommandAsk): Promise<ModCommandReply>;
   /** Perform one secret-store operation. Rejects with {@link CoreHostError}. */
   secure(op: SecureOp, key: string, value?: string): Promise<string | undefined>;
   /** Ask the child to shut down, then kill it if it does not. Idempotent. */
@@ -299,6 +320,9 @@ export class CoreProcessHost implements CoreHost {
 
   private readonly pendingCommands = new Map<string, PendingCommand>();
 
+  /** Mod command asks in flight, by the call id this host minted. */
+  private readonly modCommands: ModCommandTracker;
+
   private readonly pendingSecure = new Map<string, PendingSecure>();
 
   private readonly frameListeners = new Set<FrameListener>();
@@ -320,6 +344,10 @@ export class CoreProcessHost implements CoreHost {
     this.secureTimeoutMs = options.secureTimeoutMs ?? DEFAULT_SECURE_TIMEOUT_MS;
     this.secureInbound = options.secureInbound;
     this.stopTimeoutMs = options.stopTimeoutMs ?? DEFAULT_STOP_TIMEOUT_MS;
+    this.modCommands = createModCommandTracker({
+      send: (message) => this.send(message),
+      runTimeoutMs: this.commandTimeoutMs,
+    });
   }
 
   /**
@@ -455,6 +483,21 @@ export class CoreProcessHost implements CoreHost {
         resolve(failureReply("NOT_CONNECTED", "the core child pipe is closed"));
       }
     });
+  }
+
+  /**
+   * Ask the child to read or run one mod command.
+   *
+   * The ask's shape, its timeout and its settlement live in
+   * `./core-host-mod-commands.ts`; this method is the one seam the rest of the
+   * host sees, and it keeps the family's failure policy: an answer arm, never a
+   * rejection.
+   *
+   * @param ask the target, operation and payload
+   * @returns the child's addressed answer; a failure is an `ok: false` arm
+   */
+  modCommand(ask: ModCommandAsk): Promise<ModCommandReply> {
+    return this.modCommands.ask(ask);
   }
 
   /**
@@ -658,6 +701,11 @@ export class CoreProcessHost implements CoreHost {
         pending.resolve(message.reply);
         return;
       }
+      case "mod.command.reply":
+        // The tracker checks the operation as well as the id: a reply that
+        // echoed this id but answered the other op is not this ask's answer.
+        this.modCommands.settle(message);
+        return;
       case "secure.reply": {
         const pending = this.pendingSecure.get(message.requestId);
 
@@ -769,6 +817,11 @@ export class CoreProcessHost implements CoreHost {
       clearTimeout(pending.timer);
       pending.resolve(failureReply("NOT_CONNECTED", detail));
     }
+
+    // A mod ask is answered in its own family: the caller branches on the
+    // outcome's three states, and a `CommandReply`-shaped failure would be read
+    // as an unknown capability rather than as the pipe that could not carry it.
+    this.modCommands.fail(detail);
 
     const error = new CoreHostError(code, detail);
 

@@ -39,6 +39,7 @@ import { BRIDGE_VERSION } from "../shared/version.js";
 import { frameMessage } from "./frame-path.js";
 import { isJsonValue, narrowHostToCore } from "./ipc.js";
 import type {
+  CoreEngineBackend,
   CoreInit,
   CoreStatusSnapshot,
   CoreToHost,
@@ -46,9 +47,14 @@ import type {
   HostToCore,
   RuntimeFailure,
 } from "./ipc.js";
+import {
+  MOD_COMMAND_REPLY_KIND,
+  type ModCommandInvoke,
+  type ModCommandIpcReading,
+} from "./mod-command-messages.js";
 
 import { nextSeq } from "@haruyuki/core";
-import type { CommandCall, CommandReply } from "@haruyuki/core";
+import type { CommandCall, CommandReply, ModCommandOutcome } from "@haruyuki/core";
 import type { Frame } from "@haruyuki/protocol";
 
 /** Default cadence of the parent-pid check. */
@@ -78,6 +84,25 @@ export type CoreEngine = {
    * of this process, so this is the only place the fact can enter the shell.
    */
   onState?: (listener: (state: string) => void) => () => void;
+  /**
+   * The backend the handshake named explicitly, or `null`.
+   *
+   * Read by the starter from the untouched handshake frame, never from the
+   * facade's normalised field: that field answers `"local"` for a word it does
+   * not recognise, so it cannot prove a local backend to the host. `null` covers
+   * both "no recognised word" and "no handshake", because the host must refuse on
+   * either. The value lives exactly as long as this handle: the host withdraws it
+   * with the connection that produced it.
+   */
+  readonly backend?: CoreEngineBackend | null;
+  /**
+   * The engine build the same handshake reported, when it reported one.
+   *
+   * A ready snapshot should name the build the connected engine said it is, not
+   * the manifest version the host read before it started: the two answer
+   * different questions, and the host's backend proof compares this one.
+   */
+  readonly engineVersion?: string;
 };
 
 /** Start the engine described by `init`. */
@@ -85,6 +110,23 @@ export type EngineStarter = (init: CoreInit) => Promise<CoreEngine>;
 
 /** Answer one command. */
 export type CommandInvoker = (call: CommandCall) => Promise<CommandReply>;
+
+/**
+ * What one mod command ask came to, before it is addressed to its call.
+ *
+ * The seam returns the *content* of the answer and this file supplies the two
+ * fields that make it an answer: the kind and the call id the host minted. A
+ * seam that built the whole message would have to know the wire's spelling, and
+ * a seam that answered a thrown value would leave the host waiting for a reply
+ * that can never come -- so a refusal is a value here, exactly like a command's.
+ */
+export type ModCommandAnswer =
+  | { readonly ok: true; readonly op: "read"; readonly reading: ModCommandIpcReading }
+  | { readonly ok: true; readonly op: "run"; readonly outcome: ModCommandOutcome }
+  | { readonly ok: false; readonly op: "read" | "run"; readonly reason: string };
+
+/** Answer one mod command ask; absent means this build has no such channel. */
+export type ModCommandInvoker = (invoke: ModCommandInvoke) => Promise<ModCommandAnswer>;
 
 /**
  * Offer one session request from the panel to whoever answers session frames.
@@ -133,6 +175,14 @@ export type CoreMainOptions = {
   readonly startEngine: EngineStarter;
   /** The command seam; absent means every command is refused by name. */
   readonly invokeCommand?: CommandInvoker;
+  /**
+   * The mod command seam; absent means every ask is refused by name.
+   *
+   * Its own seam rather than a second kind of command: a mod command's decision
+   * needs the live catalog and the handshake answer, which the command seam's
+   * caller does not hold, and a refusal a host can show is better than a wait.
+   */
+  readonly modCommand?: ModCommandInvoker;
   /** The secret-store seam; absent means every request is answered with an error. */
   readonly secureStore?: SecureStore;
   /**
@@ -304,6 +354,9 @@ export function runCoreMain(options: CoreMainOptions): CoreRunner {
               kind: "engine-lost",
               detail: `the engine stopped after it was ready (state: ${state})`,
             },
+            // The backend was a fact about the connection that just ended. The
+            // host must not keep advertising it for a socket that is gone.
+            backend: null,
           });
         }),
       );
@@ -342,7 +395,10 @@ export function runCoreMain(options: CoreMainOptions): CoreRunner {
 
     leaving = true;
     await stopEngine();
-    emitStatus(phase);
+    // Forced rather than passed in: every final phase ends the connection the
+    // backend was read on, and a caller that forgot the field would leave the
+    // host advertising a backend for a socket that no longer exists.
+    emitStatus({ ...phase, backend: null });
     resolveStopped();
     transport.exit(code);
   }
@@ -360,6 +416,9 @@ export function runCoreMain(options: CoreMainOptions): CoreRunner {
       phase: "starting",
       cwd: message.cwd,
       source: message.engineOrigin ?? message.engine.kind,
+      // Nothing has connected yet, so there is no backend to report. Saying so
+      // explicitly keeps the host from carrying a previous start's value.
+      backend: null,
     });
 
     let running: CoreEngine;
@@ -385,14 +444,84 @@ export function runCoreMain(options: CoreMainOptions): CoreRunner {
     engine = running;
     ready = true;
     attachEngine(running);
+    // The handshake's build when it reported one, the manifest's otherwise. The
+    // two are the same in a shipped package, and a build that only the manifest
+    // names is still a fact worth showing.
+    const readyVersion = running.engineVersion ?? message.engine.version;
     emitStatus({
       phase: "ready",
       cwd: message.cwd,
       source: message.engineOrigin ?? message.engine.kind,
-      ...(message.engine.version === undefined ? {} : { engineVersion: message.engine.version }),
+      ...(readyVersion === undefined ? {} : { engineVersion: readyVersion }),
+      backend: running.backend ?? null,
     });
 
     send({ kind: "ready" });
+  }
+
+  /**
+   * The mod command path: one ask, one answer addressed to its call.
+   *
+   * Refused before the seam when the engine is not ready and after it when the
+   * seam throws, because neither case may leave the host waiting on a reply.
+   * Every answer carries the op the ask named, so a host that paired an ask with
+   * a reply from another op can tell the two apart.
+   *
+   * @param invoke the narrowed ask
+   */
+  async function onModCommand(invoke: ModCommandInvoke): Promise<void> {
+    /** Answer this ask with a refusal only this process can state. */
+    function refuse(reason: string): void {
+      send({
+        kind: MOD_COMMAND_REPLY_KIND,
+        callId: invoke.callId,
+        op: invoke.op,
+        ok: false,
+        reason,
+      });
+    }
+
+    if (!ready) {
+      refuse("the core is not ready yet");
+      return;
+    }
+
+    const handler = options.modCommand;
+
+    if (handler === undefined) {
+      refuse("no mod command channel is wired into the core");
+      return;
+    }
+
+    try {
+      const answer = await handler(invoke);
+
+      if (!answer.ok) {
+        refuse(answer.reason);
+        return;
+      }
+
+      if (answer.op === "read") {
+        send({
+          kind: MOD_COMMAND_REPLY_KIND,
+          callId: invoke.callId,
+          op: "read",
+          ok: true,
+          reading: answer.reading,
+        });
+        return;
+      }
+
+      send({
+        kind: MOD_COMMAND_REPLY_KIND,
+        callId: invoke.callId,
+        op: "run",
+        ok: true,
+        outcome: answer.outcome,
+      });
+    } catch (error) {
+      refuse(describe(error));
+    }
   }
 
   /** The command path: hand the call to the injected dispatcher, then reply. */
@@ -554,6 +683,9 @@ export function runCoreMain(options: CoreMainOptions): CoreRunner {
         return;
       case "command.invoke":
         void onCommand(message.callId, message.call);
+        return;
+      case "mod.command.invoke":
+        void onModCommand(message);
         return;
       case "secure.request":
         void onSecure(message.requestId, message.op, message.key, message.value);

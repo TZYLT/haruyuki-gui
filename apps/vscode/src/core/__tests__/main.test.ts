@@ -255,11 +255,19 @@ describe("runCoreMain", () => {
       onLog() {
         return () => {};
       },
+      // What `init` did not name: the build and backend are the handshake's, and
+      // the ready snapshot must report those rather than the manifest's version.
+      backend: "local",
+      engineVersion: "0.7.0",
     };
 
     await started(transport, { startEngine: async () => engine }, "ready");
 
-    expect(transport.ofKind("status").at(-1)).toMatchObject({ phase: "ready" });
+    expect(transport.ofKind("status").at(-1)).toMatchObject({
+      phase: "ready",
+      backend: "local",
+      engineVersion: "0.7.0",
+    });
 
     fail("failed");
 
@@ -268,6 +276,8 @@ describe("runCoreMain", () => {
     expect(transport.ofKind("status").at(-1)).toMatchObject({
       phase: "failed",
       failure: { kind: "engine-lost" },
+      // The backend was a fact about the connection that just ended.
+      backend: null,
     });
   });
 
@@ -459,6 +469,9 @@ describe("runCoreMain", () => {
       kind: "status",
       phase: "failed",
       failure: { kind: "start-failed", detail: "engine bundle is missing" },
+      // No connection ever existed, and a final phase withdraws the backend it
+      // might have carried, so the host cannot keep advertising one.
+      backend: null,
     });
 
     // A runner whose child already left must not exit a second time.
