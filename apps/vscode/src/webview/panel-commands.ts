@@ -22,7 +22,12 @@
  *   `unknown`, which the command surface already draws as "read the result back".
  */
 
-import type { ConversationCommandTransport, ReloadCommandResult } from "@haruyuki/ui";
+import type { CommandReply } from "@haruyuki/core";
+import type {
+  CompactionTransport,
+  ConversationCommandTransport,
+  ReloadCommandResult,
+} from "@haruyuki/ui";
 
 import { classifyReloadReply } from "../shared/reload-result.js";
 import {
@@ -41,6 +46,16 @@ import {
  * would leave the reader's button spinning past anything useful.
  */
 const SCRIPT_REPLY_WAIT_MS = 60_000;
+
+/**
+ * The canonical tree word whose availability is the host's proof, not this list.
+ *
+ * `/clear` is carried by the channel like any other path, but whether it may run
+ * depends on the backend and the engine build -- facts only the host observes.
+ * The host publishes the verdict on its status message and re-checks it before it
+ * acts; this document never decides it, and an absent verdict is not permission.
+ */
+const CLEAR_PATH = "clear";
 
 /** The last number this document gave a command run. */
 let runSeq = 0;
@@ -72,7 +87,7 @@ function mintBindingNonce(): string {
 
 /** What one ask is waiting for, and the timer that ends the wait. */
 interface PendingRun {
-  readonly resolve: (result: ReloadCommandResult) => void;
+  readonly resolve: (reply: CommandReply | null) => void;
   readonly timer: ReturnType<typeof setTimeout>;
 }
 
@@ -80,6 +95,7 @@ interface PendingRun {
 export interface PanelCommands {
   /** The transport a conversation page reads; `supports` and `run` are its verbs. */
   readonly transport: ConversationCommandTransport;
+  readonly selectTopic: NonNullable<CompactionTransport["selectBlock"]>;
   /**
    * Offer one inbound message to this channel.
    *
@@ -99,6 +115,15 @@ export interface PanelCommandsOptions {
   readonly post: (message: unknown) => void;
   /** The binding this transport acts on; both facts are the host's, not the page's. */
   readonly scope: PanelCommandScope;
+  readonly epoch?: number;
+  /**
+   * Whether the host published proof that `/clear` may run its own path.
+   *
+   * Absent is "the host said nothing", which is neither a refusal nor permission:
+   * the command stays unavailable, and the reason a reader sees is the one the
+   * shared table already carries for an unproven backend.
+   */
+  readonly clearSupported?: boolean;
 }
 
 /**
@@ -118,7 +143,7 @@ export function createPanelCommands(options: PanelCommandsOptions): PanelCommand
    * @param nonce the ask to settle
    * @param result what it came to
    */
-  function settle(nonce: string, result: ReloadCommandResult): void {
+  function settle(nonce: string, result: CommandReply | null): void {
     const ask = pending.get(nonce);
 
     if (ask === undefined) return;
@@ -128,25 +153,26 @@ export function createPanelCommands(options: PanelCommandsOptions): PanelCommand
     ask.resolve(result);
   }
 
-  function run(path: string, args: string): Promise<ReloadCommandResult> {
+  function request(path: string, args: string): Promise<CommandReply | null> {
     // A path outside the whitelist is refused here as well as on the host: the
     // page's menu should never offer one, and an ask that could only be refused
     // is not worth a round trip.
     if (!isPanelCommandPath(path)) {
       return Promise.resolve({
-        kind: "refused",
-        reason: "this action is not carried by the panel's command channel",
+        ok: false,
+        code: "COMMAND_UNKNOWN_CAPABILITY",
+        detail: "this action is not carried by the panel's command channel",
       });
     }
 
     if (disposed) {
-      return Promise.resolve({ kind: "unknown" });
+      return Promise.resolve(null);
     }
 
-    return new Promise<ReloadCommandResult>((resolve) => {
+    return new Promise<CommandReply | null>((resolve) => {
       const nonce = mintNonce();
       const timer = setTimeout(() => {
-        settle(nonce, { kind: "unknown" });
+        settle(nonce, null);
       }, SCRIPT_REPLY_WAIT_MS);
 
       // Registered before the ask leaves, so an answer that comes back in the
@@ -156,22 +182,57 @@ export function createPanelCommands(options: PanelCommandsOptions): PanelCommand
       try {
         options.post(panelCommandRunMessage(options.scope, bindingNonce, nonce, path, args));
       } catch {
-        settle(nonce, { kind: "unknown" });
+        settle(nonce, null);
       }
     });
+  }
+
+  async function run(path: string, args: string): Promise<ReloadCommandResult> {
+    // A path whose availability is the host's proof is refused before the ask
+    // when the proof is absent: a run the page already allowed can go stale
+    // between the reading and the press, and sending it would ask the host to
+    // decide something the page has not been told.
+    if (path === CLEAR_PATH && options.clearSupported !== true) {
+      return { kind: "refused", reason: null };
+    }
+
+    const reply = await request(path, args);
+    return reply === null ? { kind: "unknown" } : classifyReloadReply(reply);
   }
 
   const transport: ConversationCommandTransport = {
     // The pair the transport is scoped by, in the shape the command store files
     // runs under. It changes when the binding does, which is what keeps two
     // bindings' receipts apart.
-    scopeKey: `${options.scope.agentId}:${options.scope.conversationId}`,
-    supports: (path: string): boolean => isPanelCommandPath(path),
+    scopeKey: JSON.stringify([
+      options.scope.agentId,
+      options.scope.conversationId,
+      options.epoch ?? null,
+    ]),
+    supports: (path: string): boolean =>
+      path === CLEAR_PATH ? options.clearSupported === true : isPanelCommandPath(path),
     run,
   };
 
   return {
     transport,
+    async selectTopic(number) {
+      const reply = await request("compact.select-topic", String(number));
+      if (reply?.ok === false) return { ok: false, reason: reply.detail ?? reply.code };
+      const data = reply?.completion === "answered" ? reply.data : null;
+      if (
+        typeof data === "object" &&
+        data !== null &&
+        "number" in data &&
+        data.number === number &&
+        "boundaryMessageId" in data &&
+        typeof data.boundaryMessageId === "string" &&
+        data.boundaryMessageId !== ""
+      ) {
+        return { ok: true, selection: { number, boundaryMessageId: data.boundaryMessageId } };
+      }
+      return { ok: false, reason: "The panel could not confirm the topic selection." };
+    },
     receive(raw: unknown): void {
       if (disposed) return;
 
@@ -184,7 +245,7 @@ export function createPanelCommands(options: PanelCommandsOptions): PanelCommand
       // resolved, because the ask it names does not exist here.
       if (reply.bindingNonce !== bindingNonce) return;
 
-      settle(reply.nonce, classifyReloadReply(reply.reply));
+      settle(reply.nonce, reply.reply);
     },
     dispose(): void {
       if (disposed) return;
@@ -196,7 +257,7 @@ export function createPanelCommands(options: PanelCommandsOptions): PanelCommand
       // spinning in a page nobody is looking at any more.
       for (const ask of pending.values()) {
         clearTimeout(ask.timer);
-        ask.resolve({ kind: "unknown" });
+        ask.resolve(null);
       }
 
       pending.clear();

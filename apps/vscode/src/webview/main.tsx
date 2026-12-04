@@ -72,6 +72,8 @@ import { PanelQueueCountHost } from "./queue-count-host.js";
 import { PanelTransportHost } from "./panel-transport-host.js";
 import { createPanelLiveFeed, type PanelLiveFeedStore } from "./panel-live-feed.js";
 import { createSessionViews } from "./session-views.js";
+import { createModCommandsView } from "./mod-commands-view.js";
+import { createSkillsStateView, type SkillsStateView } from "./skills-state-view.js";
 import { createPanelUsage } from "./usage-view.js";
 import { applyShellTheme } from "./theme.js";
 import { ShellFault } from "./errors/ShellFault.js";
@@ -274,6 +276,16 @@ export interface WebviewAppProps {
    * {@link mountWebview} passes the one its own message listener feeds.
    */
   readonly restore?: RestoreIdentityStore;
+  /**
+   * The skill reading the mount built.
+   *
+   * Optional for the same reason as {@link WebviewAppProps.restore}: a caller
+   * that renders this component directly gets a store of its own, while
+   * {@link mountWebview} passes the one its early message listener feeds. That
+   * listener is what keeps a state the host posts in answer to the document's
+   * first announcement from landing before anything reads the channel.
+   */
+  readonly skills?: SkillsStateView;
 }
 
 /**
@@ -381,7 +393,7 @@ function panelInstanceId(): string {
  * @param props the document's locale tag and, optionally, which page to draw
  * @returns the page inside its providers
  */
-export function WebviewApp({ locale, pageId, restore }: WebviewAppProps): ReactElement {
+export function WebviewApp({ locale, pageId, restore, skills }: WebviewAppProps): ReactElement {
   const banner = useBridgeNotice();
   const fault = useShellFault();
   const registry = createRegistry();
@@ -479,6 +491,23 @@ export function WebviewApp({ locale, pageId, restore }: WebviewAppProps): ReactE
     return createSessionViews(undefined, panelId ?? globalThis.crypto?.randomUUID?.());
   }, []);
 
+  // The runtime's declared mod commands: one subscription per document, named so
+  // a second document's answers cannot be applied here. It is its own store
+  // because it has its own selector, instance id and connection epoch.
+  const modCommands = useMemo(() => {
+    const panelId = new URLSearchParams(globalThis.location?.search ?? "").get("id");
+    return createModCommandsView({ namespace: panelId ?? globalThis.crypto?.randomUUID?.() });
+  }, []);
+
+  // The runtime's declared skills: one store per document, reading the one
+  // message family the host posts for this panel's binding. It opens nothing --
+  // the host is the only subscriber -- so it is built here to be released with
+  // the document, not to hold a second subscription. The mount may pass the
+  // store its early listener already feeds, so a state posted in answer to the
+  // document's first announcement is not offered to a listener that does not
+  // exist yet.
+  const skillsState = useMemo(() => skills ?? createSkillsStateView(), [skills]);
+
   // The usage reading the context page draws, one per document. Built here for
   // the same reason as the session views: one frame subscription for the panel,
   // released with it, and one answer for every drawing that asks for it.
@@ -515,6 +544,7 @@ export function WebviewApp({ locale, pageId, restore }: WebviewAppProps): ReactE
         if (frame.type === "content.update") liveFeed.receive(frame.payload);
         if (frame.type === "session.view" || frame.type === "session.result") {
           sessionViews.receive(frame.payload);
+          modCommands.receive(frame.payload);
         }
       }),
     [liveFeed, transport, sessionViews],
@@ -686,6 +716,8 @@ export function WebviewApp({ locale, pageId, restore }: WebviewAppProps): ReactE
             agentId={agentId}
             conversationId={transport.conversation.identity()?.conversationId ?? null}
             sessionViews={sessionViews}
+            modCommandsView={modCommands}
+            skillsStateView={skillsState}
           >
             {/* The live half, inside both, so a frame and a send agree about
                 which conversation the page is showing. */}
@@ -759,19 +791,24 @@ export function mountWebview(
   const pageId = options.pageId ?? resolvePageId(document);
   const params = resolvePageParams(document);
 
-  // The restore session, and the listener that feeds it, exist before the tree
-  // mounts: the host posts the identity when it adopts the panel and again in
-  // answer to `ready`, and a message with no listener yet would leave the panel
-  // on its skeleton forever. The transport attaches its own listener during the
-  // first render, which is later than this one.
+  // The restore session and the skill reading, and the listener that feeds
+  // both, exist before the tree mounts: the host posts the identity when it
+  // adopts the panel and again in answer to `ready`, and a message with no
+  // listener yet would leave the panel on its skeleton forever. The transport
+  // attaches its own listener during the first render, which is later than this
+  // one, and the host states the skills in the same answer as the identity --
+  // so the store that reads them has to be attached here too, or the first
+  // frame would be posted into a document that is not reading yet.
   const restore = createRestoreIdentityStore({
     context: restoreContextOf(pageId, params, panelInstanceId()),
     saved: readPersistedState(),
     persist: writePersistedState,
   });
+  const skills = createSkillsStateView();
   const view = document.defaultView;
   const onMessage = (event: MessageEvent): void => {
     restore.receive(event.data);
+    skills.receive(event.data);
   };
 
   view?.addEventListener("message", onMessage);
@@ -780,7 +817,7 @@ export function mountWebview(
 
   root.render(
     <StrictMode>
-      <WebviewApp locale={locale} pageId={pageId} restore={restore} />
+      <WebviewApp locale={locale} pageId={pageId} restore={restore} skills={skills} />
     </StrictMode>,
   );
 

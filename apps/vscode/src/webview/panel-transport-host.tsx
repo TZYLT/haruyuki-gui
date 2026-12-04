@@ -50,12 +50,15 @@ import type { CommandReply } from "@haruyuki/core";
 
 import { classifyReloadReply } from "../shared/reload-result.js";
 import { webviewApi } from "./bridge.js";
+import { useConversationSettingsRoute } from "./conversation-settings-route.js";
 import { createPanelCommands } from "./panel-commands.js";
 import { createPanelCompaction } from "./panel-compaction.js";
 import { createPanelContextLimit } from "./panel-context-limit.js";
 import { createPanelContextPending } from "./panel-context-pending.js";
 import { createPanelModel } from "./panel-model.js";
 import type { SessionViewsSnapshot, SessionViewsStore } from "./session-views.js";
+import type { ModCommandsView } from "./mod-commands-view.js";
+import { UNSTATED_SKILLS_STATE, type SkillsStateView } from "./skills-state-view.js";
 import { webviewTransport } from "./transport.js";
 
 /**
@@ -109,6 +112,24 @@ const NO_VIEWS_SNAPSHOT: SessionViewsSnapshot = Object.freeze({
   reload: null,
 });
 
+/** A store a panel without mod declarations reads: nothing, forever, stably. */
+const NO_MOD_COMMANDS: ModCommandsView = {
+  getSnapshot: () => null,
+  subscribe: () => () => undefined,
+  receive: () => undefined,
+  watch: () => undefined,
+  unwatch: () => undefined,
+};
+
+/** A store a panel without a skill reading reads: nothing stated, forever. */
+const NO_SKILLS: SkillsStateView = {
+  getSnapshot: () => UNSTATED_SKILLS_STATE,
+  subscribe: () => () => undefined,
+  receive: () => undefined,
+  watch: () => undefined,
+  unwatch: () => undefined,
+};
+
 /** The store shape a missing views store answers with: nothing, forever. */
 const NO_VIEWS: Pick<SessionViewsStore, "getSnapshot" | "subscribe"> = {
   getSnapshot: () => NO_VIEWS_SNAPSHOT,
@@ -150,6 +171,21 @@ export interface PanelTransportHostProps {
    * else the page reads arrives on.
    */
   readonly sessionViews?: SessionViewsStore;
+  /**
+   * The runtime-declared mod commands, when this panel has their store.
+   *
+   * A document without one reads no words and offers none: the page then draws
+   * only the command tree's own paths.
+   */
+  readonly modCommandsView?: ModCommandsView;
+  /**
+   * The runtime-declared skills, when this panel has their store.
+   *
+   * A document without one draws every skill command as unstated: the page then
+   * words the listing as "the runtime has not answered" rather than as an agent
+   * that has none.
+   */
+  readonly skillsStateView?: SkillsStateView;
   /** The page subtree. */
   readonly children: ReactNode;
 }
@@ -395,16 +431,118 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
    * then reports that the action is not wired here rather than sending it under a
    * target this page cannot name.
    */
+  const commandsEpoch = viewsSnapshot.reload?.epoch;
+  // The host's `/clear` verdict, read off the status message it publishes beside
+  // the phase: the proof is the host's backend and engine build, so this document
+  // only carries the answer. A message this build cannot read is refused by the
+  // bridge, which leaves the previous verdict until a newer readable one arrives.
+  const bridgeSnapshot = useSyncExternalStore(bridge.subscribe, bridge.snapshot, bridge.snapshot);
+  const clearSupported = bridgeSnapshot.status?.clear?.support === "supported";
   const panelCommands = useMemo(() => {
     if (agentId === null || props.conversationId === null) return undefined;
 
     return createPanelCommands({
       post: postRaw,
       scope: { agentId, conversationId: props.conversationId },
+      ...(commandsEpoch === undefined ? {} : { epoch: commandsEpoch }),
+      clearSupported,
     });
-  }, [agentId, props.conversationId]);
+  }, [agentId, clearSupported, commandsEpoch, props.conversationId]);
 
   useEffect(() => () => panelCommands?.dispose(), [panelCommands]);
+
+  /**
+   * The runtime's own command words: subscribed per binding, because a
+   * declaration belongs to one agent's runtime and one conversation. The words
+   * arrive on the same frames everything else the page reads arrives on.
+   */
+  const modView = props.modCommandsView ?? NO_MOD_COMMANDS;
+  const modWords = useSyncExternalStore(
+    modView.subscribe,
+    modView.getSnapshot,
+    modView.getSnapshot,
+  );
+
+  useEffect(() => {
+    if (agentId === null || props.conversationId === null) return;
+
+    modView.watch("mod-commands", agentId, props.conversationId);
+
+    return () => modView.unwatch("mod-commands");
+  }, [modView, agentId, props.conversationId]);
+
+  // The settings entry this document offers its command line. The settings page
+  // opens in a document of its own and mounts its own providers there, so what a
+  // conversation command needs is the host's pair and the routes this build
+  // draws -- not the page's verbs.
+  const settingsRoute = useConversationSettingsRoute(
+    agentId,
+    props.conversationId,
+    commandsEpoch ?? 0,
+  );
+
+  /**
+   * The command transport with the runtime's words merged in.
+   *
+   * The page names a mod command by its id in the command tree; the channel's
+   * wire path carries the `mod.` prefix. The merge adds the words and routes a
+   * word to that path, and hands every other path to the base transport exactly
+   * as before, so this seam cannot change an action it does not own.
+   */
+  const commandsTransport = useMemo(() => {
+    if (panelCommands === undefined) return undefined;
+
+    const words = modWords ?? [];
+
+    const base = { ...panelCommands.transport, settings: settingsRoute };
+
+    if (words.length === 0) return base;
+
+    return {
+      ...base,
+      runtimeWords: [...(base.runtimeWords ?? []), ...words],
+      supports: (path: string): boolean =>
+        base.supports(path) || words.some((word) => word.id === path),
+      run: (path: string, args: string) =>
+        words.some((word) => word.id === path)
+          ? base.run(`mod.${path}`, args)
+          : base.run(path, args),
+    };
+  }, [panelCommands, modWords, settingsRoute]);
+
+  // The runtime's declared skills for this binding. The host posts one state per
+  // change, so this seam follows the pair and offers every message; the store
+  // beside it decides which states belong to the conversation on screen.
+  const skillsView = props.skillsStateView ?? NO_SKILLS;
+  const skillsState = useSyncExternalStore(
+    skillsView.subscribe,
+    skillsView.getSnapshot,
+    skillsView.getSnapshot,
+  );
+
+  useEffect(() => {
+    if (agentId === null || props.conversationId === null) return;
+
+    skillsView.watch(agentId, props.conversationId);
+
+    return () => skillsView.unwatch();
+  }, [skillsView, agentId, props.conversationId]);
+
+  /**
+   * The transported verbs with the runtime's skill declaration attached.
+   *
+   * The page's `/skill list` reads `availableSkills` off the transport it is
+   * handed, so the declaration joins here rather than inside the command
+   * channel: the host stays the only reader of the selector, and this is a
+   * value carried through, not a second copy of the state. A reading of
+   * "nothing stated" attaches nothing, and the page's own fallback words it.
+   */
+  const commandsWithSkills = useMemo(() => {
+    if (commandsTransport === undefined) return undefined;
+    if (skillsState.declaration === null) return commandsTransport;
+
+    return { ...commandsTransport, availableSkills: skillsState.declaration };
+  }, [commandsTransport, skillsState.declaration]);
 
   useEffect(() => {
     // The answer to a send, or to a draft read. One listener for both because a
@@ -435,6 +573,12 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
       // kinds that are not this family. Offered here rather than routed by the
       // bridge: the envelope it knows belongs to commands the page cannot build.
       panelCommands?.receive(data);
+
+      // The skill reading is not offered here. Its store is attached to the
+      // document's earliest message listener, before this component mounts, so
+      // a state the host posts in answer to the first announcement is held
+      // rather than lost; offering the same message twice would be a second
+      // reader of the family for no gain.
 
       if (
         kind === "conversation.model.result" ||
@@ -626,6 +770,7 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
    */
   const compact = useMemo<CompactionTransport>(
     () => ({
+      ...(panelCommands === undefined ? {} : { selectBlock: panelCommands.selectTopic }),
       prepare: (target) =>
         compaction.prepare({
           conversationId: target.conversationId,
@@ -643,7 +788,7 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
           prepareId: target.prepareId,
         }),
     }),
-    [compaction],
+    [compaction, panelCommands],
   );
 
   /**
@@ -740,7 +885,7 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
       ...(model === undefined ? {} : { model: model.transport }),
       ...(contextPending === undefined ? {} : { contextPending: contextPending.transport }),
       ...(contextLimit === undefined ? {} : { contextLimit: contextLimit.transport }),
-      ...(panelCommands === undefined ? {} : { commands: panelCommands.transport }),
+      ...(commandsWithSkills === undefined ? {} : { commands: commandsWithSkills }),
       ...(files === undefined ? {} : { files }),
       liveDrafts: true,
     }),
@@ -756,7 +901,7 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
       model,
       contextPending,
       contextLimit,
-      panelCommands,
+      commandsWithSkills,
       files,
     ],
   );
