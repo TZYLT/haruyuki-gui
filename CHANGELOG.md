@@ -35,6 +35,8 @@ exists for it yet.
   page reads the current value and verifies a saved change against the engine.
 - Open Haruyuki settings with `/settings` in the Desktop or VS Code composer.
   Use `/config secret` or `/config experiments` to open the corresponding section.
+- Change the current conversation's working directory with `/cd <path>`. The
+  Execution settings open at the working directory and show the confirmed path.
 - **VS Code workspace.** Switch agents from the Haruyuki activity-bar view and
   manage their conversations in a native tree. Open a conversation in another
   editor group to read it beside the original. Window reload restores the
