@@ -15,7 +15,7 @@ import { isAbsolute, join } from "node:path";
 import { listConversationPage } from "@haruyuki/core";
 import { decideHomeSelection, type HomeDiscovery } from "@haruyuki/core/engine";
 
-import { createPageLink } from "./page-link.js";
+import { createPageLink, type ConversationPageLinkDeps } from "./page-link.js";
 import { createPagePosters } from "./page-posters.js";
 import { createSettingsLink, type SettingsPanelDeps } from "./settings-panel.js";
 import { createSettingsBackend } from "./settings-backend.js";
@@ -557,7 +557,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
         handleAction: start.handleAction,
         ...(pageId !== "conversation"
           ? {}
-          : {
+          : ({
               draftSync,
               draftActivation: () =>
                 canonicalHomeKey(pageHome) === canonicalHomeKey(servedHome())
@@ -565,9 +565,9 @@ export function createController(options: ControllerOptions): WorkspaceControlle
                   : null,
               actionFence,
               reloadSync,
-              model: windowSyncs.model,
+              modelSync: windowSyncs.model,
               writable: () => concrete.active !== false,
-            }),
+            } satisfies ConversationPageLinkDeps)),
         chat: createHomeScopedChat(() => servedHome(), pageHome, {
           send: (text, attachments) => chatFor(target).send(text, attachments),
           stop: () => chatFor(target).stop(),

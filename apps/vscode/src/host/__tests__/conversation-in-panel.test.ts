@@ -258,6 +258,51 @@ describe("the conversation feed in the assembled panel", () => {
     await controller.close();
   });
 
+  it("returns the engine's model catalogue to the conversation picker", async () => {
+    const catalogue = {
+      entries: [{ id: "row-1", handle: "provider/model", label: "Provider Model" }],
+    };
+    const harness = createHarness({
+      "agent.list": { ok: true, completion: "answered", data: { agents: [{ id: "a-first" }] } },
+      "conversation.list": { ok: true, completion: "answered", data: { conversations: [] } },
+      "model.list": { ok: true, completion: "answered", data: catalogue },
+    });
+
+    try {
+      harness.controller.open();
+
+      await vi.waitFor(() => {
+        expect(harness.calls).toContain("conversation.list");
+      });
+
+      harness.link()?.receive(ANNOUNCEMENT);
+      harness.link()?.receive({ kind: "conversation.model", requestId: "model-1", action: "list" });
+
+      await vi.waitFor(() => {
+        expect(postedOfKind(harness.posted, "conversation.model.result")).toEqual([
+          {
+            kind: "conversation.model.result",
+            requestId: "model-1",
+            result: {
+              ok: true,
+              value: [
+                {
+                  ...catalogue.entries[0],
+                  effort: null,
+                  effortOverrides: [],
+                  isDefault: false,
+                },
+              ],
+            },
+          },
+        ]);
+      });
+      expect(harness.sent["model.list"]).toEqual({ capability: "model.list", body: {} });
+    } finally {
+      await harness.controller.close();
+    }
+  });
+
   it("scopes a page to the conversation its params name, not the window's", async () => {
     const harness = createHarness({
       "agent.list": { ok: true, completion: "answered", data: { agents: [{ id: "a-first" }] } },

@@ -149,6 +149,12 @@ export interface PageLinkDeps {
   };
 }
 
+/** Checks the conversation-only dependencies added through a conditional spread. */
+export type ConversationPageLinkDeps = Pick<
+  PageLinkDeps,
+  "draftSync" | "draftActivation" | "actionFence" | "reloadSync" | "modelSync" | "writable"
+>;
+
 /** The two message readers this module needs, injected for the same reason. */
 export interface PageLinkReaders {
   /** Read the announcement a document posts after every `boot`. */
