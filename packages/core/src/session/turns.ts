@@ -9,7 +9,7 @@
  * in - live in `turns-notes.ts`. What stays here is the state machine: opening,
  * attributing, closing, backfilling, and the bound that keeps the table finite.
  *
- * Two rules shape everything else:
+ * Three rules shape everything else:
  *
  * - **`end_turn` is the only close signal.** The recording has exactly one
  *   `end_turn` per turn, for main and subagent alike, while `turn_finished` is
@@ -19,12 +19,23 @@
  * - **Nothing throws.** The caller is a socket callback: a change this table
  *   cannot place costs one change, one counter and a skipped record, never the
  *   session.
+ * - **A turn is a round of work, so it opens on work, not on a notice.** A
+ *   command's `slash_command_start`/`slash_command_end` frames, a `status`
+ *   notice or a `retry` arrive as whole messages and reach this table as
+ *   `message.final`; none of them is an agent doing something, and the engine
+ *   never sends the `end_turn` that would close a record opened for one. Opening
+ *   anyway would leak an open turn, which a row reads as "still writing" and a
+ *   sidebar counts as running work until the process restarts. Such a notice is
+ *   attributed when a turn is already open and refused as an opener when none
+ *   is. Approval requests are unaffected: they join the turn that is asking and
+ *   never close it.
  *
  * The table is bounded. A close signal lost in a gap cannot grow it for the life
  * of the process, and every eviction is counted so the loss is visible in a
  * diagnostic reading instead of silent.
  */
 
+import { isProcessMessageType } from "../content/index.js";
 import type { MergerChange, UsageSnapshot } from "../merge/types.js";
 
 import { createNoteBook, type NoteBook } from "./turns-notes.js";
@@ -416,6 +427,39 @@ export function createTurnTable(options: TurnTableOptions = {}): TurnTable {
 
   const ignored = (kind: string): TurnSignal => ({ kind, effect: "ignored", turnRef: null });
 
+  /**
+   * Whether this change is a transcript notice rather than a round of work.
+   *
+   * A command's own `slash_command_start`/`slash_command_end` frames travel as
+   * `message.final` and belong in the transcript, but they carry no turn: an
+   * engine answers a command on the same connection while no agent is doing
+   * anything, and nothing will ever close a turn opened for one. The same is
+   * true of the other process events - a `status` notice, a `retry`, a ping.
+   * Opening a record for one leaves the table with a turn nothing closes, which
+   * a page reads as "still writing" and a sidebar counts as running work, for
+   * the rest of the process's life.
+   *
+   * Only a final can be one: a delta is assembled assistant text by definition,
+   * and the reset/complete pair belongs to a delta that already opened.
+   *
+   * The answer is not "skip the change": a notice that arrives while a turn is
+   * already open still belongs to it, so its message id can be traced like any
+   * other. What is refused is *starting* a turn with it.
+   *
+   * @param kind the change's kind, already read
+   * @param change one merged change
+   * @returns whether the change is a process notice
+   */
+  const isProcessNotice = (kind: string, change: MergerChange): boolean => {
+    if (kind !== "message.final") {
+      return false;
+    }
+
+    const messageType = readString(fieldOf(change, "messageType"));
+
+    return messageType !== null && isProcessMessageType(messageType);
+  };
+
   return {
     ingest(change) {
       const kind = readString(fieldOf(change, "kind")) ?? "";
@@ -436,6 +480,15 @@ export function createTurnTable(options: TurnTableOptions = {}): TurnTable {
         case "message.final":
         case "message.complete":
         case "message.reset": {
+          // A transcript notice never starts a round of work; see
+          // `isProcessNotice`. The open check is separate so a notice that
+          // arrives inside a real turn is still attributed to it.
+          if (isProcessNotice(kind, change) && openRecordOf(conversationId, subagentId) === null) {
+            counts.dropped += 1;
+
+            return ignored(kind);
+          }
+
           const opened = ensureOpen(conversationId, subagentId, at, runId);
           const messageId = readString(fieldOf(change, "messageId"));
 

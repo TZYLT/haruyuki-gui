@@ -22,4 +22,4 @@ export type {
   SourceDelta,
   SourceMessage,
 } from "./types.js";
-export { createContentModel } from "./model.js";
+export { createContentModel, isProcessMessageType } from "./model.js";

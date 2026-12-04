@@ -128,8 +128,19 @@ const PROCESS_MESSAGE_TYPES: ReadonlySet<string> = new Set([
 /** Prefixes of the open-ended command process-event families. */
 const PROCESS_MESSAGE_TYPE_PREFIXES: readonly string[] = ["command_", "slash_command_"];
 
-/** Whether a message type is a process event rather than conversation content. */
-function isProcessMessageType(messageType: string): boolean {
+/**
+ * Whether a message type is a process event rather than conversation content.
+ *
+ * Exported because two folds answer the same question from it, and answering it
+ * twice is how the answers drift: the block table must not make a block of a
+ * process event, and the turn table must not open a turn for one. A transcript
+ * notice is not something an agent is doing, so it neither draws a block nor
+ * starts a round of work.
+ *
+ * @param messageType the wire's `message_type`
+ * @returns whether it belongs to the process presentation
+ */
+export function isProcessMessageType(messageType: string): boolean {
   return (
     PROCESS_MESSAGE_TYPES.has(messageType) ||
     PROCESS_MESSAGE_TYPE_PREFIXES.some((prefix) => messageType.startsWith(prefix))
