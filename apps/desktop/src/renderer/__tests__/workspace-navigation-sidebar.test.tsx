@@ -19,6 +19,11 @@
  * records are the proof for the two claims a DOM query cannot make on its own:
  * a press on the header sent no request, and the list below the header still
  * asks for the current agent.
+ *
+ * The tab half of the rail is checked here too. A row carries the title its
+ * conversation keeps, the agent's own direct conversation is opened under a name
+ * that says whose it is, and the row the frame reports as open is the row the
+ * rail marks -- the same reading a reopened tab produces.
  */
 
 import { act, render, screen, within } from "@testing-library/react";
@@ -94,15 +99,33 @@ const PAGE = {
 /** The listing answer for a read that has nothing to show. */
 const EMPTY_PAGE = { ok: true, rows: [], next: null };
 
+/** Two listed conversations, so a case can tell one row's state from another's. */
+const TWO_ROWS = {
+  ok: true,
+  rows: [
+    { conversationId: "conversation-1", title: "Release notes" },
+    { conversationId: "conversation-2", title: "Weekly sync" },
+  ],
+  next: null,
+};
+
+/** The history probe's answer for an agent whose direct conversation has content. */
+const LEGACY_WITH_CONTENT = { blocks: [{}], hasMore: false, cursor: null, error: null };
+
+/** The history probe's answer for an agent whose direct conversation is empty. */
+const NO_HISTORY = { blocks: [], hasMore: false, cursor: null, error: null };
+
 /**
  * Point the fake bridge at one directory answer and one page answer.
  *
  * @param agents the settings `readAgents` answer
  * @param page the listing answer; defaults to one conversation
+ * @param legacy the direct-conversation probe; defaults to an empty history
  */
 function wireUp(
   agents: () => Promise<unknown>,
   page: () => Promise<unknown> = () => Promise.resolve(PAGE),
+  legacy: () => Promise<unknown> = () => Promise.resolve(NO_HISTORY),
 ): void {
   wire.setAnswer((channel, payload) => {
     if (channel === SETTINGS_CHANNELS.invoke) {
@@ -119,9 +142,7 @@ function wireUp(
     if (channel === BRIDGE_CHANNEL_NAMES.conversationList) return page();
     if (channel === BRIDGE_CHANNEL_NAMES.frameSubmit) return Promise.resolve(undefined);
 
-    if (channel === CONVERSATION_HISTORY_CHANNEL) {
-      return Promise.resolve({ blocks: [], hasMore: false, cursor: null, error: null });
-    }
+    if (channel === CONVERSATION_HISTORY_CHANNEL) return legacy();
 
     if (channel === BRIDGE_CHANNEL_NAMES.conversationCreate) {
       return Promise.resolve({ ok: true, conversationId: "created-conversation" });
@@ -144,15 +165,17 @@ function readCount(): number {
 interface SidebarProps {
   /** Receives every conversation the rail opens. */
   readonly opened: ConversationOpenTarget[];
+  /** What the frame reports as open; defaults to no tab being open. */
+  readonly isOpen?: (target: ConversationOpenTarget) => boolean;
 }
 
 /**
  * Mount the production navigation with the frame's three actions.
  *
- * @param props the list opened targets land in
+ * @param props the list opened targets land in, and the frame's open set
  * @returns the rail
  */
-function Sidebar({ opened }: SidebarProps): ReactElement {
+function Sidebar({ opened, isOpen }: SidebarProps): ReactElement {
   const navigation = useWorkspaceNavigation("agent-alpha");
 
   return (
@@ -161,7 +184,7 @@ function Sidebar({ opened }: SidebarProps): ReactElement {
         openConversation: (target) => {
           opened.push(target);
         },
-        isConversationOpen: () => false,
+        isConversationOpen: isOpen ?? (() => false),
         openPage: () => undefined,
       })}
     </div>
@@ -179,10 +202,14 @@ async function settle(): Promise<void> {
  * Mount the rail and wait for the first reads to land.
  *
  * @param opened where opened conversations are recorded
+ * @param isOpen what the frame reports as open; defaults to nothing
  */
-async function mount(opened: ConversationOpenTarget[] = []): Promise<void> {
+async function mount(
+  opened: ConversationOpenTarget[] = [],
+  isOpen?: (target: ConversationOpenTarget) => boolean,
+): Promise<void> {
   await act(async () => {
-    render(<Sidebar opened={opened} />);
+    render(<Sidebar opened={opened} {...(isOpen === undefined ? {} : { isOpen })} />);
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
@@ -356,5 +383,46 @@ describe("workspace navigation sidebar", () => {
         name: en["page.workspace.newConversation"],
       }),
     ).toBeTruthy();
+  });
+
+  it("opens an agent's direct conversation under the agent's own name", async () => {
+    wireUp(
+      () => Promise.resolve({ ok: true, value: [ALPHA, BETA] }),
+      () => Promise.resolve(EMPTY_PAGE),
+      () => Promise.resolve(LEGACY_WITH_CONTENT),
+    );
+    const opened: ConversationOpenTarget[] = [];
+    await mount(opened);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole("button", { name: en["page.workspace.legacy"] }));
+    await settle();
+
+    // The id is the engine's `default`; the name is the agent's, because each
+    // agent has one and two bare "Primary conversation" tabs would be the same
+    // words for different conversations.
+    expect(opened).toEqual([
+      {
+        agentId: "agent-alpha",
+        conversationId: "default",
+        title: `${en["page.frame.conversations.primary"]} (Alpha)`,
+      },
+    ]);
+  });
+
+  it("marks exactly the rows the frame reports as open", async () => {
+    wireUp(
+      () => Promise.resolve({ ok: true, value: [ALPHA] }),
+      () => Promise.resolve(TWO_ROWS),
+    );
+    await mount([], (target) => target.conversationId === "conversation-2");
+
+    const open = screen.getByRole("button", { name: /^Weekly sync/u });
+
+    expect(open.getAttribute("aria-current")).toBe("true");
+    expect(within(open).getByText(en["page.workspace.open"])).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /^Release notes/u }).getAttribute("aria-current"),
+    ).toBeNull();
   });
 });
