@@ -33,6 +33,7 @@ import type { DeviceEntity } from "@haruyuki/protocol";
 
 import { asRecord } from "../merge/envelope.js";
 import type { MergerChange } from "../merge/types.js";
+import { createModCatalog, type ModCatalog, type ModTarget } from "./mod-commands.js";
 
 /** Most bytes the projected entity may take; the frame budget it has to fit. */
 export const DEVICE_VIEW_BYTES = 512;
@@ -86,6 +87,16 @@ export type DeviceApplyReading = DeviceReading & {
    * and this is where that fact survives the projection.
    */
   readonly advertAgentId: string | null;
+  /**
+   * The target whose mod declaration moved, or `null` when it did not.
+   *
+   * The target is a pair, not an agent, because the declaration is filed under
+   * the agent and conversation the device snapshot was scoped to. It is reported
+   * separately from {@link advertAgentId} because the two readings move
+   * independently: a frame can state commands without a usable command list, or
+   * the other way around.
+   */
+  readonly modTarget: ModTarget | null;
 };
 
 /** A value read off the payload, with the reason when it is not usable. */
@@ -334,9 +345,10 @@ export interface ReloadAdvertisement {
    *
    * The call is synchronous and publishes through the owner's one publication
    * path: a live subscription is answered before this returns, so a page cannot
-   * keep offering a command whose connection just went away. Withdrawing an
-   * answer that is already `unknown` is a no-op - no value moved, so nothing is
-   * published and a repeated close costs no frame.
+   * keep offering a command whose connection just went away. Withdrawing a
+   * reload answer that is already `unknown` normally costs no frame; the one
+   * exception is a mod declaration filed under the same agent, which this call
+   * also withdraws and whose movement still has to be published.
    *
    * @param agentId the agent whose link ended
    */
@@ -348,6 +360,8 @@ export interface ReloadAdvertisement {
    * The next device frame on the new connection re-confirms the answer. Nothing
    * observed before the boundary is allowed to keep a command visible after it,
    * because the engine that advertised it is not the engine now being asked.
+   * The mod declarations cross the same boundary: they were statements about the
+   * link that just ended.
    */
   rebind(): void;
 
@@ -430,20 +444,44 @@ export function readReloadAdvert(change: MergerChange): ReloadAdvertReading | nu
 }
 
 /**
+ * The connection-scoped readings the advertisement's lifecycle also governs.
+ *
+ * A device frame feeds more than the `supported_commands` answer: the mod
+ * declaration list is scoped to the same link and has to end with it. The
+ * reload contact is already the object every existing caller reaches for a
+ * connection boundary (the store rebases through it, both shells withdraw one
+ * agent through it), so the catalog follows the same calls rather than growing a
+ * second surface that a caller could forget. Each hook reports whether the other
+ * reading moved, so one boundary still costs one publication.
+ */
+type AdvertisementLifecycle = {
+  /** One agent's link ended; answers whether its mod declarations moved. */
+  readonly onAgentWithdrawn?: (agentId: string) => boolean;
+  /** A whole-connection boundary was crossed; answers which agents had mods. */
+  readonly onBoundary?: () => readonly string[];
+};
+
+/**
  * Build the contact the store hands out, plus the fold's private write path.
  *
+ * @param connection the projector's connection generation, shared so every
+ *   connection-scoped reading stamps the same boundary
  * @param onWithdrawn called synchronously after one or more answers were
  *   withdrawn; the owner uses it to publish the movement through its one
  *   publication path, so a withdrawal needs no second notification route.
+ * @param lifecycle the other readings a withdrawal or a boundary must also clear
  */
-function createReloadAdvertisement(onWithdrawn?: (agentIds: readonly string[]) => void): {
+function createReloadAdvertisement(
+  connection: { value: number },
+  onWithdrawn?: (agentIds: readonly string[]) => void,
+  lifecycle?: AdvertisementLifecycle,
+): {
   readonly advert: ReloadAdvertisement;
   /** Record one reading; answers whether it changed the held answer. */
   observe(agentId: string, availability: ReloadAvailability): boolean;
 } {
   const held = new Map<string, ReloadAvailability>();
   const listeners = new Map<string, Set<(update: ReloadAvailabilityUpdate) => void>>();
-  let generation = 0;
 
   /** Tell one agent's listeners; each call is isolated from the others. */
   const emit = (agentId: string): void => {
@@ -456,7 +494,7 @@ function createReloadAdvertisement(onWithdrawn?: (agentIds: readonly string[]) =
     const update: ReloadAvailabilityUpdate = Object.freeze({
       agentId,
       availability: held.get(agentId) ?? "unknown",
-      generation,
+      generation: connection.value,
     });
 
     for (const listener of watchers) {
@@ -485,7 +523,7 @@ function createReloadAdvertisement(onWithdrawn?: (agentIds: readonly string[]) =
 
     advert: {
       get generation(): number {
-        return generation;
+        return connection.value;
       },
 
       availabilityOf(agentId: string): ReloadAvailability {
@@ -507,7 +545,7 @@ function createReloadAdvertisement(onWithdrawn?: (agentIds: readonly string[]) =
         const current: ReloadAvailabilityUpdate = Object.freeze({
           agentId,
           availability: held.get(agentId) ?? "unknown",
-          generation,
+          generation: connection.value,
         });
 
         try {
@@ -532,9 +570,19 @@ function createReloadAdvertisement(onWithdrawn?: (agentIds: readonly string[]) =
       },
 
       withdraw(agentId: string): void {
+        // The lifecycle runs first and unconditionally: a link ending is the
+        // fact being reported, not this contact's own answer moving.
+        const modsMoved = lifecycle?.onAgentWithdrawn?.(agentId) === true;
+
         if (!held.has(agentId)) {
           // Already unknown: there is no answer to withdraw and no reason to
-          // wake a listener that would be told the value it already has.
+          // wake a listener that would be told the value it already has. The
+          // other connection-scoped reading may still have moved, and moving it
+          // without publishing would leave a surface showing withdrawn commands.
+          if (modsMoved) {
+            onWithdrawn?.([agentId]);
+          }
+
           return;
         }
 
@@ -543,12 +591,12 @@ function createReloadAdvertisement(onWithdrawn?: (agentIds: readonly string[]) =
 
         // The owner publishes from here, synchronously: the answer a selector
         // reads moved, and a live subscription has to hear it before this
-        // returns. Nothing is published when the value was already unknown.
+        // returns. Nothing is published when no reading moved.
         onWithdrawn?.([agentId]);
       },
 
       rebind(): void {
-        generation += 1;
+        connection.value += 1;
 
         // Only the agents holding an answer see a change; an agent that was
         // already `unknown` stays `unknown`, which is the value a listener of it
@@ -560,11 +608,17 @@ function createReloadAdvertisement(onWithdrawn?: (agentIds: readonly string[]) =
           emit(agentId);
         }
 
-        if (stale.length > 0) {
+        // The mod declarations are scoped to the link that just ended, so they
+        // cross the same boundary. Reporting them together keeps one connection
+        // boundary at one publication rather than two.
+        const modAgents = lifecycle?.onBoundary?.() ?? [];
+        const moved = [...new Set([...stale, ...modAgents])];
+
+        if (moved.length > 0) {
           // One call for the whole batch: the owner carries every withdrawal in
           // one publication, so a connection boundary costs one revision rather
           // than one per agent. A repeated call has nothing left to report.
-          onWithdrawn?.(stale);
+          onWithdrawn?.(moved);
         }
       },
     },
@@ -649,6 +703,16 @@ export interface DeviceProjector {
    */
   readonly reload: ReloadAdvertisement;
   /**
+   * The mod command declarations the same frames state, per target.
+   *
+   * Kept beside the row for the same reason as the advertisement: a declaration
+   * list is a connection fact, not one of the contract's eight fields. The
+   * catalog is fed from the same change and follows the advertisement's
+   * connection boundary, so a caller cannot leave it claiming a declaration from
+   * a link that has ended.
+   */
+  readonly mods: ModCatalog;
+  /**
    * Record the agent's loop state.
    *
    * The loop state is observed on its own change kind, by the assembly layer
@@ -662,10 +726,15 @@ export interface DeviceProjector {
    * Project one change and record its outcome.
    *
    * @param change the change to project
-   * @returns the reading {@link projectDevice} would give, plus the agent whose
-   *   command advertisement moved (`null` when it did not)
+   * @param receivedOnGeneration the connection generation the frame arrived on,
+   *   when the caller knows it; a mod reading stamped older than the projector's
+   *   generation is refused rather than folded. Without the stamp the caller is
+   *   saying it cannot distinguish a late frame from a current one, and the mod
+   *   reading is taken as current.
+   * @returns the reading {@link projectDevice} would give, plus the connection
+   *   readings the change moved
    */
-  apply(change: MergerChange): DeviceApplyReading;
+  apply(change: MergerChange, receivedOnGeneration?: number): DeviceApplyReading;
 }
 
 /** What a projector is configured with. */
@@ -679,6 +748,16 @@ export interface DeviceProjectorOptions {
    * one publication route instead of a second notification channel.
    */
   readonly onWithdrawn?: (agentIds: readonly string[]) => void;
+  /**
+   * The command surface's own name test, injected here for the catalog.
+   *
+   * The reserved-name table belongs to the command tree, not to this package:
+   * discovery must not import a page module to learn which words are built in.
+   * A name the predicate owns is reported in the snapshot's `blocked` list
+   * instead of its `commands`, so the completion path cannot offer a mod under a
+   * name the application already owns while the surface can still explain it.
+   */
+  readonly isReservedCommandName?: (id: string) => boolean;
 }
 
 /**
@@ -700,7 +779,25 @@ export interface DeviceProjectorOptions {
 export function createDeviceProjector(options: DeviceProjectorOptions = {}): DeviceProjector {
   let latest: DeviceEntity | null = null;
   let loop: string | null = null;
-  const { advert: reload, observe: observeReload } = createReloadAdvertisement(options.onWithdrawn);
+
+  // One boundary counter for every connection-scoped reading. The advertisement
+  // stamps its updates with it and the mod catalog reads it, so a page cannot
+  // see one reading on the new connection beside another still on the old one.
+  const connection = { value: 0 };
+  const mods = createModCatalog({
+    connection: () => connection.value,
+    ...(options.isReservedCommandName === undefined
+      ? {}
+      : { isReservedName: options.isReservedCommandName }),
+  });
+  const { advert: reload, observe: observeReload } = createReloadAdvertisement(
+    connection,
+    options.onWithdrawn,
+    {
+      onAgentWithdrawn: (agentId) => mods.withdrawAgent(agentId),
+      onBoundary: () => mods.rebind(),
+    },
+  );
   let readable = 0;
   let missingFields = 0;
   let wrongType = 0;
@@ -715,10 +812,11 @@ export function createDeviceProjector(options: DeviceProjectorOptions = {}): Dev
       return { readable, missingFields, wrongType, oversized, unreadable };
     },
     reload,
+    mods: mods.catalog,
     setLoop(next: string | null): void {
       loop = readLoop(next);
     },
-    apply(change: MergerChange): DeviceApplyReading {
+    apply(change: MergerChange, receivedOnGeneration?: number): DeviceApplyReading {
       // The advertisement is read before the row because the two outcomes are
       // independent: a row refused for an unrelated field must not throw away a
       // command list the engine did state, and a row that lands does not make a
@@ -730,13 +828,18 @@ export function createDeviceProjector(options: DeviceProjectorOptions = {}): Dev
         advertAgentId = advert.agentId;
       }
 
+      // The declaration list has the same standing as the advertisement: it is
+      // read from the frame whether or not the row survives the projection, so a
+      // malformed status field cannot hide commands the runtime did state.
+      const modTarget = mods.observe(change, receivedOnGeneration);
+
       const reading = projectDevice(change, loop);
 
       if (reading.entity !== null) {
         latest = reading.entity;
         readable += 1;
 
-        return { ...reading, advertAgentId };
+        return { ...reading, advertAgentId, modTarget };
       }
 
       switch (reading.problem) {
@@ -754,7 +857,24 @@ export function createDeviceProjector(options: DeviceProjectorOptions = {}): Dev
           break;
       }
 
-      return { ...reading, advertAgentId };
+      return { ...reading, advertAgentId, modTarget };
     },
   };
 }
+
+/**
+ * The mod discovery vocabulary, re-exported where the projector is imported.
+ *
+ * A caller that constructs a projector already holds this module's seam; making
+ * it import a second file for the reading types would split one contract across
+ * two imports for no gain.
+ */
+export type {
+  ModBlockedCommand,
+  ModCatalog,
+  ModCatalogSnapshot,
+  ModCommand,
+  ModCommandBlockReason,
+  ModDeclaration,
+  ModTarget,
+} from "./mod-commands.js";

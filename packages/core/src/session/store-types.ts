@@ -38,6 +38,7 @@ export const USAGE_HISTORY_LIMIT = 32;
  * decides how to send it, as the event merger already does.
  */
 export type SessionStoreDeps = {
+  readonly isReservedCommandName?: (id: string) => boolean;
   /**
    * Where a subscription's result goes when the shell routes every frame through
    * one function. A sink passed to `subscribe` is called as well.

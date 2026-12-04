@@ -145,6 +145,7 @@ const SELECTOR_AFFINITY: Readonly<Record<string, SelectorAffinity>> = {
   // kind that moves when it can change, and the scope keeps one agent's device
   // traffic from re-running another agent's subscription.
   "view.reloadAvailability": { kinds: ["devices"], scope: { devices: "agentId" } },
+  "view.modCommands": { kinds: ["devices"], scope: { devices: "agentId" } },
   // The queue's own length for one conversation, so the kind is `queues` alone
   // and the scope is the conversation the row is asked about: another
   // conversation's queue arriving is no reason to re-run this line.

@@ -150,6 +150,9 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
    * notification route.
    */
   const device = createDeviceProjector({
+    ...(deps.isReservedCommandName === undefined
+      ? {}
+      : { isReservedCommandName: deps.isReservedCommandName }),
     onWithdrawn: (agentIds) => {
       if (rebasing) {
         return;
@@ -320,7 +323,7 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
       }
     }
 
-    const reading = device.apply(change);
+    const reading = device.apply(change, device.reload.generation);
 
     if (reading.entity !== null) {
       devices.set(reading.entity.agentId, reading.entity);
@@ -335,6 +338,7 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
       // frame.
       noteDerived("devices", reading.advertAgentId);
     }
+    if (reading.modTarget !== null) noteDerived("devices", reading.modTarget.agentId);
 
     if (queues.apply(change).effect === "applied") {
       markDirty("queues");
@@ -383,6 +387,7 @@ export function createSessionStore(deps: SessionStoreDeps = {}): SessionStore {
     // The command advertisement is the one view value whose owner lives outside
     // the snapshot: it is a connection fact, fed by the device fold above.
     reloadAvailabilityOf: (agentId) => device.reload.availabilityOf(agentId),
+    modCommandsOf: ({ agentId, conversationId }) => device.mods.snapshotOf(agentId, conversationId),
   });
 
   /**

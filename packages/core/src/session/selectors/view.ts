@@ -34,6 +34,7 @@ import {
 } from "@haruyuki/protocol";
 
 import type { ReloadAvailability } from "../device.js";
+import type { ModCatalogSnapshot, ModTarget } from "../mod-commands.js";
 import { buildNavView, type NavBadgeReading } from "../nav.js";
 import type { UnreadBadge } from "../unread.js";
 import type { SelectorOutcome } from "./entity.js";
@@ -78,7 +79,10 @@ export const VIEW_SELECTOR_NAMES = [
  * itself, and a reader can tell at a glance which names a page is allowed to ask
  * for.
  */
-export const INTERNAL_VIEW_SELECTOR_NAMES = ["view.reloadAvailability"] as const;
+export const INTERNAL_VIEW_SELECTOR_NAMES = [
+  "view.reloadAvailability",
+  "view.modCommands",
+] as const;
 
 /** Every name the table answers, contract names first. */
 export const ALL_VIEW_SELECTOR_NAMES = [
@@ -140,6 +144,7 @@ export interface ViewSelectorDeps {
    * default for a table run with no device fold behind it.
    */
   readonly reloadAvailabilityOf?: (agentId: string) => ReloadAvailability;
+  readonly modCommandsOf?: (target: ModTarget) => ModCatalogSnapshot | null;
 }
 
 /** The selector table. */
@@ -542,6 +547,13 @@ export function createViewSelectors(deps: ViewSelectorDeps): ViewSelectors {
       }
 
       return { ok: true, value: reloadAvailabilityOf(agentId) };
+    },
+    "view.modCommands": (params): SelectorOutcome => {
+      const bag = readParams(params);
+      const agentId = bag === null ? null : readId(bag["agentId"]);
+      const conversationId = bag === null ? null : readId(bag["conversationId"]);
+      if (agentId === null || conversationId === null) return BAD_PARAMS;
+      return { ok: true, value: deps.modCommandsOf?.({ agentId, conversationId }) ?? null };
     },
   };
 
