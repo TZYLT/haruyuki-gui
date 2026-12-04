@@ -46,8 +46,8 @@
 
 import { createFrameEntry, type FrameEntry } from "@haruyuki/ui";
 
-import { narrowStatusFailure, type StatusFailure } from "./errors/fault.js";
 import { isJsonValue } from "./json-value.js";
+import { readStatusMessage, type StatusMessage } from "./status-message.js";
 import {
   reloadInvokeMessage,
   type ReloadInvokeMessage,
@@ -205,21 +205,12 @@ export interface ReplyMessage {
 }
 
 /**
- * Host to webview: the core's phase, as the host last observed it.
+ * The status family, and its reader, live in `./status-message.js`.
  *
- * The failure fields are the same ones `RuntimeFailure` carries, re-declared
- * here rather than imported: this module speaks the panel's message family, and
- * the family is a wire contract with its own narrowing. What matters is that
- * they are carried at all -- a page that learns only `failed` can say something
- * went wrong and nothing else, and "nothing else" is the state this was fixed
- * from.
+ * Re-exported here because the bridge's own snapshot is where a consumer already
+ * looks; the message shape stays one definition rather than a copy that drifts.
  */
-export interface StatusMessage {
-  readonly kind: "status";
-  readonly phase: string;
-  /** Why the phase is `failed`. Absent for every other phase. */
-  readonly failure?: StatusFailure;
-}
+export type { StatusMessage } from "./status-message.js";
 
 /** Every message this panel accepts from its host. */
 export type HostMessage =
@@ -866,20 +857,8 @@ function narrowHostMessage(raw: unknown): HostMessage | null {
       return { kind: "command.reply", callId, reply: reply as CommandReply };
     }
 
-    case "status": {
-      const phase = raw["phase"];
-
-      if (typeof phase !== "string" || phase.length === 0) return null;
-
-      const failure = narrowStatusFailure(raw["failure"]);
-
-      // A `failed` phase with no readable failure is refused rather than carried
-      // without one: the page would have a heading and nothing under it, and
-      // whatever arrives next would be explained by a phase it no longer matches.
-      if (phase === "failed" && failure === undefined) return null;
-
-      return failure === undefined ? { kind: "status", phase } : { kind: "status", phase, failure };
-    }
+    case "status":
+      return readStatusMessage(raw);
 
     default:
       // The receipt is the one family whose body lives outside this module: it is a
