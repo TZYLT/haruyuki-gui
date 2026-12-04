@@ -142,8 +142,11 @@ export function usePaneCommandSlot(input: PaneCommandSlotInput): ConversationTra
   // The settings entry the command line opens. It is not a command family: it
   // states the page's scope, its generation and the one write `/cd` uses, and the
   // page reads it off the slot when it decides whether a settings command is
-  // wired here.
-  const settingsRoute = useConversationSettingsRoute(pane.agentId, pane.conversationId);
+  // wired here. The pane's claim travels beside the pair: it is the only thing
+  // the main process can attribute to this pane, so the write is authorised for
+  // the conversation on screen rather than for the pair the window last
+  // remembered.
+  const settingsRoute = useConversationSettingsRoute(pane.agentId, pane.conversationId, pane.claim);
 
   const settings = useMemo<PaneCommandSection | undefined>(
     () => (settingsRoute === undefined ? undefined : { settings: settingsRoute }),

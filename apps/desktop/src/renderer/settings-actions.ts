@@ -48,7 +48,15 @@ import {
 export interface SettingsActionsBridge {
   invoke(channel: string, payload?: unknown): Promise<unknown>;
   on(channel: string, listener: (payload: unknown) => void): () => void;
-  readonly scopeClaim?: { readonly token: string; readonly agentId: string };
+  /**
+   * The claim this surface presents, when it holds one.
+   *
+   * A pane-hosted settings page and a conversation pane carry different records:
+   * each one names the pair its own mount verified. The value is read when a
+   * request is composed, so a caller may expose it through a getter and a claim
+   * that arrives after the first render is still presented.
+   */
+  readonly scopeClaim?: { readonly token: string; readonly agentId: string } | undefined;
 }
 
 type CompactionSettingsActionName = Extract<
