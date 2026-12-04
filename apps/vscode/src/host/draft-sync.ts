@@ -415,6 +415,82 @@ export function createPanelDraftSync(
 
     update,
 
+    /**
+     * The draft one document's conversation holds, as a version and its text.
+     *
+     * Only the live copy answers. A draft that was trimmed out of memory has no
+     * version to hand out, and a copy read back from disk could be cleared on a
+     * revision nobody captured -- which is exactly the later keystroke the
+     * capture exists to protect.
+     *
+     * @param target the conversation to read
+     * @param bound the activation the reading document belongs to; omitted reads
+     *   under the activation this host serves now
+     * @returns the live version and text, or `null` when no live copy is held
+     */
+    snapshot(
+      target: ConversationTarget,
+      bound?: DraftActivation | null,
+    ): { readonly version: number; readonly text: string } | null {
+      if (closed) return null;
+
+      const activation = bound === undefined ? currentActivation() : bound;
+
+      if (activation === null) return null;
+
+      const entry = entries.get(
+        panelDraftKey({ home: activation.home, agentId: target.agentId }, target.conversationId),
+      );
+
+      return entry === undefined ? null : { version: entry.revision, text: entry.text };
+    },
+
+    /**
+     * Clear one draft, but only while it is still exactly the captured one.
+     *
+     * The version and the whole text are compared, not merely "has a draft": the
+     * reader may have typed again after pressing Enter, and that sentence is not
+     * this command's to delete. A document bound to a home this host no longer
+     * serves is refused the way any other stale write is: a receipt from the
+     * previous child may not clear the next child's entry.
+     *
+     * @param target the conversation the capture was read from
+     * @param version the version the capture carried
+     * @param text the text the capture carried
+     * @param bound the activation the clearing document belongs to; omitted uses
+     *   the activation this host serves now
+     * @returns whether the draft was cleared
+     */
+    clearIfUnchanged(
+      target: ConversationTarget,
+      version: number,
+      text: string,
+      bound?: DraftActivation | null,
+    ): boolean {
+      if (closed) return false;
+
+      const serving = currentActivation();
+      const writer = bound === undefined ? serving : bound;
+
+      if (serving === null || !admitted(writer, serving)) {
+        log("PANEL_DRAFT_STALE_WRITE");
+
+        return false;
+      }
+
+      const scope = { home: serving.home, agentId: target.agentId };
+      const entry = entries.get(panelDraftKey(scope, target.conversationId));
+
+      if (entry === undefined || entry.revision !== version || entry.text !== text) return false;
+
+      // A clear is a write like any other: the neighbours are mirrored the empty
+      // text, the entry's revision moves, and the store is told rather than left
+      // with the sentence the command consumed.
+      write(serving, scope, target.conversationId, "", undefined);
+
+      return true;
+    },
+
     beginSend(target: ConversationTarget | null): (accepted: ConversationTarget | null) => void {
       const sentAt = revision;
       const startedIn = currentActivation();
