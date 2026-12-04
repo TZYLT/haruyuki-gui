@@ -52,10 +52,21 @@ import { draftKeyOfForScope, parseDraftHomeRendererKey } from "../shared/draft-h
 import type { RuntimeDraftHome } from "../shared/runtime.js";
 import { workspaceDraftKey } from "../shared/workspace-draft-key.js";
 import { conversationModelBridge } from "./conversation-model-bridge.js";
+import { useAgentCommandDirectorySink } from "./agent-command-directory-sink.js";
+import { useAvailableSkillsSection } from "./available-skills-transport.js";
+import type { PaneCommandInput } from "./agent-command-pane-wiring.js";
+import { usePaneCommandSlot } from "./conversation-command-slot.js";
+import { useWorkspaceModCommandWiring } from "./workspace-mod-command-wiring.js";
+import type { WorkspaceSupportedCommands } from "./workspace-supported-commands.js";
+import { selectTopicBlock } from "./conversation-topic-selection.js";
 import { claimPane, releasePane, runReload } from "./reload-command.js";
 import { engineReady } from "./runtime-wiring.js";
 import { UNKNOWN_READING, type ReloadAvailabilityStore } from "./reload-availability.js";
 import { abortTurn } from "./turn-abort.js";
+import {
+  sessionCommandPortsWithConversationIo,
+  type SessionCommandPorts,
+} from "./workspace-session-command-transport.js";
 
 /** One pending-prefix answer, as the page's transport carries it. */
 type PendingAnswer = Awaited<
@@ -111,6 +122,28 @@ export interface ConversationTransportHostProps {
    * than one that refuses when pressed.
    */
   readonly reload?: ReloadAvailabilityStore;
+  /**
+   * The window's session-command verbs, when this pane may run one.
+   *
+   * Absent is a real state: a window mounted outside its composition root, or a
+   * build without the routes, offers the page no session command at all, and the
+   * shared layer then draws its own "not wired here" sentence rather than a
+   * completion nobody produced.
+   */
+  readonly sessionCommands?: SessionCommandPorts | null;
+  /**
+   * This pane's reading of the remote commands its runtime advertised.
+   *
+   * Absent is a real state: a window mounted outside its composition root has no
+   * such subscription, and the maintenance commands are then not wired at all --
+   * the page draws its own "not wired" sentence instead of running a command the
+   * window cannot prove the runtime advertised.
+   */
+  readonly supportedCommands?: WorkspaceSupportedCommands | null;
+  /** The runtime's published subagent runs for one conversation, when read. */
+  readonly subagents?: PaneCommandInput["subagents"];
+  /** Open the settings page at its toolset control, when the window can. */
+  readonly focusToolset?: () => void;
   /** The page subtree. */
   readonly children: ReactNode;
 }
@@ -336,7 +369,11 @@ function asCommandReply(reply: unknown): CommandReply {
 const conversationFiles = createConversationAttachments();
 
 export function ConversationTransportHost(props: ConversationTransportHostProps): ReactElement {
-  const { bridge, conversationId, agentId } = props;
+  const { bridge, conversationId, agentId, sessionCommands, supportedCommands } = props;
+  // The runtime-declared mod commands this pane was given by its boundary, and
+  // the projection the command slot is built from. `null` when the host mounted
+  // outside the window's composition (a bare test page).
+  const { wiring: modCommands, view: modCommandView } = useWorkspaceModCommandWiring();
 
   const send = useCallback(
     async (text: string): Promise<SendOutcome> => {
@@ -778,6 +815,27 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
     };
   }, [agentId, bridge, defaultWindow]);
 
+  // Selecting a numbered topic block, as the compaction panel asks for it. The
+  // rules live beside this file so they can be tested without a page: the host
+  // supplies the bridge, the claim it holds and the pair it bound.
+  const selectBlock = useCallback(
+    (number: number) =>
+      selectTopicBlock({
+        bridge,
+        claim: () => claimRef.current,
+        conversationId,
+        agentId,
+        channel: BRIDGE_CHANNEL_NAMES.topicSelection,
+        number,
+      }),
+    [agentId, bridge, conversationId],
+  );
+
+  const compaction = useMemo<CompactionTransport>(
+    () => ({ ...compact, selectBlock }),
+    [compact, selectBlock],
+  );
+
   // The pending-prefix question, as the composer's caller asks it.
   //
   // Absent until this window has resolved the agent that owns the conversation:
@@ -814,6 +872,68 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
   }, [agentId, bridge]);
 
   /**
+   * The pane's conversation write verbs, built over the claim its bind was issued.
+   *
+   * The token is read at call time rather than captured: the claim is verified by
+   * the main process after this component first renders, and a write presents the
+   * token the route issued instead of restating a pair any caller could repeat.
+   * The factory is the window's, so this file never learns which channel a write
+   * travels over; the verbs it returns are mapped to the command port shapes below.
+   */
+  const conversationIo = useMemo(
+    () => sessionCommands?.conversationIo?.(() => claimRef.current?.token ?? null),
+    [sessionCommands],
+  );
+
+  // A released pane takes its write handle with it.
+  useEffect(() => () => conversationIo?.dispose(), [conversationIo]);
+
+  /** The verbs a command judges, with the write half when this pane has one. */
+  const effectiveSessionCommands = useMemo(
+    () =>
+      sessionCommands === null || sessionCommands === undefined
+        ? undefined
+        : conversationIo === undefined
+          ? sessionCommands
+          : sessionCommandPortsWithConversationIo(sessionCommands, conversationIo),
+    [conversationIo, sessionCommands],
+  );
+
+  /** The window's rail sink for an agent-directory refresh, when it has one. */
+  const agentDirectorySink = useAgentCommandDirectorySink();
+
+  /** The skills declaration this pane contributes to its command slot. */
+  const skills = useAvailableSkillsSection();
+  const commandSections = useMemo(() => [skills], [skills]);
+  // Read at press time, stable across renders: the token moves on a re-bind, and
+  // a section that captured it would present the token of the binding before it.
+  const claimToken = useCallback(() => claimRef.current?.token ?? null, []);
+
+  /**
+   * The pane's command slot, assembled by the shared composition helper.
+   *
+   * The helper owns the families and the receipt key; this host states only the
+   * facts it alone holds -- the bridge, the confirmed pair, the home and its
+   * activation, the claim token and the directory sink.
+   */
+  const commands = usePaneCommandSlot({
+    session: effectiveSessionCommands,
+    bridge,
+    agentId,
+    conversationId,
+    home: props.draftHome?.home ?? null,
+    generation: props.draftHome?.generation ?? null,
+    claim: claimToken,
+    supportedCommands,
+    modCommands,
+    modCommandView,
+    sections: commandSections,
+    ...(props.subagents === undefined ? {} : { subagents: props.subagents }),
+    ...(props.focusToolset === undefined ? {} : { focusToolset: props.focusToolset }),
+    ...(agentDirectorySink === null ? {} : { onDirectory: agentDirectorySink }),
+  });
+
+  /**
    * The key mapping one activation's drafts are stored under.
    *
    * With no scope yet the page keys its draft the way it always did; the main
@@ -840,10 +960,11 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
       stop,
       readDraft,
       writeDraft,
-      compact,
+      compact: compaction,
       ...(reload === undefined ? {} : { reload }),
       ...(contextLimit === undefined ? {} : { contextLimit }),
       ...(contextPending === undefined ? {} : { contextPending }),
+      ...(commands === undefined ? {} : { commands }),
     }),
     [
       conversationId,
@@ -855,10 +976,11 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
       stop,
       readDraft,
       writeDraft,
-      compact,
+      compaction,
       reload,
       contextLimit,
       contextPending,
+      commands,
     ],
   );
   // A window with no bridge is a page that can read and not write: the refusing

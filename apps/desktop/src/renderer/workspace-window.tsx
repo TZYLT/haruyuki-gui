@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+} from "react";
 import type { LayoutDoc, LayoutNode, LayoutTab } from "@haruyuki/protocol";
 import {
   AppFrame,
@@ -12,8 +19,13 @@ import {
   type AppFrameProps,
 } from "@haruyuki/ui";
 
-import { ABOUT_REVEAL_CHANNEL, DIAGNOSTICS_CHANNELS } from "../shared/bridge.js";
+import {
+  ABOUT_REVEAL_CHANNEL,
+  BRIDGE_CHANNEL_NAMES,
+  DIAGNOSTICS_CHANNELS,
+} from "../shared/bridge.js";
 import { AboutPage } from "./about-page.js";
+import { useAgentCommandDirectorySinkOwner } from "./agent-command-directory-sink.js";
 import { DesktopPageScope, DraftShareBoundary } from "./boundaries.js";
 import { shellBridge } from "./boot.js";
 import { DEFAULT_LAYOUT } from "./default-layout.js";
@@ -41,6 +53,13 @@ import {
 } from "./workspace-rails.js";
 import { useRailPreferences } from "./workspace-rail-prefs.js";
 import { useWorkspaceNavigation } from "./workspace-navigation.js";
+import { createWorkspaceConversationListTransport } from "./workspace-conversation-list-state.js";
+import { createWorkspaceConversationCommandIo } from "./workspace-conversation-command-io.js";
+import {
+  readConversationHistory,
+  SessionCommandProvider,
+  type SessionCommandPorts,
+} from "./workspace-session-command-transport.js";
 import { WorkspaceAgentSwitcher, type AgentSwitcherCopy } from "./workspace-agent-header.js";
 import { WorkspaceOverlays, type WorkspaceOverlay } from "./workspace-overlays.js";
 import {
@@ -237,6 +256,95 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
   const { create } = nav;
   const openConversation = (scope: { agentId: string; conversationId: string }) =>
     openConversationPage((next) => void saveLayout(next), scope);
+  // The session-command verbs every conversation page in this window may run.
+  //
+  // The handle is built once and reads the live navigation through a ref: a
+  // command typed into a page must act on the workspace the reader is looking at
+  // now, not on the render that built the transport. Creating and resume
+  // resolution are the rail's own session actions, so the two entries cannot
+  // drift into different bookkeeping, and opening is the frame's ordinary
+  // navigation rather than a second way to move it.
+  const navRef = useRef(nav);
+  navRef.current = nav;
+  /**
+   * The rail repaint a settled agent write asks for.
+   *
+   * A rename or a pin changes a row this window's switcher is drawing, and the
+   * reply that proves it belongs to the pane that asked. The rail is the
+   * window's, so the window answers with its own refresh instead of a second
+   * directory read composed here; the reading itself still travels in the
+   * reply, which is what the pane draws.
+   */
+  const agentDirectorySink = useCallback(() => {
+    navRef.current.refreshAgents();
+  }, []);
+  useAgentCommandDirectorySinkOwner(agentDirectorySink);
+  const openRef = useRef(openConversation);
+  openRef.current = openConversation;
+  /**
+   * The window's own target generation.
+   *
+   * A number that moves when the workspace on screen moves -- the agent or the
+   * engine home -- so a write that answered for the previous target is not applied
+   * to the next one. It is this window's local counter, not the wire's epoch: the
+   * engine's generation belongs to the connection, while this one answers "is the
+   * reader still where they were when the request was made".
+   */
+  const targetGeneration = useRef(0);
+  const targetKey = useRef(`${fence.home ?? ""}\u0000${agentId ?? ""}`);
+  const showing = `${fence.home ?? ""}\u0000${agentId ?? ""}`;
+  if (targetKey.current !== showing) {
+    targetKey.current = showing;
+    targetGeneration.current += 1;
+  }
+  const [sessionCommands] = useState<SessionCommandPorts | null>(() => {
+    if (shellBridge === undefined) return null;
+
+    const bridge = shellBridge;
+    const listTransport = createWorkspaceConversationListTransport(bridge);
+
+    return {
+      // The page decides nothing about the created pair: it hands the outcome
+      // back to the runner, which opens it only while the reader is still on the
+      // agent it belongs to.
+      create: (agentId) => navRef.current.create(agentId, () => undefined),
+      resume: (query) => navRef.current.resume(query),
+      open: (target) => openRef.current(target),
+      readHistory: (target, before) => readConversationHistory(bridge, target, before),
+      currentAgentId: () => navRef.current.agentId,
+      // One write handle per pane: it presents the claim that pane's bind was
+      // issued, which is the only form the write routes accept. The token is read
+      // inside the two closures that need it, so the shared logic and the command
+      // binding key never see it.
+      conversationIo: (claimToken) =>
+        createWorkspaceConversationCommandIo({
+          updateConversation: async (request) => {
+            const token = claimToken();
+
+            if (token === null)
+              throw new Error("this pane has no verified claim for its conversation");
+
+            return bridge.invoke(BRIDGE_CHANNEL_NAMES.conversationUpdate, { ...request, token });
+          },
+          forkConversation: async (request) => {
+            const token = claimToken();
+
+            if (token === null)
+              throw new Error("this pane has no verified claim for its conversation");
+
+            return bridge.invoke(BRIDGE_CHANNEL_NAMES.conversationFork, { ...request, token });
+          },
+          readConversations: (request) => listTransport.readPage(request),
+          sendMessage: (request) =>
+            bridge.invoke(BRIDGE_CHANNEL_NAMES.conversationSend, {
+              text: request.text,
+              target: { agentId: request.agentId, conversationId: request.conversationId },
+            }),
+          currentAgentId: () => navRef.current.agentId,
+          generation: () => targetGeneration.current,
+        }),
+    };
+  });
   useEffect(() => {
     if (startRequest === null) return;
 
@@ -467,100 +575,106 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
         />
       )}
       <DraftShareBoundary>
-        <AppFrame
-          // One frame instance per workspace: a dock rebuilt for another agent or
-          // another engine home must not keep the previous frame's page instances
-          // alive, because a late event from one of them would be produced by a
-          // frame this window no longer shows. The home is part of the identity
-          // because two homes can host the same agent id -- and their layouts can
-          // be identical down to the tab ids, which is exactly the case a document
-          // comparison cannot tell apart.
-          key={`${fence.home ?? ""}\u0000${agentId ?? ""}`}
-          registry={frameRegistry}
-          doc={doc}
-          revision={revision}
-          onLayoutChange={saveFrameLayout}
-          pageScope={DesktopPageScope}
-          loadConversations={loadConversations}
-          workspace={{
-            renderTray: (openPage) => <PageTray onOpen={openPage} />,
-            renderRail: (side, actions) => (
-              <WorkspaceRail
-                side={side}
-                visible={visible[side]}
-                layout={railLayout}
-                dragChannel={dragChannel}
-                {...(typeof railLayout.extras[side + "Width"] === "number"
-                  ? { width: railLayout.extras[side + "Width"] as number }
-                  : {})}
-                {...(rails.status === "read-only"
-                  ? {}
-                  : {
-                      onResize: (width: number) => {
-                        const next = {
-                          ...railLayout,
-                          extras: { ...railLayout.extras, [side + "Width"]: width },
-                        };
-                        const result = writeWorkspaceRailLayout(doc.extras, next);
-                        if (result.status === "written")
-                          void saveLayout({ ...doc, extras: result.extras });
-                      },
-                    })}
-                labels={railLabels}
-                content={{
-                  structure: {
-                    title: t("page.workspace.navigate"),
-                    header: nav.render(actions),
-                    body: null,
-                  },
-                  infoCards: [],
-                }}
-                onVisibilityChange={(requestedSide, next) => {
-                  if (visible[requestedSide] !== next) void prefs.toggle(requestedSide);
-                }}
-                onCardToPage={actions.openPage}
-                onLayoutChange={(next) => {
-                  const result = writeWorkspaceRailLayout(doc.extras, next);
-                  if (result.status !== "written") return;
-                  void saveLayout({ ...doc, extras: result.extras });
-                  // Moving the structure group into a hidden rail reveals that
-                  // rail: the whole navigation would otherwise disappear with
-                  // the card. This is the preference owner's existing rule and
-                  // the only reason a card move reaches it; an info card landing
-                  // on a hidden rail leaves the visibility alone.
-                  for (const destination of ["left", "right"] as const) {
-                    const hasStructure = (layout: typeof railLayout) =>
-                      layout[destination].some((card) => card.id === STRUCTURE_CARD_ID);
-                    if (!visible[destination] && hasStructure(next) && !hasStructure(railLayout)) {
-                      void prefs.toggle(destination);
+        <SessionCommandProvider ports={sessionCommands}>
+          <AppFrame
+            // One frame instance per workspace: a dock rebuilt for another agent or
+            // another engine home must not keep the previous frame's page instances
+            // alive, because a late event from one of them would be produced by a
+            // frame this window no longer shows. The home is part of the identity
+            // because two homes can host the same agent id -- and their layouts can
+            // be identical down to the tab ids, which is exactly the case a document
+            // comparison cannot tell apart.
+            key={`${fence.home ?? ""}\u0000${agentId ?? ""}`}
+            registry={frameRegistry}
+            doc={doc}
+            revision={revision}
+            onLayoutChange={saveFrameLayout}
+            pageScope={DesktopPageScope}
+            loadConversations={loadConversations}
+            workspace={{
+              renderTray: (openPage) => <PageTray onOpen={openPage} />,
+              renderRail: (side, actions) => (
+                <WorkspaceRail
+                  side={side}
+                  visible={visible[side]}
+                  layout={railLayout}
+                  dragChannel={dragChannel}
+                  {...(typeof railLayout.extras[side + "Width"] === "number"
+                    ? { width: railLayout.extras[side + "Width"] as number }
+                    : {})}
+                  {...(rails.status === "read-only"
+                    ? {}
+                    : {
+                        onResize: (width: number) => {
+                          const next = {
+                            ...railLayout,
+                            extras: { ...railLayout.extras, [side + "Width"]: width },
+                          };
+                          const result = writeWorkspaceRailLayout(doc.extras, next);
+                          if (result.status === "written")
+                            void saveLayout({ ...doc, extras: result.extras });
+                        },
+                      })}
+                  labels={railLabels}
+                  content={{
+                    structure: {
+                      title: t("page.workspace.navigate"),
+                      header: nav.render(actions),
+                      body: null,
+                    },
+                    infoCards: [],
+                  }}
+                  onVisibilityChange={(requestedSide, next) => {
+                    if (visible[requestedSide] !== next) void prefs.toggle(requestedSide);
+                  }}
+                  onCardToPage={actions.openPage}
+                  onLayoutChange={(next) => {
+                    const result = writeWorkspaceRailLayout(doc.extras, next);
+                    if (result.status !== "written") return;
+                    void saveLayout({ ...doc, extras: result.extras });
+                    // Moving the structure group into a hidden rail reveals that
+                    // rail: the whole navigation would otherwise disappear with
+                    // the card. This is the preference owner's existing rule and
+                    // the only reason a card move reaches it; an info card landing
+                    // on a hidden rail leaves the visibility alone.
+                    for (const destination of ["left", "right"] as const) {
+                      const hasStructure = (layout: typeof railLayout) =>
+                        layout[destination].some((card) => card.id === STRUCTURE_CARD_ID);
+                      if (
+                        !visible[destination] &&
+                        hasStructure(next) &&
+                        !hasStructure(railLayout)
+                      ) {
+                        void prefs.toggle(destination);
+                      }
                     }
-                  }
-                }}
-              />
-            ),
-            renderEmpty: (actions) => (
-              <div className="hz-frame__empty">
-                <EmptyState
-                  title={t("page.workspace.startTitle")}
-                  description={t("page.workspace.startDescription")}
-                  action={
-                    <Button
-                      disabled={nav.creating}
-                      onClick={() => {
-                        if (nav.agentId === null) openSettings();
-                        else void nav.create(nav.agentId, actions.openConversation);
-                      }}
-                    >
-                      {nav.agentId === null
-                        ? t("page.topbar.settings")
-                        : t("page.workspace.newConversation")}
-                    </Button>
-                  }
+                  }}
                 />
-              </div>
-            ),
-          }}
-        />
+              ),
+              renderEmpty: (actions) => (
+                <div className="hz-frame__empty">
+                  <EmptyState
+                    title={t("page.workspace.startTitle")}
+                    description={t("page.workspace.startDescription")}
+                    action={
+                      <Button
+                        disabled={nav.creating}
+                        onClick={() => {
+                          if (nav.agentId === null) openSettings();
+                          else void nav.create(nav.agentId, actions.openConversation);
+                        }}
+                      >
+                        {nav.agentId === null
+                          ? t("page.topbar.settings")
+                          : t("page.workspace.newConversation")}
+                      </Button>
+                    }
+                  />
+                </div>
+              ),
+            }}
+          />
+        </SessionCommandProvider>
       </DraftShareBoundary>
       <WorkspaceOverlays
         overlay={overlay}

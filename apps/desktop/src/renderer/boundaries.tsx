@@ -5,6 +5,7 @@
 
 import {
   Fragment,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -20,6 +21,7 @@ import {
   createDraftShare,
   DraftShareProvider,
   LiveFeedProvider,
+  useFrameHost,
   useOptionalDraftShare,
   type FramePageScopeProps,
   type LiveFeedValue,
@@ -29,11 +31,14 @@ import { draftUnconnectedSlots } from "../shared/draft-home.js";
 import { workspaceDraftKey } from "../shared/workspace-draft-key.js";
 import { ApprovalsHost } from "./approvals-host.js";
 import { createApprovalsStore } from "./approvals.js";
+import { AvailableSkillsProvider } from "./available-skills-transport.js";
+import { createWorkspaceAvailableSkills } from "./workspace-available-skills.js";
 import { ContextPageBoundary } from "./context-page-host.js";
 import { createAgentDirectoryStore, createContextViewStore } from "./context-view.js";
 import { ContextViewHost } from "./context-view-host.js";
 import { ConversationFeedHost } from "./conversation-feed-host.js";
 import { ConversationTransportHost } from "./conversation-transport-host.js";
+import { useSessionCommandPorts } from "./workspace-session-command-transport.js";
 import { boot, shellBridge } from "./boot.js";
 import { reportDiagnostic } from "./diagnostics.js";
 import { engineReady } from "./runtime-wiring.js";
@@ -41,9 +46,14 @@ import type { createLiveFeedStore } from "./live-feed-store.js";
 import { QueueCountHost } from "./queue-count-host.js";
 import { createQueueCountStore } from "./queue-count.js";
 import { createReloadAvailabilityStore } from "./reload-availability.js";
+import { createWorkspaceSupportedCommands } from "./workspace-supported-commands.js";
 import { SessionFactsHost } from "./session-facts-host.js";
 import { createSubagentsStore } from "./subagents.js";
 import { createTopicBoundariesStore } from "./topics.js";
+import {
+  createWorkspaceModCommandWiring,
+  WorkspaceModCommandsProvider,
+} from "./workspace-mod-command-wiring.js";
 import {
   liveFeed,
   runtimeConversationIdentity,
@@ -86,6 +96,23 @@ function ConversationFeedBoundary({
 
   const ready = useSyncExternalStore(engineReady.subscribe, engineReady.get, engineReady.get);
   const draftHome = useSyncExternalStore(subscribeRuntimeDraftHome, () => runtimeDraftHome);
+  // The window's session-command verbs, offered to the page as the transport's
+  // `commands`. A window mounted without them (a bare page in a test) simply
+  // offers no session command, and the page draws its own "not wired" sentence.
+  const sessionCommands = useSessionCommandPorts();
+  // The pane's own reading of the skills its runtime stated. Created beside the
+  // other stores for the same reason: the frame reader below and the transport
+  // seam above both need this one instance, and a second reading of the selector
+  // would be a second answer to "what did this runtime state".
+  const [skills] = useState(() => {
+    const bridge = shellBridge ?? null;
+
+    return createWorkspaceAvailableSkills({
+      invoke: bridge === null ? null : (channel, payload) => bridge.invoke(channel, payload),
+      instanceId: `${instanceId}:available-skills`,
+      log: reportDiagnostic,
+    });
+  });
   const fallback = live === undefined ? boot.identity : live;
   const { agentId, conversationId, followsWindow } = params;
   const selected = followsWindow === false;
@@ -97,52 +124,80 @@ function ConversationFeedBoundary({
         conversationId !== ""
       ? { agentId, conversationId }
       : null;
-  const [{ approvals, contextView, agentDirectory, queueCount, subagents, topics, reload }] =
-    useState(() => {
-      const bridge = shellBridge ?? null;
+  const [
+    {
+      approvals,
+      contextView,
+      agentDirectory,
+      queueCount,
+      subagents,
+      topics,
+      reload,
+      modCommands,
+      supportedCommands,
+    },
+  ] = useState(() => {
+    const bridge = shellBridge ?? null;
 
-      // The chip draws the conversation this pane shows, which can be the
-      // implicit `default` two agents share. The directory is the proof that id
-      // needs; the context store judges its own reading with it, so the chip is
-      // handed an answer that can no longer belong to another agent.
-      const directory = createAgentDirectoryStore({
-        bridge,
-        instanceId: `${instanceId}:context-agents`,
-        log: reportDiagnostic,
-      });
-
-      return {
-        approvals: createApprovalsStore({ bridge, instanceId: `${instanceId}:approvals` }),
-        // The same `view.context` subscription the context page draws from, read
-        // for this tab's own conversation: the chip and that page must print the
-        // same figure for the same reading, so this is the one store module both
-        // mount rather than a second reading of the selector.
-        contextView: createContextViewStore({
-          bridge,
-          instanceId: `${instanceId}:context-view`,
-          log: reportDiagnostic,
-          directory,
-          scopeAgentId: resolved?.agentId ?? null,
-        }),
-        agentDirectory: directory,
-        queueCount: createQueueCountStore({ bridge, instanceId: `${instanceId}:queue` }),
-        subagents: createSubagentsStore({
-          bridge,
-          instanceId: `${instanceId}:subagents`,
-          log: reportDiagnostic,
-        }),
-        topics: createTopicBoundariesStore({ bridge }),
-        // One subscription for this pane's reload advertisement. The instance id is
-        // the pane's own, not the window's: two panes follow two agents, and one
-        // instance answering for both would leave one frame overwriting the other's
-        // reading.
-        reload: createReloadAvailabilityStore({
-          bridge,
-          instanceId: `${instanceId}:reload`,
-          log: reportDiagnostic,
-        }),
-      };
+    // The chip draws the conversation this pane shows, which can be the
+    // implicit `default` two agents share. The directory is the proof that id
+    // needs; the context store judges its own reading with it, so the chip is
+    // handed an answer that can no longer belong to another agent.
+    const directory = createAgentDirectoryStore({
+      bridge,
+      instanceId: `${instanceId}:context-agents`,
+      log: reportDiagnostic,
     });
+
+    return {
+      approvals: createApprovalsStore({ bridge, instanceId: `${instanceId}:approvals` }),
+      // The same `view.context` subscription the context page draws from, read
+      // for this tab's own conversation: the chip and that page must print the
+      // same figure for the same reading, so this is the one store module both
+      // mount rather than a second reading of the selector.
+      contextView: createContextViewStore({
+        bridge,
+        instanceId: `${instanceId}:context-view`,
+        log: reportDiagnostic,
+        directory,
+        scopeAgentId: resolved?.agentId ?? null,
+      }),
+      agentDirectory: directory,
+      queueCount: createQueueCountStore({ bridge, instanceId: `${instanceId}:queue` }),
+      subagents: createSubagentsStore({
+        bridge,
+        instanceId: `${instanceId}:subagents`,
+        log: reportDiagnostic,
+      }),
+      topics: createTopicBoundariesStore({ bridge }),
+      // One subscription for this pane's reload advertisement. The instance id is
+      // the pane's own, not the window's: two panes follow two agents, and one
+      // instance answering for both would leave one frame overwriting the other's
+      // reading.
+      reload: createReloadAvailabilityStore({
+        bridge,
+        instanceId: `${instanceId}:reload`,
+        log: reportDiagnostic,
+      }),
+      // The pane's own runtime-declared mod commands. Created here, beside the
+      // other stores, because the frame reader below and the transport seam
+      // above both need the one instance this pane holds.
+      modCommands: createWorkspaceModCommandWiring({
+        bridge,
+        instanceId: `${instanceId}:mod-commands`,
+        log: reportDiagnostic,
+      }),
+      // The pane's own reading of the remote commands its runtime advertised.
+      // Created beside the other stores because the frame reader below and the
+      // maintenance wiring above both need this one instance, and a second
+      // reading of the selector would be a second answer to the same question.
+      supportedCommands: createWorkspaceSupportedCommands({
+        bridge,
+        instanceId: `${instanceId}:supported-commands`,
+        log: reportDiagnostic,
+      }),
+    };
+  });
 
   useLayoutEffect(
     () =>
@@ -153,8 +208,21 @@ function ConversationFeedBoundary({
         queueCount.receive(payload);
         subagents.receive(payload);
         reload.receive(payload);
+        modCommands.receive(payload);
+        supportedCommands.receive(payload);
+        skills.receive(payload);
       }),
-    [approvals, contextView, agentDirectory, queueCount, subagents, reload],
+    [
+      approvals,
+      contextView,
+      agentDirectory,
+      queueCount,
+      subagents,
+      reload,
+      modCommands,
+      supportedCommands,
+      skills,
+    ],
   );
 
   // The window can move the pair under a mounted pane. The reading the chip is
@@ -163,6 +231,66 @@ function ConversationFeedBoundary({
   useEffect(() => {
     contextView.setScopeAgentId(resolved?.agentId ?? null);
   }, [contextView, resolved?.agentId]);
+
+  // The runtime-declared mod commands follow the pair this pane shows. A pane
+  // that switches conversation withdraws the old subscription before the new
+  // one is asked for, so a declaration read for one target cannot be offered for
+  // another.
+  useEffect(() => {
+    modCommands.watch(
+      resolved === null
+        ? null
+        : { agentId: resolved.agentId, conversationId: resolved.conversationId },
+    );
+  }, [modCommands, resolved?.agentId, resolved?.conversationId]);
+
+  // The connection behind those declarations can be replaced without the pair
+  // moving -- a runtime restart, or a home switch that resolves the same ids on a
+  // new link. The activation string is the window's own name for that fact. The
+  // first mount only records it; a later change drops the projection and asks
+  // for the pair again, because the old declarations were stated on a link that
+  // no longer exists.
+  const modCommandActivation = `${ready ? "up" : "down"}:${draftHome?.home ?? ""}:${draftHome?.generation ?? ""}`;
+  useEffect(() => {
+    modCommands.reconnect(modCommandActivation);
+  }, [modCommands, modCommandActivation]);
+
+  /**
+   * The binding the pane's skill reading is filed under.
+   *
+   * The pair is the conversation the page draws; the activation is this window's
+   * own name for the connection behind it. A reading filed without one could
+   * outlive the connection that stated it, so a pane with no ready runtime is
+   * bound to nothing and the surface words its own absence.
+   */
+  const skillsBinding = useMemo(
+    () =>
+      !ready || resolved === null || draftHome === null
+        ? null
+        : {
+            agentId: resolved.agentId,
+            conversationId: resolved.conversationId,
+            homeId: draftHome.home === "" ? null : draftHome.home,
+            connectionGeneration: String(draftHome.generation),
+          },
+    [ready, resolved?.agentId, resolved?.conversationId, draftHome?.home, draftHome?.generation],
+  );
+
+  // The declared skills follow the pair and the activation. A change to either
+  // withdraws the old subscription and empties the list before the new one is
+  // asked for, so a skill read on one connection is never offered on another.
+  useEffect(() => {
+    if (skillsBinding === null) {
+      skills.clear();
+      skills.unwatch();
+      return;
+    }
+
+    skills.watch(skillsBinding);
+  }, [skills, skillsBinding]);
+
+  // A closed pane keeps no subscription to a conversation nobody shows.
+  useEffect(() => () => skills.unwatch(), [skills]);
 
   /**
    * The conversation this page is showing, as the page itself resolves it.
@@ -178,6 +306,19 @@ function ConversationFeedBoundary({
     typeof conversationId === "string" && conversationId !== ""
       ? conversationId
       : (resolved?.conversationId ?? null);
+
+  // The frame's own navigation, for the one agent command that opens a control
+  // rather than writing: a bare `/agent toolset` focuses the settings page.
+  const frameHost = useFrameHost();
+
+  const focusToolset = useCallback(() => {
+    frameHost.openPage("settings", { section: "execution", field: "toolset" });
+  }, [frameHost]);
+
+  // The window's subagent reading, projected as the agent section's reader. The
+  // store follows the conversation this pane shows, so a command reads the same
+  // published table the transcript draws instead of opening a second one.
+  const readSubagents = useCallback(() => subagents.get(), [subagents]);
 
   return (
     <ConversationFeedHost bridge={shellBridge ?? null} identity={ready ? resolved : undefined}>
@@ -195,32 +336,40 @@ function ConversationFeedBoundary({
               not always the window's: a pane that pins one reports the pinned
               conversation's pressure. */}
           <ContextViewHost store={contextView} conversationId={shownConversation}>
-            <ConversationTransportHost
-              bridge={shellBridge ?? null}
-              selected={selected}
-              conversationId={resolved?.conversationId ?? null}
-              agentId={resolved?.agentId ?? null}
-              draftHome={draftHome}
-              tabId={instanceId}
-              reload={reload}
-            >
-              <DraftScopeSweep agentId={resolved?.agentId ?? null} />
-              {/* The live half, inside both, so a frame and a send agree about
-                  which conversation the page is showing. The session facts sit
-                  inside it for the same reason and one of their own: the turn-end
-                  edge they re-read on is the live feed's own `streaming` flag. */}
-              <LiveFeedBoundary live={liveFeed} identity={resolved ?? null}>
-                <SessionFactsHost
+            <WorkspaceModCommandsProvider wiring={modCommands}>
+              <AvailableSkillsProvider wiring={skills}>
+                <ConversationTransportHost
                   bridge={shellBridge ?? null}
-                  subagents={subagents}
-                  topics={topics}
-                  agentId={resolved?.agentId ?? null}
+                  selected={selected}
                   conversationId={resolved?.conversationId ?? null}
+                  agentId={resolved?.agentId ?? null}
+                  draftHome={draftHome}
+                  tabId={instanceId}
+                  reload={reload}
+                  sessionCommands={sessionCommands}
+                  supportedCommands={supportedCommands}
+                  subagents={readSubagents}
+                  focusToolset={focusToolset}
                 >
-                  {children}
-                </SessionFactsHost>
-              </LiveFeedBoundary>
-            </ConversationTransportHost>
+                  <DraftScopeSweep agentId={resolved?.agentId ?? null} />
+                  {/* The live half, inside both, so a frame and a send agree about
+                      which conversation the page is showing. The session facts sit
+                      inside it for the same reason and one of their own: the turn-end
+                      edge they re-read on is the live feed's own `streaming` flag. */}
+                  <LiveFeedBoundary live={liveFeed} identity={resolved ?? null}>
+                    <SessionFactsHost
+                      bridge={shellBridge ?? null}
+                      subagents={subagents}
+                      topics={topics}
+                      agentId={resolved?.agentId ?? null}
+                      conversationId={resolved?.conversationId ?? null}
+                    >
+                      {children}
+                    </SessionFactsHost>
+                  </LiveFeedBoundary>
+                </ConversationTransportHost>
+              </AvailableSkillsProvider>
+            </WorkspaceModCommandsProvider>
           </ContextViewHost>
         </QueueCountHost>
       </ApprovalsHost>

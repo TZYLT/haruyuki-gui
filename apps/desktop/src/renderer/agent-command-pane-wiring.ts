@@ -1,0 +1,164 @@
+/**
+ * The one `commands` slot a pane reads: its session verbs and its agent verbs.
+ *
+ * Why the composition has its own module
+ *   The host that renders the page is at its size limit, and the two transports
+ *   have to agree on one binding: the same home, the same activation and the same
+ *   agent are what both the session receipt and the agent request are filed
+ *   under, so composing them in one place keeps the two spellings from drifting.
+ *   Keeping the session half out of the agent wiring also keeps the agent module
+ *   free of the session transport's page imports, so a test of the agent commands
+ *   does not have to load a settings page to run.
+ *
+ * @param input the window's bridge, the pane's facts, its claim and its sinks
+ * @returns the transport the page reads, or `undefined` when neither half exists
+ */
+
+import { conversationCommandScopeKey, type ConversationCommandTransport } from "@haruyuki/ui";
+import type { SubagentEntity } from "@haruyuki/protocol";
+
+import {
+  buildAgentCommandSection,
+  type AgentCommandBridge,
+} from "./agent-command-transport-wiring.js";
+import { composePaneCommands, sectionOf } from "./conversation-command-composition.js";
+import { buildWindowMaintenanceCommandTransport } from "./workspace-maintenance-command-wiring.js";
+import type { MaintenanceCommandDeclaration } from "./workspace-maintenance-commands.js";
+import {
+  buildConversationCommandTransport,
+  type SessionCommandBinding,
+  type SessionCommandPorts,
+} from "./workspace-session-command-transport.js";
+import type { AgentDirectoryReading } from "./workspace-agent-command-transport.js";
+
+/** Everything one pane's command slot needs from its window. */
+export interface PaneCommandInput {
+  /** The session verbs this pane may run, when its window offers them. */
+  readonly session: SessionCommandPorts | undefined;
+  /** The preload bridge, or `null` when the page has none. */
+  readonly bridge: AgentCommandBridge | null;
+  /** The agent this pane shows, or `null` before one is bound. */
+  readonly agentId: string | null;
+  /** The conversation this pane shows, or `null` before one is bound. */
+  readonly conversationId: string | null;
+  /** The engine home token the runtime published, or `null` before one. */
+  readonly home: string | null;
+  /** The activation the window is serving, or `null` before one. */
+  readonly generation: number | null;
+  /** The pane claim presenting this pane, read at request time. */
+  readonly claim: () => string | null;
+  /**
+   * The runtime's published subagent runs for one conversation.
+   *
+   * A projection owned by the window: the page's agent commands read the same
+   * table the transcript draws, and a window that has not published one offers
+   * no subagent command instead of drawing an invented list.
+   */
+  readonly subagents?: (conversationId: string) => readonly SubagentEntity[] | null;
+  /** Open the settings page at its toolset control, when the window can navigate. */
+  readonly focusToolset?: () => void;
+  /**
+   * What the runtime advertises for one agent, from this pane's own reading.
+   *
+   * Absent when the window has no supported-command store: the maintenance half
+   * is then not built at all, and the page draws its own "not wired" sentence
+   * rather than a command whose missing declaration nobody can name.
+   */
+  readonly maintenanceDeclaration?: (agentId: string) => MaintenanceCommandDeclaration;
+  /** Repaint sink for the directory every agent write carries back. */
+  readonly onDirectory?: (reading: AgentDirectoryReading) => void;
+}
+
+/**
+ * Build the `commands` slot one page reads.
+ *
+ * @param input the window's bridge, the pane's facts, its claim and its sinks
+ * @returns the merged transport, or `undefined` when neither half can run
+ */
+export function buildPaneCommandTransports(
+  input: PaneCommandInput,
+): ConversationCommandTransport | undefined {
+  const binding: SessionCommandBinding | null =
+    input.agentId === null
+      ? null
+      : {
+          homeId: input.home,
+          connectionGeneration: input.generation === null ? null : String(input.generation),
+          agentId: input.agentId,
+          conversationId: input.conversationId,
+        };
+
+  const session =
+    binding === null || input.session === undefined
+      ? undefined
+      : buildConversationCommandTransport({
+          binding,
+          ports: input.session,
+          scopeKey: conversationCommandScopeKey(binding),
+        });
+
+  const agent =
+    input.bridge === null
+      ? undefined
+      : buildAgentCommandSection({
+          bridge: input.bridge,
+          claim: input.claim,
+          currentAgentId: () => input.agentId,
+          agentId: input.agentId,
+          home: input.home,
+          generation: input.generation,
+          conversationId: input.conversationId,
+          ...(input.subagents === undefined ? {} : { subagents: input.subagents }),
+          ...(input.focusToolset === undefined ? {} : { focusToolset: input.focusToolset }),
+          ...(input.onDirectory === undefined ? {} : { onDirectory: input.onDirectory }),
+        });
+
+  // The maintenance half needs a complete binding: an agent and conversation the
+  // runtime settled on, the home that pair belongs to, its activation, and the
+  // pane's own reading of what the runtime advertises for that agent. Any missing
+  // half is not defaulted -- a target captured from a guess would name a
+  // connection nobody bound.
+  const agentId = input.agentId;
+  const conversationId = input.conversationId;
+  const home = input.home;
+  const generation = input.generation;
+  const declaration = input.maintenanceDeclaration;
+
+  const maintenance =
+    input.bridge === null ||
+    declaration === undefined ||
+    agentId === null ||
+    conversationId === null ||
+    home === null ||
+    generation === null
+      ? undefined
+      : buildWindowMaintenanceCommandTransport({
+          bridge: input.bridge,
+          agentId,
+          conversationId,
+          home,
+          generation,
+          claim: input.claim,
+          currentAgentId: () => input.agentId,
+          currentConversationId: () => input.conversationId,
+          readDeclaration: declaration,
+          scopeKey: conversationCommandScopeKey({
+            homeId: home,
+            connectionGeneration: String(generation),
+            agentId,
+            conversationId,
+          }),
+        });
+
+  return composePaneCommands(
+    {
+      homeId: input.home,
+      connectionGeneration: input.generation === null ? null : String(input.generation),
+      agentId: input.agentId,
+      conversationId: input.conversationId,
+    },
+    sectionOf(session),
+    sectionOf(agent),
+    sectionOf(maintenance),
+  );
+}
