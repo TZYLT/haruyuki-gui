@@ -174,7 +174,11 @@ export interface WorkspaceDraft {
    * @param submitted the text the send was started from
    * @param submittedVersion the write generation at that moment
    */
-  readonly clearSubmitted: (submitted: string, submittedVersion: number) => void;
+  readonly clearSubmitted: (
+    submitted: string,
+    submittedVersion: number,
+    source?: "message" | "command",
+  ) => void;
   /** Whether the box still holds the text a command was typed into. */
   readonly stillHolds: (submitted: string) => boolean;
 }
@@ -384,14 +388,19 @@ export function useWorkspaceDraft(options: WorkspaceDraftOptions): WorkspaceDraf
    * same write generation. The text alone is not enough -- a reader can delete a
    * sentence and type the same words again while the engine is answering, and
    * those words are a new draft the reader has not sent. A host that writes
-   * drafts itself publishes its own clear, so this is skipped there.
+   * drafts itself publishes its own clear for messages. Composer commands
+   * that settle in the page still clear the captured draft version here.
    *
    * @param submitted the text the send was started from
    * @param submittedVersion the generation captured at that moment
    */
   const clearSubmitted = useCallback(
-    (submitted: string, submittedVersion: number): void => {
-      if (liveDrafts) return;
+    (
+      submitted: string,
+      submittedVersion: number,
+      source: "message" | "command" = "message",
+    ): void => {
+      if (liveDrafts && source === "message") return;
 
       if (share.get(memoryKey) !== submitted) return;
 

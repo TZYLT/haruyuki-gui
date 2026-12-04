@@ -41,6 +41,13 @@ import type { SendOutcome } from "./use-composer.js";
  * page never learns which shell it is running in.
  */
 export interface CompactionTransport {
+  selectBlock?(number: number): Promise<
+    | {
+        readonly ok: true;
+        readonly selection: { readonly number: number; readonly boundaryMessageId: string };
+      }
+    | { readonly ok: false; readonly reason: string }
+  >;
   prepare(target: {
     readonly conversationId: string;
     /**
@@ -78,7 +85,7 @@ function unavailableCompaction(reason: string): CompactionPhase {
 
 /** A reply from the host for the conversation that initiated the command. */
 export type ReloadCommandResult =
-  | { readonly kind: "completed"; readonly output: string | null }
+  | { readonly kind: "completed"; readonly output: string | null; readonly reference?: "mods" }
   | { readonly kind: "refused"; readonly reason: string | null }
   | { readonly kind: "unknown" };
 
@@ -187,8 +194,67 @@ export interface ContextPendingTransport {
   ask(conversationId: string): Promise<ContextPendingReply>;
 }
 
+/**
+ * The settings entry a host can offer a conversation command that opens settings.
+ *
+ * Why this rides on the command transport
+ *   The settings page is a sibling of the conversation, so the provider that
+ *   injects its verbs is not above the conversation page in every shell. A
+ *   command like `/config secret` then had no host facts to land on and the menu
+ *   drew it as not wired, although the shell had one. The transport is the one
+ *   object every conversation page already receives from its host, so the host
+ *   states there what it can actually open.
+ *
+ * Why the pair and the generation are the host's
+ *   The settings page authorises every scoped write against the pair it bound and
+ *   the generation it serves. A page that stamped its own would disagree with the
+ *   host after a reconnect; these are copied from the host's own reading.
+ *
+ * Why `writeCwd` is a verb and not a section flag
+ *   `/cd` is the one settings command that writes instead of navigating. The
+ *   verb is the settings page's own write, passed through unchanged, so there is
+ *   one write layer and one authorisation path rather than a second one for the
+ *   conversation's line.
+ */
+export interface ConversationSettingsRoute {
+  /** The pair the host serves settings for, or `null` before it can name one. */
+  readonly scope: {
+    readonly agentId: string;
+    readonly conversationId: string;
+  } | null;
+  /** The connection generation the host serves, stamped on every scoped write. */
+  readonly generation: number;
+  /**
+   * The settings sections this host can open.
+   *
+   * Named by the command's own verbs rather than by the layout's route ids, so a
+   * host states what it can reach and the page keeps deciding where a route
+   * lives.
+   */
+  readonly sections: {
+    readonly secrets: boolean;
+    readonly experiments: boolean;
+    readonly compaction: boolean;
+  };
+  /** The settings page's own working-directory write, when the host has one. */
+  readonly writeCwd?: import("./settings-main/index.js").SettingsMainActions["writeCwd"];
+}
+
+/** Actions provided by the host for one confirmed conversation binding. */
+export interface ConversationCommandTransport {
+  readonly scopeKey: string;
+  readonly availableSkills?:
+    import("./pages/conversation-skill-actions.js").SkillDeclarationReading | null;
+  readonly runtimeWords?: readonly import("./conversation-command-tree.js").RuntimeCommandWord[];
+  /** The settings entry points this host can open, when it has any. */
+  readonly settings?: ConversationSettingsRoute;
+  readonly supports: (path: string) => boolean;
+  readonly run: (path: string, args: string) => Promise<ReloadCommandResult>;
+}
+
 /** The verbs a conversation page calls. */
 export interface ConversationTransport {
+  readonly commands?: ConversationCommandTransport;
   readonly model?: ConversationModelTransport;
   readonly agentId?: string;
   readonly draftKeyOf?: DraftKeyOf;

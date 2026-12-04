@@ -26,6 +26,12 @@ export {
 } from "./validate.js";
 
 export { CONTROL_AGENT_ID, createCommandDispatcher } from "./dispatch.js";
+export {
+  createModCommandChannel,
+  type ModCommandChannel,
+  type ModCommandChannelOptions,
+  type ModCommandReadout,
+} from "./mod-command-channel.js";
 export { createReloadAvailabilitySync, createReloadCommand, isReloadCommand } from "./reload.js";
 export type {
   CommandDispatcher,

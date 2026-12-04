@@ -60,6 +60,8 @@ export {
   ConversationTransportProvider,
   UNAVAILABLE_TRANSPORT,
   useConversationTransport,
+  type ConversationCommandTransport,
+  type ConversationSettingsRoute,
   type ConversationTransport,
   type ConversationTransportProviderProps,
 } from "./conversation-transport.js";
@@ -83,13 +85,15 @@ export type {
   ReloadCommandState,
   ReloadTransport,
 } from "./conversation-transport.js";
+export { conversationCommandScopeKey } from "./pages/conversation-command-run.js";
+export type { ConversationCommandScope } from "./pages/conversation-command-run.js";
 export {
   DRAFT_WRITE_DELAY_MS,
-  mergeBlocks,
   useConversationLive,
   type ConversationLive,
   type ConversationLiveOptions,
 } from "./pages/conversation-live.js";
+export { mergeBlocks } from "./pages/conversation-history-live.js";
 export { MessageBlock, MessageBlockList } from "./message/index.js";
 export {
   Composer,
