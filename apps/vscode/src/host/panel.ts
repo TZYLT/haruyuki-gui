@@ -23,6 +23,13 @@
  *    fill the document again with them. That is the one case where a reveal
  *    reloads the document, and it is why the params are compared rather than
  *    assumed: re-opening the same instance at the same place is a pure reveal.
+ *
+ *    A restored tab is filed under a key of its own -- two restored views of one
+ *    scope are two documents -- so a page this shell shows once would otherwise
+ *    be opened a second time: the request for it names no instance key, while
+ *    the restored tab it should reveal sits under the restore's own key. The
+ *    open path therefore also looks for that restored instance on a page that
+ *    may exist once, and reveals it exactly like any other instance of the page.
  * 2. **A retained context.** The panel holds a live document with its own state;
  *    the editor's default is to tear that context down when the panel goes to a
  *    background tab. Restoring it on every return would be a reload the user
@@ -520,6 +527,62 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
   }
 
   /**
+   * Whether this shell shows the page at most once.
+   *
+   * A page with no rule is one tab, and one whose rule refuses a second instance
+   * is the same answer. A page whose rule allows more than one is not: a
+   * restored view of it is an instance of its own even when these params name
+   * none, and choosing one of several would be a guess.
+   *
+   * @param pageId the page being opened
+   * @returns whether the page has only one instance
+   */
+  function showsOnce(pageId: PageId): boolean {
+    const rule = rules[pageId];
+
+    return rule === undefined || rule.allowMultiple === false;
+  }
+
+  /**
+   * The restored panel of a page this shell shows once, when one is on screen.
+   *
+   * A restore files its panel under a key of its own, because two restored views
+   * of one scope are two documents and the second must not replace the first. An
+   * open of a page that exists once names no instance key and would look only in
+   * the page's single slot, so without this lookup it would build a second
+   * document of a page that has no second instance -- which the reader sees as
+   * the same tab twice.
+   *
+   * Only a request that names no instance is answered here: an instance a
+   * request does name is looked up by its own key, and a page that may exist
+   * more than once keeps the instances its restore filed.
+   *
+   * @param byInstance the page's open panels, when it has any
+   * @param pageId the page being opened
+   * @param targetKey the instance the request named, or `null` for none
+   * @param home the engine home the request was opened against, when it names one
+   * @returns the restored panel to reveal, or `undefined` when there is none
+   */
+  function restoredSingleton(
+    byInstance: Map<string, AssembledPanel> | undefined,
+    pageId: PageId,
+    targetKey: string | null,
+    home: string | null,
+  ): AssembledPanel | undefined {
+    if (targetKey !== null || !showsOnce(pageId) || byInstance === undefined) return undefined;
+
+    for (const live of byInstance.values()) {
+      if (live.home !== home) continue;
+      if (live.targetKey !== null) continue;
+      if (live.instanceKey === null) continue;
+
+      return live;
+    }
+
+    return undefined;
+  }
+
+  /**
    * Fill one panel's document.
    *
    * The params go in beside the page id because they are the other half of what
@@ -628,6 +691,12 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
         ? `${targetKey ?? ""}:selected:${String(++nextSelected)}`
         : targetKey;
       const slot = instanceKey ?? SINGLE_INSTANCE;
+      const filed = selection ? undefined : byPage?.get(slot);
+      // A page this shell shows once may already be on screen as the tab the
+      // editor restored; that tab is filed under the restore's own key, not
+      // under this page's slot, so it is looked up beside the slot.
+      const restored =
+        filed === undefined ? restoredSingleton(byPage, pageId, targetKey, homeKey) : undefined;
       const existing = selection
         ? [...(byPage?.values() ?? [])].find(
             (live) =>
@@ -637,9 +706,11 @@ export function createPanelHost(options: PanelHostOptions): PanelHost {
               live.params["agentId"] === params["agentId"] &&
               live.params["conversationId"] === params["conversationId"],
           )
-        : byPage?.get(slot);
+        : (filed ?? restored);
 
       if (existing !== undefined) {
+        if (restored !== undefined) log("PANEL_RESTORED_REUSED", { page: pageId });
+
         // Revealing is the whole of a second open of one instance: the document,
         // its frame path and its pending commands are the ones already running,
         // and a second document of that instance would be a second answer to the
