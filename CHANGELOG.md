@@ -188,6 +188,10 @@ exists for it yet.
 
 ### Fixed
 
+- A Mod command that only prints output leaves the conversation idle after
+  completion. The VS Code conversation tree and concurrent-work count reflect
+  actual conversation turns.
+
 - **Workspace unread badges.** Desktop and VS Code keep unread counts separate
   when agents have legacy conversations with the same identifier.
 - **VS Code conversation tree.** Pinned conversations count toward the 500-row
