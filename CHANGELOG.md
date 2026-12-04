@@ -34,6 +34,7 @@ exists for it yet.
 - Open an agent's compaction configuration with `/compact config`. The settings
   page reads the current value and verifies a saved change against the engine.
 - Open Haruyuki settings with `/settings` in the Desktop or VS Code composer.
+  Use `/config secret` or `/config experiments` to open the corresponding section.
 - **VS Code workspace.** Switch agents from the Haruyuki activity-bar view and
   manage their conversations in a native tree. Open a conversation in another
   editor group to read it beside the original. Window reload restores the

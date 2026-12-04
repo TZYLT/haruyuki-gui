@@ -258,7 +258,7 @@ Get-FileHash .\Haruyuki-<版本>-win-x64.zip -Algorithm SHA256
 
 此外：**在另一台干净的 Windows 机器上的首次启动**也未验证——只在打包机上换目录验证过启动。
 
-**对话命令。** 在 Desktop 或 VS Code 的对话输入框键入 `/`，逐级查看命令、参数和旗标。提交 `/help` 可查看路径及不可用原因。`/session id` 显示当前会话 ID，`/compact` 打开压缩预览，`/compact config` 打开 Agent 的压缩设置。`/reload` 以及运行时提供的 Mod 命令取决于当前引擎能力，执行状态显示在发起会话的输入区。
+**对话命令。** 在 Desktop 或 VS Code 的对话输入框键入 `/`，逐级查看命令、参数和旗标。提交 `/help` 可查看路径及不可用原因。`/session id` 显示当前会话 ID，`/compact` 打开压缩预览。`/compact config`、`/config secret` 和 `/config experiments` 分别打开压缩设置、Agent 密钥和实验功能。`/reload` 以及运行时提供的 Mod 命令取决于当前引擎能力，执行状态显示在发起会话的输入区。
 
 ## 8. 本项目的对外文档口径
 

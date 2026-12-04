@@ -258,7 +258,7 @@ A hash proves "these two things have the same bytes"; it does **not** prove "who
 
 In addition, **the first launch on another clean Windows machine** is also unverified — start-up has only been checked from another directory on the packaging machine.
 
-**Conversation commands.** Type `/` in the Desktop or VS Code composer to browse command groups, arguments, and flags. Submit `/help` to see command paths and why an action may be unavailable. `/session id` shows the current conversation ID, `/compact` opens a compaction preview, and `/compact config` opens the agent's compaction settings. The current engine determines availability for `/reload` and its mod commands. The originating conversation shows the command result in its composer.
+**Conversation commands.** Type `/` in the Desktop or VS Code composer to browse command groups, arguments, and flags. Submit `/help` to see command paths and why an action may be unavailable. `/session id` shows the current conversation ID, and `/compact` opens a compaction preview. Open compaction settings with `/compact config`, agent secrets with `/config secret`, or experimental features with `/config experiments`. The current engine determines availability for `/reload` and its mod commands. The originating conversation shows the command result in its composer.
 
 ## 8. This Project's Documentation Policy
 
