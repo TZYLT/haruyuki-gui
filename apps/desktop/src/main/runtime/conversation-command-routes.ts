@@ -1,0 +1,123 @@
+import { dialog, type IpcMain } from "electron";
+import type { ModCatalog } from "@haruyuki/core";
+import type { SessionStore } from "@haruyuki/protocol";
+
+import type { CommandLifecycle } from "../command/lifecycle.js";
+import {
+  createAgentCommandAssembly,
+  createPublishedConnection,
+  preferencePortOf,
+  registerAgentCommandAskIpc,
+  type AgentPreferenceStore,
+} from "./agent-command-assembly.js";
+import type { PaneBindingRegistry, SenderLedger } from "./conversation.js";
+import { publishedDraftHome } from "./draft-home-runtime.js";
+import { createMaintenanceCommandAssembly } from "./maintenance-command-assembly.js";
+import { registerModCommandIpc } from "./mod-command-ipc.js";
+import type { SettingsActions } from "./settings-actions.js";
+import { currentSettingsGeneration } from "./settings-actions-ipc.js";
+
+interface ConversationCommandRouteOptions {
+  readonly ipc: IpcMain;
+  readonly bindings: PaneBindingRegistry;
+  readonly ledger: SenderLedger;
+  readonly command: CommandLifecycle;
+  readonly store: SessionStore;
+  readonly settings: Pick<SettingsActions, "writeToolset">;
+  readonly catalog: () => ModCatalog | null;
+  readonly commandsOf: (agentId: string) => readonly string[] | null;
+  readonly preferences: AgentPreferenceStore | undefined;
+  readonly log: (code: string, detail?: Record<string, unknown>) => void;
+}
+
+/** Install the commands that are available only through a verified conversation pane. */
+export function registerConversationCommandRoutes(
+  options: ConversationCommandRouteOptions,
+): () => void {
+  const { ipc, bindings, ledger, command, store, log } = options;
+  const routes = { ipc, bindings, ledger, log };
+  const invoke: CommandLifecycle["invoke"] = (call) => command.invoke(call);
+  const connection = () => (command.engineFacts.ready() ? publishedDraftHome() : null);
+
+  const stopMods = registerModCommandIpc({
+    ...routes,
+    catalog: options.catalog,
+    send: (request) => command.send(request),
+    engine: command.engineFacts,
+  });
+
+  const maintenance = createMaintenanceCommandAssembly({
+    ...routes,
+    invoke,
+    connection,
+    commandsOf: options.commandsOf,
+    conversation: (agentId, conversationId) => {
+      const row = store.select({
+        instanceId: "maintenance-command",
+        selector: "view.conversationRow",
+        params: { agentId, conversationId },
+      }).value;
+
+      if (
+        typeof row !== "object" ||
+        row === null ||
+        !("state" in row) ||
+        row.state !== "ok" ||
+        !("streaming" in row) ||
+        typeof row.streaming !== "boolean" ||
+        !("approvals" in row) ||
+        typeof row.approvals !== "number"
+      ) {
+        return null;
+      }
+
+      return { streaming: row.streaming, pendingApprovals: row.approvals };
+    },
+    dialog,
+  });
+
+  const agent =
+    options.preferences === undefined
+      ? undefined
+      : createAgentCommandAssembly({
+          ...routes,
+          invoke,
+          preferences: preferencePortOf(options.preferences),
+          connection: createPublishedConnection(connection),
+          writeToolset: async (request) => {
+            const generation = currentSettingsGeneration();
+            const result = await options.settings.writeToolset(
+              { ...request, generation },
+              request.scope,
+            );
+            if (!result.ok) return result;
+            if (
+              generation !== currentSettingsGeneration() ||
+              result.value.generation !== generation
+            ) {
+              return {
+                ok: false,
+                failure: { phase: "effect", code: "no-status", detail: null },
+              };
+            }
+            return {
+              ok: true,
+              value: { ...result.value, generation: request.generation },
+            };
+          },
+        });
+  const stopAsk = registerAgentCommandAskIpc({
+    ...routes,
+    dialog: {
+      showMessageBox: (request) =>
+        dialog.showMessageBox({ ...request, buttons: [...request.buttons] }),
+    },
+  });
+
+  return () => {
+    stopAsk();
+    agent?.dispose();
+    maintenance.dispose();
+    stopMods();
+  };
+}

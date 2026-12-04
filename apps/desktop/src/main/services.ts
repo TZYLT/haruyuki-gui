@@ -19,6 +19,12 @@
  */
 
 import { BrowserWindow, type IpcMain } from "electron";
+import { isReservedConversationCommandName } from "@haruyuki/ui/commands/catalog";
+import type { ModCatalog } from "@haruyuki/core";
+import { registerConversationCommandRoutes } from "./runtime/conversation-command-routes.js";
+import type { AgentPreferenceStore } from "./runtime/agent-command-assembly.js";
+import { createCompactionSettingsActions } from "./runtime/compaction-settings-ipc.js";
+import { publishedDraftHome } from "./runtime/draft-home-runtime.js";
 
 import { createBurstScheduler, createSessionStore } from "@haruyuki/core";
 import { mapRuntimeStart, startContextLimitWrites } from "@haruyuki/core";
@@ -446,6 +452,8 @@ export function withContextWrites(
 
       return answer;
     },
+    send: (request) => lifecycle.send(request),
+    engineFacts: lifecycle.engineFacts,
     dispose: () => lifecycle.dispose(),
   };
 }
@@ -456,6 +464,7 @@ export async function createShellServices(options: {
     readonly leftHidden?: boolean;
     readonly rightHidden?: boolean;
   }) => Promise<boolean>;
+  readonly agentPreferences?: AgentPreferenceStore;
   readonly userData: string;
   readonly ipc: IpcMain;
   readonly host: BridgeWiring;
@@ -522,8 +531,13 @@ export async function createShellServices(options: {
   // module reads it.
   const usageCell: { current: UsageAggregateContact | null } = { current: null };
 
+  let modCatalog: ModCatalog | null = null;
   const store = createSessionStore({
     ...createBurstScheduler(),
+    isReservedCommandName: isReservedConversationCommandName,
+    onModCatalog: (catalog) => {
+      modCatalog = catalog;
+    },
     // The contact is kept in a cell rather than captured here because the store
     // hands it out while it is being built, and the adapter around it does not
     // exist yet. Reading it lazily also means the adapter cannot hold a copy
@@ -645,6 +659,7 @@ export async function createShellServices(options: {
 
   /** The pending-prefix report channel's disposer; a cell for the same reason. */
   const contextPendingChannel: { current: (() => void) | null } = { current: null };
+  let disposeConversationCommands: (() => void) | undefined;
 
   const bindings = createPaneBindingRegistry({
     invoke: (call) => commandCell.invoke?.(call) ?? Promise.resolve(COMMAND_UNAVAILABLE),
@@ -804,6 +819,8 @@ export async function createShellServices(options: {
     // are built after this lifecycle: they answer IPC, and the lifecycle that
     // hosts their authorisation hook has to exist first.
     onDispose: () => {
+      disposeConversationCommands?.();
+      disposeConversationCommands = undefined;
       session.dispose();
       turnRefresh.dispose();
       ledger.dispose();
@@ -887,9 +904,33 @@ export async function createShellServices(options: {
     log: options.log,
   });
 
+  disposeConversationCommands = registerConversationCommandRoutes({
+    ipc: options.ipc,
+    bindings,
+    ledger,
+    command,
+    store,
+    settings,
+    catalog: () => modCatalog,
+    commandsOf: (agentId) => advertisementCell.current?.commandsOf(agentId) ?? null,
+    preferences: options.agentPreferences,
+    log: options.log,
+  });
+
   settingsChannel.current = registerSettingsActionsIpc({
     ipc: options.ipc,
     actions: settings,
+    compaction: (agentId) =>
+      createCompactionSettingsActions({
+        invoke: (call) => command.invoke(call),
+        agentId,
+        connection: () => {
+          const scope = publishedDraftHome();
+          if (scope === null || !command.engineFacts.ready()) throw new Error("engine unavailable");
+          return { home: scope.home, generation: currentSettingsGeneration() };
+        },
+        log: options.log,
+      }),
     ledger,
     resolveClaim: (sender, key, token) => bindings.resolve(key, ledger.generationOf(sender), token),
     currentScope: currentShellConversation,

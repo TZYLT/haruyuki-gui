@@ -159,7 +159,7 @@ export interface SettingsActions {
   readonly writeToolset: (
     request: SessionToolsetWriteRequest,
     verified?: SettingsActionScope,
-  ) => Promise<Settled<SessionReading>>;
+  ) => ReturnType<SessionSettingsActions["writeToolset"]>;
   readonly writePermissionMode: (
     request: SessionModeWriteRequest,
     verified?: SettingsActionScope,
@@ -809,12 +809,17 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
 
     async writeToolset(request, verified) {
       if (!scopeIsCurrent(request.scope, verified) || !generationIsCurrent(request.generation)) {
-        return staleScope("save");
+        return {
+          ok: false,
+          failure: {
+            phase: "save",
+            code: "invalid-scope",
+            detail: "the requested conversation or connection is no longer active",
+          },
+        };
       }
 
-      const result = await session.writeToolset(request);
-
-      return result.ok ? { ok: true, value: result.value } : result;
+      return session.writeToolset(request);
     },
 
     async writePermissionMode(request, verified) {

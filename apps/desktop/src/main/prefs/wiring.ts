@@ -66,6 +66,7 @@ export interface PrefsWiringOptions {
 
 /** What the composition root keeps: the read, the write and the lifecycle. */
 export interface PrefsWiring extends PrefsChannelLike {
+  readonly agentPreferences: Pick<import("@haruyuki/core").PrefsStore, "get" | "set" | "delete">;
   rails(scope?: RailPreferenceScope): RailVisibility;
   setRails(value: RailVisibility, scope?: RailPreferenceScope): Promise<boolean>;
   /**
@@ -321,6 +322,7 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
   const disposeIpc = registerPrefsIpc({ ipc: options.ipc, prefs });
 
   return {
+    agentPreferences: store,
     rails,
     setRails: (value, scope) => persistRails(value, false, scope),
     migrateRails: (value, scope) => persistRails(value, true, scope),

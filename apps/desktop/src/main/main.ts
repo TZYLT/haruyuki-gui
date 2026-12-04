@@ -816,6 +816,7 @@ async function main(): Promise<void> {
     ipc: ipcMain,
     host: bridgeWiring,
     migrateRailPreferences: async (value) => prefsWiring?.migrateRails(value) ?? false,
+    agentPreferences: prefsWiring.agentPreferences,
     log: (code, detail) => logger?.info(code, detail),
   });
   [layoutWiring, commandLifecycle] = [services.layout, services.command];

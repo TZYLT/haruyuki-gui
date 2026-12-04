@@ -188,7 +188,7 @@ describe("the desktop adapter's reload routing", () => {
     const wiring = createSessionWiring({
       store: spy.store as unknown as Parameters<typeof createSessionWiring>[0]["store"],
       send: () => undefined,
-      reloadAdvertisement: () => advertiser.advertisement,
+      reloadAdvertisement: () => ({ ...advertiser.advertisement, commandsOf: () => null }),
     });
 
     return { wiring, rebases: spy.rebases };
