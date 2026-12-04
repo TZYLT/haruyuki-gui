@@ -422,7 +422,9 @@ function rootCandidates(
     if (needle !== "" && !node.segment.toLowerCase().includes(needle)) continue;
 
     const insert = `/${node.segment}`;
-    const reason = readiness(node.segment) ?? node.barrier;
+    const action = node.defaultAction;
+    const reason =
+      readiness(action?.kind === "subcommand" ? action.path : node.segment) ?? node.barrier;
 
     candidates.push({
       id: node.segment,

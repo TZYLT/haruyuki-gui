@@ -241,7 +241,7 @@ describe("the draft reading", () => {
     expect(expectCommand(readConversationCommand("/messages", NOTHING)).path).toBe("messages");
     expect(expectCommand(readConversationCommand("/config", NOTHING)).path).toBe("config");
     expect(expectCommand(readConversationCommand("/context", NOTHING)).path).toBe("context");
-    expect(expectCommand(readConversationCommand("/agent", NOTHING)).path).toBe("agent");
+    expect(expectCommand(readConversationCommand("/agent", NOTHING)).path).toBe("agent list");
     expect(expectCommand(readConversationCommand("/skill", NOTHING)).path).toBe("skill");
     expect(expectCommand(readConversationCommand("/compact", NOTHING)).path).toBe("compact");
     expect(expectCommand(readConversationCommand("/topic", NOTHING)).path).toBe("topic");

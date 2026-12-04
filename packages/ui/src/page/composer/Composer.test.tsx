@@ -517,9 +517,10 @@ describe("Composer command completion", () => {
     // the tree's order.
     rerender({ value: "/re" });
 
-    expect(screen.getAllByRole("option")).toHaveLength(5);
+    expect(screen.getAllByRole("option")).toHaveLength(6);
     expect(highlighted()).toBe("recall");
     expect(screen.getByTestId("composer-command-reload")).toBeTruthy();
+    expect(screen.getByTestId("composer-command-reflect")).toBeTruthy();
   });
 
   it("does not reopen a signal-opened list after the draft moved on and back", () => {

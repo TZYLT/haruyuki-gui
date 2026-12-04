@@ -232,9 +232,12 @@ const AGENT_CHILDREN: readonly ConversationCommandNode[] = [
   command("pinned", "Browse the pinned agents"),
   command("rename", "Rename this agent", { usage: "<name>", textArg: true }),
   command("describe", "Set this agent's description", { usage: "<text>", textArg: true }),
-  command("system", "Switch the system prompt; it takes effect after a recompile"),
+  command("system", "Switch the system prompt; it takes effect after a recompile", {
+    usage: "[prompt]",
+    textArg: true,
+  }),
   command("personality", "Switch the personality"),
-  command("toolset", "Switch the toolset"),
+  command("toolset", "Switch the toolset", { usage: "[name]", textArg: true }),
   command("subagents", "Manage the custom subagents"),
   command("ade", "Open this agent in the external ADE tool", {
     hidden: true,
@@ -317,9 +320,9 @@ const CONFIG_CHILDREN: readonly ConversationCommandNode[] = [
     textArg: true,
   }),
   command("experiments", "Toggle experiments"),
-  command("mods", "Run mod learning targets", {
-    usage: "learn [memory-citations] [options] | generate-env [request]",
-    options: ["learn", "generate-env"],
+  command("mods", "List active mod commands or generate a learning environment", {
+    usage: "generate-env [request]",
+    options: ["generate-env"],
     textArg: true,
   }),
   command("statusline", "Customize the bottom statusline", {
@@ -382,7 +385,7 @@ const MAINTENANCE_CHILDREN: readonly ConversationCommandNode[] = [
 export const CONVERSATION_COMMAND_TREE: readonly ConversationCommandNode[] = sortRoots([
   command("agent", "Agent: browse, pin, rename, describe, system, personality, tools", {
     order: 10,
-    defaultAction: { kind: "self" },
+    defaultAction: { kind: "subcommand", path: "agent list" },
     children: AGENT_CHILDREN,
   }),
   command("model", "Switch the model", { order: 11 }),
