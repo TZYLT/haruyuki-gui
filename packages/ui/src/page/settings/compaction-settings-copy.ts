@@ -44,7 +44,6 @@ import type { useT } from "../../i18n/index.js";
 export const COMPACTION_COPY_KEYS = [
   "page.settings.compaction.title",
   "page.settings.compaction.description",
-  "page.settings.compaction.agentLabel",
   "page.settings.compaction.homeLabel",
   "page.settings.compaction.noAgent",
   "page.settings.compaction.noScope",
@@ -90,7 +89,6 @@ export const DEFAULT_COMPACTION_COPY: CompactionCopy = Object.freeze({
   "page.settings.compaction.title": "Compaction",
   "page.settings.compaction.description":
     "How much of the conversation one compaction keeps. Both settings are stored on this agent and are read again whenever the agent is shown.",
-  "page.settings.compaction.agentLabel": "Agent",
   "page.settings.compaction.homeLabel": "Engine home",
   "page.settings.compaction.noAgent": "Choose an agent to see how its compactions are configured.",
   "page.settings.compaction.noScope": "No engine home is bound yet, so there is nothing to read.",
@@ -136,7 +134,6 @@ export function compactionCopyFor(t: ReturnType<typeof useT>): CompactionCopy {
   return {
     "page.settings.compaction.title": t("page.settings.compaction.title"),
     "page.settings.compaction.description": t("page.settings.compaction.description"),
-    "page.settings.compaction.agentLabel": t("page.settings.compaction.agentLabel"),
     "page.settings.compaction.homeLabel": t("page.settings.compaction.homeLabel"),
     "page.settings.compaction.noAgent": t("page.settings.compaction.noAgent"),
     "page.settings.compaction.noScope": t("page.settings.compaction.noScope"),

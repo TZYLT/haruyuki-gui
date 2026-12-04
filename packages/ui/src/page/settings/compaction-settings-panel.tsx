@@ -106,7 +106,7 @@ export function CompactionSettingsPanel({
   ensureCompactionSettingsStyles();
 
   const copy = resolveCompactionCopy(overrides);
-  const headingId = useId();
+  const percentFieldId = useId();
   const modeDescriptionId = useId();
   const percentHintId = useId();
   const target = compactionTargetOf(agentId, scope);
@@ -222,17 +222,12 @@ export function CompactionSettingsPanel({
   const canSave = !busy && state.read.phase === "ready" && draftCheck.ok;
 
   return (
-    <section className="hz-gap-panel" aria-labelledby={headingId} data-testid="compaction-settings">
-      <header className="hz-gap-panel__header">
-        <div>
-          <h4 className="hz-gap-panel__heading" id={headingId}>
-            {copy["page.settings.compaction.title"]}
-          </h4>
-          <p className="hz-gap-panel__description">
-            {copy["page.settings.compaction.description"]}
-          </p>
-        </div>
-      </header>
+    <section
+      className="hz-gap-panel"
+      aria-label={copy["page.settings.compaction.title"]}
+      data-testid="compaction-settings"
+    >
+      <p className="hz-gap-panel__description">{copy["page.settings.compaction.description"]}</p>
 
       {target === null ? (
         <EmptyState
@@ -245,17 +240,6 @@ export function CompactionSettingsPanel({
         />
       ) : (
         <>
-          <dl className="hz-gap-panel__scope">
-            <div className="hz-gap-panel__scope-item">
-              <dt className="hz-gap-panel__scope-term">
-                {copy["page.settings.compaction.agentLabel"]}
-              </dt>
-              <dd className="hz-gap-panel__scope-value" data-testid="compaction-agent">
-                {target.agentId}
-              </dd>
-            </div>
-          </dl>
-
           <WriteNotice state={state} copy={copy} />
 
           {state.read.phase === "loading" && value === null ? (
@@ -302,11 +286,11 @@ export function CompactionSettingsPanel({
               />
 
               <div className="hz-gap-panel__field">
-                <label className="hz-gap-panel__field-label" htmlFor={`${headingId}-percent`}>
+                <label className="hz-gap-panel__field-label" htmlFor={percentFieldId}>
                   {copy["page.settings.compaction.percentLabel"]}
                 </label>
                 <Input
-                  id={`${headingId}-percent`}
+                  id={percentFieldId}
                   value={draft.percent}
                   inputMode="numeric"
                   autoComplete="off"
@@ -454,7 +438,7 @@ function ModeField({
         </p>
       ) : null}
 
-      {value.mode === null ? (
+      {draft.mode === null && value.mode === null ? (
         <p className="hz-gap-panel__hint" data-testid="compaction-mode-not-set">
           {copy["page.settings.compaction.modeNotSet"]}
         </p>

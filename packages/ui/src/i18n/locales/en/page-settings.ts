@@ -198,4 +198,46 @@ export const pageSettings = {
   "page.experiments.mismatchLabel": "Switches the re-read did not confirm:",
   "page.experiments.saveFailed": "The change could not be saved.",
   "page.experiments.working": "Working…",
+  "page.settings.compaction.title": "Compaction",
+  "page.settings.compaction.description":
+    "How much of the conversation one compaction keeps. Both settings are stored on this agent and are read again whenever the agent is shown.",
+  "page.settings.compaction.homeLabel": "Engine home",
+  "page.settings.compaction.noAgent": "Choose an agent to see how its compactions are configured.",
+  "page.settings.compaction.noScope": "No engine home is bound yet, so there is nothing to read.",
+  "page.settings.compaction.loading": "Reading the compaction settings…",
+  "page.settings.compaction.readFailed": "The compaction settings could not be read.",
+  "page.settings.compaction.retry": "Read again",
+  "page.settings.compaction.modeLabel": "Mode",
+  "page.settings.compaction.modeSlidingWindow": "Sliding window",
+  "page.settings.compaction.modeSlidingWindowDescription":
+    "Older messages are compacted to stay within a token limit.",
+  "page.settings.compaction.modeUnavailable":
+    "The stored mode is not one this backend can run. This backend runs the sliding window mode only.",
+  "page.settings.compaction.modeNotSet": "No mode is stored.",
+  "page.settings.compaction.percentLabel": "Compression rate",
+  "page.settings.compaction.percentHint":
+    "A whole percent between 1 and 100. Each compaction compresses about this much.",
+  "page.settings.compaction.percentInvalid": "Enter a whole number.",
+  "page.settings.compaction.percentOutOfRange": "Enter a percent between 1 and 100.",
+  "page.settings.compaction.promptLabel": "Summarization prompt",
+  "page.settings.compaction.clipCharsLabel": "Summary clip length",
+  "page.settings.compaction.notSet": "Not set",
+  "page.settings.compaction.readOnlyNote":
+    "The prompt and the clip length are shown as stored. This panel edits the mode and the rate only.",
+  "page.settings.compaction.save": "Save compaction settings",
+  "page.settings.compaction.saving": "Saving…",
+  "page.settings.compaction.cancel": "Discard changes",
+  "page.settings.compaction.working": "Working…",
+  "page.settings.compaction.confirmed": "Saved. The agent was read again and states the new value.",
+  "page.settings.compaction.unconfirmed":
+    "The engine accepted the change, but the read-back does not agree. The stored value is shown again.",
+  "page.settings.compaction.unconfirmedNoRead":
+    "The change was sent, but the read-back did not arrive, so it is not confirmed. The stored value is shown again.",
+  "page.settings.compaction.failed": "The change could not be saved.",
+  "page.settings.compaction.failedRead": "The agent could not be read again after the change.",
+  "page.settings.compaction.disconnected":
+    "The engine is not connected, so nothing was read or saved.",
+  "page.settings.compaction.stale": "The agent or engine home changed. Read the settings again.",
+  "page.settings.compaction.unchanged": "Change the mode or the rate to save.",
+  "page.settings.compaction.mismatchLabel": "The read-back did not confirm:",
 };
