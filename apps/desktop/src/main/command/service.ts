@@ -400,7 +400,9 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
     const carriesContent = agentId !== CONTROL_AGENT_ID;
 
     try {
+      let subscribed = true;
       const off = channel.onEvent((frame) => {
+        if (!subscribed) return;
         let changes: readonly MergerChange[];
 
         // The raw frame, before anything interprets it. Every reading downstream
@@ -467,7 +469,13 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
         });
       });
 
-      subscriptions.set(agentId, { channel, off });
+      subscriptions.set(agentId, {
+        channel,
+        off: () => {
+          subscribed = false;
+          off();
+        },
+      });
     } catch {
       log("COMMAND_SUBSCRIBE_FAILED", { agentId });
     }
