@@ -258,7 +258,7 @@ A hash proves "these two things have the same bytes"; it does **not** prove "who
 
 In addition, **the first launch on another clean Windows machine** is also unverified — start-up has only been checked from another directory on the packaging machine.
 
-**Conversation slash commands are available.** Hands-on testing has exercised `/reload` in Desktop and VS Code. Type `/` or submit `/help` in the composer to see the current commands. `/compact` opens the compaction preview. `/reload` appears when the current engine confirms support and shows its result in the composer of the conversation that started it.
+**Conversation slash commands are available.** Hands-on testing has exercised `/reload` in Desktop and VS Code. Type `/` or submit `/help` in the composer to see the current commands. `/compact` opens the compaction preview, and `/settings` opens Haruyuki settings. `/reload` appears when the current engine confirms support and shows its result in the composer of the conversation that started it.
 
 ## 8. This Project's Documentation Policy
 

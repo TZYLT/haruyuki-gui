@@ -258,7 +258,7 @@ Get-FileHash .\Haruyuki-<版本>-win-x64.zip -Algorithm SHA256
 
 此外：**在另一台干净的 Windows 机器上的首次启动**也未验证——只在打包机上换目录验证过启动。
 
-**对话斜杠命令已可用。** 已在 Desktop 和 VS Code 上实测 `/reload`。在对话输入框键入 `/` 或提交 `/help` 可查看当前命令。`/compact` 打开压缩预览，`/reload` 仅在当前引擎确认支持时显示，并在发起会话的输入区显示回执。
+**对话斜杠命令已可用。** 已在 Desktop 和 VS Code 上实测 `/reload`。在对话输入框键入 `/` 或提交 `/help` 可查看当前命令。`/compact` 打开压缩预览，`/settings` 打开 Haruyuki 设置。`/reload` 仅在当前引擎确认支持时显示，并在发起会话的输入区显示回执。
 
 ## 8. 本项目的对外文档口径
 

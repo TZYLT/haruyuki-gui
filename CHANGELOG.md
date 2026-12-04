@@ -28,6 +28,7 @@ exists for it yet.
 
 ### Added
 
+- Open Haruyuki settings with `/settings` in the Desktop or VS Code composer.
 - **VS Code workspace.** Switch agents from the Haruyuki activity-bar view and
   manage their conversations in a native tree. Open a conversation in another
   editor group to read it beside the original. Window reload restores the

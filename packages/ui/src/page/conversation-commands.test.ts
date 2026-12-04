@@ -291,6 +291,7 @@ describe("parseComposerInput: a bare slash", () => {
       "context-limit",
       "context-pending",
       "help",
+      "settings",
       "usage",
     ]);
   });
@@ -305,6 +306,7 @@ describe("the delivered command table", () => {
       "context-pending",
       "help",
       "reload",
+      "settings",
       "usage",
     ]);
     expect(COMMAND_REGISTRY.flatMap((row) => row.aliases)).toEqual([]);
@@ -343,6 +345,7 @@ describe("the delivered command table", () => {
       "context-limit",
       "context-pending",
       "help",
+      "settings",
       "usage",
     ]) {
       expect(rowOf(name).availability, name).toEqual({ kind: "always" });
@@ -441,6 +444,7 @@ describe("availability", () => {
       "context-limit",
       "context-pending",
       "help",
+      "settings",
       "usage",
     ]);
     expect(matchCommands("/", NO_STATUS).map((row) => row.name)).toEqual([
@@ -449,6 +453,7 @@ describe("availability", () => {
       "context-limit",
       "context-pending",
       "help",
+      "settings",
       "usage",
     ]);
   });
@@ -460,6 +465,7 @@ describe("availability", () => {
       "context-limit",
       "context-pending",
       "help",
+      "settings",
       "usage",
     ]);
     expect(availableCommands(WITH_RELOAD).map((row) => row.name)).toEqual([
@@ -469,6 +475,7 @@ describe("availability", () => {
       "context-pending",
       "help",
       "reload",
+      "settings",
       "usage",
     ]);
   });
@@ -518,8 +525,32 @@ describe("availability", () => {
 
 describe("menu matching", () => {
   it.each([
-    ["/", ["compact", "context", "context-limit", "context-pending", "help", "reload", "usage"]],
-    ["", ["compact", "context", "context-limit", "context-pending", "help", "reload", "usage"]],
+    [
+      "/",
+      [
+        "compact",
+        "context",
+        "context-limit",
+        "context-pending",
+        "help",
+        "reload",
+        "settings",
+        "usage",
+      ],
+    ],
+    [
+      "",
+      [
+        "compact",
+        "context",
+        "context-limit",
+        "context-pending",
+        "help",
+        "reload",
+        "settings",
+        "usage",
+      ],
+    ],
     ["/c", ["compact", "context", "context-limit", "context-pending"]],
     ["c", ["compact", "context", "context-limit", "context-pending"]],
     ["  /co  ", ["compact", "context", "context-limit", "context-pending"]],

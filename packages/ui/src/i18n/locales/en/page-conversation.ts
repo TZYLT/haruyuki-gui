@@ -74,6 +74,7 @@ export const pageConversation = {
   "page.composer.slashContextPendingDesc":
     "Check for registered context changes that are not applied yet",
   "page.composer.slashHelpDesc": "List the commands available here",
+  "page.composer.slashSettingsDesc": "Open Haruyuki settings",
   "page.composer.slashReloadDesc": "Reload settings and local mods",
   "page.composer.slashUsageDesc": "Open the context and cost page at its usage section",
   "page.composer.slashUnknown": "Unknown command",

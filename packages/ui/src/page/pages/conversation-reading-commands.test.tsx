@@ -157,6 +157,17 @@ describe("the two reading commands", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("opens the shell's settings from /settings and leaves the conversation untouched", async () => {
+    const opened = vi.fn();
+    const harness = mountLive("/settings", { openPage: opened });
+
+    await send();
+
+    expect(opened).toHaveBeenCalledExactlyOnceWith("settings");
+    expect(harness.sent).toEqual([]);
+    expect(harness.share.get("conv-1")).toBe("");
+  });
+
   it.each([["/context"], ["/usage"]])(
     "asks the runtime for nothing when %s runs",
     async (typed) => {

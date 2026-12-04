@@ -50,7 +50,14 @@ import { parseCompactionEntry } from "./pages/compaction-entry.js";
 
 /** The commands this build offers, named by their canonical spelling. */
 export type CommandName =
-  "compact" | "context" | "context-limit" | "context-pending" | "help" | "reload" | "usage";
+  | "compact"
+  | "context"
+  | "context-limit"
+  | "context-pending"
+  | "help"
+  | "reload"
+  | "settings"
+  | "usage";
 
 /**
  * What a local command runs.
@@ -71,6 +78,7 @@ export type LocalCommandAction =
   | "context-limit"
   | "context-page"
   | "context-pending"
+  | "settings-page"
   | "usage-section";
 
 /**
@@ -240,6 +248,13 @@ export const COMMAND_REGISTRY: readonly CommandDefinition[] = [
     availability: { kind: "advertised", name: "reload" },
   },
   {
+    name: "settings",
+    aliases: [],
+    params: { kind: "none" },
+    action: { kind: "local", localAction: "settings-page" },
+    availability: { kind: "always" },
+  },
+  {
     name: "usage",
     aliases: [],
     params: { kind: "none" },
@@ -267,6 +282,8 @@ export function pageTargetOf(action: LocalCommandAction): CommandPageTarget | nu
   switch (action) {
     case "context-page":
       return { pageId: "context", section: null };
+    case "settings-page":
+      return { pageId: "settings", section: null };
     case "usage-section":
       return { pageId: "context", section: "usage" };
     case "compaction":

@@ -259,10 +259,13 @@ export function runLocalAction(
 
   if (target === null || seams.openPage === undefined) return { kind: "none" };
 
-  seams.openPage(
-    target.pageId,
-    destinationParams(target.section, seams.conversationId, seams.agentId ?? null),
-  );
+  if (target.pageId === "settings") seams.openPage(target.pageId);
+  else {
+    seams.openPage(
+      target.pageId,
+      destinationParams(target.section, seams.conversationId, seams.agentId ?? null),
+    );
+  }
   seams.clearDraft();
 
   return { kind: "done" };
@@ -503,6 +506,7 @@ export function useCommandDescriptions(): Partial<Record<CommandName, string>> {
       "context-pending": t("page.composer.slashContextPendingDesc"),
       help: t("page.composer.slashHelpDesc"),
       reload: t("page.composer.slashReloadDesc"),
+      settings: t("page.composer.slashSettingsDesc"),
       usage: t("page.composer.slashUsageDesc"),
     }),
     [t],

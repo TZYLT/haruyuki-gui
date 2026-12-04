@@ -334,6 +334,9 @@ describe("Composer command completion", () => {
     expect(highlighted()).toBe("reload");
 
     press("ArrowDown");
+    expect(highlighted()).toBe("settings");
+
+    press("ArrowDown");
     expect(highlighted()).toBe("usage");
 
     press("ArrowDown");

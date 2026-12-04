@@ -65,6 +65,7 @@ export const pageConversation = {
   "page.composer.slashContextLimitDesc": "设置或重置本会话的上下文窗口",
   "page.composer.slashContextPendingDesc": "查看已登记但尚未应用的上下文变更",
   "page.composer.slashHelpDesc": "列出当前可用命令",
+  "page.composer.slashSettingsDesc": "打开 Haruyuki 设置",
   "page.composer.slashReloadDesc": "重载设置与本地 mods",
   "page.composer.slashUsageDesc": "打开上下文与成本页的用量一节",
   "page.composer.slashUnknown": "未知命令",
