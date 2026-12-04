@@ -88,7 +88,7 @@ export type CompactionCopy = Readonly<Record<CompactionCopyKey, string>>;
 export const DEFAULT_COMPACTION_COPY: CompactionCopy = Object.freeze({
   "page.settings.compaction.title": "Compaction",
   "page.settings.compaction.description":
-    "How much of the conversation one compaction keeps. Both settings are stored on this agent and are read again whenever the agent is shown.",
+    "Choose how this agent compacts conversation history. The page reads the agent's settings when it opens.",
   "page.settings.compaction.homeLabel": "Engine home",
   "page.settings.compaction.noAgent": "Choose an agent to see how its compactions are configured.",
   "page.settings.compaction.noScope": "No engine home is bound yet, so there is nothing to read.",
