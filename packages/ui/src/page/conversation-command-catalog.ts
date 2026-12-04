@@ -489,6 +489,12 @@ export const CONVERSATION_COMMAND_TREE: readonly ConversationCommandNode[] = sor
     barrier: "not-wired",
     children: DREAM_CHILDREN,
   }),
+  command("reflect", "Reflect on this conversation and update the agent's memory", {
+    order: 50,
+    usage: "[--instruction TEXT]",
+    options: ["--instruction"],
+    textArg: true,
+  }),
   command("compact", "Trim older context at a topic boundary you pick", {
     order: 100,
     usage: "[n] | help",
@@ -588,3 +594,16 @@ export const INTERNAL_COMMAND_PATHS: Readonly<Record<string, string>> = {
   "session-id": "session id",
   "hidden-sessions": "maintenance sessions",
 };
+
+const RESERVED_COMMAND_ROOTS = new Set([
+  "rename",
+  ...CONVERSATION_COMMAND_TREE.map(({ segment }) => segment),
+  ...Object.keys(LEGACY_COMMAND_PATHS),
+  ...Object.keys(REMOVED_COMMAND_PATHS),
+  ...Object.keys(INTERNAL_COMMAND_PATHS),
+]);
+
+/** Identify a root spelling reserved by the shared command catalog. */
+export function isReservedConversationCommandName(word: string): boolean {
+  return RESERVED_COMMAND_ROOTS.has(word.toLowerCase());
+}

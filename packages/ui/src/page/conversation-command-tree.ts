@@ -72,6 +72,7 @@ import {
   INTERNAL_COMMAND_PATHS,
   LEGACY_COMMAND_PATHS,
   REMOVED_COMMAND_PATHS,
+  isReservedConversationCommandName,
   type ConversationCommandBarrier,
   type ConversationCommandDefaultAction,
   type ConversationCommandNode,
@@ -117,6 +118,12 @@ export interface ConversationCommandCandidate {
   readonly replaceEnd: number;
   /** Whether the token already is this word, so enter can run instead of fill. */
   readonly exact: boolean;
+}
+
+export interface RuntimeCommandWord {
+  readonly id: string;
+  readonly description: string;
+  readonly usage: string | null;
 }
 
 /**
@@ -283,6 +290,7 @@ export function completeConversationCommand(
   text: string,
   caret: number,
   readiness: (path: string) => string | undefined,
+  runtime: readonly RuntimeCommandWord[] = [],
 ): readonly ConversationCommandCandidate[] {
   const end = Math.max(0, Math.min(caret, text.length));
 
@@ -299,7 +307,7 @@ export function completeConversationCommand(
   const boundary = current?.start ?? end;
   const settled = tokens.filter((token) => token.end <= boundary);
 
-  if (settled.length === 0) return rootCandidates(text, end, first, readiness);
+  if (settled.length === 0) return rootCandidates(text, end, first, readiness, runtime);
 
   const commandWord = settled[0];
   if (commandWord === undefined) return [];
@@ -404,6 +412,7 @@ function rootCandidates(
   caret: number,
   first: DraftToken,
   readiness: (path: string) => string | undefined,
+  runtime: readonly RuntimeCommandWord[],
 ): readonly ConversationCommandCandidate[] {
   const needle = text.slice(1, Math.min(caret, first.end)).toLowerCase();
   const candidates: ConversationCommandCandidate[] = [];
@@ -419,6 +428,24 @@ function rootCandidates(
       id: node.segment,
       label: insert,
       detail: node.detail,
+      ...(reason === undefined ? {} : { unavailableReason: reason }),
+      insertText: insert,
+      replaceStart: 0,
+      replaceEnd: first.end,
+      exact: first.text === insert,
+    });
+  }
+
+  for (const word of runtime) {
+    if (isReservedConversationCommandName(word.id) || !word.id.toLowerCase().includes(needle)) {
+      continue;
+    }
+    const insert = `/${word.id}`;
+    const reason = readiness(word.id);
+    candidates.push({
+      id: word.id,
+      label: insert,
+      detail: word.usage ? `${word.description} · ${word.usage}` : word.description,
       ...(reason === undefined ? {} : { unavailableReason: reason }),
       insertText: insert,
       replaceStart: 0,
@@ -446,6 +473,8 @@ function rootCandidates(
 export function readConversationCommand(
   text: string,
   readiness: (path: string) => string | undefined,
+  runtime: readonly RuntimeCommandWord[] = [],
+  verifiedClear = false,
 ): ConversationCommandReading {
   if (!isCommandPrefix(text)) return { kind: "message" };
 
@@ -464,7 +493,9 @@ export function readConversationCommand(
   const startPath = resolveStartPath(word);
 
   if (startPath === undefined) {
-    const replacement = REMOVED_COMMAND_PATHS[word];
+    const replacement = Object.hasOwn(REMOVED_COMMAND_PATHS, word)
+      ? REMOVED_COMMAND_PATHS[word]
+      : undefined;
     if (replacement !== undefined) {
       return {
         kind: "unavailable",
@@ -474,10 +505,21 @@ export function readConversationCommand(
       };
     }
 
+    if (!isReservedConversationCommandName(word) && runtime.some((mod) => mod.id === word)) {
+      const reason = readiness(word);
+      return reason === undefined
+        ? {
+            kind: "command",
+            path: word,
+            args: tokens.slice(1).map((token) => token.text),
+            rawArgs: trimmed.slice(first.end).trimStart(),
+          }
+        : { kind: "unavailable", path: word, reason };
+    }
     return { kind: "unknown", token: word };
   }
 
-  return readFromPath(startPath, tokens, 1, trimmed, readiness);
+  return readFromPath(startPath, tokens, 1, trimmed, readiness, verifiedClear);
 }
 
 /** The reading for `/rename`: an explicit target, or the choice itself. */
@@ -516,6 +558,7 @@ function readFromPath(
   from: number,
   trimmed: string,
   readiness: (path: string) => string | undefined,
+  verifiedClear = false,
 ): ConversationCommandReading {
   let indexed = PATH_INDEX.get(startPath);
   if (indexed === undefined) return { kind: "unknown", token: startPath };
@@ -556,7 +599,9 @@ function readFromPath(
 
   const asksForHelp = bare && node.defaultAction?.kind === "help";
 
-  if (barrier !== undefined && !asksForHelp) return unavailableReading(path, barrier, node);
+  if (barrier !== undefined && !asksForHelp && !(path === "clear" && verifiedClear)) {
+    return unavailableReading(path, barrier, node);
+  }
 
   // The one command whose accepted arguments are narrower than "free text": its
   // own frozen parser takes a block number or the word `help`, and anything else

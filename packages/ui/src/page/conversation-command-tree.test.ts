@@ -345,7 +345,14 @@ describe("the draft reading", () => {
       reason: COMMAND_UNAVAILABLE_REASONS.unprovenBackend,
       replacement: "new",
     });
-    expect(readConversationCommand("/messages clear", NOTHING)).toEqual({
+    expect(readConversationCommand("/clear", NOTHING, [], true)).toEqual({
+      kind: "command",
+      path: "clear",
+      args: [],
+      rawArgs: "",
+    });
+    expect(readConversationCommand("/clear extra", NOTHING, [], true).kind).toBe("invalid");
+    expect(readConversationCommand("/messages clear", NOTHING, [], true)).toEqual({
       kind: "unavailable",
       path: "messages clear",
       reason: COMMAND_UNAVAILABLE_REASONS.unprovenBackend,
@@ -574,7 +581,7 @@ describe("the help surface", () => {
     const rows = listConversationCommands();
     const roots = rows.filter((row) => !row.path.includes(" "));
 
-    expect(roots).toHaveLength(26);
+    expect(roots).toHaveLength(27);
     for (const hidden of ["clear", "close", "tabs", "exit"]) {
       expect(
         rows.some((row) => row.path === hidden),

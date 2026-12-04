@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./examples": "./src/examples/index.ts",
+    "./commands/catalog": "./src/page/conversation-command-catalog.ts",
     "./i18n/core": "./src/i18n/core.ts",
     "./testing": "./src/testing/index.ts"
   },
