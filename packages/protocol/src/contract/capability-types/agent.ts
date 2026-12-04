@@ -40,6 +40,11 @@ export interface AgentListInput {
   readonly query?: AgentListParams;
 }
 
+export interface AgentPersonalityApplyInput {
+  readonly agent_id: string;
+  readonly personality: AgentCreatePresetInput["personality"];
+}
+
 export interface AgentSecretApplyInput {
   readonly agent_id: string;
   readonly set: Readonly<Record<string, string>>;
@@ -83,6 +88,12 @@ export interface AgentListOutput {
   readonly agents: readonly AgentState[];
 }
 
+export interface AgentPersonalityApplyOutput {
+  readonly changed: boolean;
+  readonly applied: boolean;
+  readonly requires_recompile: boolean;
+}
+
 export interface AgentSecretApplyOutput {
   /** Sorted secret names after the apply; empty on failure. */
   readonly names: readonly string[];
@@ -106,6 +117,10 @@ export interface AgentIo {
   readonly "agent.delete": { readonly input: AgentDeleteInput; readonly output: AgentDeleteOutput };
   readonly "agent.get": { readonly input: AgentGetInput; readonly output: AgentGetOutput };
   readonly "agent.list": { readonly input: AgentListInput; readonly output: AgentListOutput };
+  readonly "agent.personalityApply": {
+    readonly input: AgentPersonalityApplyInput;
+    readonly output: AgentPersonalityApplyOutput;
+  };
   readonly "agent.secretApply": {
     readonly input: AgentSecretApplyInput;
     readonly output: AgentSecretApplyOutput;

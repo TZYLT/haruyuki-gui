@@ -47,6 +47,15 @@
       "notes": "wire agent_list queries the agent registry and is callable before any runtime starts"
     },
     {
+      "name": "agent.personalityApply",
+      "wire": "agent_personality_apply",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire agent_personality_apply rewrites one agent's local personality memory and reports whether the conversation needs recompilation"
+    },
+    {
       "name": "agent.secretApply",
       "wire": "secret_apply",
       "since": "0.6.0",
