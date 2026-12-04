@@ -19,6 +19,8 @@ export const CONVERSATION_CHANNEL_NAMES = Object.freeze({
   conversationHistory: "bridge:control.conversation.history",
   conversationList: "bridge:control.conversation.list",
   conversationCreate: "bridge:control.conversation.create",
+  conversationUpdate: "bridge:control.conversation.update",
+  conversationFork: "bridge:control.conversation.fork",
   conversationSend: "bridge:control.conversation.send",
   conversationModel: "bridge:control.conversation.model",
   topicBoundaries: "bridge:control.topic.boundaries",
@@ -78,6 +80,16 @@ export const CONVERSATION_CHANNEL_NAMES = Object.freeze({
  * reason `LAYOUT_STATE` is.
  */
 export const CONVERSATION_HISTORY_CHANNEL = CONVERSATION_CHANNEL_NAMES.conversationHistory;
+
+export interface ConversationForkRequest {
+  readonly token: string;
+  readonly agentId: string;
+  readonly conversationId: string;
+}
+
+export interface ConversationUpdateRequest extends ConversationForkRequest {
+  readonly title: string;
+}
 
 /**
  * What the renderer asks for: one page of one conversation's history.
