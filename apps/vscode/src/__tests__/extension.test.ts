@@ -436,6 +436,36 @@ describe("extension entry: activation", () => {
     expect(lines).toContain("EXTENSION_ACTIVATED");
     expect(lines).toContain("0.1.0");
   });
+
+  it("builds the maintenance channel beside the agent and session paths", () => {
+    extension.activate(context() as never);
+
+    const maintenance = extension.maintenancePanelCommands();
+
+    // The three canonical paths are what the panel's action list must carry for
+    // a doctor, reflect or recompile line to reach the child at all.
+    expect(maintenance).toBeDefined();
+    expect(maintenance?.handles("doctor")).toBe(true);
+    expect(maintenance?.handles("reflect")).toBe(true);
+    expect(maintenance?.handles("recompile")).toBe(true);
+
+    // It carries only the maintenance paths; the agent and session halves stay
+    // their own owners instead of being answered twice.
+    expect(maintenance?.handles("agent describe")).toBe(false);
+    expect(maintenance?.handles("session rename")).toBe(false);
+  });
+
+  it("releases the maintenance channel on deactivate", async () => {
+    extension.activate(context() as never);
+
+    expect(extension.maintenancePanelCommands()).toBeDefined();
+
+    await extension.deactivate();
+
+    // A frame subscription that outlived the activation would read a child the
+    // next window did not start, which is why the handle is cleared here.
+    expect(extension.maintenancePanelCommands()).toBeUndefined();
+  });
 });
 
 describe("extension entry: the panel seam", () => {

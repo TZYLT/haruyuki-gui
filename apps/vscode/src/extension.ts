@@ -23,18 +23,37 @@ import { homedir } from "node:os";
 
 import * as vscode from "vscode";
 
+import type { AgentPersonalityPreset } from "@haruyuki/core";
 import { createTranslator, type PageId } from "@haruyuki/ui";
 
+import {
+  createAgentCommandAssembly,
+  type AgentCommandAssembly,
+} from "./host/agent-command-assembly.js";
+import type { AgentCommandConfirmation } from "./host/agent-command-dispatch.js";
 import { createController, type ControllerEditor } from "./host/controller.js";
 import { createConversationTree } from "./host/conversation-tree.js";
 import { createVSCodeEngineSettings } from "./host/engine-source.js";
 import { createVSCodeHomeSettings } from "./host/home-settings.js";
 import { createLifecycle, type Lifecycle, type LifecycleCoreHost } from "./host/lifecycle.js";
 import { createShellLog, type ShellLog } from "./host/log.js";
+import type { MaintenanceCommandConfirmation } from "./host/maintenance-command-dispatch.js";
+import {
+  createMaintenanceCommandWiring,
+  maintenanceRecompileQuestion,
+  type MaintenanceCommandWiring,
+} from "./host/maintenance-command-wiring.js";
+import { createPanelCommandChain } from "./host/panel-command-chain.js";
 import { createPanelHost, type PanelLinkFactory, type PanelTitles } from "./host/panel.js";
 import { createStatusBar, type StatusBar } from "./host/status.js";
 import { createWorkspaceFeature } from "./host/workspace-feature.js";
 import { createConversationTreeCommands } from "./host/workspace-conversation-tree-commands.js";
+import {
+  createSessionPanelDispatch,
+  createWorkspaceSessionCommandWiring,
+  type SessionPanelDispatch,
+  type WorkspaceSessionDispatcher,
+} from "./host/workspace-session-command-wiring.js";
 import {
   CONVERSATION_ACTION_REASONS,
   PAGE_UNAVAILABLE_REASONS,
@@ -101,6 +120,159 @@ let shellLog: ShellLog | undefined;
 
 /** The status bar, retained so `deactivate` can return it to idle. */
 let statusBar: StatusBar | undefined;
+
+/**
+ * The one session-command dispatcher this activation built, if it got that far.
+ *
+ * Kept here rather than inside the workspace feature because the palette's
+ * commands are registered from this file, and a second instance built for the
+ * panel would be a second answer to "which conversation is the window on". The
+ * panel's command channel reads it through {@link sessionPanelCommands}; a
+ * surface that has not been given it stays silent rather than guessing.
+ */
+let sessionDispatcher: WorkspaceSessionDispatcher | undefined;
+
+/** The panel channel's view of {@link sessionDispatcher}, kept beside it. */
+let sessionPanelDispatch: SessionPanelDispatch | undefined;
+
+/**
+ * The one agent command assembly this activation built, if it got that far.
+ *
+ * Kept at module level for the same reason as the session dispatcher: the panel
+ * channel reads the composed dispatcher lazily, and `deactivate` must release
+ * the frame subscription and any pending engine read this assembly owns.
+ */
+let agentCommandAssembly: AgentCommandAssembly | undefined;
+
+/**
+ * The one maintenance command wiring this activation built, if it got that far.
+ *
+ * Kept at module level for the same reason as the agent assembly: the panel
+ * channel reads it lazily through {@link maintenancePanelCommands}, and
+ * `deactivate` must release the frame subscription it holds and fail every
+ * reading still waiting on the child.
+ */
+let maintenanceCommandWiring: MaintenanceCommandWiring | undefined;
+
+/**
+ * The panel channel's dispatcher: the agent paths first, then the session paths,
+ * then the maintenance paths.
+ *
+ * A single composed object rather than three installs, because the controller's
+ * option is one function and a path must resolve to exactly one dispatcher. It
+ * is read lazily, so a panel opened before activation finished still reaches the
+ * dispatcher built moments later; the session and maintenance owners are read
+ * the same way, from this module's own handles.
+ */
+let panelCommandDispatch: ReturnType<typeof createPanelCommandChain> | undefined;
+
+/**
+ * The session commands this activation built.
+ *
+ * Exported so the assembly that owns the panel's command channel can hand it to
+ * the pages, instead of rebuilding the verbs over a second set of seams.
+ *
+ * @returns the dispatcher, or `undefined` before activation or after teardown
+ */
+export function sessionCommandDispatcher(): WorkspaceSessionDispatcher | undefined {
+  return sessionDispatcher;
+}
+
+/**
+ * The panel channel's dispatcher for the session paths.
+ *
+ * Exported for the same reason as {@link sessionCommandDispatcher}: the panel
+ * host is assembled elsewhere, and this is the one object it should install.
+ *
+ * @returns the dispatcher, or `undefined` before activation or after teardown
+ */
+export function sessionPanelCommands(): SessionPanelDispatch | undefined {
+  return sessionPanelDispatch;
+}
+
+/**
+ * The panel channel's dispatcher for the maintenance paths.
+ *
+ * Exported for the same reason as {@link sessionPanelCommands}: the composed
+ * channel is assembled in this file, and a surface or a test that needs to know
+ * which maintenance paths this activation carries reads it here instead of
+ * rebuilding the wiring over a second set of seams.
+ *
+ * @returns the dispatcher, or `undefined` before activation or after teardown
+ */
+export function maintenancePanelCommands(): MaintenanceCommandWiring | undefined {
+  return maintenanceCommandWiring;
+}
+
+/**
+ * Ask the reader to confirm one agent write in a modal dialog.
+ *
+ * The dispatcher ships the structural request and the shell owns the sentence,
+ * exactly as it does for the home confirmation. Only the affirmative button
+ * answers `true`; dismissing the modal is a cancel.
+ *
+ * @param request what the reader is being asked to approve
+ * @returns whether the reader confirmed
+ */
+async function confirmAgentCommand(request: AgentCommandConfirmation): Promise<boolean> {
+  const prompt =
+    request.kind === "profile-save"
+      ? "Save this agent as a profile?"
+      : "Rewrite this agent's personality?";
+
+  const detail =
+    request.kind === "profile-save"
+      ? `The agent will be renamed to "${request.name}" and pinned.`
+      : `The agent's memory repository will be rewritten with the "${request.preset}" preset.`;
+
+  const answer = await vscode.window.showWarningMessage(prompt, { modal: true, detail }, "Apply");
+
+  return answer === "Apply";
+}
+
+/**
+ * Ask the reader to approve one recompile in a modal dialog.
+ *
+ * The structural request is the dispatcher's; the sentence is this shell's,
+ * built by {@link maintenanceRecompileQuestion} so the target, the cost and the
+ * two buttons are stated once. Only the accept label answers `true`; dismissing
+ * the modal is a cancel, and the dispatcher sends nothing on a cancel.
+ *
+ * @param request what the reader is being asked to approve
+ * @returns whether the reader confirmed
+ */
+async function confirmMaintenanceRecompile(
+  request: MaintenanceCommandConfirmation,
+): Promise<boolean> {
+  const question = maintenanceRecompileQuestion(request);
+  const answer = await vscode.window.showWarningMessage(
+    question.message,
+    { modal: true, detail: question.detail },
+    question.accept,
+  );
+
+  return answer === question.accept;
+}
+
+/**
+ * Offer the personality presets in the editor's own picker.
+ *
+ * The label is the preset the engine names, so the reader picks the value that
+ * is sent rather than a translation of it. Dismissing the picker is `undefined`.
+ *
+ * @param presets the presets the engine offers
+ * @returns the picked preset, or `undefined` when the reader cancelled
+ */
+async function pickAgentPreset(
+  presets: readonly AgentPersonalityPreset[],
+): Promise<AgentPersonalityPreset | undefined> {
+  const items = presets.map((preset) => ({ label: preset, preset }));
+  const picked = await vscode.window.showQuickPick(items, {
+    placeHolder: "Choose an agent personality preset",
+  });
+
+  return picked?.preset;
+}
 
 /**
  * The core child this activation started, and where its token went.
@@ -513,6 +685,10 @@ export function activate(context: vscode.ExtensionContext): void {
     onAction: (action) => {
       handlePanelAction(action);
     },
+    // A page's command runs go to the one composed dispatcher this activation
+    // builds, read lazily: the dispatcher is built below, and reading it at link
+    // creation is what keeps a panel opened later from binding an older one.
+    conversationCommands: () => panelCommandDispatch,
     editor: panelActionEditor,
   });
 
@@ -596,6 +772,89 @@ export function activate(context: vscode.ExtensionContext): void {
     unavailable: workspace.showUnavailable,
     log,
   });
+
+  // The session verbs reach every surface through this one object: the palette
+  // entry above is the create seam, the tree's write verbs are the same actions
+  // instance, and the panel's command channel reads the panel half through the
+  // accessor below. Building it once is what keeps a repeated trigger one run.
+  sessionDispatcher = createWorkspaceSessionCommandWiring({
+    runtime: controller.workspace,
+    actions: workspace.actions,
+    scopes: workspace.scopes,
+    commands,
+    locale: vscode.env.language,
+    log: (code, fields) => log.event(code, fields),
+  });
+  sessionPanelDispatch = createSessionPanelDispatch(sessionDispatcher, controller.workspace);
+
+  // The agent verbs are bound to the same workspace runtime the session verbs
+  // read: the owner's connection fence, the preference file this activation
+  // owns, and the child's own settings/session wire. The native ports are the
+  // editor's surfaces, which only this file may bind.
+  agentCommandAssembly = createAgentCommandAssembly({
+    source: controller.workspace,
+    preferences: controller.prefs,
+    sessionRequest: (home, payload) => controller.workspace.sessionRequest(home, payload),
+    onFrame: (listener) =>
+      controller.workspace.onFrame((frame, connection) => listener(frame, connection)),
+    confirm: confirmAgentCommand,
+    pickPreset: pickAgentPreset,
+    // The toolset control lives in this shell's settings page; opening it is the
+    // one "show me that setting" act this build has. A bare `/agent toolset` is
+    // the locating form, so it opens the page at the field the command names --
+    // the same section-and-field address the context commands use -- instead of
+    // the page's first view.
+    focus: () => {
+      controller.open("settings", { section: "execution", field: "toolset" });
+    },
+    // A confirmed agent write changes a row the sidebar and the agent picker
+    // draw. Reading both again is the shell's existing refresh, not a new event.
+    refresh: () => {
+      void workspace.scopes.selection.refresh().catch((error: unknown) => {
+        log.failure("AGENT_COMMAND_REFRESH_FAILED", error);
+      });
+      void workspace.scopes.navigation.refresh().catch((error: unknown) => {
+        log.failure("AGENT_COMMAND_REFRESH_FAILED", error);
+      });
+    },
+    log: (code, fields) => log.event(code, fields),
+  });
+
+  // The maintenance verbs are the third path owner. They read the same live
+  // runtime, the same child session wire and the same frame pipe as the agent
+  // verbs -- doctor, reflect and recompile are the child's own commands -- and
+  // the editor's modal confirms a recompile before anything is sent. The wiring
+  // is built before the channel is composed so the channel can read it lazily.
+  maintenanceCommandWiring = createMaintenanceCommandWiring({
+    source: controller.workspace,
+    sessionRequest: (home, payload) => controller.workspace.sessionRequest(home, payload),
+    onFrame: (listener) =>
+      controller.workspace.onFrame((frame, connection) => listener(frame, connection)),
+    confirm: confirmMaintenanceRecompile,
+    // Doctor's answer is the injected turn the conversation feed already draws;
+    // re-reading the shell's own lists is how a surface holding them sees a row
+    // that moved. It never fabricates a message.
+    refresh: () => {
+      void workspace.scopes.selection.refresh().catch((error: unknown) => {
+        log.failure("MAINTENANCE_COMMAND_REFRESH_FAILED", error);
+      });
+      void workspace.scopes.navigation.refresh().catch((error: unknown) => {
+        log.failure("MAINTENANCE_COMMAND_REFRESH_FAILED", error);
+      });
+    },
+    log: (code, fields) => log.event(code, fields),
+  });
+
+  // One channel, three owners, then the composer's own unknown refusal:
+  // agent -> session -> maintenance -> unknown. The session and maintenance
+  // owners are readers, so a panel link created before activation finished
+  // still reaches what is built here.
+  panelCommandDispatch = createPanelCommandChain({
+    agent: agentCommandAssembly.dispatch,
+    session: sessionPanelCommands,
+    maintenance: maintenancePanelCommands,
+  });
+
   const tree = createConversationTree({
     navigation: workspace.scopes.navigation,
     pins: workspace.pins,
@@ -626,6 +885,8 @@ export function activate(context: vscode.ExtensionContext): void {
     firstConversation,
     ...tree.disposables,
     ...treeCommands,
+    ...(agentCommandAssembly === undefined ? [] : [agentCommandAssembly]),
+    ...(maintenanceCommandWiring === undefined ? [] : [maintenanceCommandWiring]),
   );
 }
 
@@ -651,6 +912,13 @@ export async function deactivate(): Promise<void> {
   const dir = tokenDir;
 
   panelOpener = undefined;
+  sessionDispatcher = undefined;
+  sessionPanelDispatch = undefined;
+  agentCommandAssembly?.dispose();
+  agentCommandAssembly = undefined;
+  maintenanceCommandWiring?.dispose();
+  maintenanceCommandWiring = undefined;
+  panelCommandDispatch = undefined;
   coreHost = undefined;
   tokenDir = undefined;
 

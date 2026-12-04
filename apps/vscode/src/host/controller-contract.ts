@@ -19,6 +19,7 @@ import type { PanelHost, PanelLinkFactory } from "./panel.js";
 import type { PanelPrefsStore } from "./prefs.js";
 import type { StatusBar, StatusState } from "./status.js";
 import type { SettingsNativeSettingKey } from "../shared/settings-panel.js";
+import type { PanelCommandDispatch } from "../shared/panel-command-messages.js";
 
 /** One resolved engine, as the success arm of the resolver reports it. */
 export type FoundEngine = Extract<EngineResolution, { ok: true }>;
@@ -167,6 +168,7 @@ export interface ControllerOptions {
    * a button that does nothing.
    */
   readonly onAction?: (action: string) => void;
+  readonly conversationCommands?: () => PanelCommandDispatch | undefined;
   /** Test seam: the pipe to the child. Defaults to the real forked child. */
   readonly core?: CoreHost;
 }
