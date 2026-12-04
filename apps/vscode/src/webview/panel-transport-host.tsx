@@ -50,6 +50,7 @@ import type { CommandReply } from "@haruyuki/core";
 
 import { classifyReloadReply } from "../shared/reload-result.js";
 import { webviewApi } from "./bridge.js";
+import { createPanelCommands } from "./panel-commands.js";
 import { createPanelCompaction } from "./panel-compaction.js";
 import { createPanelContextLimit } from "./panel-context-limit.js";
 import { createPanelContextPending } from "./panel-context-pending.js";
@@ -384,6 +385,27 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
 
   useEffect(() => () => contextLimit?.dispose(), [contextLimit]);
 
+  /**
+   * This document's command channel, once the host resolved a binding.
+   *
+   * Built per binding rather than per document for the same reason as the model
+   * control: a command run belongs to the pair it was issued against, so a reply
+   * that arrives after the reader switched away is dropped instead of settling an
+   * ask made on the new pair. With no binding there is no channel, and the page
+   * then reports that the action is not wired here rather than sending it under a
+   * target this page cannot name.
+   */
+  const panelCommands = useMemo(() => {
+    if (agentId === null || props.conversationId === null) return undefined;
+
+    return createPanelCommands({
+      post: postRaw,
+      scope: { agentId, conversationId: props.conversationId },
+    });
+  }, [agentId, props.conversationId]);
+
+  useEffect(() => () => panelCommands?.dispose(), [panelCommands]);
+
   useEffect(() => {
     // The answer to a send, or to a draft read. One listener for both because a
     // panel has one page and the kinds do not overlap. Compaction replies are
@@ -408,6 +430,11 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
       // The context-window family does the same; a message of either family is
       // ignored by the other.
       contextLimit?.receive(data);
+
+      // A command's answer names the ask it settles, and the reader refuses the
+      // kinds that are not this family. Offered here rather than routed by the
+      // bridge: the envelope it knows belongs to commands the page cannot build.
+      panelCommands?.receive(data);
 
       if (
         kind === "conversation.model.result" ||
@@ -501,7 +528,7 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
     return () => {
       globalThis.removeEventListener?.("message", onMessage);
     };
-  }, [compaction, contextLimit, contextPending, model, share]);
+  }, [compaction, contextLimit, contextPending, model, panelCommands, share]);
 
   useEffect(() => () => compaction.dispose(), [compaction]);
 
@@ -713,6 +740,7 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
       ...(model === undefined ? {} : { model: model.transport }),
       ...(contextPending === undefined ? {} : { contextPending: contextPending.transport }),
       ...(contextLimit === undefined ? {} : { contextLimit: contextLimit.transport }),
+      ...(panelCommands === undefined ? {} : { commands: panelCommands.transport }),
       ...(files === undefined ? {} : { files }),
       liveDrafts: true,
     }),
@@ -728,6 +756,7 @@ export function PanelTransportHost(props: PanelTransportHostProps): ReactElement
       model,
       contextPending,
       contextLimit,
+      panelCommands,
       files,
     ],
   );

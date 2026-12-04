@@ -29,9 +29,14 @@
  */
 
 import { readMessageAttachments } from "@haruyuki/core";
-import type { ConversationTarget, MessageAttachments } from "@haruyuki/core";
+import type { CommandReply, ConversationTarget, MessageAttachments } from "@haruyuki/core";
 import type { PageId, SendOutcome } from "@haruyuki/ui";
 
+import {
+  panelCommandReplyMessage,
+  readPanelCommandRun,
+  type PanelCommandDispatch,
+} from "../shared/panel-command-messages.js";
 import {
   authorizeReload,
   createCommandPath,
@@ -92,6 +97,15 @@ export interface PageLinkDeps {
   readonly rememberStatus: (message: StatusMessage) => void;
   /** The actions a page's button can ask for. */
   readonly handleAction: (action: string) => void;
+  /**
+   * The one dispatcher for the command actions a page may run.
+   *
+   * Injected by the composition root, which owns the session verbs and the
+   * settings routes: this module checks the binding and the action whitelist, and
+   * the dispatcher does the work. Absent means this build has no action route, and
+   * every ask is refused with a sentence rather than left waiting.
+   */
+  readonly commands?: PanelCommandDispatch;
   /**
    * The chat half: send one message, stop a turn, and the draft it is typing.
    *
@@ -240,6 +254,15 @@ export function createPageLink(
   >();
 
   let closed = false;
+
+  /**
+   * The command actions this document has in flight, by its own nonce.
+   *
+   * Per link, not per host: an ask belongs to the document that made it, and a
+   * second document of the same page mints its own nonces. The set is also what
+   * refuses a repeated id before it could run an action twice.
+   */
+  const runningCommands = new Set<string>();
 
   const pathLog = (code: string, detail?: Record<string, unknown>): void => {
     deps.log.event(code, detail);
@@ -602,6 +625,142 @@ export function createPageLink(
   }
 
   /**
+   * Run one action a page asked for, if this link can vouch for it.
+   *
+   * The order is the whole point: the action whitelist and the binding are
+   * checked before the dispatcher is reached, so a page that names an action it
+   * may not carry, or a conversation this document is not showing, is answered
+   * with a refusal instead of being passed on. The binding is this link's own --
+   * read from the feed that resolved it -- never the pair the message carries,
+   * because those are the page's claim rather than an identity.
+   *
+   * A repeated nonce is refused too: one id, one answer, or the page's pending
+   * table would hold two asks no answer could ever be matched to.
+   *
+   * @param raw one inbound message
+   * @returns whether this message belonged to the command family
+   */
+  function runPanelCommand(raw: unknown): boolean {
+    const reading = readPanelCommandRun(raw);
+
+    if (reading === null) return false;
+
+    /** Answer one ask, unless this document was closed while it ran. */
+    function answer(nonce: string, bindingNonce: string, reply: CommandReply): void {
+      if (closed) return;
+
+      try {
+        post(panelCommandReplyMessage(nonce, bindingNonce, reply));
+      } catch {
+        // A disposed panel is the normal case here: the answer is already lost,
+        // and this is a log line rather than a rejection nobody would handle.
+        pathLog("HOST_WEBVIEW_POST_FAILED", { label: "command.run.reply" });
+      }
+    }
+
+    if (!reading.ok) {
+      // Refused on names the page gave this side, so the page can settle that
+      // ask. A message with no usable nonce has nobody to answer; the log line
+      // is the record.
+      if (reading.nonce !== null && reading.bindingNonce !== null) {
+        answer(reading.nonce, reading.bindingNonce, {
+          ok: false,
+          code: "REJECTED",
+          detail: reading.reason,
+        });
+      }
+
+      pathLog("HOST_COMMAND_RUN_REFUSED", { reason: reading.reason });
+
+      return true;
+    }
+
+    const run = reading.run;
+    const dispatch = deps.commands;
+    const target = deps.conversation.identity;
+
+    if (dispatch === undefined) {
+      answer(run.nonce, run.bindingNonce, {
+        ok: false,
+        code: "REJECTED",
+        detail: "this build has no dispatcher for panel commands",
+      });
+
+      return true;
+    }
+
+    if (target === null) {
+      answer(run.nonce, run.bindingNonce, {
+        ok: false,
+        code: "REJECTED",
+        detail: "the panel's conversation has not been confirmed, so its command cannot be checked",
+      });
+
+      return true;
+    }
+
+    // The one rule a browser document may not decide for itself: the target is
+    // the pair this link resolved, so an ask naming anything else is refused
+    // rather than retargeted. No dispatcher is reached in that case.
+    if (target.agentId !== run.agentId || target.conversationId !== run.conversationId) {
+      answer(run.nonce, run.bindingNonce, {
+        ok: false,
+        code: "REJECTED",
+        detail: "the command named a conversation this panel is not showing",
+      });
+
+      return true;
+    }
+
+    if (runningCommands.has(run.nonce)) {
+      answer(run.nonce, run.bindingNonce, {
+        ok: false,
+        code: "REJECTED",
+        detail: "this command run is already in flight",
+      });
+
+      return true;
+    }
+
+    runningCommands.add(run.nonce);
+
+    let settled: Promise<CommandReply>;
+
+    try {
+      settled = dispatch.run(
+        { agentId: run.agentId, conversationId: run.conversationId },
+        run.path,
+        run.args,
+      );
+    } catch (error) {
+      // The dispatcher contract answers a failure arm rather than rejecting; if
+      // that ever regresses, the page still gets an answer instead of a wait.
+      settled = Promise.resolve({
+        ok: false,
+        code: "NOT_CONNECTED",
+        detail: describeCommandError(error),
+      });
+    }
+
+    void settled.then(
+      (reply) => {
+        runningCommands.delete(run.nonce);
+        answer(run.nonce, run.bindingNonce, reply);
+      },
+      () => {
+        runningCommands.delete(run.nonce);
+        answer(run.nonce, run.bindingNonce, {
+          ok: false,
+          code: "NOT_CONNECTED",
+          detail: "the command dispatcher did not answer",
+        });
+      },
+    );
+
+    return true;
+  }
+
+  /**
    * Decide whether this document sends the reload it just asked for.
    *
    * One attempt per conversation, across every document showing it. The decision
@@ -676,6 +835,11 @@ export function createPageLink(
       // A press that loses that decision must not reach the command path: letting
       // it through and refusing afterwards would have already sent the command.
       if (claimReload(raw)) return;
+
+      // The command action family decides its own refusal: a document that asked
+      // for an action this link cannot vouch for is answered here, before the
+      // command path could claim the message.
+      if (runPanelCommand(raw)) return;
 
       // The command path answers `ignored` for the message families it does not
       // own instead of refusing them, which is what leaves the rest to the
@@ -761,6 +925,11 @@ export function createPageLink(
 
       attempts.clear();
 
+      // The actions this document started have no document left to hear their
+      // answers, so the ids are dropped rather than left to refuse a later ask
+      // that happens to mint the same name.
+      runningCommands.clear();
+
       // This document's own entry, and only while it is still the one holding
       // the slot: a replace installs the successor before the predecessor lets
       // go, and a stale handle must not unregister the live one.
@@ -804,4 +973,14 @@ export function createPageLink(
   if (settled !== null) deps.statusPosters.post(settled);
 
   return handle;
+}
+
+/**
+ * Render a thrown dispatcher value as the detail of a failure arm.
+ *
+ * @param value whatever the dispatcher threw
+ * @returns its message when it is an `Error`, else its rendering
+ */
+function describeCommandError(value: unknown): string {
+  return value instanceof Error ? value.message : String(value);
 }
