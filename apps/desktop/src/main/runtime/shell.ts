@@ -48,6 +48,7 @@ import {
 } from "./conversation-start.js";
 import { openLogsDirectory } from "./log.js";
 import * as draftHome from "./draft-home-runtime.js";
+import { desktopClearSupport } from "./clear-support.js";
 import {
   HomeSettings,
   homeSwitchDetail,
@@ -244,7 +245,14 @@ export class RuntimeController implements RuntimeChannelHost {
     // that took it would have nothing to ask history about and no second reason to ask
     // again, so it waits here instead of polling for a second ready.
     if (this.settling !== null) await this.settling;
-    return { ...this.statusValue, ...draftHome.draftHomeStatusField() };
+    return {
+      ...this.statusValue,
+      ...draftHome.draftHomeStatusField(),
+      // Re-decided here as well as at the ready edge: the engine a window asks
+      // about now is the one that is live now, and a socket that dropped or came
+      // back since the last edge must not be answered from the old snapshot.
+      ...desktopClearSupport(this.host),
+    };
   }
 
   /** @returns whether the log directory opened */
@@ -632,6 +640,7 @@ export class RuntimeController implements RuntimeChannelHost {
       appVersion: this.deps.appVersion,
       source: this.source,
       ...(this.engineVersion === undefined ? {} : { engineVersion: this.engineVersion }),
+      ...desktopClearSupport(this.host),
     };
     pushStatus(this.deps.window, { ...this.statusValue, ...draftHome.draftHomeStatusField() });
   }
@@ -645,6 +654,7 @@ export class RuntimeController implements RuntimeChannelHost {
       ...(this.engineVersion === undefined ? {} : { engineVersion: this.engineVersion }),
       ...(externalNotice === undefined ? {} : { externalNotice }),
       conversation: currentShellConversation(),
+      ...desktopClearSupport(this.host),
     };
   }
 

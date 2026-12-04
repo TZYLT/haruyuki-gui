@@ -40,6 +40,7 @@ import {
   type RuntimeResetResult,
 } from "../shared/runtime-channels.js";
 import { DIAGNOSTICS_CHANNELS } from "../shared/bridge.js";
+import { clearSupportOfStatus, publishClearSupport } from "./clear-support-store.js";
 import { HomeConflictPage } from "./home-conflict-page.js";
 import { RuntimeErrorPage } from "./runtime-error.js";
 import { asRuntimeFailure, isRuntimeLogResult } from "./runtime-values.js";
@@ -130,7 +131,13 @@ export function RuntimeGate({
           // "nothing usable" answer: the gate then treats the runtime as not up and
           // the watch asks again, which is the safe direction for a window that
           // cannot tell what the engine is doing.
-          const wait = gate.applyStatus(readRuntimeStatus(value) ?? undefined);
+          const status = readRuntimeStatus(value) ?? undefined;
+
+          // The status also carries the `/clear` proof; the command surface reads
+          // it from the store rather than from this component.
+          publishClearSupport(clearSupportOfStatus(status));
+
+          const wait = gate.applyStatus(status);
 
           if (wait !== false) schedule(wait);
         })
@@ -187,6 +194,8 @@ export function RuntimeGate({
       if (next === null) return;
 
       gate.applyStatus(next);
+
+      publishClearSupport(clearSupportOfStatus(next));
 
       if (pushNeedsPoll(next)) schedule(WATCH_INTERVAL_MS);
     });

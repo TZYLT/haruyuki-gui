@@ -97,6 +97,18 @@ export type RuntimeStatus =
        * whatever it already had instead of clearing a pair it was given earlier.
        */
       readonly conversation?: RuntimeConversation | null;
+      /**
+       * Whether `/clear` may run this shell's create-and-open path right now.
+       *
+       * Read-only and derived: the main process decides it from the engine's own
+       * handshake, and the renderer never re-derives it. Absent means no decision
+       * was published yet, which is not permission -- the command stays
+       * unavailable, exactly as it does on an engine that failed the proof.
+       */
+      readonly clearSupport?: {
+        readonly supported: boolean;
+        readonly reason: string | null;
+      };
     }
   | {
       readonly phase: "failed";
