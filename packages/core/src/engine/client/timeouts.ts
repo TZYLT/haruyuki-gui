@@ -175,6 +175,7 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
    */
   "agent.create": "normal",
   "agent.createPreset": "normal",
+  "agent.personalityApply": "normal",
   "agent.delete": "normal",
   "agent.get": "fast",
   "agent.list": "fast",

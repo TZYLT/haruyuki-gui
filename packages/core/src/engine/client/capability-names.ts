@@ -233,11 +233,13 @@ export const CONVERSATION_ACTION_CAPABILITIES = {
 export const SETTINGS_ROUTE_CAPABILITIES: ReadonlySet<CapabilityName> = new Set<CapabilityName>([
   "agent.create",
   "agent.createPreset",
+  "agent.personalityApply",
   // Mutating another agent is an explicit settings action. These are blocked on
   // the generic channel; the main process keeps its own compensating delete,
   // which goes through the dispatcher rather than this renderer-facing gate.
   "agent.delete",
   "agent.secretApply",
+  "agent.secretList",
   "agent.update",
   // The hidden-record identity proof. Normal history reads `message.list` and
   // `conversation.list` directly; only the hidden transcript needs this

@@ -233,6 +233,12 @@ export type {
   ProviderSummary,
   ProviderTarget,
 } from "./provider-settings";
+export { createAgentAdvancedSettings } from "./agent-advanced-settings";
+export type {
+  AgentAdvancedFailure,
+  AgentAdvancedSettingsActions,
+  AgentAdvancedSettingsPorts,
+} from "./agent-advanced-settings";
 
 /**
  * The catalogue's context window: the last of the three denominator layers.
