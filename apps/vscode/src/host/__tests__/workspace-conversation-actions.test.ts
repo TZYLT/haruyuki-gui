@@ -13,13 +13,21 @@
  * One case crosses the host-to-child seam: every call is narrowed by the real
  * `narrowCommandCall` before the scripted engine answers, so the payload this
  * module builds is also the payload the child would accept.
+ *
+ * The row-menu cases press the commands the extension registers, with the real
+ * verbs, and assert what the user sees; the creation cases prove a stamped pair
+ * is accepted by these verbs at once.
  */
 
-import { describe, expect, it } from "vitest";
+import { conversationTreeEditor } from "./support/conversation-tree-editor.js";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 
 import { narrowCommandCall } from "../../core/ipc.js";
+import { COMMAND_FORK_CONVERSATION, COMMAND_RENAME_CONVERSATION } from "../../shared/channels.js";
+import type { ConversationTreeRow } from "../conversation-tree.js";
 import {
   BUILT_IN_CONVERSATION_ID,
   DELETE_CONVERSATION,
@@ -31,10 +39,17 @@ import {
   type ScopedConversationTarget,
 } from "../workspace-conversation-action-io.js";
 import {
+  conversationTarget,
   createConversationActions,
   createdTarget,
   type ConversationActions,
 } from "../workspace-conversation-actions.js";
+import type { WorkspaceConversationNavigation } from "../workspace-conversation-navigation.js";
+import { createWorkspaceConversationPins } from "../workspace-conversation-pins.js";
+import { createConversationTreeCommands } from "../workspace-conversation-tree-commands.js";
+
+/** The editor double the row-menu cases drive. */
+const editor = conversationTreeEditor();
 
 /** The home and generation every target in this suite was listed under. */
 const HOME = "/homes/current";
@@ -641,5 +656,339 @@ describe("the host-to-child seam", () => {
       body: { summary: "New title" },
     });
     expect(narrowed[0]?.runtime).toBeUndefined();
+  });
+});
+
+describe("conversation targets", () => {
+  it("writes nothing for a row read in another engine home", async () => {
+    const h = harness({});
+
+    expect(await h.actions.rename(target({ home: "/homes/other" }), "New title")).toMatchObject({
+      ok: false,
+      code: "TARGET_STALE",
+    });
+    expect(await h.actions.fork(target({ home: "/homes/other" }))).toMatchObject({
+      ok: false,
+      code: "TARGET_STALE",
+    });
+    expect(h.calls).toEqual([]);
+  });
+
+  it("refuses a reference with no id before asking the engine", async () => {
+    const h = harness({});
+
+    expect(await h.actions.rename(target({ conversationId: "" }), "New title")).toMatchObject({
+      ok: false,
+      code: "BAD_REQUEST",
+    });
+    expect(await h.actions.fork(target({ agentId: "" }))).toMatchObject({
+      ok: false,
+      code: "BAD_REQUEST",
+    });
+    expect(h.calls).toEqual([]);
+  });
+
+  it("asks no verb while the child is not connected", async () => {
+    const h = harness({});
+
+    h.connection.phase = "disconnected";
+
+    expect(await h.actions.rename(target(), "New title")).toMatchObject({
+      ok: false,
+      code: "DISCONNECTED",
+      recovery: { action: "reconnect-then-read" },
+    });
+    expect(await h.actions.fork(target())).toMatchObject({ ok: false, code: "DISCONNECTED" });
+    expect(h.calls).toEqual([]);
+  });
+});
+
+describe("conversation rename read back", () => {
+  it("refuses a record read back under another agent", async () => {
+    const h = harness({
+      [UPDATE_CONVERSATION]: () => answered({}),
+      [READ_CONVERSATION]: () =>
+        answered({ conversation: { id: "conv-1", agent_id: "agent-2", summary: "New title" } }),
+    });
+
+    const result = await h.actions.rename(target(), "New title");
+
+    expect(result).toMatchObject({ ok: false, code: "WRONG_AGENT" });
+    expect(h.sequence()).toEqual([UPDATE_CONVERSATION, READ_CONVERSATION]);
+  });
+
+  it("reports an unproven rename when the title did not move", async () => {
+    const h = harness({
+      [UPDATE_CONVERSATION]: () => answered({}),
+      [READ_CONVERSATION]: () => record({ summary: "Old title" }),
+    });
+
+    const result = await h.actions.rename(target(), "New title");
+
+    expect(result).toMatchObject({ ok: false, code: "UNKNOWN", recovery: { action: "retry" } });
+  });
+});
+
+describe("one write per conversation", () => {
+  it("shares one rename between two identical submissions", async () => {
+    const h = harness({
+      [UPDATE_CONVERSATION]: () => answered({}),
+      [READ_CONVERSATION]: () => record({ summary: "Same title" }),
+    });
+
+    const [first, second] = await Promise.all([
+      h.actions.rename(target(), "Same title"),
+      h.actions.rename(target(), "Same title"),
+    ]);
+
+    expect(first).toMatchObject({ ok: true, code: "RENAMED" });
+    expect(second).toMatchObject({ ok: true, code: "RENAMED" });
+    expect(h.sequence()).toEqual([UPDATE_CONVERSATION, READ_CONVERSATION]);
+  });
+
+  it("refuses a second rename with another title while one runs", async () => {
+    const h = harness({
+      [UPDATE_CONVERSATION]: () => answered({}),
+      [READ_CONVERSATION]: () => record({ summary: "First title" }),
+    });
+
+    const first = h.actions.rename(target(), "First title");
+    const second = await h.actions.rename(target(), "Second title");
+
+    expect(second).toMatchObject({ ok: false, code: "BUSY", recovery: { action: "retry" } });
+    expect(await first).toMatchObject({ ok: true, code: "RENAMED" });
+    expect(h.sequence()).toEqual([UPDATE_CONVERSATION, READ_CONVERSATION]);
+  });
+});
+
+describe("the built-in conversation rename", () => {
+  it("reads the agent, then proves the title from the update answer", async () => {
+    const h = harness({
+      [READ_AGENT]: () => answered({ agent: { id: "agent-1" } }),
+      [UPDATE_CONVERSATION]: () =>
+        answered({
+          conversation: {
+            id: BUILT_IN_CONVERSATION_ID,
+            agent_id: "agent-1",
+            summary: "Agent chat",
+          },
+        }),
+    });
+
+    const result = await h.actions.rename(
+      target({ conversationId: BUILT_IN_CONVERSATION_ID }),
+      "Agent chat",
+    );
+
+    expect(result).toMatchObject({ ok: true, code: "RENAMED", title: "Agent chat", stale: false });
+    expect(h.sequence()).toEqual([READ_AGENT, UPDATE_CONVERSATION]);
+    expect(bodyOf(h, UPDATE_CONVERSATION)).toEqual({
+      conversation_id: BUILT_IN_CONVERSATION_ID,
+      body: { summary: "Agent chat" },
+    });
+  });
+
+  it("refuses an agent read that names another agent", async () => {
+    const h = harness({ [READ_AGENT]: () => answered({ agent: { id: "agent-2" } }) });
+
+    const result = await h.actions.rename(
+      target({ conversationId: BUILT_IN_CONVERSATION_ID }),
+      "Agent chat",
+    );
+
+    expect(result).toMatchObject({ ok: false, code: "WRONG_AGENT" });
+    expect(h.callsFor(UPDATE_CONVERSATION)).toEqual([]);
+  });
+
+  it("explains the engine's refusal instead of a generic error", async () => {
+    const h = harness({
+      [READ_AGENT]: () => answered({ agent: { id: "agent-1" } }),
+      [UPDATE_CONVERSATION]: () => refused("the primary conversation has no editable title"),
+    });
+
+    const result = await h.actions.rename(
+      target({ conversationId: BUILT_IN_CONVERSATION_ID }),
+      "Agent chat",
+    );
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: "DEFAULT_CONVERSATION",
+      engineText: "the primary conversation has no editable title",
+    });
+  });
+});
+
+describe("the creation contract", () => {
+  it("stamps the connection that answered the create, not the one a click started under", async () => {
+    const h = harness({
+      [UPDATE_CONVERSATION]: () => answered({}),
+      [READ_CONVERSATION]: () => record({ id: "conv-new", summary: "First title" }),
+    });
+    const before = conversationTarget(h.connection, {
+      agentId: "agent-1",
+      conversationId: "conv-new",
+    });
+
+    // The child restarted while the create answer travelled: the id belongs to
+    // the connection that answered it, not the one the click started under.
+    h.connection.generation += 1;
+
+    const created = createdTarget(h.runtime, { agentId: "agent-1", conversationId: "conv-new" });
+
+    expect(created.scope).toEqual({ home: HOME, generation: GENERATION + 1 });
+    expect(await h.actions.rename(before, "First title")).toMatchObject({
+      ok: false,
+      code: "TARGET_STALE",
+    });
+    expect(h.calls).toEqual([]);
+
+    const renamed = await h.actions.rename(created, "First title");
+
+    expect(renamed).toMatchObject({ ok: true, code: "RENAMED", stale: false, target: created });
+    expect(bodyOf(h, UPDATE_CONVERSATION)).toEqual({
+      conversation_id: "conv-new",
+      body: { summary: "First title" },
+    });
+  });
+
+  it("forks a conversation the create answer named", async () => {
+    const h = harness({
+      [FORK_CONVERSATION]: () => answered({ conversation: { id: "conv-child" } }),
+      [READ_CONVERSATION]: () =>
+        answered({ conversation: { id: "conv-child", agent_id: "agent-1" } }),
+    });
+    const created = createdTarget(h.runtime, { agentId: "agent-1", conversationId: "conv-new" });
+
+    const result = await h.actions.fork(created);
+
+    expect(result).toMatchObject({
+      ok: true,
+      code: "FORKED",
+      parent: created,
+      conversation: { agentId: "agent-1", conversationId: "conv-child", scope: created.scope },
+    });
+    expect(bodyOf(h, FORK_CONVERSATION)).toEqual({ conversation_id: "conv-new" });
+  });
+});
+
+describe("the row menu entry", () => {
+  /** The row every case in this block acts on, as the real tree would draw it. */
+  const row: ConversationTreeRow = {
+    scope: { home: HOME, agentId: "agent-1" },
+    agentId: "agent-1",
+    conversationId: "conv-1",
+    generation: GENERATION,
+    title: "Old title",
+    pinned: false,
+    legacy: false,
+  };
+  const opened: { dispose(): void }[] = [];
+
+  beforeEach(() => {
+    editor.reset();
+  });
+
+  afterEach(() => {
+    for (const disposable of opened) disposable.dispose();
+
+    opened.length = 0;
+  });
+
+  /**
+   * Build the registered row-menu commands over the scripted engine.
+   *
+   * @param h the verbs under test
+   * @returns what the tree was told to draw, and how often the list was re-read
+   */
+  function menu(h: Harness): { applied: string[]; refreshes: () => number } {
+    const applied: string[] = [];
+    let refreshes = 0;
+    const commands = createConversationTreeCommands({
+      tree: {
+        rowOf: (argument) => (argument === row ? row : null),
+        applyTitle: (_row, title) => {
+          applied.push(title);
+        },
+      },
+      pins: createWorkspaceConversationPins({
+        storage: { load: () => undefined, save: () => undefined },
+      }),
+      actions: h.actions,
+      navigation: {
+        state: () => ({ generation: GENERATION }),
+        refresh: async () => {
+          refreshes += 1;
+
+          return { kind: "exhausted" as const };
+        },
+      } as unknown as WorkspaceConversationNavigation,
+      connection: () => h.runtime.connection(),
+      locale: "en",
+    });
+
+    opened.push(...commands);
+
+    return { applied, refreshes: () => refreshes };
+  }
+
+  /** Press one registered command as the row menu would. */
+  async function press(commandId: string): Promise<void> {
+    const handler = editor.handlers.get(commandId);
+
+    expect(handler).toBeDefined();
+
+    await handler?.(row);
+  }
+
+  it("draws the title the rename read back", async () => {
+    const h = harness({
+      [UPDATE_CONVERSATION]: () => answered({}),
+      [READ_CONVERSATION]: () => record({ summary: "Renamed" }),
+    });
+    const { applied } = menu(h);
+
+    editor.input = "Renamed";
+
+    await press(COMMAND_RENAME_CONVERSATION);
+
+    expect(applied).toEqual(["Renamed"]);
+    expect(editor.errors).toEqual([]);
+    expect(bodyOf(h, UPDATE_CONVERSATION)).toEqual({
+      conversation_id: "conv-1",
+      body: { summary: "Renamed" },
+    });
+  });
+
+  it("keeps the row and offers a retry when the title could not be proved", async () => {
+    const h = harness({
+      [UPDATE_CONVERSATION]: () => answered({}),
+      [READ_CONVERSATION]: () => record({ summary: "Old title" }),
+    });
+    const { applied } = menu(h);
+
+    editor.input = "Renamed";
+
+    await press(COMMAND_RENAME_CONVERSATION);
+
+    expect(applied).toEqual([]);
+    expect(editor.errors).toHaveLength(1);
+    expect(editor.errors[0]?.items).toHaveLength(1);
+    expect(h.sequence()).toEqual([UPDATE_CONVERSATION, READ_CONVERSATION]);
+  });
+
+  it("re-reads the list after a fork", async () => {
+    const h = harness({
+      [FORK_CONVERSATION]: () => answered({ conversation: { id: "conv-child" } }),
+      [READ_CONVERSATION]: () =>
+        answered({ conversation: { id: "conv-child", agent_id: "agent-1" } }),
+    });
+    const { applied, refreshes } = menu(h);
+
+    await press(COMMAND_FORK_CONVERSATION);
+
+    expect(applied).toEqual([]);
+    expect(refreshes()).toBe(1);
+    expect(h.sequence()).toEqual([FORK_CONVERSATION, READ_CONVERSATION]);
   });
 });
