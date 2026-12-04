@@ -197,6 +197,18 @@ describe("the reload availability store", () => {
     expect(store.get().generation).toBe(afterFirst);
   });
 
+  it("publishes a new connection even when reload stays available", () => {
+    const { store } = createWatched();
+    store.receive(viewFrame({ value: "supported", revision: 4, epoch: 3 }));
+
+    const subscriber = vi.fn();
+    store.subscribe(subscriber);
+    store.receive(viewFrame({ value: "supported", revision: 1, epoch: 4 }));
+
+    expect(store.get()).toMatchObject({ availability: "supported", epoch: 4 });
+    expect(subscriber).toHaveBeenCalledTimes(1);
+  });
+
   it("notifies subscribers when the reading moves", () => {
     const { store } = createWatched();
     const listener = vi.fn();

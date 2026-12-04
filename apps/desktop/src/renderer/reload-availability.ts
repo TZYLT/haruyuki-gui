@@ -59,6 +59,8 @@ export type ReloadAvailability = "unknown" | "supported" | "unsupported";
 export interface ReloadReading {
   /** The three-word answer; `unknown` until the first frame for this key. */
   readonly availability: ReloadAvailability;
+  /** Connection that supplied the current answer, when the frame identifies it. */
+  readonly epoch: number | null;
   /**
    * Increments on every key change and every reconnect.
    *
@@ -71,6 +73,7 @@ export interface ReloadReading {
 /** The reading before anything has been asked: nothing is known. */
 export const UNKNOWN_READING: ReloadReading = Object.freeze({
   availability: "unknown",
+  epoch: null,
   generation: 0,
 });
 
@@ -199,10 +202,7 @@ export function createReloadAvailabilityStore(
 
   /** Publish a new reading, but only when it differs. */
   function commit(next: ReloadReading): void {
-    // Compared on the availability alone: the generation is minted here, so
-    // including it in the test would make every frame look like a change and the
-    // generation would stop meaning "the answer moved".
-    if (next.availability === held.availability) return;
+    if (next.availability === held.availability && next.epoch === held.epoch) return;
 
     held = next;
 
@@ -291,7 +291,11 @@ export function createReloadAvailabilityStore(
       if (frameEpoch !== null) epoch = frameEpoch;
       seen = view.revision;
 
-      commit({ availability: next, generation: held.generation + 1 });
+      commit({
+        availability: next,
+        epoch: epoch < 0 ? null : epoch,
+        generation: held.generation + 1,
+      });
     },
 
     watch(agentId: string | null): void {
@@ -308,7 +312,7 @@ export function createReloadAvailabilityStore(
       // subscription, and the previous agent's advertisement is not this one's.
       seen = -1;
       epoch = -1;
-      commit({ availability: "unknown", generation: held.generation + 1 });
+      commit({ availability: "unknown", epoch: null, generation: held.generation + 1 });
 
       if (agentId !== null) {
         submit(frameOf("session.subscribe", options.instanceId, agentId));
@@ -325,7 +329,7 @@ export function createReloadAvailabilityStore(
       // Nothing is being watched, so nothing is known: leaving the last answer
       // in place would keep the menu offering a command for an agent this window
       // no longer follows.
-      commit({ availability: "unknown", generation: held.generation + 1 });
+      commit({ availability: "unknown", epoch: null, generation: held.generation + 1 });
 
       submit(frameOf("session.unsubscribe", options.instanceId, null));
     },

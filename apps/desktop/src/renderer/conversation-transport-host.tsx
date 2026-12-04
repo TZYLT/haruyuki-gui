@@ -54,7 +54,7 @@ import { workspaceDraftKey } from "../shared/workspace-draft-key.js";
 import { conversationModelBridge } from "./conversation-model-bridge.js";
 import { claimPane, releasePane, runReload } from "./reload-command.js";
 import { engineReady } from "./runtime-wiring.js";
-import type { ReloadAvailability, ReloadAvailabilityStore } from "./reload-availability.js";
+import { UNKNOWN_READING, type ReloadAvailabilityStore } from "./reload-availability.js";
 import { abortTurn } from "./turn-abort.js";
 
 /** One pending-prefix answer, as the page's transport carries it. */
@@ -579,13 +579,13 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
 
   // The advertisement is read through the store so a mount that happens after the
   // frame arrived draws the right menu on its first render.
-  const availability = useSyncExternalStore(
+  const reloadReading = useSyncExternalStore(
     useCallback(
       (listener: () => void) => reloadStore?.subscribe(listener) ?? ((): void => undefined),
       [reloadStore],
     ),
-    (): ReloadAvailability => reloadStore?.get().availability ?? "unknown",
-    (): ReloadAvailability => "unknown",
+    () => reloadStore?.get() ?? UNKNOWN_READING,
+    () => UNKNOWN_READING,
   );
 
   // Follow this pane's agent. The pair changing means a different runtime, whose
@@ -667,33 +667,38 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
 
   // The reload action, as the composer sees it.
   //
-  // `scopeKey` names the pair and not the token: two panes mirroring the same
-  // conversation share the shared view state the composer keeps about the action,
-  // and a token-keyed scope would make one mirror's progress invisible to the
-  // other.
+  // Panes share the same command state for a home, connection and conversation.
   const reload = useMemo<ReloadTransport | undefined>(() => {
     if (reloadStore === undefined || bridge === null) return undefined;
 
     return {
-      scopeKey: `${agentId ?? ""}\u0000${conversationId ?? ""}`,
-      availability,
-      run: (): Promise<ReloadCommandResult> => {
-        // Read at press time from the ref, and the pair from the same record: the
-        // scope posted is the claim's, so a focus change after the press cannot
-        // retarget a command that is already under way.
+      scopeKey: JSON.stringify([activation, reloadReading.epoch, agentId, conversationId]),
+      availability: reloadReading.availability,
+      run: async (): Promise<ReloadCommandResult> => {
         const held = claimRef.current;
+        const epoch = reloadStore.get().epoch;
 
-        if (held === null) {
-          return Promise.resolve({
+        if (
+          held === null ||
+          held.activation !== activation ||
+          held.agentId !== agentId ||
+          held.conversationId !== conversationId ||
+          epoch !== reloadReading.epoch
+        ) {
+          return {
             kind: "refused",
             reason: "This pane has not finished binding to its conversation.",
-          });
+          };
         }
 
-        return runReload(bridge, held);
+        const reply = await runReload(bridge, held);
+        if (claimRef.current !== held || reloadStore.get().epoch !== epoch) {
+          return { kind: "unknown" };
+        }
+        return reply;
       },
     };
-  }, [agentId, availability, bridge, conversationId, reloadStore]);
+  }, [activation, agentId, bridge, conversationId, reloadReading, reloadStore]);
 
   // The model catalogue's own window, when the page's reading names it.
   //
