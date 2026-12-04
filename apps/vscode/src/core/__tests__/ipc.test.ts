@@ -14,6 +14,7 @@ import {
   RUNTIME_FAILURE_KINDS,
   RUNTIME_PHASES,
   SECURE_OPS,
+  explicitBackendOfHandshake,
   isCommandReply,
   isCoreToHost,
   isHostToCore,
@@ -389,6 +390,45 @@ describe("narrowCoreToHost", () => {
         narrowCoreToHost({ kind: "status", phase: "failed", failure: { kind, detail: "d" } }).ok,
         kind,
       ).toBe(true);
+    }
+  });
+
+  it("carries only an explicit backend word into a status snapshot", () => {
+    for (const backend of ["local", "api", null] as const) {
+      const narrowed = narrowCoreToHost({ kind: "status", phase: "ready", backend });
+
+      expect(narrowed.ok, String(backend)).toBe(true);
+      expect(narrowed.ok && narrowed.message.kind === "status" && narrowed.message.backend).toBe(
+        backend,
+      );
+    }
+
+    // A third word is refused rather than forwarded: a host that received it
+    // could only guess, and guessing `local` is the one answer that would enable
+    // a destructive command on a backend nobody measured.
+    expect(narrowCoreToHost({ kind: "status", phase: "ready", backend: "remote" }).ok).toBe(false);
+  });
+
+  it("reads the backend only from the handshake frame itself", () => {
+    expect(explicitBackendOfHandshake({ backend: "local" })).toBe("local");
+    expect(explicitBackendOfHandshake({ backend: "api" })).toBe("api");
+
+    // The normalised field the facade keeps is not this input. A frame with no
+    // backend, a third word, or something that is not a frame all read as
+    // "nothing was said" -- never as `local`.
+    for (const raw of [
+      {},
+      { backend: undefined },
+      { backend: null },
+      { backend: "" },
+      { backend: "remote" },
+      { backend: 7 },
+      null,
+      undefined,
+      "local",
+      ["local"],
+    ]) {
+      expect(explicitBackendOfHandshake(raw), JSON.stringify(raw)).toBeNull();
     }
   });
 

@@ -27,6 +27,33 @@
 
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 
+import { isCommandReply, narrowCommandCall } from "./command-call.js";
+import { narrowStatusBackend, type CoreEngineBackend } from "./engine-backend.js";
+import {
+  describeKind,
+  isJsonValue,
+  isNonEmptyString,
+  isOptionalString,
+  isOptionalStringList,
+  isRecord,
+  oneOf,
+  refuse,
+  type NarrowResult,
+} from "./ipc-primitives.js";
+import {
+  narrowModCommandInvoke,
+  narrowModCommandReply,
+  type ModCommandInvoke,
+  type ModCommandReply,
+} from "./mod-command-messages.js";
+
+// The families live beside this file so this union stays a table of shapes rather
+// than a narrowing library; these re-exports keep the path every existing caller
+// imports from unchanged.
+export { isCommandReply, narrowCommandCall } from "./command-call.js";
+export { explicitBackendOfHandshake, type CoreEngineBackend } from "./engine-backend.js";
+export { isJsonValue, isRecord, type NarrowResult } from "./ipc-primitives.js";
+
 /**
  * Directory roots the core may write into, resolved by the host.
  *
@@ -267,7 +294,8 @@ export type HostToCore =
       readonly kind: "session.scope";
       readonly agentId: string | null;
       readonly conversationId: string | null;
-    };
+    }
+  | ModCommandInvoke;
 
 /** The three operations the shell may perform on the core's secret store. */
 export const SECURE_OPS = ["get", "set", "delete"] as const;
@@ -299,6 +327,15 @@ export type CoreToHost =
       readonly engineVersion?: string;
       readonly source?: string;
       readonly cwd?: string;
+      /**
+       * The backend the handshake named explicitly, or `null`.
+       *
+       * Captured with the connection it was read on and withdrawn with it, so a
+       * host holding the last snapshot cannot advertise a backend for a socket
+       * that has since gone. `null` is also the answer for a handshake that named
+       * no recognised word: absence and "not local" are the same refusal.
+       */
+      readonly backend?: CoreEngineBackend | null;
     }
   | { readonly kind: "log"; readonly line: string }
   /**
@@ -312,7 +349,8 @@ export type CoreToHost =
       readonly kind: "bridge.verdict";
       readonly accepted: boolean;
       readonly detail?: string;
-    };
+    }
+  | ModCommandReply;
 
 /** The status message with its tag removed: what a subscriber is handed. */
 export type CoreStatusSnapshot = Omit<Extract<CoreToHost, { kind: "status" }>, "kind">;
@@ -323,13 +361,10 @@ export type CoreFrame = Extract<CoreToHost, { kind: "frame" }>;
 /** One log message. */
 export type CoreLog = Extract<CoreToHost, { kind: "log" }>;
 
-/** A narrowed message, or the reason it was refused. Never throws. */
-export type NarrowResult<T> =
-  { readonly ok: true; readonly message: T } | { readonly ok: false; readonly reason: string };
-
 const HOST_TO_CORE_KINDS = [
   "init",
   "command.invoke",
+  "mod.command.invoke",
   "secure.request",
   "shutdown",
   "bridge.ready",
@@ -341,191 +376,12 @@ const CORE_TO_HOST_KINDS = [
   "ready",
   "frame",
   "command.reply",
+  "mod.command.reply",
   "secure.reply",
   "status",
   "log",
   "bridge.verdict",
 ] as const;
-
-/** Maximum nesting {@link isJsonValue} walks before refusing the value. */
-const JSON_DEPTH_LIMIT = 32;
-
-/** How much of an offending `kind` is quoted back in a refusal reason. */
-const KIND_QUOTE_LIMIT = 32;
-
-/**
- * Whether a value is a non-array object.
- *
- * The check is intentionally shallow: this file only decides whether a message is
- * shaped like a record, and the per-kind narrowing decides the rest.
- *
- * @param value any value, typically one that arrived from another process
- * @returns `true` for a non-null, non-array object
- */
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/**
- * Whether a value survives the child pipe unchanged.
- *
- * `undefined` is permitted (JSON.stringify drops it, and callers build optional
- * fields that way). Everything else outside JSON is refused: functions, symbols,
- * bigints, non-finite numbers, class instances, `Date`, `Map`, `Set`, `RegExp`,
- * and any cycle.
- *
- * @param value candidate payload
- * @returns `true` when `JSON.stringify` can carry the value without loss
- */
-export function isJsonValue(value: unknown): boolean {
-  return walkJsonValue(value, 0, new Set<object>());
-}
-
-/**
- * Recursion body of {@link isJsonValue}.
- *
- * @param value candidate
- * @param depth current nesting depth
- * @param ancestors objects on the current path, used to detect cycles
- * @returns whether the value is JSON-safe
- */
-function walkJsonValue(value: unknown, depth: number, ancestors: Set<object>): boolean {
-  if (value === null || value === undefined) return true;
-
-  if (depth > JSON_DEPTH_LIMIT) return false;
-
-  switch (typeof value) {
-    case "string":
-    case "boolean":
-      return true;
-    case "number":
-      return Number.isFinite(value);
-    case "object":
-      break;
-    default:
-      return false;
-  }
-
-  const object = value as object;
-
-  if (ancestors.has(object)) return false;
-
-  ancestors.add(object);
-
-  try {
-    if (Array.isArray(object)) {
-      return object.every((item) => walkJsonValue(item, depth + 1, ancestors));
-    }
-
-    const prototype: unknown = Object.getPrototypeOf(object);
-
-    // A class instance, `Date`, `Map`, `Set` or typed array: JSON would keep only
-    // its enumerable own fields and silently change what the other side reads.
-    if (prototype !== Object.prototype && prototype !== null) return false;
-
-    return Object.values(object as Record<string, unknown>).every((item) =>
-      walkJsonValue(item, depth + 1, ancestors),
-    );
-  } finally {
-    ancestors.delete(object);
-  }
-}
-
-/** @returns whether the value is a non-empty string */
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
-}
-
-/** @returns whether the value is a string or absent */
-function isOptionalString(value: unknown): value is string | undefined {
-  return value === undefined || typeof value === "string";
-}
-
-/** @returns whether the value is a list of strings, or absent */
-function isOptionalStringList(value: unknown): value is readonly string[] | undefined {
-  return (
-    value === undefined ||
-    (Array.isArray(value) && value.every((entry: unknown) => typeof entry === "string"))
-  );
-}
-
-/** @returns whether the value is one of the closed set */
-function oneOf<T extends string>(values: readonly T[], value: unknown): value is T {
-  return typeof value === "string" && (values as readonly string[]).includes(value);
-}
-
-/** @returns a short, human-readable rendering of an offending `kind` */
-function describeKind(kind: unknown): string {
-  if (typeof kind === "string") return JSON.stringify(kind.slice(0, KIND_QUOTE_LIMIT));
-  return typeof kind;
-}
-
-/** Build a refusal. */
-function refuse<T>(reason: string): NarrowResult<T> {
-  return { ok: false, reason };
-}
-
-/**
- * Check the two command-envelope fields this channel must not forward blindly.
- *
- * A `CommandCall` body is opaque here, but the envelope is not: capability must
- * be a non-empty name, the body must be a plain JSON record, and a scope, when
- * present, must carry both of its fields.
- *
- * @param value candidate `CommandCall`
- * @returns a narrowed copy, or the reason it was refused
- */
-export function narrowCommandCall(value: unknown): NarrowResult<CommandCall> {
-  if (!isRecord(value)) return refuse("command.call is not an object");
-
-  const capability = value.capability;
-  const body = value.body;
-
-  if (!isNonEmptyString(capability)) return refuse("command.call.capability is not a name");
-  if (!isRecord(body)) return refuse("command.call.body is not an object");
-  if (!isJsonValue(body)) return refuse("command.call.body is not a JSON value");
-
-  const runtime = value.runtime;
-
-  if (runtime === undefined) {
-    return { ok: true, message: { capability, body } };
-  }
-
-  if (!isRecord(runtime)) return refuse("command.call.runtime is not an object");
-
-  const agentId = runtime.agent_id;
-  const conversationId = runtime.conversation_id;
-
-  if (agentId !== null && typeof agentId !== "string") {
-    return refuse("command.call.runtime.agent_id is neither a string nor null");
-  }
-
-  if (!isNonEmptyString(conversationId)) {
-    return refuse("command.call.runtime.conversation_id is not a name");
-  }
-
-  return {
-    ok: true,
-    message: { capability, body, runtime: { agent_id: agentId, conversation_id: conversationId } },
-  };
-}
-
-/**
- * Check a reply before it is handed to a caller that will branch on `ok`.
- *
- * @param value candidate `CommandReply`
- * @returns whether the value is one of the three reply arms
- */
-export function isCommandReply(value: unknown): value is CommandReply {
-  if (!isRecord(value)) return false;
-  if (typeof value.ok !== "boolean") return false;
-
-  if (value.ok) {
-    return value.completion === "answered" || value.completion === "accepted";
-  }
-
-  return typeof value.code === "string";
-}
 
 /**
  * Narrow one host-to-core message.
@@ -560,6 +416,8 @@ export function narrowHostToCore(raw: unknown): NarrowResult<HostToCore> {
       return narrowSessionRequest(raw);
     case "session.scope":
       return narrowSessionScope(raw);
+    case "mod.command.invoke":
+      return narrowModCommandInvoke(raw);
     default:
       return refuse(`unknown host-to-core kind ${describeKind(raw.kind)}`);
   }
@@ -828,6 +686,8 @@ export function narrowCoreToHost(raw: unknown): NarrowResult<CoreToHost> {
     }
     case "bridge.verdict":
       return narrowBridgeVerdict(raw);
+    case "mod.command.reply":
+      return narrowModCommandReply(raw);
     default:
       return refuse(`unknown core-to-host kind ${describeKind(raw.kind)}`);
   }
@@ -929,10 +789,16 @@ function narrowStatus(raw: Record<string, unknown>): NarrowResult<CoreToHost> {
   const engineVersion = raw.engineVersion;
   const source = raw.source;
   const cwd = raw.cwd;
+  const backend = narrowStatusBackend(raw.backend);
 
   if (!isOptionalString(engineVersion)) return refuse("status.engineVersion is not a string");
   if (!isOptionalString(source)) return refuse("status.source is not a string");
   if (!isOptionalString(cwd)) return refuse("status.cwd is not a path");
+
+  // The backend is a closed pair plus `null`. A third word is refused rather than
+  // forwarded: a host that received it could only guess, and guessing `local` is
+  // the one wrong answer that would enable a destructive command.
+  if (!backend.ok) return refuse("status.backend is not a known backend");
 
   if (phase === "failed" && failure === undefined) {
     return refuse("status.failed carries no failure");
@@ -975,6 +841,7 @@ function narrowStatus(raw: Record<string, unknown>): NarrowResult<CoreToHost> {
       ...(engineVersion === undefined ? {} : { engineVersion }),
       ...(source === undefined ? {} : { source }),
       ...(cwd === undefined ? {} : { cwd }),
+      ...(backend.value === undefined ? {} : { backend: backend.value }),
     },
   };
 }
