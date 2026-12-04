@@ -24,6 +24,7 @@ export const CONVERSATION_CHANNEL_NAMES = Object.freeze({
   conversationSend: "bridge:control.conversation.send",
   conversationModel: "bridge:control.conversation.model",
   topicBoundaries: "bridge:control.topic.boundaries",
+  topicSelection: "bridge:control.topic.selection",
   compaction: "bridge:control.compaction.invoke",
   approvalAnswer: "bridge:control.approval.answer",
   draftRead: "bridge:control.draft.read",

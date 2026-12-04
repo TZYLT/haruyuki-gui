@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { CONTEXT_PENDING_CHANNEL } from "../../../shared/channels/context-pending.js";
 import {
+  AGENT_COMMAND_ASK_CHANNEL,
+  AGENT_COMMAND_CHANNEL,
+} from "../../../shared/channels/agent-command.js";
+import { MAINTENANCE_COMMAND_CHANNEL } from "../../../shared/channels/maintenance-command.js";
+import { MOD_COMMAND_RUN_CHANNEL } from "../../../shared/channels/mod-command.js";
+import {
   ABOUT_INFO_CHANNEL,
   ABOUT_OPEN_CHANNEL,
   ABOUT_REVEAL_CHANNEL,
@@ -76,11 +82,14 @@ describe("bridge channel names", () => {
         BRIDGE_CHANNEL_NAMES.conversationHistory,
         BRIDGE_CHANNEL_NAMES.conversationList,
         BRIDGE_CHANNEL_NAMES.conversationCreate,
+        BRIDGE_CHANNEL_NAMES.conversationUpdate,
+        BRIDGE_CHANNEL_NAMES.conversationFork,
         BRIDGE_CHANNEL_NAMES.conversationModel,
         // The topic index, parsed in the main process for the same reason: a
         // divider is drawn from two fields of an engine block the renderer may not
-        // read for itself.
+        // read for itself. The selection channel is the one write beside it.
         BRIDGE_CHANNEL_NAMES.topicBoundaries,
+        BRIDGE_CHANNEL_NAMES.topicSelection,
         // One compaction step. A request channel like the two above, and for the
         // same reason: the reply is read by a parser in a Node package the
         // renderer may only type-import, so it crosses as data.
@@ -106,6 +115,16 @@ describe("bridge channel names", () => {
         // channel is also the main process's push when a turn ends.
         ...Object.values(USAGE_CHANNELS),
         BRIDGE_CHANNEL_NAMES.commandInvoke,
+        // The runtime-declared mod command route: a declaration the page drew and
+        // the pair it holds, re-checked against the live connection before a send.
+        MOD_COMMAND_RUN_CHANNEL,
+        // The agent directory's verbs and the one question routed through the
+        // window's agent selection.
+        AGENT_COMMAND_CHANNEL,
+        AGENT_COMMAND_ASK_CHANNEL,
+        // The maintenance command route: a closed verb list in, one shared outcome
+        // out.
+        MAINTENANCE_COMMAND_CHANNEL,
         // One pane's claim on the conversation it shows. The main process verifies
         // the pair and answers a token, so the renderer never restates a target
         // that the shell would have to take on trust.

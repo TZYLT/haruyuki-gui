@@ -12,6 +12,9 @@ import {
   SETTINGS_CHANNELS,
   validateChannelName,
 } from "../bridge.js";
+import { AGENT_COMMAND_ASK_CHANNEL, AGENT_COMMAND_CHANNEL } from "../channels/agent-command.js";
+import { MAINTENANCE_COMMAND_CHANNEL } from "../channels/maintenance-command.js";
+import { MOD_COMMAND_RUN_CHANNEL } from "../channels/mod-command.js";
 
 /** An IPC fake that records calls, so the deny path can be shown to skip them. */
 function createFakeIpc() {
@@ -208,6 +211,7 @@ describe("allowlist", () => {
       // as the engine's blocks for the same reason the history page travels as
       // blocks: the parse needs a Node package the renderer may not load.
       "bridge:control.topic.boundaries",
+      "bridge:control.topic.selection",
       // One compaction step. A request channel like the two above it, and for the
       // same reason: the reply is read by a parser in a Node package the renderer
       // may only type-import, so it crosses as data. This assertion is where a
@@ -219,6 +223,8 @@ describe("allowlist", () => {
       "bridge:control.conversation.send",
       "bridge:control.conversation.list",
       "bridge:control.conversation.create",
+      "bridge:control.conversation.update",
+      "bridge:control.conversation.fork",
       "bridge:control.conversation.model",
       // One answered approval: the page holds the decision the engine is
       // waiting for, and this is where it travels back.
@@ -240,6 +246,17 @@ describe("allowlist", () => {
       "bridge:control.usage.state",
       "bridge:control.usage.refresh",
       "bridge:control.command.invoke",
+      // The runtime-declared mod command route. The page sends the declaration it
+      // drew and the pair it holds; the main process re-checks both against the
+      // live connection before a byte moves.
+      MOD_COMMAND_RUN_CHANNEL,
+      // The agent directory's verbs and the one question routed through the
+      // window's agent selection rather than naming an agent itself.
+      AGENT_COMMAND_CHANNEL,
+      AGENT_COMMAND_ASK_CHANNEL,
+      // The maintenance command route: a closed verb list and the reader's
+      // argument text in, one shared outcome out.
+      MAINTENANCE_COMMAND_CHANNEL,
       // One pane's claim on the conversation it shows. Every pane in a window
       // arrives over the same sender, so this channel is what a request can name
       // its pane by; the main process answers a token rather than echoing the

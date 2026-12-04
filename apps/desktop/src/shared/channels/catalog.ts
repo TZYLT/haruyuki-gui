@@ -16,10 +16,13 @@ import {
   ABOUT_REVEAL_CHANNEL,
   UPDATE_CHECK_CHANNEL,
 } from "./about.js";
+import { AGENT_COMMAND_ASK_CHANNEL, AGENT_COMMAND_CHANNEL } from "./agent-command.js";
 import { CONVERSATION_CHANNEL_NAMES, CONVERSATION_HISTORY_CHANNEL } from "./conversation.js";
 import { CONTEXT_PENDING_CHANNEL } from "./context-pending.js";
 import { DIAGNOSTICS_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS } from "./diagnostics.js";
 import { DROPPED_FILES_CHANNEL, FRAME_CHANNEL_NAMES } from "./frame.js";
+import { MAINTENANCE_COMMAND_CHANNEL } from "./maintenance-command.js";
+import { MOD_COMMAND_RUN_CHANNEL } from "./mod-command.js";
 import { HOME_SETTINGS_CHANNELS, PREF_CHANNEL_NAMES, SETTINGS_CHANNELS } from "./settings.js";
 import { USAGE_CHANNELS } from "./usage.js";
 
@@ -95,6 +98,7 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // lives beside the history parse for the same reason: the renderer may
   // type-import the Node packages and never value-import them.
   BRIDGE_CHANNEL_NAMES.topicBoundaries,
+  BRIDGE_CHANNEL_NAMES.topicSelection,
   // One compaction step, in and out. A request channel rather than a framed one:
   // prepare, commit and cancel each answer once and then say nothing. The reply
   // crosses unread for the same reason a history page does -- the parsers live in
@@ -132,6 +136,17 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // a turn ends, which is why the page can stay current without a poll.
   ...Object.values(USAGE_CHANNELS),
   BRIDGE_CHANNEL_NAMES.commandInvoke,
+  // The runtime-declared mod command route. A declared command is not a renderer
+  // verb: the page sends the declaration it drew and the pair it holds, and the
+  // main process re-checks both against the live connection before a byte moves.
+  MOD_COMMAND_RUN_CHANNEL,
+  // The agent directory's verbs, and the one question that is routed through the
+  // window's agent selection rather than naming an agent itself.
+  AGENT_COMMAND_CHANNEL,
+  AGENT_COMMAND_ASK_CHANNEL,
+  // The maintenance command route: a closed verb list and the reader's argument
+  // text in, one shared outcome out.
+  MAINTENANCE_COMMAND_CHANNEL,
   // The pane-binding claim. Listed for the same reason every other channel here
   // is: the preload refuses a name it cannot find, so a route that works in the
   // main process and not from the page is exactly the silent failure this list
