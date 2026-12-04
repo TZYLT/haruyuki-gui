@@ -264,6 +264,8 @@ exists for it yet.
   that never answers opens the ordinary settings page with the failure and a
   retry instead of a loading line that looks like a hang. The ordinary grouped
   page still has exactly one engine-home location, inside its Engine group.
+- **VS Code conversation model picker.** The composer now loads the engine's
+  model list and reads back the active model after a change.
 
 ### Removed
 
