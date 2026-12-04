@@ -71,18 +71,20 @@ import {
 import { useT } from "../../i18n/index.js";
 import type { DraftValue } from "../drafts/index.js";
 import {
+  completeConversationCommand,
+  type ConversationCommandCandidate,
+} from "../conversation-command-tree.js";
+import {
   availabilityFromSupport,
   availableCommands,
+  COMMAND_REGISTRY,
   hasCommandArgs,
-  isCommandCompletion,
-  matchCommands,
   UNKNOWN_COMMAND_AVAILABILITY,
   type CommandAvailability,
   type CommandName,
   type CommandSupportMap,
 } from "../conversation-commands.js";
 import { commandOptionId, SlashCommandMenu } from "./SlashCommandMenu.js";
-import type { SlashCommandItem } from "./SlashCommandMenu.js";
 import { ensureComposerStyles } from "./styles.js";
 
 /** How tall the box may grow before it scrolls, in lines. */
@@ -90,6 +92,71 @@ export const COMPOSER_MAX_ROWS = 8;
 
 /** The list's element id, so the textarea can name the list it controls. */
 const COMMAND_LIST_ID = "hz-composer-commands";
+
+/**
+ * The flat-table names, for the transition filter below.
+ *
+ * Kept as a set beside the tree so dropping the old support property is one
+ * deletion: the filter asks "did the flat table know this root, and did it hide
+ * it", and the tree does not have to grow a second availability concept.
+ */
+const FLAT_COMMAND_NAMES: ReadonlySet<string> = new Set(
+  COMMAND_REGISTRY.map((definition) => definition.name),
+);
+
+/** No names hidden, for the path where the caller owns availability. */
+const EMPTY_NAMES: ReadonlySet<string> = new Set();
+
+/**
+ * The two reason codes that keep the engine command out of the root list.
+ *
+ * The flat table never offered `/reload` until the runtime advertised it, and the
+ * tree would otherwise show it with the reason. The public behaviour stays the
+ * same: while the runtime has not confirmed the command, the menu does not offer
+ * it -- but typing the word still reaches the submit path, which explains why it
+ * cannot run.
+ */
+const HIDDEN_RELOAD_REASONS: ReadonlySet<string> = new Set([
+  "reload-unconfirmed",
+  "reload-unsupported",
+]);
+
+/** The draft an accepted row produces, and where the caret belongs. */
+interface AcceptedCandidate {
+  readonly text: string;
+  readonly caret: number;
+}
+
+/**
+ * Apply a candidate to the draft.
+ *
+ * The replacement is a range, not a prefix: only the word the caret is being
+ * typed into is written over, and the rest of the line -- arguments already
+ * settled, text the reader parked after the caret -- survives. A Tab or a click
+ * asks for the separating space; Enter does not, which is what makes "fill, then
+ * Enter" two keystrokes rather than three. The space is skipped when the text
+ * already continues with whitespace, so a caret parked mid-line cannot gain a
+ * second one.
+ *
+ * @param text the draft as typed
+ * @param candidate the row being accepted
+ * @param separator whether to append the separating space
+ * @returns the new draft and the caret offset inside it
+ */
+function acceptCandidate(
+  text: string,
+  candidate: ConversationCommandCandidate,
+  separator: boolean,
+): AcceptedCandidate {
+  const tail = text.slice(candidate.replaceEnd);
+  const space = separator && !/^\s/.test(tail) ? " " : "";
+  const inserted = `${candidate.insertText}${space}`;
+
+  return {
+    text: `${text.slice(0, candidate.replaceStart)}${inserted}${tail}`,
+    caret: candidate.replaceStart + inserted.length,
+  };
+}
 
 /**
  * What the composer is doing right now.
@@ -154,14 +221,35 @@ export interface ComposerProps {
    */
   readonly inputRef?: Ref<HTMLTextAreaElement | null>;
   /**
-   * What is known about each command, so the candidate list can be built.
+   * What is known about each command, from the flat table's era.
    *
-   * Three states per command, never the engine's advertisement: the payload is
-   * somebody else's list and this control must not grow a second reading of it.
-   * Omitted means nothing is known, which offers the local commands and hides
-   * the engine one -- the same answer as an unanswered status.
+   * Kept for a caller that has not moved to `commandReadiness` yet: it still
+   * decides whether the engine command may be offered at all. A caller that
+   * passes readiness has taken that decision over, and this property no longer
+   * filters anything.
    */
   readonly commandSupport?: CommandSupportMap;
+  /**
+   * Why a command path cannot run right now, asked one path at a time.
+   *
+   * The caller owns this answer and hands back the runtime's own **reason code**
+   * rather than a sentence: the same code must mean one sentence per language,
+   * and the composer is not the layer that knows the wording. The code is
+   * offered in the economy slot beneath the word; see `commandReasonText` for
+   * how it becomes text. `undefined` means nothing is known against the path.
+   * During the transition the `commandSupport` property above is still honoured
+   * for the flat table's engine command.
+   */
+  readonly commandReadiness?: (path: string) => string | undefined;
+  /**
+   * Turn a reason code into the reader's language.
+   *
+   * The host supplies this because the catalogue is the host's: a reason code is
+   * a stable identifier, not a sentence, and a code this function cannot translate
+   * is still drawn (the generic "unavailable" wording) rather than dropped --
+   * a row with no explanation is worse than a vague one.
+   */
+  readonly commandReasonText?: (reason: string) => string;
   /**
    * The list's accessible name, already translated by the caller.
    *
@@ -290,11 +378,23 @@ export function Composer(props: ComposerProps): ReactElement {
   // draft makes the opening expire the moment the draft is something else.
   const [boostedFor, setBoostedFor] = useState<string | null>(null);
 
-  // Completion, not merely command mode: a line that already carries arguments
-  // is finished, and a candidate would be written over it.
-  const completable = isCommandCompletion(text);
+  // The explicit open is for a draft with nothing to protect: a line that already
+  // carries arguments would have its words replaced by the whole-list offer, so
+  // the signal does not apply there. Typed completion itself is the tree's
+  // business and works at every level.
   const argful = hasCommandArgs(text);
   const signal = props.openCommandMenuSignal;
+
+  // Where the caret is in the committed draft. The completion table needs it to
+  // know which word is being edited; the reader moves it without changing the
+  // text (arrow keys, Home/End, a click), so it is tracked here rather than
+  // assumed to sit at the draft's end.
+  const [caret, setCaret] = useState(text.length);
+  const caretRef = useRef(text.length);
+  // The caret an accepted row asked for, applied once the caller hands the new
+  // draft back: a controlled box cannot be moved before it renders the text the
+  // caret belongs in.
+  const [pendingCaret, setPendingCaret] = useState<AcceptedCandidate | null>(null);
 
   // The open signal is an event, not a state: it opens the list once, for the
   // draft that was in the box at that moment.
@@ -317,42 +417,199 @@ export function Composer(props: ComposerProps): ReactElement {
     if (boostedFor !== null && text !== boostedFor) setBoostedFor(null);
   }, [boostedFor, text]);
 
-  const commands: readonly SlashCommandItem[] = useMemo(() => {
-    const candidates = completable
-      ? matchCommands(text, availability)
-      : text === boostedFor && !argful
-        ? availableCommands(availability)
-        : [];
+  const boosted = !argful && boostedFor !== null && text === boostedFor;
 
-    return candidates.map(({ name }) => {
-      const description = props.commandDescriptions?.[name];
-      return description === undefined ? { name } : { name, description };
-    });
-  }, [argful, availability, boostedFor, completable, props.commandDescriptions, text]);
+  /**
+   * What the runtime refuses, as the tree asks for it.
+   *
+   * The caller answers with its own reason codes; without that knowledge the
+   * tree's own barriers still apply. This is not the display wording: see
+   * `reasonText` below.
+   */
+  const readiness = useCallback(
+    (path: string): string | undefined => props.commandReadiness?.(path),
+    [props.commandReadiness],
+  );
 
-  const openMenu =
-    !locked &&
-    !busy &&
-    closedFor !== text &&
-    (completable || (text === boostedFor && !argful)) &&
-    commands.length > 0;
+  /**
+   * The roots the transition property still hides.
+   *
+   * The flat table decided visibility by itself -- the engine command was absent
+   * until the runtime advertised it -- and the tree instead keeps every root with
+   * its reason. Until the page supplies `commandReadiness`, hiding is kept, so an
+   * engine command does not appear runnable merely because the caller has not
+   * moved to the new property yet. A caller that answers readiness has clearly
+   * taken that decision over, and the filter steps aside.
+   */
+  const legacyHidden = useMemo((): ReadonlySet<string> => {
+    if (props.commandReadiness !== undefined) return EMPTY_NAMES;
+
+    const available = new Set(availableCommands(availability).map(({ name }) => name as string));
+
+    return new Set([...FLAT_COMMAND_NAMES].filter((name) => !available.has(name)));
+  }, [availability, props.commandReadiness]);
+
+  // The rows the tree offers: the word under the caret, the next level after the
+  // caret, and the flags of the command it belongs to. The table owns the range
+  // and whether the typed slice already spells the row; the composer only decides
+  // how an accept is written.
+  const candidates: readonly ConversationCommandCandidate[] = useMemo(() => {
+    // The caller's translated description outranks the tree's own for the roots it
+    // has a translation for; every other row keeps the table's line.
+    const named = (candidate: ConversationCommandCandidate): ConversationCommandCandidate => {
+      if (!candidate.insertText.startsWith("/")) return candidate;
+
+      const detail = props.commandDescriptions?.[candidate.insertText.slice(1) as CommandName];
+
+      return detail === undefined ? candidate : { ...candidate, detail };
+    };
+    const keep = (candidate: ConversationCommandCandidate): boolean => {
+      const word = candidate.insertText.startsWith("/")
+        ? candidate.insertText.slice(1)
+        : candidate.insertText;
+
+      if (legacyHidden.has(word)) return false;
+
+      // The engine command is the one root whose runtime-incomplete state keeps
+      // it out of the menu; every other reason is drawn on the row instead.
+      return !(
+        word === "reload" &&
+        candidate.unavailableReason !== undefined &&
+        HIDDEN_RELOAD_REASONS.has(candidate.unavailableReason)
+      );
+    };
+
+    if (boosted) {
+      // The explicit opening has no typed word to complete. The host asks the
+      // tree for the root list with the synthetic slash the tree documents, then
+      // rewrites the replacement over the whole draft so a pick cannot leave the
+      // old words behind it.
+      return completeConversationCommand("/", 1, readiness)
+        .filter(keep)
+        .map((candidate) => ({
+          ...named(candidate),
+          replaceStart: 0,
+          replaceEnd: text.length,
+          exact: text === candidate.insertText,
+        }));
+    }
+
+    return completeConversationCommand(text, caret, readiness).filter(keep).map(named);
+  }, [boosted, caret, legacyHidden, props.commandDescriptions, readiness, text]);
+
+  // How a reason code is drawn: the host translates it, and a host that has not
+  // supplied a translator still gets a readable word rather than a raw code.
+  const reasonText = useCallback(
+    (reason: string): string => props.commandReasonText?.(reason) ?? t("common.about.unavailable"),
+    [props.commandReasonText, t],
+  );
+
+  const openMenu = !locked && !busy && closedFor !== text && candidates.length > 0;
 
   // A shrinking list must not leave the highlight past its end.
-  const active = commands.length === 0 ? 0 : Math.min(activeIndex, commands.length - 1);
+  const active = candidates.length === 0 ? 0 : Math.min(activeIndex, candidates.length - 1);
 
-  const pick = useCallback(
-    (name: CommandName): void => {
-      // Picking completes the word, so the list has done its job and closes for
-      // the text it just wrote. Nothing is submitted: the reader decides with a
-      // second Enter.
-      const completed = `/${name}`;
+  // Follow the caret the element actually has whenever the draft changes from
+  // outside this box (the page clearing it, another instance's shared draft, a
+  // test handing a new value back). A focused box reports the selection the
+  // reader made; an unfocused one was never edited, so its caret belongs at the
+  // end of the text the page just wrote. While an IME is composing the element
+  // holds the candidate rather than the draft, so the two disagree by design and
+  // nothing is read.
+  useEffect(() => {
+    const node = input.current;
+
+    if (node === null || node.value !== text) return;
+
+    const focused = node.ownerDocument.activeElement === node;
+    const position = focused ? Math.min(node.selectionStart, text.length) : text.length;
+
+    if (caretRef.current === position) return;
+
+    caretRef.current = position;
+    setCaret(position);
+  }, [text]);
+
+  // Apply the caret an accepted row asked for, now that the caller's new draft
+  // is on screen. The pending pair is matched against the text rather than
+  // applied unconditionally: a page that refused the change (a lock arriving at
+  // the same moment) must not have its caret moved on the old draft.
+  useEffect(() => {
+    if (pendingCaret === null) return;
+    if (text !== pendingCaret.text) return;
+
+    const node = input.current;
+
+    if (node === null) return;
+
+    node.setSelectionRange(pendingCaret.caret, pendingCaret.caret);
+    caretRef.current = pendingCaret.caret;
+    setCaret(pendingCaret.caret);
+    setPendingCaret(null);
+  }, [pendingCaret, text]);
+
+  /**
+   * Read the caret out of the element.
+   *
+   * The completion table is called with a caret, not with the end of the draft,
+   * so every way the reader can move it has to be reported here: typing, a
+   * click, arrow keys, Home/End. The value is clamped into the draft because a
+   * blur or a page rewrite can leave the element's selection past the text this
+   * render knows about.
+   *
+   * @param node the box whose selection should be tracked
+   */
+  const syncCaret = (node: HTMLTextAreaElement | null): void => {
+    if (node === null) return;
+
+    // Clamped against the element's own value, not this render's prop: a change
+    // event can describe text the page has not handed back yet, and clamping to
+    // the older draft would report a caret the reader cannot see.
+    const position = Math.min(node.selectionStart, node.value.length);
+
+    if (caretRef.current === position) return;
+
+    caretRef.current = position;
+    setCaret(position);
+  };
+
+  /**
+   * Accept a row.
+   *
+   * The row is written over its own replacement range and the rest of the draft
+   * is kept. Tab and a click add the separating space that opens the next level;
+   * Enter does not, so the next Enter can run the word. When the text would not
+   * change -- the row is already typed -- only the caret moves, which is what
+   * keeps "fill, then Enter" from becoming a no-op rewrite.
+   *
+   * @param candidate the row to accept
+   * @param separator whether to append the separating space
+   */
+  const accept = useCallback(
+    (candidate: ConversationCommandCandidate, separator: boolean): void => {
+      const accepted = acceptCandidate(text, candidate, separator);
 
       setBoostedFor(null);
-      setClosedFor(completed);
       setActiveIndex(0);
-      props.onChange(completed);
+
+      if (accepted.text === text) {
+        const node = input.current;
+
+        if (node === null) return;
+
+        node.setSelectionRange(accepted.caret, accepted.caret);
+        caretRef.current = accepted.caret;
+        setCaret(accepted.caret);
+
+        return;
+      }
+
+      setPendingCaret(accepted);
+      caretRef.current = accepted.caret;
+      setCaret(accepted.caret);
+      props.onChange(accepted.text);
     },
-    [props.onChange],
+    [props.onChange, text],
   );
 
   const send = useCallback((): void => {
@@ -386,7 +643,7 @@ export function Composer(props: ComposerProps): ReactElement {
         event.preventDefault();
 
         const step = event.key === "ArrowDown" ? 1 : -1;
-        const next = (active + step + commands.length) % commands.length;
+        const next = (active + step + candidates.length) % candidates.length;
 
         setActiveIndex(next);
 
@@ -403,22 +660,26 @@ export function Composer(props: ComposerProps): ReactElement {
         return;
       }
 
-      if (event.key === "Enter" && !event.shiftKey) {
-        // Enter picks a word; it does not submit. The next Enter submits, which
-        // is the two-step the interaction spec asks for: a reader can look at
-        // the completed command before running it.
+      const candidate = candidates[active];
+
+      if (event.key === "Tab" && !event.shiftKey && candidate !== undefined) {
+        // Tab fills the word and the separating space, which is what opens the
+        // next level; the list reopens on whatever the table says next.
         event.preventDefault();
+        accept(candidate, true);
 
-        const picked = commands[active];
+        return;
+      }
 
-        // Completing a word that is already complete would only rewrite the
-        // same text, so Enter there is the submit it looks like. This is what
-        // makes "pick, then Enter" two keystrokes rather than three.
-        if (picked !== undefined && `/${picked.name}` !== text) {
-          pick(picked.name);
+      if (event.key === "Enter" && !event.shiftKey && candidate !== undefined && !candidate.exact) {
+        // Enter first completes the unfinished word -- without the separator, so
+        // the next Enter sees a complete word and can run it. A word that is
+        // already complete falls through to the submit below, which is the
+        // two-step the interaction spec asks for.
+        event.preventDefault();
+        accept(candidate, false);
 
-          return;
-        }
+        return;
       }
     }
 
@@ -454,6 +715,12 @@ export function Composer(props: ComposerProps): ReactElement {
       return;
     }
 
+    // The reader typed over the draft, so a caret a candidate asked for no
+    // longer describes this text: the page may accept the change and hand back
+    // the value this render already replaced, and the stale caret must not land
+    // in it.
+    setPendingCaret(null);
+
     // A change with no composing flag while the IME still looks open is the
     // commit itself: some builds deliver the chosen text this way and never send
     // `compositionend` afterwards. Without this line that text was dropped and
@@ -468,12 +735,15 @@ export function Composer(props: ComposerProps): ReactElement {
     // committed. It is the same keystroke, so it is one write, not two.
     if (committed.current === next) {
       committed.current = null;
+      // The commit still moved the caret, even though it wrote nothing here.
+      syncCaret(event.target);
 
       return;
     }
 
     committed.current = null;
     props.onChange(next);
+    syncCaret(event.target);
 
     // The reverse order some builds deliver: the commit arrived here first and
     // the `compositionend` follows it. Recording what this change carried lets
@@ -513,15 +783,21 @@ export function Composer(props: ComposerProps): ReactElement {
     // and writing it here would be the second write of one candidate.
     if (committed.current === next) {
       committed.current = null;
+      syncCaret(event.currentTarget);
 
       return;
     }
 
     // Nothing was chosen: a composition the reader cancelled ends with the box
     // where it started, and an empty box carries no text to write.
-    if (next === text || next === "") return;
+    if (next === text || next === "") {
+      syncCaret(event.currentTarget);
+
+      return;
+    }
 
     committed.current = next;
+    syncCaret(event.currentTarget);
     props.onChange(next);
   };
 
@@ -554,10 +830,22 @@ export function Composer(props: ComposerProps): ReactElement {
       {openMenu ? (
         <SlashCommandMenu
           id={COMMAND_LIST_ID}
-          items={commands}
+          items={candidates}
           activeIndex={active}
-          onPick={pick}
+          onPick={(index) => {
+            // A composition owns both the keyboard and the pointer: writing a
+            // candidate over a half-composed word would insert text the reader
+            // never chose, and the IME's own window is still deciding.
+            if (composing.current) return;
+
+            const candidate = candidates[index];
+
+            if (candidate === undefined) return;
+
+            accept(candidate, true);
+          }}
           onActivate={setActiveIndex}
+          reasonText={reasonText}
           // Spread rather than passed as `undefined`: the renderer package
           // compiles with `exactOptionalPropertyTypes` off, while the shells that
           // check this file compile with it on, and an explicitly `undefined`
@@ -584,6 +872,19 @@ export function Composer(props: ComposerProps): ReactElement {
           disabled={busy}
           onChange={onChange}
           onKeyDown={onKeyDown}
+          // The caret is part of the completion input, so every way the reader
+          // can move it is reported. `select` covers dragging, Home/End and the
+          // caret moves the browser performs on click; `keyup` catches the arrow
+          // keys, whose selection update lands after the keydown handler ran.
+          onSelect={() => {
+            syncCaret(input.current);
+          }}
+          onClick={() => {
+            syncCaret(input.current);
+          }}
+          onKeyUp={() => {
+            syncCaret(input.current);
+          }}
           onCompositionStart={() => {
             composing.current = true;
             // A new composition is a new commit: whatever the last one recorded

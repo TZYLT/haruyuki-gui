@@ -278,19 +278,35 @@ function menu(): HTMLElement | null {
   return screen.queryByTestId("composer-commands");
 }
 
-/** The highlighted row's canonical name, or `null` when nothing is open. */
+/** The highlighted row's word, or `null` when nothing is open. */
 function highlighted(): string | null {
-  const active_ = menu()?.querySelector('[data-active="true"]');
+  const active_ = menu()?.querySelector('[data-active="true"] .hz-composer__command-name');
 
   return active_?.textContent?.replace("/", "") ?? null;
 }
 
 describe("Composer command completion", () => {
-  it("opens on a bare slash and offers the local commands", () => {
+  it("opens on a bare slash and offers the tree's roots in menu order", () => {
     show({ value: "/" });
 
     expect(menu()).not.toBeNull();
-    expect(highlighted()).toBe("compact");
+    // The tree's order, not an alphabetical list: the first root is the one the
+    // keyboard starts on.
+    expect(highlighted()).toBe("agent");
+
+    // The tree's declared order is the menu order, including the settings row the
+    // flat table grew late: it sits after config and before messages.
+    const words = screen
+      .getAllByRole("option")
+      .map((option) => option.querySelector(".hz-composer__command-name")?.textContent);
+
+    expect(words.indexOf("/config")).toBeGreaterThanOrEqual(0);
+    expect(words.indexOf("/config")).toBeLessThan(words.indexOf("/settings"));
+    expect(words.indexOf("/settings")).toBeLessThan(words.indexOf("/messages"));
+
+    expect(screen.getByTestId("composer-command-compact")).toBeTruthy();
+    // The engine command is still hidden by the transition property: the runtime
+    // has not advertised it, and the old rule did not show it either.
     expect(screen.queryByTestId("composer-command-reload")).toBeNull();
   });
 
@@ -307,7 +323,7 @@ describe("Composer command completion", () => {
   });
 
   it("narrows the list as the word grows", () => {
-    show({ value: "/h" });
+    show({ value: "/hel" });
 
     expect(screen.getAllByRole("option")).toHaveLength(1);
     expect(highlighted()).toBe("help");
@@ -316,34 +332,18 @@ describe("Composer command completion", () => {
   it("moves the highlight with the arrow keys and wraps", () => {
     show({ value: "/", commandSupport: { reload: "supported" } });
 
-    expect(highlighted()).toBe("compact");
+    expect(highlighted()).toBe("agent");
 
     press("ArrowDown");
-    expect(highlighted()).toBe("context");
-
-    press("ArrowDown");
-    expect(highlighted()).toBe("context-limit");
-
-    press("ArrowDown");
-    expect(highlighted()).toBe("context-pending");
-
-    press("ArrowDown");
-    expect(highlighted()).toBe("help");
-
-    press("ArrowDown");
-    expect(highlighted()).toBe("reload");
-
-    press("ArrowDown");
-    expect(highlighted()).toBe("settings");
-
-    press("ArrowDown");
-    expect(highlighted()).toBe("usage");
-
-    press("ArrowDown");
-    expect(highlighted()).toBe("compact");
+    expect(highlighted()).toBe("model");
 
     press("ArrowUp");
-    expect(highlighted()).toBe("usage");
+    expect(highlighted()).toBe("agent");
+
+    // The list opens on the first root, so an Up from the top lands on the last
+    // one rather than going nowhere.
+    press("ArrowUp");
+    expect(highlighted()).toBe("topic");
   });
 
   it("picks the highlighted word on Enter without submitting", () => {
@@ -354,7 +354,7 @@ describe("Composer command completion", () => {
 
     press("Enter");
 
-    expect(onChange).toHaveBeenCalledWith("/compact");
+    expect(onChange).toHaveBeenCalledWith("/agent");
     expect(onSend).not.toHaveBeenCalled();
   });
 
@@ -425,7 +425,7 @@ describe("Composer command completion", () => {
 
     press("Enter");
 
-    expect(onChange).toHaveBeenCalledWith("/compact");
+    expect(onChange).toHaveBeenCalledWith("/agent");
   });
 
   it("ignores the arrow keys while an IME is composing", () => {
@@ -436,7 +436,7 @@ describe("Composer command completion", () => {
 
     // The IME owns the arrows during composition; moving our highlight would
     // desynchronise the candidate window from the word it is composing.
-    expect(highlighted()).toBe("compact");
+    expect(highlighted()).toBe("agent");
   });
 
   it("does not open on a path", () => {
@@ -512,11 +512,14 @@ describe("Composer command completion", () => {
     expect(menu()).not.toBeNull();
 
     // Typing a slash after the signal is a command draft again, so the list
-    // narrows by the prefix rather than staying on the full offer.
+    // narrows by the prefix rather than staying on the full offer. Root matching
+    // is containment, so every root that carries the typed run is offered, in
+    // the tree's order.
     rerender({ value: "/re" });
 
-    expect(screen.getAllByRole("option")).toHaveLength(1);
-    expect(highlighted()).toBe("reload");
+    expect(screen.getAllByRole("option")).toHaveLength(5);
+    expect(highlighted()).toBe("recall");
+    expect(screen.getByTestId("composer-command-reload")).toBeTruthy();
   });
 
   it("does not reopen a signal-opened list after the draft moved on and back", () => {
@@ -612,28 +615,28 @@ describe("Composer command lines with arguments", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("runs a bare command that the reader finished with a space", () => {
+  it("fills the next level on Enter after a bare command and a space", () => {
     const onSend = vi.fn();
     const onChange = vi.fn();
 
-    // The trailing space is not an argument, and the word is finished -- so the
-    // list stays shut and one Enter reaches the submit path, which runs the
-    // compaction command as typed.
+    // A trailing space moves the list to the next level: the word is finished and
+    // what follows it is a declared subcommand. Enter completes the highlighted
+    // one, which is the same two-step every unfinished word gets.
     show({ value: "/compact ", onChange, onSend });
 
-    expect(menu()).toBeNull();
+    expect(menu()).not.toBeNull();
 
     press("Enter");
 
-    expect(onSend).toHaveBeenCalledTimes(1);
-    expect(onChange).not.toHaveBeenCalled();
+    expect(onChange).toHaveBeenCalledWith("/compact config");
+    expect(onSend).not.toHaveBeenCalled();
   });
 
   it("still completes a word that has no arguments yet", () => {
     const onChange = vi.fn();
     const onSend = vi.fn();
 
-    show({ value: "/comp", onChange, onSend });
+    show({ value: "/compa", onChange, onSend });
 
     expect(menu()).not.toBeNull();
 
