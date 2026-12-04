@@ -41,6 +41,7 @@
  * section says so rather than asserting a permission fact it does not hold.
  */
 
+import { SettingsFieldAnchor } from "../settings/settings-field-anchor.js";
 import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react";
 
 import { AgentSection } from "./agent-section.js";
@@ -487,49 +488,53 @@ function SessionSection({
             <RuleList rules={reading.rules} copy={copy} />
           </div>
 
-          <div className="hz-settings-main__row">
-            <span className="hz-settings-main__label">
-              <label htmlFor={cwdId}>{copy.cwdLabel}</label>
-            </span>
-            <div className="hz-settings-main__value">
-              <p className="hz-settings-main__value" data-testid="settings-main-cwd">
-                {cwdValue ?? <span className="hz-settings-main__value--absent">—</span>}
-              </p>
-              <div className="hz-settings-main__controls">
-                <div className="hz-settings-main__field">
-                  <Input
-                    id={cwdId}
-                    value={cwdDraft}
-                    disabled={state.pending !== "none"}
-                    onChange={setCwdDraft}
-                  />
+          <SettingsFieldAnchor anchor="cwd">
+            <div className="hz-settings-main__row">
+              <span className="hz-settings-main__label">
+                <label htmlFor={cwdId}>{copy.cwdLabel}</label>
+              </span>
+              <div className="hz-settings-main__value">
+                <p className="hz-settings-main__value" data-testid="settings-main-cwd">
+                  {cwdValue ?? <span className="hz-settings-main__value--absent">—</span>}
+                </p>
+                <div className="hz-settings-main__controls">
+                  <div className="hz-settings-main__field">
+                    <Input
+                      id={cwdId}
+                      value={cwdDraft}
+                      disabled={state.pending !== "none"}
+                      onChange={setCwdDraft}
+                    />
+                  </div>
+                  <Button
+                    variant="secondary"
+                    disabled={cwdDraft.trim() === "" || state.pending !== "none"}
+                    loading={state.pending === "cwd"}
+                    onClick={() => void applyCwd()}
+                  >
+                    {state.pending === "cwd" ? copy.cwdApplying : copy.cwdApply}
+                  </Button>
                 </div>
-                <Button
-                  variant="secondary"
-                  disabled={cwdDraft.trim() === "" || state.pending !== "none"}
-                  loading={state.pending === "cwd"}
-                  onClick={() => void applyCwd()}
-                >
-                  {state.pending === "cwd" ? copy.cwdApplying : copy.cwdApply}
-                </Button>
               </div>
             </div>
-          </div>
+          </SettingsFieldAnchor>
 
-          <div className="hz-settings-main__row">
-            <span className="hz-settings-main__label">{copy.toolsetLabel}</span>
-            <div className="hz-settings-main__value">
-              <ToolsetControl
-                toolsets={reading.toolsets}
-                preference={reading.toolsetPreference}
-                pending={state.pending === "toolset"}
-                disabled={state.pending !== "none"}
-                resetToken={toolsetSettles}
-                copy={copy}
-                onApply={applyToolset}
-              />
+          <SettingsFieldAnchor anchor="toolset">
+            <div className="hz-settings-main__row">
+              <span className="hz-settings-main__label">{copy.toolsetLabel}</span>
+              <div className="hz-settings-main__value">
+                <ToolsetControl
+                  toolsets={reading.toolsets}
+                  preference={reading.toolsetPreference}
+                  pending={state.pending === "toolset"}
+                  disabled={state.pending !== "none"}
+                  resetToken={toolsetSettles}
+                  copy={copy}
+                  onApply={applyToolset}
+                />
+              </div>
             </div>
-          </div>
+          </SettingsFieldAnchor>
         </>
       )}
 
