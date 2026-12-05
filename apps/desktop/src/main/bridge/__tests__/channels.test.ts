@@ -9,7 +9,13 @@ import { MAINTENANCE_COMMAND_CHANNEL } from "../../../shared/channels/maintenanc
 import { MEMORY_RUN_CHANNEL } from "../../../shared/channels/memory.js";
 import { MESSAGE_SEARCH_CHANNEL } from "../../../shared/channels/message-search.js";
 import { MOD_COMMAND_RUN_CHANNEL } from "../../../shared/channels/mod-command.js";
-import { TOPIC_LIST_CHANNEL, TOPIC_MARK_CHANNEL } from "../../../shared/channels/topic.js";
+import {
+  TOPIC_LIST_CHANNEL,
+  TOPIC_MARK_CHANNEL,
+  TOPIC_SHOW_CHANNEL,
+} from "../../../shared/channels/topic.js";
+import { DREAM_RUN_CHANNEL } from "../../../shared/channels/dream.js";
+import { SCHEDULE_RUN_CHANNEL } from "../../../shared/channels/schedule.js";
 import {
   ABOUT_INFO_CHANNEL,
   ABOUT_OPEN_CHANNEL,
@@ -137,6 +143,16 @@ describe("bridge channel names", () => {
         // The topic page's pair: the three list shapes and the one write.
         TOPIC_LIST_CHANNEL,
         TOPIC_MARK_CHANNEL,
+        // The preview one topic exports: a transcript rebuilt in the main
+        // process, then handed to the page's save callback.
+        TOPIC_SHOW_CHANNEL,
+        // The dream page's route: six verbs over one agent's settings and note
+        // queue, each carrying the claim that names the agent.
+        DREAM_RUN_CHANNEL,
+        // The scheduled-task route: one operation and the claim whose agent
+        // owns the task. Item writes name only a task id, so the route reads the
+        // task back before it writes.
+        SCHEDULE_RUN_CHANNEL,
         // One pane's claim on the conversation it shows. The main process verifies
         // the pair and answers a token, so the renderer never restates a target
         // that the shell would have to take on trust.
