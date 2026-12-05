@@ -15,6 +15,7 @@ import {
 import { AGENT_COMMAND_ASK_CHANNEL, AGENT_COMMAND_CHANNEL } from "../channels/agent-command.js";
 import { AUTOSTART_RUN_CHANNEL } from "../channels/autostart.js";
 import { DREAM_RUN_CHANNEL } from "../channels/dream.js";
+import { FEEDBACK_REPORT_CHANNEL } from "../channels/feedback.js";
 import { MAINTENANCE_COMMAND_CHANNEL } from "../channels/maintenance-command.js";
 import { MEMORY_RUN_CHANNEL } from "../channels/memory.js";
 import { MESSAGE_SEARCH_CHANNEL } from "../channels/message-search.js";
@@ -268,6 +269,10 @@ describe("allowlist", () => {
       // classified refusal. Listed here because this assertion is where a channel
       // addition is declared.
       "bridge:control.maintenance.records",
+      // The local feedback report route: one export and the folder it went to.
+      // The renderer never touches the file system, so this is a request the main
+      // process answers with a path, a byte count and what went in.
+      FEEDBACK_REPORT_CHANNEL,
       // One search over the pane's own scope, with the claim that makes the
       // scope the pane's rather than the payload's.
       MESSAGE_SEARCH_CHANNEL,

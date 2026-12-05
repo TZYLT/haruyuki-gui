@@ -23,6 +23,7 @@ import { CONTEXT_PENDING_CHANNEL } from "./context-pending.js";
 import { DIAGNOSTICS_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS } from "./diagnostics.js";
 import { DREAM_RUN_CHANNEL } from "./dream.js";
 import { DROPPED_FILES_CHANNEL, FRAME_CHANNEL_NAMES } from "./frame.js";
+import { FEEDBACK_REPORT_CHANNEL } from "./feedback.js";
 import { MAINTENANCE_COMMAND_CHANNEL } from "./maintenance-command.js";
 import { MAINTENANCE_RECORDS_CHANNEL } from "./maintenance-records.js";
 import { MEMORY_RUN_CHANNEL } from "./memory.js";
@@ -158,6 +159,12 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // stop the list enables. Listed here for the reason every name is: the preload
   // refuses a name it cannot find.
   MAINTENANCE_RECORDS_CHANNEL,
+  // The local feedback report route: one export and the folder it went to. The
+  // renderer never touches the file system, so this is a request the main process
+  // answers with a path, a byte count and what went in. Listed here because the
+  // preload refuses a name it cannot find, which is what a route that works in
+  // the main process and not from the page looks like.
+  FEEDBACK_REPORT_CHANNEL,
   // One search over the pane's own scope: query and claim in, a reading or a
   // classified refusal out. Listed here because the preload refuses a name it
   // cannot find, which is what a route that works in the main process and not

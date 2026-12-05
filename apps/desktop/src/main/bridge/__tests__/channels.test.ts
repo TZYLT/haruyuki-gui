@@ -5,7 +5,9 @@ import {
   AGENT_COMMAND_ASK_CHANNEL,
   AGENT_COMMAND_CHANNEL,
 } from "../../../shared/channels/agent-command.js";
+import { FEEDBACK_REPORT_CHANNEL } from "../../../shared/channels/feedback.js";
 import { MAINTENANCE_COMMAND_CHANNEL } from "../../../shared/channels/maintenance-command.js";
+import { MAINTENANCE_RECORDS_CHANNEL } from "../../../shared/channels/maintenance-records.js";
 import { MEMORY_RUN_CHANNEL } from "../../../shared/channels/memory.js";
 import { MESSAGE_SEARCH_CHANNEL } from "../../../shared/channels/message-search.js";
 import { MOD_COMMAND_RUN_CHANNEL } from "../../../shared/channels/mod-command.js";
@@ -135,6 +137,13 @@ describe("bridge channel names", () => {
         // The maintenance command route: a closed verb list in, one shared outcome
         // out.
         MAINTENANCE_COMMAND_CHANNEL,
+        // The maintenance records route: the pane's own background processes and
+        // the stop the list enables.
+        MAINTENANCE_RECORDS_CHANNEL,
+        // The local feedback report route: one export and the folder it went to.
+        // The renderer never touches the file system, so this is a request the
+        // main process answers with a path, a byte count and what went in.
+        FEEDBACK_REPORT_CHANNEL,
         // One search over the pane's own scope, with the claim that makes the
         // scope the pane's rather than the payload's.
         MESSAGE_SEARCH_CHANNEL,

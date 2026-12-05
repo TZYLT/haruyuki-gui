@@ -12,6 +12,7 @@ import {
 } from "./agent-command-assembly.js";
 import type { PaneBindingRegistry, SenderLedger } from "./conversation.js";
 import { publishedDraftHome } from "./draft-home-runtime.js";
+import { registerFeedbackWiring } from "./feedback-wiring.js";
 import { createMaintenanceCommandAssembly } from "./maintenance-command-assembly.js";
 import { registerMaintenanceRecordsWiring } from "./maintenance-records-wiring.js";
 import { registerModCommandIpc } from "./mod-command-ipc.js";
@@ -89,6 +90,15 @@ export function registerConversationCommandRoutes(
     dialog,
   });
 
+  // The local feedback report: one file in a documented folder, written here
+  // because the renderer may not touch the file system. The route re-checks the
+  // pane claim and the binding, exactly as the maintenance verbs do.
+  const stopFeedback = registerFeedbackWiring({
+    ...routes,
+    engine: command.engineFacts,
+    ...(options.log === undefined ? {} : { log: options.log }),
+  });
+
   const agent =
     options.preferences === undefined
       ? undefined
@@ -133,5 +143,6 @@ export function registerConversationCommandRoutes(
     maintenance.dispose();
     stopRecords();
     stopMods();
+    stopFeedback();
   };
 }
