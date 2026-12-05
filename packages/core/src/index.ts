@@ -151,6 +151,16 @@ export * from "./conversation/maintenance-command-actions.js";
  * and the stop action that sends `queue.stopMonitor` back under the same scope.
  */
 export * from "./maintenance/background-processes.js";
+
+/**
+ * The local feedback report the desktop shell writes when a reader asks for one.
+ *
+ * The report is built from what the shell already records for diagnostics, and
+ * every string in it is masked here before it can reach a file. It stays in core
+ * because the rule "no credential and no absolute path leaves the machine" is a
+ * statement about the product, not about one shell's file system.
+ */
+export * from "./maintenance/feedback-export.js";
 export type { ModCatalog, ModCatalogSnapshot } from "./session/mod-commands.js";
 export type { SkillCatalogSnapshot } from "./session/skill-declarations.js";
 

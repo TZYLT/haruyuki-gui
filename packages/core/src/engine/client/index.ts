@@ -478,9 +478,13 @@ export const TOPIC_MARK_CAPABILITY = "topic.mark" as const;
  */
 export {
   TOPIC_ALL_MAX_CONVERSATIONS,
+  TOPIC_INDEX_MAX_PAGES,
+  TOPIC_INDEX_PAGE_LIMIT,
   TOPIC_MARK_SUMMARY_MAX_CHARS,
   TOPIC_MARK_TITLE_MAX_CHARS,
   createTopicService,
+  createTopicTitleIndexReader,
+  createTopicTranscriptReader,
   listTopics,
   markTopic,
   validateTopicMarkRequest,
@@ -508,6 +512,8 @@ export type {
   TopicPorts,
   TopicService,
   TopicSettled,
+  TopicShowReading,
+  TopicShowRequest,
   TopicTitleIndexEntry,
   TopicTitleIndexRead,
   TopicTranscriptPage,

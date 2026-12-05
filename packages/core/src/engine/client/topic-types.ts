@@ -64,6 +64,25 @@ export const TOPIC_TRANSCRIPT_PAGE_LIMIT = 100;
 export const TOPIC_TRANSCRIPT_MAX_PAGES = 50;
 
 /**
+ * Entries requested per page of the agent's derived topic index.
+ *
+ * The engine's own default is 100 and its maximum 200; asking for a value the
+ * handler accepts keeps a short page the engine's answer rather than a default
+ * this build forgot to state.
+ */
+export const TOPIC_INDEX_PAGE_LIMIT = 100;
+
+/**
+ * Index pages one title read may walk before it refuses.
+ *
+ * Title lookup must see the whole index to answer "no match" honestly, so this
+ * bound is large enough for a long-lived agent (ten thousand markers) and small
+ * enough that a broken cursor cannot spin: reaching it is a failure the surface
+ * reports, not a quietly shortened list.
+ */
+export const TOPIC_INDEX_MAX_PAGES = 100;
+
+/**
  * Why the agent-wide reading is not the engine's own answer.
  *
  * `visibility-decided-by-host` is the permission boundary: the conversation
@@ -269,6 +288,34 @@ export interface TopicShowReading {
   readonly budgetBytes: number;
   /** True when at least one message, or part of one, is not in `text`. */
   readonly truncated: boolean;
+  /**
+   * The message this topic ends at: the marker's own anchor.
+   *
+   * Null when the marker was written with no anchor. This is the topic's end,
+   * which is a different fact from the session's end below.
+   */
+  readonly topicEndMessageId: string | null;
+  /** The newest message the session held when this reading was built. */
+  readonly conversationEndMessageId: string | null;
+  /**
+   * How many messages of the session are newer than this topic's end.
+   *
+   * Zero means the topic ends the session as it stands. The count is over the
+   * pages read backward from the newest page, so it is complete for any topic
+   * that could be rebuilt at all, and it is never inferred from byte lengths.
+   */
+  readonly newerMessageCount: number;
+  /** True when this topic ends at the session's newest message. */
+  readonly endsConversation: boolean;
+  /** True when this topic starts at the session's oldest readable message. */
+  readonly startsConversation: boolean;
+  /**
+   * True when the previous topic's boundary is no longer in the session.
+   *
+   * The span is then read from the session's start, which is a recoverable
+   * fallback but not the boundary the marker recorded.
+   */
+  readonly olderAnchorMissing: boolean;
 }
 
 /* ------------------------------------------------------------------------- */

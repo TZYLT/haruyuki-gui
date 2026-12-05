@@ -234,14 +234,38 @@ function truncationNotice(remaining: number): string {
 }
 
 /** The header both show and export put above the body. */
-function headerOf(target: TopicTarget, messageCount: number): string {
+function headerOf(target: TopicTarget, messageCount: number, bounds: SpanBounds): string {
   const lines = [
     `Topic: ${clampTitle(target.title)}`,
     `${target.createdBy} · ${formatTimestamp(target.createdAt)} · ${messageCount} message${messageCount === 1 ? "" : "s"} · session ${target.conversationId}`,
   ];
+
+  // The topic's end and the session's end are two different facts, so they are
+  // stated as two sentences rather than folded into the message count: a topic
+  // that ends the session and one that ends before the newest message draw the
+  // same count otherwise.
+  const newer = bounds.rowCount - bounds.endExclusive;
+
+  lines.push(
+    newer === 0
+      ? "The topic ends at the newest message of the session."
+      : `The topic ends ${newer} message${newer === 1 ? "" : "s"} before the newest message of the session.`,
+  );
+
+  if (bounds.startExclusive === 0 && target.previousAnchorMessageId === null) {
+    lines.push("The topic starts at the oldest message of the session.");
+  }
+
+  if (bounds.previousAnchorMissing) {
+    lines.push(
+      "The previous boundary is no longer in the session, so this topic is read from the session's start.",
+    );
+  }
+
   if (target.evicted) {
     lines.push(EVICTED_NOTE);
   }
+
   return lines.join("\n");
 }
 
@@ -289,9 +313,10 @@ function assembleShow(
   target: TopicTarget,
   messages: readonly TopicBodyMessage[],
   full: boolean,
+  bounds: SpanBounds,
 ): TopicShowReading {
   const budgetBytes = topicShowBudgetBytes(full);
-  const header = headerOf(target, messages.length);
+  const header = headerOf(target, messages.length, bounds);
   const room = Math.max(0, budgetBytes - utf8Bytes(header) - 2);
   const total = messages.length;
   let body: string;
@@ -331,6 +356,7 @@ function assembleShow(
   const text = `${header}\n\n${body}`;
   const completeBody = total === 0 ? EMPTY_SPAN_NOTE : messages.map(formatBlock).join("\n\n");
   const completeText = `${header}\n\n${completeBody}`;
+  const newerMessageCount = Math.max(0, bounds.rowCount - bounds.endExclusive);
 
   return {
     target,
@@ -347,6 +373,12 @@ function assembleShow(
     completeBytes: utf8Bytes(completeText),
     budgetBytes,
     truncated: text !== completeText,
+    topicEndMessageId: target.anchorMessageId,
+    conversationEndMessageId: bounds.lastMessageId,
+    newerMessageCount,
+    endsConversation: newerMessageCount === 0,
+    startsConversation: bounds.startExclusive === 0 && target.previousAnchorMessageId === null,
+    olderAnchorMissing: bounds.previousAnchorMissing,
   };
 }
 
@@ -645,6 +677,12 @@ function toTranscriptOrder(pages: readonly TopicTranscriptRow[][]): TopicTranscr
 interface SpanBounds {
   readonly startExclusive: number;
   readonly endExclusive: number;
+  /** Rows the collected pages held, in transcript order. */
+  readonly rowCount: number;
+  /** The newest row the pages held; `null` when the session held none. */
+  readonly lastMessageId: string | null;
+  /** True when the previous boundary was named but is no longer in the session. */
+  readonly previousAnchorMissing: boolean;
 }
 
 /**
@@ -681,6 +719,7 @@ function spanBoundsOf(
   }
 
   let startExclusive = 0;
+  let previousAnchorMissing = false;
   if (target.previousAnchorMessageId !== null) {
     const previousIndex = indexById.get(target.previousAnchorMessageId);
     if (previousIndex === undefined) {
@@ -693,6 +732,7 @@ function spanBoundsOf(
       // The transcript no longer holds the older anchor. Reading from the start
       // is recoverable; inventing a cut point is not.
       startExclusive = 0;
+      previousAnchorMissing = true;
     } else {
       startExclusive =
         target.previousCreatedBy === "summarizer" ? previousIndex : previousIndex + 1;
@@ -701,8 +741,20 @@ function spanBoundsOf(
 
   return {
     ok: true,
-    value: { startExclusive: Math.min(startExclusive, endExclusive), endExclusive },
+    value: {
+      startExclusive: Math.min(startExclusive, endExclusive),
+      endExclusive,
+      rowCount: rows.length,
+      lastMessageId: rows.length === 0 ? null : (rows[rows.length - 1]?.id ?? null),
+      previousAnchorMissing,
+    },
   };
+}
+
+/** The rebuilt body and the span facts a show states about its two ends. */
+interface RebuiltSpan {
+  readonly messages: readonly TopicBodyMessage[];
+  readonly bounds: SpanBounds;
 }
 
 /** Rebuild and clean the messages the target marker covers. */
@@ -711,7 +763,7 @@ async function rebuildSpan(
   agentId: string,
   target: TopicTarget,
   before: string | undefined,
-): Promise<TopicSettled<readonly TopicBodyMessage[]>> {
+): Promise<TopicSettled<RebuiltSpan>> {
   const collected = await collectSpanPages(ports, agentId, target, before);
   if (!collected.ok) {
     return collected;
@@ -735,7 +787,7 @@ async function rebuildSpan(
     messages.push({ position: messages.length + 1, role: row.role, text });
   }
 
-  return { ok: true, value: messages };
+  return { ok: true, value: { messages, bounds: bounds.value } };
 }
 
 /* ------------------------------------------------------------------------- */
@@ -776,5 +828,8 @@ export async function showTopic(
     return span;
   }
 
-  return { ok: true, value: assembleShow(resolved.value, span.value, full) };
+  return {
+    ok: true,
+    value: assembleShow(resolved.value, span.value.messages, full, span.value.bounds),
+  };
 }
