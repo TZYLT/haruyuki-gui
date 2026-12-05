@@ -3,20 +3,19 @@
  *
  * Every assertion compares the module with an independent source:
  *
- * - `capabilities.json` is the authored truth source (116 rows: name, wire,
+ * - `capabilities.json` is the authored truth source (120 rows: name, wire,
  *   since, scope, shape, notes); counts and fields are compared row by row.
  * - `snapshot.json` is the extracted wire evidence: the completion classes -
- *   the 108/2/5/1 split deciding whether a send may enter the in-flight table -
+ *   the 112/2/5/1 split deciding whether a send may enter the in-flight table -
  *   are recomputed from it, because `capabilities.json` does not state them.
  * - The `CapabilityName` union is also checked at compile time: a union that
  *   lost a member while keeping a green test is the drift this table prevents.
  *
- * The wire-id leak rule is enforced for this file and every other under `client/`.
+ * The wire-id leak rule is enforced by `capability-wire-vocabulary.test.ts`, which
+ * scans this file and every other source under `client/` for wire literals.
  */
 
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 
 import { CAPABILITY_META, CAPABILITY_TO_WIRE } from "@haruyuki/protocol";
 import type { CapabilityName as ProtocolCapabilityName } from "@haruyuki/protocol";
@@ -55,11 +54,9 @@ const CAPABILITIES_URL = new URL(
   import.meta.url,
 );
 const SNAPSHOT_URL = new URL("../../../../protocol/src/contract/snapshot.json", import.meta.url);
-const SOURCE_URL = new URL("./capability-names.ts", import.meta.url);
-const CLIENT_DIR = fileURLToPath(new URL(".", import.meta.url));
 
 /** Contract counts; a change here is a contract event. */
-const EXPECTED_TOTAL = 116;
+const EXPECTED_TOTAL = 120;
 
 /**
  * Shape counts, covering every member of `CapabilityShape`. `raw` is counted
@@ -67,15 +64,15 @@ const EXPECTED_TOTAL = 116;
  * unused one would otherwise pass unnoticed.
  */
 const EXPECTED_SHAPES: Readonly<Record<CapabilityShape, number>> = {
-  "request-response": 106,
+  "request-response": 110,
   "one-way": 9,
   bidirectional: 1,
   raw: 0,
 };
 const EXPECTED_SCOPES: Readonly<Record<CapabilityScope, number>> = {
   none: 75,
-  conversation: 9,
-  agent: 32,
+  conversation: 10,
+  agent: 35,
 };
 /** The 9 one-way capabilities, in contract order. */
 const ONE_WAY_NAMES: readonly CapabilityName[] = [
@@ -89,7 +86,7 @@ const ONE_WAY_NAMES: readonly CapabilityName[] = [
   "terminal.resize",
   "terminal.spawn",
 ];
-/** The 9 conversation-scoped capabilities. */
+/** The 10 conversation-scoped capabilities. */
 const CONVERSATION_SCOPED: readonly CapabilityName[] = [
   "conversation.switch",
   "conversation.sync",
@@ -100,8 +97,9 @@ const CONVERSATION_SCOPED: readonly CapabilityName[] = [
   "model.update",
   "queue.resume",
   "toolset.update",
+  "workflow.executionsList",
 ];
-/** The 32 agent-scoped capabilities. */
+/** The 35 agent-scoped capabilities. */
 const AGENT_SCOPED: readonly CapabilityName[] = [
   "queue.dreamNoteAppend",
   "queue.dreamNoteRemove",
@@ -110,6 +108,7 @@ const AGENT_SCOPED: readonly CapabilityName[] = [
   "queue.remove",
   "queue.stopMonitor",
   "settings.buildRecall",
+  "settings.buildRecallCorpus",
   "settings.cancelRecall",
   "settings.connectRecall",
   "settings.deleteRecallProfile",
@@ -124,6 +123,8 @@ const AGENT_SCOPED: readonly CapabilityName[] = [
   "settings.getRecallStatus",
   "settings.getReflection",
   "settings.listRecallProfiles",
+  "settings.mcpServersGet",
+  "settings.mcpServersSet",
   "settings.pinRecallProfile",
   "settings.recallNow",
   "settings.selectRecallProfile",
@@ -184,7 +185,7 @@ function requireRecord(value: unknown, key: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-/** The 116 authored capability rows. */
+/** The 120 authored capability rows. */
 function readContractCapabilities(): readonly ContractCapability[] {
   const root = requireRecord(readJson(CAPABILITIES_URL), "capabilities");
   const rows = root["capabilities"];
@@ -363,11 +364,11 @@ type UnionToTuple<U, Acc extends unknown[] = []> = [U] extends [never]
 type CapabilityNameCount = UnionToTuple<CapabilityName>["length"];
 
 /**
- * Compile-time proof that the union has exactly 116 members: `Equal` (not
+ * Compile-time proof that the union has exactly 120 members: `Equal` (not
  * `extends`) rejects both a short and an over-wide union, which a runtime
  * comparison cannot see when the generated records kept the key.
  */
-type UnionHas116Members = Expect<Equal<CapabilityNameCount, 116>>;
+type UnionHas120Members = Expect<Equal<CapabilityNameCount, 120>>;
 
 /** The union must be the protocol's union, not a re-typed copy of it. */
 type UnionMatchesProtocol = Expect<Equal<CapabilityName, ProtocolCapabilityName>>;
@@ -377,66 +378,10 @@ const CONTRACT_NAMES_ARE_CAPABILITY_NAMES = CONTRACT.map(
   (row) => row.name as CapabilityName,
 ) satisfies readonly CapabilityName[];
 
-/**
- * Wire ids that are also ordinary English words or dotted-name segments.
- *
- * A substring scan cannot tell a vocabulary leak from prose: `input`, `sync` and
- * `get_tree` occur in comments and in capability names (`terminal.input`,
- * `conversation.sync`) where they are the *sanctioned* spelling, not a wire id.
- * Flagging them would force the source to stop using the right word, which is the
- * opposite of what the rule wants.
- *
- * These are excluded from the scan by name, and the exclusion is cross-checked
- * against the contract below: an excluded id must still be a capability-name
- * segment, so a future rename cannot quietly widen the exemption.
- */
-const PROSE_COLLIDING_WIRES: readonly string[] = ["input", "sync"];
-
-/**
- * Find wire ids that appear in a source text as whole, dot-delimited tokens.
- *
- * Three boundary rules, each for a reason:
- *
- * - No adjacent `[A-Za-z0-9_]`, so `async` does not contain `sync` and a longer
- *   identifier does not contain a shorter wire id.
- * - No adjacent `.`, so the dot-separated *capability* names are not mistaken for
- *   wire ids: `terminal.input` and `conversation.sync` are the sanctioned
- *   spelling of a capability, while a bare `input` would be a leak.
- * - Prose-colliding ids are skipped entirely; they cannot be distinguished from
- *   English text by pattern alone.
- *
- * @param source text to scan
- * @returns the wire ids found, in contract order
- */
-function findWireLeaks(source: string): string[] {
-  const wireIds = new Set<string>();
-  for (const name of CAPABILITY_NAMES) {
-    wireIds.add(wireIdOf(name));
-  }
-  for (const wire of MESSAGE_WIRES) {
-    wireIds.add(wire);
-  }
-  for (const wire of SNAPSHOT_COMMANDS.keys()) {
-    wireIds.add(wire);
-  }
-
-  const leaked: string[] = [];
-  for (const wire of wireIds) {
-    if (PROSE_COLLIDING_WIRES.includes(wire)) {
-      continue;
-    }
-    const pattern = new RegExp(`(?<![A-Za-z0-9_.])${wire}(?![A-Za-z0-9_.])`);
-    if (pattern.test(source)) {
-      leaked.push(wire);
-    }
-  }
-  return leaked;
-}
-
 /* tests                                                              */
 
 describe("capability table completeness", () => {
-  it("exports exactly 116 capability names", () => {
+  it("exports exactly 120 capability names", () => {
     expect(CAPABILITY_NAMES).toHaveLength(EXPECTED_TOTAL);
     expect(new Set(CAPABILITY_NAMES).size).toBe(EXPECTED_TOTAL);
     expect(Object.keys(CAPABILITIES)).toHaveLength(EXPECTED_TOTAL);
@@ -490,7 +435,7 @@ describe("capability table completeness", () => {
 });
 
 describe("capability table against the contract snapshot", () => {
-  it("reads all 116 contract rows", () => {
+  it("reads all 120 contract rows", () => {
     expect(CONTRACT).toHaveLength(EXPECTED_TOTAL);
   });
 
@@ -529,7 +474,7 @@ describe("capability table against the contract snapshot", () => {
 });
 
 describe("capability groups", () => {
-  it("counts 106 request-response, 9 one-way and 1 bidirectional", () => {
+  it("counts 110 request-response, 9 one-way and 1 bidirectional", () => {
     const counted: Record<CapabilityShape, number> = {
       "request-response": 0,
       "one-way": 0,
@@ -551,7 +496,7 @@ describe("capability groups", () => {
     expect([...oneWay].sort()).toEqual([...ONE_WAY_NAMES].sort());
   });
 
-  it("counts 75 unscoped, 9 conversation-scoped and 32 agent-scoped", () => {
+  it("counts 75 unscoped, 10 conversation-scoped and 35 agent-scoped", () => {
     const counted: Record<CapabilityScope, number> = { none: 0, conversation: 0, agent: 0 };
     for (const name of CAPABILITY_NAMES) {
       counted[scopeOf(name)] += 1;
@@ -562,11 +507,11 @@ describe("capability groups", () => {
     expect(total).toBe(EXPECTED_TOTAL);
 
     const conversation = CAPABILITY_NAMES.filter((name) => scopeOf(name) === "conversation");
-    expect(conversation).toHaveLength(9);
+    expect(conversation).toHaveLength(10);
     expect([...conversation].sort()).toEqual([...CONVERSATION_SCOPED].sort());
 
     const agent = CAPABILITY_NAMES.filter((name) => scopeOf(name) === "agent");
-    expect(agent).toHaveLength(32);
+    expect(agent).toHaveLength(35);
     expect([...agent].sort()).toEqual([...AGENT_SCOPED].sort());
   });
 
@@ -577,7 +522,7 @@ describe("capability groups", () => {
 });
 
 describe("completion classes derived from the wire snapshot", () => {
-  it("splits the 116 capabilities 108 / 2 / 5 / 1", () => {
+  it("splits the 120 capabilities 112 / 2 / 5 / 1", () => {
     const counted: Record<CompletionMode, number> = {
       response: 0,
       silent: 0,
@@ -587,7 +532,7 @@ describe("completion classes derived from the wire snapshot", () => {
     for (const row of DERIVED) {
       counted[row.completion] += 1;
     }
-    expect(counted).toEqual({ response: 108, silent: 2, untracked: 5, duplex: 1 });
+    expect(counted).toEqual({ response: 112, silent: 2, untracked: 5, duplex: 1 });
   });
 
   it("agrees with the module's completion for every capability", () => {
@@ -598,10 +543,10 @@ describe("completion classes derived from the wire snapshot", () => {
     }
   });
 
-  it("tracks exactly the 108 request/response capabilities in flight", () => {
+  it("tracks exactly the 112 request/response capabilities in flight", () => {
     const tracked = CAPABILITY_NAMES.filter((name) => tracksInFlight(name));
     const expected = DERIVED.filter((row) => row.completion === "response").map((row) => row.name);
-    expect(tracked).toHaveLength(108);
+    expect(tracked).toHaveLength(112);
     expect([...tracked].sort()).toEqual([...expected].sort());
   });
 
@@ -676,10 +621,10 @@ describe("reply wire registration", () => {
   /** Every capability that answers, per the snapshot evidence. */
   const ANSWERING = DERIVED.filter((row) => row.reply);
 
-  it("registers a reply frame for all 108 answering capabilities", () => {
+  it("registers a reply frame for all 112 answering capabilities", () => {
     // The registration is derived, so the proof is that every derived name lands
     // on a frame the snapshot actually contains - including the one exception.
-    expect(ANSWERING).toHaveLength(108);
+    expect(ANSWERING).toHaveLength(112);
     for (const row of ANSWERING) {
       const reply = replyWireOf(row.name as CapabilityName);
       expect(reply, `${row.name} should have a reply wire`).toBeDefined();
@@ -784,7 +729,7 @@ describe("optional request ids", () => {
     const tracked = CAPABILITY_NAMES.filter((candidate) => tracksInFlight(candidate));
     const optional = tracked.filter((candidate) => hasOptionalRequestId(candidate));
     expect(optional).toHaveLength(5);
-    expect(tracked.length - optional.length).toBe(103);
+    expect(tracked.length - optional.length).toBe(107);
 
     for (const name of CAPABILITY_NAMES) {
       const owed = tracksInFlightWith(name, true);
@@ -801,11 +746,11 @@ describe("optional request ids", () => {
 });
 
 describe("scope attachment", () => {
-  it("requires scope information for all 41 scoped capabilities and no others", () => {
+  it("requires scope information for all 45 scoped capabilities and no others", () => {
     const required = CAPABILITY_NAMES.filter((name) => needsScope(name));
     const expected = CAPABILITY_NAMES.filter((name) => scopeOf(name) !== "none");
 
-    expect(required).toHaveLength(41);
+    expect(required).toHaveLength(45);
     expect([...required].sort()).toEqual([...expected].sort());
 
     for (const name of CAPABILITY_NAMES) {
@@ -813,14 +758,15 @@ describe("scope attachment", () => {
     }
   });
 
-  it("splits the 41 scoped capabilities into 39 runtime carriers and 2 top-level", () => {
-    // The scope label and the encoding are different facts: 39 scoped wires carry
-    // a nested `runtime` object; the switch and the index write top-level ids.
+  it("splits the 45 scoped capabilities into 41 runtime carriers and 4 top-level", () => {
+    // The scope label and the encoding are different facts: 41 scoped wires carry
+    // a nested `runtime` object; the switch, the index and the two MCP settings
+    // rows write top-level ids.
     const byCarrier: Record<ScopeCarrier, number> = { runtime: 0, "top-level": 0, none: 0 };
     for (const name of CAPABILITY_NAMES) {
       byCarrier[scopeCarrierOf(name)] += 1;
     }
-    expect(byCarrier).toEqual({ runtime: 39, "top-level": 2, none: 75 });
+    expect(byCarrier).toEqual({ runtime: 41, "top-level": 4, none: 75 });
   });
 
   it("agrees with the snapshot about which wires carry a runtime field", () => {
@@ -842,22 +788,39 @@ describe("scope attachment", () => {
     }
 
     const withField = scoped.filter((row) => row.runtimeField).map((row) => row.name);
-    expect(withField).toHaveLength(39);
+    expect(withField).toHaveLength(41);
   });
 
-  it("names conversation.switch and topic.index as the top-level carriers", () => {
+  it("names the four top-level carriers and their scope shapes", () => {
     const topLevel = CAPABILITY_NAMES.filter((name) => scopeCarrierOf(name) === "top-level");
-    expect(topLevel).toEqual(["conversation.switch", "topic.index"]);
-    expect(topLevel.map((name) => topLevelScopeShapeOf(name))).toEqual(["pair", "agent"]);
+    expect(topLevel).toEqual([
+      "conversation.switch",
+      "settings.mcpServersGet",
+      "settings.mcpServersSet",
+      "topic.index",
+    ]);
+    expect(topLevel.map((name) => topLevelScopeShapeOf(name))).toEqual([
+      "pair",
+      "agent",
+      "agent",
+      "agent",
+    ]);
 
     // Scoped by semantics, but encoded at the top level: both facts must hold.
-    for (const name of ["conversation.switch", "topic.index"] as const) {
+    for (const name of [
+      "conversation.switch",
+      "settings.mcpServersGet",
+      "settings.mcpServersSet",
+      "topic.index",
+    ] as const) {
       expect(scopeOf(name)).not.toBe("none");
       expect(needsScope(name)).toBe(true);
       expect(attachesRuntimeObject(name)).toBe(false);
     }
     expect(scopeOf("conversation.switch")).toBe("conversation");
     expect(scopeOf("topic.index")).toBe("agent");
+    expect(scopeOf("settings.mcpServersGet")).toBe("agent");
+    expect(scopeOf("settings.mcpServersSet")).toBe("agent");
   });
 
   it("reports the scope that each runtime carrier has to send", () => {
@@ -865,8 +828,8 @@ describe("scope attachment", () => {
 
     const conversation = runtimeCarriers.filter((name) => scopeOf(name) === "conversation");
     const agent = runtimeCarriers.filter((name) => scopeOf(name) === "agent");
-    expect(conversation).toHaveLength(8);
-    expect(agent).toHaveLength(31);
+    expect(conversation).toHaveLength(9);
+    expect(agent).toHaveLength(32);
     expect(runtimeCarriers.some((name) => topLevelScopeShapeOf(name) !== undefined)).toBe(false);
 
     expect([...conversation].sort()).toEqual(
@@ -879,11 +842,13 @@ describe("scope attachment", () => {
         "model.update",
         "queue.resume",
         "toolset.update",
+        "workflow.executionsList",
       ].sort(),
     );
-    // `topic.index` writes top-level ids, so the runtime agent rows are the 31 others.
+    // `topic.index` and the two MCP settings rows write top-level ids, so the
+    // runtime agent rows are the 32 others.
     expect([...agent].sort()).toEqual(
-      [...AGENT_SCOPED.filter((name) => name !== "topic.index")].sort(),
+      [...AGENT_SCOPED.filter((name) => scopeCarrierOf(name) === "runtime")].sort(),
     );
   });
 
@@ -894,96 +859,5 @@ describe("scope attachment", () => {
       expect(attachesRuntimeObject(name), `${name} must not attach a runtime`).toBe(false);
       expect(topLevelScopeShapeOf(name), `${name} has no top-level shape`).toBeUndefined();
     }
-  });
-});
-
-describe("wire vocabulary containment, this module", () => {
-  it("contains no wire id literal in capability-names.ts", () => {
-    const source = readFileSync(SOURCE_URL, "utf8");
-    const leaked = findWireLeaks(source);
-    expect(leaked).toEqual([]);
-  });
-
-  it("flags a planted wire id, so the scan above is not vacuous", () => {
-    // A guard that cannot fail proves nothing. The planted sample is a wire id
-    // that is not also a plain English word, so a red here means the scanner
-    // works rather than that the prose tripped it.
-    const planted = `const leak = "${"update_toolset"}";`;
-    expect(findWireLeaks(planted)).toEqual(["update_toolset"]);
-  });
-
-  it("does not flag a dotted capability name that happens to contain a wire word", () => {
-    // `terminal.input` / `conversation.sync` are the sanctioned capability
-    // spelling even though `input` and `sync` are also wire ids; the dot-aware
-    // boundary is what keeps the guard from punishing correct code.
-    expect(findWireLeaks("capability: terminal.input")).toEqual([]);
-    expect(findWireLeaks("capability: conversation.sync")).toEqual([]);
-    expect(findWireLeaks("the async wrapper")).toEqual([]);
-  });
-
-  it("only exempts prose colliding ids that are capability-name segments", () => {
-    // The exemption stays honest: each skipped id must still be part of a
-    // capability name, so a rename cannot leave a stale hole in the scan.
-    const segments = new Set(CAPABILITY_NAMES.flatMap((name) => name.split(".")));
-    for (const wire of PROSE_COLLIDING_WIRES) {
-      expect(segments.has(wire), `${wire} is exempt but is not a capability-name segment`).toBe(
-        true,
-      );
-    }
-  });
-});
-
-describe("wire vocabulary containment, whole directory", () => {
-  // Wire vocabulary is a property of the *module*, not of one file: the scan runs on
-  // `client/`, and a per-file guard leaves every sibling unguarded. One test file
-  // once wrote four wire literals into itself before noticing, because at that
-  // point nothing scanned its file - the guard it had only covered this one.
-  //
-  // Two exemptions, both narrow and both for the same reason: a guard has to be
-  // able to show it can fail. A test that plants a wire id to prove the scan
-  // works *must* contain that literal, so it is exempt from the scan it proves.
-  // Every other file - production and test alike - is scanned.
-
-  const allowed = new Set([
-    // Plants literals to show the scanner fires, and names prose-colliding ids
-    // in the comment that explains why they are exempt.
-    "capability-names.test.ts",
-    // Plants wire ids to show the capability field rejects them at compile
-    // time, and carries the sample list its own scan uses.
-    "types.test.ts",
-  ]);
-
-  it("finds no wire id literal in any other source file under client/", () => {
-    const offenders: string[] = [];
-
-    for (const file of readdirSync(CLIENT_DIR, { withFileTypes: true })) {
-      if (!file.isFile() || !file.name.endsWith(".ts") || allowed.has(file.name)) {
-        continue;
-      }
-      const source = readFileSync(join(CLIENT_DIR, file.name), "utf8");
-      const leaked = findWireLeaks(source);
-      if (leaked.length > 0) {
-        offenders.push(`${file.name}: ${leaked.join(", ")}`);
-      }
-    }
-
-    expect(offenders).toEqual([]);
-  });
-
-  it("scans a file set that is not empty, so the check above cannot pass vacuously", () => {
-    // If the directory walk silently matched nothing (wrong extension, renamed
-    // folder), the test above would pass while checking zero files.
-    const scanned = readdirSync(CLIENT_DIR, { withFileTypes: true }).filter(
-      (file) => file.isFile() && file.name.endsWith(".ts") && !allowed.has(file.name),
-    );
-
-    expect(scanned.length).toBeGreaterThan(5);
-  });
-
-  it("keeps the exemption list from growing silently", () => {
-    // Each name here is a deliberate, explained hole. A third entry means someone
-    // widened the scan's blind spot rather than fixing a leak, so it has to be
-    // argued for in review instead of added in passing.
-    expect([...allowed]).toHaveLength(2);
   });
 });

@@ -23,6 +23,8 @@
  *   named in the failed answer.
  */
 
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -86,6 +88,62 @@ async function wireOf(capability: string): Promise<string> {
   return wireIdOf(capability as never);
 }
 
+/**
+ * The committed contract artifacts the wire expectations are read from.
+ *
+ * The suite must not spell a wire id: `client/` writes capability names, and the
+ * wire vocabulary belongs to the contract and to `capability-names`. Reading the
+ * expectations from the same artifacts the table was generated from keeps the
+ * test proving the mapping without becoming a second copy of it.
+ */
+const CAPABILITIES_URL = new URL(
+  "../../../../protocol/src/contract/capabilities.json",
+  import.meta.url,
+);
+const SNAPSHOT_URL = new URL("../../../../protocol/src/contract/snapshot.json", import.meta.url);
+
+/** One parsed contract artifact, narrowed by the readers below rather than trusted. */
+function readJson(url: URL): unknown {
+  return JSON.parse(readFileSync(url, "utf8")) as unknown;
+}
+
+/** The `wire` each authored capability row records, keyed by capability name. */
+function readContractWires(): ReadonlyMap<string, string> {
+  const root = readJson(CAPABILITIES_URL) as { readonly capabilities?: unknown };
+  const rows = root.capabilities;
+
+  if (!Array.isArray(rows)) throw new Error("capabilities.json: capabilities must be an array");
+
+  return new Map(
+    (rows as readonly Record<string, unknown>[]).map((row) => [
+      String(row["name"]),
+      String(row["wire"]),
+    ]),
+  );
+}
+
+/** Every command wire the engine snapshot records. */
+function readSnapshotCommandWires(): ReadonlySet<string> {
+  const root = readJson(SNAPSHOT_URL) as { readonly commands?: unknown };
+  const rows = root.commands;
+
+  if (!Array.isArray(rows)) throw new Error("snapshot.json: commands must be an array");
+
+  return new Set((rows as readonly Record<string, unknown>[]).map((row) => String(row["wire"])));
+}
+
+const CONTRACT_WIRES = readContractWires();
+const SNAPSHOT_COMMANDS = readSnapshotCommandWires();
+
+/** The capabilities whose wire id this suite pins, by their protocol name. */
+const WIRE_CHECKED_CAPABILITIES: readonly string[] = [
+  "memory.enable",
+  "memory.disable",
+  "memory.sync",
+  "memory.reset",
+  "memory.remoteSet",
+];
+
 /* ------------------------------------------------------------------------- */
 /* Requests                                                                  */
 /* ------------------------------------------------------------------------- */
@@ -115,12 +173,25 @@ describe("createMemoryLifecycleActions requests", () => {
     for (const call of calls) expect(call.body).toEqual({ agent_id: AGENT });
   });
 
-  it("names the engine's own wire id for each capability", async () => {
-    expect(await wireOf("memory.enable")).toBe("enable_memfs");
-    expect(await wireOf("memory.disable")).toBe("disable_memfs");
-    expect(await wireOf("memory.sync")).toBe("sync_memfs");
-    expect(await wireOf("memory.reset")).toBe("reset_memfs");
-    expect(await wireOf("memory.remoteSet")).toBe("memory_remote_set");
+  it("names the wire the capability table records for each capability", async () => {
+    for (const capability of WIRE_CHECKED_CAPABILITIES) {
+      const recorded = CONTRACT_WIRES.get(capability);
+
+      // A capability with no authored row is a contract gap, not a passing test.
+      expect(recorded, `capabilities.json has a row for ${capability}`).toBeTypeOf("string");
+      expect(await wireOf(capability), `wire for ${capability}`).toBe(recorded);
+    }
+  });
+
+  it("maps onto wires the engine snapshot records as commands", async () => {
+    for (const capability of WIRE_CHECKED_CAPABILITIES) {
+      const wire = await wireOf(capability);
+
+      expect(
+        SNAPSHOT_COMMANDS.has(wire),
+        `snapshot.json records the command for ${capability}`,
+      ).toBe(true);
+    }
   });
 
   it("refuses an empty agent id before the sender is called", async () => {
