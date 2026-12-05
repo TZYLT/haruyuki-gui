@@ -108,6 +108,9 @@ describe("memory and topic channels", () => {
       "unreadable-answer",
       "transport-failed",
       "stale",
+      "cancelled",
+      "invalid-target",
+      "write-failed",
     ]);
   });
 });

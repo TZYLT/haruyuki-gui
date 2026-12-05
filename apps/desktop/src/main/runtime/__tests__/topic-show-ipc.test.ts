@@ -37,9 +37,11 @@ import {
   type TopicShowAction,
   type TopicShowActionOutcome,
   type TopicShowActionRequest,
+  type TopicExportIpcReply,
   type TopicShowIpcDeps,
   type TopicShowIpcReply,
 } from "../topic-show-ipc.js";
+import type { TopicExporter } from "../topic-export.js";
 
 /** The pair every claim in this file was verified for. */
 const PANE = { agentId: "agent-a", conversationId: "conv-1" } as const;
@@ -134,7 +136,8 @@ interface Harness {
   readonly deps: TopicShowIpcDeps;
   readonly showCalls: readonly TopicShowActionRequest[];
   readonly show: ReturnType<typeof vi.fn>;
-  send(body: unknown, event?: unknown): Promise<TopicShowIpcReply>;
+  readonly exportCalls: readonly unknown[];
+  send(body: unknown, event?: unknown): Promise<TopicShowIpcReply | TopicExportIpcReply>;
 }
 
 /**
@@ -152,6 +155,7 @@ function harnessOf(
     readonly senderKey?: string | null;
     readonly throwOnShow?: boolean;
     readonly ipc?: TopicShowIpcDeps["ipc"];
+    readonly exporter?: TopicExporter;
   } = {},
 ): Harness {
   const showCalls: TopicShowActionRequest[] = [];
@@ -169,6 +173,15 @@ function harnessOf(
   });
 
   const action: TopicShowAction = { show };
+  const exportCalls: unknown[] = [];
+  const exporter: TopicExporter | undefined =
+    options.exporter === undefined
+      ? undefined
+      : async (request) => {
+          exportCalls.push(request);
+
+          return options.exporter?.(request) ?? { ok: false, code: "cancelled", detail: "none" };
+        };
 
   const deps: TopicShowIpcDeps = {
     ipc: options.ipc ?? { handle: () => undefined, removeHandler: () => undefined },
@@ -178,6 +191,7 @@ function harnessOf(
       generationOf: () => 1,
     },
     topic: action,
+    ...(exporter === undefined ? {} : { exporter }),
   };
 
   const route = createTopicShowRoute(deps);
@@ -186,6 +200,7 @@ function harnessOf(
     deps,
     showCalls,
     show,
+    exportCalls,
     send: (body, event = { sender: {} }) => route(event, body),
   };
 }
@@ -234,17 +249,18 @@ describe("readTopicShowRequest", () => {
       claim: CLAIM,
       conversationId: PANE.conversationId,
       selector: "#3",
+      full: false,
+      operation: "show",
     });
   });
 
   it("ignores a member it does not read, so a page can grow one", () => {
     const request = readTopicShowRequest(
-      showPayload({ agentId: "agent-b", full: true, transcriptBefore: "message-9" }),
+      showPayload({ agentId: "agent-b", transcriptBefore: "message-9" }),
     );
 
     expect(request).not.toBeNull();
     expect(request).not.toHaveProperty("agentId");
-    expect(request).not.toHaveProperty("full");
     expect(request).not.toHaveProperty("transcriptBefore");
   });
 
@@ -285,7 +301,7 @@ describe("the preview route", () => {
 
     expect(reply.ok).toBe(true);
 
-    if (reply.ok) {
+    if (reply.ok && "reading" in reply) {
       // Identity, not equality: the route forwards the reading rather than
       // rebuilding it, so the marker number and the byte counts cannot drift.
       expect(reply.reading).toBe(SHOW_READING);
@@ -306,6 +322,17 @@ describe("the preview route", () => {
     });
   });
 
+  it("asks the data plane for the wider tier only when the request states it", async () => {
+    const wide = harnessOf();
+    const ordinary = harnessOf();
+
+    await wide.send(showPayload({ full: true }));
+    await ordinary.send(showPayload());
+
+    expect(wide.showCalls[0]).toMatchObject({ full: true });
+    expect(ordinary.showCalls[0]).not.toHaveProperty("full");
+  });
+
   it("keeps the marker number and the size facts the page draws", async () => {
     const harness = harnessOf();
 
@@ -313,7 +340,7 @@ describe("the preview route", () => {
 
     expect(reply).toEqual({ ok: true, reading: SHOW_READING });
 
-    if (reply.ok) {
+    if (reply.ok && "reading" in reply) {
       expect(reply.reading).toMatchObject({
         target: { markerNumber: 3 },
         text: SHOW_READING.text,
@@ -608,5 +635,105 @@ describe("the list route beside the preview", () => {
       conversationId: PANE.conversationId,
       mode: "context",
     });
+  });
+});
+
+describe("the export operation on the preview channel", () => {
+  /** One exporter answer that reports a measured file. */
+  const written = {
+    ok: true as const,
+    path: "C:\\tmp\\topic-3-setup.md",
+    bytes: 66,
+    overwritten: false,
+  };
+
+  it("reads the operation, and refuses one it does not know", () => {
+    expect(readTopicShowRequest(showPayload({ operation: "export" }))?.operation).toBe("export");
+    expect(readTopicShowRequest(showPayload({ operation: "show" }))?.operation).toBe("show");
+    expect(readTopicShowRequest(showPayload({ operation: "write" }))).toBeNull();
+  });
+
+  it("reads the one breadth parameter, and refuses a value that is not a boolean", () => {
+    expect(readTopicShowRequest(showPayload({ full: true }))?.full).toBe(true);
+    expect(readTopicShowRequest(showPayload({ full: false }))?.full).toBe(false);
+    expect(readTopicShowRequest(showPayload())?.full).toBe(false);
+    expect(readTopicShowRequest(showPayload({ full: "yes" }))).toBeNull();
+  });
+
+  it("writes the complete text the action rebuilt, not a string the page sent", async () => {
+    const harness = harnessOf({ exporter: async () => written });
+
+    const reply = await harness.send(showPayload({ operation: "export" }));
+
+    expect(reply).toEqual({
+      ok: true,
+      receipt: { path: written.path, bytes: written.bytes, overwritten: written.overwritten },
+    });
+    // The file's content is the reading's own assembly; the page never names it.
+    expect(harness.exportCalls[0]).toEqual({
+      completeText: SHOW_READING.completeText,
+      title: SHOW_READING.target.title,
+      markerNumber: SHOW_READING.target.markerNumber,
+      conversationId: PANE.conversationId,
+    });
+    // One rebuild per export: the preview and the file come from one reading.
+    expect(harness.show).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers a cancelled export as an outcome, not as an error", async () => {
+    const harness = harnessOf({
+      exporter: async () => ({
+        ok: false,
+        code: "cancelled",
+        detail: "the reader declined the write.",
+      }),
+    });
+
+    await expect(harness.send(showPayload({ operation: "export" }))).resolves.toEqual({
+      ok: false,
+      code: "cancelled",
+      detail: "the reader declined the write.",
+      engineText: null,
+    });
+  });
+
+  it("refuses an export when this build mounts no writer", async () => {
+    const harness = harnessOf();
+
+    await expect(harness.send(showPayload({ operation: "export" }))).resolves.toEqual({
+      ok: false,
+      code: "unavailable",
+      detail: "this build has no file writer for a topic export",
+      engineText: null,
+    });
+    expect(harness.exportCalls).toHaveLength(0);
+  });
+
+  it("classifies a throwing exporter as a transport failure", async () => {
+    const harness = harnessOf({
+      exporter: async () => {
+        throw new Error("the dialogs are gone");
+      },
+    });
+
+    await expect(harness.send(showPayload({ operation: "export" }))).resolves.toEqual({
+      ok: false,
+      code: "transport-failed",
+      detail: "the topic export failed before it could answer",
+      engineText: null,
+    });
+  });
+
+  it("drops an export whose pane moved while the rebuild was out", async () => {
+    const harness = harnessOf({
+      exporter: async () => written,
+      duringShow: { agentId: "agent-a", conversationId: "conv-2" },
+    });
+
+    await expect(harness.send(showPayload({ operation: "export" }))).resolves.toMatchObject({
+      ok: false,
+      code: "stale",
+    });
+    expect(harness.exportCalls).toHaveLength(0);
   });
 });

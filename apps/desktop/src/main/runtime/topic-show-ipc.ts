@@ -59,6 +59,14 @@
  *   composes the shared topic action and passes it here. That keeps this file
  *   testable without Electron, without the client data plane and without the
  *   command layer.
+ *
+ * Why one channel carries the export too
+ *   An export is the same question with a write at the end: the selector is
+ *   resolved and the span rebuilt by the same action, and the file contains that
+ *   rebuild's `completeText`. A second channel would either repeat the rebuild or
+ *   trust a renderer string as the file's content, so the payload carries one
+ *   explicit `operation` instead. Both operations verify the claim the same way,
+ *   and a dropped late answer is dropped for both.
  */
 
 import type {
@@ -70,6 +78,7 @@ import type {
   TopicIpcMain,
   TopicSenderLedger,
 } from "./topic-ipc.js";
+import type { TopicExportOutcome, TopicExporter } from "./topic-export.js";
 
 /**
  * The channel this route answers on.
@@ -128,6 +137,19 @@ export interface TopicShowIpcRequest {
   readonly conversationId: string;
   /** `#n`, `n`, or a title substring; carried untouched. */
   readonly selector: string;
+  /**
+   * Ask for the wider text tier instead of the ordinary one.
+   *
+   * This is the one breadth parameter of a show: the data plane owns the two
+   * budgets, so a caller states which tier it wants rather than naming a length.
+   */
+  readonly full: boolean;
+  /**
+   * What this invocation is for: the preview, or the complete text written to a
+   * file the reader chooses. The export is the preview's rebuild plus the host's
+   * write, so it is the same request with one explicit operation.
+   */
+  readonly operation: "show" | "export";
 }
 
 /* ------------------------------------------------------------------------- */
@@ -145,6 +167,24 @@ export interface TopicShowIpcRequest {
  */
 export type TopicShowIpcReply =
   { readonly ok: true; readonly reading: unknown } | TopicIpcFailureReply;
+
+/**
+ * One export answer: where the file is and how many bytes are on disk.
+ *
+ * The receipt is built from the exporter's own report after its size read-back,
+ * not from the text this route assembled, so a number here is a number measured
+ * on the written file.
+ */
+export type TopicExportIpcReply =
+  | {
+      readonly ok: true;
+      readonly receipt: {
+        readonly path: string;
+        readonly bytes: number;
+        readonly overwritten: boolean;
+      };
+    }
+  | TopicIpcFailureReply;
 
 /* ------------------------------------------------------------------------- */
 /* What the process supplies                                                 */
@@ -166,6 +206,14 @@ export interface TopicShowIpcDeps {
   readonly ledger: TopicSenderLedger;
   /** The shared topic action, composed by the wiring over its own ports. */
   readonly topic: TopicShowAction;
+  /**
+   * The host's export flow, composed by the wiring.
+   *
+   * Absent means this build cannot write a file: the preview still answers, and
+   * an export request is refused with `unavailable` rather than silently
+   * answering a reading the caller did not ask for.
+   */
+  readonly exporter?: TopicExporter;
   /** Diagnostic sink; never receives a selector, a reading or a request body. */
   readonly log?: (code: string, detail?: Record<string, unknown>) => void;
 }
@@ -242,7 +290,25 @@ export function readTopicShowRequest(raw: unknown): TopicShowIpcRequest | null {
 
   if (selector === null) return null;
 
-  return { claim, conversationId, selector };
+  const rawOperation = raw["operation"];
+
+  if (rawOperation !== undefined && rawOperation !== "show" && rawOperation !== "export") {
+    return null;
+  }
+
+  const rawFull = raw["full"];
+
+  if (rawFull !== undefined && typeof rawFull !== "boolean") {
+    return null;
+  }
+
+  return {
+    claim,
+    conversationId,
+    selector,
+    full: rawFull === true,
+    operation: rawOperation === "export" ? "export" : "show",
+  };
 }
 
 /* ------------------------------------------------------------------------- */
@@ -479,8 +545,83 @@ const STALE_TEXT = "the conversation changed while the topic preview was out";
 /** The refusal when the show action threw instead of answering. */
 const SHOW_FAILED_TEXT = "the topic preview action failed before it could answer";
 
+/** The refusal when this build mounts no export writer. */
+const NO_EXPORT_WRITER = "this build has no file writer for a topic export";
+
+/** The refusal when the export flow itself failed before answering. */
+const EXPORT_FAILED_TEXT = "the topic export failed before it could answer";
+
+/** The refusal when a rebuilt reading cannot be exported as it stands. */
+const EXPORT_UNREADABLE_TEXT = "the topic preview carries no complete text to export";
+
+/**
+ * Map one export outcome onto this route's reply.
+ *
+ * A cancelled dialog is an answer, not an error: `cancelled` says nothing was
+ * written, which is exactly what the page must not draw as a failure. The other
+ * two codes name a target that was not usable and a write whose read-back did
+ * not match, and both wrote nothing or announced the discrepancy.
+ *
+ * @param outcome what the exporter settled to
+ * @returns the receipt, or the classified refusal
+ */
+function exportAnswer(outcome: TopicExportOutcome): TopicExportIpcReply {
+  if (!outcome.ok) return refusal(outcome.code, outcome.detail);
+
+  return {
+    ok: true,
+    receipt: { path: outcome.path, bytes: outcome.bytes, overwritten: outcome.overwritten },
+  };
+}
+
+/**
+ * Write one already-rebuilt reading through the host's export flow.
+ *
+ * The file's content is the reading's `completeText` -- the same assembly the
+ * preview was drawn from -- and the exporter is told the marker's number and
+ * title only for the suggested name. A reading whose complete text is missing is
+ * refused rather than exported as an empty file.
+ *
+ * @param exporter the host flow
+ * @param value the preview reading the action answered
+ * @param conversationId the verified conversation
+ * @returns the receipt, or the classified refusal
+ */
+async function exportReading(
+  exporter: TopicExporter,
+  value: unknown,
+  conversationId: string,
+): Promise<TopicExportIpcReply> {
+  const reading = isRecord(value) ? value : null;
+  const target = reading === null ? null : reading["target"];
+  const completeText = reading === null ? null : reading["completeText"];
+
+  if (!isRecord(target) || typeof completeText !== "string") {
+    return refusal("unreadable-answer", EXPORT_UNREADABLE_TEXT);
+  }
+
+  const markerNumber = target["markerNumber"];
+  const title = target["title"];
+
+  try {
+    return exportAnswer(
+      await exporter({
+        completeText,
+        title: typeof title === "string" ? title : "",
+        markerNumber: isFiniteNumber(markerNumber) ? markerNumber : 0,
+        conversationId,
+      }),
+    );
+  } catch {
+    return refusal("transport-failed", EXPORT_FAILED_TEXT);
+  }
+}
+
 /** The preview route's handler, as a plain function over the injected ports. */
-export type TopicShowRoute = (event: unknown, raw?: unknown) => Promise<TopicShowIpcReply>;
+export type TopicShowRoute = (
+  event: unknown,
+  raw?: unknown,
+) => Promise<TopicShowIpcReply | TopicExportIpcReply>;
 
 /**
  * Run one action call and map what it settled to.
@@ -580,20 +721,51 @@ export function createTopicShowRoute(deps: TopicShowIpcDeps): TopicShowRoute {
       return refusal("claim-mismatch", CONVERSATION_MISMATCH_TEXT);
     }
 
-    const reply = await attempted(
+    const reply = await attempted<TopicShowIpcReply | TopicExportIpcReply>(
       async () => {
         const outcome = await deps.topic.show({
           agentId: verdict.binding.agentId,
           conversationId: verdict.binding.conversationId,
           selector: request.selector,
+          ...(request.full ? { full: true } : {}),
         });
 
-        return outcome.ok
-          ? showAnswer(outcome.value)
-          : mapFailure(outcome.failure.code, outcome.failure.message);
+        if (!outcome.ok) {
+          return mapFailure(outcome.failure.code, outcome.failure.message);
+        }
+
+        const answer = showAnswer(outcome.value);
+
+        if (!answer.ok || request.operation !== "export") {
+          return answer;
+        }
+
+        if (deps.exporter === undefined) {
+          log("topic.export.not-mounted");
+
+          return refusal("unavailable", NO_EXPORT_WRITER);
+        }
+
+        // An export is a write, so the moved-pane rule runs before the dialogs
+        // rather than after them: asking the reader to confirm a target for a
+        // conversation the pane has left would write the wrong topic to a file
+        // they named. Once they have confirmed, the file is their own action and
+        // its receipt is delivered below even if the pane moves again while a
+        // dialog is open.
+        if (claimMoved(deps, sender, request.claim, verdict.binding)) {
+          log("topic.export.stale");
+
+          return refusal("stale", STALE_TEXT);
+        }
+
+        return exportReading(deps.exporter, answer.reading, verdict.binding.conversationId);
       },
       refusal("transport-failed", SHOW_FAILED_TEXT),
     );
+
+    if (request.operation === "export") {
+      return reply;
+    }
 
     return delivered(deps, sender, request.claim, verdict.binding, reply, "topic.show.stale");
   };

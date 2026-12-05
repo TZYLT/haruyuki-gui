@@ -214,6 +214,12 @@ export const TOPIC_IPC_FAILURE_CODES = [
   "transport-failed",
   /** The pane moved while the request was out; the answer is not delivered. */
   "stale",
+  /** The reader dismissed the export's target or confirmation; nothing was written. */
+  "cancelled",
+  /** The chosen export target is not a usable absolute path; nothing was written. */
+  "invalid-target",
+  /** The export's write or its size read-back did not hold. */
+  "write-failed",
 ] as const;
 
 /** One failure code from {@link TOPIC_IPC_FAILURE_CODES}. */

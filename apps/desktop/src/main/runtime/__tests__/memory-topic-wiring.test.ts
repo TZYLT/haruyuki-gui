@@ -15,6 +15,7 @@ import {
   TOPIC_MARK_CHANNEL,
   TOPIC_RUN_FAILURE_CODES,
   TOPIC_SHOW_CHANNEL,
+  type TopicExportRunReply,
   type TopicListRunReply,
   type TopicMarkRunReply,
   type TopicShowRunReply,
@@ -28,7 +29,11 @@ import {
   type TopicListIpcReply,
   type TopicMarkIpcReply,
 } from "../topic-ipc.js";
-import { TOPIC_SHOW_IPC_CHANNEL, type TopicShowIpcReply } from "../topic-show-ipc.js";
+import {
+  TOPIC_SHOW_IPC_CHANNEL,
+  type TopicExportIpcReply,
+  type TopicShowIpcReply,
+} from "../topic-show-ipc.js";
 
 /** One command call the wiring's sender made, in the shape the tests assert. */
 interface RecordedCall {
@@ -309,7 +314,7 @@ describe("registerMemoryTopicWiring", () => {
     expect(reply).toMatchObject({ ok: false, code: "unavailable" });
   });
 
-  it("answers a preview request with the not-wired sentence while no title index is hosted", async () => {
+  it("locates a title through the agent's index, sent for the verified agent", async () => {
     const { ipc, handlers } = createFakeIpc();
     const { command, calls } = createCommand(() => answered({}));
 
@@ -321,14 +326,75 @@ describe("registerMemoryTopicWiring", () => {
       { conversationId: "conv-a", selector: "the decision", claim: CLAIM },
     );
 
-    // The preview reads a title index this build does not host. The refusal names
-    // the gap instead of answering an empty marker, and nothing is sent.
-    expect(calls).toEqual([]);
-    expect(reply).toEqual({
-      ok: false,
-      code: "unavailable",
-      detail: "the topic title index is not wired in this build",
-      engineText: null,
+    // The title lookup is the shared index reader: one registered capability,
+    // sent for the agent the verified claim named.
+    expect(calls.map((call) => call.capability)).toEqual(["topic.index"]);
+    expect(calls[0]?.body).toMatchObject({ agent_id: BINDING.agentId });
+    expect(reply).toMatchObject({ ok: false, code: "unavailable" });
+  });
+
+  it("rebuilds a preview from the registered transcript pages", async () => {
+    const { ipc, handlers } = createFakeIpc();
+    const { command, calls } = createCommand((call) =>
+      call.capability === "topic.list"
+        ? answered({
+            success: true,
+            conversation_id: BINDING.conversationId,
+            markers: [
+              {
+                id: "marker-1",
+                title: "Setup",
+                created_by: "user",
+                anchor_message_id: "m-1",
+                anchor_index: 0,
+                created_at: "2026-12-01T09:00:00.000Z",
+              },
+            ],
+            blocks: [],
+            context_message_count: 1,
+          })
+        : answered({
+            messages: [
+              {
+                id: "m-1",
+                message_type: "user_message",
+                content: [{ type: "text", text: "hello" }],
+              },
+            ],
+            has_more: false,
+            next_before: null,
+          }),
+    );
+
+    registerMemoryTopicWiring(ipc, command, createBindings(BINDING), LEDGER);
+
+    const handler = handlers.get(TOPIC_SHOW_CHANNEL);
+    const reply = (await handler?.(
+      { sender: {} },
+      { conversationId: "conv-a", selector: "#1", claim: CLAIM },
+    )) as
+      | { readonly ok: true; readonly reading: Record<string, unknown> }
+      | { readonly ok: false }
+      | undefined;
+
+    // One list read to locate the marker, one message page to rebuild the span:
+    // the cursor the shell sends is the engine's own backward page.
+    expect(calls.map((call) => call.capability)).toEqual(["topic.list", "message.list"]);
+    expect(calls[1]?.body).toMatchObject({
+      conversation_id: BINDING.conversationId,
+      query: { order: "desc", limit: 100 },
+    });
+
+    if (reply === undefined || !reply.ok) {
+      throw new Error("the preview did not answer a reading");
+    }
+
+    expect(reply.reading).toMatchObject({
+      messageCount: 1,
+      newerMessageCount: 0,
+      endsConversation: true,
+      topicEndMessageId: "m-1",
+      conversationEndMessageId: "m-1",
     });
   });
 
@@ -389,6 +455,7 @@ describe("memory and topic channel declarations", () => {
     expectTypeOf<TopicListRunReply>().toEqualTypeOf<TopicListIpcReply>();
     expectTypeOf<TopicMarkRunReply>().toEqualTypeOf<TopicMarkIpcReply>();
     expectTypeOf<TopicShowRunReply>().toEqualTypeOf<TopicShowIpcReply>();
+    expectTypeOf<TopicExportRunReply>().toEqualTypeOf<TopicExportIpcReply>();
   });
 });
 

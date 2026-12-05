@@ -1,6 +1,6 @@
 /**
  * The topic routes: the three list shapes, the one write, and one marker's
- * rebuilt text.
+ * rebuilt text with its export.
  *
  * Three channels rather than one verb channel: reading, writing and a preview
  * answer different shapes, and a page that asked for a list must not be handed a
@@ -10,6 +10,11 @@
  * the selector was resolved from. Nothing is pushed afterwards, because a topic
  * read is a question about the conversation at a moment, not a subscription to
  * it.
+ *
+ * The preview channel carries two operations: the preview itself and the export
+ * of the same rebuild. An export is the preview's question with a host write at
+ * the end, so the payload states the operation instead of a fourth channel
+ * repeating the claim and the selector.
  *
  * The names live here, beside the other domain declarations, because the preload
  * allowlist, the main-process registrars and the renderer's calls must name one
@@ -76,8 +81,35 @@ export interface TopicShowRunPayload {
   readonly conversationId: string;
   /** `#n`, `n`, or a title substring; the data plane resolves it. */
   readonly selector: string;
+  /**
+   * The wider text tier (`30 000` bytes instead of `8 000`).
+   *
+   * One explicit parameter rather than a guessed length: a caller that wants the
+   * wider reading says so, and the data plane picks the budget.
+   */
+  readonly full?: boolean;
   readonly claim: TopicRunClaim;
 }
+
+/**
+ * One export request: the preview's address, with the write operation.
+ *
+ * The file is the same rebuild the preview drew; the page names no text, so a
+ * renderer string can never become the file's content.
+ */
+export type TopicExportRunPayload = TopicShowRunPayload;
+
+/** One export receipt: the absolute path and the bytes measured on disk. */
+export interface TopicExportRunReceipt {
+  readonly path: string;
+  readonly bytes: number;
+  /** True when the target existed before this write and was replaced. */
+  readonly overwritten: boolean;
+}
+
+/** One export answer: the receipt, or a classified refusal. */
+export type TopicExportRunReply =
+  { readonly ok: true; readonly receipt: TopicExportRunReceipt } | TopicRunFailureReply;
 
 /** The failure codes the main process can answer with. */
 export const TOPIC_RUN_FAILURE_CODES = [
@@ -101,6 +133,12 @@ export const TOPIC_RUN_FAILURE_CODES = [
   "transport-failed",
   /** The pane moved while the request was out; the answer is not delivered. */
   "stale",
+  /** The export's target or confirmation was dismissed; nothing was written. */
+  "cancelled",
+  /** The export's chosen target is not a usable absolute path; nothing was written. */
+  "invalid-target",
+  /** The export's write or its size read-back did not hold. */
+  "write-failed",
 ] as const;
 
 /** One failure code from {@link TOPIC_RUN_FAILURE_CODES}. */

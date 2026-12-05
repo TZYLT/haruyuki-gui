@@ -44,19 +44,21 @@
  *   capability name exports the constant. No wire id and no capability name
  *   appears below.
  *
- * What the topic service is not given
- *   The desktop routes mount the three list shapes, the one write and the one
- *   preview. The agent-wide list is a fan-out over a host conversation enumerator,
- *   and the preview reads a paginated transcript and an agent title index; this
- *   build hosts none of those three readers, and inventing one here would put a
- *   second scope rule in a shell. The service is therefore composed with explicit
- *   refusals: the `all` shape answers `unavailable` with the sentence below rather
- *   than an empty list that would read as "this agent has no topics", and the two
- *   readers the preview route calls answer the same way, so a preview reports the
- *   gap instead of an empty marker. The closed client code set has no "not wired"
- *   member, so `UNKNOWN_COMMAND` carries the fact and the sentence names it. The
- *   complete preview text is returned to the renderer, which decides whether it
- *   has a save callback; this module writes no file.
+ * What the topic service is given
+ *   The desktop routes mount the three list shapes, the one write, the preview
+ *   and the preview's export. The agent-wide list is a fan-out over a host
+ *   conversation enumerator, which this build does not host, so the `all` shape
+ *   answers `unavailable` with the sentence below rather than an empty list that
+ *   would read as "this agent has no topics". The preview's two readers are the
+ *   shared ones: the transcript page reader pages the stored messages with the
+ *   engine's backward cursor, and the title reader walks the derived per-agent
+ *   index, so locating a topic by title and rebuilding its span obey one rule
+ *   in both shells. The
+ *   export is the host's flow (`topic-export.ts`): it names the absolute target,
+ *   the overwrite and the byte count in a native confirmation, writes the
+ *   complete text the data plane rebuilt, and reports the bytes actually on disk.
+ *   The closed client code set has no "not wired" member, so `UNKNOWN_COMMAND`
+ *   carries the one gap and the sentence names it.
  *
  * What a failure keeps
  *   The routes classify a failed command answer through the shared actions, and
@@ -76,6 +78,8 @@ import {
   TOPIC_MARK_CAPABILITY,
   createMemoryActions,
   createTopicService,
+  createTopicTitleIndexReader,
+  createTopicTranscriptReader,
   type CommandReply,
   type EngineClientError,
   type MemoryPorts,
@@ -91,6 +95,7 @@ import { dispatchedSend } from "./mod-command-ipc.js";
 import { registerScheduleWiring } from "./schedule-wiring.js";
 import type { TopicClaimRegistry, TopicIpcMain, TopicSenderLedger } from "./topic-ipc.js";
 import { registerTopicIpc } from "./topic-ipc.js";
+import { createDesktopTopicExporter } from "./topic-export.js";
 import { registerTopicShowIpc } from "./topic-show-ipc.js";
 
 /** The optional diagnostic sink; absent means silent. */
@@ -108,16 +113,6 @@ export interface MemoryTopicWiringOptions {
 const NO_CONVERSATION_ENUMERATOR: EngineClientError = {
   code: "UNKNOWN_COMMAND",
   detail: "the agent-wide topic fan-out is not wired in this build",
-};
-
-const NO_TRANSCRIPT_READER: EngineClientError = {
-  code: "UNKNOWN_COMMAND",
-  detail: "the topic transcript reader is not wired in this build",
-};
-
-const NO_TITLE_INDEX: EngineClientError = {
-  code: "UNKNOWN_COMMAND",
-  detail: "the topic title index is not wired in this build",
 };
 
 /**
@@ -175,8 +170,11 @@ export function registerMemoryTopicWiring(
     send,
     mark: markPortOf(send),
     listConversations: () => Promise.resolve({ ok: false, error: NO_CONVERSATION_ENUMERATOR }),
-    readTranscriptPage: () => Promise.resolve({ ok: false, error: NO_TRANSCRIPT_READER }),
-    readTitleIndex: () => Promise.resolve({ ok: false, error: NO_TITLE_INDEX }),
+    // The preview's two readers are the shared ones. They ask the registered
+    // capabilities through the same sender, so the transcript's `before` cursor
+    // and the index's own cursor are read by exactly one rule in both shells.
+    readTranscriptPage: createTopicTranscriptReader(send),
+    readTitleIndex: createTopicTitleIndexReader(send),
   });
 
   const closeMemory = registerMemoryIpc({
@@ -204,13 +202,16 @@ export function registerMemoryTopicWiring(
 
   // The preview route is mounted beside the list and the write because it is the
   // same service and the same claim. It is a route of its own because its answer
-  // is a rebuilt marker rather than the list the selector was resolved from; the
-  // service's two preview readers are the explicit refusals above.
+  // is a rebuilt marker rather than the list the selector was resolved from; its
+  // export operation writes that rebuild through the host flow, which asks the
+  // reader for an absolute target and states the overwrite and byte count before
+  // anything is written.
   const closeShow = registerTopicShowIpc({
     ipc,
     bindings,
     ledger,
     topic: { show: topic.show },
+    exporter: createDesktopTopicExporter(),
     ...(options.log === undefined ? {} : { log: options.log }),
   });
 
