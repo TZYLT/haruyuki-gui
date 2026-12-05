@@ -81,6 +81,8 @@ const SENTENCES: Readonly<Record<string, string>> = {
   "page.schedule.title": "Schedule",
   "page.settings.title": "Settings",
   "page.memory.title": "Memory folder",
+  "page.topic.title": "Topics",
+  "page.dream.title": "Dream",
   "page.search.unavailable": "Search is not available in this build.",
   "page.schedule.unavailable": "Scheduling is not available in this build.",
   "page.memory.unavailable": "The memory folder opens in the desktop shell.",
@@ -118,28 +120,46 @@ function entries(): readonly WorkspaceSidebarPageEntry[] {
     {
       id: "search",
       titleKey: "page.search.title",
-      availability: {
-        status: "unavailable",
-        reasonKey: "page.search.unavailable",
-        reasonCode: "PAGE_SEARCH_UNAVAILABLE",
-      },
+      availability: { status: "available" },
+      command: { command: "haruyuki.openPage", arguments: ["search"] },
     },
     {
       id: "schedule",
       titleKey: "page.schedule.title",
-      availability: {
-        status: "unavailable",
-        reasonKey: "page.schedule.unavailable",
-        reasonCode: "PAGE_SCHEDULE_UNAVAILABLE",
-      },
+      availability: { status: "available" },
+      command: { command: "haruyuki.openPage", arguments: ["schedule"] },
     },
     {
       id: "memory",
       titleKey: "page.memory.title",
+      availability: { status: "available" },
+      command: { command: "haruyuki.openPage", arguments: ["memory"] },
+    },
+    {
+      id: "topics",
+      titleKey: "page.topic.title",
+      availability: { status: "available" },
+      command: { command: "haruyuki.openPage", arguments: ["topics"] },
+    },
+    {
+      id: "dream",
+      titleKey: "page.dream.title",
+      availability: { status: "available" },
+      command: { command: "haruyuki.openPage", arguments: ["dream"] },
+    },
+  ];
+}
+
+/** The one row this build used to keep without a body; the refusal path stays tested. */
+function unavailableEntries(): readonly WorkspaceSidebarPageEntry[] {
+  return [
+    {
+      id: "search",
+      titleKey: "page.search.title",
       availability: {
         status: "unavailable",
-        reasonKey: "page.memory.unavailable",
-        reasonCode: "PAGE_MEMORY_UNAVAILABLE",
+        reasonKey: "page.search.unavailable",
+        reasonCode: "PAGE_SEARCH_UNAVAILABLE",
       },
     },
   ];
@@ -368,6 +388,7 @@ function harness(overrides?: {
     readonly agentId: string;
     readonly conversationId: string;
   }) => unknown;
+  readonly pages?: () => readonly WorkspaceSidebarPageEntry[];
 }): Harness {
   const selection = selectionHarness(
     selectionOf(
@@ -398,7 +419,7 @@ function harness(overrides?: {
     runtime: runtime.source,
     selection: selection.source,
     status: status.source,
-    pages: entries,
+    pages: overrides?.pages ?? entries,
     translate,
     copy: COPY,
     locale: "en",
@@ -445,19 +466,32 @@ describe("the sidebar provider's state", () => {
       pendingApprovals: 2,
       concurrency: 1,
     });
-    // The five page entries keep the drawing order, and memory is split out.
+    // Every row is a page row, in the presentation's reading order; memory is no
+    // longer split out as a desktop-shell action, so there is no external row.
     expect(state?.pages.map((page) => page.id)).toEqual([
       "conversation",
       "context",
       "search",
       "schedule",
       "settings",
+      "memory",
+      "topics",
+      "dream",
     ]);
-    expect(state?.external?.id).toBe("memory");
-    expect(state?.pages.find((page) => page.id === "search")?.available).toBe(false);
-    expect(state?.pages.find((page) => page.id === "search")?.reason).toBe(
-      "Search is not available in this build.",
-    );
+    expect(state?.pages.map((page) => page.title)).toEqual([
+      "Conversation",
+      "Context",
+      "Search",
+      "Schedule",
+      "Settings",
+      "Memory folder",
+      "Topics",
+      "Dream",
+    ]);
+    expect(state?.external).toBeNull();
+    expect(state?.pages.find((page) => page.id === "memory")?.available).toBe(true);
+    expect(state?.pages.find((page) => page.id === "search")?.available).toBe(true);
+    expect(state?.pages.find((page) => page.id === "search")?.reason).toBeNull();
   });
 
   it("maps the connection phases to the four layouts", () => {
@@ -690,8 +724,30 @@ describe("the sidebar provider's commands", () => {
     expect(test.executed).toEqual([{ command: "haruyuki.openPage", args: ["context"] }]);
   });
 
-  it("refuses an unavailable entry and an entry the state does not hold", () => {
+  it("opens the memory, topics and dream page rows by their page ids", () => {
     const test = harness();
+
+    test.view.send({ kind: WORKSPACE_SIDEBAR_READY });
+
+    for (const entryId of ["memory", "topics", "dream"]) {
+      test.provider.receive({
+        kind: WORKSPACE_SIDEBAR_COMMAND,
+        command: "activate-entry",
+        entryId,
+      });
+    }
+
+    // One command and one page id per row: the sidebar names the page the panel
+    // registers, so a click cannot open the folder action this build used to run.
+    expect(test.executed).toEqual([
+      { command: "haruyuki.openPage", args: ["memory"] },
+      { command: "haruyuki.openPage", args: ["topics"] },
+      { command: "haruyuki.openPage", args: ["dream"] },
+    ]);
+  });
+
+  it("refuses an unavailable entry and an entry the state does not hold", () => {
+    const test = harness({ pages: unavailableEntries });
 
     test.view.send({ kind: WORKSPACE_SIDEBAR_READY });
 

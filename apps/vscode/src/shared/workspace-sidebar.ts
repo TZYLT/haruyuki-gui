@@ -143,7 +143,7 @@ export type WorkspaceSidebarEntryAvailability =
  */
 export type WorkspaceSidebarPageEntry =
   | {
-      /** Stable id: conversation, context, search, schedule, settings or memory. */
+      /** Stable id: a page id, or another row the command layer names. */
       readonly id: string;
       /** Catalogue key for the visible title. */
       readonly titleKey: string;
@@ -154,7 +154,7 @@ export type WorkspaceSidebarPageEntry =
         readonly command: string;
         readonly arguments?: readonly unknown[];
       };
-      /** Placement hint; memory is drawn by its id even when this is absent. */
+      /** Placement hint; a row marked external is drawn apart from the pages. */
       readonly kind?: "page" | "external";
     }
   | {
@@ -169,7 +169,7 @@ export type WorkspaceSidebarPageEntry =
         /** Machine code for logs and tests; never shown. */
         readonly reasonCode: string;
       };
-      /** Placement hint; memory is drawn by its id even when this is absent. */
+      /** Placement hint; a row marked external is drawn apart from the pages. */
       readonly kind?: "page" | "external";
     };
 
@@ -221,9 +221,14 @@ export interface WorkspaceSidebarState {
     /** Concurrent work the engine reports, or `null` when nobody reported it. */
     readonly concurrency: number | null;
   };
-  /** The five page entries, in drawing order. */
+  /** The page entries, in drawing order. */
   readonly pages: readonly WorkspaceSidebarPageView[];
-  /** The memory-folder action, drawn apart from the pages; `null` when absent. */
+  /**
+   * A row the command layer marks external, drawn apart from the pages.
+   *
+   * `null` when it publishes none, which is what this build does: every entry it
+   * offers, memory included, is a page row.
+   */
   readonly external: WorkspaceSidebarPageView | null;
   /** The host's failure detail, when the connection failed. */
   readonly error: string | null;

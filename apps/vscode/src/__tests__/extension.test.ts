@@ -252,8 +252,6 @@ vi.mock("vscode", () => {
   };
 });
 
-import { createTranslator, type MessageKey } from "@haruyuki/ui";
-
 import * as extension from "../extension.js";
 import { workspacePageEntries } from "../host/workspace-commands.js";
 
@@ -366,8 +364,8 @@ describe("extension entry: activation", () => {
     );
   });
 
-  it("offers the two declared pages as entries a reader can open", () => {
-    for (const id of ["search", "schedule"] as const) {
+  it("offers every declared domain page as an entry a reader can open", () => {
+    for (const id of ["search", "schedule", "memory", "topics", "dream"] as const) {
       const entry = workspacePageEntries().find((candidate) => candidate.id === id);
 
       expect(entry?.availability.status, id).toBe("available");
@@ -382,20 +380,21 @@ describe("extension entry: activation", () => {
     }
   });
 
-  it("localises the workspace entry this build keeps without a body", () => {
-    const t = createTranslator("zh-cn");
+  it("opens memory as a page row instead of a desktop-shell action", () => {
     const memory = workspacePageEntries().find((entry) => entry.id === "memory");
 
-    expect(memory?.availability.status).toBe("unavailable");
-
-    if (memory === undefined || memory.availability.status !== "unavailable") {
-      throw new Error("the memory entry must stay the one this build cannot open");
+    if (memory === undefined || !("command" in memory)) {
+      throw new Error("the memory entry must be openable once its page is registered");
     }
 
-    // The reason stays distinct rather than reusing another entry's sentence: a
-    // reader told "the wrong feature is missing" goes looking in the wrong place.
-    expect(t(memory.titleKey as MessageKey)).toBe(t("page.memory.title"));
-    expect(t(memory.availability.reasonKey as MessageKey)).toBe(t("page.memory.unavailable"));
+    expect(memory.availability.status).toBe("available");
+    expect(memory.kind).toBe("page");
+
+    // The row names the page body the panel registers, and its title is the same
+    // catalogue sentence the page and the palette use: a reader sees one name for
+    // one page, not a folder action that goes somewhere else.
+    expect(memory.titleKey).toBe("page.memory.title");
+    expect(memory.command).toEqual({ command: "haruyuki.openPage", arguments: ["memory"] });
   });
 
   it("opens a page a document asked for, at the place its params name", async () => {

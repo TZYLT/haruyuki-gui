@@ -181,6 +181,15 @@ import {
   COMMAND_OPEN_SETTINGS,
   COMMAND_RECONNECT,
 } from "../../shared/channels.js";
+import {
+  CONTEXT_PAGE_DECLARATION,
+  DREAM_PAGE_DECLARATION,
+  MEMORY_PAGE_DECLARATION,
+  SCHEDULE_PAGE_DECLARATION,
+  SEARCH_PAGE_DECLARATION,
+  TOPICS_PAGE_DECLARATION,
+} from "../../shared/panel-pages.js";
+import type { WorkspaceSidebarPageEntry } from "../../shared/workspace-sidebar.js";
 import { createPanelHost, type PanelHost } from "../panel.js";
 import type { ShellLog } from "../log.js";
 import {
@@ -245,11 +254,13 @@ const TITLES = { conversation: "Conversation", context: "Context and cost", sett
  *
  * @param seams the creation, normal-open and reconnect work, when a case needs them
  * @param connection the connected engine, when a case names a home
+ * @param pages the entries the command offers, when a case needs its own table
  * @returns the command handle, its log, and the panel host behind it
  */
 function harness(
   seams?: WorkspaceConversationSeams,
   connection?: () => WorkspaceConnectionFact | undefined,
+  pages?: readonly WorkspaceSidebarPageEntry[],
 ): {
   readonly commands: WorkspaceCommands;
   readonly log: ReturnType<typeof recordingLog>;
@@ -279,6 +290,7 @@ function harness(
     unavailable: (reason) => reasons.push(reason),
     ...(connection === undefined ? {} : { connection }),
     ...(seams === undefined ? {} : { conversations: seams }),
+    ...(pages === undefined ? {} : { pages }),
   });
 
   return { commands, log, host, reasons };
@@ -332,7 +344,7 @@ describe("the workspace command surface", () => {
     expect(editor.handlers.size).toBe(0);
   });
 
-  it("offers the drawable pages and the unavailable entries with one reason source", () => {
+  it("offers every page row this build draws through one command table", () => {
     const entries = workspacePageEntries();
 
     expect(entries.map((entry) => entry.id)).toEqual([
@@ -342,33 +354,54 @@ describe("the workspace command surface", () => {
       "schedule",
       "settings",
       "memory",
+      "topics",
+      "dream",
     ]);
 
+    // No row is unavailable now: a page this build cannot draw has no entry at
+    // all, so a reader never sees a row whose click can only explain itself.
     for (const entry of entries) {
-      if ("command" in entry) {
-        expect(entry.command.command.length).toBeGreaterThan(0);
-      } else {
-        expect(entry.availability.reasonKey).toBe(
-          PAGE_UNAVAILABLE_REASONS[entry.id as keyof typeof PAGE_UNAVAILABLE_REASONS].reasonKey,
-        );
-      }
+      expect(entry.availability.status).toBe("available");
     }
   });
 
-  it("opens the search and schedule rows as the pages this build draws", () => {
-    for (const id of ["search", "schedule"] as const) {
-      const entry = workspacePageEntries().find((candidate) => candidate.id === id);
+  it("draws no row for a page id this build does not offer", () => {
+    const ids = workspacePageEntries().map((entry) => entry.id);
 
-      expect(entry?.availability.status, id).toBe("available");
+    // The palette, the sidebar and a document's request all read this table: an
+    // id missing from it is refused by the page command instead of drawn as a
+    // row that opens nothing.
+    expect(ids).not.toContain("patterns");
+    expect(ids).not.toContain("terminal");
+  });
+
+  it("opens each declared page row as the page its declaration names", () => {
+    for (const declaration of [
+      CONTEXT_PAGE_DECLARATION,
+      SEARCH_PAGE_DECLARATION,
+      SCHEDULE_PAGE_DECLARATION,
+      MEMORY_PAGE_DECLARATION,
+      TOPICS_PAGE_DECLARATION,
+      DREAM_PAGE_DECLARATION,
+    ]) {
+      const entry = workspacePageEntries().find((candidate) => candidate.id === declaration.id);
+
+      expect(entry?.availability.status, declaration.id).toBe("available");
 
       if (entry === undefined || !("command" in entry)) {
-        throw new Error(`the ${id} row is not openable in this build`);
+        throw new Error(`the ${declaration.id} row is not openable in this build`);
       }
 
       // The row runs the same command the palette and a document's request use,
       // and it names the page by id: a row that ran a different command would be
       // a second way to open one page, which is what this table exists to stop.
-      expect(entry.command).toEqual({ command: COMMAND_OPEN_PAGE, arguments: [id] });
+      // The title key is the declaration's, so a row and its tab cannot be named
+      // two ways.
+      expect(entry.titleKey, declaration.id).toBe(declaration.titleKey);
+      expect(entry.command, declaration.id).toEqual({
+        command: COMMAND_OPEN_PAGE,
+        arguments: [declaration.id],
+      });
     }
   });
 
@@ -387,6 +420,9 @@ describe("the workspace command surface", () => {
       "search",
       "schedule",
       "settings",
+      "memory",
+      "topics",
+      "dream",
     ]);
     expect(editor.panels).toHaveLength(1);
     expect(htmlOf()).toContain('data-page-id="context"');
@@ -425,16 +461,26 @@ describe("the workspace command surface", () => {
     expect(editor.panels[0]?.revealed).toBe(1);
   });
 
-  it("refuses an unavailable entry with its reason and opens nothing", async () => {
-    const { reasons } = harness();
+  it("refuses an injected row the table marks unavailable and reports its reason", async () => {
+    const { reasons } = harness(undefined, undefined, [
+      {
+        id: "search",
+        titleKey: "page.search.title",
+        availability: {
+          status: "unavailable",
+          reasonKey: PAGE_UNAVAILABLE_REASONS.search.reasonKey,
+          reasonCode: PAGE_UNAVAILABLE_REASONS.search.code,
+        },
+      },
+    ]);
 
-    // Memory is the one entry this build keeps without a body: the search and
-    // schedule rows now open their statement pages, so the refusal path is pinned
-    // on the row that still has one.
-    await press(COMMAND_OPEN_PAGE, "memory");
+    // The workspace table keeps no such row now, but a host may inject its own
+    // table, and the refusal is what keeps a missing body from opening a blank
+    // tab. The reason travels as the object the table carries, not a re-wording.
+    await press(COMMAND_OPEN_PAGE, "search");
 
     expect(editor.panels).toHaveLength(0);
-    expect(reasons).toEqual([PAGE_UNAVAILABLE_REASONS.memory]);
+    expect(reasons).toEqual([PAGE_UNAVAILABLE_REASONS.search]);
   });
 
   it("refuses an argument that names no offered page", async () => {

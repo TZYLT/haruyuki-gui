@@ -70,8 +70,11 @@ import {
 } from "../shared/channels.js";
 import {
   CONTEXT_PAGE_DECLARATION,
+  DREAM_PAGE_DECLARATION,
+  MEMORY_PAGE_DECLARATION,
   SCHEDULE_PAGE_DECLARATION,
   SEARCH_PAGE_DECLARATION,
+  TOPICS_PAGE_DECLARATION,
 } from "../shared/panel-pages.js";
 import { APP_VERSION } from "../shared/version.js";
 import type {
@@ -104,12 +107,13 @@ type AvailableSidebarPageEntry = Extract<
 /**
  * The reasons the entries this build cannot draw carry.
  *
- * One object per feature, built once. Search and scheduled tasks now open as
- * statement pages, so their sidebar rows no longer carry a reason; the sentences
- * are still what the conversation listing's search offer reads past its row
- * limit, and what the page command refuses a memory row with. One object per
- * feature is what stops two surfaces printing two sentences for one missing
- * capability.
+ * One object per feature, built once. Every page row in the table below is
+ * drawable now, so no sidebar row carries a reason; the sentences remain the one
+ * source for a surface that still keeps an entry it cannot open -- the
+ * conversation listing's search offer reads the search sentence past its row
+ * limit, and a build that injects its own table refuses through the same object.
+ * One object per feature is what stops two surfaces printing two sentences for
+ * one missing capability.
  */
 export const PAGE_UNAVAILABLE_REASONS = Object.freeze({
   search: Object.freeze({
@@ -119,10 +123,6 @@ export const PAGE_UNAVAILABLE_REASONS = Object.freeze({
   schedule: Object.freeze({
     code: "PAGE_SCHEDULE_UNAVAILABLE",
     reasonKey: "page.schedule.unavailable",
-  }),
-  memory: Object.freeze({
-    code: "PAGE_MEMORY_UNAVAILABLE",
-    reasonKey: "page.memory.unavailable",
   }),
 } satisfies Record<string, UnavailableReason>);
 
@@ -154,13 +154,14 @@ export const CONVERSATION_ACTION_REASONS = Object.freeze({
  *
  * The single reading of {@link PAGE_UNAVAILABLE_REASONS}, for a caller that has
  * an id rather than a literal -- the search offer in the conversation listing is
- * the one that matters: it must draw the same sentence the sidebar row does.
+ * the one that matters: it must draw the same sentence a row for that missing
+ * feature would.
  *
  * @param pageId the entry id
  * @returns its reason, or `undefined` when the id names no unavailable entry
  */
 export function pageUnavailableReason(pageId: string): UnavailableReason | undefined {
-  if (pageId === "search" || pageId === "schedule" || pageId === "memory") {
+  if (pageId === "search" || pageId === "schedule") {
     return PAGE_UNAVAILABLE_REASONS[pageId];
   }
 
@@ -170,17 +171,13 @@ export function pageUnavailableReason(pageId: string): UnavailableReason | undef
 /**
  * The entries the workspace draws.
  *
- * The header row is the conversation; the context page, the settings page and the
- * search and scheduled-task rows are drawable now. Those two rows open the shared
- * body for their feature, which states what this build cannot do rather than
- * inventing content. Memory is drawn apart as the external action that opens the
- * folder in the desktop shell, so it carries the reason object above instead of a
- * sentence.
- *
- * The panel now declares five domain pages -- search, schedule, memory, topics and
- * dream -- but only the rows above are in this table: a page whose entry command
- * is not registered yet has no sidebar row, and its tab can still come back from a
- * reload because restore reads the panel's registry rather than this table.
+ * The header row is the conversation; the context, settings, search, schedule,
+ * memory, topics and dream rows are page entries, each opening the shared body
+ * its page declaration names through the one page command. Nothing here is an
+ * external action or an unavailable placeholder: this build registers a body for
+ * every declared domain page, so a page it cannot draw has no row at all. A tab
+ * can still come back from a reload because restore reads the panel's registry
+ * rather than this table.
  */
 const WORKSPACE_PAGE_ENTRIES: readonly WorkspaceSidebarPageEntry[] = Object.freeze([
   {
@@ -220,13 +217,24 @@ const WORKSPACE_PAGE_ENTRIES: readonly WorkspaceSidebarPageEntry[] = Object.free
   },
   {
     id: "memory",
-    titleKey: "page.memory.title",
-    availability: {
-      status: "unavailable",
-      reasonKey: PAGE_UNAVAILABLE_REASONS.memory.reasonKey,
-      reasonCode: PAGE_UNAVAILABLE_REASONS.memory.code,
-    },
-    kind: "external",
+    titleKey: MEMORY_PAGE_DECLARATION.titleKey,
+    availability: { status: "available" },
+    command: { command: COMMAND_OPEN_PAGE, arguments: [MEMORY_PAGE_DECLARATION.id] },
+    kind: "page",
+  },
+  {
+    id: "topics",
+    titleKey: TOPICS_PAGE_DECLARATION.titleKey,
+    availability: { status: "available" },
+    command: { command: COMMAND_OPEN_PAGE, arguments: [TOPICS_PAGE_DECLARATION.id] },
+    kind: "page",
+  },
+  {
+    id: "dream",
+    titleKey: DREAM_PAGE_DECLARATION.titleKey,
+    availability: { status: "available" },
+    command: { command: COMMAND_OPEN_PAGE, arguments: [DREAM_PAGE_DECLARATION.id] },
+    kind: "page",
   },
 ] satisfies readonly WorkspaceSidebarPageEntry[]);
 

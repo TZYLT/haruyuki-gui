@@ -19,8 +19,17 @@ import type {
   WorkspaceSidebarPageView,
 } from "../shared/workspace-sidebar.js";
 
-/** The order the five page entries are drawn in. */
-const PAGE_ORDER = ["conversation", "context", "search", "schedule", "settings"] as const;
+/** The order the page entries are drawn in. */
+const PAGE_ORDER = [
+  "conversation",
+  "context",
+  "search",
+  "schedule",
+  "settings",
+  "memory",
+  "topics",
+  "dream",
+] as const;
 
 /** The icon layer's name for each known entry. */
 const ENTRY_ICONS: Readonly<Record<string, IconName>> = {
@@ -29,7 +38,9 @@ const ENTRY_ICONS: Readonly<Record<string, IconName>> = {
   search: "search",
   schedule: "calendar",
   settings: "settings",
-  memory: "link",
+  memory: "file",
+  topics: "file",
+  dream: "clock",
 };
 
 /** The icon for an entry whose id the table does not know. */
@@ -44,9 +55,14 @@ export interface WorkspaceSidebarRunnable {
 
 /** The rows and commands one input produces. */
 export interface WorkspaceSidebarPresentation {
-  /** The five page entries, in drawing order. */
+  /** The page entries, in drawing order. */
   readonly pages: readonly WorkspaceSidebarPageView[];
-  /** The memory-folder action, drawn apart from the pages. */
+  /**
+   * A row the table marks external, drawn apart from the pages.
+   *
+   * `null` when the table publishes none, which is what this build does: memory
+   * opens as a page beside the others instead of a desktop-shell action.
+   */
   readonly external: WorkspaceSidebarPageView | null;
   /** The command each available entry runs, keyed by entry id. */
   readonly commands: ReadonlyMap<string, WorkspaceSidebarRunnable>;
@@ -136,9 +152,9 @@ function viewOf(
  * Map the command layer's rows to the rows the document draws.
  *
  * The page order is this module's, not the input array's: the command layer may
- * append or reorder rows, and the five entries keep one reading order. An id
- * outside the five is appended in input order rather than dropped, so a future
- * page is visible without editing this table.
+ * append or reorder rows, and the page entries keep one reading order. An id
+ * outside the known set is appended in input order rather than dropped, so a
+ * future page is visible without editing this table.
  *
  * @param input the rows, the translator and the fallback word
  * @returns the views, the external action and the runnable commands
@@ -152,8 +168,7 @@ export function presentWorkspaceSidebar(
     if (textOf(entry.id) !== null && !byId.has(entry.id)) byId.set(entry.id, entry);
   }
 
-  const externalEntry =
-    byId.get("memory") ?? [...byId.values()].find((entry) => entry.kind === "external") ?? null;
+  const externalEntry = [...byId.values()].find((entry) => entry.kind === "external") ?? null;
 
   const commands = new Map<string, WorkspaceSidebarRunnable>();
   const pages: WorkspaceSidebarPageView[] = [];
