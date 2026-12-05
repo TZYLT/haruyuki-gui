@@ -2,11 +2,12 @@
  * The main process's dream route.
  *
  * The facts pinned here are the channel it answers on, the verified scope it
- * builds (never the page's), the six operations' payloads, the refusal sentence
- * the engine wrote, the classified timeout and lost-link arms, the payloads it
- * refuses before sending, the claim states (missing, mismatched, moved), the
- * unreadable answer and the port that throws. Every dependency is a fake, so no
- * Electron, command layer or engine is involved.
+ * builds (never the page's), the eight operations' payloads, the run and clear
+ * receipts it forwards, the refusal sentence the engine wrote, the classified
+ * timeout and lost-link arms, the payloads it refuses before sending, the claim
+ * states (missing, mismatched, moved), the unreadable answer and the port that
+ * throws. Every dependency is a fake, so no Electron, command layer or engine is
+ * involved.
  */
 
 import { describe, expect, it } from "vitest";
@@ -47,6 +48,15 @@ const NOTE = { id: "note-1", text: "remember", author: "user", createdAt: 1, las
 /** The settings write the page states. */
 const PATCH = { enabled: false, maxPerRun: 50_000, tiers: { tidy: true, think: false } };
 
+/** One started run's receipt, as the data plane answers it. */
+const RUN_RECEIPT = {
+  started: true,
+  runId: "run-2",
+  status: STATUS,
+  notes: [NOTE],
+  readBackFailures: [],
+};
+
 /** A fake `ipcMain` holding one handler per channel, so registration is observable. */
 function createFakeIpc() {
   const handlers = new Map<string, (event: unknown, request?: unknown) => unknown>();
@@ -86,7 +96,7 @@ function createBindings(
 /** The sender identity and document generation; one window in one document. */
 const LEDGER = { keyOf: () => "sender-a", generationOf: () => 0 };
 
-/** The six fake ports and the calls each received. */
+/** The eight fake ports and the calls each received. */
 function createPorts(overrides: Partial<DreamActionPorts> = {}): {
   ports: DreamActionPorts;
   calls: Array<{ operation: string; args: unknown[] }>;
@@ -119,6 +129,8 @@ function createPorts(overrides: Partial<DreamActionPorts> = {}): {
     addNote: overrides.addNote ?? record("addNote", { ok: true, value: NOTE }),
     removeNote:
       overrides.removeNote ?? record("removeNote", { ok: true, value: { deleted: false } }),
+    runNow: overrides.runNow ?? record("runNow", { ok: true, value: RUN_RECEIPT }),
+    clearNotes: overrides.clearNotes ?? record("clearNotes", { ok: true, value: { cleared: 2 } }),
   };
 
   return { ports, calls };
@@ -140,6 +152,8 @@ describe("dream route", () => {
       "readNotes",
       "addNote",
       "removeNote",
+      "runNow",
+      "clearNotes",
     ]);
   });
 
@@ -230,6 +244,92 @@ describe("dream route", () => {
     expect(reply).toEqual({ ok: true, operation: "removeNote", receipt: { deleted: false } });
   });
 
+  it("starts a run with the budget it was given and forwards the receipt", async () => {
+    const { ports, calls } = createPorts();
+    const route = routeOf(ports);
+
+    const reply = await route(
+      { sender: {} },
+      { operation: "runNow", budgetTokens: 40_000, claim: CLAIM },
+    );
+
+    expect(calls).toEqual([{ operation: "runNow", args: [BINDING, 40_000] }]);
+    expect(reply).toEqual({ ok: true, operation: "runNow", receipt: RUN_RECEIPT });
+
+    // A null budget is a member the port receives, not an absent one: the
+    // composition needs it to know the run asked for the engine's own cap.
+    await route({ sender: {} }, { operation: "runNow", budgetTokens: null, claim: CLAIM });
+
+    expect(calls[1]).toEqual({ operation: "runNow", args: [BINDING, null] });
+  });
+
+  it("forwards a started run's read-back failure beside its receipt", async () => {
+    const readBackFailures = [
+      {
+        kind: "transport" as const,
+        message: "The run started, but its status could not be read back.",
+        engineText: null,
+      },
+    ];
+    const value = { ...RUN_RECEIPT, status: null, readBackFailures };
+    const { ports } = createPorts({ runNow: async () => ({ ok: true, value }) });
+
+    await expect(
+      routeOf(ports)({ sender: {} }, { operation: "runNow", budgetTokens: null, claim: CLAIM }),
+    ).resolves.toEqual({
+      ok: true,
+      operation: "runNow",
+      receipt: value,
+    });
+  });
+
+  it("clears the queue and forwards the count it removed", async () => {
+    const { ports, calls } = createPorts();
+    const route = routeOf(ports);
+
+    const reply = await route({ sender: {} }, { operation: "clearNotes", claim: CLAIM });
+
+    expect(calls).toEqual([{ operation: "clearNotes", args: [BINDING] }]);
+    expect(reply).toEqual({ ok: true, operation: "clearNotes", receipt: { cleared: 2 } });
+  });
+
+  it("refuses a run or clear receipt that is not the operation's own shape", async () => {
+    for (const value of [
+      null,
+      { started: false, reason: "declined" },
+      { ...RUN_RECEIPT, runId: 7 },
+      { ...RUN_RECEIPT, readBackFailures: [{ kind: "unknown", message: "x", engineText: null }] },
+      { ...RUN_RECEIPT, notes: "none" },
+    ]) {
+      const { ports } = createPorts({ runNow: async () => ({ ok: true, value }) });
+
+      await expect(
+        routeOf(ports)({ sender: {} }, { operation: "runNow", budgetTokens: null, claim: CLAIM }),
+      ).resolves.toMatchObject({ ok: false, code: "unreadable-answer" });
+    }
+
+    for (const value of [null, { cleared: -1 }, { cleared: 1.5 }, { count: 2 }]) {
+      const { ports } = createPorts({ clearNotes: async () => ({ ok: true, value }) });
+
+      await expect(
+        routeOf(ports)({ sender: {} }, { operation: "clearNotes", claim: CLAIM }),
+      ).resolves.toMatchObject({ ok: false, code: "unreadable-answer" });
+    }
+  });
+
+  it("drops a late run answer as stale", async () => {
+    const { ports, calls } = createPorts();
+    const route = routeOf(ports, createBindings(BINDING, OTHER_BINDING));
+
+    const reply = await route(
+      { sender: {} },
+      { operation: "runNow", budgetTokens: 40_000, claim: CLAIM },
+    );
+
+    expect(calls).toEqual([{ operation: "runNow", args: [BINDING, 40_000] }]);
+    expect(reply).toMatchObject({ ok: false, code: "stale" });
+  });
+
   it("passes the engine's refusal and its sentence through untouched", async () => {
     const failure = {
       ok: false as const,
@@ -287,6 +387,10 @@ describe("dream route", () => {
       undefined,
       {},
       { operation: "runNow", claim: CLAIM },
+      { operation: "runNow", claim: CLAIM, budgetTokens: 0 },
+      { operation: "runNow", claim: CLAIM, budgetTokens: -1 },
+      { operation: "runNow", claim: CLAIM, budgetTokens: 1.5 },
+      { operation: "runNow", claim: CLAIM, budgetTokens: "40000" },
       { operation: "readStatus" },
       { operation: "readStatus", claim: { ...CLAIM, token: "" } },
       { operation: "writeSettings", claim: CLAIM, patch: { ...PATCH, maxPerRun: 0 } },
@@ -373,7 +477,7 @@ describe("dream route", () => {
     expect(DREAM_RUN_FAILURE_CODES).toContain((reply as { code: string }).code);
   });
 
-  it("decodes the six requests and nothing else", () => {
+  it("decodes the eight requests and nothing else", () => {
     expect(readDreamIpcRequest({ operation: "readStatus", claim: CLAIM })).not.toBeNull();
     expect(
       readDreamIpcRequest({ operation: "writeSettings", patch: PATCH, claim: CLAIM }),
@@ -381,7 +485,22 @@ describe("dream route", () => {
     expect(
       readDreamIpcRequest({ operation: "readStatus", claim: CLAIM, extra: true }),
     ).not.toBeNull();
+    expect(readDreamIpcRequest({ operation: "clearNotes", claim: CLAIM })).toEqual({
+      operation: "clearNotes",
+      claim: CLAIM,
+    });
+    expect(readDreamIpcRequest({ operation: "runNow", budgetTokens: null, claim: CLAIM })).toEqual({
+      operation: "runNow",
+      budgetTokens: null,
+      claim: CLAIM,
+    });
+    expect(
+      readDreamIpcRequest({ operation: "runNow", budgetTokens: 40_000, claim: CLAIM }),
+    ).toEqual({ operation: "runNow", budgetTokens: 40_000, claim: CLAIM });
+    // A run payload that never stated a budget is not "the engine's budget": it
+    // forgot the member, and the route refuses it rather than guessing.
     expect(readDreamIpcRequest({ operation: "runNow", claim: CLAIM })).toBeNull();
+    expect(readDreamIpcRequest({ operation: "runAway", claim: CLAIM })).toBeNull();
   });
 
   it("never lets the page name its own scope", async () => {

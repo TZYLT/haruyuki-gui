@@ -1,5 +1,5 @@
 /**
- * The renderer route over the shell's dream data plane: six operations, one
+ * The renderer route over the shell's dream data plane: eight operations, one
  * channel, and the pane claim that decides whose dream they read or touch.
  *
  * Why the route is separate from the data plane
@@ -35,30 +35,39 @@
  *   `transport-failed` when the port threw. The engine's own words travel beside
  *   the code as `engineText` and are never parsed for control flow.
  *
- * What this route does not offer
- *   The manual dream run. The engine answers a run request, but it is not
- *   registered as a capability in this build, so a run verb here would have to
- *   invent a channel nobody answers. The port therefore stops at the settings
- *   and the queue; when the run request is registered, its verb and its receipt
- *   mapping are added here together.
+ * What a run and a clear answer
+ *   A manual run and a whole-queue clear take more than one round trip, and this
+ *   route is where the composition's answer is shaped for the page. A started run
+ *   answers a receipt carrying the engine's run id and the status and queue reads
+ *   that followed it; a follow-up read that produced nothing is reported beside
+ *   the receipt, never as a failed run, because the run did start. A declined run
+ *   (`started: false`) is a refusal whose `engineText` is the engine's own
+ *   sentence. A clear answers its count only after the queue read back empty; a
+ *   refused clear or one whose confirming read failed is a refusal, so the page
+ *   keeps showing the queue the engine reports rather than one it assumed.
  *
  * Why the capability name is not in this file
  *   A capability-shaped literal in a shell module is the wiring smell the
  *   capability gate rejects. This route therefore takes an action port instead of
  *   a command client: the wiring composes the shared capability names and the
- *   body spellings, and passes the six functions here. That keeps this file
+ *   body spellings, and passes the eight functions here. That keeps this file
  *   testable without Electron, the client data plane or the command layer.
  */
 
+import { DREAM_PAGE_FAILURE_KINDS } from "../../shared/channels/dream.js";
 import type {
+  DreamPageFailureKind,
   DreamRunClaim,
+  DreamRunClearReply,
   DreamRunFailureCode,
   DreamRunFailureReply,
   DreamRunOperation,
   DreamRunPayload,
+  DreamRunReadBackFailure,
   DreamRunRemoveNoteReply,
   DreamRunReply,
   DreamRunSettingsPatch,
+  DreamRunStartedReply,
 } from "../../shared/channels/dream.js";
 
 /**
@@ -72,7 +81,7 @@ import type {
  */
 export const DREAM_IPC_CHANNEL = "bridge:control.dream.run" as const;
 
-/** The six operations this route answers, in the page's vocabulary. */
+/** The eight operations this route answers, in the page's vocabulary. */
 export const DREAM_IPC_OPERATIONS = [
   "readStatus",
   "readSettings",
@@ -80,6 +89,8 @@ export const DREAM_IPC_OPERATIONS = [
   "readNotes",
   "addNote",
   "removeNote",
+  "runNow",
+  "clearNotes",
 ] as const;
 
 /** Longest agent id, conversation id, claim token or note id this route accepts. */
@@ -135,7 +146,7 @@ export type DreamActionOutcome =
   | { readonly ok: false; readonly failure: DreamActionFailure };
 
 /**
- * The six action functions this route drives, composed by the wiring.
+ * The eight action functions this route drives, composed by the wiring.
  *
  * The scope is the verified pair; the page never supplies it. Each function
  * answers a value or a classified failure and never rejects.
@@ -154,6 +165,25 @@ export interface DreamActionPorts {
     queuedNotes: number | null,
   ) => Promise<DreamActionOutcome>;
   readonly removeNote: (scope: DreamActionScope, noteId: string) => Promise<DreamActionOutcome>;
+  /**
+   * Start one manual run, optionally bounded to `budgetTokens`.
+   *
+   * `null` asks for the engine's own budget. The value is the started receipt and
+   * its follow-up readings; a declined launch is a `refused` failure, because a
+   * successful reply that launched nothing must never be drawn as a started run.
+   */
+  readonly runNow: (
+    scope: DreamActionScope,
+    budgetTokens: number | null,
+  ) => Promise<DreamActionOutcome>;
+  /**
+   * Empty the whole note queue in one operation.
+   *
+   * The value is `{ cleared }` and the port has already read the queue back
+   * empty; a refused clear or one whose confirming read failed is a failure, so
+   * the page keeps the queue the engine reports.
+   */
+  readonly clearNotes: (scope: DreamActionScope) => Promise<DreamActionOutcome>;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -238,7 +268,7 @@ function textOf(value: unknown, max: number): string | null {
 }
 
 /**
- * @param value any value @returns `true` for one of the route's six operations
+ * @param value any value @returns `true` for one of the route's eight operations
  */
 function isOperation(value: unknown): value is DreamRunOperation {
   return typeof value === "string" && (DREAM_IPC_OPERATIONS as readonly string[]).includes(value);
@@ -351,6 +381,7 @@ export function readDreamIpcRequest(raw: unknown): DreamIpcRequest | null {
     case "readStatus":
     case "readSettings":
     case "readNotes":
+    case "clearNotes":
       return { operation, claim };
     case "writeSettings": {
       const patch = readPatch(raw["patch"]);
@@ -371,6 +402,18 @@ export function readDreamIpcRequest(raw: unknown): DreamIpcRequest | null {
       }
 
       return { operation, text, ...(queuedNotes === undefined ? {} : { queuedNotes }), claim };
+    }
+    case "runNow": {
+      const budgetTokens = raw["budgetTokens"];
+
+      // A budget is `null` or a whole number above zero; the shared validator
+      // applies the client ceiling and the sentence, so this only refuses a value
+      // that could not be a budget at all before anything is claimed or sent.
+      if (budgetTokens === null) return { operation, budgetTokens: null, claim };
+      if (typeof budgetTokens !== "number" || !Number.isInteger(budgetTokens) || budgetTokens <= 0)
+        return null;
+
+      return { operation, budgetTokens, claim };
     }
     default: {
       const noteId = textOf(raw["noteId"], MAX_ID_CHARS);
@@ -569,6 +612,118 @@ function removalReply(value: unknown): DreamRunRemoveNoteReply | DreamRunFailure
   return { ok: true, operation: "removeNote", receipt: { deleted } };
 }
 
+/** The refusal when a started run's answer is not a receipt. */
+const RUN_RECEIPT_TEXT = "the dream answer carried no run receipt";
+
+/** The refusal when a clear's answer is not a receipt. */
+const CLEAR_RECEIPT_TEXT = "the dream answer carried no clear receipt";
+
+/** @param value any value @returns whether it is one of the page's failure classes */
+function isPageFailureKind(value: unknown): value is DreamPageFailureKind {
+  return (
+    typeof value === "string" && (DREAM_PAGE_FAILURE_KINDS as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Read one follow-up read's failure out of a started run's receipt.
+ *
+ * @param value the receipt's member
+ * @returns the failure, or `null` when it is not one
+ */
+function readBackFailureOf(value: unknown): DreamRunReadBackFailure | null {
+  if (!isRecord(value)) return null;
+
+  const kind = value["kind"];
+  const message = value["message"];
+  const engineText = value["engineText"];
+
+  if (!isPageFailureKind(kind)) return null;
+  if (typeof message !== "string" || message === "") return null;
+  if (engineText !== null && typeof engineText !== "string") return null;
+
+  return { kind, message, engineText: engineText === null ? null : engineText };
+}
+
+/**
+ * Read one started run's receipt out of a successful outcome.
+ *
+ * The `started: true` arm is the only one this decoder accepts: a declined run is
+ * answered as a refusal by the composition, and a success that claimed to have
+ * started nothing would be the one answer this path exists to prevent.
+ *
+ * @param value the data plane's value
+ * @returns the receipt reply, or the refusal
+ */
+function runReply(value: unknown): DreamRunStartedReply | DreamRunFailureReply {
+  if (!isRecord(value) || value["started"] !== true) {
+    return refusal("unreadable-answer", RUN_RECEIPT_TEXT);
+  }
+
+  const runId = value["runId"];
+
+  if (runId !== null && typeof runId !== "string") {
+    return refusal("unreadable-answer", RUN_RECEIPT_TEXT);
+  }
+
+  const status = value["status"];
+
+  if (status !== null && !isRecord(status)) {
+    return refusal("unreadable-answer", RUN_RECEIPT_TEXT);
+  }
+
+  const notes = value["notes"];
+
+  if (notes !== null && !Array.isArray(notes)) {
+    return refusal("unreadable-answer", RUN_RECEIPT_TEXT);
+  }
+
+  const rawFailures = value["readBackFailures"];
+
+  if (!Array.isArray(rawFailures)) {
+    return refusal("unreadable-answer", RUN_RECEIPT_TEXT);
+  }
+
+  const readBackFailures: DreamRunReadBackFailure[] = [];
+
+  for (const entry of rawFailures) {
+    const failure = readBackFailureOf(entry);
+
+    if (failure === null) return refusal("unreadable-answer", RUN_RECEIPT_TEXT);
+
+    readBackFailures.push(failure);
+  }
+
+  return {
+    ok: true,
+    operation: "runNow",
+    receipt: { started: true, runId, status, notes, readBackFailures },
+  };
+}
+
+/**
+ * Read one whole-queue clear's receipt out of a successful outcome.
+ *
+ * The count is a receipt of the atomic rewrite, and `0` is a successful "already
+ * empty": the composition answered it only after reading the queue back empty.
+ *
+ * @param value the data plane's value
+ * @returns the receipt reply, or the refusal
+ */
+function clearReply(value: unknown): DreamRunClearReply | DreamRunFailureReply {
+  if (!isRecord(value)) {
+    return refusal("unreadable-answer", CLEAR_RECEIPT_TEXT);
+  }
+
+  const cleared = value["cleared"];
+
+  if (typeof cleared !== "number" || !Number.isInteger(cleared) || cleared < 0) {
+    return refusal("unreadable-answer", CLEAR_RECEIPT_TEXT);
+  }
+
+  return { ok: true, operation: "clearNotes", receipt: { cleared } };
+}
+
 /* ------------------------------------------------------------------------- */
 /* The route                                                                 */
 /* ------------------------------------------------------------------------- */
@@ -640,6 +795,16 @@ async function runOperation(
         const outcome = await port.addNote(scope, request.text, request.queuedNotes ?? null);
 
         return outcome.ok ? readingReply("addNote", outcome.value) : mapFailure(outcome.failure);
+      }
+      case "runNow": {
+        const outcome = await port.runNow(scope, request.budgetTokens);
+
+        return outcome.ok ? runReply(outcome.value) : mapFailure(outcome.failure);
+      }
+      case "clearNotes": {
+        const outcome = await port.clearNotes(scope);
+
+        return outcome.ok ? clearReply(outcome.value) : mapFailure(outcome.failure);
       }
       default: {
         const outcome = await port.removeNote(scope, request.noteId);

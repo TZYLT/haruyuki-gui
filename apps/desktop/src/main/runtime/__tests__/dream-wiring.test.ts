@@ -1,20 +1,31 @@
 /**
  * The desktop's dream composition.
  *
- * The facts pinned here are the six capability names it issues (taken from the
+ * The facts pinned here are the eight capability names it issues (taken from the
  * shared table, not spelled here), the body each operation sends, the runtime
  * scope built from the verified claim, the agent layer a settings write lands in,
  * the successful payloads it forwards, the engine's refusal sentence, the
  * command layer's timeout, the local refusals before a byte is sent, the
  * unreadable envelope, and the registration beside the memory and topic routes.
- * The command invoker is a fake, so no lifecycle, engine or Electron is involved.
+ * The two multi-round-trip writes are pinned separately: a run's launch receipt
+ * and the reads behind it, its declined and over-budget arms, and a clear that is
+ * only answered once the queue reads back empty. The command invoker is a fake, so
+ * no lifecycle, engine or Electron is involved.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// The memory route mounts the store-lifecycle verbs, whose backup root comes from
+// the application profile, so composing it needs Electron to answer a path. No
+// test in this file touches a file: the composition is what is under test.
+vi.mock("electron", () => ({
+  app: { getPath: (name: string) => `D:/user-data/${name}` },
+}));
 
 import {
   DREAM_CAPABILITIES,
   DREAM_QUEUE_FULL_SENTENCE,
+  DREAM_RUN_BUDGET_MAX_TOKENS,
   type CommandCall,
   type CommandReply,
 } from "@haruyuki/core";
@@ -265,5 +276,175 @@ describe("dream wiring", () => {
         claim: CLAIM,
       }),
     ).resolves.toEqual({ ok: true, operation: "readStatus", reading: STATUS });
+  });
+});
+
+describe("dream wiring's two multi-round-trip writes", () => {
+  it("starts a run with the engine's own budget and reads the state back", async () => {
+    const { calls, handler } = harnessOf((call) => {
+      switch (call.capability) {
+        case DREAM_CAPABILITIES.run:
+          return answered({ success: true, started: true, runId: "run-2" });
+        case DREAM_CAPABILITIES.status:
+          return answered({ success: true, status: STATUS });
+        default:
+          return answered({ success: true, notes: [NOTE] });
+      }
+    });
+
+    const reply = await ask(handler, { operation: "runNow", budgetTokens: null, claim: CLAIM });
+
+    expect(calls.map((call) => call.capability)).toEqual([
+      DREAM_CAPABILITIES.run,
+      DREAM_CAPABILITIES.status,
+      DREAM_CAPABILITIES.notes,
+    ]);
+    // No override is sent at all: the engine's own per-run budget is the answer.
+    expect(calls[0]?.body).toEqual({});
+    expect(reply).toEqual({
+      ok: true,
+      operation: "runNow",
+      receipt: {
+        started: true,
+        runId: "run-2",
+        status: STATUS,
+        notes: [NOTE],
+        readBackFailures: [],
+      },
+    });
+  });
+
+  it("sends a typed budget as the run's override", async () => {
+    const { calls, handler } = harnessOf((call) =>
+      call.capability === DREAM_CAPABILITIES.run
+        ? answered({ success: true, started: true, runId: "run-2" })
+        : answered({ success: true, status: STATUS, notes: [] }),
+    );
+
+    await ask(handler, { operation: "runNow", budgetTokens: 40_000, claim: CLAIM });
+
+    expect(calls[0]).toMatchObject({
+      capability: DREAM_CAPABILITIES.run,
+      body: { budget_tokens: 40_000 },
+    });
+  });
+
+  it("refuses a declined run with the engine's sentence and reads nothing back", async () => {
+    const { calls, handler } = harnessOf(() =>
+      answered({ success: true, started: false, reason: "a dream run already holds the lock" }),
+    );
+
+    const reply = await ask(handler, { operation: "runNow", budgetTokens: null, claim: CLAIM });
+
+    expect(reply).toMatchObject({
+      ok: false,
+      code: "refused",
+      engineText: "a dream run already holds the lock",
+    });
+    // Nothing started, so nothing changed: the follow-up reads would be reading
+    // the state a declined run never touched.
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.capability).toBe(DREAM_CAPABILITIES.run);
+  });
+
+  it("refuses a budget the data plane would refuse before sending anything", async () => {
+    for (const budgetTokens of [0, -1, 1.5, DREAM_RUN_BUDGET_MAX_TOKENS + 1]) {
+      const { calls, handler } = harnessOf(() => answered({ success: true }));
+
+      await expect(
+        ask(handler, { operation: "runNow", budgetTokens, claim: CLAIM }),
+      ).resolves.toMatchObject({ ok: false, code: "invalid-request" });
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("reports a started run whose read-back failed as started, not as failed", async () => {
+    const { handler } = harnessOf((call) => {
+      switch (call.capability) {
+        case DREAM_CAPABILITIES.run:
+          return answered({ success: true, started: true, runId: null });
+        case DREAM_CAPABILITIES.status:
+          return { ok: false, code: "TIMEOUT", detail: "the engine did not answer in time" };
+        default:
+          return answered({ success: true, notes: [NOTE] });
+      }
+    });
+
+    const reply = await ask(handler, { operation: "runNow", budgetTokens: null, claim: CLAIM });
+
+    expect(reply).toEqual({
+      ok: true,
+      operation: "runNow",
+      receipt: {
+        started: true,
+        runId: null,
+        status: null,
+        notes: [NOTE],
+        readBackFailures: [
+          {
+            kind: "transport",
+            message: "the run started, but its status could not be read back",
+            engineText: null,
+          },
+        ],
+      },
+    });
+  });
+
+  it("clears the queue and answers the count only after the queue reads back empty", async () => {
+    const { calls, handler } = harnessOf((call) =>
+      call.capability === DREAM_CAPABILITIES.clearNotes
+        ? answered({ success: true, cleared: 2 })
+        : answered({ success: true, notes: [] }),
+    );
+
+    const reply = await ask(handler, { operation: "clearNotes", claim: CLAIM });
+
+    expect(calls.map((call) => call.capability)).toEqual([
+      DREAM_CAPABILITIES.clearNotes,
+      DREAM_CAPABILITIES.notes,
+    ]);
+    expect(reply).toEqual({ ok: true, operation: "clearNotes", receipt: { cleared: 2 } });
+  });
+
+  it("refuses a clear the engine declined without reading the queue", async () => {
+    const { calls, handler } = harnessOf(() =>
+      answered({ success: false, error: "the queue is read-only for this agent" }),
+    );
+
+    const reply = await ask(handler, { operation: "clearNotes", claim: CLAIM });
+
+    expect(reply).toMatchObject({
+      ok: false,
+      code: "refused",
+      engineText: "the queue is read-only for this agent",
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("keeps a clear a failure when the queue still lists notes or cannot be read", async () => {
+    const stillListed = harnessOf((call) =>
+      call.capability === DREAM_CAPABILITIES.clearNotes
+        ? answered({ success: true, cleared: 1 })
+        : answered({ success: true, notes: [NOTE] }),
+    );
+
+    await expect(
+      ask(stillListed.handler, { operation: "clearNotes", claim: CLAIM }),
+    ).resolves.toMatchObject({ ok: false, code: "engine-failed" });
+
+    const readFailed = harnessOf((call) =>
+      call.capability === DREAM_CAPABILITIES.clearNotes
+        ? answered({ success: true, cleared: 1 })
+        : { ok: false, code: "NOT_CONNECTED", detail: "there is no live link" },
+    );
+
+    await expect(
+      ask(readFailed.handler, { operation: "clearNotes", claim: CLAIM }),
+    ).resolves.toMatchObject({
+      ok: false,
+      code: "disconnected",
+      detail: "the notes may have been cleared, but the queue could not be read back",
+    });
   });
 });

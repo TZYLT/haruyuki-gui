@@ -6,7 +6,7 @@
  *   action's scope from the verified pair, and classifies the answer. What it
  *   deliberately does not own is the command client, and a capability-shaped
  *   literal written in a shell file is the wiring smell the capability gate
- *   refuses. This module is the seam between the two: it composes the six dream
+ *   refuses. This module is the seam between the two: it composes the eight dream
  *   actions over the lifecycle's command invoker and registers the route, so
  *   `main/services.ts` names one function and stays inside its size budget.
  *
@@ -30,12 +30,21 @@
  *   inherits the global defaults. The body states `scope: "agent"` explicitly.
  *
  * What this module refuses before sending
- *   A note's text and the settings patch are validated with the shared data
- *   plane's own rules, so a blank, over-long or out-of-bounds value is refused
- *   with the sentence the data plane would have used and nothing is sent. The
- *   queue cap is the same courtesy: the caller's last queue count at or over the
- *   cap refuses locally, and the engine re-checks because two writers can
+ *   A note's text, the settings patch and a run's budget are validated with the
+ *   shared data plane's own rules, so a blank, over-long or out-of-bounds value is
+ *   refused with the sentence the data plane would have used and nothing is sent.
+ *   The queue cap is the same courtesy: the caller's last queue count at or over
+ *   the cap refuses locally, and the engine re-checks because two writers can
  *   overflow it by one note.
+ *
+ * What a run and a clear add
+ *   Those two requests take more than one round trip. A manual run answers a
+ *   launch receipt, and the state it caused is a status read and a queue read
+ *   after it; a clear answers a count, and only a queue read that reports no notes
+ *   proves the queue is empty. Both follow-up reads travel back inside the value
+ *   this module answers, so the route and the page see what the engine reports
+ *   rather than what the request intended. A read that produced nothing is named
+ *   beside the started receipt; the run is not retried and not reported as failed.
  *
  * What a failure keeps
  *   A command reply that failed carries the command layer's own code (a timeout,
@@ -50,12 +59,17 @@ import {
   DREAM_QUEUE_FULL_SENTENCE,
   isUsableDreamId,
   validateDreamNoteText,
+  validateDreamRunBudget,
   validateDreamSettingsPatch,
   type CommandCall,
   type CommandReply,
 } from "@haruyuki/core";
 
-import type { DreamRunSettingsPatch } from "../../shared/channels/dream.js";
+import type {
+  DreamPageFailureKind,
+  DreamRunReadBackFailure,
+  DreamRunSettingsPatch,
+} from "../../shared/channels/dream.js";
 import type {
   DreamActionFailure,
   DreamActionOutcome,
@@ -249,7 +263,7 @@ function payloadOf(envelope: DreamEnvelope, member: string): unknown {
 }
 
 /**
- * Compose the six dream actions over one command invoker.
+ * Compose the eight dream actions over one command invoker.
  *
  * The functions are pure composition: each validates what must be validated,
  * sends one capability, and decodes the envelope it gets back. Nothing here
@@ -294,11 +308,33 @@ export function createDreamActions(command: DreamCommandInvoker): DreamActionPor
     return isRecord(payload) ? { ok: true, value: payload } : unreadable(what);
   }
 
-  return {
-    readStatus: (scope) => readPayload(DREAM_CAPABILITIES.status, "status", "status", scope),
+  /**
+   * Read the agent's status.
+   *
+   * @param scope the verified pair
+   * @returns the status, or the failure
+   */
+  const readStatus = (scope: DreamActionScope): Promise<DreamActionOutcome> =>
+    readPayload(DREAM_CAPABILITIES.status, "status", "status", scope);
 
-    readSettings: (scope) =>
-      readPayload(DREAM_CAPABILITIES.settings, "settings", "settings", scope),
+  /**
+   * Read the agent's resolved dream settings.
+   *
+   * @param scope the verified pair
+   * @returns the settings, or the failure
+   */
+  const readSettings = (scope: DreamActionScope): Promise<DreamActionOutcome> =>
+    readPayload(DREAM_CAPABILITIES.settings, "settings", "settings", scope);
+
+  const reads: DreamReadPorts = {
+    readStatus,
+    readNotes: (scope) => readNotesPort(command, scope),
+  };
+
+  return {
+    readStatus,
+
+    readSettings,
 
     writeSettings: async (scope, patch: DreamRunSettingsPatch) => {
       // The page's three knobs are validated with the data plane's own rules, so
@@ -332,11 +368,15 @@ export function createDreamActions(command: DreamCommandInvoker): DreamActionPor
       return isRecord(settings) ? { ok: true, value: settings } : unreadable("settings");
     },
 
-    readNotes: (scope) => readNotesPort(command, scope),
+    readNotes: reads.readNotes,
 
     addNote: (scope, text, queuedNotes) => appendNotePort(command, scope, text, queuedNotes),
 
     removeNote: (scope, noteId) => removeNotePort(command, scope, noteId),
+
+    runNow: (scope, budgetTokens) => startRunPort(command, scope, budgetTokens, reads),
+
+    clearNotes: (scope) => clearNotesPort(command, scope, reads),
   };
 }
 
@@ -464,6 +504,221 @@ async function removeNotePort(
   return typeof deleted === "boolean"
     ? { ok: true, value: { deleted } }
     : unreadable("removal receipt");
+}
+
+/**
+ * The follow-up reads a started run and a clear both need.
+ *
+ * Injected rather than composed here so both operations use the same readers the
+ * page's own reads use: a read-back that disagreed with a plain read would make
+ * "the status after the run" and "the status" two answers to one question.
+ */
+interface DreamReadPorts {
+  readonly readStatus: (scope: DreamActionScope) => Promise<DreamActionOutcome>;
+  readonly readNotes: (scope: DreamActionScope) => Promise<DreamActionOutcome>;
+}
+
+/** The sentence for a run whose status read did not land. */
+const RUN_STATUS_READ_FAILED = "the run started, but its status could not be read back";
+
+/** The sentence for a run whose queue read did not land. */
+const RUN_QUEUE_READ_FAILED = "the run started, but its note queue could not be read back";
+
+/** The sentence for a run the engine declined; its own words travel beside it. */
+const RUN_DECLINED_SENTENCE = "the engine declined the dream run";
+
+/** The sentence for a clear whose confirming queue read did not land. */
+const CLEAR_READ_BACK_FAILED =
+  "the notes may have been cleared, but the queue could not be read back";
+
+/** The sentence for a clear whose confirming read still lists notes. */
+const CLEAR_NOT_EMPTY_SENTENCE = "the queue answered the clear, but its own read still lists notes";
+
+/**
+ * Classify one data-plane or command-layer code as the page's failure class.
+ *
+ * The page draws the class directly, so the mapping lives where the codes are
+ * produced. A code this table does not name is a delivery-side failure: the
+ * answer never arrived, and claiming it was a refusal would be a guess about an
+ * engine that may never have been asked.
+ *
+ * @param code the failure code this module settled on
+ * @returns the page's failure class
+ */
+function pageFailureKind(code: string): DreamPageFailureKind {
+  switch (code) {
+    case "invalid-input":
+    case "invalid-request":
+    case "COMMAND_BAD_PAYLOAD":
+    case "COMMAND_SCOPE_REQUIRED":
+      return "invalid";
+    case "queue-full":
+    case "refused":
+    case "REJECTED":
+      return "refused";
+    case "engine-failed":
+    case "command-failed":
+    case "unavailable":
+    case "COMMAND_UNKNOWN_CAPABILITY":
+    case "COMMAND_CAPABILITY_UNAVAILABLE":
+    case "UNKNOWN_COMMAND":
+      return "engine";
+    case "unreadable-answer":
+    case "malformed-reply":
+    case "MALFORMED_RESPONSE":
+      return "malformed";
+    case "AUTH_FAILED":
+      return "permission";
+    default:
+      return "transport";
+  }
+}
+
+/**
+ * Turn one failed follow-up read into the failure the page draws beside a receipt.
+ *
+ * The class is read from the code; the sentence is the receipt's own, because
+ * "the status could not be read back" is the fact, and the underlying code is what
+ * classifies it. The engine's sentence, when it wrote one, travels untouched.
+ *
+ * @param failure the read's failure
+ * @param message the receipt's sentence
+ * @returns the page-facing read-back failure
+ */
+function readBackFailureOf(failure: DreamActionFailure, message: string): DreamRunReadBackFailure {
+  return { kind: pageFailureKind(failure.code), message, engineText: failure.engineText };
+}
+
+/**
+ * Start one manual run and read back what it changed.
+ *
+ * The budget is validated here, before the capability is named, so a value the
+ * data plane refuses never leaves the process and is never rounded to one that
+ * would. The body carries the override only when one was given: an absent budget
+ * asks for the engine's own per-run cap.
+ *
+ * `started: false` is a refusal, never a value: it is a successful reply that
+ * launched nothing, and drawing it as started would be the one lie this path
+ * exists to prevent. The engine's own sentence travels as the failure's
+ * `engineText`.
+ *
+ * @param command the command invoker
+ * @param scope the verified pair
+ * @param budgetTokens a one-run override, or `null` for the engine's own budget
+ * @param reads the follow-up read ports
+ * @returns the started receipt with its readings, or the failure
+ */
+async function startRunPort(
+  command: DreamCommandInvoker,
+  scope: DreamActionScope,
+  budgetTokens: number | null,
+  reads: DreamReadPorts,
+): Promise<DreamActionOutcome> {
+  const body: Record<string, unknown> = {};
+
+  if (budgetTokens !== null) {
+    const validated = validateDreamRunBudget(budgetTokens);
+
+    if (!validated.ok) return failed("invalid-input", validated.error.message);
+
+    body["budget_tokens"] = validated.value;
+  }
+
+  const sent = await sendCommand(command, DREAM_CAPABILITIES.run, body, scope);
+
+  if (!sent.ok) return { ok: false, failure: sent.failure };
+
+  const envelope = envelopeOf(sent.data);
+
+  if (envelope === null) return unreadable("run receipt");
+
+  if (!envelope.success) return refused(envelope);
+
+  const started = payloadOf(envelope, "started");
+
+  if (typeof started !== "boolean") return unreadable("run receipt");
+
+  if (!started) {
+    const reason = payloadOf(envelope, "reason");
+
+    return failed(
+      "refused",
+      RUN_DECLINED_SENTENCE,
+      typeof reason === "string" && reason !== "" ? reason : envelope.error,
+    );
+  }
+
+  const rawRunId = payloadOf(envelope, "runId");
+  const runId = typeof rawRunId === "string" && rawRunId !== "" ? rawRunId : null;
+
+  const [statusRead, queueRead] = await Promise.all([
+    reads.readStatus(scope),
+    reads.readNotes(scope),
+  ]);
+
+  const readBackFailures: DreamRunReadBackFailure[] = [];
+
+  const status = statusRead.ok ? statusRead.value : null;
+
+  if (!statusRead.ok) {
+    readBackFailures.push(readBackFailureOf(statusRead.failure, RUN_STATUS_READ_FAILED));
+  }
+
+  const notes = queueRead.ok ? queueRead.value : null;
+
+  if (!queueRead.ok) {
+    readBackFailures.push(readBackFailureOf(queueRead.failure, RUN_QUEUE_READ_FAILED));
+  }
+
+  return { ok: true, value: { started: true, runId, status, notes, readBackFailures } };
+}
+
+/**
+ * Empty the whole note queue in one operation, then read the queue back.
+ *
+ * The receipt's count is not proof. A clear is only answered as cleared when the
+ * read that follows reports no notes; a read that fails, or one that still lists
+ * notes, is a failure the page reports rather than an empty list it would have
+ * invented. The page re-reads the queue either way, so what it draws is the queue
+ * the engine reports.
+ *
+ * @param command the command invoker
+ * @param scope the verified pair
+ * @param reads the follow-up read ports
+ * @returns what the clear removed, or the failure
+ */
+async function clearNotesPort(
+  command: DreamCommandInvoker,
+  scope: DreamActionScope,
+  reads: DreamReadPorts,
+): Promise<DreamActionOutcome> {
+  const sent = await sendCommand(command, DREAM_CAPABILITIES.clearNotes, {}, scope);
+
+  if (!sent.ok) return { ok: false, failure: sent.failure };
+
+  const envelope = envelopeOf(sent.data);
+
+  if (envelope === null) return unreadable("clear receipt");
+
+  if (!envelope.success) return refused(envelope);
+
+  const cleared = payloadOf(envelope, "cleared");
+
+  if (typeof cleared !== "number" || !Number.isInteger(cleared) || cleared < 0) {
+    return unreadable("clear receipt");
+  }
+
+  const read = await reads.readNotes(scope);
+
+  if (!read.ok) {
+    return { ok: false, failure: { ...read.failure, message: CLEAR_READ_BACK_FAILED } };
+  }
+
+  if (!Array.isArray(read.value)) return unreadable("note list");
+
+  if (read.value.length > 0) return failed("engine-failed", CLEAR_NOT_EMPTY_SENTENCE);
+
+  return { ok: true, value: { cleared } };
 }
 
 /**
