@@ -181,6 +181,58 @@ describe("the schedule transport's operations", () => {
     }
   });
 
+  it("asks for a run page under the pane's claim and forwards the page untouched", async () => {
+    const page = {
+      entries: [],
+      total: 0,
+      offset: 0,
+      limit: 20,
+      hasMore: false,
+      nextOffset: null,
+    };
+    const { invoke, transport } = harnessOf(answered("runs", page));
+
+    await expect(transport.runs("task-1", { limit: 20, offset: 40 })).resolves.toEqual({
+      ok: true,
+      operation: "runs",
+      reading: page,
+    });
+    expect(invoke).toHaveBeenCalledWith(SCHEDULE_RUN_CHANNEL, {
+      operation: "runs",
+      taskId: "task-1",
+      limit: 20,
+      offset: 40,
+      claim: CLAIM,
+    });
+  });
+
+  it("sends a create as the typed line, untouched", async () => {
+    const reading = {
+      state: "invalid",
+      issues: [
+        {
+          code: "missing-flags",
+          message: "missing required flags",
+          flag: null,
+          missing: ["--target"],
+        },
+      ],
+    };
+    const { invoke, transport } = harnessOf(answered("create", reading));
+    const line = '--cron "0 9 * * *" --prompt "hi"';
+
+    await expect(transport.create(line)).resolves.toEqual({
+      ok: true,
+      operation: "create",
+      reading,
+    });
+    expect(invoke).toHaveBeenCalledWith(SCHEDULE_RUN_CHANNEL, {
+      operation: "create",
+      line,
+      claim: CLAIM,
+    });
+  });
+
   it("forwards a create body inline and a partial update body untouched", async () => {
     const create = { name: "morning check", cron: "0 9 * * *", recurring: true };
     const { invoke, transport } = harnessOf(answered("add", WRITE_READING));

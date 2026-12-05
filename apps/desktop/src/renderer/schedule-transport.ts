@@ -3,13 +3,13 @@
  * discriminator, and the pane claim that decides whose tasks they touch.
  *
  * Why this is a module rather than a call site
- *   The page draws a list, a read, four writes and a run trigger; the main
- *   process owns attribution. What sits between them is one bridge call whose
- *   channel name, payload spelling and reply classification must not be
- *   re-derived per page: a second `invoke` with a slightly different payload is
- *   the silent route failure the channel allowlist exists to prevent. This
- *   module is that one call, and it is the only place in the renderer that names
- *   the channel.
+ *   The page draws a list, a read, a run history, a create line, four writes and
+ *   a run trigger; the main process owns attribution. What sits between them is
+ *   one bridge call whose channel name, payload spelling and reply classification
+ *   must not be re-derived per page: a second `invoke` with a slightly different
+ *   payload is the silent route failure the channel allowlist exists to prevent.
+ *   This module is that one call, and it is the only place in the renderer that
+ *   names the channel.
  *
  * Why the claim is read through the host's thunk
  *   A claim is issued by one pane's bind and means nothing for another pane.
@@ -41,7 +41,7 @@ import {
   SCHEDULE_RUN_FAILURE_CODES,
   type ScheduleRunFailureCode,
 } from "../shared/channels/schedule.js";
-import type { SchedulePageReadInput } from "@haruyuki/ui";
+import type { SchedulePageReadInput, SchedulePageRunQuery } from "@haruyuki/ui";
 
 import {
   SCHEDULE_CLAIM_UNAVAILABLE,
@@ -251,6 +251,25 @@ export function createScheduleTransport(options: ScheduleTransportOptions): Sche
 
     async get(taskId: string): Promise<ScheduleTransportReply<"get">> {
       return send("get", { taskId }, "schedule.get.unreadable-answer");
+    },
+
+    async runs(
+      taskId: string,
+      query?: SchedulePageRunQuery,
+    ): Promise<ScheduleTransportReply<"runs">> {
+      return send(
+        "runs",
+        {
+          taskId,
+          ...(query?.limit === undefined ? {} : { limit: query.limit }),
+          ...(query?.offset === undefined ? {} : { offset: query.offset }),
+        },
+        "schedule.runs.unreadable-answer",
+      );
+    },
+
+    async create(line: string): Promise<ScheduleTransportReply<"create">> {
+      return send("create", { line }, "schedule.create.unreadable-answer");
     },
 
     async add(input: ScheduleTransportBody): Promise<ScheduleTransportReply<"add">> {

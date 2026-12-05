@@ -36,6 +36,8 @@
  */
 
 import type {
+  SchedulePageCreateAnswer,
+  SchedulePageCreateIssue,
   SchedulePageDeleteReceipt,
   SchedulePageFailure,
   SchedulePageFailureCode,
@@ -44,6 +46,10 @@ import type {
   SchedulePageReadInput,
   SchedulePageReadback,
   SchedulePageResult,
+  SchedulePageRunEntry,
+  SchedulePageRunOutcome,
+  SchedulePageRunPage,
+  SchedulePageRunQuery,
   SchedulePageStatus,
   SchedulePageTarget,
   SchedulePageTask,
@@ -151,6 +157,8 @@ export function schedulePaneKeyOf(pane: SchedulePaneFacts): string {
 export const SCHEDULE_TRANSPORT_OPERATIONS = [
   "list",
   "get",
+  "runs",
+  "create",
   "add",
   "update",
   "trigger",
@@ -230,17 +238,25 @@ export type ScheduleTransportBody = Readonly<Record<string, unknown>>;
 /**
  * The port the container injects.
  *
- * `list`, `get`, `trigger`, `pause`, `resume` and `delete` are the page's five
- * verbs plus its readback. `add` and `update` are on the same data plane and on
- * the same claim; the page never creates or edits a task itself, so it does not
- * call them, but the transport carries them for the command layer that does.
+ * `list`, `get`, `runs`, `trigger`, `pause`, `resume` and `delete` are the page's
+ * five verbs plus its two reads. `add` and `update` are on the same data plane and
+ * on the same claim: the page's create surface sends a typed flag line through
+ * `create`, which the host parses before it becomes an `add`, and nothing in this
+ * shell edits a task.
  */
 export interface SchedulePageTransport {
   /** Read the tasks the claim can see. */
   readonly list: (input?: SchedulePageReadInput) => Promise<ScheduleTransportReply<"list">>;
   /** Read one task back after a write. */
   readonly get: (taskId: string) => Promise<ScheduleTransportReply<"get">>;
-  /** Create one task. */
+  /** Read one page of a task's run history. */
+  readonly runs: (
+    taskId: string,
+    query?: SchedulePageRunQuery,
+  ) => Promise<ScheduleTransportReply<"runs">>;
+  /** Create one task from a typed `/schedule add` line. */
+  readonly create: (line: string) => Promise<ScheduleTransportReply<"create">>;
+  /** Create one task from an already-built body. */
   readonly add: (input: ScheduleTransportBody) => Promise<ScheduleTransportReply<"add">>;
   /** Partially update one task. */
   readonly update: (input: ScheduleTransportBody) => Promise<ScheduleTransportReply<"update">>;
@@ -753,4 +769,193 @@ export function scheduleTriggerOutcomeOf(
         readText(record["cause"]) ?? (record["state"] === "unknown" ? null : "malformed-reply"),
     },
   };
+}
+
+/* ------------------------------------------------------------------------- */
+/* Decoding the run history                                                  */
+/* ------------------------------------------------------------------------- */
+
+/** A finite, non-negative number, or `null`. */
+function readNonNegative(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/** A finite, non-negative integer, or `null`. */
+function readCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/** The terminal outcomes the engine records. */
+const RUN_OUTCOMES = ["success", "failed", "skipped", "timeout", "cancelled"] as const;
+
+/** @param value any value @returns the terminal outcome, or `null` */
+function readRunOutcome(value: unknown): SchedulePageRunOutcome | null {
+  return RUN_OUTCOMES.find((outcome) => outcome === value) ?? null;
+}
+
+/**
+ * Read one run-log entry.
+ *
+ * The timestamp is required: an entry without one cannot be placed in the log,
+ * and inventing "now" would reorder a history the engine wrote. Every other
+ * member is display-only and decodes as `null`, so an older entry stays readable.
+ *
+ * @param value one raw entry
+ * @returns the page's entry, or `null` when the record is not one
+ */
+function scheduleRunEntryOf(value: unknown): SchedulePageRunEntry | null {
+  if (!isRecord(value)) return null;
+
+  const ts = readNonNegative(value["ts"]);
+  if (ts === null) return null;
+
+  const status = value["status"];
+  const outcome = value["outcome"];
+  const host = value["host"];
+
+  return {
+    ts,
+    status: status === "ok" || status === "error" || status === "skipped" ? status : null,
+    outcome:
+      outcome === "queued" || outcome === "missed" || outcome === "failed" || outcome === "skipped"
+        ? outcome
+        : null,
+    runOutcome: readRunOutcome(value["runOutcome"] ?? value["run_outcome"]),
+    reason: readNullableString(value["reason"]),
+    error: readNullableString(value["error"]),
+    summary: readNullableString(value["summary"]),
+    runId: readText(value["runId"]) ?? readText(value["run_id"]),
+    durationMs: readNonNegative(value["durationMs"] ?? value["duration_ms"]),
+    host: host === "long-lived" || host === "short-lived" ? host : null,
+  };
+}
+
+/**
+ * Read one run-history page.
+ *
+ * The paging shape is strict: a page whose totals cannot be read would make the
+ * page claim the log ended after one screen. The entries themselves decode
+ * loosely field by field, as above.
+ *
+ * @param reading the runs reading
+ * @returns the page's run history, or the read failure
+ */
+export function scheduleRunPageOf(reading: unknown): SchedulePageResult<SchedulePageRunPage> {
+  const record = isRecord(reading) ? reading : null;
+  if (record === null) return malformed("page");
+
+  const rawEntries = record["entries"];
+  const total = readCount(record["total"]);
+  const offset = readCount(record["offset"]);
+  const limit = readCount(record["limit"]);
+  const hasMore = readBoolean(record["hasMore"] ?? record["has_more"]);
+
+  if (!Array.isArray(rawEntries) || total === null || offset === null || limit === null) {
+    return malformed("page");
+  }
+  if (hasMore === null) return malformed("hasMore");
+
+  const entries: SchedulePageRunEntry[] = [];
+
+  for (const raw of rawEntries) {
+    const entry = scheduleRunEntryOf(raw);
+    if (entry === null) return malformed("entry");
+    entries.push(entry);
+  }
+
+  const nextOffset = record["nextOffset"] ?? record["next_offset"];
+
+  return {
+    ok: true,
+    value: {
+      entries,
+      total,
+      offset,
+      limit,
+      hasMore,
+      nextOffset: typeof nextOffset === "number" ? readCount(nextOffset) : null,
+    },
+  };
+}
+
+/* ------------------------------------------------------------------------- */
+/* Decoding the create answer                                                */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * Read one structured create refusal.
+ *
+ * `code` and `message` are required because they are what the page draws; `flag`
+ * and `missing` are optional in the grammar's own result and decode as empty.
+ *
+ * @param value one raw issue
+ * @returns the page's issue, or `null` when it is unreadable
+ */
+function createIssueOf(value: unknown): SchedulePageCreateIssue | null {
+  if (!isRecord(value)) return null;
+
+  const code = readText(value["code"]);
+  const message = readString(value["message"]);
+
+  if (code === null || message === null) return null;
+
+  const flag = value["flag"];
+  const missing = value["missing"];
+
+  if (flag !== undefined && flag !== null && typeof flag !== "string") return null;
+  if (missing !== undefined && missing !== null) {
+    if (!Array.isArray(missing) || missing.some((entry) => typeof entry !== "string")) return null;
+  }
+
+  return {
+    code,
+    message,
+    flag: typeof flag === "string" ? flag : null,
+    missing: Array.isArray(missing) ? (missing as readonly string[]) : [],
+  };
+}
+
+/**
+ * Read a create answer.
+ *
+ * `created` requires the write receipt the route forwarded; `invalid` requires at
+ * least one readable issue, because a refusal with nothing to show would leave
+ * the reader with a draft and no reason. Anything else is malformed: the page
+ * must not claim a task was created from an answer it could not read.
+ *
+ * @param reading the create reading
+ * @returns the page's create answer, or the read failure
+ */
+export function scheduleCreateAnswerOf(
+  reading: unknown,
+): SchedulePageResult<SchedulePageCreateAnswer> {
+  const record = isRecord(reading) ? reading : null;
+  if (record === null) return malformed("create");
+
+  if (record["state"] === "invalid") {
+    const rawIssues = record["issues"];
+
+    if (!Array.isArray(rawIssues) || rawIssues.length === 0) return malformed("issues");
+
+    const issues: SchedulePageCreateIssue[] = [];
+
+    for (const raw of rawIssues) {
+      const issue = createIssueOf(raw);
+      if (issue === null) return malformed("issue");
+      issues.push(issue);
+    }
+
+    return { ok: true, value: { state: "invalid", issues } };
+  }
+
+  if (record["state"] === "created") {
+    const receipt = scheduleWriteReceiptOf(record["receipt"], null);
+    if (!receipt.ok) return receipt;
+
+    const name = readText(record["name"]) ?? receipt.value.task?.name ?? null;
+
+    return { ok: true, value: { state: "created", receipt: receipt.value, name } };
+  }
+
+  return malformed("state");
 }

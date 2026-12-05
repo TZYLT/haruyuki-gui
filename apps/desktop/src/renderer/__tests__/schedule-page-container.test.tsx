@@ -113,6 +113,11 @@ interface TransportHandlers {
   readonly update?: (
     body: Readonly<Record<string, unknown>>,
   ) => Promise<ScheduleTransportReply<"update">>;
+  readonly runs?: (
+    taskId: string,
+    query?: { readonly limit?: number; readonly offset?: number },
+  ) => Promise<ScheduleTransportReply<"runs">>;
+  readonly create?: (line: string) => Promise<ScheduleTransportReply<"create">>;
 }
 
 /** The fake transport and its spies. */
@@ -126,10 +131,12 @@ interface FakeTransport {
   readonly delete: ReturnType<typeof vi.fn>;
   readonly add: ReturnType<typeof vi.fn>;
   readonly update: ReturnType<typeof vi.fn>;
+  readonly runs: ReturnType<typeof vi.fn>;
+  readonly create: ReturnType<typeof vi.fn>;
 }
 
 /**
- * Build a transport whose eight operations a test controls.
+ * Build a transport whose operations a test controls.
  *
  * @param handlers the operations this case overrides
  * @returns the transport and its spies
@@ -141,6 +148,23 @@ function fakeTransport(handlers: TransportHandlers = {}): FakeTransport {
   );
   const get = vi.fn(
     handlers.get ?? (async (): Promise<ScheduleTransportReply<"get">> => refusal("not-found")),
+  );
+  const runs = vi.fn(
+    handlers.runs ??
+      (async (): Promise<ScheduleTransportReply<"runs">> =>
+        answer("runs", {
+          entries: [],
+          total: 0,
+          offset: 0,
+          limit: 20,
+          hasMore: false,
+          nextOffset: null,
+        })),
+  );
+  const create = vi.fn(
+    handlers.create ??
+      (async (): Promise<ScheduleTransportReply<"create">> =>
+        answer("create", { state: "invalid", issues: [] })),
   );
   const trigger = vi.fn(
     handlers.trigger ??
@@ -171,9 +195,11 @@ function fakeTransport(handlers: TransportHandlers = {}): FakeTransport {
   );
 
   return {
-    transport: { list, get, trigger, pause, resume, delete: remove, add, update },
+    transport: { list, get, runs, create, trigger, pause, resume, delete: remove, add, update },
     list,
     get,
+    runs,
+    create,
     trigger,
     pause,
     resume,
@@ -445,5 +471,139 @@ describe("the schedule container's writes", () => {
 
     expect(await screen.findByText("Daily report was already gone.")).toBeTruthy();
     expect(screen.queryByTestId("schedule-task-task-1")).toBeNull();
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Create and run history                                                    */
+/* ------------------------------------------------------------------------- */
+
+describe("the schedule container's create and run history", () => {
+  it("reads the run history the page asks for, under the claim", async () => {
+    const user = userEvent.setup();
+    const wire = fakeTransport({
+      list: async () => answer("list", { tasks: [taskOf()] }),
+      runs: async () =>
+        answer("runs", {
+          entries: [
+            {
+              ts: 1_766_000_000_000,
+              status: "error",
+              runOutcome: "failed",
+              error: "the runtime was not available",
+              runId: "run-1",
+            },
+          ],
+          total: 1,
+          offset: 0,
+          limit: 20,
+          hasMore: false,
+          nextOffset: null,
+        }),
+    });
+
+    draw(wire.transport);
+    await findRow();
+
+    await user.click(screen.getByRole("button", { name: "Run records: Daily report" }));
+
+    expect(await screen.findByText("Run records: Daily report")).toBeTruthy();
+    expect(await screen.findByText("the runtime was not available")).toBeTruthy();
+    expect(await screen.findByText("Run run-1")).toBeTruthy();
+    expect(wire.runs).toHaveBeenCalledWith("task-1", { limit: 20, offset: 0 });
+  });
+
+  it("relays a route refusal for the run history as a failure state", async () => {
+    const user = userEvent.setup();
+    const wire = fakeTransport({
+      list: async () => answer("list", { tasks: [taskOf()] }),
+      runs: async () => refusal("timeout"),
+    });
+
+    draw(wire.transport);
+    await findRow();
+
+    await user.click(screen.getByRole("button", { name: "Run records: Daily report" }));
+
+    expect(await screen.findByText("The engine did not answer in time")).toBeTruthy();
+    // A refusal that names a timeout is retryable; the entry is offered.
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("keeps a refused create line and sends no write", async () => {
+    const user = userEvent.setup();
+    const wire = fakeTransport({
+      list: async () => answer("list", { tasks: [] }),
+      create: async () =>
+        answer("create", {
+          state: "invalid",
+          issues: [
+            {
+              code: "missing-flags",
+              message: "missing required flags: --target",
+              flag: null,
+              missing: ["--target"],
+            },
+          ],
+        }),
+    });
+
+    draw(wire.transport);
+    await screen.findByText("No scheduled tasks");
+
+    await user.click(screen.getByRole("button", { name: "New task" }));
+    await user.type(screen.getByLabelText("Add flags"), '--cron "0 9 * * *"');
+    await user.click(screen.getByRole("button", { name: "Create the task" }));
+
+    expect(await screen.findByText("missing required flags: --target")).toBeTruthy();
+    expect(wire.create).toHaveBeenCalledWith('--cron "0 9 * * *"');
+    expect((screen.getByLabelText("Add flags") as HTMLTextAreaElement).value).toBe(
+      '--cron "0 9 * * *"',
+    );
+    // The structured refusal never became an add.
+    expect(wire.add).not.toHaveBeenCalled();
+  });
+
+  it("refuses a create when the pane holds no claim, without sending it", async () => {
+    const user = userEvent.setup();
+    const wire = fakeTransport();
+    draw(wire.transport, paneOf({ link: { status: "disconnected", reason: "no link" } }));
+
+    await user.click(await screen.findByRole("button", { name: "New task" }));
+    await user.type(screen.getByLabelText("Add flags"), "--cron x");
+    await user.click(screen.getByRole("button", { name: "Create the task" }));
+
+    expect(await screen.findByText("The engine could not be reached")).toBeTruthy();
+    expect(wire.create).not.toHaveBeenCalled();
+  });
+
+  it("creates once and re-reads the list from the engine", async () => {
+    const user = userEvent.setup();
+    let call = 0;
+    const wire = fakeTransport({
+      list: async () => {
+        call += 1;
+
+        return answer("list", { tasks: call === 1 ? [] : [taskOf()] });
+      },
+      create: async () =>
+        answer("create", {
+          state: "created",
+          receipt: { task: null, warning: null, readback: { action: "list", agentId: "agent-a" } },
+          name: "Daily report",
+        }),
+    });
+
+    draw(wire.transport);
+    await screen.findByText("No scheduled tasks");
+
+    await user.click(screen.getByRole("button", { name: "New task" }));
+    await user.type(screen.getByLabelText("Add flags"), '--cron "0 9 * * *"');
+    await user.click(screen.getByRole("button", { name: "Create the task" }));
+
+    expect(await screen.findByText("Created Daily report.")).toBeTruthy();
+    expect(await screen.findByText("Daily report")).toBeTruthy();
+    expect(wire.create).toHaveBeenCalledTimes(1);
+    expect(call).toBe(2);
   });
 });

@@ -4,8 +4,9 @@
  * ## What this module owns
  *
  * The shared body in `packages/ui/src/page/schedule` draws one
- * `SchedulePageActions` port: the list the page reads and the five verbs it may
- * send. This module is the half that produces that port on the desktop. It does
+ * `SchedulePageActions` port: the list the page reads, the run history and
+ * read-back it asks for, the typed create line, and the five verbs it may send.
+ * This module is the half that produces that port on the desktop. It does
  * not redraw the page and it does not decode an answer by itself -- the pure
  * mapping lives beside it in `./schedule-page-state.js` -- it decides *when* an
  * operation may be sent and which answer the page is told about.
@@ -48,12 +49,16 @@
 import { useMemo, useRef, type ReactElement } from "react";
 
 import { SchedulePageBody } from "@haruyuki/ui";
+import { SCHEDULE_CREATE_EXAMPLE } from "../shared/channels/schedule.js";
 import type {
   SchedulePageActions,
   SchedulePageBodyProps,
+  SchedulePageCreateAnswer,
   SchedulePageDeleteReceipt,
   SchedulePageFailure,
   SchedulePageResult,
+  SchedulePageRunPage,
+  SchedulePageRunQuery,
   SchedulePageTask,
   SchedulePageTranslate,
   SchedulePageTriggerOutcome,
@@ -61,12 +66,14 @@ import type {
 } from "@haruyuki/ui";
 import {
   scheduleClaimFailure,
+  scheduleCreateAnswerOf,
   scheduleDeleteReceiptOf,
   scheduleFailureOf,
   schedulePaneIsReadable,
   schedulePaneKeyOf,
   scheduleReadTask,
   scheduleReadTasks,
+  scheduleRunPageOf,
   scheduleScopeOf,
   scheduleStaleFailure,
   scheduleTriggerOutcomeOf,
@@ -98,6 +105,13 @@ export interface SchedulePageContainerOptions {
   readonly autoLoad?: boolean;
   /** The host's run-records entry, when it has one. */
   readonly onOpenRunLog?: (taskId: string) => void;
+  /**
+   * One complete add line to show in the create form.
+   *
+   * Defaults to the shell's own sample, which the route's test pins to the flag
+   * grammar; a host with its own could pass another.
+   */
+  readonly createExample?: string;
 }
 
 /** What the container hands the page. */
@@ -178,7 +192,7 @@ function failed<T>(failure: SchedulePageFailure): SchedulePageResult<T> {
 export function useSchedulePageController(
   options: SchedulePageContainerOptions,
 ): SchedulePageController {
-  const { transport, pane, t, autoLoad, onOpenRunLog } = options;
+  const { transport, pane, t, autoLoad, onOpenRunLog, createExample } = options;
 
   const readable = schedulePaneIsReadable(pane);
   const scope = useMemo(() => scheduleScopeOf(pane), [pane.agentId, pane.conversationId]);
@@ -277,6 +291,35 @@ export function useSchedulePageController(
       return scheduleDeleteReceiptOf(answer.reading);
     };
 
+    const runs = async (
+      taskId: string,
+      query?: SchedulePageRunQuery,
+    ): Promise<SchedulePageResult<SchedulePageRunPage>> => {
+      if (!readable) return failed(scheduleClaimFailure());
+
+      const answer = await ask(paneKey, currentKey, () => transport.runs(taskId, query));
+
+      if (isStale(answer)) return failed(scheduleStaleFailure());
+      if (!answer.ok) return failed(scheduleFailureOf(answer));
+
+      return scheduleRunPageOf(answer.reading);
+    };
+
+    const create = async (line: string): Promise<SchedulePageCreateAnswer> => {
+      if (!readable) return { state: "failed", failure: scheduleClaimFailure() };
+
+      const answer = await ask(paneKey, currentKey, () => transport.create(line));
+
+      // A create that outlived its pane is not retried into a second task: the
+      // task may exist, and only a re-read of the list can say so.
+      if (isStale(answer)) return { state: "failed", failure: scheduleStaleFailure() };
+      if (!answer.ok) return { state: "failed", failure: scheduleFailureOf(answer) };
+
+      const decoded = scheduleCreateAnswerOf(answer.reading);
+
+      return decoded.ok ? decoded.value : { state: "failed", failure: decoded.error };
+    };
+
     return {
       list,
       get,
@@ -284,6 +327,8 @@ export function useSchedulePageController(
       pause,
       resume,
       delete: remove,
+      runs,
+      create,
       ...(onOpenRunLog === undefined
         ? {}
         : {
@@ -298,10 +343,11 @@ export function useSchedulePageController(
     () => ({
       actions,
       scope,
+      createExample: createExample ?? SCHEDULE_CREATE_EXAMPLE,
       ...(t === undefined ? {} : { t }),
       ...(autoLoad === undefined ? {} : { autoLoad }),
     }),
-    [actions, scope, t, autoLoad],
+    [actions, scope, t, autoLoad, createExample],
   );
 
   return { injection };
