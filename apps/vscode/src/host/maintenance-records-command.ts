@@ -358,6 +358,30 @@ async function readList(ports: MaintenanceRecordsPorts, scopeLabel: string): Pro
     };
   }
 
+  // The projection holds no rows between reads, but the connection can move
+  // while one read is in flight: a home switch or a child restart replaces the
+  // engine between the replay and its answer. The rows that arrived belong to
+  // the engine before the move, so they are never handed to a reader looking at
+  // the connection after it -- the second read is the one that may report rows.
+  if (ports.currentGeneration !== undefined) {
+    let live: number;
+
+    try {
+      live = ports.currentGeneration();
+    } catch {
+      live = -1;
+    }
+
+    if (live !== ports.generation) {
+      return {
+        ok: false,
+        refusal: reRead(
+          "the connection moved while the processes were being read, so those rows belong to the engine before it. Run /maintenance bg again.",
+        ),
+      };
+    }
+  }
+
   return { ok: true, rows: outcome.reading.rows };
 }
 

@@ -59,6 +59,8 @@ const editor = {
    * build without the command looks like to the extension.
    */
   splitFailure: undefined as Error | undefined,
+  /** The last modal this window was asked to show, and the answer it gives. */
+  dialog: { message: "", detail: "", accept: "", answer: undefined as string | undefined },
 
   reset(): void {
     editor.calls.length = 0;
@@ -71,8 +73,14 @@ const editor = {
     editor.channelsClosed = false;
     editor.order.length = 0;
     editor.splitFailure = undefined;
+    editor.dialog.message = "";
+    editor.dialog.detail = "";
+    editor.dialog.accept = "";
+    editor.dialog.answer = undefined;
   },
 };
+
+vi.mock("../host/maintenance-command-wiring.js", { spy: true });
 
 vi.mock("vscode", () => {
   class TreeItem {
@@ -147,6 +155,18 @@ vi.mock("vscode", () => {
       language: "zh-cn",
     },
     window: {
+      async showWarningMessage(
+        message: string,
+        options: { readonly modal?: boolean; readonly detail?: string } | undefined,
+        ...items: readonly string[]
+      ): Promise<string | undefined> {
+        editor.calls.push({ member: "showWarningMessage", args: [message, options, ...items] });
+        editor.dialog.message = message;
+        editor.dialog.detail = options?.detail ?? "";
+        editor.dialog.accept = items[0] ?? "";
+
+        return editor.dialog.answer;
+      },
       tabGroups: {
         all: [],
         activeTabGroup: { viewColumn: 1 },
@@ -253,6 +273,7 @@ vi.mock("vscode", () => {
 });
 
 import * as extension from "../extension.js";
+import { createMaintenanceCommandWiring } from "../host/maintenance-command-wiring.js";
 import { workspacePageEntries } from "../host/workspace-commands.js";
 
 /** A `context` as far as the extension reads it. */
@@ -465,6 +486,73 @@ describe("extension entry: activation", () => {
     // their own owners instead of being answered twice.
     expect(maintenance?.handles("agent describe")).toBe(false);
     expect(maintenance?.handles("session rename")).toBe(false);
+  });
+
+  it("registers the two record paths and the two native acts", () => {
+    extension.activate(context() as never);
+
+    const maintenance = extension.maintenancePanelCommands();
+
+    expect(maintenance?.handles("maintenance bg")).toBe(true);
+    expect(maintenance?.handles("maintenance sessions")).toBe(true);
+
+    // The activation is what hands the wiring its two native acts: the stop
+    // confirmation and the hidden-record entry. A build without them would let
+    // the paths answer, but neither a stop nor a page could ever happen.
+    const deps = vi.mocked(createMaintenanceCommandWiring).mock.calls.at(-1)?.[0];
+
+    expect(deps).toBeDefined();
+    expect(typeof deps?.confirmStop).toBe("function");
+    expect(typeof deps?.openRecords).toBe("function");
+  });
+
+  it("asks the editor's own modal before a stop, and reads a dismissal as a cancel", async () => {
+    extension.activate(context() as never);
+
+    const confirmStop = vi
+      .mocked(createMaintenanceCommandWiring)
+      .mock.calls.at(-1)?.[0]?.confirmStop;
+
+    expect(confirmStop).toBeDefined();
+
+    const request = {
+      agentId: "agent-ada",
+      conversationId: "conv-1",
+      processId: "monitor-1",
+      ending: {
+        kind: "monitor" as const,
+        description: "watch the build",
+        source: "command",
+        persistent: true,
+      },
+    };
+
+    editor.dialog.answer = "Stop";
+
+    await expect(Promise.resolve(confirmStop?.(request))).resolves.toBe(true);
+    expect(editor.dialog.message).toBe("Stop background process monitor-1?");
+    expect(editor.dialog.detail).toContain("watch the build");
+
+    // A dismissed modal answers nothing, which the wiring reads as a cancel.
+    editor.dialog.answer = undefined;
+
+    await expect(Promise.resolve(confirmStop?.(request))).resolves.toBe(false);
+  });
+
+  it("registers a hidden-record entry that fails closed before a pane is open", async () => {
+    extension.activate(context() as never);
+
+    const openRecords = vi
+      .mocked(createMaintenanceCommandWiring)
+      .mock.calls.at(-1)?.[0]?.openRecords;
+
+    expect(openRecords).toBeDefined();
+
+    // No conversation pane is on screen, so the settings page has no subject to
+    // match: the entry refuses instead of opening the page for a pair nobody
+    // confirmed.
+    await expect(Promise.resolve(openRecords?.("agent-ada", "conv-1"))).resolves.toBe(false);
+    expect(called(["showWarningMessage"])).toHaveLength(0);
   });
 
   it("releases the maintenance channel on deactivate", async () => {
