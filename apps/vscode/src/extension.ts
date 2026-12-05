@@ -33,6 +33,7 @@ import {
 import type { AgentCommandConfirmation } from "./host/agent-command-dispatch.js";
 import { createController, type ControllerEditor } from "./host/controller.js";
 import { createConversationTree } from "./host/conversation-tree.js";
+import { registerDomainCommands } from "./host/domain-commands.js";
 import { createDreamCommand } from "./host/dream-command.js";
 import { createVSCodeEngineSettings } from "./host/engine-source.js";
 import { createVSCodeHomeSettings } from "./host/home-settings.js";
@@ -795,6 +796,19 @@ export function activate(context: vscode.ExtensionContext): void {
   // The dream command: the same confirmed place, opened on the shared dream page.
   const openDream = createDreamCommand(pageEntryScope, openAtScope, warnCommandRefused, log);
   context.subscriptions.push(vscode.commands.registerCommand(COMMAND_OPEN_DREAM, openDream));
+
+  // The schedule, memory and topics commands: the same confirmed place, each
+  // opened on its own page. Their construction and registration live in one
+  // module so this composition root stays inside its line budget.
+  context.subscriptions.push(
+    ...registerDomainCommands({
+      register: (command, handler) => vscode.commands.registerCommand(command, handler),
+      controller: pageEntryScope,
+      openPage: openAtScope,
+      notify: warnCommandRefused,
+      log,
+    }),
+  );
 
   // The session verbs reach every surface through this one object: the palette
   // entry above is the create seam, the tree's write verbs are the same actions

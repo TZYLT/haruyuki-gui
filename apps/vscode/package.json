@@ -21,6 +21,9 @@
     "onCommand:haruyuki.openPage",
     "onCommand:haruyuki.openSearch",
     "onCommand:haruyuki.openDream",
+    "onCommand:haruyuki.openSchedule",
+    "onCommand:haruyuki.openMemory",
+    "onCommand:haruyuki.openTopics",
     "onCommand:haruyuki.openSettings",
     "onCommand:haruyuki.reconnect",
     "onView:haruyuki.workspace",
@@ -49,6 +52,21 @@
       {
         "command": "haruyuki.openDream",
         "title": "Dream",
+        "category": "Haruyuki"
+      },
+      {
+        "command": "haruyuki.openSchedule",
+        "title": "Schedule",
+        "category": "Haruyuki"
+      },
+      {
+        "command": "haruyuki.openMemory",
+        "title": "Memory",
+        "category": "Haruyuki"
+      },
+      {
+        "command": "haruyuki.openTopics",
+        "title": "Topics",
         "category": "Haruyuki"
       },
       {

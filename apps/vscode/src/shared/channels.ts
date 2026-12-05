@@ -56,6 +56,36 @@ export const COMMAND_OPEN_SEARCH = "haruyuki.openSearch";
 export const COMMAND_OPEN_DREAM = "haruyuki.openDream";
 
 /**
+ * Command that opens the schedule page at the conversation the window is on.
+ *
+ * Declared in `package.json` like the ones above, and for the same reason: it is
+ * not a second spelling of {@link COMMAND_OPEN_PAGE}. The page command opens the
+ * page a caller names with whatever params the caller has; this one reads which
+ * Agent and conversation the window is on and refuses when it cannot confirm
+ * them, because a task list opened over an unconfirmed scope would belong to
+ * nobody in particular.
+ */
+export const COMMAND_OPEN_SCHEDULE = "haruyuki.openSchedule";
+
+/**
+ * Command that opens the memory page at the conversation the window is on.
+ *
+ * Declared in `package.json` like the one above. Memory is per Agent and its
+ * folder belongs to one home, so the same confirmed scope the schedule and dream
+ * commands read is what decides which memory the reader is shown.
+ */
+export const COMMAND_OPEN_MEMORY = "haruyuki.openMemory";
+
+/**
+ * Command that opens the topics page at the conversation the window is on.
+ *
+ * Declared in `package.json` like the one above. A topic index belongs to one
+ * conversation, so this command is the palette's way of opening the page at the
+ * conversation already in front rather than at a page the caller names.
+ */
+export const COMMAND_OPEN_TOPICS = "haruyuki.openTopics";
+
+/**
  * Command that opens one page, or offers the page picker when it is given no id.
  *
  * Declared in `package.json` `contributes.commands`. The palette calls it with no
