@@ -7,8 +7,9 @@
  *   the verified pair, and classifies the answer. What none of them owns is the
  *   command client, and a capability literal written in a shell file is the wiring
  *   smell the capability gate refuses. This module is the seam between the two: it
- *   composes the shared actions over one sender and registers the three routes, so
- *   `main/services.ts` names one function and stays inside its size budget.
+ *   composes the shared actions over one sender and registers the three routes, and
+ *   it mounts the dream and schedule compositions beside them, so `main/services.ts`
+ *   names one function and stays inside its size budget.
  *
  * Why one sender
  *   All four routes answer command capabilities through the same command
@@ -23,6 +24,12 @@
  *   ledger -- so it is registered here rather than from the composition root,
  *   whose file is already at its size budget. Its own composition lives in
  *   `dream-wiring.ts`; this module only names one more registrar.
+ *
+ * Why schedule rides this composition
+ *   The scheduled-task route needs exactly the same four facts, and its own
+ *   composition lives in `schedule-wiring.ts`. The composition root is still at
+ *   its line budget, so that route is mounted here for the same reason dream is:
+ *   one call site, one disposer, and no room taken from `main/services.ts`.
  *
  * Why the capability name comes from core
  *   The topic write has no request builder in the data plane yet: the engine's
@@ -51,10 +58,11 @@
  *   unreadable answer already have their own routes' codes.
  *
  * Why a disposer is returned rather than kept
- *   Both channels are installed while the shell's services are assembled and live
- *   for the rest of the process. The caller that assembles them may keep the
- *   returned closure beside the other routes' disposers, or ignore it: a second
- *   call removes nothing, and the channels are gone with the process either way.
+ *   Every channel this composition mounts is installed while the shell's
+ *   services are assembled and lives for the rest of the process. The caller that
+ *   assembles them may keep the returned closure beside the other routes'
+ *   disposers, or ignore it: a second call removes nothing, and the channels are
+ *   gone with the process either way.
  */
 
 import {
@@ -72,6 +80,7 @@ import type { MemoryClaimRegistry, MemoryIpcMain, MemorySenderLedger } from "./m
 import { registerMemoryIpc } from "./memory-ipc.js";
 import { registerDreamWiring } from "./dream-wiring.js";
 import { dispatchedSend } from "./mod-command-ipc.js";
+import { registerScheduleWiring } from "./schedule-wiring.js";
 import type { TopicClaimRegistry, TopicIpcMain, TopicSenderLedger } from "./topic-ipc.js";
 import { registerTopicIpc } from "./topic-ipc.js";
 import { registerTopicShowIpc } from "./topic-show-ipc.js";
@@ -142,7 +151,7 @@ function markPortOf(send: MemoryPorts["send"]): (body: TopicMarkBody) => Promise
  * @param bindings the pane claims this process has verified
  * @param ledger the sender identity and document generation a claim is re-read through
  * @param options the diagnostic sink
- * @returns the four channels' disposer; a second call removes nothing
+ * @returns the mounted channels' disposer; a second call removes nothing
  */
 export function registerMemoryTopicWiring(
   ipc: MemoryIpcMain & TopicIpcMain,
@@ -202,12 +211,21 @@ export function registerMemoryTopicWiring(
   // carries the six capability names the shared data plane owns.
   const closeDream = registerDreamWiring(ipc, command, bindings, ledger, options);
 
+  // The schedule route needs the same verified claim and the same invoker. Its
+  // own module resolves the capability family from the protocol table and decodes
+  // the answer; this line only mounts it, because the composition root has no
+  // line left to name a second registrar.
+  const closeSchedule = registerScheduleWiring(ipc, command, bindings, ledger, options);
+
   let disposed = false;
 
   return () => {
     if (disposed) return;
 
     disposed = true;
+    // Reverse registration order: the last route mounted is the first removed,
+    // so no handler is torn down before one registered after it.
+    closeSchedule();
     closeDream();
     closeShow();
     closeTopic();

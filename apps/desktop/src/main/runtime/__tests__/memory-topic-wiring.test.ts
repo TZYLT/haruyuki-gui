@@ -8,6 +8,7 @@ import {
   MEMORY_RUN_FAILURE_CODES,
   type MemoryRunReply,
 } from "../../../shared/channels/memory.js";
+import { SCHEDULE_RUN_CHANNEL } from "../../../shared/channels/schedule.js";
 import {
   TOPIC_LIST_CHANNEL,
   TOPIC_MARK_CHANNEL,
@@ -89,16 +90,18 @@ function answered(data: unknown): CommandReply {
 }
 
 describe("registerMemoryTopicWiring", () => {
-  it("registers the five channels the preload allowlist carries", () => {
+  it("registers the six channels the preload allowlist carries", () => {
     const { ipc, handlers } = createFakeIpc();
     const { command } = createCommand(() => answered({}));
 
     const dispose = registerMemoryTopicWiring(ipc, command, createBindings(BINDING), LEDGER);
 
+    expect(handlers.size).toBe(6);
     expect([...handlers.keys()].sort()).toEqual(
       [
         DREAM_RUN_CHANNEL,
         MEMORY_RUN_CHANNEL,
+        SCHEDULE_RUN_CHANNEL,
         TOPIC_LIST_CHANNEL,
         TOPIC_MARK_CHANNEL,
         TOPIC_SHOW_CHANNEL,
@@ -342,6 +345,27 @@ describe("registerMemoryTopicWiring", () => {
     // The route reads the pair from the verified claim, never from the payload.
     expect(calls).toEqual([]);
     expect(reply).toMatchObject({ ok: false, code: "claim-mismatch" });
+  });
+
+  it("answers a schedule listing through the shared action it mounts beside them", async () => {
+    const { ipc, handlers } = createFakeIpc();
+    const { command, calls } = createCommand(() => answered({ tasks: [] }));
+
+    const dispose = registerMemoryTopicWiring(ipc, command, createBindings(BINDING), LEDGER);
+
+    const handler = handlers.get(SCHEDULE_RUN_CHANNEL);
+    expect(handler).toBeDefined();
+
+    const reply = await handler?.({ sender: {} }, { operation: "list", claim: CLAIM });
+
+    // The scheduled-task route is mounted by the same factory, so its own
+    // composition resolves the capability and sends the verified agent; nothing
+    // in this module knows a schedule capability name.
+    expect(calls).toEqual([{ capability: "schedule.list", body: { agent_id: "agent-a" } }]);
+    expect(reply).toEqual({ ok: true, operation: "list", reading: { tasks: [] } });
+
+    dispose();
+    expect(handlers.size).toBe(0);
   });
 });
 
