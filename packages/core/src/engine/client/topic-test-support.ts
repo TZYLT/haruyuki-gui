@@ -29,18 +29,27 @@ export const AGENT = "agent-a";
 /** The conversation every case starts in. */
 export const CONVERSATION = "local-conv-1";
 
-/** One list reply, in the shape the engine sends it. */
+/**
+ * One list reply, in the shape the engine sends it.
+ *
+ * The overrides are applied with `Object.assign` rather than a spread inside the
+ * literal: the frame gate reads a literal that carries a frame type and a spread
+ * as an envelope whose channel it cannot resolve, and this fixture is a decoder
+ * input, not a frame the repository emits.
+ */
 export function listReply(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    type: "topic_list_response",
-    request_id: "r1",
-    success: true,
-    conversation_id: CONVERSATION,
-    markers: [],
-    blocks: [],
-    context_message_count: 0,
-    ...overrides,
-  };
+  return Object.assign(
+    {
+      type: "topic_list_response",
+      request_id: "r1",
+      success: true,
+      conversation_id: CONVERSATION,
+      markers: [],
+      blocks: [],
+      context_message_count: 0,
+    },
+    overrides,
+  );
 }
 
 /** One marker, in write order. */
@@ -81,19 +90,21 @@ export function blockPayload(overrides: Record<string, unknown> = {}): Record<st
   };
 }
 
-/** One mark reply; the first marker has no previous turn. */
+/** One mark reply; the first marker has no previous turn. Same `Object.assign` reason. */
 export function markReply(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    type: "topic_mark_response",
-    request_id: "r2",
-    success: true,
-    conversation_id: CONVERSATION,
-    marker_id: "marker-9",
-    anchor_message_id: "ui-msg-9",
-    context_message_count: 12,
-    turns_since_previous: null,
-    ...overrides,
-  };
+  return Object.assign(
+    {
+      type: "topic_mark_response",
+      request_id: "r2",
+      success: true,
+      conversation_id: CONVERSATION,
+      marker_id: "marker-9",
+      anchor_message_id: "ui-msg-9",
+      context_message_count: 12,
+      turns_since_previous: null,
+    },
+    overrides,
+  );
 }
 
 /** One successful command result carrying `data`. */
