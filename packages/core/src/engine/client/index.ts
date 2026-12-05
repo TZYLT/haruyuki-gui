@@ -685,9 +685,11 @@ export const DREAM_CAPABILITIES = Object.freeze({
   status: "settings.getDreamStatus",
   settings: "settings.getDream",
   setSettings: "settings.setDream",
+  run: "settings.dreamRun",
   notes: "queue.dreamNotesList",
   appendNote: "queue.dreamNoteAppend",
   removeNote: "queue.dreamNoteRemove",
+  clearNotes: "queue.dreamNotesClear",
 } as const);
 
 /* ------------------------------------------------------------------------- */
