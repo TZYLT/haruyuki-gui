@@ -28,6 +28,10 @@ exists for it yet.
 
 ### Added
 
+- Open the Schedule, Memory and Topics pages from the VS Code Command Palette
+  with **Schedule**, **Memory** and **Topics**, beside the existing **Search
+  Conversations** and **Dream** commands. The sidebar rows open the same pages.
+
 - Browse nested conversation commands, flags, and availability in the Desktop
   and VS Code composer. Command results appear in the composer. Moved commands
   lead to their new action, and retired commands explain where to go.
