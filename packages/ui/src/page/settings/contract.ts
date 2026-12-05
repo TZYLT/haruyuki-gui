@@ -71,6 +71,8 @@ import type {
 } from "../settings-recall/index.js";
 
 import type { AutostartActions } from "./autostart-state.js";
+import type { EmbeddingActions } from "./embedding-state.js";
+import type { EmbeddingCopyOverrides } from "./embedding-copy.js";
 import type { CompactionScope, CompactionSettingsActions } from "./compaction-settings-state.js";
 import type { ExperimentSettingsActions } from "./experiment-settings-state.js";
 import type { SecretSettingsActions } from "./secret-settings-state.js";
@@ -101,6 +103,15 @@ export interface SettingsPageActions {
    * which is the product rule for a capability the host cannot provide.
    */
   readonly autostart?: AutostartActions;
+  /**
+   * The vector-index settings verbs; omit when the host cannot reach them.
+   *
+   * Nine verbs over the stored settings behind the index: the resolved config,
+   * the recorded device, the connection patch and the stored spaces. Absent means
+   * the page draws no vector-index section at all, which is the product rule for a
+   * capability a host cannot provide.
+   */
+  readonly embedding?: EmbeddingActions;
 }
 
 /**
@@ -145,6 +156,14 @@ export interface SettingsPageInjection {
    * delivered key list for the active locale instead.
    */
   readonly recallCopy?: RecallCopyOverrides;
+  /**
+   * Copy overrides for the vector-index settings section.
+   *
+   * The section declares its own closed key set with English defaults, so a host
+   * that has no sentences for it passes nothing and the defaults stand. A host
+   * with a catalogue passes the pack the page built for the active locale.
+   */
+  readonly embeddingCopy?: EmbeddingCopyOverrides;
   /**
    * The agent and conversation the settings are shown for.
    *

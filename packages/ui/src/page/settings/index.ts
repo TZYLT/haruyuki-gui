@@ -80,12 +80,60 @@ export {
   resolveSettingsPageCopy,
   SETTINGS_PAGE_COPY_LAYER,
   settingsCopyFor,
+  settingsEmbeddingCopy,
   settingsMainCopy,
   settingsRecallCopy,
   type SettingsPageCopyPack,
 } from "./copy.js";
 export { SETTINGS_PAGE_STYLE_ELEMENT_ID, ensureSettingsPageStyles } from "./styles.js";
 export { AutostartSection, type AutostartSectionProps } from "./autostart-section.js";
+export {
+  EMBEDDING_SECTION_LAYER,
+  EmbeddingSettingsSection,
+  type EmbeddingSectionProps,
+} from "./embedding-section.js";
+export {
+  DEFAULT_EMBEDDING_COPY,
+  EMBEDDING_COPY_KEYS,
+  EMBEDDING_COPY_LAYER,
+  resolveEmbeddingCopy,
+  type EmbeddingCopy,
+  type EmbeddingCopyKey,
+  type EmbeddingCopyOverrides,
+} from "./embedding-copy.js";
+export {
+  INITIAL_EMBEDDING_STATE,
+  embeddingScopeKey,
+  embeddingSectionReducer,
+  isUnavailable,
+  noticeOf,
+  useEmbeddingSection,
+  type EmbeddingActions,
+  type EmbeddingBusy,
+  type EmbeddingCalibrationView,
+  type EmbeddingConfigReadingView,
+  type EmbeddingConfigRowView,
+  type EmbeddingConfigView,
+  type EmbeddingConfigWriteReadingView,
+  type EmbeddingConnectPatchView,
+  type EmbeddingConnectReadingView,
+  type EmbeddingDeleteReadingView,
+  type EmbeddingDeleteRequestView,
+  type EmbeddingDeviceView,
+  type EmbeddingEndpointView,
+  type EmbeddingFailure,
+  type EmbeddingNotice,
+  type EmbeddingProfileTargetView,
+  type EmbeddingProfileView,
+  type EmbeddingRead,
+  type EmbeddingReadState,
+  type EmbeddingScope,
+  type EmbeddingSectionAction,
+  type EmbeddingSectionController,
+  type EmbeddingSectionState,
+  type EmbeddingSelectReadingView,
+  type EmbeddingTestReadingView,
+} from "./embedding-state.js";
 export type { AutostartActions, AutostartReading, AutostartState } from "./autostart-state.js";
 export { normalizeGeneration } from "./contract.js";
 export type { SettingsPageActions, SettingsPageInjection } from "./contract.js";

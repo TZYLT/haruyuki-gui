@@ -48,6 +48,7 @@ import type { Translator } from "../../i18n/index.js";
 import { createTranslator } from "../../i18n/index.js";
 import type { SettingsMainCopy } from "../settings-main/index.js";
 import type { RecallCopy } from "../settings-recall/index.js";
+import type { EmbeddingCopy } from "./embedding-copy.js";
 
 /** Identifies the copy resolver in diagnostics. */
 export const SETTINGS_PAGE_COPY_LAYER = "page/settings/copy" as const;
@@ -58,6 +59,8 @@ export interface SettingsPageCopyPack {
   readonly copy: SettingsMainCopy;
   /** The recall and hidden-record wording for this locale, every key resolved. */
   readonly recallCopy: RecallCopy;
+  /** The vector-index settings wording for this locale, every key resolved. */
+  readonly embeddingCopy: EmbeddingCopy;
 }
 
 /**
@@ -279,13 +282,135 @@ export function settingsRecallCopy(t: Translator): RecallCopy {
 }
 
 /**
+ * The vector-index settings section's wording for this locale.
+ *
+ * Every key of the section's closed list is resolved, so a locale that missed one
+ * fails at compile time rather than drawing a stray English line. The section's
+ * own defaults stay in `embedding-copy.ts`; this is the translated half.
+ *
+ * @param t the translator for the locale to build
+ * @returns the complete, frozen map
+ */
+export function settingsEmbeddingCopy(t: Translator): EmbeddingCopy {
+  return Object.freeze({
+    title: t("page.embedding.title"),
+    description: t("page.embedding.description"),
+    refresh: t("page.embedding.refresh"),
+    loading: t("page.embedding.loading"),
+    loadFailed: t("page.embedding.loadFailed"),
+    unavailable: t("page.embedding.unavailable"),
+    unreported: t("page.embedding.unreported"),
+    retry: t("page.embedding.retry"),
+    working: t("page.embedding.working"),
+    stale: t("page.embedding.stale"),
+    configTitle: t("page.embedding.configTitle"),
+    configEnabled: t("page.embedding.configEnabled"),
+    configEnabledOn: t("page.embedding.configEnabledOn"),
+    configEnabledOff: t("page.embedding.configEnabledOff"),
+    configBackend: t("page.embedding.configBackend"),
+    configModel: t("page.embedding.configModel"),
+    configEndpoint: t("page.embedding.configEndpoint"),
+    configEndpointNone: t("page.embedding.configEndpointNone"),
+    configEndpointKind: t("page.embedding.configEndpointKind"),
+    configEndpointUrl: t("page.embedding.configEndpointUrl"),
+    configEndpointModel: t("page.embedding.configEndpointModel"),
+    configEndpointDimensions: t("page.embedding.configEndpointDimensions"),
+    configEndpointTimeout: t("page.embedding.configEndpointTimeout"),
+    configWeight: t("page.embedding.configWeight"),
+    configDepth: t("page.embedding.configDepth"),
+    configChunk: t("page.embedding.configChunk"),
+    configMaxChunks: t("page.embedding.configMaxChunks"),
+    configThreads: t("page.embedding.configThreads"),
+    configGpu: t("page.embedding.configGpu"),
+    configQuantization: t("page.embedding.configQuantization"),
+    configKeepSpaces: t("page.embedding.configKeepSpaces"),
+    rebuildRequired: t("page.embedding.rebuildRequired"),
+    deviceTitle: t("page.embedding.deviceTitle"),
+    deviceNone: t("page.embedding.deviceNone"),
+    deviceBackend: t("page.embedding.deviceBackend"),
+    deviceRequested: t("page.embedding.deviceRequested"),
+    deviceInitialized: t("page.embedding.deviceInitialized"),
+    deviceGpu: t("page.embedding.deviceGpu"),
+    deviceDegraded: t("page.embedding.deviceDegraded"),
+    deviceDegradedReason: t("page.embedding.deviceDegradedReason"),
+    deviceThreads: t("page.embedding.deviceThreads"),
+    deviceWarmup: t("page.embedding.deviceWarmup"),
+    deviceMeasuredAt: t("page.embedding.deviceMeasuredAt"),
+    deviceYes: t("page.embedding.deviceYes"),
+    deviceNo: t("page.embedding.deviceNo"),
+    testTitle: t("page.embedding.testTitle"),
+    testAction: t("page.embedding.testAction"),
+    testing: t("page.embedding.testing"),
+    testNone: t("page.embedding.testNone"),
+    testLatencyP50: t("page.embedding.testLatencyP50"),
+    testLatencyP90: t("page.embedding.testLatencyP90"),
+    testThroughput: t("page.embedding.testThroughput"),
+    testGpuRole: t("page.embedding.testGpuRole"),
+    testGpuReason: t("page.embedding.testGpuReason"),
+    profilesTitle: t("page.embedding.profilesTitle"),
+    profilesEmpty: t("page.embedding.profilesEmpty"),
+    profilesFailed: t("page.embedding.profilesFailed"),
+    profilesIndex: t("page.embedding.profilesIndex"),
+    profilesModel: t("page.embedding.profilesModel"),
+    profilesDimensions: t("page.embedding.profilesDimensions"),
+    profilesChunks: t("page.embedding.profilesChunks"),
+    profilesBytes: t("page.embedding.profilesBytes"),
+    profilesBuiltAt: t("page.embedding.profilesBuiltAt"),
+    profilesActive: t("page.embedding.profilesActive"),
+    profilesPinned: t("page.embedding.profilesPinned"),
+    profilesLegacy: t("page.embedding.profilesLegacy"),
+    profilesLegacyHint: t("page.embedding.profilesLegacyHint"),
+    select: t("page.embedding.select"),
+    selecting: t("page.embedding.selecting"),
+    pin: t("page.embedding.pin"),
+    unpin: t("page.embedding.unpin"),
+    pinning: t("page.embedding.pinning"),
+    delete: t("page.embedding.delete"),
+    deleting: t("page.embedding.deleting"),
+    deleteConfirm: t("page.embedding.deleteConfirm"),
+    deletePreview: t("page.embedding.deletePreview"),
+    deleteConfirmAction: t("page.embedding.deleteConfirmAction"),
+    deleteKeep: t("page.embedding.deleteKeep"),
+    connectTitle: t("page.embedding.connectTitle"),
+    connectHint: t("page.embedding.connectHint"),
+    connectBackend: t("page.embedding.connectBackend"),
+    connectModel: t("page.embedding.connectModel"),
+    connectEndpointKind: t("page.embedding.connectEndpointKind"),
+    connectEndpointUrl: t("page.embedding.connectEndpointUrl"),
+    connectEndpointModel: t("page.embedding.connectEndpointModel"),
+    connectEndpointDimensions: t("page.embedding.connectEndpointDimensions"),
+    connectWeight: t("page.embedding.connectWeight"),
+    connectGpu: t("page.embedding.connectGpu"),
+    connectQuantization: t("page.embedding.connectQuantization"),
+    connectThreads: t("page.embedding.connectThreads"),
+    connectApply: t("page.embedding.connectApply"),
+    connecting: t("page.embedding.connecting"),
+    configEditTitle: t("page.embedding.configEditTitle"),
+    configKey: t("page.embedding.configKey"),
+    configValue: t("page.embedding.configValue"),
+    configApply: t("page.embedding.configApply"),
+    configSaving: t("page.embedding.configSaving"),
+    configKeysEmpty: t("page.embedding.configKeysEmpty"),
+    noticeApplied: t("page.embedding.noticeApplied"),
+    noticeRefused: t("page.embedding.noticeRefused"),
+    noticeFailed: t("page.embedding.noticeFailed"),
+    noticeUnconfirmed: t("page.embedding.noticeUnconfirmed"),
+    noticeDismiss: t("page.embedding.noticeDismiss"),
+  });
+}
+
+/**
  * Everything the page draws for one locale.
  *
  * @param t the translator for the locale
  * @returns the pack
  */
 export function settingsCopyFor(t: Translator): SettingsPageCopyPack {
-  return { copy: settingsMainCopy(t), recallCopy: settingsRecallCopy(t) };
+  return {
+    copy: settingsMainCopy(t),
+    recallCopy: settingsRecallCopy(t),
+    embeddingCopy: settingsEmbeddingCopy(t),
+  };
 }
 
 /**

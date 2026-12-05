@@ -64,7 +64,7 @@ import { focusSettingsField, type SettingsFieldAnchorName } from "./settings-fie
 /** The routes one settings page can show, in navigation order. */
 const GROUPS = [
   { id: "workspace", pages: ["providers", "engine", "agents", "experiments"] },
-  { id: "agent", pages: ["recall", "records", "secrets", "compaction"] },
+  { id: "agent", pages: ["recall", "embedding", "records", "secrets", "compaction"] },
   { id: "conversation", pages: ["execution"] },
 ] as const;
 
@@ -310,6 +310,7 @@ export function SettingsLayout({
     engine: t("page.settings.desktop.engine"),
     agents: t("page.settings.desktop.agents"),
     recall: t("page.settings.desktop.recall"),
+    embedding: t("page.embedding.title"),
     records: t("page.settings.desktop.records"),
     execution: t("page.settings.desktop.execution"),
     secrets: t("page.secrets.title"),

@@ -104,6 +104,9 @@ import type {
 } from "../settings-recall/index.js";
 
 import { AutostartSection } from "./autostart-section.js";
+import { EmbeddingSettingsSection } from "./embedding-section.js";
+import type { EmbeddingActions } from "./embedding-state.js";
+import type { EmbeddingCopyOverrides } from "./embedding-copy.js";
 import { compactionCopyFor } from "./compaction-settings-copy.js";
 import { CompactionSettingsPanel } from "./compaction-settings-panel.js";
 import { settingsCopyFor } from "./copy.js";
@@ -280,6 +283,33 @@ function RecallSection({
  * itself takes only the two read verbs, which is what makes the surface
  * read-only rather than merely disabled.
  */
+/**
+ * The vector-index settings section.
+ *
+ * A component of its own for the same reason the recall section is: the hook
+ * needs a scope, and mounting the section is the condition that one exists.
+ */
+function EmbeddingSection({
+  scope,
+  actions,
+  generation,
+  copy,
+}: {
+  readonly scope: RecallScope;
+  readonly actions: EmbeddingActions;
+  readonly generation: number;
+  readonly copy: EmbeddingCopyOverrides | undefined;
+}): ReactElement {
+  return (
+    <EmbeddingSettingsSection
+      scope={scope}
+      actions={actions}
+      generation={generation}
+      {...(copy === undefined ? {} : { copy })}
+    />
+  );
+}
+
 function HiddenSection({
   agentId,
   actions,
@@ -334,6 +364,8 @@ export function SettingsPage({ params, visible = true }: SettingsPageInput = {})
   const experimentCopy = useMemo(() => experimentCopyFor(t), [t]);
   const copy = injection.copy ?? pack.copy;
   const recallCopy = injection.recallCopy ?? pack.recallCopy;
+  const embeddingCopy: EmbeddingCopyOverrides | undefined =
+    injection.embeddingCopy ?? pack.embeddingCopy;
   const { scope } = injection;
   const actions: SettingsPageActions = injection.actions;
   const generation = normalizeGeneration(injection.generation);
@@ -345,6 +377,15 @@ export function SettingsPage({ params, visible = true }: SettingsPageInput = {})
         actions={actions.recall}
         generation={generation}
         copy={recallCopy}
+      />
+    );
+  const embedding =
+    scope === null || actions.embedding === undefined ? null : (
+      <EmbeddingSection
+        scope={scope}
+        actions={actions.embedding}
+        generation={generation}
+        copy={embeddingCopy}
       />
     );
   const records =
@@ -396,6 +437,7 @@ export function SettingsPage({ params, visible = true }: SettingsPageInput = {})
     ...(engineOffered ? { engine: engineBody } : {}),
     ...(actions.recall === undefined ? {} : { recall }),
     ...(actions.hidden === undefined ? {} : { records }),
+    ...(actions.embedding === undefined ? {} : { embedding }),
     ...(actions.secrets === undefined
       ? {}
       : {
