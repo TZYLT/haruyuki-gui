@@ -35,13 +35,13 @@
  */
 
 import {
+  Fragment,
   useCallback,
   useEffect,
   useRef,
   useState,
   type CSSProperties,
   type ReactElement,
-  type RefObject,
 } from "react";
 
 import type { Block } from "@haruyuki/protocol";
@@ -167,17 +167,20 @@ function revealTurn(turn: HTMLElement): void {
 interface ConversationRevealProps {
   /** The pair this document draws, or `null` when it names none. */
   readonly pair: RevealPair | null;
-  /** The document's own subtree, so two tabs cannot mark each other's message. */
-  readonly root: RefObject<HTMLElement | null>;
 }
 
 /**
  * Reveal the message one host pointer names, inside this document.
  *
- * @param props the pair and the subtree to search
+ * The document is the scope: a panel document draws exactly one page, so every turn
+ * in it belongs to this conversation's body. A second panel is a second document,
+ * which is why no wrapper element is needed between them -- and why the page's box
+ * keeps the page body as its own child.
+ *
+ * @param props the pair this document draws
  * @returns the notice when the pointer could not be honoured, or `null`
  */
-export function ConversationReveal({ pair, root }: ConversationRevealProps): ReactElement | null {
+export function ConversationReveal({ pair }: ConversationRevealProps): ReactElement | null {
   const t = useT();
   const feed = useConversationFeed();
   const [pointer, setPointer] = useState<ConversationRevealMessage | null>(null);
@@ -293,11 +296,7 @@ export function ConversationReveal({ pair, root }: ConversationRevealProps): Rea
     if (pointer === null || notice !== null) return;
     if (!feedHolds(feed.blocks, pointer.messageId)) return;
 
-    const scope = root.current;
-
-    if (scope === null) return;
-
-    const turn = scope.querySelector<HTMLElement>(turnSelector(pointer.messageId));
+    const turn = globalThis.document?.querySelector<HTMLElement>(turnSelector(pointer.messageId));
 
     if (turn === null) return;
     if (marked.current === turn) return;
@@ -307,7 +306,7 @@ export function ConversationReveal({ pair, root }: ConversationRevealProps): Rea
     revealTurn(turn);
     marked.current = turn;
     setPointer(null);
-  }, [pointer, notice, feed.blocks, root]);
+  }, [pointer, notice, feed.blocks]);
 
   // Dismissing a settled notice is also a retry: the page is asked again from the
   // first block, so a read that had a page in flight when it was judged can still be
@@ -351,14 +350,13 @@ export function withConversationRevealHost(shared: PageDefinition): PageDefiniti
   const Body = shared.component;
 
   function ConversationRevealPage(props: PageProps): ReactElement {
-    const root = useRef<HTMLDivElement | null>(null);
     const pair = revealPairOf(props.params);
 
     return (
-      <div ref={root} style={{ display: "contents" }}>
-        <ConversationReveal pair={pair} root={root} />
+      <Fragment>
+        <ConversationReveal pair={pair} />
         <Body {...props} />
-      </div>
+      </Fragment>
     );
   }
 

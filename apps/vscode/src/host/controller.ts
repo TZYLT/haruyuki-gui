@@ -15,18 +15,16 @@ import { isAbsolute, join } from "node:path";
 import { listConversationPage } from "@haruyuki/core";
 import { decideHomeSelection, type HomeDiscovery } from "@haruyuki/core/engine";
 
-import { createPageLink, type ConversationPageLinkDeps } from "./page-link.js";
+import { createControllerPanelLink } from "./controller-panel-link.js";
+import { createSearchHitWiring } from "./search-hit-wiring.js";
 import { createPagePosters } from "./page-posters.js";
-import { createSettingsLink } from "./settings-panel.js";
 import { createSettingsSession } from "./settings-origin.js";
-import { withConversationSettings } from "./conversation-settings-link.js";
 import { createControllerSettingsDeps } from "./controller-settings-deps.js";
 import { createCompactionSettingsDispatch } from "./compaction-settings-dispatch.js";
 import { createSettingsBackend } from "./settings-backend.js";
 import { canonicalHomeKey, createFirstTierBank } from "./settings-first-tier.js";
 import { createTierVerifier } from "./settings-tier-verify.js";
 import { createConversationChannel } from "./conversation-channel.js";
-import { createHomeScopedChat, createHomeScopedFeed } from "./home-scoped-chat.js";
 import { createConversationFeed } from "./conversation-feed.js";
 import { createControllerChats } from "./controller-chats.js";
 import { createPanelDrafts } from "./panel-drafts.js";
@@ -42,9 +40,6 @@ import { homeRefusalOf } from "./engine-failure.js";
 import { isHomeClaimed, waitForHomeRelease } from "./home-claim.js";
 import { createVSCodeHostPort, defaultEngineHome } from "./host-port.js";
 import {
-  actionOf,
-  applyDisplayPrefsChange,
-  bridgeAnnouncementOf,
   storedDisplayPrefs,
   type DisplayPrefsPublished,
   type ReportedFailure,
@@ -62,7 +57,6 @@ import type {
 import { createControllerStart } from "./controller-start.js";
 import type { PanelHost, PanelLink, PanelLinkFactory } from "./panel.js";
 import { createPanelPrefsStore } from "./prefs.js";
-import { pageTargetOf, type PageTarget } from "./page-target.js";
 import {
   createBindFence,
   createSettingsCoordinator,
@@ -71,7 +65,6 @@ import {
 import { createSecureInboundAnswerer } from "./secrets.js";
 import { createWorkspaceActionFence } from "./workspace-conversation-action-fence.js";
 import { createWorkspaceRuntime } from "./workspace-runtime.js";
-import { controllerConversationCommands } from "./controller-conversation-commands.js";
 import {
   createCoreModCommandAsk,
   createPanelModCommandWiring,
@@ -307,6 +300,24 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     log,
   });
 
+  /** The panel open verb, filled once the controller handle below exists. */
+  let openConversationPage:
+    ((target: { readonly agentId: string; readonly conversationId: string }) => void) | null = null;
+
+  // The window's one search-result opener and pointer channel. A hit is proved
+  // through the runtime above, and the conversation document of its pair consumes
+  // the pointer once; absent, the search page answers every activation with a
+  // sentence rather than opening a tab nothing can be moved in.
+  const searchHits = createSearchHitWiring({
+    workspace,
+    home: servedHome,
+    invoke: (call) => core.invoke(call),
+    generation: () => settings.context().generation,
+    confirm: (text) => options.editor?.confirmSearchHit?.(text) ?? Promise.resolve(false),
+    openConversation: (target) => openConversationPage?.(target),
+    log: (code, detail) => log.event(code, detail),
+  });
+
   // Check the page's compaction scope against the current workspace connection.
   const compaction = createCompactionSettingsDispatch({
     source: workspace,
@@ -479,89 +490,36 @@ export function createController(options: ControllerOptions): WorkspaceControlle
   });
 
   /** The two directions for one page's panel, installed the moment it exists. */
-  const link: PanelLinkFactory = (concrete, pageId, instanceKey, params): PanelLink => {
-    // The settings page speaks its own narrow family; every other page keeps
-    // the conversation-shaped link it has always had.
-    if (pageId === "settings") {
-      // A page opened over an already-settled conversation needs the child to
-      // hold the same pair before its first settings action arrives.
-      settings.notify();
-      return createSettingsLink(settingsDeps, concrete, options.editor);
-    }
-
-    const pageHome = servedHome();
-    // A params record that names only a conversation still binds the page to it,
-    // taking the agent from the window's served pair -- see `./page-target.js`.
-    // Passing no target is what shared the window's feed with a page that named
-    // another conversation, so its figures came from the wrong one.
-    const target: PageTarget | null = pageTargetOf(params, conversation.identity);
-    const pane = target === null ? null : { home: pageHome, ...target };
-    const feed =
-      target === null
-        ? conversation
-        : createHomeScopedFeed(
-            () => servedHome(),
-            pageHome,
-            createConversationFeed({
-              target,
-              invoke: (call) => core.invoke(call),
-              generation: () => settings.context().generation,
-              log: (code, detail) => log.event(code, detail),
-            }),
-          );
-    const conversationLink = createPageLink(
-      {
-        core,
-        conversation: feed,
-        prefs,
-        log,
-        statusPosters,
-        prefsPosters,
-        links,
-        publishDisplayPrefs,
-        lastStatus: () => lastStatus,
-        rememberStatus: (message) => {
-          // Replay the latest status when a page opens.
-          lastStatus = message;
-        },
-        handleAction: start.handleAction,
-        ...(pageId !== "conversation"
-          ? {}
-          : ({
-              draftSync,
-              draftActivation: () =>
-                canonicalHomeKey(pageHome) === canonicalHomeKey(servedHome())
-                  ? draftActivation()
-                  : null,
-              actionFence,
-              reloadSync,
-              commands: modCommands.join(
-                controllerConversationCommands({
-                  core,
-                  conversation: feed,
-                  status: () => lastCoreStatus,
-                  current: options.conversationCommands,
-                }),
-              ),
-              modelSync: windowSyncs.model,
-              writable: () => concrete.active !== false,
-            } satisfies ConversationPageLinkDeps)),
-        chat: createHomeScopedChat(() => servedHome(), pageHome, {
-          send: (text, attachments) => chats.chatFor(target).send(text, attachments),
-          stop: () => chats.chatFor(target).stop(),
-          readDraft: () => chats.chatFor(target).readDraft(),
-          writeDraft: (text) => chats.chatFor(target).writeDraft(text),
-        }),
-      },
-      { announcementOf: bridgeAnnouncementOf, applyDisplayPrefsChange, actionOf },
-      concrete as never,
-      pageId,
-      instanceKey,
-    );
-
-    // A conversation document asks the settings family too, under the page's link.
-    return withConversationSettings(conversationLink, settingsDeps, concrete, options.editor, pane);
-  };
+  const link: PanelLinkFactory = createControllerPanelLink({
+    core,
+    conversation,
+    prefs,
+    log,
+    statusPosters,
+    prefsPosters,
+    links,
+    publishDisplayPrefs,
+    lastStatus: () => lastStatus,
+    rememberStatus: (message) => {
+      lastStatus = message;
+    },
+    handleAction: start.handleAction,
+    servedHome,
+    generation: () => settings.context().generation,
+    draftSync,
+    draftActivation,
+    actionFence,
+    reloadSync,
+    modCommands,
+    modelSync: windowSyncs.model,
+    chats,
+    conversationCommands: options.conversationCommands,
+    lastCoreStatus: () => lastCoreStatus,
+    settingsDeps,
+    editor: options.editor,
+    notifySettings: () => settings.notify(),
+    searchHits,
+  });
 
   /** One status snapshot from the child, to both sinks. */
   const onStatus: StatusListener = (snapshot) => {
@@ -967,6 +925,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
       statusPosters.clear();
       prefsPosters.clear();
       workspace.dispose();
+      searchHits.dispose();
 
       for (const subscription of installed.splice(0)) {
         try {
@@ -995,6 +954,9 @@ export function createController(options: ControllerOptions): WorkspaceControlle
 
   settingsActions = controllerHandle;
   settingsPageHandle = controllerHandle;
+  openConversationPage = (target) => {
+    controllerHandle.open("conversation", target);
+  };
 
   return controllerHandle;
 }

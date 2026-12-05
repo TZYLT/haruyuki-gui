@@ -244,18 +244,22 @@ describe("the composition root's native-setting binding", () => {
     readFileSync(new URL(relative, import.meta.url), "utf8");
 
   it("passes the editor seam into the settings link", () => {
-    const controller = source("../controller.ts");
+    // The per-document assembly lives in its own module; the composition root only
+    // decides once that the editor seam exists.
+    const link = source("../controller-panel-link.ts");
 
-    expect(controller).toContain(
-      "return createSettingsLink(settingsDeps, concrete, options.editor);",
+    expect(link).toContain(
+      "return createSettingsLink(options.settingsDeps, concrete, options.editor);",
     );
   });
 
   it("validates the key before building the editor command", () => {
-    const extension = source("../../extension.ts");
+    // The editor surfaces moved out of the activation file, which is where every
+    // command also grows; the binding itself is the same one.
+    const editor = source("../panel-action-editor.ts");
 
-    expect(extension).toContain("if (!isNativeSettingKey(key)) return;");
-    expect(extension).toContain("`haruyuki.${key}`");
-    expect(extension).toContain('"workbench.action.openSettings"');
+    expect(editor).toContain("if (!isNativeSettingKey(key)) return;");
+    expect(editor).toContain("`haruyuki.${key}`");
+    expect(editor).toContain('"workbench.action.openSettings"');
   });
 });

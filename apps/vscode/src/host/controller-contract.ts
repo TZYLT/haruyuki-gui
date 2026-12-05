@@ -61,6 +61,15 @@ export interface ControllerEditor {
    */
   confirmHome?(home: string): Promise<boolean>;
   /**
+   * Ask the user to confirm opening another agent's search result.
+   *
+   * A modal question owned by the entry. The text already names the target agent,
+   * the conversation and the message; the answer decides whether this window opens
+   * a conversation that is not the one it is bound to. A `false` answer is a
+   * refusal, not an error, and nothing is opened without a `true`.
+   */
+  confirmSearchHit?(text: string): Promise<boolean>;
+  /**
    * Open the editor's own settings UI on one static extension setting.
    *
    * The key is the closed union the settings wire accepts, so the entry can only

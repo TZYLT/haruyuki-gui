@@ -57,16 +57,14 @@ import type { WorkspaceActionFence } from "./workspace-conversation-action-fence
 import type { PanelLink } from "./panel.js";
 import type { PagePosters } from "./page-posters.js";
 import { instanceSlot } from "./page-posters.js";
+import { createPageDirections } from "./page-directions.js";
+import type { SearchHitWiring } from "./search-hit-wiring.js";
 import type { ShellLog } from "./log.js";
 import type { DisplayPrefsPublished, StatusMessage } from "./panel-messages.js";
 import { createModelChannel } from "./model-channel.js";
 import type { PanelModelSync } from "./model-sync.js";
 import { reloadStateOf, type PanelReloadSync } from "./reload-sync.js";
-import { createMemoryPageLink, type MemoryPageLink } from "./memory-page-link.js";
-import { createDreamPageLink, type DreamPageLink } from "./dream-page-link.js";
-import { createSearchPageLink, type SearchPageLink } from "./search-page-link.js";
-import { createTopicPageLink, type TopicPageLink } from "./topic-page-link.js";
-import { createVscodeTopicSaveFile, type TopicPageSaveFile } from "./topic-page-export.js";
+import type { TopicPageSaveFile } from "./topic-page-export.js";
 import { isKind, readSendCallId, readSendRequest } from "./chat-messages.js";
 
 /** What the assembly hands over; none of it belongs to one page. */
@@ -159,6 +157,14 @@ export interface PageLinkDeps {
    * without an editor; absent means this build uses the editor's own adapter.
    */
   readonly topicSaveFile?: TopicPageSaveFile;
+  /**
+   * The window's search-result opener and the pointer channel it publishes into.
+   *
+   * One value because the two are one decision: an opener without the channel would
+   * prove a message and open a tab nobody can be moved in. Absent means this build
+   * has no open route, and the search page answers every activation with a sentence.
+   */
+  readonly searchHits?: SearchHitWiring;
   readonly writable?: () => boolean;
   readonly chat?: {
     send(
@@ -403,71 +409,21 @@ export function createPageLink(
     log: pathLog,
   });
 
-  // 6b. The search page's own direction. Built only for that page: its frames
-  //     belong to a different document family than every channel above, and a
-  //     conversation page handing a message here would run a search nobody
-  //     asked for. The forwarder inside owns the frame rules; this link supplies
-  //     the panel channel, the trusted binding and the command route, and
-  //     releases the subscription with the rest of its directions.
-  const searchPage: SearchPageLink | null =
-    pageId === "search"
-      ? createSearchPageLink({
-          post,
-          invoke: (call) => deps.core.invoke(call),
-          binding: () => deps.conversation.identity,
-          log: pathLog,
-        })
-      : null;
-
-  // 6c. The memory page's own direction. Built only for that page: its messages
-  //     belong to a different document family than every channel above, and a
-  //     conversation page handing one here would read memory nobody asked for.
-  //     This link supplies the panel channel, the trusted binding and the
-  //     command route; the memory link owns the read rules and the scope stamp.
-  const memoryPage: MemoryPageLink | null =
-    pageId === "memory"
-      ? createMemoryPageLink({
-          post,
-          invoke: (call) => deps.core.invoke(call),
-          binding: () => deps.conversation.identity,
-          onBindingChange: (listener) => deps.conversation.subscribe(listener),
-          log: pathLog,
-        })
-      : null;
-
-  // 6d. The topic page's own direction. Built only for that page: its messages
-  //     belong to a different document family than the topic channel above -- one
-  //     is a capability address, these are the page's own request and answer
-  //     frames -- and a conversation page handing one here would read a topic list
-  //     nobody asked for. This link supplies the panel channel, the trusted
-  //     binding, the settlement to follow and the command route.
-  const topicPage: TopicPageLink | null =
-    pageId === "topics"
-      ? createTopicPageLink({
-          post,
-          invoke: (call) => deps.core.invoke(call),
-          binding: () => deps.conversation.identity,
-          onBindingChange: (listener) => deps.conversation.subscribe(listener),
-          saveFile: deps.topicSaveFile ?? createVscodeTopicSaveFile(),
-          log: pathLog,
-        })
-      : null;
-
-  // 6e. The dream page's own direction. Built only for that page for the same
-  //     reason: its frames are the page's own family, and a conversation page
-  //     handing one here would read or write a dream state nobody asked for. This
-  //     link supplies the panel channel, the trusted binding, the settlement to
-  //     follow and the command route.
-  const dreamPage: DreamPageLink | null =
-    pageId === "dream"
-      ? createDreamPageLink({
-          post,
-          invoke: (call) => deps.core.invoke(call),
-          binding: () => deps.conversation.identity,
-          onBindingChange: (listener) => deps.conversation.subscribe(listener),
-          log: pathLog,
-        })
-      : null;
+  // 6b. The page directions this document owns: the search, memory, topic, dream
+  //     and schedule families, plus the conversation page's inbound pointer. Built
+  //     by `./page-directions.js`, which states the per-page rules; this link owns
+  //     where the result is used and when it is released.
+  const { searchPage, memoryPage, topicPage, dreamPage, schedulePage, revealPage } =
+    createPageDirections({
+      pageId,
+      post,
+      invoke: (call) => deps.core.invoke(call),
+      binding: () => deps.conversation.identity,
+      onBindingChange: (listener) => deps.conversation.subscribe(listener),
+      log: pathLog,
+      ...(deps.topicSaveFile === undefined ? {} : { saveFile: deps.topicSaveFile }),
+      ...(deps.searchHits === undefined ? {} : { searchHits: deps.searchHits }),
+    });
 
   // 7. The three actions two documents can press at once, and the summarizer's
   //    channel in front of which the fence sits. Its own channel rather than the
@@ -835,6 +791,7 @@ export function createPageLink(
         // conversation the host confirms can settle after the panel was built.
         memoryPage?.publishBinding();
         dreamPage?.publishBinding();
+        schedulePage?.publishBinding();
       }
 
       // The one message here that changes a file this host owns: the reader
@@ -859,6 +816,10 @@ export function createPageLink(
       // every other document hands this to `null` and nothing changes.
       searchPage?.receive(raw);
 
+      // The conversation page's one inbound pointer. Only that page attached to the
+      // channel, and only after the pair it draws was confirmed.
+      revealPage?.receive(raw);
+
       // The memory page's reads. Only that page built the link, so every other
       // document hands this to `null` and nothing changes.
       memoryPage?.receive(raw);
@@ -870,6 +831,10 @@ export function createPageLink(
       // The dream page's reads and writes. Only that page built the link, so
       // every other document hands this to `null` and nothing changes.
       dreamPage?.receive(raw);
+
+      // The schedule page's reads and writes. Only that page built the link, so
+      // every other document hands this to `null` and nothing changes.
+      schedulePage?.receive(raw);
 
       // A page asks to compact a conversation: prepare, then commit or cancel.
       // The fence in front of the channel decides which document submits it.
@@ -945,6 +910,8 @@ export function createPageLink(
       memoryPage?.dispose();
       topicPage?.dispose();
       dreamPage?.dispose();
+      schedulePage?.dispose();
+      revealPage?.dispose();
       actions.compaction.dispose();
     },
   };
@@ -969,6 +936,7 @@ export function createPageLink(
   // repeated.
   memoryPage?.publishBinding();
   dreamPage?.publishBinding();
+  schedulePage?.publishBinding();
 
   return handle;
 }

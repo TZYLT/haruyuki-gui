@@ -78,6 +78,25 @@
  *   confirmed, so a reader reaches the engine's dream state instead of a column
  *   of unknowns, and no request leaves the document before that pair is stated.
  *
+ * Why the conversation page carries one too
+ *
+ *   The shared definition mounts the conversation body with no way to be told "scroll
+ *   to this message", so a search result could only ever open the conversation at its
+ *   newest page. The wrapper supplies the panel's half of the pointer the host proved:
+ *   it listens for the one message that names the message, pages the page's own feed
+ *   until that message is drawn, and marks and focuses its turn. The id, title and
+ *   instance rule stay the shared definition's.
+ *
+ * Why the schedule page carries one too
+ *
+ *   The shared definition mounts the schedule body with one port that can only
+ *   fail, so a reader sees "not wired in this build" over a page whose whole
+ *   purpose is to list, create and change tasks. The wrapper supplies this
+ *   document's channel, so the body reaches the host's confirmed conversation:
+ *   the host reads, writes, and reads back after every write, while the document
+ *   owns only the pending calls and the shape checks. The id, title and
+ *   single-instance rule again stay the shared definition's.
+ *
  * Module scope is the right lifetime because a webview document is one panel
  * session: a reload gets a fresh module instance and a fresh registry, which is
  * the rule the panel's transport follows too. Nothing here outlives the panel.
@@ -100,8 +119,10 @@ import {
 
 import { PANEL_PAGE_DECLARATIONS, type PanelPageId } from "../shared/panel-pages.js";
 import { SETTINGS_PAGE_AVAILABLE } from "../shared/settings-panel.js";
+import { withConversationRevealHost } from "./conversation-reveal-host.js";
 import { withDreamPageContainer } from "./dream-page-container.js";
 import { withMemoryPageContainer } from "./memory-page-container.js";
+import { withSchedulePageContainer } from "./schedule-page-container.js";
 import { withSearchPageContainer } from "./search-page-container.js";
 import { withSettingsHome } from "./settings-page-host.js";
 import { withTopicPageContainer } from "./topic-page-container.js";
@@ -156,11 +177,11 @@ export function createRegistry(): PageRegistry {
  * compile, and a removed one leaves an excess property.
  */
 const PANEL_PAGE_DEFINITIONS: Readonly<Record<PanelPageId, PageDefinition>> = {
-  conversation: conversationPage,
+  conversation: withConversationRevealHost(conversationPage),
   patterns: patternsPage,
   context: contextPage,
   search: withSearchPageContainer(searchPage),
-  schedule: schedulePage,
+  schedule: withSchedulePageContainer(schedulePage),
   memory: withMemoryPageContainer(memoryPage),
   topics: withTopicPageContainer(topicsPage),
   dream: withDreamPageContainer(dreamPage),
