@@ -34,6 +34,22 @@
  *   `NOT_CONNECTED`, an unknown capability is `UNKNOWN_COMMAND`, and a call the
  *   layer refused before sending is `REJECTED`. The engine's own sentence
  *   (`engineText`) travels beside the code untouched and is never parsed.
+ *
+ * How the widening is authorized
+ *   The composition may hand over the host's permission port for the current
+ *   home instead of a ready-made predicate. The standard rule turns it into the
+ *   one function both gates read -- the route before the action runs and the
+ *   action's own port -- so a surface cannot widen through one door and be
+ *   refused by the other for a different reason. The rule is composed once per
+ *   registration and reads the home on each call, so a home switch is
+ *   re-evaluated rather than inheriting the previous home's grant.
+ *
+ * Why returned hits are re-checked
+ *   The route forwards a settled reading without rebuilding its hits, and a
+ *   surface navigates by the triple a hit names. The reading handed to the route
+ *   is therefore filtered once through the same rule the other shell uses: a hit
+ *   that cannot prove agent, conversation and message is dropped and counted,
+ *   not shown under a guessed owner.
  */
 
 import {
@@ -52,6 +68,11 @@ import type {
   MessageSearchSenderLedger,
 } from "./message-search-ipc.js";
 import { registerMessageSearchIpc } from "./message-search-ipc.js";
+import {
+  createSearchAllAgentsPolicy,
+  searchReadingWithAttributableHits,
+  type SearchAllAgentsPolicyPorts,
+} from "./search-all-agents-policy.js";
 
 /** The optional policy and diagnostic sink; absent means not granted and silent. */
 export interface MessageSearchWiringOptions {
@@ -62,6 +83,15 @@ export interface MessageSearchWiringOptions {
    * action, so the two checks cannot disagree.
    */
   readonly allAgentsAllowed?: () => boolean;
+  /**
+   * The host's own grant rule, as the permission port for the current home.
+   *
+   * Used only when `allAgentsAllowed` is absent, so a composition that already
+   * composed the rule keeps precedence. The factory reads the home on every
+   * search and answers `false` when the home is unknown, the port is absent or
+   * the port throws, so an unanswerable host never widens.
+   */
+  readonly allAgentsPolicy?: SearchAllAgentsPolicyPorts;
   /** Diagnostic sink; codes only, never a query. */
   readonly log?: (code: string, detail?: Record<string, unknown>) => void;
 }
@@ -192,7 +222,11 @@ export function registerMessageSearchWiring(
   ledger: MessageSearchSenderLedger,
   options: MessageSearchWiringOptions = {},
 ): () => void {
-  const policy = options.allAgentsAllowed;
+  const policy =
+    options.allAgentsAllowed ??
+    (options.allAgentsPolicy === undefined
+      ? undefined
+      : createSearchAllAgentsPolicy(options.allAgentsPolicy));
 
   const action = createMessageSearch({
     send: senderOf(command),
@@ -203,7 +237,16 @@ export function registerMessageSearchWiring(
     ipc,
     bindings,
     ledger,
-    search: action.search,
+    search: async (request) => {
+      const outcome = await action.search(request);
+
+      // The route does not rebuild the hits it forwards, and a surface opens one
+      // by its triple: filter the reading at the last place that can see both
+      // the action's answer and the route's contract.
+      return outcome.ok
+        ? { ok: true, reading: searchReadingWithAttributableHits(outcome.reading) }
+        : outcome;
+    },
     ...(policy === undefined ? {} : { allAgentsAllowed: policy }),
     ...(options.log === undefined ? {} : { log: options.log }),
   });
