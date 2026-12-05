@@ -8,7 +8,12 @@
  * decisions taken where the names are declared, not at the call site.
  */
 
-import type { HomeDiscovery } from "@haruyuki/core";
+import type {
+  HomeDiscovery,
+  PassiveRecallNowReading,
+  PassiveRecallPatch,
+  PassiveRecallSnapshot,
+} from "@haruyuki/core";
 
 import type { RuntimeFailureKind } from "../runtime.js";
 
@@ -78,6 +83,28 @@ export const EMBEDDING_SETTINGS_ACTION_NAMES = [
 export type EmbeddingSettingsActionName = (typeof EMBEDDING_SETTINGS_ACTION_NAMES)[number];
 
 /**
+ * The passive-recall settings verbs.
+ *
+ * `/recall status`, `on`, `off`, `config` and `now` are the *passive* recall
+ * family: they read and write the lexical settings record a real turn consults,
+ * never the vector index's switch or its build. The verbs are their own family
+ * because they answer a different question from the `recall*` group above,
+ * which is the vector index's lifecycle; a page that mounts both must be able to
+ * name which one it means.
+ *
+ * They ride the same settings channel and the same claim and generation fence as
+ * every other verb here.
+ */
+export const PASSIVE_RECALL_ACTION_NAMES = [
+  "passiveRecallRead",
+  "passiveRecallWrite",
+  "passiveRecallNow",
+] as const;
+
+/** One passive-recall settings verb. */
+export type PassiveRecallActionName = (typeof PASSIVE_RECALL_ACTION_NAMES)[number];
+
+/**
  * Every verb the settings channel accepts.
  *
  * Closed on purpose: an unknown action is refused before any engine call, so a
@@ -111,6 +138,7 @@ export const SETTINGS_ACTION_NAMES = [
   "readCompactionSettings",
   "writeCompactionSettings",
   ...EMBEDDING_SETTINGS_ACTION_NAMES,
+  ...PASSIVE_RECALL_ACTION_NAMES,
 ] as const;
 
 /** One accepted action name. */
@@ -439,3 +467,73 @@ export interface PrefsSaveRequest {
 
 /** The reply to a preferences write; `ok:false` is a refusal, never a silent success. */
 export type PrefsSaveReply = { readonly ok: true } | { readonly ok: false; readonly code: string };
+
+/**
+ * Why one passive-recall verb produced no value.
+ *
+ * `code` is the shared action's own reason (`invalid-input`, `scope-mismatch`,
+ * `refused`, ...) or the transport's, so a page branches on one vocabulary rather
+ * than on this shell's spelling of it.
+ */
+export interface PassiveRecallRouteFailure {
+  readonly code: string;
+  readonly message: string;
+}
+
+/**
+ * The vector index's two knobs, as the passive-recall read reports them.
+ *
+ * They are shown beside the ten lexical values because the terminal's
+ * `/recall config` prints all twelve, and they are reported separately because
+ * they are **not** passive recall's own: the lexical settings write neither accepts
+ * nor returns them. `enabled` here is the index's switch, a different fact from
+ * the snapshot's `enabled`.
+ */
+export interface PassiveRecallVectorReading {
+  readonly enabled: boolean;
+  /** Vector-arm weight in `0..1`; `0` means lexical only. */
+  readonly weight: number;
+  /** Per-arm candidate depth; both arms are always equal. */
+  readonly candidateDepth: number;
+}
+
+/** The answer to a passive-recall read. */
+export type PassiveRecallReadAnswer =
+  | {
+      readonly ok: true;
+      /** The ten lexical values, read through the passive-recall read verb. */
+      readonly snapshot: PassiveRecallSnapshot;
+      /** The vector index's two knobs, read from the index's own config verb. */
+      readonly vector: PassiveRecallVectorReading | null;
+      /** Why the vector read produced nothing, when it did not. */
+      readonly vectorUnavailable: string | null;
+    }
+  | { readonly ok: false; readonly error: PassiveRecallRouteFailure };
+
+/** The answer to a passive-recall write: the request beside its readback. */
+export type PassiveRecallWriteAnswer =
+  | {
+      readonly ok: true;
+      /** What the caller asked for; not a statement about the stored values. */
+      readonly requested: PassiveRecallPatch;
+      /** The values read after the write; the only proof they moved. */
+      readonly snapshot: PassiveRecallSnapshot;
+      readonly vector: PassiveRecallVectorReading | null;
+      readonly vectorUnavailable: string | null;
+    }
+  | { readonly ok: false; readonly error: PassiveRecallRouteFailure };
+
+/** The answer to the dry-run search. */
+export type PassiveRecallNowAnswer =
+  | { readonly ok: true; readonly reading: PassiveRecallNowReading }
+  | { readonly ok: false; readonly error: PassiveRecallRouteFailure };
+
+/** What one passive-recall write carries, before it reaches this process. */
+export interface PassiveRecallWriteRequest {
+  readonly patch: PassiveRecallPatch;
+}
+
+/** What the dry-run search carries. */
+export interface PassiveRecallNowRequest {
+  readonly query: string;
+}

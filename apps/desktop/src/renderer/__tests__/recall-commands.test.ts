@@ -3,26 +3,30 @@
  *
  * The cases pin the four things this adapter can get wrong on its own:
  *
- * - the paths it advertises: the four engine-backed words in both spellings the
- *   tree declares, and nothing the tree bars;
- * - the route it uses: the settings channel the page's own recall adapter
+ * - the paths it advertises: the lexical words in both spellings the tree
+ *   declares, and nothing the tree bars;
+ * - the route it uses: the settings channel the page's passive-recall adapter
  *   already mounts, with the pane's confirmed scope, activation and claim;
- * - the order of a write: the request first, then a status read, because the
- *   engine's acknowledgement is not the resulting state;
+ * - the order of a write: the request, whose answer is the engine's own readback,
+ *   because the receipt is not the resulting state;
  * - the words of a receipt: the engine's own reading, a refusal that keeps the
  *   reader's line, and an unknown answer that claims neither.
  */
 
 import { describe, expect, it, vi } from "vitest";
 
-import type { RecallAck, RecallBuildView, RecallReadResult, RecallStatusView } from "@haruyuki/ui";
-
 import { SETTINGS_CHANNELS } from "../../shared/bridge.js";
+import type {
+  PassiveRecallNowAnswer,
+  PassiveRecallReadAnswer,
+  PassiveRecallWriteAnswer,
+} from "../../shared/channels/settings.js";
 import {
   RECALL_COMMAND_CATALOG,
   RECALL_COMMAND_PATHS,
+  RECALL_CONFIG_KEYS,
   buildRecallCommandSection,
-  recallStatusLine,
+  recallSettingsLine,
 } from "../recall-commands.js";
 
 const BINDING = {
@@ -36,43 +40,56 @@ const SCOPE = { agentId: BINDING.agentId, conversationId: BINDING.conversationId
 
 const SCOPE_TEXT = `${BINDING.agentId}/${BINDING.conversationId}`;
 
-/** One build row, as the engine reports it. */
-const BUILD: RecallBuildView = {
-  phase: "completed",
-  processedChunks: 40,
-  totalChunks: 40,
-  progress: 1,
-  etaMs: null,
-  failure: null,
-};
-
-/** One status, as the settings channel hands it to the page. */
-const STATUS: RecallStatusView = {
+/** The ten lexical values the engine resolves. */
+const SNAPSHOT = {
   enabled: true,
-  ready: true,
-  backend: "builtin",
-  model: "text-embedding-3-small",
-  egress: false,
-  calibration: null,
-  device: null,
-  space: {
-    model: "text-embedding-3-small",
-    dimensions: 1_536,
-    chunks: 40,
-    conversations: 3,
-    memoryFiles: null,
-    coverage: 0.75,
-    builtAt: "2026-12-01T00:00:00.000Z",
-  },
-  build: BUILD,
-  failure: null,
+  timeoutMs: 1500,
+  dedupTurns: 10,
+  limit: 3,
+  excerptCharacters: 400,
+  totalCharacters: 1600,
+  minScoreRatio: 0.3,
+  diversity: "none" as const,
+  excerptLines: 2,
+  display: "summary" as const,
 };
 
-/** One read answer. */
-const READ: RecallReadResult = { ok: true, status: STATUS };
+/** The vector index's two knobs, as the route reports them beside the values. */
+const VECTOR = { enabled: false, weight: 0.5, candidateDepth: 20 };
 
-/** One acknowledgement the engine accepted. */
-const ACCEPTED: RecallAck = { ok: true };
+/** One successful read answer. */
+const READ: PassiveRecallReadAnswer = {
+  ok: true,
+  snapshot: SNAPSHOT,
+  vector: VECTOR,
+  vectorUnavailable: null,
+};
+
+/** One successful write answer: the request beside the readback. */
+const WRITTEN: PassiveRecallWriteAnswer = {
+  ok: true,
+  requested: { enabled: false },
+  snapshot: { ...SNAPSHOT, enabled: false },
+  vector: VECTOR,
+  vectorUnavailable: null,
+};
+
+/** One successful dry-run answer. */
+const DRY_RUN: PassiveRecallNowAnswer = {
+  ok: true,
+  reading: {
+    status: "injected",
+    passages: [
+      {
+        source: "transcript",
+        header: "transcript · conversation conv-0 · message m1 · 2026-11-01T00:00:00.000Z",
+        text: "the passage a real turn would inject",
+      },
+    ],
+    timedOut: false,
+    reason: "one passage cleared the score floor",
+  },
+};
 
 /** One recorded settings-channel call. */
 interface ChannelCall {
@@ -123,7 +140,7 @@ function sectionOf(answers: readonly unknown[], options: { readonly claim?: stri
 }
 
 describe("buildRecallCommandSection", () => {
-  it("advertises the four engine-backed words in both spellings", () => {
+  it("advertises the lexical words in both spellings", () => {
     const { supports } = sectionOf([]);
 
     for (const path of Object.values(RECALL_COMMAND_PATHS)) {
@@ -134,8 +151,8 @@ describe("buildRecallCommandSection", () => {
       "recall",
       "memory",
       "memory recall",
-      "recall now",
-      "recall config",
+      "recall build",
+      "memory recall build",
       "recall embedding",
       "memory recall embedding status",
     ]) {
@@ -177,41 +194,32 @@ describe("buildRecallCommandSection", () => {
 });
 
 describe("the status reading", () => {
-  it("draws the engine's own reading, with the pane's scope and claim", async () => {
+  it("reads the lexical values through the page's own route", async () => {
     const { run, calls } = sectionOf([READ]);
     const result = await run("recall status", "");
 
-    expect(result.kind).toBe("completed");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.action).toBe("passiveRecallRead");
+    expect(calls[0]?.request).toEqual({ scope: SCOPE, generation: BINDING.generation });
+    expect(calls[0]?.claim).toBe("claim-1");
 
     if (result.kind !== "completed") throw new Error("the read was not completed");
 
     expect(result.output).toContain(`recall status for ${SCOPE_TEXT}`);
-    expect(result.output).toContain("vector recall is on");
-    expect(result.output).toContain("ready for queries");
-    expect(result.output).toContain("40 chunks from 3 conversations");
-    expect(result.output).toContain("build: completed, 40/40 chunks");
-
-    expect(calls).toHaveLength(1);
-    expect(calls[0]?.action).toBe("recallRead");
-    expect(calls[0]?.request).toEqual({ scope: SCOPE, generation: BINDING.generation });
-    expect(calls[0]?.claim).toBe("claim-1");
+    expect(result.output).toContain("passive recall is on");
+    expect(result.output).toContain("limit 3");
+    // The vector index's own status is a different read, and this word is not it.
+    expect(result.output).not.toContain("ready for queries");
+    expect(result.output).not.toContain("index space");
   });
 
-  it("says what the engine did not report instead of inventing a value", () => {
-    const line = recallStatusLine({
-      ...STATUS,
-      enabled: false,
-      ready: false,
-      space: null,
-      build: null,
-      failure: "the last build could not read its checkpoint",
-    });
+  it("says what the lexical row does not carry", async () => {
+    const { run } = sectionOf([READ]);
+    const result = await run("recall status", "");
 
-    expect(line).toContain("vector recall is off");
-    expect(line).toContain("not ready for queries");
-    expect(line).toContain("index space: none reported");
-    expect(line).toContain("build: none reported");
-    expect(line).toContain("engine failure: the last build could not read its checkpoint");
+    if (result.kind !== "completed") throw new Error("the read was not completed");
+
+    expect(result.output).toContain("does not carry them");
   });
 
   it("refuses a read the route refused, and claims nothing for a lost answer", async () => {
@@ -241,160 +249,194 @@ describe("the status reading", () => {
 });
 
 describe("the switch", () => {
-  it("writes the switch and then reads the status it cannot promise", async () => {
-    const { run, calls } = sectionOf([ACCEPTED, READ]);
-    const result = await run("recall on", "");
+  it("writes the lexical switch and prints the engine's readback", async () => {
+    const { run, calls } = sectionOf([WRITTEN]);
+    const result = await run("recall off", "");
 
-    expect(calls.map((call) => call.action)).toEqual(["recallSetEnabled", "recallRead"]);
+    expect(calls.map((call) => call.action)).toEqual(["passiveRecallWrite"]);
     expect(calls[0]?.request).toEqual({
       scope: SCOPE,
-      enabled: true,
+      patch: { enabled: false },
       generation: BINDING.generation,
     });
 
     if (result.kind !== "completed") throw new Error("the switch was not completed");
 
-    expect(result.output).toContain(`recall on for ${SCOPE_TEXT}`);
-    expect(result.output).toContain("the engine accepted the switch");
-    // The state sentence comes from the read, never from the acknowledgement.
-    expect(result.output).toContain("vector recall is on");
+    expect(result.output).toContain(`recall off for ${SCOPE_TEXT}`);
+    expect(result.output).toContain("the engine accepted the write");
+    // The state sentence comes from the readback, never from the request.
+    expect(result.output).toContain("the readback is passive recall off");
   });
 
-  it("reports the engine's own reason when no first build started", async () => {
-    const { run } = sectionOf([
-      { ok: true, started: false, reason: "the index has no model configured" },
-      READ,
-    ]);
-    const result = await run("recall off", "");
-
-    if (result.kind !== "completed") throw new Error("the switch was not completed");
-
-    expect(result.output).toContain("no first build started: the index has no model configured");
-  });
-
-  it("never reports the switch as applied from the acknowledgement alone", async () => {
-    const { run } = sectionOf([
-      ACCEPTED,
-      { ok: false, error: { code: "transport", message: "the bridge closed" } },
+  it("keeps the reader's line when the engine refuses the write", async () => {
+    const { run, calls } = sectionOf([
+      { ok: false, error: { code: "refused", message: "invalid_recall_settings_patch: limit" } },
     ]);
     const result = await run("recall on", "");
-
-    if (result.kind !== "completed") throw new Error("the switch was not completed");
-
-    expect(result.output).toContain("the engine accepted the switch");
-    expect(result.output).toContain("the status could not be read back");
-    expect(result.output).not.toContain("vector recall is on");
-  });
-
-  it("keeps the reader's line when the engine refuses the switch", async () => {
-    const { run, calls } = sectionOf([
-      {
-        ok: false,
-        error: { code: "refused", message: "the vector index is administratively off" },
-      },
-    ]);
-    const result = await run("recall off", "");
 
     expect(result).toEqual({
       kind: "refused",
-      reason: "the vector index is administratively off",
+      reason: "invalid_recall_settings_patch: limit",
     });
     expect(calls).toHaveLength(1);
   });
+
+  it("calls an unreadable readback unknown rather than refused", async () => {
+    const { run } = sectionOf([
+      { ok: false, error: { code: "transport", message: "the bridge closed" } },
+    ]);
+
+    expect(await run("recall on", "")).toEqual({ kind: "unknown" });
+  });
 });
 
-describe("the build", () => {
-  it("asks for the build and only then reads what the engine reports", async () => {
-    const { run, calls } = sectionOf([{ ok: true, started: true }, READ]);
-    const result = await run("recall build", "");
+describe("the config word", () => {
+  it("prints all ten keys and marks the two the vector index owns", async () => {
+    const { run, calls } = sectionOf([READ]);
+    const result = await run("recall config", "");
 
-    expect(calls.map((call) => call.action)).toEqual(["recallBuild", "recallRead"]);
+    expect(calls.map((call) => call.action)).toEqual(["passiveRecallRead"]);
+
+    if (result.kind !== "completed") throw new Error("the read was not completed");
+
+    for (const key of RECALL_CONFIG_KEYS) expect(result.output).toContain(key);
+    expect(result.output).toMatch(/weight\s+0\.5/u);
+    expect(result.output).toMatch(/depth\s+20/u);
+    expect(result.output).toContain("vector-owned");
+  });
+
+  it("prints one key on request", async () => {
+    const { run } = sectionOf([READ]);
+    const result = await run("recall config", "limit");
+
+    if (result.kind !== "completed") throw new Error("the read was not completed");
+
+    expect(result.output).toContain(`recall config limit for ${SCOPE_TEXT}: 3`);
+  });
+
+  it("refuses a vector-owned write without sending, and names the owner", async () => {
+    for (const word of ["weight 0.5", "depth 50"]) {
+      const { run, invoke } = sectionOf([]);
+      const result = await run("recall config", word);
+
+      expect(result.kind).toBe("refused");
+      if (result.kind !== "refused") continue;
+      expect(result.reason).toContain("vector index");
+      expect(invoke).not.toHaveBeenCalled();
+    }
+  });
+
+  it("writes a lexical key and prints the value the engine read back", async () => {
+    const { run, calls } = sectionOf([
+      {
+        ok: true,
+        requested: { limit: 7 },
+        snapshot: { ...SNAPSHOT, limit: 7 },
+        vector: VECTOR,
+        vectorUnavailable: null,
+      },
+    ]);
+    const result = await run("recall config", "limit 7");
+
+    expect(calls.map((call) => call.action)).toEqual(["passiveRecallWrite"]);
+    expect(calls[0]?.request).toMatchObject({ patch: { limit: 7 } });
+
+    if (result.kind !== "completed") throw new Error("the write was not completed");
+
+    expect(result.output).toContain("<limit>");
+    expect(result.output).toContain("limit is now 7");
+  });
+
+  it("refuses an unreadable value without sending", async () => {
+    const { run, invoke } = sectionOf([]);
+
+    for (const word of ["ratio 1.4", "diversity weighted", "unknown 1"]) {
+      expect((await run("recall config", word)).kind, word).toBe("refused");
+    }
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("declares the ten keys in the engine's own order", () => {
+    expect([...RECALL_CONFIG_KEYS]).toEqual([
+      "timeout",
+      "dedup",
+      "limit",
+      "excerpt",
+      "chars",
+      "ratio",
+      "diversity",
+      "display",
+      "weight",
+      "depth",
+    ]);
+  });
+});
+
+describe("the dry run", () => {
+  it("asks for the engine's dry run and says a turn would inject the passages", async () => {
+    const { run, calls } = sectionOf([DRY_RUN]);
+    const result = await run("recall now", "borrow checker");
+
+    expect(calls.map((call) => call.action)).toEqual(["passiveRecallNow"]);
     expect(calls[0]?.request).toEqual({
       scope: SCOPE,
-      full: false,
+      query: "borrow checker",
       generation: BINDING.generation,
     });
 
-    if (result.kind !== "completed") throw new Error("the build was not completed");
+    if (result.kind !== "completed") throw new Error("the run was not completed");
 
-    expect(result.output).toContain(`recall build for ${SCOPE_TEXT}`);
-    expect(result.output).toContain("the engine accepted the request and started a build");
-    expect(result.output).toContain("build: completed, 40/40 chunks");
-    // A receipt may state the phase the engine reported; it may not claim an
-    // index that the engine has not reported.
-    expect(result.output).not.toMatch(/index(ed)?\b.*ready/iu);
+    expect(result.output).toContain("dry run");
+    expect(result.output).toContain("verdict injected");
+    expect(result.output).toContain("the passage a real turn would inject");
   });
 
-  it("refuses a build the engine declined, with the engine's reason", async () => {
-    const { run } = sectionOf([{ ok: true, started: false, reason: "another build is running" }]);
-
-    expect(await run("recall build", "")).toEqual({
-      kind: "refused",
-      reason: "another build is running",
-    });
-  });
-
-  it("stops a running build and reads the state the request is not", async () => {
-    const { run, calls } = sectionOf([
-      ACCEPTED,
-      {
-        ok: true,
-        status: {
-          ...STATUS,
-          build: {
-            phase: "running",
-            processedChunks: 12,
-            totalChunks: 40,
-            progress: 0.3,
-            etaMs: 1_000,
-            failure: null,
-          },
-        },
-      },
-    ]);
-    const result = await run("recall build", "--cancel");
-
-    expect(calls.map((call) => call.action)).toEqual(["recallCancel", "recallRead"]);
-
-    if (result.kind !== "completed") throw new Error("the cancel was not completed");
-
-    expect(result.output).toContain("the engine accepted the cancel request");
-    expect(result.output).toContain("the build is still running (12/40 chunks)");
-  });
-
-  it("reports the last build's phase when nothing is running any more", async () => {
-    const { run } = sectionOf([
-      ACCEPTED,
-      { ok: true, status: { ...STATUS, build: { ...BUILD, phase: "cancelled" } } },
-    ]);
-    const result = await run("recall build", "--cancel");
-
-    if (result.kind !== "completed") throw new Error("the cancel was not completed");
-
-    expect(result.output).toContain("the last build is cancelled");
-  });
-
-  it("refuses a word the build does not take", async () => {
+  it("refuses an empty query without sending", async () => {
     const { run, invoke } = sectionOf([]);
 
-    expect(await run("recall build", "--full")).toEqual({
+    expect(await run("recall now", "  ")).toEqual({
       kind: "refused",
-      reason: "usage: /recall build [--cancel]",
+      reason: "usage: /recall now <query>",
     });
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("states an empty answer as nothing injected", async () => {
+    const { run } = sectionOf([
+      {
+        ok: true,
+        reading: { status: "no-match", passages: [], timedOut: false, reason: null },
+      },
+    ]);
+    const result = await run("recall now", "nothing matches");
+
+    if (result.kind !== "completed") throw new Error("the run was not completed");
+
+    expect(result.output).toContain("nothing would be injected");
   });
 });
 
 describe("the memory spelling", () => {
-  it("runs the same four actions under the memory hub", async () => {
+  it("runs the same actions under the memory hub", async () => {
     const { run, calls } = sectionOf([READ]);
-
     const result = await run("memory recall status", "");
 
-    expect(calls.map((call) => call.action)).toEqual(["recallRead"]);
+    expect(calls.map((call) => call.action)).toEqual(["passiveRecallRead"]);
 
     if (result.kind !== "completed") throw new Error("the read was not completed");
 
     expect(result.output).toContain(`recall status for ${SCOPE_TEXT}`);
+  });
+});
+
+describe("the shared settings line", () => {
+  it("names every effective knob in one line", () => {
+    const line = recallSettingsLine(SNAPSHOT);
+
+    expect(line).toContain("limit 3");
+    expect(line).toContain("400/1600 chars");
+    expect(line).toContain("ratio 0.3");
+    expect(line).toContain("dedup 10 turns");
+    expect(line).toContain("timeout 1500ms");
   });
 });

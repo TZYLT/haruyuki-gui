@@ -736,6 +736,54 @@ async function dispatch(
       return actions.recallCancel(scope, generation, ...access);
     }
 
+    // The passive-recall family. It reads and writes the lexical settings a
+    // real turn consults, which is a different fact from the vector index's
+    // switch above: the two must not be mixed behind one verb, or a page would
+    // draw one switch as the other. The verbs validate the patch and the query
+    // before naming a capability, so a malformed field is a refusal that cannot
+    // have been sent.
+    case "passiveRecallRead":
+    case "passiveRecallWrite":
+    case "passiveRecallNow": {
+      const record = recordOf(request);
+      const scope = record === null ? null : readRecallScope(record["scope"]);
+      const generation = record === null ? null : generationOf(record["generation"]);
+
+      if (scope === null || generation === null) {
+        return {
+          ok: false,
+          error: { code: "invalid-scope", message: "a session pair and generation are required" },
+        };
+      }
+
+      const verdict = scopedVerdict(scope, generation, current, serving);
+
+      if (!verdict.ok) {
+        return { ok: false, error: { code: "invalid-scope", message: verdict.detail } };
+      }
+
+      const verbs = actions.passiveRecall(scope.agentId);
+
+      if (action === "passiveRecallRead") return verbs.read(scope);
+
+      if (action === "passiveRecallWrite") {
+        const patch = record?.["patch"];
+
+        return patch === undefined
+          ? {
+              ok: false,
+              error: { code: "invalid-request", message: "a settings patch is required" },
+            }
+          : verbs.write(scope, patch);
+      }
+
+      const query = record?.["query"];
+
+      return typeof query === "string"
+        ? verbs.now(scope, query)
+        : { ok: false, error: { code: "invalid-request", message: "a recall query is required" } };
+    }
+
     case "hiddenList":
     case "hiddenRead": {
       const record = recordOf(request);

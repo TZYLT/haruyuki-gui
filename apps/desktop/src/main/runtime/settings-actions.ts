@@ -78,6 +78,10 @@ import {
   createEmbeddingSettingsVerbs,
   type EmbeddingVerbSet,
 } from "./settings-actions-embedding.js";
+import {
+  createPassiveRecallVerbs,
+  type PassiveRecallVerbs,
+} from "./settings-actions-passive-recall.js";
 import { readModelCatalogue } from "./catalog-window.js";
 import { createFirstConversation } from "./first-conversation.js";
 import { createPendingAgents, type PendingAgents } from "./settings-pending.js";
@@ -256,6 +260,11 @@ export interface SettingsActions {
    * connection and behind the same pair/generation fence as the recall verbs.
    */
   readonly embedding: EmbeddingVerbSet;
+  /**
+   * The passive-recall verbs: the lexical `recall_settings_*` family a turn
+   * consults, never the vector index's switch or build.
+   */
+  readonly passiveRecall: (agentId: string) => PassiveRecallVerbs;
 }
 
 /** A failed projection the page can show, attributed to its phase. */
@@ -603,6 +612,10 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
   /** Start the recall adapter with the agent the scope checks authorised. */
   const recall = (agentId: string): RecallSettingsActions =>
     createRecallSettingsActions({ agentId, send: port.send });
+
+  /** The passive-recall verbs, over the same port and the same agent. */
+  const passiveRecall = (agentId: string): PassiveRecallVerbs =>
+    createPassiveRecallVerbs({ agentId, send: port.send });
 
   /** The vector-index verbs, fenced on the same pair and connection. */
   const embedding = createEmbeddingSettingsVerbs({
@@ -965,6 +978,8 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
     ...advancedVerbs,
 
     embedding,
+
+    passiveRecall,
 
     initializeConversation(agentId, conversationId, zeroHistory) {
       return first.initialize(agentId, conversationId, zeroHistory);

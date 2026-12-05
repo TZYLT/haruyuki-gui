@@ -46,12 +46,19 @@ import type {
   Settled,
 } from "@haruyuki/ui";
 
+import type { PassiveRecallPatch } from "@haruyuki/core";
+
 import {
   SETTINGS_CHANNELS,
   type SettingsActionName,
   type SettingsContext,
   type SettingsScope,
 } from "../shared/bridge.js";
+import type {
+  PassiveRecallNowAnswer,
+  PassiveRecallReadAnswer,
+  PassiveRecallWriteAnswer,
+} from "../shared/channels/settings.js";
 
 /** The bridge slice these actions use. */
 export interface SettingsActionsBridge {
@@ -75,6 +82,11 @@ type CompactionSettingsActionName = Extract<
 
 /** The failure a rejected vector-index transport produces. */
 function embeddingFailure<T>(detail: string): T {
+  return { ok: false, error: { code: "transport", message: detail } } as T;
+}
+
+/** The failure a rejected passive-recall transport produces. */
+function passiveRecallFailure<T>(detail: string): T {
   return { ok: false, error: { code: "transport", message: detail } } as T;
 }
 
@@ -184,6 +196,27 @@ export interface DesktopSettingsActions {
    * page was given; the main process refuses one it did not issue.
    */
   readonly embedding: NonNullable<SettingsPageActions["embedding"]>;
+  /**
+   * The passive-recall verbs: `/recall status`, `on`, `off`, `config` and `now`.
+   *
+   * They answer the lexical settings question -- the ten scalar knobs a turn
+   * consults -- and never the vector index's switch. `read`/`write` report the
+   * index's `weight` and `depth` beside those values because the terminal's
+   * `/recall config` prints them; this adapter neither writes them nor claims to.
+   */
+  readonly passiveRecall: {
+    readonly read: (scope: RecallScope, generation: number) => Promise<PassiveRecallReadAnswer>;
+    readonly write: (
+      scope: RecallScope,
+      patch: PassiveRecallPatch,
+      generation: number,
+    ) => Promise<PassiveRecallWriteAnswer>;
+    readonly now: (
+      scope: RecallScope,
+      query: string,
+      generation: number,
+    ) => Promise<PassiveRecallNowAnswer>;
+  };
 }
 
 /**
@@ -375,7 +408,33 @@ export function createDesktopSettingsActions(
       }),
   };
 
-  return { main, recall, hidden, secrets, experiments, compaction, embedding };
+  // The passive-recall verbs. The main process owns the engine call and the
+  // readback; this half only carries the verb and the pair the page was given.
+  const passiveRecall = {
+    read: (scope: RecallScope, generation: number) =>
+      fallibleCall<PassiveRecallReadAnswer>(
+        bridge,
+        "passiveRecallRead",
+        { scope, generation },
+        passiveRecallFailure,
+      ),
+    write: (scope: RecallScope, patch: PassiveRecallPatch, generation: number) =>
+      fallibleCall<PassiveRecallWriteAnswer>(
+        bridge,
+        "passiveRecallWrite",
+        { scope, generation, patch },
+        passiveRecallFailure,
+      ),
+    now: (scope: RecallScope, query: string, generation: number) =>
+      fallibleCall<PassiveRecallNowAnswer>(
+        bridge,
+        "passiveRecallNow",
+        { scope, generation, query },
+        passiveRecallFailure,
+      ),
+  };
+
+  return { main, recall, hidden, secrets, experiments, compaction, embedding, passiveRecall };
 }
 
 /** The answer of the page's compaction read. */
