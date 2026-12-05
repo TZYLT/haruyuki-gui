@@ -1,0 +1,449 @@
+// @vitest-environment jsdom
+/**
+ * The desktop schedule container.
+ *
+ * The facts pinned here are the ones a reader would notice if they broke: the
+ * tasks the transport answered are drawn with the engine's read-time next run, an
+ * empty answer draws the empty state, a refusal keeps the engine's own sentence,
+ * a pane with no claim says so instead of listing nothing, a trigger the engine
+ * refused is refused while an ambiguous one is `unknown` with no invented run id,
+ * a pause is claimed only after its read-back answered, a read-back that failed
+ * is never painted as a pause, and a delete waits for the page's in-place second
+ * confirmation. The transport is a fake, so no bridge and no main process are
+ * involved; the page is the real shared body.
+ */
+
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import type { SchedulePageReadInput } from "@haruyuki/ui";
+import { SchedulePageContainer } from "../schedule-page-container.js";
+import {
+  SCHEDULE_CLAIM_UNAVAILABLE,
+  type SchedulePaneFacts,
+  type SchedulePageTransport,
+  type ScheduleTransportFailureCode,
+  type ScheduleTransportReply,
+  type ScheduleTransportOperation,
+} from "../schedule-page-state.js";
+
+/* ------------------------------------------------------------------------- */
+/* Fixtures                                                                  */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * One pane, with every fact a case may need to change.
+ *
+ * @param overrides the facts this case changes
+ * @returns the pane facts
+ */
+function paneOf(overrides: Partial<SchedulePaneFacts> = {}): SchedulePaneFacts {
+  return {
+    homeId: "home-a",
+    agentId: "agent-a",
+    conversationId: null,
+    generation: 1,
+    link: { status: "connected" },
+    ...overrides,
+  };
+}
+
+/**
+ * One task record in the shape the data plane forwards.
+ *
+ * @param overrides the fields this case changes
+ * @returns the record
+ */
+function taskOf(overrides: Readonly<Record<string, unknown>> = {}): Record<string, unknown> {
+  return {
+    id: "task-1",
+    name: "Daily report",
+    cron: "0 9 * * *",
+    timezone: "Asia/Shanghai",
+    type: "prompt",
+    target: { kind: "new", hidden: false },
+    permission: "standard",
+    status: "active",
+    pausedReason: null,
+    nextRunAt: { state: "derived", at: "2026-12-06T01:00:00Z", readVia: "list" },
+    ...overrides,
+  };
+}
+
+/**
+ * One successful answer for an operation.
+ *
+ * @param operation the operation that was asked
+ * @param reading its reading
+ * @returns the reply
+ */
+function answer<Operation extends ScheduleTransportOperation>(
+  operation: Operation,
+  reading: Record<string, unknown>,
+): ScheduleTransportReply<Operation> {
+  return { ok: true, operation, reading };
+}
+
+/**
+ * One classified refusal.
+ *
+ * @param code the route's code
+ * @param engineText the engine's own sentence, when there is one
+ * @returns the reply
+ */
+function refusal<Operation extends ScheduleTransportOperation>(
+  code: ScheduleTransportFailureCode,
+  engineText: string | null = null,
+): ScheduleTransportReply<Operation> {
+  return { ok: false, code, detail: "the schedule route could not answer", engineText };
+}
+
+/** Handlers a case may replace; every one has a harmless default below. */
+interface TransportHandlers {
+  readonly list?: (input?: SchedulePageReadInput) => Promise<ScheduleTransportReply<"list">>;
+  readonly get?: (taskId: string) => Promise<ScheduleTransportReply<"get">>;
+  readonly trigger?: (taskId: string) => Promise<ScheduleTransportReply<"trigger">>;
+  readonly pause?: (taskId: string) => Promise<ScheduleTransportReply<"pause">>;
+  readonly resume?: (taskId: string) => Promise<ScheduleTransportReply<"resume">>;
+  readonly delete?: (taskId: string) => Promise<ScheduleTransportReply<"delete">>;
+  readonly add?: (
+    body: Readonly<Record<string, unknown>>,
+  ) => Promise<ScheduleTransportReply<"add">>;
+  readonly update?: (
+    body: Readonly<Record<string, unknown>>,
+  ) => Promise<ScheduleTransportReply<"update">>;
+}
+
+/** The fake transport and its spies. */
+interface FakeTransport {
+  readonly transport: SchedulePageTransport;
+  readonly list: ReturnType<typeof vi.fn>;
+  readonly get: ReturnType<typeof vi.fn>;
+  readonly trigger: ReturnType<typeof vi.fn>;
+  readonly pause: ReturnType<typeof vi.fn>;
+  readonly resume: ReturnType<typeof vi.fn>;
+  readonly delete: ReturnType<typeof vi.fn>;
+  readonly add: ReturnType<typeof vi.fn>;
+  readonly update: ReturnType<typeof vi.fn>;
+}
+
+/**
+ * Build a transport whose eight operations a test controls.
+ *
+ * @param handlers the operations this case overrides
+ * @returns the transport and its spies
+ */
+function fakeTransport(handlers: TransportHandlers = {}): FakeTransport {
+  const list = vi.fn(
+    handlers.list ??
+      (async (): Promise<ScheduleTransportReply<"list">> => answer("list", { tasks: [] })),
+  );
+  const get = vi.fn(
+    handlers.get ?? (async (): Promise<ScheduleTransportReply<"get">> => refusal("not-found")),
+  );
+  const trigger = vi.fn(
+    handlers.trigger ??
+      (async (): Promise<ScheduleTransportReply<"trigger">> =>
+        answer("trigger", { started: true, runId: null })),
+  );
+  const pause = vi.fn(
+    handlers.pause ??
+      (async (): Promise<ScheduleTransportReply<"pause">> =>
+        answer("pause", { task: null, warning: null })),
+  );
+  const resume = vi.fn(
+    handlers.resume ??
+      (async (): Promise<ScheduleTransportReply<"resume">> =>
+        answer("resume", { task: null, warning: null })),
+  );
+  const remove = vi.fn(
+    handlers.delete ??
+      (async (): Promise<ScheduleTransportReply<"delete">> => answer("delete", { found: true })),
+  );
+  const add = vi.fn(
+    handlers.add ??
+      (async (): Promise<ScheduleTransportReply<"add">> => answer("add", { task: null })),
+  );
+  const update = vi.fn(
+    handlers.update ??
+      (async (): Promise<ScheduleTransportReply<"update">> => answer("update", { task: null })),
+  );
+
+  return {
+    transport: { list, get, trigger, pause, resume, delete: remove, add, update },
+    list,
+    get,
+    trigger,
+    pause,
+    resume,
+    delete: remove,
+    add,
+    update,
+  };
+}
+
+/**
+ * Render the container.
+ *
+ * @param transport the fake transport
+ * @param pane the pane facts
+ * @param onOpenRunLog the run-records entry, when a case needs it
+ * @returns the render result
+ */
+function draw(
+  transport: SchedulePageTransport,
+  pane: SchedulePaneFacts = paneOf(),
+  onOpenRunLog?: (taskId: string) => void,
+) {
+  return render(
+    <SchedulePageContainer
+      transport={transport}
+      pane={pane}
+      {...(onOpenRunLog === undefined ? {} : { onOpenRunLog })}
+    />,
+  );
+}
+
+/**
+ * Wait for the page to hold one listed task.
+ *
+ * @param name the task's name
+ * @returns the row element
+ */
+async function findRow(name = "Daily report"): Promise<HTMLElement> {
+  const heading = await screen.findByText(name);
+
+  return heading.closest("li") ?? heading;
+}
+
+/**
+ * A promise a test settles at the moment it wants an answer to land.
+ *
+ * @returns the promise and its resolver
+ */
+function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((settle) => {
+    resolve = settle;
+  });
+
+  return { promise, resolve };
+}
+
+/* ------------------------------------------------------------------------- */
+/* The listing                                                               */
+/* ------------------------------------------------------------------------- */
+
+describe("the schedule container's listing", () => {
+  it("draws a loading status before the list answers, then the task and its next run", async () => {
+    const pending = deferred<ScheduleTransportReply<"list">>();
+    const wire = fakeTransport({ list: () => pending.promise });
+
+    draw(wire.transport);
+
+    expect(await screen.findByText("Reading the scheduled tasks…")).toBeTruthy();
+
+    await act(async () => {
+      pending.resolve(answer("list", { tasks: [taskOf()] }));
+    });
+
+    await screen.findByText("Daily report");
+    expect(wire.list).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Next run: 2026-12-06T01:00:00Z")).toBeTruthy();
+    expect(screen.getByText("0 9 * * *")).toBeTruthy();
+  });
+
+  it("draws an empty answer as the page's empty state", async () => {
+    const wire = fakeTransport();
+
+    draw(wire.transport);
+
+    await screen.findByText("No scheduled tasks");
+    expect(wire.list).toHaveBeenCalledTimes(1);
+  });
+
+  it("relays a list refusal with the engine's own sentence", async () => {
+    const wire = fakeTransport({
+      list: async () => refusal("refused", "cron_list is not permitted for this agent"),
+    });
+
+    draw(wire.transport);
+
+    await screen.findByText("The scheduled tasks could not be read");
+    expect(screen.getByText("cron_list is not permitted for this agent")).toBeTruthy();
+  });
+
+  it("fails with the missing claim rather than drawing an empty list", async () => {
+    const wire = fakeTransport();
+
+    draw(wire.transport, paneOf({ agentId: null }));
+
+    await screen.findByText(SCHEDULE_CLAIM_UNAVAILABLE);
+    expect(wire.list).not.toHaveBeenCalled();
+  });
+
+  it("reads under the scope the pane facts name", async () => {
+    const wire = fakeTransport({
+      list: async () => answer("list", { tasks: [taskOf()] }),
+    });
+
+    draw(wire.transport, paneOf({ conversationId: "conversation-9" }));
+
+    await findRow();
+    expect(wire.list.mock.calls[0]?.[0]).toEqual({
+      agentId: "agent-a",
+      conversationId: "conversation-9",
+    });
+  });
+
+  it("fails an unreadable task record instead of drawing a guessed row", async () => {
+    const wire = fakeTransport({
+      list: async () => answer("list", { tasks: [{ ...taskOf(), status: "exploded" }] }),
+    });
+
+    draw(wire.transport);
+
+    await screen.findByText("The scheduled tasks could not be read");
+    expect(screen.getByText("the schedule answer could not be read (task)")).toBeTruthy();
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Triggering                                                               */
+/* ------------------------------------------------------------------------- */
+
+describe("the schedule container's trigger", () => {
+  it("treats the engine's started:false as a refusal and relays its reason", async () => {
+    const user = userEvent.setup();
+    const wire = fakeTransport({
+      list: async () => answer("list", { tasks: [taskOf()] }),
+      trigger: async () =>
+        answer("trigger", { started: false, reason: "the task was cancelled by the engine" }),
+    });
+
+    draw(wire.transport);
+    await findRow();
+
+    await user.click(screen.getByRole("button", { name: "Run now: Daily report" }));
+
+    expect(await screen.findByText("the task was cancelled by the engine")).toBeTruthy();
+    expect(screen.queryByText(/Result unknown: the engine did not confirm the run\./)).toBeNull();
+    expect(wire.get).not.toHaveBeenCalled();
+  });
+
+  it("draws an ambiguous trigger as unknown, names no run, and points at the run records", async () => {
+    const user = userEvent.setup();
+    const onOpenRunLog = vi.fn();
+    const wire = fakeTransport({
+      list: async () => answer("list", { tasks: [taskOf()] }),
+      trigger: async () => refusal("timeout"),
+    });
+
+    draw(wire.transport, paneOf(), onOpenRunLog);
+    await findRow();
+
+    await user.click(screen.getByRole("button", { name: "Run now: Daily report" }));
+
+    expect(
+      await screen.findByText(/Result unknown: the engine did not confirm the run\./),
+    ).toBeTruthy();
+    expect(screen.queryByText(/^Run started\.$/)).toBeNull();
+    expect(wire.get).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Run records: Daily report" }));
+    expect(onOpenRunLog).toHaveBeenCalledWith("task-1");
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Writing                                                                   */
+/* ------------------------------------------------------------------------- */
+
+describe("the schedule container's writes", () => {
+  it("pauses only after the read-back shows the paused task", async () => {
+    const user = userEvent.setup();
+    const wire = fakeTransport({
+      list: async () => answer("list", { tasks: [taskOf()] }),
+      pause: async () => answer("pause", { task: null, warning: null }),
+      get: async () =>
+        answer("get", {
+          task: taskOf({
+            status: "paused",
+            nextRunAt: { state: "derived", at: null, readVia: "get" },
+          }),
+        }),
+    });
+
+    draw(wire.transport);
+    await findRow();
+
+    await user.click(screen.getByRole("button", { name: "Pause: Daily report" }));
+
+    expect(await screen.findByText("Paused Daily report.")).toBeTruthy();
+    expect(wire.get).toHaveBeenCalledWith("task-1");
+    expect(screen.getByText("Paused")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Resume: Daily report" })).toBeTruthy();
+  });
+
+  it("does not claim the pause when the read-back failed", async () => {
+    const user = userEvent.setup();
+    const wire = fakeTransport({
+      list: async () => answer("list", { tasks: [taskOf()] }),
+      pause: async () => answer("pause", { task: null, warning: null }),
+      get: async () => refusal("timeout", "the engine did not answer the read-back"),
+    });
+
+    draw(wire.transport);
+    await findRow();
+
+    await user.click(screen.getByRole("button", { name: "Pause: Daily report" }));
+
+    expect(
+      await screen.findByText("The write was accepted, but the task could not be read back."),
+    ).toBeTruthy();
+    expect(screen.getByText("the engine did not answer the read-back")).toBeTruthy();
+    expect(screen.queryByText("Paused Daily report.")).toBeNull();
+    expect(screen.getByText("Active")).toBeTruthy();
+    expect(screen.getByText("Next run unknown")).toBeTruthy();
+  });
+
+  it("asks for the page's in-place confirmation before deleting", async () => {
+    const user = userEvent.setup();
+    const wire = fakeTransport({
+      list: async () => answer("list", { tasks: [taskOf()] }),
+    });
+
+    draw(wire.transport);
+    await findRow();
+
+    await user.click(screen.getByRole("button", { name: "Delete: Daily report" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(wire.delete).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Delete the task" }));
+
+    expect(await screen.findByText("Deleted Daily report.")).toBeTruthy();
+    expect(wire.delete).toHaveBeenCalledWith("task-1");
+    expect(screen.queryByTestId("schedule-task-task-1")).toBeNull();
+  });
+
+  it("reports a task that was already gone through the delete receipt's found flag", async () => {
+    const user = userEvent.setup();
+    const wire = fakeTransport({
+      list: async () => answer("list", { tasks: [taskOf()] }),
+      delete: async () => answer("delete", { found: false }),
+    });
+
+    draw(wire.transport);
+    await findRow();
+
+    await user.click(screen.getByRole("button", { name: "Delete: Daily report" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Delete the task" }));
+
+    expect(await screen.findByText("Daily report was already gone.")).toBeTruthy();
+    expect(screen.queryByTestId("schedule-task-task-1")).toBeNull();
+  });
+});
