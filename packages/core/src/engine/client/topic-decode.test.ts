@@ -88,6 +88,16 @@ describe("decoding the topic list", () => {
     expect(decoded.message).toContain("not_found");
   });
 
+  it("refuses a payload that omits the blocks array, whichever mode asked for it", () => {
+    // The list decoder needs both arrays even for the markers-only shape: the mode
+    // is chosen from the decoded payload, so a payload without `blocks` has no
+    // readable list at all -- the host reports "could not be read" rather than an
+    // empty marker list.
+    const decoded = decodeTopicList(listReply({ blocks: undefined }));
+    expect(decoded.ok).toBe(false);
+    if (!decoded.ok) expect(decoded.kind === "problem" && decoded.problem).toBe("blocks");
+  });
+
   it("refuses a reply whose required member is unreadable", () => {
     const noMarkers = decodeTopicList(listReply({ markers: "none" }));
     expect(noMarkers.ok).toBe(false);
