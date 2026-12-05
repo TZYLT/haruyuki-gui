@@ -27,6 +27,11 @@ function refused(engineText: string): CommandReply {
   return { ok: false, code: "REJECTED", detail: "the engine refused", engineText };
 }
 
+/** @param detail this side's diagnostic only @returns one refused reply with no engine sentence */
+function refusedWithoutSentence(detail: string): CommandReply {
+  return { ok: false, code: "REJECTED", detail };
+}
+
 /** What a test tells the fake command path to answer for each capability. */
 interface Handler {
   readonly update?: (call: CommandCall) => CommandReply | Promise<CommandReply>;
@@ -174,12 +179,28 @@ describe("the desktop agent owner", () => {
   it("reports a listing the engine refused instead of an empty directory", async () => {
     const { owner } = ownerOf({ list: () => refused("the engine has no directory") });
 
+    // The sentence the engine wrote for the reader travels as its own field;
+    // `detail` still carries the shared verb's folded text.
     await expect(owner.read()).resolves.toEqual({
       ok: false,
       code: "REFUSED",
       detail: "the engine has no directory",
+      engineText: "the engine has no directory",
       sent: false,
     });
+  });
+
+  it("does not invent a sentence when the engine gave only a detail", async () => {
+    const { owner } = ownerOf({ list: () => refusedWithoutSentence("the command path refused") });
+
+    const result = await owner.read();
+
+    expect(result).toMatchObject({
+      ok: false,
+      code: "REFUSED",
+      detail: "the command path refused",
+    });
+    expect(typeof result === "object" && result !== null && "engineText" in result).toBe(false);
   });
 
   it("renames, reads the new name back, and answers with the repainted list", async () => {
@@ -516,6 +537,33 @@ describe("the renderer route", () => {
     for (const request of Object.values(requests)) {
       await expect(ipc.call(AGENT_COMMAND_CHANNEL, request)).resolves.toMatchObject({ ok: true });
     }
+  });
+
+  it("forwards the engine's own sentence over the renderer route", async () => {
+    const ipc = ipcOf();
+    const path = commandPathOf({ update: () => refused("another agent already uses that name") });
+    const store = preferenceStoreOf();
+    const connection = connectionOf();
+    const owner = createDesktopAgentCommandOwner({
+      invoke: path.invoke,
+      preferences: store.preferences,
+      connection: connection.connection,
+    });
+
+    registerAgentCommandIpc({ ipc: ipc.ipc, owner });
+
+    await expect(
+      ipc.call(AGENT_COMMAND_CHANNEL, {
+        verb: "rename",
+        target: { agentId: ADA.id, home: HOME, generation: GENERATION },
+        name: "Grace",
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      code: "REFUSED",
+      detail: "another agent already uses that name",
+      engineText: "another agent already uses that name",
+    });
   });
 
   it("answers a sender the root does not vouch for, and never reaches the verbs", async () => {

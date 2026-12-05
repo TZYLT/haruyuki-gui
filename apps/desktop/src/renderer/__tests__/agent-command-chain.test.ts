@@ -64,8 +64,17 @@ const PANE: PaneBinding = {
   tabId: "tab-1",
 };
 
+/** One refusal a test wants the synthetic engine to give to a write. */
+interface EngineRefusal {
+  readonly detail: string;
+  readonly engineText?: string;
+}
+
 /** The synthetic engine: one listing, one read-back, one patch. */
-function engineOf(initial: readonly EngineRecord[]): {
+function engineOf(
+  initial: readonly EngineRecord[],
+  refuseUpdate?: EngineRefusal,
+): {
   readonly records: readonly EngineRecord[];
   readonly calls: readonly CommandCall[];
   readonly invoke: (call: CommandCall) => Promise<CommandReply>;
@@ -92,6 +101,17 @@ function engineOf(initial: readonly EngineRecord[]): {
             : { ok: true, completion: "answered", data: { agent } };
         }
         case "agent.update": {
+          if (refuseUpdate !== undefined) {
+            return refuseUpdate.engineText === undefined
+              ? { ok: false, code: "REJECTED", detail: refuseUpdate.detail }
+              : {
+                  ok: false,
+                  code: "REJECTED",
+                  detail: refuseUpdate.detail,
+                  engineText: refuseUpdate.engineText,
+                };
+          }
+
           const patch = call.body["body"];
           const fields = typeof patch === "object" && patch !== null ? patch : {};
 
@@ -110,11 +130,18 @@ function engineOf(initial: readonly EngineRecord[]): {
   };
 }
 
+/** One answer the fake bridge carried back, by channel. */
+interface BridgeReply {
+  readonly channel: string;
+  readonly answer: unknown;
+}
+
 /** What one chain harness holds. */
 interface Chain {
   readonly engine: ReturnType<typeof engineOf>;
   readonly pressed: readonly number[];
   readonly dialogs: readonly string[];
+  readonly replies: readonly BridgeReply[];
   readonly transport: ReturnType<typeof buildWindowAgentCommandTransport>;
   press(response: number): void;
   loseClaim(): void;
@@ -134,15 +161,17 @@ function chainOf(
     readonly pinned?: readonly string[];
     readonly initial?: readonly EngineRecord[];
     readonly dialogAnswer?: number;
+    readonly refuseUpdate?: EngineRefusal;
   } = {},
 ): Chain {
-  const engine = engineOf(options.initial ?? [ADA, BO]);
+  const engine = engineOf(options.initial ?? [ADA, BO], options.refuseUpdate);
   const values = new Map<string, unknown>(
     options.pinned === undefined ? [] : [["pin.agents", [...options.pinned]]],
   );
   const handlers = new Map<string, (event: unknown, request?: unknown) => unknown>();
   const pressed: number[] = [];
   const dialogs: string[] = [];
+  const replies: BridgeReply[] = [];
   const state = {
     claim: PANE as PaneBinding | null,
     connection: { home: HOME, generation: GENERATION } as {
@@ -204,7 +233,11 @@ function chainOf(
 
       if (handler === undefined) throw new Error(`nothing answers ${channel}`);
 
-      return handler({ sender: SENDER }, payload);
+      const answer = await handler({ sender: SENDER }, payload);
+
+      replies.push({ channel, answer });
+
+      return answer;
     },
   };
 
@@ -221,6 +254,7 @@ function chainOf(
     engine,
     pressed,
     dialogs,
+    replies,
     transport,
     press: (response) => {
       pressed.push(response);
@@ -237,6 +271,22 @@ function chainOf(
     },
     pinned: () => values.get("pin.agents"),
   };
+}
+
+/**
+ * The last answer the command route gave this chain.
+ *
+ * @param chain the harness
+ * @returns the raw answer, still untrusted
+ */
+function lastCommandAnswer(chain: Chain): unknown {
+  for (let index = chain.replies.length - 1; index >= 0; index -= 1) {
+    const entry = chain.replies[index];
+
+    if (entry !== undefined && entry.channel === AGENT_COMMAND_CHANNEL) return entry.answer;
+  }
+
+  return undefined;
 }
 
 describe("the agent command chain", () => {
@@ -349,6 +399,36 @@ describe("the agent command chain", () => {
 
     expect(result.kind).toBe("refused");
     expect(chain.pinned()).toBeUndefined();
+  });
+
+  it("carries the engine's own sentence to the receipt as a field of its own", async () => {
+    const chain = chainOf({
+      refuseUpdate: {
+        detail: "the engine refused the write",
+        engineText: "another agent already uses that name",
+      },
+    });
+
+    const result = await chain.transport.run("agent rename", "Grace");
+    const answer = lastCommandAnswer(chain);
+
+    expect(answer).toMatchObject({
+      ok: false,
+      code: "REFUSED",
+      engineText: "another agent already uses that name",
+    });
+    expect(result).toEqual({ kind: "refused", reason: "another agent already uses that name" });
+  });
+
+  it("falls back to the detail when an older answer carries no engine sentence", async () => {
+    const chain = chainOf({ refuseUpdate: { detail: "the engine refused the rename" } });
+
+    const result = await chain.transport.run("agent rename", "Grace");
+    const answer = lastCommandAnswer(chain);
+
+    expect(answer).toMatchObject({ ok: false, code: "REFUSED" });
+    expect(typeof answer === "object" && answer !== null && "engineText" in answer).toBe(false);
+    expect(result).toEqual({ kind: "refused", reason: "the engine refused the rename" });
   });
 
   it("reports a dispatcher that threw as a refusal carrying the route's sentence", async () => {

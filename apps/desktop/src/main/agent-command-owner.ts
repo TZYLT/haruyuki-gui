@@ -160,9 +160,17 @@ export interface AgentDirectoryReading {
  * process, or when the follow-up listing could not be read. A caller that finds
  * it absent keeps what it drew and asks `read` again; a caller that finds it
  * present can repaint in one step.
+ *
+ * `engineText` is the engine's own refusal sentence, kept as a field of its own.
+ * The shared verbs fold that sentence into `detail` beside their own
+ * diagnostics, so a surface cannot tell the two apart by reading `detail`; this
+ * module remembers the sentence as the refused reply passed and attaches it
+ * here. It is absent when the engine gave none, and a surface then falls back
+ * to `detail` rather than showing an invented sentence.
  */
 export type AgentCommandEnvelope<T> = AgentCommandResult<T> & {
   readonly directory?: AgentDirectoryReading;
+  readonly engineText?: string;
 };
 
 /**
@@ -225,9 +233,9 @@ export interface DesktopAgentCommandDeps {
 /** The verbs a caller in this process reaches. */
 export interface DesktopAgentCommandOwner {
   /** Read the directory, with pins resolved against it, in one engine call. */
-  read(): Promise<AgentCommandResult<AgentDirectoryReading>>;
+  read(): Promise<AgentCommandEnvelope<AgentDirectoryReading>>;
   /** Read the pinned agents of this home, and the ids it did not resolve. */
-  pinned(): Promise<AgentCommandResult<PinnedAgentReading>>;
+  pinned(): Promise<AgentCommandEnvelope<PinnedAgentReading>>;
   /** Rename one agent and read the new name back. */
   rename(
     target: AgentCommandTarget,
@@ -292,20 +300,96 @@ export function createDesktopAgentCommandOwner(
   deps: DesktopAgentCommandDeps,
 ): DesktopAgentCommandOwner {
   const log = deps.log ?? ((): void => undefined);
+
+  /**
+   * The trusted connection the shared verbs fence on.
+   *
+   * A window with no active home is not a window this side may write for. The
+   * shared verbs treat a throw from this getter as "no current connection", so
+   * the absence is stated rather than filled with a fabricated activation.
+   */
+  function currentConnection(): AgentConnection {
+    const live = deps.connection();
+
+    if (live === null) throw new Error("no engine home is active for this window");
+
+    return live;
+  }
+
   const port: AgentCommandPort = {
     invoke: deps.invoke,
     preferences: deps.preferences,
-    // A window with no active home is not a window this side may write for. The
-    // shared verbs treat a throw from this getter as "no current connection", so
-    // the absence is stated rather than filled with a fabricated activation.
-    connection: () => {
-      const live = deps.connection();
-
-      if (live === null) throw new Error("no engine home is active for this window");
-
-      return live;
-    },
+    connection: currentConnection,
   };
+
+  /**
+   * The engine's own sentence, remembered as one verb's requests pass through.
+   *
+   * The shared verbs put the engine's words into `detail` and their own
+   * diagnostic sentences there too, so an answer alone cannot say which of the
+   * two it carries. This recorder keeps the sentence from the refused reply --
+   * the one written for a reader -- while the verb runs, and the answer below
+   * attaches it as `engineText`. Nothing is recorded for a reply that gave no
+   * sentence, so an older engine keeps the `detail`-only shape.
+   */
+  interface SentenceRecorder {
+    readonly port: AgentCommandPort;
+    /** The engine's own words from a refusal of this verb, or `undefined`. */
+    sentence(): string | undefined;
+  }
+
+  function recordEngineSentence(): SentenceRecorder {
+    let sentence: string | undefined;
+
+    return {
+      port: {
+        invoke: async (call) => {
+          const reply = await deps.invoke(call);
+
+          if (!reply.ok && sentence === undefined) {
+            const text = reply.engineText;
+
+            if (typeof text === "string" && text.trim() !== "") sentence = text;
+          }
+
+          return reply;
+        },
+        preferences: deps.preferences,
+        connection: currentConnection,
+      },
+      sentence: () => sentence,
+    };
+  }
+
+  /**
+   * @param settled one verb's answer
+   * @param sentence the engine's sentence recorded during the verb
+   * @returns the same answer with `engineText` when the engine gave one
+   */
+  function withEngineSentence<T>(
+    settled: AgentCommandResult<T>,
+    sentence: string | undefined,
+  ): AgentCommandEnvelope<T> {
+    if (settled.ok || sentence === undefined) return settled;
+
+    return { ...settled, engineText: sentence };
+  }
+
+  /**
+   * Run one agent verb over a port that records the engine's sentence.
+   *
+   * @param run the shared verb
+   * @param notify whether this verb changed a row a list draws
+   * @returns the answer, with the engine's sentence and the directory where read
+   */
+  async function agentVerb<T>(
+    run: (source: AgentCommandPort) => Promise<AgentCommandResult<T>>,
+    notify: boolean,
+  ): Promise<AgentCommandEnvelope<T>> {
+    const engine = recordEngineSentence();
+
+    return withDirectory(withEngineSentence(await run(engine.port), engine.sentence()), notify);
+  }
 
   /**
    * The directory as one engine listing and the stored pins compose it.
@@ -317,8 +401,10 @@ export function createDesktopAgentCommandOwner(
    *
    * @returns the reading, or the failure of the listing
    */
-  async function readDirectory(): Promise<AgentCommandResult<AgentDirectoryReading>> {
-    const listed = await listAgentRecords(port);
+  async function readDirectory(
+    source: AgentCommandPort,
+  ): Promise<AgentCommandResult<AgentDirectoryReading>> {
+    const listed = await listAgentRecords(source);
 
     if (!listed.ok) return listed;
 
@@ -355,7 +441,7 @@ export function createDesktopAgentCommandOwner(
       return settled;
     }
 
-    const directory = await readDirectory();
+    const directory = await readDirectory(port);
 
     if (!directory.ok) {
       log("agent.command.directory.unreadable", { code: directory.code });
@@ -391,7 +477,7 @@ export function createDesktopAgentCommandOwner(
    */
   const extensionPort: AgentExtensionPort = {
     invoke: deps.invoke,
-    connection: () => port.connection(),
+    connection: currentConnection,
   };
 
   /** One capability failure this side states before a port is handed over. */
@@ -430,7 +516,7 @@ export function createDesktopAgentCommandOwner(
       return settled;
     }
 
-    const directory = await readDirectory();
+    const directory = await readDirectory(port);
 
     if (!directory.ok) {
       log("agent.command.directory.unreadable", { code: directory.code });
@@ -452,42 +538,46 @@ export function createDesktopAgentCommandOwner(
   }
 
   return {
-    read() {
-      return readDirectory();
+    async read() {
+      const engine = recordEngineSentence();
+
+      return withEngineSentence(await readDirectory(engine.port), engine.sentence());
     },
 
-    pinned() {
-      return pinnedAgentRecords(port);
+    async pinned() {
+      const engine = recordEngineSentence();
+
+      return withEngineSentence(await pinnedAgentRecords(engine.port), engine.sentence());
     },
 
     async rename(target, name) {
-      return withDirectory(await renameAgent(port, target, name), true);
+      return agentVerb((source) => renameAgent(source, target, name), true);
     },
 
     async describe(target, description) {
-      return withDirectory(await describeAgent(port, target, description), true);
+      return agentVerb((source) => describeAgent(source, target, description), true);
     },
 
     async pin(target, options) {
-      return withDirectory(await pinAgent(port, target, options ?? {}), true);
+      return agentVerb((source) => pinAgent(source, target, options ?? {}), true);
     },
 
     async unpin(target) {
-      return withDirectory(await unpinAgent(port, target), true);
+      return agentVerb((source) => unpinAgent(source, target), true);
     },
 
     async saveProfile(target, name) {
-      return withDirectory(await saveAgentProfile(port, target, name), true);
+      return agentVerb((source) => saveAgentProfile(source, target, name), true);
     },
 
     async loadProfile(name) {
       // Locating a saved profile reads the pinned set and writes nothing, so no
       // list changed and the sink is not woken for it.
-      return withDirectory(await loadAgentProfile(port, name), false);
+      return agentVerb((source) => loadAgentProfile(source, name), false);
     },
 
     async deleteProfile(name) {
-      return withDirectory(await deleteAgentProfile(port, name), true);
+      return agentVerb((source) => deleteAgentProfile(source, name), true);
     },
 
     async personality(target, preset) {
@@ -518,7 +608,7 @@ export function createDesktopAgentCommandOwner(
 
       const toolsetPort: AgentToolsetPort = {
         writeToolset: writer,
-        connection: () => port.connection(),
+        connection: currentConnection,
       };
       const conversationTarget: AgentConversationTarget = {
         agentId: target.agentId,
