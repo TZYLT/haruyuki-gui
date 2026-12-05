@@ -6,6 +6,7 @@ import {
   AGENT_COMMAND_CHANNEL,
 } from "../../../shared/channels/agent-command.js";
 import { MAINTENANCE_COMMAND_CHANNEL } from "../../../shared/channels/maintenance-command.js";
+import { MESSAGE_SEARCH_CHANNEL } from "../../../shared/channels/message-search.js";
 import { MOD_COMMAND_RUN_CHANNEL } from "../../../shared/channels/mod-command.js";
 import {
   ABOUT_INFO_CHANNEL,
@@ -125,6 +126,9 @@ describe("bridge channel names", () => {
         // The maintenance command route: a closed verb list in, one shared outcome
         // out.
         MAINTENANCE_COMMAND_CHANNEL,
+        // One search over the pane's own scope, with the claim that makes the
+        // scope the pane's rather than the payload's.
+        MESSAGE_SEARCH_CHANNEL,
         // One pane's claim on the conversation it shows. The main process verifies
         // the pair and answers a token, so the renderer never restates a target
         // that the shell would have to take on trust.

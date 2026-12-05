@@ -309,3 +309,66 @@ export type {
   RecallSettingsResult,
   RecallSwitchAck,
 } from "./recall-settings";
+
+/* ------------------------------------------------------------------------- */
+/* Message search: the read a shell's search route mounts                    */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * The capability a shell's search route issues.
+ *
+ * A capability name is command-layer vocabulary, which is why it is exported
+ * here rather than written down in a shell: `scripts/check-capabilities.mjs`
+ * refuses the literal under `apps/desktop/src` and `apps/vscode/src`, and both
+ * shells need to name this one when they compose the action over their command
+ * invoker. It is not a wire id; `wireIdOf` still resolves that from the table.
+ */
+export const MESSAGE_SEARCH_CAPABILITY = "message.search" as const;
+
+/**
+ * The action, the ports and the wire request.
+ *
+ * One import site for the command: a shell composes {@link createMessageSearch}
+ * over its own sender, and its route forwards what the action settled to. The
+ * request vocabulary lives in `message-search-query.ts` and the answer decoder in
+ * `message-search-results.ts`; both are re-exported from the action module.
+ */
+export {
+  MESSAGE_SEARCH_DEFAULT_LIMIT,
+  MESSAGE_SEARCH_DEFAULT_MODE,
+  MESSAGE_SEARCH_MAX_LIMIT,
+  MESSAGE_SEARCH_MIN_LIMIT,
+  MESSAGE_SEARCH_MODES,
+  buildMessageSearchRequest,
+  createMessageSearch,
+  decodeMessageSearchResponse,
+} from "./message-search";
+export type {
+  MessageSearchAction,
+  MessageSearchFailure,
+  MessageSearchFailureCode,
+  MessageSearchHit,
+  MessageSearchPorts,
+  MessageSearchReading,
+  MessageSearchRequest,
+  MessageSearchSettled,
+  MessageSearchTransportReply,
+  MessageSearchWireRequest,
+} from "./message-search";
+
+/**
+ * The visible-text extraction a surface applies to a whole hit.
+ *
+ * Exported here for the same one-import-site reason: a page that renders search
+ * results needs the snippet of a message it decoded, and the rule for what is
+ * visible belongs beside the decode rather than in the page.
+ */
+export {
+  MESSAGE_SEARCH_SNIPPET_DEFAULT_MAX_CHARS,
+  extractMessageSearchSnippet,
+} from "./message-search-snippet";
+export type {
+  MessageSearchSnippet,
+  MessageSearchSnippetOptions,
+  MessageSearchSnippetReason,
+} from "./message-search-snippet";

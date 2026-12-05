@@ -49,6 +49,16 @@ export {
 } from "./channels/conversation.js";
 export { DIAGNOSTICS_CHANNELS } from "./channels/diagnostics.js";
 export {
+  MESSAGE_SEARCH_CHANNEL,
+  MESSAGE_SEARCH_FAILURE_CODES,
+  type MessageSearchClaim,
+  type MessageSearchFailureCode,
+  type MessageSearchMode,
+  type MessageSearchReading,
+  type MessageSearchReply,
+  type MessageSearchRequest,
+} from "./channels/message-search.js";
+export {
   ABOUT_INFO_CHANNEL,
   ABOUT_OPEN_CHANNEL,
   ABOUT_REVEAL_CHANNEL,

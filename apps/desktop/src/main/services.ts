@@ -88,6 +88,7 @@ import { registerContextLimitIpc } from "./runtime/context-limit-action.js";
 import { registerConversationWriteIpc } from "./runtime/conversation-write-ipc.js";
 import { registerConversationModelIpc } from "./runtime/conversation-model-action.js";
 import { registerContextPendingIpc } from "./runtime/context-pending.js";
+import { registerMessageSearchWiring } from "./runtime/message-search-wiring.js";
 
 /** What the composition root keeps for the app's lifetime. */
 export interface ShellServices {
@@ -660,6 +661,7 @@ export async function createShellServices(options: {
   /** The pending-prefix report channel's disposer; a cell for the same reason. */
   const contextPendingChannel: { current: (() => void) | null } = { current: null };
   let disposeConversationCommands: (() => void) | undefined;
+  let disposeMessageSearch: (() => void) | undefined;
 
   const bindings = createPaneBindingRegistry({
     invoke: (call) => commandCell.invoke?.(call) ?? Promise.resolve(COMMAND_UNAVAILABLE),
@@ -821,6 +823,8 @@ export async function createShellServices(options: {
     onDispose: () => {
       disposeConversationCommands?.();
       disposeConversationCommands = undefined;
+      disposeMessageSearch?.();
+      disposeMessageSearch = undefined;
       session.dispose();
       turnRefresh.dispose();
       ledger.dispose();
@@ -959,6 +963,7 @@ export async function createShellServices(options: {
     bindings,
     ledger,
   });
+  disposeMessageSearch = registerMessageSearchWiring(options.ipc, lifecycle, bindings, ledger);
 
   conversationModelChannel.current = registerConversationModelIpc({
     ipc: options.ipc,

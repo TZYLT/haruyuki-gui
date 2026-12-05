@@ -22,6 +22,7 @@ import { CONTEXT_PENDING_CHANNEL } from "./context-pending.js";
 import { DIAGNOSTICS_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS } from "./diagnostics.js";
 import { DROPPED_FILES_CHANNEL, FRAME_CHANNEL_NAMES } from "./frame.js";
 import { MAINTENANCE_COMMAND_CHANNEL } from "./maintenance-command.js";
+import { MESSAGE_SEARCH_CHANNEL } from "./message-search.js";
 import { MOD_COMMAND_RUN_CHANNEL } from "./mod-command.js";
 import { HOME_SETTINGS_CHANNELS, PREF_CHANNEL_NAMES, SETTINGS_CHANNELS } from "./settings.js";
 import { USAGE_CHANNELS } from "./usage.js";
@@ -147,6 +148,11 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // The maintenance command route: a closed verb list and the reader's argument
   // text in, one shared outcome out.
   MAINTENANCE_COMMAND_CHANNEL,
+  // One search over the pane's own scope: query and claim in, a reading or a
+  // classified refusal out. Listed here because the preload refuses a name it
+  // cannot find, which is what a route that works in the main process and not
+  // from the page looks like.
+  MESSAGE_SEARCH_CHANNEL,
   // The pane-binding claim. Listed for the same reason every other channel here
   // is: the preload refuses a name it cannot find, so a route that works in the
   // main process and not from the page is exactly the silent failure this list
