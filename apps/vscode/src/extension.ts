@@ -48,6 +48,10 @@ import {
 } from "./host/maintenance-command-wiring.js";
 import { createPanelCommandChain } from "./host/panel-command-chain.js";
 import { createPanelHost, type PanelLinkFactory, type PanelTitles } from "./host/panel.js";
+import {
+  createRecallCommandDispatch,
+  type RecallCommandDispatch,
+} from "./host/recall-command-dispatch.js";
 import { createSearchCommand } from "./host/search-command.js";
 import { createStatusBar, type StatusBar } from "./host/status.js";
 import { createWorkspaceFeature } from "./host/workspace-feature.js";
@@ -169,6 +173,16 @@ let maintenanceCommandWiring: MaintenanceCommandWiring | undefined;
  * the same way, from this module's own handles.
  */
 let panelCommandDispatch: ReturnType<typeof createPanelCommandChain> | undefined;
+
+/**
+ * The recall commands this activation built, if it got that far.
+ *
+ * Registered as a domain owner rather than joined by name, because the chain's
+ * three named owners are historical: a domain that arrives later declares its
+ * rows and its owner, and the chain resolves the id the rows name. It holds no
+ * subscription, so teardown only forgets the handle.
+ */
+let recallCommandDispatch: RecallCommandDispatch | undefined;
 
 /**
  * The session commands this activation built.
@@ -885,14 +899,19 @@ export function activate(context: vscode.ExtensionContext): void {
     log: (code, fields) => log.event(code, fields),
   });
 
-  // One channel, three owners, then the composer's own unknown refusal:
-  // agent -> session -> maintenance -> unknown. The session and maintenance
-  // owners are readers, so a panel link created before activation finished
-  // still reaches what is built here.
+  recallCommandDispatch = createRecallCommandDispatch({
+    source: controller.workspace,
+    log: (code, fields) => log.event(code, fields),
+  });
+
+  // One channel, three owners, one registered domain, then the composer's own
+  // unknown refusal. The session and maintenance owners are readers, so a panel
+  // link created before activation finished still reaches what is built here.
   panelCommandDispatch = createPanelCommandChain({
     agent: agentCommandAssembly.dispatch,
     session: sessionPanelCommands,
     maintenance: maintenancePanelCommands,
+    owners: [{ owner: "recall", current: () => recallCommandDispatch }],
   });
 
   const tree = createConversationTree({
@@ -958,6 +977,7 @@ export async function deactivate(): Promise<void> {
   agentCommandAssembly = undefined;
   maintenanceCommandWiring?.dispose();
   maintenanceCommandWiring = undefined;
+  recallCommandDispatch = undefined;
   panelCommandDispatch = undefined;
   coreHost = undefined;
   tokenDir = undefined;
