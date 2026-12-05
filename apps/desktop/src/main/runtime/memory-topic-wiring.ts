@@ -1,0 +1,186 @@
+/**
+ * The desktop's composition of the shared memory and topic data planes.
+ *
+ * Why this module exists
+ *   `registerMemoryIpc` and `registerTopicIpc` own attribution: each re-resolves
+ *   the pane claim, builds the action request from the verified pair, and
+ *   classifies the answer. What neither owns is the command client, and a
+ *   capability literal written in a shell file is the wiring smell the capability
+ *   gate refuses. This module is the seam between the two: it composes the shared
+ *   actions over one sender and registers both routes, so `main/services.ts` names
+ *   one function and stays inside its size budget.
+ *
+ * Why one sender
+ *   Both routes answer command capabilities through the same command lifecycle, so
+ *   one {@link dispatchedSend} over the lifecycle's invoker serves them. The
+ *   sender reports the command layer's failure codes in the engine client's
+ *   vocabulary; the shared actions classify those, and the routes forward the
+ *   classification. Nothing here inspects a reply's text.
+ *
+ * Why the capability name comes from core
+ *   The topic write has no request builder in the data plane yet: the engine's
+ *   mark command is addressed by the shell, so the one place allowed to spell a
+ *   capability name exports the constant. No wire id and no capability name
+ *   appears below.
+ *
+ * What the topic service is not given
+ *   The desktop route mounts the three list shapes and the one write. The
+ *   agent-wide list is a fan-out over a host conversation enumerator, and the show
+ *   and export paths read a paginated transcript and an agent title index; this
+ *   build hosts none of those three readers, and inventing one here would put a
+ *   second scope rule in a shell. The service is therefore composed with explicit
+ *   refusals: the `all` shape answers `unavailable` with the sentence below rather
+ *   than an empty list that would read as "this agent has no topics", and the two
+ *   readers the route never calls answer the same way if a future surface does.
+ *   The closed client code set has no "not wired" member, so `UNKNOWN_COMMAND`
+ *   carries the fact and the sentence names it.
+ *
+ * What a failure keeps
+ *   The routes classify a failed command answer through the shared actions, and
+ *   the engine's own words travel beside the code as `engineText` untouched. This
+ *   module adds no mapping of its own: a refusal, a timeout, a lost link and an
+ *   unreadable answer already have their own routes' codes.
+ *
+ * Why a disposer is returned rather than kept
+ *   Both channels are installed while the shell's services are assembled and live
+ *   for the rest of the process. The caller that assembles them may keep the
+ *   returned closure beside the other routes' disposers, or ignore it: a second
+ *   call removes nothing, and the channels are gone with the process either way.
+ */
+
+import {
+  TOPIC_MARK_CAPABILITY,
+  createMemoryActions,
+  createTopicService,
+  type CommandReply,
+  type EngineClientError,
+  type MemoryPorts,
+  type TopicMarkBody,
+  type TopicMarkSent,
+} from "@haruyuki/core";
+
+import type { MemoryClaimRegistry, MemoryIpcMain, MemorySenderLedger } from "./memory-ipc.js";
+import { registerMemoryIpc } from "./memory-ipc.js";
+import { dispatchedSend } from "./mod-command-ipc.js";
+import type { TopicClaimRegistry, TopicIpcMain, TopicSenderLedger } from "./topic-ipc.js";
+import { registerTopicIpc } from "./topic-ipc.js";
+
+/** The optional diagnostic sink; absent means silent. */
+export interface MemoryTopicWiringOptions {
+  /** Diagnostic sink; codes only, never a path, a body, a title or a claim. */
+  readonly log?: (code: string, detail?: Record<string, unknown>) => void;
+}
+
+/**
+ * The refusal for a reader this build does not host.
+ *
+ * The message is the fact a surface shows, so it names the gap instead of
+ * reporting an engine behaviour that did not happen.
+ */
+const NO_CONVERSATION_ENUMERATOR: EngineClientError = {
+  code: "UNKNOWN_COMMAND",
+  detail: "the agent-wide topic fan-out is not wired in this build",
+};
+
+const NO_TRANSCRIPT_READER: EngineClientError = {
+  code: "UNKNOWN_COMMAND",
+  detail: "the topic transcript reader is not wired in this build",
+};
+
+const NO_TITLE_INDEX: EngineClientError = {
+  code: "UNKNOWN_COMMAND",
+  detail: "the topic title index is not wired in this build",
+};
+
+/**
+ * Build the topic write port over the shared sender.
+ *
+ * The body keeps the command's own spelling because the command layer forwards it
+ * verbatim; the agent and the conversation are the verified claim's pair, which
+ * the service placed in the body before calling this port.
+ *
+ * @param send the command sender the memory action also uses
+ * @returns the port the topic service writes through
+ */
+function markPortOf(send: MemoryPorts["send"]): (body: TopicMarkBody) => Promise<TopicMarkSent> {
+  return async (body) => {
+    const answer = await send({
+      capability: TOPIC_MARK_CAPABILITY,
+      body: {
+        conversation_id: body.conversation_id,
+        agent_id: body.agent_id,
+        title: body.title,
+        ...(body.summary === undefined ? {} : { summary: body.summary }),
+      },
+    });
+
+    return answer.ok ? { ok: true, data: answer.data } : { ok: false, error: answer.error };
+  };
+}
+
+/**
+ * Compose the shared actions and register the two renderer routes.
+ *
+ * The four required facts are positional rather than one object so the
+ * composition root can name them in one line beside its other registrars; the
+ * size gate on that file leaves no room for a wrapped literal. The optional sink
+ * stays in an object because absent is the normal case.
+ *
+ * @param ipc the process's `ipcMain`
+ * @param command the command invoker the lifecycle hosts
+ * @param bindings the pane claims this process has verified
+ * @param ledger the sender identity and document generation a claim is re-read through
+ * @param options the diagnostic sink
+ * @returns the two channels' disposer; a second call removes nothing
+ */
+export function registerMemoryTopicWiring(
+  ipc: MemoryIpcMain & TopicIpcMain,
+  command: { invoke(call: unknown): Promise<CommandReply> },
+  bindings: MemoryClaimRegistry & TopicClaimRegistry,
+  ledger: MemorySenderLedger & TopicSenderLedger,
+  options: MemoryTopicWiringOptions = {},
+): () => void {
+  const send = dispatchedSend((call) => command.invoke(call));
+  const memory = createMemoryActions({ send });
+
+  const topic = createTopicService({
+    send,
+    mark: markPortOf(send),
+    listConversations: () => Promise.resolve({ ok: false, error: NO_CONVERSATION_ENUMERATOR }),
+    readTranscriptPage: () => Promise.resolve({ ok: false, error: NO_TRANSCRIPT_READER }),
+    readTitleIndex: () => Promise.resolve({ ok: false, error: NO_TITLE_INDEX }),
+  });
+
+  const closeMemory = registerMemoryIpc({
+    ipc,
+    bindings,
+    ledger,
+    memory: {
+      list: memory.list,
+      readFile: memory.readFile,
+      writeFile: memory.writeFile,
+      deleteFile: memory.deleteFile,
+      history: memory.history,
+      fileAtRef: memory.fileAtRef,
+    },
+    ...(options.log === undefined ? {} : { log: options.log }),
+  });
+
+  const closeTopic = registerTopicIpc({
+    ipc,
+    bindings,
+    ledger,
+    topic: { list: topic.list, mark: topic.mark },
+    ...(options.log === undefined ? {} : { log: options.log }),
+  });
+
+  let disposed = false;
+
+  return () => {
+    if (disposed) return;
+
+    disposed = true;
+    closeTopic();
+    closeMemory();
+  };
+}

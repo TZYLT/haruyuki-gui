@@ -6,8 +6,10 @@ import {
   AGENT_COMMAND_CHANNEL,
 } from "../../../shared/channels/agent-command.js";
 import { MAINTENANCE_COMMAND_CHANNEL } from "../../../shared/channels/maintenance-command.js";
+import { MEMORY_RUN_CHANNEL } from "../../../shared/channels/memory.js";
 import { MESSAGE_SEARCH_CHANNEL } from "../../../shared/channels/message-search.js";
 import { MOD_COMMAND_RUN_CHANNEL } from "../../../shared/channels/mod-command.js";
+import { TOPIC_LIST_CHANNEL, TOPIC_MARK_CHANNEL } from "../../../shared/channels/topic.js";
 import {
   ABOUT_INFO_CHANNEL,
   ABOUT_OPEN_CHANNEL,
@@ -129,6 +131,12 @@ describe("bridge channel names", () => {
         // One search over the pane's own scope, with the claim that makes the
         // scope the pane's rather than the payload's.
         MESSAGE_SEARCH_CHANNEL,
+        // The memory page's one route: an operation and the claim that says whose
+        // store it touches.
+        MEMORY_RUN_CHANNEL,
+        // The topic page's pair: the three list shapes and the one write.
+        TOPIC_LIST_CHANNEL,
+        TOPIC_MARK_CHANNEL,
         // One pane's claim on the conversation it shows. The main process verifies
         // the pair and answers a token, so the renderer never restates a target
         // that the shell would have to take on trust.

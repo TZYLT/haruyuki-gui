@@ -89,6 +89,7 @@ import { registerConversationWriteIpc } from "./runtime/conversation-write-ipc.j
 import { registerConversationModelIpc } from "./runtime/conversation-model-action.js";
 import { registerContextPendingIpc } from "./runtime/context-pending.js";
 import { registerMessageSearchWiring } from "./runtime/message-search-wiring.js";
+import { registerMemoryTopicWiring } from "./runtime/memory-topic-wiring.js";
 
 /** What the composition root keeps for the app's lifetime. */
 export interface ShellServices {
@@ -964,7 +965,7 @@ export async function createShellServices(options: {
     ledger,
   });
   disposeMessageSearch = registerMessageSearchWiring(options.ipc, lifecycle, bindings, ledger);
-
+  registerMemoryTopicWiring(options.ipc, lifecycle, bindings, ledger);
   conversationModelChannel.current = registerConversationModelIpc({
     ipc: options.ipc,
     invoke: (call) => command.invoke(call),

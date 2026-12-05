@@ -310,6 +310,34 @@ export type {
   RecallSwitchAck,
 } from "./recall-settings";
 
+/**
+ * The recall data plane: the status vocabulary and decoder, the pure state
+ * machine, and the transport-bound actions.
+ *
+ * ## Why one namespace per module rather than flat exports
+ *
+ * This surface and the settings adapter above describe the same engine with
+ * different words. `decodeRecallStatus`, `RecallBuildState`, `RecallBuildRequest`
+ * and `RecallCancelRequest` name a different thing in each: the adapter decodes
+ * the settings-shaped status the settings page draws, while the data plane decodes
+ * the status the action surface settles on. Exporting both flat would either fail
+ * to compile or silently let one shadow the other, so the data plane is reachable
+ * under its own names and a caller states which vocabulary it means.
+ *
+ * ## What each namespace is
+ *
+ * - {@link recallData}: the status reading, the decoder, the shared failure
+ *   constructors and the injected transport. It names capabilities, never wire
+ *   ids.
+ * - {@link recallDataState}: the pure gate. It answers which of the writes a
+ *   decoded status permits and why one is not, and sends nothing.
+ * - {@link recallDataActions}: the five verbs over one transport, each write
+ *   ending in the re-read its receipt cannot promise.
+ */
+export * as recallData from "./recall";
+export * as recallDataState from "./recall-state";
+export * as recallDataActions from "./recall-actions";
+
 /* ------------------------------------------------------------------------- */
 /* Message search: the read a shell's search route mounts                    */
 /* ------------------------------------------------------------------------- */
@@ -372,3 +400,115 @@ export type {
   MessageSearchSnippetOptions,
   MessageSearchSnippetReason,
 } from "./message-search-snippet";
+
+/* ------------------------------------------------------------------------- */
+/* Memory: the store a shell's memory route mounts                           */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * The memory action, its ports and the readings it settles to.
+ *
+ * A shell composes {@link createMemoryActions} over its own sender and hands the
+ * seven functions to its route; the action owns the file tree, the path
+ * normalisation and which refusals mean "no such file", so a shell never reaches
+ * the capabilities themselves. Exported here because the shell's composition
+ * site may name this package and nothing deeper.
+ */
+export {
+  MEMORY_CAPABILITIES,
+  MEMORY_DEFAULT_HISTORY_LIMIT,
+  MEMORY_MAX_COMMIT_MESSAGE_CHARS,
+  MEMORY_MAX_HISTORY_LIMIT,
+  MEMORY_MAX_LIST_ENTRIES,
+  MEMORY_MIN_HISTORY_LIMIT,
+  createMemoryActions,
+} from "./memory";
+export type {
+  MemoryActions,
+  MemoryCommitDiffReading,
+  MemoryCommitDiffRequest,
+  MemoryCommitView,
+  MemoryDeleteFileRequest,
+  MemoryDeleteReceipt,
+  MemoryEncoding,
+  MemoryFailure,
+  MemoryFailureCode,
+  MemoryFileAtRefReading,
+  MemoryFileAtRefRequest,
+  MemoryFileReading,
+  MemoryFileView,
+  MemoryHistoryReading,
+  MemoryHistoryRequest,
+  MemoryListReading,
+  MemoryListRequest,
+  MemoryListStream,
+  MemoryPorts,
+  MemoryReadFileRequest,
+  MemorySend,
+  MemorySettled,
+  MemoryWriteFileRequest,
+  MemoryWriteReceipt,
+} from "./memory";
+
+/* ------------------------------------------------------------------------- */
+/* Topics: the data plane a shell's topic route mounts                       */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * The capability a shell's topic write issues.
+ *
+ * A capability name is command-layer vocabulary, which is why it is exported here
+ * rather than written down in a shell: the capability gate refuses the literal
+ * under the shell trees. It is not a wire id; `wireIdOf` still resolves that from
+ * the table. The read names its capability inside the data plane, because one
+ * module already builds that request.
+ */
+export const TOPIC_MARK_CAPABILITY = "topic.mark" as const;
+
+/**
+ * The topic service, the list and write actions it composes, and the readings.
+ *
+ * A shell builds {@link createTopicService} over its five ports and hands the
+ * mounted service to its route. The three list shapes, the agent-wide fan-out's
+ * degradation reasons and the mark validation are the action's vocabulary; the
+ * shell only forwards the verified claim's pair.
+ */
+export {
+  TOPIC_ALL_MAX_CONVERSATIONS,
+  TOPIC_MARK_SUMMARY_MAX_CHARS,
+  TOPIC_MARK_TITLE_MAX_CHARS,
+  createTopicService,
+  listTopics,
+  markTopic,
+  validateTopicMarkRequest,
+} from "./topic";
+export type {
+  TopicAllDegradation,
+  TopicAllDegradationReason,
+  TopicAllMarkerRow,
+  TopicAllReading,
+  TopicBlockRow,
+  TopicBlocksReading,
+  TopicContextReading,
+  TopicConversationsRead,
+  TopicFailure,
+  TopicFailureCode,
+  TopicListMode,
+  TopicListReading,
+  TopicListRequest,
+  TopicMarkBody,
+  TopicMarkInput,
+  TopicMarkReceipt,
+  TopicMarkRequest,
+  TopicMarkSent,
+  TopicMarkerRow,
+  TopicPorts,
+  TopicService,
+  TopicSettled,
+  TopicTitleIndexEntry,
+  TopicTitleIndexRead,
+  TopicTranscriptPage,
+  TopicTranscriptPageRead,
+  TopicTranscriptPageRequest,
+  TopicTranscriptRow,
+} from "./topic";

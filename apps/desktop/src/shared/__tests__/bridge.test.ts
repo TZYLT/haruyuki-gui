@@ -14,7 +14,10 @@ import {
 } from "../bridge.js";
 import { AGENT_COMMAND_ASK_CHANNEL, AGENT_COMMAND_CHANNEL } from "../channels/agent-command.js";
 import { MAINTENANCE_COMMAND_CHANNEL } from "../channels/maintenance-command.js";
+import { MEMORY_RUN_CHANNEL } from "../channels/memory.js";
+import { MESSAGE_SEARCH_CHANNEL } from "../channels/message-search.js";
 import { MOD_COMMAND_RUN_CHANNEL } from "../channels/mod-command.js";
+import { TOPIC_LIST_CHANNEL, TOPIC_MARK_CHANNEL } from "../channels/topic.js";
 
 /** An IPC fake that records calls, so the deny path can be shown to skip them. */
 function createFakeIpc() {
@@ -257,6 +260,16 @@ describe("allowlist", () => {
       // The maintenance command route: a closed verb list and the reader's
       // argument text in, one shared outcome out.
       MAINTENANCE_COMMAND_CHANNEL,
+      // One search over the pane's own scope, with the claim that makes the
+      // scope the pane's rather than the payload's.
+      MESSAGE_SEARCH_CHANNEL,
+      // The memory page's one route: an operation and the claim that says whose
+      // store it touches, answered with that operation's reading or a refusal.
+      MEMORY_RUN_CHANNEL,
+      // The topic page's pair: the three list shapes, and the one write. Two
+      // channels because a reading and a receipt are different answers.
+      TOPIC_LIST_CHANNEL,
+      TOPIC_MARK_CHANNEL,
       // One pane's claim on the conversation it shows. Every pane in a window
       // arrives over the same sender, so this channel is what a request can name
       // its pane by; the main process answers a token rather than echoing the
