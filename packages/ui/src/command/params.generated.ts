@@ -148,6 +148,11 @@ export const COMMAND_PARAMS = {
     { name: "max_results", kind: "number", required: false },
     { name: "query", kind: "string", required: true },
   ],
+  "hooks.configGet": [{ name: "scope", kind: "value", required: true }],
+  "hooks.configSet": [
+    { name: "hooks", kind: "value", required: true },
+    { name: "scope", kind: "value", required: true },
+  ],
   "memory.commitDiff": [
     { name: "agent_id", kind: "string", required: true },
     { name: "sha", kind: "string", required: true },
@@ -288,6 +293,7 @@ export const COMMAND_PARAMS = {
     { name: "keep_after_exit", kind: "boolean", required: false },
     { name: "mode", kind: "value", required: false },
   ],
+  "settings.buildRecallCorpus": [{ name: "timeout_ms", kind: "number", required: false }],
   "settings.cancelRecall": [{ name: "build_id", kind: "string", required: false }],
   "settings.connectRecall": [{ name: "patch", kind: "value", required: true }],
   "settings.deleteRecallProfile": [
@@ -301,6 +307,11 @@ export const COMMAND_PARAMS = {
     { name: "trigger", kind: "enum", required: false, options: ["manual"] },
   ],
   "settings.getRecallConfig": [{ name: "key", kind: "string", required: false }],
+  "settings.mcpServersGet": [{ name: "agent_id", kind: "string", required: true }],
+  "settings.mcpServersSet": [
+    { name: "agent_id", kind: "string", required: true },
+    { name: "servers", kind: "list", required: true },
+  ],
   "settings.pinRecallProfile": [
     { name: "index", kind: "number", required: false },
     { name: "pinned", kind: "boolean", required: true },

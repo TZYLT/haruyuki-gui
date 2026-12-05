@@ -5,7 +5,7 @@
  * This file documents the four families and their default ceilings, how a ceiling
  * is re-measured, and the `timeoutMs` override with its 10x cap. The rule it
  * implements: **one exhaustive `Record<CapabilityName, TimeoutFamily>` aligned
- * with all 116 capability rows**, because a family table spread across `if`/`else`
+ * with all 122 capability rows**, because a family table spread across `if`/`else`
  * branches always ends up missing a capability, and a missing capability is not
  * a compile error there.
  * Here it is: {@link CAPABILITY_TIMEOUT_FAMILY} is written with `satisfies`, so
@@ -257,6 +257,17 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
   "git.checkoutBranch": "normal",
   "git.searchBranches": "fast",
 
+  /* Hooks -------------------------------------------------------------------
+   * The hooks rows read and write one stored layer in the engine's own settings
+   * files (user, project or project-local, resolved by the engine from the scope
+   * enum; the request carries no path). The read is one local settings read, so
+   * `fast`. The write validates the layer, persists it and reads it back - and a
+   * write that reaches the manager but not the file is reported as a failure -
+   * so `normal`, the same class as the MCP settings write.
+   */
+  "hooks.configGet": "fast",
+  "hooks.configSet": "normal",
+
   /* Memory ------------------------------------------------------------------
    * The agent memory worktree: local reads, one measured at 34 ms, a history
    * walk at 653 ms and a commit-bearing write at 1574 ms. All `fast` except
@@ -401,8 +412,17 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
    * beside them. `settings.dreamRun` does start one, but it answers as soon as
    * the launcher returns (`started` plus the run id) instead of awaiting the run,
    * so it is `normal` - starting a runtime, not running one to completion.
+   *
+   * The lexical corpus build (`settings.buildRecallCorpus`) walks the
+   * conversation transcripts and rewrites one sidecar per conversation. It is a
+   * bounded local pass with an optional wall-clock budget, but it touches many
+   * files with no sample, so it takes `normal` like the vector build. The two MCP
+   * rows read and rewrite the engine's own settings record: the read is a local
+   * file read (`fast`), while the write validates the whole list, persists it and
+   * reads it back - a settings write with no sample, so `normal`.
    */
   "settings.buildRecall": "normal",
+  "settings.buildRecallCorpus": "normal",
   "settings.cancelRecall": "fast",
   "settings.connectRecall": "normal",
   "settings.deleteRecallProfile": "normal",
@@ -418,6 +438,8 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
   "settings.getRecallStatus": "fast",
   "settings.getReflection": "fast",
   "settings.listRecallProfiles": "fast",
+  "settings.mcpServersGet": "fast",
+  "settings.mcpServersSet": "normal",
   "settings.pinRecallProfile": "fast",
   "settings.recallNow": "fast",
   "settings.selectRecallProfile": "fast",
@@ -484,6 +506,13 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
    */
   "usage.aggregate": "normal",
   "usage.chatgpt": "normal",
+
+  /* Workflow ----------------------------------------------------------------
+   * One read of the engine's in-memory run registry for one conversation: no
+   * disk walk beyond the progress-log tail the registry already holds, and no
+   * start, stop or delete form. `fast`, like the other local reads.
+   */
+  "workflow.executionsList": "fast",
 
   /* Workspace ---------------------------------------------------------------
    * Six local filesystem queries: directory listing, path search, content grep,

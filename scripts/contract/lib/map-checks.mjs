@@ -120,6 +120,7 @@ export const CAPABILITY_DOMAINS = Object.freeze([
   "device",
   "file",
   "git",
+  "hooks",
   "memory",
   "message",
   "model",
@@ -134,6 +135,7 @@ export const CAPABILITY_DOMAINS = Object.freeze([
   "toolset",
   "topic",
   "usage",
+  "workflow",
   "workspace",
 ]);
 

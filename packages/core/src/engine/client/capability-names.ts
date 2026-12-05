@@ -9,7 +9,7 @@
  * not contain a wire id literal. Nothing below names one.
  * Every row is projected from `@haruyuki/protocol`, whose generated artifact
  * (`contract/command-map.generated.ts`) is the frozen definition of the
- * 116-capability table and already carries `satisfies Record<CapabilityName, ...>`
+ * 122-capability table and already carries `satisfies Record<CapabilityName, ...>`
  * on both of its records. A capability name is what business code writes: names
  * are the stable spelling, wire ids are the engine's spelling, and they stop at
  * this boundary.
@@ -23,7 +23,7 @@
  *    enter the in-flight table at all. Entering it for a silent capability turns
  *    every send into a false TIMEOUT.
  * 2. `scopeCarrier` - how the wire expresses its scope. The scope label alone is
- *    not enough to send a command: 39 of the 41 scoped capabilities carry a
+ *    not enough to send a command: 41 of the 45 scoped capabilities carry a
  *    nested `runtime` object, while `conversation.switch` and `topic.index`
  *    express the same scope through top-level id fields. The top-level carrier
  *    has two shapes of its own (a conversation/agent pair and an agent-only id),
@@ -169,9 +169,16 @@ const TOP_LEVEL_PAIR_NAMES: readonly CapabilityName[] = ["conversation.switch"];
  * The top-level carriers that write `agent_id` only.
  *
  * `topic.index` reads one agent's derived index and takes its `agent_id` flat,
- * with no nested runtime object and no conversation id on the wire.
+ * with no nested runtime object and no conversation id on the wire. The two MCP
+ * configuration rows do the same: the server list belongs to an agent, not to a
+ * conversation, and the engine reads `agent_id` as a body field rather than a
+ * nested runtime scope.
  */
-const TOP_LEVEL_AGENT_NAMES: readonly CapabilityName[] = ["topic.index"];
+const TOP_LEVEL_AGENT_NAMES: readonly CapabilityName[] = [
+  "settings.mcpServersGet",
+  "settings.mcpServersSet",
+  "topic.index",
+];
 
 /**
  * The scoped capabilities that express their scope with top-level id fields.
@@ -233,7 +240,7 @@ function compareNames(a: CapabilityName, b: CapabilityName): number {
  * Every capability name, sorted.
  *
  * Derived from the generated table rather than typed out: a hand-written list of
- * 116 entries would drift, and the drift would be invisible because the type
+ * 122 entries would drift, and the drift would be invisible because the type
  * system cannot count union members.
  */
 export const CAPABILITY_NAMES: readonly CapabilityName[] = Object.freeze(
@@ -295,6 +302,7 @@ export const SETTINGS_ROUTE_CAPABILITIES: ReadonlySet<CapabilityName> = new Set<
   "provider.disconnect",
   "provider.listConnected",
   "settings.buildRecall",
+  "settings.buildRecallCorpus",
   "settings.cancelRecall",
   // The recall index and passive-recall rows are settings-surface capabilities:
   // the index switch, its build, its profiles and its device reads, plus the
@@ -310,6 +318,8 @@ export const SETTINGS_ROUTE_CAPABILITIES: ReadonlySet<CapabilityName> = new Set<
   "settings.getRecallSettings",
   "settings.getRecallStatus",
   "settings.listRecallProfiles",
+  "settings.mcpServersGet",
+  "settings.mcpServersSet",
   "settings.pinRecallProfile",
   "settings.recallNow",
   "settings.selectRecallProfile",
@@ -464,7 +474,7 @@ export const CAPABILITIES: Readonly<Record<CapabilityName, CapabilityEntry>> = b
  * the host) and has to be validated before it is trusted.
  *
  * @param text candidate spelling
- * @returns `true` when `text` is one of the 116 capability names
+ * @returns `true` when `text` is one of the 122 capability names
  */
 export function isCapabilityName(text: string): text is CapabilityName {
   return CAPABILITY_NAME_SET.has(text);

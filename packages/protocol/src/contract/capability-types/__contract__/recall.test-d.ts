@@ -23,12 +23,18 @@
 
 import type { ConversationSyncInput } from "../conversation.js";
 import type {
+  McpRemoteServer,
+  McpServerWire,
+  McpStdioServer,
   RecallBuildSnapshot,
+  RecallBuildSummary,
   RecallDeviceSnapshot,
   RecallProfileRow,
   RecallScalarSettings,
   RecallStatusSnapshot,
   RecallVerdict,
+  SettingsBuildRecallCorpusInput,
+  SettingsBuildRecallCorpusOutput,
   SettingsBuildRecallInput,
   SettingsBuildRecallOutput,
   SettingsCancelRecallInput,
@@ -50,6 +56,10 @@ import type {
   SettingsIo,
   SettingsListRecallProfilesInput,
   SettingsListRecallProfilesOutput,
+  SettingsMcpServersGetInput,
+  SettingsMcpServersGetOutput,
+  SettingsMcpServersSetInput,
+  SettingsMcpServersSetOutput,
   SettingsPinRecallProfileInput,
   SettingsPinRecallProfileOutput,
   SettingsRecallNowInput,
@@ -322,6 +332,70 @@ type ScalarRowsRegistered = Expect<
   >
 >;
 
+/* Lexical corpus build ----------------------------------------------------- */
+
+/** The corpus build row is registered next to the vector build row. */
+type CorpusRowRegistered = Expect<
+  Equal<keyof SettingsIo["settings.buildRecallCorpus"], "input" | "output">
+>;
+
+/** The pass takes only a wall-clock budget; `0` or omitted means no budget. */
+type CorpusBodyKeys = Expect<Equal<keyof SettingsBuildRecallCorpusInput, "timeout_ms">>;
+
+type CorpusReplyKeys = Expect<
+  Equal<keyof SettingsBuildRecallCorpusOutput, "error" | "success" | "summary">
+>;
+
+/** A build with no local store answers `null`, never a synthetic summary. */
+type CorpusSummaryMayBeNull = Expect<
+  Equal<SettingsBuildRecallCorpusOutput["summary"], RecallBuildSummary | null>
+>;
+
+type CorpusSummaryKeys = Expect<
+  Equal<
+    keyof RecallBuildSummary,
+    "conversations" | "elapsedMs" | "failures" | "indexed" | "records" | "skipped" | "timedOut"
+  >
+>;
+
+/* MCP server settings ------------------------------------------------------ */
+
+/** Both MCP rows are registered under their capability names. */
+type McpRowsRegistered = Expect<
+  Equal<
+    Extract<keyof SettingsIo, "settings.mcpServersGet" | "settings.mcpServersSet">,
+    "settings.mcpServersGet" | "settings.mcpServersSet"
+  >
+>;
+
+type McpGetBodyEmpty = Expect<Equal<keyof SettingsMcpServersGetInput, never>>;
+
+/** The write replaces the whole list, so the only body field is the list. */
+type McpSetBodyKeys = Expect<Equal<keyof SettingsMcpServersSetInput, "servers">>;
+
+type McpGetReplyKeys = Expect<
+  Equal<keyof SettingsMcpServersGetOutput, "error" | "servers" | "success">
+>;
+
+type McpSetReplyKeys = Expect<
+  Equal<keyof SettingsMcpServersSetOutput, "error" | "servers" | "success">
+>;
+
+/** The stored list is the same union on the way in and on the way out. */
+type McpListIsSymmetric = Expect<
+  Equal<SettingsMcpServersSetInput["servers"], SettingsMcpServersGetOutput["servers"]>
+>;
+
+/** The three transports are the engine's, not a client-side simplification. */
+type McpTransportMembers = Expect<Equal<McpServerWire["transport"], "http" | "sse" | "stdio">>;
+
+/** A stdio server carries a command; a remote one carries a url instead. */
+type McpStdioKeys = Expect<
+  Equal<keyof McpStdioServer, "args" | "command" | "cwd" | "env" | "name" | "transport">
+>;
+
+type McpRemoteKeys = Expect<Equal<keyof McpRemoteServer, "headers" | "name" | "transport" | "url">>;
+
 type ScalarReadBodyEmpty = Expect<Equal<keyof SettingsGetRecallSettingsInput, never>>;
 
 type ScalarWriteBodyKeys = Expect<Equal<keyof SettingsSetRecallSettingsInput, "patch">>;
@@ -386,6 +460,14 @@ type IndexInputIsPublic = Expect<
   Equal<CapabilityInput<"settings.pinRecallProfile">, SettingsPinRecallProfileInput>
 >;
 
+type CorpusOutputIsPublic = Expect<
+  Equal<CapabilityOutput<"settings.buildRecallCorpus">, SettingsBuildRecallCorpusOutput>
+>;
+
+type McpSetInputIsPublic = Expect<
+  Equal<CapabilityInput<"settings.mcpServersSet">, SettingsMcpServersSetInput>
+>;
+
 export type RecallIoContractTripwire =
   | StatusBodyEmpty
   | BuildBodyKeys
@@ -437,4 +519,20 @@ export type RecallIoContractTripwire =
   | VerdictMembers
   | ScalarInputIsPublic
   | NowOutputIsPublic
-  | IndexInputIsPublic;
+  | IndexInputIsPublic
+  | CorpusRowRegistered
+  | CorpusBodyKeys
+  | CorpusReplyKeys
+  | CorpusSummaryMayBeNull
+  | CorpusSummaryKeys
+  | McpRowsRegistered
+  | McpGetBodyEmpty
+  | McpSetBodyKeys
+  | McpGetReplyKeys
+  | McpSetReplyKeys
+  | McpListIsSymmetric
+  | McpTransportMembers
+  | McpStdioKeys
+  | McpRemoteKeys
+  | CorpusOutputIsPublic
+  | McpSetInputIsPublic;

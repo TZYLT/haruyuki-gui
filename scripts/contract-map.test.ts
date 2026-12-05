@@ -5,8 +5,8 @@
  *
  *   1. the artifact produced from the committed truth sources
  *      (`packages/protocol/src/contract/snapshot.json` +
- *      `capabilities.json`), asserted for shape (116 entries, 116 union
- *      literals, 115 detail entries), determinism, ASCII-only output, quote
+ *      `capabilities.json`), asserted for shape (122 entries, 122 union
+ *      literals, 121 detail entries), determinism, ASCII-only output, quote
  *      escaping, and - the frozen promise of risk R-11 - a clean
  *      `prettier --check` and `tsc --strict` run;
  *
@@ -51,8 +51,8 @@ const SNAPSHOT_PATH = path.join(REPO_ROOT, ...SNAPSHOT_FILE.split("/"));
 const CAPABILITIES_PATH = path.join(REPO_ROOT, ...CAPABILITIES_FILE.split("/"));
 
 /** Locked facts for the committed data. */
-const LOCKED_TOTAL = 116;
-const LOCKED_DETAIL = 115;
+const LOCKED_TOTAL = 122;
+const LOCKED_DETAIL = 121;
 
 /** @type {any} */
 const SNAPSHOT = JSON.parse(readFileSync(SNAPSHOT_PATH, "utf8"));
@@ -328,7 +328,7 @@ afterAll(() => {
 });
 
 describe("generated artifact", () => {
-  it("registers every capability once, sorted, with 115 detail entries", () => {
+  it("registers every capability once, sorted, with 121 detail entries", () => {
     const wireNames = parseGeneratedNames(generatedText);
     const unionNames = capabilityNameUnion(generatedText);
     const metaBlockNames = [
@@ -691,7 +691,7 @@ describe("contract-cover closure", () => {
     expect(generated.violations[0].rule).toBe("contract-cover");
   });
 
-  it("closes the loop on the committed data (115 detailed capabilities)", () => {
+  it("closes the loop on the committed data (121 detailed capabilities)", () => {
     const fieldLevel = SNAPSHOT.commands.filter(
       /** @param {any} command */ (command) => command.fieldLevel === true,
     );

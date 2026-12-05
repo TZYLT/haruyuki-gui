@@ -12,10 +12,10 @@ export const PROTOCOL_PACKAGE_NAME = "@haruyuki/protocol" as const;
 /**
  * The generated wire <-> capability map. Re-exported only: this package
  * must not add logic around it, and the artifacts themselves are never edited
- * by hand. The generated pair is split so neither file approaches the file-size
+ * by hand. The generated artifacts are split so none approaches the file-size
  * limit: the name union and the wire map live in the main artifact, the growing
- * `CAPABILITY_META` record lives in the details artifact, and this barrel is the
- * one place that joins them for consumers.
+ * `CAPABILITY_META` record and its lookup tables live in the details artifacts,
+ * and this barrel is the one place that joins them for consumers.
  */
 export { CAPABILITY_SNAPSHOT_ENGINE, CAPABILITY_TO_WIRE } from "./contract/command-map.generated";
 export { CAPABILITY_META } from "./contract/command-map.generated-details";

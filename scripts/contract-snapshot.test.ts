@@ -2,10 +2,10 @@
  * Snapshot assembly tests.
  *
  * The locked facts are asserted against the real read-only engine mirror at
- * `_research/haruyuki` (v0.7.0 @ e70acad6) plus the runtime
+ * `_research/haruyuki` (v0.7.0 @ 640e826b) plus the runtime
  * `packages/protocol/src/contract/capabilities.json`:
  *
- *   counts            133 / 142 / 154 / 142 / 0 / 14 / 12
+ *   counts            138 / 147 / 159 / 147 / 0 / 14 / 12
  *   fieldLevel        whatever `detail: true` currently registers (table B keeps
  *                     growing in the same file, so the expectation is computed
  *                     from the file, never 39)
@@ -267,10 +267,10 @@ beforeAll(async () => {
 describeWithEngine("buildSnapshot: counts on the pinned engine source", () => {
   it("derives all seven counts from extraction data", () => {
     expect(snapshot.counts).toEqual({
-      unionMembers: 133,
-      wireCommands: 142,
-      messages: 154,
-      inboundAccepted: 142,
+      unionMembers: 138,
+      wireCommands: 147,
+      messages: 159,
+      inboundAccepted: 147,
       inboundOnly: 0,
       advertisedCommands: 14,
       dispatchCases: 12,
@@ -286,9 +286,9 @@ describeWithEngine("buildSnapshot: counts on the pinned engine source", () => {
       snapshot.commands.filter((command) => typeof command.wire === "string").length,
     );
     expect(snapshot.counts.messages).toBe(snapshot.messages.length);
-    expect(snapshot.counts.inboundAccepted).toBe(142);
+    expect(snapshot.counts.inboundAccepted).toBe(147);
     expect(snapshot.counts.inboundOnly).toBe(0);
-    expect(snapshot.commands.filter((command) => command.inbound)).toHaveLength(142);
+    expect(snapshot.commands.filter((command) => command.inbound)).toHaveLength(147);
     // wireOnly: a wire command the inbound guard chain does not accept.
     expect(snapshot.commands.filter((command) => !command.inbound)).toHaveLength(0);
     expect(snapshot.commands.every((command) => typeof command.wire === "string")).toBe(true);
@@ -297,7 +297,7 @@ describeWithEngine("buildSnapshot: counts on the pinned engine source", () => {
   it("pins engine provenance from the mirror", () => {
     expect(snapshot.engine).toMatchObject({
       version: "0.7.0",
-      commit: "e70acad6",
+      commit: "640e826b",
       source: "clone",
       extractor: "contract-snapshot@1",
     });

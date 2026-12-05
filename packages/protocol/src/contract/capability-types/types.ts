@@ -24,6 +24,7 @@ import type { ConversationIo } from "./conversation.js";
 import type { DeviceIo } from "./device.js";
 import type { FileIo } from "./file.js";
 import type { GitIo } from "./git.js";
+import type { HooksIo } from "./hooks.js";
 import type { MemoryIo } from "./memory.js";
 import type { MessageIo } from "./message.js";
 import type { ModelIo } from "./model.js";
@@ -37,6 +38,7 @@ import type { TerminalIo } from "./terminal.js";
 import type { ToolsetIo } from "./toolset.js";
 import type { TopicIo } from "./topic.js";
 import type { UsageIo } from "./usage.js";
+import type { WorkflowIo } from "./workflow.js";
 import type { WorkspaceIo } from "./workspace.js";
 
 /**
@@ -60,6 +62,7 @@ export type CapabilityIoTypes = AgentIo &
   DeviceIo &
   FileIo &
   GitIo &
+  HooksIo &
   MemoryIo &
   MessageIo &
   ModelIo &
@@ -73,6 +76,7 @@ export type CapabilityIoTypes = AgentIo &
   ToolsetIo &
   TopicIo &
   UsageIo &
+  WorkflowIo &
   WorkspaceIo;
 
 /**

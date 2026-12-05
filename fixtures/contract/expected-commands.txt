@@ -1,4 +1,4 @@
-# Wire command ids pinned for engine 0.7.0 @ e70acad6 (human checklist).
+# Wire command ids pinned for engine 0.7.0 @ 640e826b (human checklist).
 # Regenerate only when the pinned engine changes; every id must stay in snapshot.json.
 # One id per line, lexicographic order.
 abort_message
@@ -91,12 +91,16 @@ get_experiments
 get_reflection_settings
 get_tree
 grep_in_files
+hooks_config_get
+hooks_config_set
 input
 launch_subagent
 list_connect_providers
 list_in_directory
 list_memory
 list_models
+mcp_servers_get
+mcp_servers_set
 memory_commit_diff
 memory_file_at_ref
 memory_history
@@ -141,5 +145,6 @@ update_model
 update_toolset
 usage_aggregate
 watch_file
+workflow_executions_list
 write_file
 write_memory_file

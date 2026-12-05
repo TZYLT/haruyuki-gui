@@ -22,7 +22,17 @@
  * turn-path knobs (budget, dedup window, caps, display) are global settings named
  * `settings.*RecallSettings`, while the vector index keeps its own switch, build
  * and profile rows. A client must never present one as the other, so the two
- * families keep distinct capability names even though both say "recall".
+ * families keep distinct capability names even though both say "recall". The
+ * lexical corpus build (`settings.buildRecallCorpus`, wire `recall_build`) is the
+ * third piece: it rewrites the transcript sidecars the passive search reads, and
+ * it is not the vector build on `embedding_build`, which is why the two are kept
+ * apart in both name and notes.
+ *
+ * The MCP server rows manage one agent's local MCP configuration. The wire is
+ * the engine's own settings file, so the read returns the stored list and the
+ * write replaces it whole and answers the persisted result; values are returned
+ * as stored, including `env` and `headers`, and masking a secret is a client
+ * presentation rule rather than a wire one.
  */
 
 import type {
@@ -751,10 +761,127 @@ export interface SettingsSetDreamOutput {
   readonly error?: string;
 }
 
+/** One conversation whose transcript sidecar could not be written. */
+export interface RecallBuildFailure {
+  /** The conversation directory name, which is its store key. */
+  readonly conversationKey: string;
+  /** The reason the sidecar could not be written. */
+  readonly reason: string;
+}
+
+/**
+ * The counters one lexical corpus build reports back.
+ *
+ * A failed directory is not a skipped one: `skipped` means there was no
+ * transcript to index, `failures` means there was one and it could not be
+ * indexed. Only the second is a defect a client should surface as such.
+ */
+export interface RecallBuildSummary {
+  /** Conversations with a transcript in scope. */
+  readonly conversations: number;
+  /** Sidecars written or rewritten. */
+  readonly indexed: number;
+  /** Index records written across those sidecars. */
+  readonly records: number;
+  /** Conversations skipped because they have no transcript to index. */
+  readonly skipped: number;
+  /** Conversations whose sidecar could not be written. */
+  readonly failures: readonly RecallBuildFailure[];
+  /** Wall-clock duration of the pass. */
+  readonly elapsedMs: number;
+  /**
+   * The budget ran out before every directory in scope was visited, so the
+   * counters describe the visited slice only. The build is not rolled back and
+   * calling it again re-ingests every conversation.
+   */
+  readonly timedOut: boolean;
+}
+
+export interface SettingsBuildRecallCorpusInput {
+  /**
+   * Wall-clock budget for the whole pass, in ms. `0` or omitted means no budget;
+   * the budget stops between conversations, so a timed-out pass has always
+   * finished the conversation it was on.
+   */
+  readonly timeout_ms?: number;
+}
+
+export interface SettingsBuildRecallCorpusOutput {
+  readonly success: boolean;
+  /**
+   * `null` only when the engine has no local store or the read threw. A pass
+   * that indexed nothing still answers a summary, because "nothing to index yet"
+   * is a result rather than an error.
+   */
+  readonly summary: RecallBuildSummary | null;
+  readonly error?: string;
+}
+
+/** The three transports the engine connects an MCP server over. */
+export type McpTransportWire = "stdio" | "http" | "sse";
+
+/** A server launched as a child process. */
+export interface McpStdioServer {
+  /** Unique within one agent's list; this is what the manager keys on. */
+  readonly name: string;
+  readonly transport: "stdio";
+  readonly command: string;
+  readonly args?: readonly string[];
+  /** Environment added to the child; values are returned as stored. */
+  readonly env?: Readonly<Record<string, string>>;
+  readonly cwd?: string;
+}
+
+/** A server reached over HTTP or SSE. */
+export interface McpRemoteServer {
+  readonly name: string;
+  readonly transport: "http" | "sse";
+  readonly url: string;
+  /** Request headers; values are returned as stored. */
+  readonly headers?: Readonly<Record<string, string>>;
+}
+
+export type McpServerWire = McpStdioServer | McpRemoteServer;
+
+export type SettingsMcpServersGetInput = Record<never, never>;
+
+/**
+ * The stored list, oldest entry first (its stored order). `servers` is always
+ * present: an agent with none configured is `success: true, servers: []`.
+ */
+export interface SettingsMcpServersGetOutput {
+  readonly success: boolean;
+  readonly servers: readonly McpServerWire[];
+  readonly error?: string;
+}
+
+export interface SettingsMcpServersSetInput {
+  /**
+   * The whole list, not a merge: the engine's store has no per-entry identity,
+   * so a client edits the list it read and sends it back in full.
+   */
+  readonly servers: readonly McpServerWire[];
+}
+
+/**
+ * The list as stored after the write, answered from the store rather than echoed
+ * from the request. A rejected list is `success: false` with the previous list
+ * and an `error`, and nothing is written in that case.
+ */
+export interface SettingsMcpServersSetOutput {
+  readonly success: boolean;
+  readonly servers: readonly McpServerWire[];
+  readonly error?: string;
+}
+
 export interface SettingsIo {
   readonly "settings.buildRecall": {
     readonly input: SettingsBuildRecallInput;
     readonly output: SettingsBuildRecallOutput;
+  };
+  readonly "settings.buildRecallCorpus": {
+    readonly input: SettingsBuildRecallCorpusInput;
+    readonly output: SettingsBuildRecallCorpusOutput;
   };
   readonly "settings.cancelRecall": {
     readonly input: SettingsCancelRecallInput;
@@ -815,6 +942,14 @@ export interface SettingsIo {
   readonly "settings.listRecallProfiles": {
     readonly input: SettingsListRecallProfilesInput;
     readonly output: SettingsListRecallProfilesOutput;
+  };
+  readonly "settings.mcpServersGet": {
+    readonly input: SettingsMcpServersGetInput;
+    readonly output: SettingsMcpServersGetOutput;
+  };
+  readonly "settings.mcpServersSet": {
+    readonly input: SettingsMcpServersSetInput;
+    readonly output: SettingsMcpServersSetOutput;
   };
   readonly "settings.pinRecallProfile": {
     readonly input: SettingsPinRecallProfileInput;

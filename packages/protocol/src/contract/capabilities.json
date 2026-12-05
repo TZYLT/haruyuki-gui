@@ -290,6 +290,24 @@
       "notes": "wire search_branches substring-filters local and remote branch names for the branch picker; an empty query returns all branches"
     },
     {
+      "name": "hooks.configGet",
+      "wire": "hooks_config_get",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire hooks_config_get reads one hooks layer named by a scope enum - user, project or project-local - and answers the stored layer plus the scope it echoed; the request never carries a path, because the engine resolves the layer itself (the harness home for user, the listener's own working directory for the two project layers) and a client cannot aim a read at another directory; an out-of-range scope is refused with success:false and the layer the engine still holds"
+    },
+    {
+      "name": "hooks.configSet",
+      "wire": "hooks_config_set",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire hooks_config_set replaces one whole hooks layer for a scope enum - user, project or project-local - and answers the layer as stored, so a client renders the read-back rather than its own request; it takes no path, saves without running or previewing a hook, refuses a written layer it cannot persist by answering success:false with the file's content, and a refused write persists nothing; whether the host user agreed to a hook that will run is the host UI's decision, and the engine neither assumes consent nor asks for it on the host's behalf"
+    },
+    {
       "name": "memory.commitDiff",
       "wire": "memory_commit_diff",
       "since": "0.6.0",
@@ -668,6 +686,15 @@
       "notes": "wire embedding_build launches an index build for one agent runtime scope and answers started with the build_id to cancel; a build already owned by this process is refused with started:false and a reason, and per-unit failures never reach the reply"
     },
     {
+      "name": "settings.buildRecallCorpus",
+      "wire": "recall_build",
+      "since": "0.7.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire recall_build rebuilds the lexical transcript index that passive recall searches, one sidecar per conversation under an agent-wide runtime scope, and answers the pass summary with indexed, records, skipped, failures, elapsedMs and timedOut; it is distinct from the vector index build on wire embedding_build because this one indexes conversation transcripts for keyword recall, not an embedding space; a timed-out pass is not rolled back, so calling it again re-ingests every conversation and is safe"
+    },
+    {
       "name": "settings.cancelRecall",
       "wire": "embedding_cancel",
       "since": "0.6.0",
@@ -801,6 +828,24 @@
       "shape": "request-response",
       "detail": true,
       "notes": "wire embedding_profiles_list lists the stored vector spaces with their 1-based row numbers, sizes, build times and active, pinned and legacy flags; the profile picker needs that list before select, delete or pin can name a row"
+    },
+    {
+      "name": "settings.mcpServersGet",
+      "wire": "mcp_servers_get",
+      "since": "0.7.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire mcp_servers_get lists one agent's configured MCP servers in stored order, and the MCP settings page needs that list before it can edit it; values are returned as stored, including env and headers that may hold tokens, so masking them is the client's presentation rule, and a client that hides a value must still send the real one back on an unrelated edit because the set command replaces the whole list"
+    },
+    {
+      "name": "settings.mcpServersSet",
+      "wire": "mcp_servers_set",
+      "since": "0.7.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire mcp_servers_set replaces one agent's whole MCP server list and answers the list as stored after the write, so a client renders what the engine holds instead of its request; a rejected list writes nothing and answers success:false with the previous list and an error, and the command validates and persists only - it never connects a server or starts a process"
     },
     {
       "name": "settings.pinRecallProfile",
@@ -972,6 +1017,15 @@
       "shape": "request-response",
       "detail": true,
       "notes": "wire topic_mark writes one topic marker at the end of a conversation's current context and answers the new marker id together with turns_since_previous; it only writes, so the blocks are read again with topic_list rather than returned here, and a refusal carries null ids because nothing was written"
+    },
+    {
+      "name": "workflow.executionsList",
+      "wire": "workflow_executions_list",
+      "since": "0.7.0",
+      "scope": "conversation",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire workflow_executions_list lists the retained workflow runs of exactly one agent and conversation pair, oldest first, with the agents, phases and progress-log tails the workflow panel renders; it is read-only - there is no start, stop or delete form - and a finished run leaves the list retention_ms after it finished, a window every reply carries so an aged-out run is told apart from one that never ran here; a failure answers success:false with empty runs plus an error rather than a silent empty list"
     },
     {
       "name": "usage.aggregate",
