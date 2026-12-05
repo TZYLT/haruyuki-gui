@@ -10,8 +10,10 @@
  *   Events     Each channel's event stream is ingested by that agent's merger.
  *              Terminal output leaves through the frame outlet with its own
  *              channel, and the terminal lifecycle notices leave as control
- *              frames. Every other change is counted and logged: its consumer
- *              is the session store, which is not this layer.
+ *              frames. Device updates leave as one control frame carrying the
+ *              process view the extension host's maintenance route projects;
+ *              every other change is counted and logged: its consumer is the
+ *              session store, which is not this layer.
  *   Frames     `onFrame` is the outlet. A frame is routed by `frame.ch`, so
  *              the three channels are three routes, and a consumer that wants
  *              only terminal bytes never has to filter them out of control
@@ -61,6 +63,11 @@ import type {
   ReloadAvailability,
 } from "@haruyuki/core";
 import type { Frame, FrameChannel } from "@haruyuki/protocol";
+
+import {
+  DEVICE_PROCESSES_FRAME_TYPE,
+  deviceProcessesBodyOf,
+} from "../shared/device-processes-frame.js";
 
 /** The refusal arm of a command reply, as the gate produces it. */
 type Refusal = Extract<CommandReply, { ok: false }>;
@@ -233,6 +240,32 @@ function terminalEventFrame(change: MergerChange): Frame | null {
 }
 
 /**
+ * The control frame for one device update's process view, or `null`.
+ *
+ * The change itself is folded here, so the extension host never sees it; the one
+ * host route that reads device state projects a background-process list from
+ * this change, and it may not invent the rows. The body therefore carries the
+ * fields that projection reads and nothing else: the runtime pair, the event
+ * sequence and the process array verbatim. A payload without a process list is
+ * not a process view, and no frame is sent for it.
+ *
+ * `seq` is a placeholder for the same reason {@link terminalEventFrame}'s is:
+ * the host's sender renumbers every frame it emits.
+ *
+ * @param change one merged change
+ * @returns the control frame, or `null` when the change is not a device update
+ */
+export function deviceProcessesFrame(change: MergerChange): Frame | null {
+  if (change.kind !== "state.device") return null;
+
+  const body = deviceProcessesBodyOf(change.value);
+
+  if (body === null) return null;
+
+  return { v: 1, ch: "control", seq: 0, t: DEVICE_PROCESSES_FRAME_TYPE, body };
+}
+
+/**
  * Build the command service.
  *
  * @param options the engine, the injected pool or its factory, and the sinks
@@ -393,6 +426,13 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
         for (const change of changes) {
           const frame = terminalEventFrame(change);
           if (frame !== null) route(frame);
+
+          // The extension host projects the background-process list from this
+          // change, and the merger that produces it lives in this process. The
+          // frame carries the one view that route reads; nothing else about the
+          // device crosses the pipe.
+          const processes = deviceProcessesFrame(change);
+          if (processes !== null) route(processes);
 
           // The session store's half: every merged change, in arrival order, so
           // the store's snapshot describes the engine rather than whatever a
