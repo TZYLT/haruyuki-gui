@@ -22,9 +22,9 @@
  *   have no body here yet; registering one would put an id in the panel's picker
  *   that draws nothing. Registering a page is therefore a statement about this
  *   build, not about the catalogue. The domain pages qualify because the shared
- *   layer exports a definition for each of them: their bodies draw the catalogue's
- *   "not wired in this build" statement until a transport exists, which is the
- *   same honest page the desktop shell draws.
+ *   layer exports a definition for each of them; a page whose transport this
+ *   shell has not wired yet draws the catalogue's "not wired in this build"
+ *   statement, which is the same honest page the desktop shell draws.
  *
  *   The order is not repeated here. {@link PANEL_PAGE_DECLARATIONS} is the one
  *   list the extension host reads too -- it labels the picker rows and titles the
@@ -40,6 +40,16 @@
  *   to the conversation the document is showing rather than to the page's
  *   definition; this registry contributes the shared definition itself, with its
  *   id, title and instance rule unchanged.
+ *
+ * Why the search page carries one
+ *
+ *   The shared body owns a state and no transport: it hands a query to whoever
+ *   mounted it. This shell's mount is `withSearchPageContainer`, which draws the
+ *   shared body over the panel's own channel and applies the answers the host
+ *   posts. Registering the shared definition here would mount a search field
+ *   wired to nothing, so the wrapper is what makes the page reachable; the id,
+ *   title and instance rule still come from the shared definition, exactly as
+ *   the settings page's wrapper keeps them.
  *
  * Module scope is the right lifetime because a webview document is one panel
  * session: a reload gets a fresh module instance and a fresh registry, which is
@@ -63,6 +73,7 @@ import {
 
 import { PANEL_PAGE_DECLARATIONS, type PanelPageId } from "../shared/panel-pages.js";
 import { SETTINGS_PAGE_AVAILABLE } from "../shared/settings-panel.js";
+import { withSearchPageContainer } from "./search-page-container.js";
 import { withSettingsHome } from "./settings-page-host.js";
 
 /** Built on the first request; `null` until then so a failure is not cached. */
@@ -118,7 +129,7 @@ const PANEL_PAGE_DEFINITIONS: Readonly<Record<PanelPageId, PageDefinition>> = {
   conversation: conversationPage,
   patterns: patternsPage,
   context: contextPage,
-  search: searchPage,
+  search: withSearchPageContainer(searchPage),
   schedule: schedulePage,
   memory: memoryPage,
   topics: topicsPage,

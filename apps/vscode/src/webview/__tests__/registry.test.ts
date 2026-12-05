@@ -93,6 +93,18 @@ describe("createRegistry", () => {
     expect(second.list()).toHaveLength(9);
   });
 
+  it("mounts the search page through the panel's own container", () => {
+    // The shared definition draws a search body with no transport, which is the
+    // honest page for a build that has none. This panel has one, so the registry
+    // must hand out the wrapper that reads and writes the panel channel while
+    // keeping the shared id, title and instance rule.
+    const registered = createRegistry().get("search");
+
+    expect(registered?.id).toBe(searchPage.id);
+    expect(registered?.titleKey).toBe(searchPage.titleKey);
+    expect(registered?.component).not.toBe(searchPage.component);
+  });
+
   it("stays inside the frozen page catalogue", () => {
     expect(unknownPageDefinitions(createRegistry())).toEqual([]);
 

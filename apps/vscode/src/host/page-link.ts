@@ -62,6 +62,7 @@ import type { DisplayPrefsPublished, StatusMessage } from "./panel-messages.js";
 import { createModelChannel } from "./model-channel.js";
 import type { PanelModelSync } from "./model-sync.js";
 import { reloadStateOf, type PanelReloadSync } from "./reload-sync.js";
+import { createSearchPageLink, type SearchPageLink } from "./search-page-link.js";
 import { isKind, readSendCallId, readSendRequest } from "./chat-messages.js";
 
 /** What the assembly hands over; none of it belongs to one page. */
@@ -388,6 +389,22 @@ export function createPageLink(
     post,
     log: pathLog,
   });
+
+  // 6b. The search page's own direction. Built only for that page: its frames
+  //     belong to a different document family than every channel above, and a
+  //     conversation page handing a message here would run a search nobody
+  //     asked for. The forwarder inside owns the frame rules; this link supplies
+  //     the panel channel, the trusted binding and the command route, and
+  //     releases the subscription with the rest of its directions.
+  const searchPage: SearchPageLink | null =
+    pageId === "search"
+      ? createSearchPageLink({
+          post,
+          invoke: (call) => deps.core.invoke(call),
+          binding: () => deps.conversation.identity,
+          log: pathLog,
+        })
+      : null;
 
   // 7. The three actions two documents can press at once, and the summarizer's
   //    channel in front of which the fence sits. Its own channel rather than the
@@ -769,6 +786,10 @@ export function createPageLink(
       // answer, which only this process may name.
       topicChannel.receive(raw);
 
+      // The search page's requests and opens. Only that page built the link, so
+      // every other document hands this to `null` and nothing changes.
+      searchPage?.receive(raw);
+
       // A page asks to compact a conversation: prepare, then commit or cancel.
       // The fence in front of the channel decides which document submits it.
       actions.receiveCompaction(raw);
@@ -839,6 +860,7 @@ export function createPageLink(
       modelChannel?.dispose();
       contextPendingChannel.dispose();
       contextLimitChannel.dispose();
+      searchPage?.dispose();
       actions.compaction.dispose();
     },
   };
