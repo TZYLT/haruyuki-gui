@@ -41,6 +41,7 @@ import {
   type SearchPageContainerCopy,
   type SearchPageControllerOptions,
 } from "../search-page-container.js";
+import type { SearchHitOpenOutcome } from "../open-at-message.js";
 
 /* ------------------------------------------------------------------------- */
 /* Fakes and fixtures                                                        */
@@ -100,10 +101,13 @@ const fakeTranslate = ((
   values?: Readonly<Record<string, unknown>>,
 ): string => interpolate(SEARCH_COPY[key] ?? "", values)) as SearchTranslate;
 
-/** The two sentences this container asks the host for. */
+/** The sentences this container asks the host for. */
 const CONTAINER_COPY: SearchPageContainerCopy = {
   noClaim: "This pane holds no claim, so it cannot search.",
   answerUnusable: "The search answer could not be used.",
+  openPending: "Looking for the message",
+  openMissing: "That message is no longer in the conversation.",
+  openUnreadable: "The message could not be located.",
 };
 
 /**
@@ -204,7 +208,9 @@ interface HarnessOptions {
   readonly reply?: ReplySource;
   readonly claim?: MessageSearchClaim | null;
   readonly allAgents?: boolean;
-  readonly onOpenHit?: (hit: SearchPageHit) => void;
+  readonly onOpenHit?: (
+    hit: SearchPageHit,
+  ) => SearchHitOpenOutcome | Promise<SearchHitOpenOutcome> | void;
 }
 
 /**
@@ -566,7 +572,12 @@ describe("SearchPageContainer", () => {
 
   it("opens the focused row with the triple the transport answered", async () => {
     const opened: SearchPageHit[] = [];
-    draw({ reply: MIXED_REPLY, onOpenHit: (hit) => opened.push(hit) });
+    draw({
+      reply: MIXED_REPLY,
+      onOpenHit: (hit) => {
+        opened.push(hit);
+      },
+    });
 
     await submit("needle");
     const row = (await screen.findByText("a matching passage")).closest("li");
@@ -589,5 +600,61 @@ describe("SearchPageContainer", () => {
 
     expect(row?.getAttribute("tabindex")).toBeNull();
     expect(screen.queryByText("Open this message")).toBeNull();
+  });
+
+  it("says that a message the conversation no longer holds is gone", async () => {
+    draw({ reply: MIXED_REPLY, onOpenHit: () => ({ status: "missing" }) });
+
+    await submit("needle");
+    const row = (await screen.findByText("a matching passage")).closest("li");
+    row?.focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(await screen.findByText(CONTAINER_COPY.openMissing)).toBeTruthy();
+  });
+
+  it("states the read's own reason when the message could not be located", async () => {
+    draw({
+      reply: MIXED_REPLY,
+      onOpenHit: () => ({ status: "unreadable", detail: "the engine is busy" }),
+    });
+
+    await submit("needle");
+    const row = (await screen.findByText("a matching passage")).closest("li");
+    row?.focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(await screen.findByText("the engine is busy")).toBeTruthy();
+  });
+
+  it("drops a slower answer that a newer activation replaced", async () => {
+    let settleFirst: (outcome: SearchHitOpenOutcome) => void = () => undefined;
+    const first = new Promise<SearchHitOpenOutcome>((resolve) => {
+      settleFirst = resolve;
+    });
+    let calls = 0;
+
+    draw({
+      reply: MIXED_REPLY,
+      onOpenHit: () => {
+        calls += 1;
+
+        return calls === 1 ? first : { status: "opened" };
+      },
+    });
+
+    await submit("needle");
+    const row = (await screen.findByText("a matching passage")).closest("li");
+    row?.focus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("{Enter}");
+
+    await act(async () => {
+      settleFirst({ status: "missing" });
+      await Promise.resolve();
+    });
+
+    // The replaced answer is not painted over the request that replaced it.
+    expect(screen.queryByText(CONTAINER_COPY.openMissing)).toBeNull();
   });
 });

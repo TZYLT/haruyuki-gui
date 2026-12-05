@@ -3,10 +3,11 @@
  * The desktop registration of the conversation page.
  *
  * The shared page is the one conversation body now; the desktop's registration
- * in `conversation-page-host.tsx` adds the dock's placement and the scroll
- * memory. This file checks the two facts a static type cannot: the definition
- * keeps the shared identity and placement, and mounting it draws the shared body
- * without a visible title band -- the dock tab already names the page.
+ * in `conversation-page-host.tsx` adds the dock's placement, the scroll memory
+ * and the one-shot reveal of a message a search result named. This file checks
+ * the facts a static type cannot: the definition keeps the shared identity and
+ * placement, mounting it draws the shared body without a visible title band, and
+ * that mount is the production call site of the reveal.
  *
  * Why this is not in the shared page's tests
  *   The shared package cannot name the desktop shell. The desktop wrapper is the
@@ -29,6 +30,8 @@ import {
 import { CONVERSATION_FIXTURE } from "@haruyuki/ui/testing";
 
 import { desktopConversationPage } from "../conversation-page-host.js";
+import { holdMessageAnchor, messageAnchorSnapshot } from "../open-at-message.js";
+import { workspaceAgentLayoutFence } from "../stores.js";
 
 /**
  * A ready feed holding the conversation both shells render.
@@ -131,5 +134,46 @@ describe("the desktop conversation page registration", () => {
 
     expect(card.getAttribute("data-collapsible")).toBe("true");
     expect(card.querySelector("pre")).toBeNull();
+  });
+
+  it("reveals the message a search result handed this pane, and only this pane", () => {
+    const COMPONENT = desktopConversationPage.component;
+    const request = holdMessageAnchor({
+      agentId: "agent-fixture",
+      conversationId: "conversation-fixture",
+      messageId: "message-question",
+      instanceId: "conversation-page-reveal",
+      generation: workspaceAgentLayoutFence().generation,
+    });
+
+    const view = render(
+      <LocaleProvider locale="en">
+        <ConversationTransportProvider value={UNAVAILABLE_TRANSPORT}>
+          <ConversationFeedProvider value={FEED}>
+            <LiveFeedProvider value={LIVE}>
+              <COMPONENT
+                {...PAGE_PROPS}
+                instanceId="conversation-page-reveal"
+                params={{ agentId: "agent-fixture", conversationId: "conversation-fixture" }}
+              />
+            </LiveFeedProvider>
+          </ConversationFeedProvider>
+        </ConversationTransportProvider>
+      </LocaleProvider>,
+    );
+
+    const turn = document.querySelector('[data-block-id="message-question"]');
+
+    // The mount is the production call site: a wrapper that stopped mounting the
+    // reveal would leave the message unmarked and the request unclaimed.
+    expect(turn?.getAttribute("data-message-reveal")).toBe("true");
+    expect(document.activeElement).toBe(turn);
+    expect(messageAnchorSnapshot()).toBeNull();
+
+    view.unmount();
+
+    // The mark is the pane's, not the document's: closing the pane takes it away.
+    expect(turn?.hasAttribute("data-message-reveal")).toBe(false);
+    expect(request.requestId).toBeGreaterThan(0);
   });
 });

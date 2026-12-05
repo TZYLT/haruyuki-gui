@@ -41,6 +41,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactElement,
@@ -55,6 +56,7 @@ import {
   useT,
   type DockPageDefinition,
   type PageProps,
+  type SearchPageHit,
 } from "@haruyuki/ui";
 
 import { shellBridge } from "./boot.js";
@@ -68,9 +70,11 @@ import {
   type DomainPageClaim,
   type DomainPagePane,
 } from "./domain-page-mounts.js";
+import { holdMessageAnchor, openAtMessage, type SearchHitOpenOutcome } from "./open-at-message.js";
 import { claimPane, releasePane } from "./reload-command.js";
 import { engineReady } from "./runtime-wiring.js";
 import { useWorkspaceSelection } from "./workspace-selection.js";
+import { readConversationHistory } from "./workspace-session-command-transport.js";
 import { workspaceAgentLayoutFence } from "./stores.js";
 
 /* ------------------------------------------------------------------------- */
@@ -209,15 +213,140 @@ function useDesktopDomainHost(instanceId: string): DesktopDomainHost {
 /* ------------------------------------------------------------------------- */
 
 /**
+ * The reason one history read carried, or `null` when it named none.
+ *
+ * The history reader throws only when the shell answered something it cannot
+ * read, and its message is the only account of that. An error carrying no text
+ * answers `null`, which every surface draws with its own sentence.
+ *
+ * @param error the thrown value
+ * @returns the text, or `null`
+ */
+function reasonOf(error: unknown): string | null {
+  if (error instanceof Error && error.message.trim() !== "") return error.message;
+
+  return null;
+}
+
+/**
  * The desktop search page: the shared body over the message-search route.
+ *
+ * Activating a result is composed here because only this layer holds the three
+ * facts it needs: the pane's verified identity (to drop an answer for a pane the
+ * reader left), the window's open verb (to show the conversation), and the shell
+ * bridge (to read the conversation's pages before anything is opened).
  *
  * @param props the frame's page props
  * @returns the mounted page
  */
 function DesktopSearchPage(props: PageProps): ReactElement {
   const host = useDesktopDomainHost(props.instanceId);
+  const bridge = host.bridge;
+  const pane = host.pane;
+  const claimOf = host.claimOf;
+  // The live pane and claim, read at answer time: a switch of agent, conversation
+  // or binding while the pages are being read is exactly the case that must not
+  // be moved.
+  const paneRef = useRef(pane);
+  paneRef.current = pane;
+  const claimRef = useRef(claimOf());
+  claimRef.current = claimOf();
+  const aliveRef = useRef(true);
+  /** One read at a time per message: a second press on the same row joins it. */
+  const inFlight = useRef<{
+    readonly key: string;
+    readonly run: Promise<SearchHitOpenOutcome>;
+  } | null>(null);
 
-  return <SearchDomainPageMount bridge={host.bridge} pane={host.pane} claimOf={host.claimOf} />;
+  useEffect(() => {
+    aliveRef.current = true;
+
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  const openPage = props.openPage;
+
+  const openAt = useCallback(
+    (hit: SearchPageHit) => {
+      const key = JSON.stringify([hit.agentId, hit.conversationId, hit.messageId]);
+      const running = inFlight.current;
+
+      if (running !== null && running.key === key) return running.run;
+
+      const started = {
+        generation: paneRef.current.generation,
+        agentId: paneRef.current.agentId,
+        conversationId: paneRef.current.conversationId,
+        claimToken: claimRef.current?.token ?? null,
+      };
+
+      const run = openAtMessage(hit, {
+        // The page reader is the conversation-history route: it parses the
+        // engine's message page in the main process and hands back blocks, so
+        // this renderer still imports the content model as a type.
+        readPage: async (target, before) => {
+          if (bridge === null) throw new Error("the shell bridge is not available");
+
+          try {
+            return await readConversationHistory(bridge, target, before);
+          } catch (error) {
+            return { blocks: [], hasMore: false, cursor: null, error: reasonOf(error) };
+          }
+        },
+        // The hit names its own owner, and the pane pins that pair: the
+        // conversation opens under the agent it belongs to, and a window that
+        // follows another agent is not re-bound by opening it. The title states
+        // the owner and the conversation, because a pinned pane is not the
+        // window's conversation and a tab that read like one would hide that.
+        openConversation: (target) =>
+          openPage("conversation", {
+            agentId: target.agentId,
+            conversationId: target.conversationId,
+            followsWindow: false,
+            title: `${target.conversationId} (${target.agentId})`,
+          }),
+        holdAnchor: (request) => holdMessageAnchor({ ...request, generation: started.generation }),
+        generation: () => started.generation,
+        isCurrent: () => {
+          const claim = claimRef.current;
+          const bound =
+            started.claimToken === null
+              ? claim === null
+              : claim !== null && claim.token === started.claimToken;
+
+          return (
+            aliveRef.current &&
+            bound &&
+            paneRef.current.generation === started.generation &&
+            paneRef.current.agentId === started.agentId &&
+            paneRef.current.conversationId === started.conversationId
+          );
+        },
+      });
+
+      inFlight.current = { key, run };
+
+      const settle = (): void => {
+        if (inFlight.current?.run === run) inFlight.current = null;
+      };
+
+      void run.then(settle, settle);
+
+      return run;
+    },
+    [bridge, openPage],
+  );
+
+  return (
+    <SearchDomainPageMount
+      bridge={host.bridge}
+      pane={host.pane}
+      claimOf={host.claimOf}
+      {...(bridge === null ? {} : { onOpenHit: openAt })}
+    />
+  );
 }
 
 /**

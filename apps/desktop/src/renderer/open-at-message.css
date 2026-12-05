@@ -1,0 +1,44 @@
+/*
+ * The two surfaces the open-at-message module adds.
+ *
+ * Why the notice floats rather than joins the page
+ *   Neither surface it serves owns a slot for a host banner: the search page and
+ *   the conversation page are shared bodies whose layout belongs to their own
+ *   package, and a page that grew a row for a host's message would shift the
+ *   reading under the reader every time a request settled. A fixed notice is
+ *   drawn over the page, keeps the page's own layout, and is dismissible. The
+ *   token values are the shell's own; nothing here carries a fallback, because a
+ *   fallback would hide the theme that failed to provide a slot.
+ *
+ * Why the revealed turn is outlined
+ *   The mark has to survive the shared page's own re-renders and say "this is the
+ *   message you searched for" without a second drawing of the message. An outline
+ *   on the turn takes no space, so revealing a message cannot move the text the
+ *   reader is about to read.
+ */
+
+.desktop-page-notice {
+  position: fixed;
+  inset-block-end: var(--ui-space-6);
+  inset-inline-start: 50%;
+  z-index: var(--ui-z-toast);
+  width: min(32rem, calc(100vw - 2 * var(--ui-space-6)));
+  transform: translateX(-50%);
+}
+
+.desktop-page-notice__status {
+  margin: 0;
+  padding: var(--ui-space-2) var(--ui-space-4);
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-2);
+  background: var(--ui-color-surface-2);
+  color: var(--ui-color-neutral-1);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-3);
+}
+
+.hz-reading .hz-reading__turn[data-message-reveal="true"] {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: var(--ui-space-1);
+  border-radius: var(--ui-radius-2);
+}

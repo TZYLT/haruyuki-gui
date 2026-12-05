@@ -4,8 +4,9 @@
  * Why a host wrapper rather than an edit to the shared page
  *   The conversation body is mounted by both shells: the dock on the desktop and
  *   the editor panel in VS Code. The body itself is the same for both, so this
- *   module adds only what the desktop frame needs: the dock's placement and the
- *   one reading position the shared page deliberately does not own. The wrapper
+ *   module adds only what the desktop frame needs: the dock's placement, the one
+ *   reading position the shared page deliberately does not own, and the host's
+ *   one-shot reveal of a message a search result named. The wrapper
  *   mounts the shared component directly -- there is no presentation prop left to
  *   set, because there is no second drawing to select.
  *
@@ -29,6 +30,7 @@ import {
   runtimeDraftHome,
   consumeTransientConversationParams,
 } from "./stores.js";
+import { ConversationMessageReveal } from "./open-at-message.js";
 import type { WorkspaceConversationPair } from "./workspace-agent-layout.js";
 import {
   recallScroll,
@@ -148,6 +150,16 @@ function DesktopConversationPage(props: PageProps): ReactElement {
 
   return (
     <div ref={host} style={{ display: "contents" }}>
+      {/* A search hit's one-shot reveal: it reads the pane's own feed and marks
+          the message, and it never inserts blocks or changes the page's state. */}
+      {pair === null ? null : (
+        <ConversationMessageReveal
+          instanceId={props.instanceId}
+          agentId={pair.agentId}
+          conversationId={pair.conversationId}
+          root={host}
+        />
+      )}
       <SharedConversationPage {...shared} />
     </div>
   );

@@ -62,6 +62,16 @@
  * before it calls the transport, and the dream container's verbs answer the same
  * failure without touching it.
  *
+ * ## Why the search opener is forwarded and not built here
+ *
+ * Activating a result is a window action -- it reads a conversation, opens a pane
+ * and reveals one message -- and this module owns no window verb. The mount
+ * therefore forwards the host's opener and states nothing about it; a build
+ * without one leaves the shared body drawing no per-row focus stop, which is the
+ * honest answer for "this host cannot open a hit". The action's answer travels
+ * back through the container, so a message that is gone is said on the page the
+ * reader activated it from.
+ *
  * ## Why the widening is a host fact
  *
  * `allAgents` is true only when the host states that the reader explicitly asked
@@ -74,13 +84,20 @@ import { useMemo, type ReactElement } from "react";
 
 import type { MessageSearchSnippet } from "@haruyuki/core";
 
-import { TopicPageBody, useT, type MemoryLink, type TopicTranslator } from "@haruyuki/ui";
+import {
+  TopicPageBody,
+  useT,
+  type MemoryLink,
+  type SearchPageHit,
+  type TopicTranslator,
+} from "@haruyuki/ui";
 
 import { DreamPageContainer, type DreamPaneFacts } from "./dream-page-container.js";
 import { createDreamTransport, type DreamInvoke } from "./dream-transport.js";
 import { MemoryPageContainer, type MemoryPaneFacts } from "./memory-page-container.js";
 import { createMemoryTransport } from "./memory-transport.js";
 import { createMessageSearchTransport } from "./message-search-transport.js";
+import type { SearchHitOpenOutcome } from "./open-at-message.js";
 import { SchedulePageContainer, type SchedulePaneFacts } from "./schedule-page-container.js";
 import { createScheduleTransport } from "./schedule-transport.js";
 import { SearchPageContainer, type SearchPageContainerCopy } from "./search-page-container.js";
@@ -202,6 +219,17 @@ export interface SearchDomainPageMountProps extends DomainPageMountProps {
    * The host's fact only; omitted means this pane's agent.
    */
   readonly allAgents?: boolean;
+  /**
+   * The host's action for one activated result.
+   *
+   * Absent means this build has nowhere to open a hit, and the body then draws no
+   * per-row focus stop and no open hint. The action receives the hit's own triple
+   * and answers what it did, so the page can state a message that is gone instead
+   * of moving the reader into an empty conversation; see the module header.
+   */
+  readonly onOpenHit?: (
+    hit: SearchPageHit,
+  ) => SearchHitOpenOutcome | Promise<SearchHitOpenOutcome> | void;
 }
 
 /**
@@ -219,11 +247,16 @@ export function SearchDomainPageMount(props: SearchDomainPageMountProps): ReactE
 
   // The catalogue owns no key for an unbound claim or an unreadable answer yet;
   // these are the closest sentences it does own. A page that typed English here
-  // would render one language in every locale.
+  // would render one language in every locale. The same rule covers the sentences
+  // the open action settles with: the catalogue states a success and a failure,
+  // and the anchor message's own eviction has a sentence of its own.
   const copy = useMemo<SearchPageContainerCopy>(
     () => ({
       noClaim: t("page.workspace.restore.connection"),
       answerUnusable: t("common.state.error"),
+      openPending: t("common.state.loading"),
+      openMissing: t("page.topic.show.evicted"),
+      openUnreadable: t("common.state.error"),
     }),
     [t],
   );
@@ -238,6 +271,7 @@ export function SearchDomainPageMount(props: SearchDomainPageMountProps): ReactE
       snippetOf={snippetOf}
       allAgents={props.allAgents === true}
       copy={copy}
+      {...(props.onOpenHit === undefined ? {} : { onOpenHit: props.onOpenHit })}
     />
   );
 }

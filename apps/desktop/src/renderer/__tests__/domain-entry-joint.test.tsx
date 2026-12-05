@@ -29,7 +29,7 @@
 
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { bridgeInvoke, selection } = vi.hoisted(() => {
   interface SelectionState {
@@ -116,7 +116,7 @@ import {
   type PageProps,
 } from "@haruyuki/ui";
 
-import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
+import { BRIDGE_CHANNEL_NAMES, CONVERSATION_HISTORY_CHANNEL } from "../../shared/bridge.js";
 import { DREAM_RUN_CHANNEL } from "../../shared/channels/dream.js";
 import { MESSAGE_SEARCH_CHANNEL } from "../../shared/channels/message-search.js";
 import { SCHEDULE_RUN_CHANNEL } from "../../shared/channels/schedule.js";
@@ -130,6 +130,7 @@ import {
   desktopSearchPage,
   desktopTopicsPage,
 } from "../pending-page-host.js";
+import { dropMessageAnchor, messageAnchorSnapshot } from "../open-at-message.js";
 import { SCHEDULE_CLAIM_UNAVAILABLE } from "../schedule-page-state.js";
 import { TOPIC_TRANSPORT_CHANNELS } from "../topic-transport.js";
 
@@ -659,6 +660,252 @@ describe("a late answer for a replaced claim", () => {
     ]);
 
     view.unmount();
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* Opening one result                                                        */
+/* ------------------------------------------------------------------------- */
+
+/** The sentence the mounted search page states for a message that left the context. */
+const EVICTED_SENTENCE = "The anchor message is no longer in the context.";
+
+/** One history page, in the shape the main process parses into blocks. */
+function historyPage(
+  messageIds: readonly string[],
+  hasMore = false,
+  cursor: string | null = null,
+): unknown {
+  return {
+    blocks: messageIds.map((messageId) => ({
+      id: `${messageId}:text`,
+      messageId,
+      runId: null,
+      role: "user",
+      type: "text",
+      text: `body of ${messageId}`,
+      flavor: "markdown",
+      status: "complete",
+    })),
+    hasMore,
+    cursor,
+    error: null,
+  };
+}
+
+/**
+ * Render the registered search page with a recorded open verb.
+ *
+ * @param openPage the frame's open verb
+ * @returns the spy the page's panel request reached
+ */
+function renderSearchPage(openPage: (pageId: string, params?: Record<string, unknown>) => string) {
+  const SearchPage = desktopSearchPage.component;
+
+  render(<SearchPage {...pageProps()} openPage={openPage} />);
+
+  return openPage;
+}
+
+/**
+ * Submit one query and activate the single result row with the keyboard.
+ *
+ * @param query the query to search for
+ */
+async function searchAndActivate(query: string): Promise<void> {
+  const user = userEvent.setup();
+
+  await user.type(screen.getByLabelText("Search query"), query);
+  await user.keyboard("{Enter}");
+  await waitFor(() =>
+    expect(document.querySelector('[data-message-id="message-1"]')).not.toBeNull(),
+  );
+
+  const row = document.querySelector<HTMLElement>('[data-message-id="message-1"]');
+
+  if (row === null) throw new Error("the search row was not drawn");
+
+  row.focus();
+  await user.keyboard("{Enter}");
+}
+
+describe("activating a search result from the registered page", () => {
+  afterEach(() => {
+    const pending = messageAnchorSnapshot();
+
+    if (pending !== null) dropMessageAnchor(pending.requestId);
+  });
+
+  it("opens the hit's own agent and conversation and hands the pane its anchor", async () => {
+    bridgeInvoke.mockImplementation((channel: string, payload?: unknown) =>
+      Promise.resolve(
+        channel === CONVERSATION_HISTORY_CHANNEL
+          ? historyPage(["message-1"])
+          : healthyBridge(channel, payload),
+      ),
+    );
+    const openPage = vi.fn(() => "conversation-page-7");
+
+    renderSearchPage(openPage);
+    await searchAndActivate("haru");
+
+    await waitFor(() => expect(openPage).toHaveBeenCalledTimes(1));
+
+    // The triple the engine reported is what opens: its own agent, its own
+    // conversation, pinned so the window's follow rule is not applied to it.
+    expect(openPage).toHaveBeenCalledWith("conversation", {
+      agentId: "agent-a",
+      conversationId: "conversation-1",
+      followsWindow: false,
+      title: "conversation-1 (agent-a)",
+    });
+
+    // The pane the frame resolved is the one the reveal addresses.
+    await waitFor(() =>
+      expect(messageAnchorSnapshot()).toMatchObject({
+        agentId: "agent-a",
+        conversationId: "conversation-1",
+        messageId: "message-1",
+        instanceId: "conversation-page-7",
+      }),
+    );
+  });
+
+  it("opens a result from a pointer press with the same triple", async () => {
+    bridgeInvoke.mockImplementation((channel: string, payload?: unknown) =>
+      Promise.resolve(
+        channel === CONVERSATION_HISTORY_CHANNEL
+          ? historyPage(["message-1"])
+          : healthyBridge(channel, payload),
+      ),
+    );
+    const openPage = vi.fn(() => "conversation-page-7");
+
+    renderSearchPage(openPage);
+
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText("Search query"), "haru");
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(document.querySelector('[data-message-id="message-1"]')).not.toBeNull(),
+    );
+
+    const row = document.querySelector<HTMLElement>('[data-message-id="message-1"]');
+
+    if (row === null) throw new Error("the search row was not drawn");
+
+    // A pointer press is the same activation as Enter, and it opens once.
+    await user.click(row);
+
+    await waitFor(() => expect(openPage).toHaveBeenCalledTimes(1));
+    expect(openPage).toHaveBeenCalledWith("conversation", {
+      agentId: "agent-a",
+      conversationId: "conversation-1",
+      followsWindow: false,
+      title: "conversation-1 (agent-a)",
+    });
+    expect(messageAnchorSnapshot()).toMatchObject({
+      agentId: "agent-a",
+      conversationId: "conversation-1",
+      messageId: "message-1",
+      instanceId: "conversation-page-7",
+    });
+  });
+
+  it("joins a repeated activation instead of reading and scrolling twice", async () => {
+    let release: ((page: unknown) => void) | null = null;
+    bridgeInvoke.mockImplementation((channel: string, payload?: unknown) => {
+      if (channel === CONVERSATION_HISTORY_CHANNEL) {
+        return new Promise((resolve) => {
+          release = resolve;
+        });
+      }
+
+      return Promise.resolve(healthyBridge(channel, payload));
+    });
+    const openPage = vi.fn(() => "conversation-page-7");
+
+    renderSearchPage(openPage);
+
+    const user = userEvent.setup();
+
+    await user.type(screen.getByLabelText("Search query"), "haru");
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(document.querySelector('[data-message-id="message-1"]')).not.toBeNull(),
+    );
+
+    const row = document.querySelector<HTMLElement>('[data-message-id="message-1"]');
+
+    if (row === null) throw new Error("the search row was not drawn");
+
+    row.focus();
+    await user.keyboard("{Enter}");
+    await user.keyboard("{Enter}");
+
+    // The second press joined the read the first one started: one page walk, not
+    // two racing ones, and nothing was opened while it was still in flight.
+    expect(requestsOn(CONVERSATION_HISTORY_CHANNEL)).toHaveLength(1);
+    expect(openPage).not.toHaveBeenCalled();
+
+    await act(async () => {
+      release?.(historyPage(["message-1"]));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(openPage).toHaveBeenCalledTimes(1));
+    expect(messageAnchorSnapshot()).toMatchObject({ requestId: expect.any(Number) });
+  });
+
+  it("says the message is gone and opens nothing when the conversation ends first", async () => {
+    bridgeInvoke.mockImplementation((channel: string, payload?: unknown) =>
+      Promise.resolve(
+        channel === CONVERSATION_HISTORY_CHANNEL
+          ? historyPage([])
+          : healthyBridge(channel, payload),
+      ),
+    );
+    const openPage = vi.fn(() => "conversation-page-7");
+
+    renderSearchPage(openPage);
+    await searchAndActivate("haru");
+
+    expect(await screen.findByText(EVICTED_SENTENCE)).toBeTruthy();
+    expect(openPage).not.toHaveBeenCalled();
+    expect(messageAnchorSnapshot()).toBeNull();
+  });
+
+  it("does not move a reader whose pane changed while the pages were read", async () => {
+    let settle: ((page: unknown) => void) | null = null;
+    bridgeInvoke.mockImplementation((channel: string, payload?: unknown) => {
+      if (channel === CONVERSATION_HISTORY_CHANNEL) {
+        return new Promise((resolve) => {
+          settle = resolve;
+        });
+      }
+
+      return Promise.resolve(healthyBridge(channel, payload));
+    });
+    const openPage = vi.fn(() => "conversation-page-7");
+
+    renderSearchPage(openPage);
+    await searchAndActivate("haru");
+
+    // The reader moves the workspace to another conversation before the page
+    // arrives; the pane that asked is no longer the pane on screen.
+    act(() => {
+      selection.set({ conversationId: "conversation-2" });
+    });
+
+    await act(async () => {
+      settle?.(historyPage(["message-1"]));
+      await Promise.resolve();
+    });
+
+    expect(openPage).not.toHaveBeenCalled();
+    expect(screen.queryByText(EVICTED_SENTENCE)).toBeNull();
+    expect(messageAnchorSnapshot()).toBeNull();
   });
 });
 

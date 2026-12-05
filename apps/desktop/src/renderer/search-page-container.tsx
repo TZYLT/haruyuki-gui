@@ -67,6 +67,16 @@
  * link, a refused widening -- is `error` with the route's sentence, because that
  * sentence is the only thing that still says which of those happened.
  *
+ * ## Why an open request's answer is shown here
+ *
+ * Activating a hit is a read followed by a navigation: the host has to find the
+ * message in its conversation before it can show it, and a message a deletion or
+ * a compaction removed has to be named rather than drawn as a pane that opened
+ * nowhere. The host therefore answers the activation, and this page -- the
+ * surface the reader is on when the request starts -- draws that answer. A
+ * replaced activation drops the older answer instead of painting a notice over
+ * the request that replaced it.
+ *
  * ## Where the body comes from
  *
  * The shared body and the vocabulary its props are written in come from the
@@ -96,6 +106,11 @@ import type {
   MessageSearchReading,
 } from "../shared/channels/message-search.js";
 import type { MessageSearchTransport } from "./message-search-transport.js";
+import {
+  SearchHitOpenNotice,
+  type SearchHitOpenNoticeState,
+  type SearchHitOpenOutcome,
+} from "./open-at-message.js";
 
 /* ------------------------------------------------------------------------- */
 /* The page's state, with the losses beside it                               */
@@ -147,6 +162,12 @@ export interface SearchPageContainerCopy {
   readonly noClaim: string;
   /** The detail shown when an answer cannot be used as a reading. */
   readonly answerUnusable: string;
+  /** Shown while a result's message is being located before its pane opens. */
+  readonly openPending: string;
+  /** Shown when the conversation no longer holds the result's message. */
+  readonly openMissing: string;
+  /** Shown when locating the message failed without a text of its own. */
+  readonly openUnreadable: string;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -341,14 +362,22 @@ export interface SearchPageControllerOptions {
   /** The sentences this module needs from the host's catalogue. */
   readonly copy: SearchPageContainerCopy;
   /**
-   * Open the conversation one result belongs to.
+   * Open the conversation one result belongs to, at the message the result names.
    *
    * Omitted means this pane has nowhere to open a hit: the body then draws no
    * per-row focus stop and no open hint. The hit arrives with its triple
    * untouched, so the host navigates with exactly the identifiers the engine
    * reported rather than a scope this layer rebuilt.
+   *
+   * The answer is a value because opening is a read and then a navigation: the
+   * message has to be found in the conversation before the pane is moved, and a
+   * message that is gone has to be said rather than drawn as an empty pane. A
+   * host with nothing to report may answer nothing, which is the plain
+   * navigation this prop performed before the answer existed.
    */
-  readonly onOpenHit?: (hit: SearchPageHit) => void;
+  readonly onOpenHit?: (
+    hit: SearchPageHit,
+  ) => SearchHitOpenOutcome | Promise<SearchHitOpenOutcome> | void;
 }
 
 /** The state and actions a host mounts the shared body with. */
@@ -503,6 +532,66 @@ export interface SearchPageContainerProps extends SearchPageControllerOptions {
 export function SearchPageContainer(props: SearchPageContainerProps): ReactElement {
   const controller = useSearchPageController(props);
   const state: SearchPageState = controller.state;
+  const { onOpenHit } = props;
+  const [openNotice, setOpenNotice] = useState<SearchHitOpenNoticeState>(null);
+
+  /** The activation currently allowed to settle the notice. */
+  const openAttempt = useRef(0);
+  /** Whether the page is still mounted. */
+  const alive = useRef(true);
+
+  useEffect(() => {
+    alive.current = true;
+
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  // One activation at a time: a newer press replaces the one in flight, and the
+  // replaced answer must not paint a notice over the request the reader made
+  // after it. The same number is the pane's own guard -- a late answer arriving
+  // after the page unmounted has nobody left to move.
+  const open = useCallback(
+    (hit: SearchPageHit): void => {
+      if (onOpenHit === undefined) return;
+
+      const attempt = openAttempt.current + 1;
+      openAttempt.current = attempt;
+      setOpenNotice({ kind: "pending" });
+
+      void (async (): Promise<void> => {
+        let outcome: SearchHitOpenOutcome | null = null;
+
+        try {
+          outcome = (await onOpenHit(hit)) ?? null;
+        } catch {
+          outcome = { status: "unreadable", detail: null };
+        }
+
+        if (!alive.current || openAttempt.current !== attempt) return;
+
+        // A plain navigation (a host that answers nothing) and an answer about a
+        // pane that moved on both leave the page as it was: there is nothing the
+        // reader could act on, and the conversation pane's own state is the
+        // answer.
+        if (outcome === null || outcome.status === "opened" || outcome.status === "stale") {
+          setOpenNotice(null);
+
+          return;
+        }
+
+        setOpenNotice(
+          outcome.status === "missing"
+            ? { kind: "missing" }
+            : { kind: "failed", detail: outcome.detail },
+        );
+      })();
+    },
+    [onOpenHit],
+  );
+
+  const dismiss = useCallback(() => setOpenNotice(null), []);
 
   // `exactOptionalPropertyTypes` makes an explicit `undefined` different from an
   // absent member, and the body draws the retry button only when the member is
@@ -513,8 +602,21 @@ export function SearchPageContainer(props: SearchPageContainerProps): ReactEleme
     allAgents: props.allAgents === true,
     onSearch: controller.search,
     ...(controller.retry === undefined ? {} : { onRetry: controller.retry }),
-    ...(props.onOpenHit === undefined ? {} : { onOpenHit: props.onOpenHit }),
+    ...(onOpenHit === undefined ? {} : { onOpenHit: open }),
   };
 
-  return <SearchPageBody {...body} />;
+  return (
+    <>
+      <SearchHitOpenNotice
+        state={openNotice}
+        copy={{
+          pending: props.copy.openPending,
+          missing: props.copy.openMissing,
+          unreadable: props.copy.openUnreadable,
+        }}
+        onDismiss={dismiss}
+      />
+      <SearchPageBody {...body} />
+    </>
+  );
 }
