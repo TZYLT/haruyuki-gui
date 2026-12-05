@@ -1,7 +1,7 @@
 /**
  * The maintenance command dispatcher: the panel's canonical paths for doctor,
- * reflect and recompile, bound to the extension host's live connection and to
- * the shared maintenance verbs.
+ * reflect and recompile, plus the two host-side record paths, bound to the
+ * extension host's live connection and to the shared maintenance verbs.
  *
  * Why the dispatch is one place
  *   The panel's command line, a palette entry and a future session menu all name
@@ -77,16 +77,28 @@ import {
   type PanelCommandScope,
 } from "../shared/panel-command-messages.js";
 import type { AgentCommandSource } from "./agent-command-owner.js";
+import {
+  MAINTENANCE_RECORDS_PATHS,
+  runMaintenanceRecordsCommand,
+  type MaintenanceRecordsHostPorts,
+  type MaintenanceRecordsName,
+  type MaintenanceRecordsPorts,
+} from "./maintenance-records-command.js";
 
 /** Every canonical tree path this dispatcher carries, by verb. */
 export const MAINTENANCE_COMMAND_PATHS = Object.freeze({
   doctor: "doctor",
   reflect: "reflect",
   recompile: "recompile",
+  bg: MAINTENANCE_RECORDS_PATHS.bg,
+  sessions: MAINTENANCE_RECORDS_PATHS.sessions,
 } as const);
 
 /** One verb this dispatcher carries. */
 export type MaintenanceCommandName = keyof typeof MAINTENANCE_COMMAND_PATHS;
+
+/** One verb the shared maintenance module runs; the record paths are its own. */
+export type SharedMaintenanceCommandName = Exclude<MaintenanceCommandName, MaintenanceRecordsName>;
 
 /** The path-to-verb lookup, built once because every run checks it once. */
 const MAINTENANCE_COMMANDS_BY_PATH: ReadonlyMap<string, MaintenanceCommandName> = new Map(
@@ -161,6 +173,14 @@ export interface MaintenanceCommandDispatchDeps {
   ) => MaintenanceConversationState | null;
   /** Native confirmation for a recompile; absent means it cannot be offered. */
   readonly confirm?: MaintenanceNativeConfirm;
+  /**
+   * The record ports the two host-side paths need.
+   *
+   * The pair, the home and the generation are stamped by this dispatcher from
+   * the host's own binding and connection, which is why the caller supplies
+   * only the ports and not a target.
+   */
+  readonly records?: MaintenanceRecordsHostPorts | undefined;
   /**
    * Called after a command the engine answered, so a surface that draws the
    * conversation can re-read. It never fabricates a message: doctor's answer is
@@ -417,6 +437,28 @@ export function createMaintenanceCommandDispatch(
     };
 
     try {
+      // The two record paths are the host's own: the shared module runs engine
+      // slash commands, while a device-status reading and a page entry belong to
+      // this shell. They are given the pair and connection this run stamped.
+      if (name === "bg" || name === "sessions") {
+        const records = deps.records;
+
+        if (records === undefined) {
+          return unavailable(
+            "this shell has no records route, so the maintenance records command was not run.",
+          );
+        }
+
+        const ports: MaintenanceRecordsPorts = {
+          ...records,
+          agentId: target.agentId,
+          conversationId: target.conversationId,
+          generation: live.generation,
+        };
+
+        return await runMaintenanceRecordsCommand(name, ports, args);
+      }
+
       if (name === "recompile") {
         if (args.trim() !== "") {
           return badPayload("the recompile command takes no arguments.");
@@ -504,7 +546,7 @@ export function createMaintenanceCommandDispatch(
   };
 }
 
-/** The command id a path names, for a surface that logs one. */
-export function maintenanceCommandIdOf(name: MaintenanceCommandName): MaintenanceCommandId {
+/** The command id a shared slash path names, for a surface that logs one. */
+export function maintenanceCommandIdOf(name: SharedMaintenanceCommandName): MaintenanceCommandId {
   return name;
 }

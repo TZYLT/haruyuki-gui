@@ -111,16 +111,24 @@ function refused(code: "REJECTED" | "TIMEOUT" = "REJECTED"): CommandReply {
 }
 
 describe("maintenanceCommandOfPath", () => {
-  it("carries the three canonical paths only", () => {
+  it("carries the canonical maintenance paths only", () => {
     expect(maintenanceCommandOfPath("doctor")).toBe("doctor");
     expect(maintenanceCommandOfPath("reflect")).toBe("reflect");
     expect(maintenanceCommandOfPath("recompile")).toBe("recompile");
+    expect(maintenanceCommandOfPath("maintenance bg")).toBe("bg");
+    expect(maintenanceCommandOfPath("maintenance sessions")).toBe("sessions");
     expect(maintenanceCommandOfPath("help")).toBeNull();
     expect(maintenanceCommandOfPath("reflect ")).toBeNull();
   });
 
   it("publishes the same paths a panel whitelist has to carry", () => {
-    expect(MAINTENANCE_COMMAND_ACTION_PATHS).toEqual(["doctor", "reflect", "recompile"]);
+    expect(MAINTENANCE_COMMAND_ACTION_PATHS).toEqual([
+      "doctor",
+      "reflect",
+      "recompile",
+      "maintenance bg",
+      "maintenance sessions",
+    ]);
   });
 });
 

@@ -133,6 +133,17 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
       { action: "doctor", kind: "read", path: "doctor", owner: "maintenance" },
       { action: "reflect", kind: "write", path: "reflect", owner: "maintenance" },
       { action: "recompile", kind: "write", path: "recompile", owner: "maintenance" },
+      // The two record paths are the host's own: the list projects a device
+      // frame the engine pushes, and the hidden-record entry opens a page this
+      // shell already draws rather than reading a record itself.
+      { action: "bg", kind: "read", path: "maintenance bg", owner: "maintenance" },
+      {
+        action: "sessions",
+        kind: "open-page",
+        path: "maintenance sessions",
+        page: "settings",
+        owner: "maintenance",
+      },
     ],
   },
   {

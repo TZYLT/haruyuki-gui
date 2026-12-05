@@ -53,6 +53,8 @@ const PREVIOUS_WHITELIST = [
   "doctor",
   "reflect",
   "recompile",
+  "maintenance bg",
+  "maintenance sessions",
   "session id",
   "messages history",
   "clear",
@@ -150,6 +152,7 @@ describe("the panel command action table", () => {
     expect(PANEL_COMMAND_CATALOG.byKind("write").length).toBeGreaterThan(0);
     expect(PANEL_COMMAND_CATALOG.byKind("open-page").map((action) => action.path)).toEqual([
       "resume",
+      "maintenance sessions",
     ]);
   });
 });
