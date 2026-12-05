@@ -26,15 +26,4 @@ export const CAPABILITY_TO_WIRE = {
   "agent.list": "agent_list",
 } as const satisfies Record<CapabilityName, string>;
 
-export const CAPABILITY_META = {
-  "agent.list": {
-    wire: "agent_list",
-    since: "0.6.0",
-    scope: "none",
-    shape: "request-response",
-    detail: true,
-    notes: "hand edited after generation",
-  },
-} as const satisfies Record<CapabilityName, CapabilityMeta>;
-
 export const CAPABILITY_SNAPSHOT_ENGINE = { version: "0.6.0", commit: "1641a4f" } as const;

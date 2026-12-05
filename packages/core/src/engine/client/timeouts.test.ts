@@ -61,7 +61,7 @@ const CAPABILITIES_URL = new URL(
 const SOURCE_URL = new URL("./timeouts.ts", import.meta.url);
 
 /** The contract's advertised row count; a change here is a contract event. */
-const EXPECTED_TOTAL = 79;
+const EXPECTED_TOTAL = 95;
 
 /**
  * The intended size of each family.
@@ -71,14 +71,14 @@ const EXPECTED_TOTAL = 79;
  * from the table would agree with any split at all, including one that moved a
  * capability to the wrong family.
  *
- * `handshake` 1, `fast` 42, `normal` 31, `slow` 5 - derived from
+ * `handshake` 1, `fast` 57, `normal` 31, `slow` 6 - derived from
  * the per-domain reasoning in the module, then frozen.
  */
 const EXPECTED_FAMILY_COUNTS: Readonly<Record<TimeoutFamily, number>> = {
   handshake: 1,
-  fast: 42,
+  fast: 57,
   normal: 31,
-  slow: 5,
+  slow: 6,
 };
 
 /** The four ceilings. Literal on purpose - see the header. */
@@ -101,6 +101,7 @@ const EXPECTED_SLOW: readonly CapabilityName[] = [
   "compaction.cancel",
   "compaction.commit",
   "compaction.prepare",
+  "schedule.trigger",
   "slash.exec",
   "subagent.launch",
 ];
@@ -249,8 +250,8 @@ describe("family ceilings", () => {
 
 describe("the slow family", () => {
   it("holds exactly the documented maintenance capabilities", () => {
-    // Red if: `dream` (i.e. the slash row carrying it) is moved to `normal`, or
-    // any compaction row is downgraded, or a fast row is promoted here.
+    // Red if: the `/dream` slash row is moved to `normal`, or any compaction row
+    // is downgraded, or a fast row is promoted here.
     expect([...capabilitiesInFamily("slow")].sort()).toEqual([...EXPECTED_SLOW].sort());
   });
 
@@ -265,22 +266,26 @@ describe("the slow family", () => {
   });
 
   it("contains the slash row that carries the dream and reflect commands", () => {
-    // Red if: `slash.exec` is moved out of the slow family. `dream` and `reflect`
-    // are not capabilities of the 76-row contract, so this row is where
-    // `dream`/`reflect` actually live; moving it to `normal` would give
-    // them a 30 s ceiling.
+    // Red if: `slash.exec` is moved out of the slow family. The two bare slash
+    // ids `/dream` and `/reflect` are not capabilities, so this row is where they
+    // actually live; moving it to `normal` would give them a 30 s ceiling.
     expect(capabilitiesInFamily("slow")).toContain("slash.exec");
     expect(timeoutFamilyOf("slash.exec")).toBe("slow");
     expect(defaultTimeoutMs("slash.exec")).toBe(180_000);
   });
 
-  it("does not pretend dream and reflect are capabilities", () => {
-    // Red if: the contract grows a real `dream` capability (then it needs a row
-    // and this case tells the next reader why), or someone writes a name that is
-    // not in the union at all - which `tsc` also catches.
+  it("keeps the slash ids out of the union while the dream rows are real", () => {
+    // Red if: a bare `dream` or `reflect` name enters the union (the slash ids are
+    // not capabilities), or the typed dream rows disappear from the contract.
     expect(isCapabilityName("dream")).toBe(false);
     expect(isCapabilityName("reflect")).toBe(false);
     expect(isCapabilityName("subagent.launch")).toBe(true);
+    expect(isCapabilityName("settings.getDream")).toBe(true);
+    expect(isCapabilityName("settings.getDreamStatus")).toBe(true);
+    expect(isCapabilityName("settings.setDream")).toBe(true);
+    expect(isCapabilityName("queue.dreamNoteAppend")).toBe(true);
+    expect(isCapabilityName("queue.dreamNoteRemove")).toBe(true);
+    expect(isCapabilityName("queue.dreamNotesList")).toBe(true);
   });
 
   it("contains the subagent launch", () => {
@@ -321,7 +326,7 @@ describe("the handshake family", () => {
 /* per-family counts                                                   */
 
 describe("per-family counts", () => {
-  it("counts 1 / 42 / 30 / 5", () => {
+  it("counts 1 / 57 / 31 / 6", () => {
     // Red if: any capability changes family - which is the whole risk of a
     // hand-written table, and the reason the counts are pinned as literals.
     const actual: Record<TimeoutFamily, number> = {

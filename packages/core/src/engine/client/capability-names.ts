@@ -9,7 +9,7 @@
  * not contain a wire id literal. Nothing below names one.
  * Every row is projected from `@haruyuki/protocol`, whose generated artifact
  * (`contract/command-map.generated.ts`) is the frozen definition of the
- * 68-capability table and already carries `satisfies Record<CapabilityName, ...>`
+ * 95-capability table and already carries `satisfies Record<CapabilityName, ...>`
  * on both of its records. A capability name is what business code writes: names
  * are the stable spelling, wire ids are the engine's spelling, and they stop at
  * this boundary.
@@ -23,7 +23,7 @@
  *    enter the in-flight table at all. Entering it for a silent capability turns
  *    every send into a false TIMEOUT.
  * 2. `scopeCarrier` - how the wire expresses its scope. The scope label alone is
- *    not enough to send a command: 19 of the 21 scoped capabilities carry a
+ *    not enough to send a command: 25 of the 27 scoped capabilities carry a
  *    nested `runtime` object, while `conversation.switch` and `topic.index`
  *    express the same scope through top-level id fields. The top-level carrier
  *    has two shapes of its own (a conversation/agent pair and an agent-only id),
@@ -233,7 +233,7 @@ function compareNames(a: CapabilityName, b: CapabilityName): number {
  * Every capability name, sorted.
  *
  * Derived from the generated table rather than typed out: a hand-written list of
- * 68 entries would drift, and the drift would be invisible because the type
+ * 95 entries would drift, and the drift would be invisible because the type
  * system cannot count union members.
  */
 export const CAPABILITY_NAMES: readonly CapabilityName[] = Object.freeze(
@@ -447,7 +447,7 @@ export const CAPABILITIES: Readonly<Record<CapabilityName, CapabilityEntry>> = b
  * the host) and has to be validated before it is trusted.
  *
  * @param text candidate spelling
- * @returns `true` when `text` is one of the 68 capability names
+ * @returns `true` when `text` is one of the 95 capability names
  */
 export function isCapabilityName(text: string): text is CapabilityName {
   return CAPABILITY_NAME_SET.has(text);

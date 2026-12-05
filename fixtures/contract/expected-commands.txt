@@ -1,4 +1,4 @@
-# Wire command ids pinned for engine 0.7.0 @ e89ca649 (human checklist).
+# Wire command ids pinned for engine 0.7.0 @ 1edf5e8c (human checklist).
 # Regenerate only when the pinned engine changes; every id must stay in snapshot.json.
 # One id per line, lexicographic order.
 abort_message
@@ -58,6 +58,7 @@ cron_runs
 cron_trigger
 cron_update
 delete_memory_file
+disable_memfs
 disconnect_provider
 dream_note_append
 dream_note_remove
@@ -98,13 +99,20 @@ list_models
 memory_commit_diff
 memory_file_at_ref
 memory_history
+memory_remote_push
+memory_remote_set
+memory_remote_status
+memory_remote_unset
 message_search
 monitor_stop
 read_file
 read_memory_file
+recall_build
+recall_now
 recall_settings_get
 recall_settings_set
 remove_queue_item
+reset_memfs
 resume_queue
 runtime_external_tools_update
 runtime_start
@@ -119,10 +127,12 @@ set_reflection_settings
 skill_disable
 skill_enable
 sync
+sync_memfs
 terminal_input
 terminal_kill
 terminal_resize
 terminal_spawn
+topic_index
 topic_list
 topic_mark
 unwatch_file

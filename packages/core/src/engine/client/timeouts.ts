@@ -5,7 +5,7 @@
  * This file documents the four families and their default ceilings, how a ceiling
  * is re-measured, and the `timeoutMs` override with its 10x cap. The rule it
  * implements: **one exhaustive `Record<CapabilityName, TimeoutFamily>` aligned
- * with all 75 capability rows**, because a family table spread across `if`/`else`
+ * with all 95 capability rows**, because a family table spread across `if`/`else`
  * branches always ends up missing a capability, and a missing capability is not
  * a compile error there.
  * Here it is: {@link CAPABILITY_TIMEOUT_FAMILY} is written with `satisfies`, so
@@ -43,9 +43,9 @@
  *   `conversation.switch`). 30 s is ~12x that p50.
  * - slow: max **6489 ms** (`compaction.prepare`, n = 1) and **1364 ms**
  *   (`subagent.launch`, n = 1). **That is a lower bound only: the upper bound has
- *   no sample at all** - the full duration of `dream` and `reflect` was never
- *   recorded, because they are not separate capabilities (see below) and the
- *   recordings never dispatch them.
+ *   no sample at all** - the full duration of a dream or reflection run was
+ *   never recorded, because those runs are dispatched by the engine's own
+ *   signals rather than by one capability, and the recordings never dispatch one.
  *
  * ## `slow` = 180 s is a judgement, not a measurement
  *
@@ -56,17 +56,22 @@
  * to `max x 3` when the measured max exceeds half of it. Nothing measured
  * supports 180 s; nothing measured contradicts it either.
  *
- * ## Why `dream` and `reflect` are not rows here
+ * ## `/dream` and `/reflect` are slash ids; the dream rows are not a run
  *
- * `dream` and `reflect` belong to the slow family. **Neither is a
- * capability of the 75-row contract.** They are remote *slash command ids*
+ * `/dream` and `/reflect` belong to the slow family. **The two bare names are
+ * not capabilities**: they are remote *slash command ids*
  * (`snapshot.json` -> `special.remoteCommands.advertised`), dispatched through
  * the single capability this package names `slash.exec` (its wire id is not
  * written down here - see the wire-vocabulary note below). A slash command like
  * `/dream`, `/reflect` or `/compact` is a whole model session run inside one
  * request, so the slow family contains `slash.exec` - the row where those two
- * names actually live. Anyone who later adds a real `dream` capability will get
- * a compile error here, which is the intended outcome.
+ * names actually live.
+ *
+ * The typed dream rows beside this paragraph are a different thing: they read the
+ * feature's status and settings, and move its note queue. None of them starts a
+ * run, so none of them belongs to the slow family; the run itself is still
+ * started by the engine's own idle/scheduled signals, and `/dream` still travels
+ * on `slash.exec`.
  *
  * ## Wire vocabulary
  *
@@ -305,10 +310,39 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
    * `queue.remove` drops one parked item. `queue.resume` releases the parked
    * items, which lets turns start again, and `queue.stopMonitor` kills a running
    * background process - both belong to the runtime lifecycle, so `normal`.
+   * The three dream note rows are file work in the agent's own queue: an append
+   * adds one JSONL line, a remove rewrites the queue without that id, and a list
+   * reads it back. None of them starts or wakes a run, so all three are `fast`.
    */
+  "queue.dreamNoteAppend": "fast",
+  "queue.dreamNoteRemove": "fast",
+  "queue.dreamNotesList": "fast",
   "queue.remove": "fast",
   "queue.resume": "normal",
   "queue.stopMonitor": "normal",
+
+  /* Schedule ----------------------------------------------------------------
+   * The cron store is a local file the engine reads and rewrites in its own
+   * process. The six writes (`add`, `update`, `delete`, `deleteAll`, `pause`,
+   * `resume`) persist one row and recompute the task's next wake, which is the
+   * same local-write class as `memory.writeFile`; the three reads (`list`, `get`,
+   * `runs`) page that file or its run log. All nine are `fast`.
+   * `schedule.trigger` is the exception: it dispatches a manual run and, for a
+   * busy target conversation, waits according to the task's `wait_minutes`
+   * (default 10, i.e. longer than any ceiling here), so the reply can block on
+   * another session's work. `slow` is the more generous family and the honest
+   * one.
+   */
+  "schedule.add": "fast",
+  "schedule.delete": "fast",
+  "schedule.deleteAll": "fast",
+  "schedule.get": "fast",
+  "schedule.list": "fast",
+  "schedule.pause": "fast",
+  "schedule.resume": "fast",
+  "schedule.runs": "fast",
+  "schedule.trigger": "slow",
+  "schedule.update": "fast",
 
   /* Settings ----------------------------------------------------------------
    * Flag reads and writes against local state, plus the vector recall index.
@@ -325,14 +359,24 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
    * cancellation the running build reads at its next checkpoint, so it is
    * `fast`; the build's stop is observed through a later status read, not
    * through this reply.
+   *
+   * The three dream rows answer by reading or rewriting the engine's own dream
+   * files: a status read assembles the switch, the live run record and the last
+   * run record; the settings read and the patch touch the resolved settings
+   * store. None of them starts a run - a dream run is started by the engine's
+   * own idle/scheduled signals, not by these rows - so all three are `fast`, like
+   * the reflection rows beside them.
    */
   "settings.buildRecall": "normal",
   "settings.cancelRecall": "fast",
   "settings.disableRecall": "fast",
   "settings.enableRecall": "normal",
+  "settings.getDream": "fast",
+  "settings.getDreamStatus": "fast",
   "settings.getExperiments": "fast",
   "settings.getRecallStatus": "fast",
   "settings.getReflection": "fast",
+  "settings.setDream": "fast",
   "settings.setExperiment": "fast",
   "settings.setReflection": "fast",
 
