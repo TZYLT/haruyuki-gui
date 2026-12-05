@@ -99,6 +99,13 @@ export interface TopicShowTransportRequest {
   readonly conversationId: string;
   /** `#n`, `n`, or a title substring; the route forwards it to the data plane. */
   readonly selector: string;
+  /**
+   * Ask the data plane for its wider text tier.
+   *
+   * The single breadth parameter of a show: the budgets live in the data plane,
+   * so this states which tier to use rather than how many characters to expect.
+   */
+  readonly full?: boolean;
 }
 
 /**
@@ -130,6 +137,12 @@ export const TOPIC_TRANSPORT_FAILURE_CODES = [
   "transport-failed",
   /** The pane moved while the request was out; the answer is not delivered. */
   "stale",
+  /** The export's target or confirmation was dismissed; nothing was written. */
+  "cancelled",
+  /** The export's chosen target is not a usable absolute path; nothing was written. */
+  "invalid-target",
+  /** The export's write or its size read-back did not hold. */
+  "write-failed",
 ] as const;
 
 /** One code from {@link TOPIC_TRANSPORT_FAILURE_CODES}. */
@@ -157,6 +170,18 @@ export type TopicMarkTransportReply =
 export type TopicShowTransportReply =
   { readonly ok: true; readonly reading: Record<string, unknown> } | TopicTransportFailure;
 
+/** One export receipt: the file's absolute path and the bytes measured on disk. */
+export interface TopicExportTransportReceipt {
+  readonly path: string;
+  readonly bytes: number;
+  /** True when the target existed before this write and was replaced. */
+  readonly overwritten: boolean;
+}
+
+/** One export answer: the receipt, or a classified failure. */
+export type TopicExportTransportReply =
+  { readonly ok: true; readonly receipt: TopicExportTransportReceipt } | TopicTransportFailure;
+
 /** What the transport needs; the bridge is `null` when the preload did not load. */
 export interface TopicTransportOptions {
   readonly bridge: TopicBridgeSurface | null;
@@ -174,6 +199,14 @@ export interface TopicTransport {
   mark(request: TopicMarkTransportRequest): Promise<TopicMarkTransportReply>;
   /** Rebuild one marker's text. Never rejects for a foreseeable failure. */
   show(request: TopicShowTransportRequest): Promise<TopicShowTransportReply>;
+  /**
+   * Write the same rebuild to a file the reader chooses.
+   *
+   * The payload is the preview's address and no text: the main process rebuilds
+   * the span again for the verified claim and writes that assembly, so a string
+   * this window holds never becomes a file's content.
+   */
+  export?(request: TopicShowTransportRequest): Promise<TopicExportTransportReply>;
 }
 
 /** @param value any value @returns whether it is a plain record */
@@ -279,6 +312,36 @@ function readShowReply(value: unknown): TopicShowTransportReply | null {
   return readFailure(value);
 }
 
+/**
+ * Read one export answer.
+ *
+ * The receipt's three facts are checked strictly: a path, a finite byte count
+ * and the overwrite flag. A receipt that cannot state its bytes is not a receipt
+ * a surface may report, so it becomes `unreadable-answer` instead.
+ *
+ * @param value the answer, untrusted
+ * @returns the receipt or failure, or `null` when it is neither
+ */
+function readExportReply(value: unknown): TopicExportTransportReply | null {
+  if (!isRecord(value) || typeof value["ok"] !== "boolean") return null;
+
+  if (!value["ok"]) return readFailure(value);
+
+  const receipt = value["receipt"];
+
+  if (!isRecord(receipt)) return null;
+
+  const path = receipt["path"];
+  const bytes = receipt["bytes"];
+  const overwritten = receipt["overwritten"];
+
+  if (typeof path !== "string" || path === "") return null;
+  if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return null;
+  if (typeof overwritten !== "boolean") return null;
+
+  return { ok: true, receipt: { path, bytes, overwritten } };
+}
+
 /** The sentence for a bridge that could not carry the call at all. */
 const UNREACHABLE_TEXT = "the topic channel is not reachable from this window";
 
@@ -379,6 +442,7 @@ export function createTopicTransport(options: TopicTransportOptions): TopicTrans
       const payload = {
         conversationId: request.conversationId,
         selector: request.selector,
+        ...(request.full === true ? { full: true } : {}),
         claim: options.claim,
       };
 
@@ -390,6 +454,29 @@ export function createTopicTransport(options: TopicTransportOptions): TopicTrans
 
       if (reply === null) {
         log("topic.show.unreadable-answer");
+
+        return failure("unreadable-answer", UNREADABLE_TEXT);
+      }
+
+      return reply;
+    },
+
+    async export(request) {
+      const payload = {
+        operation: "export",
+        conversationId: request.conversationId,
+        selector: request.selector,
+        claim: options.claim,
+      };
+
+      const carried = await carry(TOPIC_TRANSPORT_CHANNELS.show, payload);
+
+      if (carried.kind === "failed") return carried.reply;
+
+      const reply = readExportReply(carried.value);
+
+      if (reply === null) {
+        log("topic.export.unreadable-answer");
 
         return failure("unreadable-answer", UNREADABLE_TEXT);
       }

@@ -172,6 +172,17 @@ describe("createTopicTransport", () => {
     });
   });
 
+  it("states the wider text tier when the caller asks for it, and omits it otherwise", async () => {
+    const wide = harnessOf({ ok: true, reading: PREVIEW });
+    const ordinary = harnessOf({ ok: true, reading: PREVIEW });
+
+    await wide.transport.show({ conversationId: "conv-1", selector: "#2", full: true });
+    await ordinary.transport.show({ conversationId: "conv-1", selector: "#2" });
+
+    expect(wide.invoke.mock.calls[0]?.[1]).toMatchObject({ full: true });
+    expect(ordinary.invoke.mock.calls[0]?.[1]).not.toHaveProperty("full");
+  });
+
   it("passes a reading back unchanged", async () => {
     const { transport } = harnessOf();
 
@@ -296,5 +307,60 @@ describe("createTopicTransport", () => {
     const reply = await transport.show({ conversationId: "conv-1", selector: "#2" });
 
     expect(reply.ok ? null : reply.code).toBe("transport-failed");
+  });
+
+  it("sends the export as the show channel's write operation, naming no text", async () => {
+    const { invoke, transport } = harnessOf({
+      ok: true,
+      receipt: { path: "C:\\tmp\\topic-2.md", bytes: 42, overwritten: true },
+    });
+
+    await transport.export?.({ conversationId: "conv-1", selector: "#2" });
+
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith(TOPIC_TRANSPORT_CHANNELS.show, {
+      operation: "export",
+      conversationId: "conv-1",
+      selector: "#2",
+      claim: CLAIM,
+    });
+  });
+
+  it("passes the export receipt back with the bytes measured on the file", async () => {
+    const receipt = { path: "C:\\tmp\\topic-2.md", bytes: 42, overwritten: false };
+    const { transport } = harnessOf({ ok: true, receipt });
+
+    const reply = await transport.export?.({ conversationId: "conv-1", selector: "#2" });
+
+    expect(reply).toEqual({ ok: true, receipt });
+  });
+
+  it("passes a cancelled export back as a value, not as a failure of the page", async () => {
+    const { transport } = harnessOf({
+      ok: false,
+      code: "cancelled",
+      detail: "the reader declined the write.",
+      engineText: null,
+    });
+
+    const reply = await transport.export?.({ conversationId: "conv-1", selector: "#2" });
+
+    expect(reply).toEqual({
+      ok: false,
+      code: "cancelled",
+      detail: "the reader declined the write.",
+      engineText: null,
+    });
+  });
+
+  it("classifies a receipt that cannot state its bytes as unreadable-answer", async () => {
+    const { transport } = harnessOf({
+      ok: true,
+      receipt: { path: "C:\\tmp\\topic-2.md", overwritten: false },
+    });
+
+    const reply = await transport.export?.({ conversationId: "conv-1", selector: "#2" });
+
+    expect(reply?.ok ? null : reply?.code).toBe("unreadable-answer");
   });
 });

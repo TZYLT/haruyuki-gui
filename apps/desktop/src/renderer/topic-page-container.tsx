@@ -25,8 +25,12 @@
  * - `readOnly` is the host's fact, repeated here unchanged. A hidden conversation
  *   and a policy refusal look the same to this layer, and deciding which one
  *   happened is not its job.
- * - The export control exists only when the host injected a save sink. A button
- *   that produces no file is a promise the surface cannot keep.
+ * - The export control exists only when there is something behind it: a host save
+ *   sink, or a preview port that can export. A button that produces no file is a
+ *   promise the surface cannot keep.
+ * - The export is asked for by the address of the preview on screen, never by a
+ *   string this window holds: the main process rebuilds the span again for the
+ *   verified claim and writes that assembly.
  * - A pane with no conversation has no write action: the page then says so rather
  *   than drawing a form that could not address anything.
  * - An answer that arrives after the pane or the shape moved is discarded, not
@@ -45,6 +49,7 @@ import {
   topicPageScopeKey,
   topicPageShowOf,
   topicPageFailureOf,
+  type TopicExportTransportReceipt,
   type TopicPageContainerOptions,
   type TopicPageContainerProps,
   type TopicPageListState,
@@ -91,6 +96,8 @@ export type {
   TopicPageShowState,
   TopicPageShowTarget,
   TopicPageShowView,
+  TopicExportTransportReceipt,
+  TopicExportTransportReply,
   TopicPageUnreadableConversation,
   TopicShowTransport,
   TopicShowTransportReply,
@@ -127,6 +134,8 @@ interface ContainerState {
   /** The scope key `mark` was written under. */
   readonly markKey: string;
   readonly mark: TopicPageMarkState;
+  /** The last finished export, kept so a test and a later surface can see it. */
+  readonly exportReceipt: TopicExportTransportReceipt | null;
 }
 
 /** The state before any answer exists. */
@@ -137,6 +146,7 @@ const INITIAL_STATE: ContainerState = {
   show: { kind: "idle" },
   markKey: "",
   mark: { kind: "idle" },
+  exportReceipt: null,
 };
 
 /** What one port call settled to: the answer, or the port broke its contract. */
@@ -196,6 +206,12 @@ export function useTopicPageContainer(options: TopicPageContainerOptions): Topic
   const listSeq = useRef(0);
   const showSeq = useRef(0);
   const markSeq = useRef(0);
+
+  // The preview on screen, as the address the export asks for. Cleared when the
+  // preview is dismissed, so an export can never write a span the reader closed.
+  const shownRef = useRef<{ readonly conversationId: string; readonly selector: string } | null>(
+    null,
+  );
 
   useEffect(() => {
     if (!readable) return undefined;
@@ -358,6 +374,7 @@ export function useTopicPageContainer(options: TopicPageContainerOptions): Topic
 
       const seq = ++showSeq.current;
 
+      shownRef.current = null;
       setContainer((previous) => ({ ...previous, showKey: scopeKey, show: { kind: "loading" } }));
 
       /**
@@ -371,36 +388,101 @@ export function useTopicPageContainer(options: TopicPageContainerOptions): Topic
         setContainer((previous) => ({ ...previous, showKey: scopeKey, show: next }));
       };
 
-      void settled(() => showPort.show({ conversationId, selector: request.selector })).then(
-        (answer) => {
-          if (!answer.ok) {
-            apply({ kind: "failure", failure: { kind: "failed", message: TRANSPORT_THREW } });
-            return;
-          }
+      void settled(() =>
+        showPort.show({
+          conversationId,
+          selector: request.selector,
+          ...(request.full === true ? { full: true } : {}),
+        }),
+      ).then((answer) => {
+        if (!answer.ok) {
+          apply({ kind: "failure", failure: { kind: "failed", message: TRANSPORT_THREW } });
+          return;
+        }
 
-          const reply = answer.value;
+        const reply = answer.value;
 
-          if (!reply.ok) {
-            apply({ kind: "failure", failure: topicPageFailureOf(reply) });
-            return;
-          }
+        if (!reply.ok) {
+          apply({ kind: "failure", failure: topicPageFailureOf(reply) });
+          return;
+        }
 
-          const reading = topicPageShowOf(reply.reading);
+        const reading = topicPageShowOf(reply.reading);
 
-          apply(
-            reading === null
-              ? { kind: "failure", failure: { kind: "failed", message: UNREADABLE_SHOW } }
-              : { kind: "ready", reading },
-          );
-        },
-      );
+        if (reading === null) {
+          apply({ kind: "failure", failure: { kind: "failed", message: UNREADABLE_SHOW } });
+
+          return;
+        }
+
+        shownRef.current = { conversationId, selector: request.selector };
+        apply({ kind: "ready", reading });
+      });
     },
     [showPort, scopeConversationId, scopeKey],
   );
 
+  /**
+   * Ask the host to write the preview on screen to a file.
+   *
+   * The address comes from the preview that is drawn, not from the argument the
+   * page's export control passes: the control hands over the complete text it
+   * was given, and a renderer string must never become a file's content. A
+   * cancellation is not a failure -- it wrote nothing and the preview stays --
+   * while a real write failure replaces the preview with the host's sentence.
+   */
+  const exportShown = useCallback((): void => {
+    const exportPort = showPort?.export;
+    const address = shownRef.current;
+
+    if (exportPort === undefined || address === null) return;
+
+    void settled(() => exportPort(address)).then((answer) => {
+      if (!answer.ok) {
+        setContainer((previous) => ({
+          ...previous,
+          showKey: scopeKey,
+          show: { kind: "failure", failure: { kind: "failed", message: TRANSPORT_THREW } },
+        }));
+
+        return;
+      }
+
+      const reply = answer.value;
+
+      if (!reply.ok) {
+        // A cancelled export wrote nothing; keeping the preview is the honest
+        // outcome. Any other refusal is the host's sentence about a real write.
+        if (reply.code === "cancelled") return;
+
+        setContainer((previous) => ({
+          ...previous,
+          showKey: scopeKey,
+          show: {
+            kind: "failure",
+            failure: {
+              kind: reply.code === "refused" ? "refused" : "failed",
+              message: reply.engineText ?? reply.detail,
+            },
+          },
+        }));
+
+        return;
+      }
+
+      // The file is written and the host has already named it in its own dialogs;
+      // the receipt is what this window would show if the page had a slot for it.
+      setContainer((previous) => ({
+        ...previous,
+        exportReceipt: reply.receipt,
+      }));
+    });
+  }, [showPort, scopeKey]);
+
   /** Dismiss the preview; a late answer for it is discarded. */
   const closeShow = useCallback((): void => {
     showSeq.current += 1;
+    shownRef.current = null;
     setContainer((previous) => ({ ...previous, showKey: scopeKey, show: { kind: "idle" } }));
   }, [scopeKey]);
 
@@ -417,6 +499,14 @@ export function useTopicPageContainer(options: TopicPageContainerOptions): Topic
   const markState: TopicPageMarkState =
     container.markKey === scopeKey ? container.mark : { kind: "idle" };
 
+  // The export control exists exactly when something can write: an explicit host
+  // save sink, or the preview port's own export operation.
+  const exportText: ((completeText: string) => void) | undefined =
+    save ??
+    (showPort?.export === undefined || showState.kind !== "ready"
+      ? undefined
+      : () => exportShown());
+
   const show: TopicPageShowControls | undefined =
     showPort === undefined
       ? undefined
@@ -424,7 +514,7 @@ export function useTopicPageContainer(options: TopicPageContainerOptions): Topic
           state: showState,
           open: openShow,
           close: closeShow,
-          ...(save === undefined ? {} : { exportText: save }),
+          ...(exportText === undefined ? {} : { exportText }),
         };
 
   // A marker belongs to a conversation, so a pane with no conversation has no

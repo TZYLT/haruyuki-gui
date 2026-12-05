@@ -37,6 +37,7 @@ import {
   type TopicPageMarkState,
   type TopicPageScope,
   type TopicPageShowState,
+  type TopicExportTransportReply,
   type TopicShowTransport,
   type TopicShowTransportReply,
 } from "../topic-page-container.js";

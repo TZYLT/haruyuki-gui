@@ -202,6 +202,8 @@ export interface TopicPageShowRequest {
   readonly conversationId: string;
   /** A marker selector: `#n`, `n`, or a title substring the host resolves. */
   readonly selector: string;
+  /** Ask for the wider text tier; omitted means the ordinary budget. */
+  readonly full?: boolean;
 }
 
 /** The host's preview plumbing, as the page consumes it. */
@@ -277,11 +279,25 @@ export interface TopicPageScope {
 export interface TopicShowTransportRequest {
   readonly conversationId: string;
   readonly selector: string;
+  /** Ask for the data plane's wider text tier; omitted means the ordinary one. */
+  readonly full?: boolean;
 }
 
 /** One preview answer: the reading, or a classified failure. */
 export type TopicShowTransportReply =
   { readonly ok: true; readonly reading: Record<string, unknown> } | TopicTransportFailure;
+
+/** One export receipt: the absolute path and the bytes measured on the file. */
+export interface TopicExportTransportReceipt {
+  readonly path: string;
+  readonly bytes: number;
+  /** True when the target existed before this write and was replaced. */
+  readonly overwritten: boolean;
+}
+
+/** One export answer: the receipt, or a classified failure. */
+export type TopicExportTransportReply =
+  { readonly ok: true; readonly receipt: TopicExportTransportReceipt } | TopicTransportFailure;
 
 /**
  * The preview port a host composes over its show route.
@@ -290,9 +306,15 @@ export type TopicShowTransportReply =
  * rebuild a marker's text injects that one call here. The port owes the same
  * classification the list route gives: a claimed pane, an engine sentence on a
  * refusal, and `stale` for an answer that outlived its claim.
+ *
+ * `export` is the same question with a host write at the end: it takes the same
+ * address, and the main process rebuilds the span again for the verified claim.
+ * Without it the page draws no export control rather than a button that cannot
+ * write.
  */
 export interface TopicShowTransport {
   show(request: TopicShowTransportRequest): Promise<TopicShowTransportReply>;
+  export?(request: TopicShowTransportRequest): Promise<TopicExportTransportReply>;
 }
 
 /** Everything the container reads; the page body is not mounted here yet. */
