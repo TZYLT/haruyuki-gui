@@ -260,11 +260,13 @@ describe("the draft reading", () => {
       usage: "/reload",
     });
 
-    const unknownFlag = readConversationCommand("/context limit --force", NOTHING);
+    // A closed window: the flag is not declared and the node takes no text, so the
+    // tree refuses it rather than handing it to an action that would repeat this.
+    const unknownFlag = readConversationCommand("/reload --force", NOTHING);
     expect(unknownFlag).toEqual({
       kind: "invalid",
-      path: "context limit",
-      usage: "/context limit [tokens] [--override]",
+      path: "reload",
+      usage: "/reload",
     });
 
     expect(readConversationCommand("/context limit --override --override", NOTHING).kind).toBe(
@@ -277,7 +279,132 @@ describe("the draft reading", () => {
       usage: "/context pending [full]",
     });
 
+    expect(readConversationCommand("/context pending --full", NOTHING)).toEqual({
+      kind: "invalid",
+      path: "context pending",
+      usage: "/context pending [full]",
+    });
+
     expect(readConversationCommand("/session id foo", NOTHING).kind).toBe("invalid");
+  });
+
+  it("keeps a flag-shaped word in free text instead of refusing the line", () => {
+    expect(readConversationCommand("/btw what does --force do", NOTHING)).toEqual({
+      kind: "command",
+      path: "btw",
+      args: ["what", "does", "--force", "do"],
+      rawArgs: "what does --force do",
+    });
+
+    expect(readConversationCommand("/btw --help", NOTHING)).toEqual({
+      kind: "command",
+      path: "btw",
+      args: ["--help"],
+      rawArgs: "--help",
+    });
+
+    expect(readConversationCommand("/cd --x=y", NOTHING)).toEqual({
+      kind: "command",
+      path: "cd",
+      args: ["--x=y"],
+      rawArgs: "--x=y",
+    });
+
+    expect(readConversationCommand("/agent describe explain --x in prose", NOTHING)).toEqual({
+      kind: "command",
+      path: "agent describe",
+      args: ["explain", "--x", "in", "prose"],
+      rawArgs: "explain --x in prose",
+    });
+  });
+
+  it("lets free text repeat a flag-shaped word nobody declared", () => {
+    expect(readConversationCommand("/btw --x --x", NOTHING)).toEqual({
+      kind: "command",
+      path: "btw",
+      args: ["--x", "--x"],
+      rawArgs: "--x --x",
+    });
+  });
+
+  it("still recognises a declared flag on a node that also takes free text", () => {
+    // `reflect` is the wired node whose window is free text plus one declared
+    // flag, so neither the text nor the flag may swallow the other.
+    expect(readConversationCommand("/reflect --instruction keep --force", NOTHING)).toEqual({
+      kind: "command",
+      path: "reflect",
+      args: ["--instruction", "keep", "--force"],
+      rawArgs: "--instruction keep --force",
+    });
+
+    expect(readConversationCommand("/reflect note --instruction keep", NOTHING)).toEqual({
+      kind: "command",
+      path: "reflect",
+      args: ["note", "--instruction", "keep"],
+      rawArgs: "note --instruction keep",
+    });
+  });
+
+  it("still refuses a declared flag repeated on a free-text node", () => {
+    expect(readConversationCommand("/reflect --instruction a --instruction b", NOTHING)).toEqual({
+      kind: "invalid",
+      path: "reflect",
+      usage: "/reflect [--instruction TEXT]",
+    });
+  });
+
+  it("hands a text node's unknown flag to the action that owns its values", () => {
+    // `context limit` takes text, so the tree cannot call `--force` a flag it owns;
+    // the action's own parser is the layer that refuses it and names it.
+    expect(readConversationCommand("/context limit --force", NOTHING)).toEqual({
+      kind: "command",
+      path: "context limit",
+      args: ["--force"],
+      rawArgs: "--force",
+    });
+  });
+
+  it("keeps a closed node's window closed", () => {
+    expect(readConversationCommand("/context pending --full", NOTHING)).toEqual({
+      kind: "invalid",
+      path: "context pending",
+      usage: "/context pending [full]",
+    });
+
+    expect(readConversationCommand("/reload --force", NOTHING)).toEqual({
+      kind: "invalid",
+      path: "reload",
+      usage: "/reload",
+    });
+
+    expect(readConversationCommand("/compact --force", NOTHING)).toEqual({
+      kind: "invalid",
+      path: "compact",
+      usage: COMPACT_COMMAND_USAGE,
+    });
+  });
+
+  it("answers a barred family before judging the arguments it was given", () => {
+    // The topic and schedule families are not wired in this build, so their own
+    // reason is answered first; the shape of the title and its flags cannot turn
+    // the line into a malformed command.
+    expect(readConversationCommand("/topic show --release notes --full", NOTHING)).toEqual({
+      kind: "unavailable",
+      path: "topic show",
+      reason: COMMAND_UNAVAILABLE_REASONS.notWired,
+    });
+
+    expect(readConversationCommand("/topic show --full --out /tmp/topic.txt", NOTHING)).toEqual({
+      kind: "unavailable",
+      path: "topic show",
+      reason: COMMAND_UNAVAILABLE_REASONS.notWired,
+    });
+
+    expect(readConversationCommand('/schedule add --cron "0 9 * * *"', NOTHING)).toEqual({
+      kind: "unavailable",
+      path: "schedule add",
+      reason: COMMAND_UNAVAILABLE_REASONS.notWired,
+    });
   });
 
   it("judges compact's arguments by the frozen command's accepted set", () => {

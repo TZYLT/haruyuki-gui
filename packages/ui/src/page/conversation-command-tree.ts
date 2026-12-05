@@ -642,27 +642,36 @@ function unavailableReading(
  * flag nobody declared, a flag repeated. Whether `128k` is an acceptable window is
  * the action's question -- it depends on the model catalogue -- so this layer
  * hands the words over rather than judging them twice.
+ *
+ * On a node that takes free text, a word nobody declared is the caller's text,
+ * even when it starts with `--`: a question, a title or a sentence may contain
+ * one, and the action that receives the line is the layer that can tell a flag
+ * from prose. A declared flag is still recognised and still refused when it
+ * repeats, because that is this layer's own window.
  */
 function argsRefused(node: ConversationCommandNode, args: readonly string[]): boolean {
   if (args.length === 0) return false;
 
   const options = node.options ?? [];
+  const freeText = node.textArg === true;
 
-  if (node.textArg !== true && options.length === 0) return true;
+  if (!freeText && options.length === 0) return true;
 
   const seen = new Set<string>();
 
   for (const word of args) {
-    if (!word.startsWith("--")) continue;
-    if (!options.includes(word)) return true;
-    if (seen.has(word)) return true;
-    seen.add(word);
+    if (options.includes(word)) {
+      if (seen.has(word)) return true;
+      seen.add(word);
+      continue;
+    }
+
+    // Anything else is a word this node did not declare: free text on a node that
+    // takes text, and a refusal on one whose window is a closed set.
+    if (!freeText) return true;
   }
 
-  // A node whose window is a closed set of words has nothing else to take, so a
-  // word outside the set is refused here rather than carried to an action that
-  // would only repeat the refusal.
-  return node.textArg !== true && args.some((word) => !options.includes(word));
+  return false;
 }
 
 /** The usage line for a path, built from the tree so it cannot go stale. */
