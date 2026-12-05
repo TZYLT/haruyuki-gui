@@ -48,6 +48,10 @@ import {
 } from "@haruyuki/core";
 import { recallAck, recallFailure, recallRead } from "./settings-recall-evidence.js";
 import { createAdvancedSettingsRunner } from "./settings-advanced-actions.js";
+import {
+  createEmbeddingSettingsRunner,
+  EMBEDDING_SETTINGS_ACTION_NAMES,
+} from "./settings-embedding-actions.js";
 import type { CommandCall } from "@haruyuki/core";
 import type {
   AgentCreateReply,
@@ -96,6 +100,7 @@ export const CORE_SETTINGS_ACTIONS = [
   "applySecrets",
   "readExperiments",
   "setExperiment",
+  ...EMBEDDING_SETTINGS_ACTION_NAMES,
 ] as const;
 
 /** One action this host accepts. */
@@ -359,6 +364,16 @@ export function createCoreSettingsHost(options: CoreSettingsOptions): CoreSettin
 
   const hidden = createHiddenTranscripts({ send: send as never });
 
+  // The vector-index group lives in its own module: nine verbs over the stored
+  // settings behind the index. The shared factory already reads every write
+  // back; this runner adds the pair and generation fence and the projection
+  // onto the page's spelling.
+  const runEmbedding = createEmbeddingSettingsRunner({
+    send: send as never,
+    generation: options.generation,
+    scope: options.scope,
+  });
+
   // Secrets and experiments live in their own module: they have their own scope
   // rule and their own failure sentences. This host hands them the child's
   // engine port and identity facts, and keeps one call site.
@@ -497,6 +512,11 @@ export function createCoreSettingsHost(options: CoreSettingsOptions): CoreSettin
       // The advanced verbs answer `undefined` for every action they do not own.
       const advancedResult = await runAdvanced(action, params);
       if (advancedResult !== undefined) return advancedResult;
+
+      // The vector-index verbs answer the same way: only their own nine names
+      // reach the shared actions, and `undefined` falls through to the switch.
+      const embeddingResult = await runEmbedding(action, params);
+      if (embeddingResult !== undefined) return embeddingResult;
 
       switch (action) {
         case "readProviders": {
