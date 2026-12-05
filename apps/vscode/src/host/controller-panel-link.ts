@@ -50,6 +50,7 @@ import { pageTargetOf, type PageTarget } from "./page-target.js";
 import type { PanelLink, PanelLinkFactory } from "./panel.js";
 import type { PanelReloadSync } from "./reload-sync.js";
 import type { SearchHitWiring } from "./search-hit-wiring.js";
+import type { SearchScopeWiring } from "./search-scope-wiring.js";
 import { canonicalHomeKey } from "./settings-first-tier.js";
 import { createSettingsLink, type SettingsPanelDeps } from "./settings-panel.js";
 import type { PanelModCommandWiring } from "./panel-mod-command-wiring.js";
@@ -103,6 +104,8 @@ export interface ControllerPanelLinkOptions {
   readonly lastCoreStatus: () => CoreStatusSnapshot | undefined;
   /** The window's search-result opener and pointer channel, when it has one. */
   readonly searchHits?: SearchHitWiring;
+  /** The window's search-scope policy, when this build has one. */
+  readonly searchScope?: SearchScopeWiring;
   /** The settings page's deps, shared by the settings link and the settings family. */
   readonly settingsDeps: SettingsPanelDeps;
   /** The editor surfaces the settings page and the page's dialogs reach. */
@@ -193,6 +196,7 @@ export function createControllerPanelLink(options: ControllerPanelLinkOptions): 
           writeDraft: (text) => options.chats.chatFor(target).writeDraft(text),
         }),
         ...(options.searchHits === undefined ? {} : { searchHits: options.searchHits }),
+        ...(options.searchScope === undefined ? {} : { searchScope: options.searchScope }),
       },
       { announcementOf: bridgeAnnouncementOf, applyDisplayPrefsChange, actionOf },
       concrete as never,

@@ -91,6 +91,8 @@ import {
 import type { CommandCall } from "@haruyuki/core";
 
 import type { TrustedBinding } from "./command-path.js";
+import type { SearchScopeAnswerContext } from "./search-scope-hits.js";
+import type { SearchScopeWiring } from "./search-scope-wiring.js";
 import {
   createSearchPageForwarder,
   type SearchAllAgentsPolicyPort,
@@ -164,6 +166,15 @@ export interface SearchPageLinkDeps {
    * forwarder, with its own sentence, before any search runs.
    */
   readonly allowsAllAgents?: () => boolean;
+  /**
+   * The window's scope policy, when this build has one.
+   *
+   * Present, every search is sent under a captured scope and its answer is
+   * re-checked against the scope and activation in force; absent, the reading is
+   * what the engine said and this module adds nothing. The policy also decides
+   * whether a widening is granted, through the port above.
+   */
+  readonly scope?: SearchScopeWiring;
   /** The host action that opens one result, when this build has one. */
   readonly openHit?: SearchPageOpenPort;
   /** Diagnostic sink: codes and ids, never a query or a snippet. */
@@ -212,6 +223,12 @@ const OPEN_FAILED_TEXT = "The search result could not be opened.";
 
 /** An open frame whose triple this build cannot read. */
 const OPEN_UNREADABLE_TEXT = "The search result could not be read.";
+
+/** A search this build cannot tie to the scope the panel shows. */
+const UNSCOPED_SEARCH_TEXT = "The search cannot be scoped to the conversation this panel shows.";
+
+/** An open whose search is no longer the one on the document's screen. */
+const NO_SETTLED_SEARCH_TEXT = "This result does not belong to the search on screen.";
 
 /* ------------------------------------------------------------------------- */
 /* Reading an open                                                           */
@@ -386,6 +403,16 @@ export function createSearchPageLink(deps: SearchPageLinkDeps): SearchPageLink {
   let closed = false;
 
   /**
+   * The scope and activation the last settled search was sent under.
+   *
+   * Kept per document because an open addresses a row the document is drawing,
+   * and the only search that row can belong to is the last one that settled here.
+   * A later answer the forwarder drops does not overwrite it: the row on screen
+   * still belongs to the context that produced it.
+   */
+  let settledContext: SearchScopeAnswerContext | null = null;
+
+  /**
    * Whether a search may now cover every agent.
    *
    * A port that throws is a refusal, never a grant: an unanswerable policy must
@@ -416,6 +443,15 @@ export function createSearchPageLink(deps: SearchPageLinkDeps): SearchPageLink {
       return { ok: false, failure: { code: "invalid-request", message: NO_BINDING_TEXT } };
     }
 
+    // Captured before the engine is asked: the answer is only about the scope and
+    // the activation the query was sent under, so the context has to be the one
+    // that existed when it left. A build with no policy sends no context.
+    const context = deps.scope === undefined ? null : deps.scope.capture();
+
+    if (deps.scope !== undefined && context === null) {
+      return { ok: false, failure: { code: "invalid-scope", message: UNSCOPED_SEARCH_TEXT } };
+    }
+
     // A widened search keeps the conversation as the scope every call carries
     // and leaves the agent out: an agent beside `all_agents` would contradict
     // the widening.
@@ -430,7 +466,28 @@ export function createSearchPageLink(deps: SearchPageLinkDeps): SearchPageLink {
           runtime: { agentId: binding.agentId, conversationId: binding.conversationId },
         };
 
-    return action.search(scoped);
+    const settled = await action.search(scoped);
+
+    if (deps.scope === undefined || context === null || !settled.ok) return settled;
+
+    // The reading is re-checked against the facts in force when it arrives: a row
+    // from another activation is stale, and a row outside the scope the search was
+    // sent under is subtracted rather than drawn.
+    const filtered = deps.scope.filter(settled.reading, context);
+
+    if (filtered.status === "refused") {
+      return {
+        ok: false,
+        failure: {
+          code: filtered.reason === "scope-changed" ? "invalid-scope" : "unreadable-answer",
+          message: filtered.message,
+        },
+      };
+    }
+
+    settledContext = context;
+
+    return { ok: true, reading: filtered.reading };
   }
 
   const action = createMessageSearch({
@@ -516,18 +573,34 @@ export function createSearchPageLink(deps: SearchPageLinkDeps): SearchPageLink {
       return;
     }
 
+    const scope = deps.scope;
     const opener = deps.openHit;
 
-    if (opener === undefined) {
+    // With a policy the gate holds the committed opener, so a row cannot reach an
+    // opener through a path that skipped the re-check; without one the document's
+    // own opener is the only route this build has.
+    if (scope === undefined && opener === undefined) {
       deps.log("SEARCH_OPEN_UNAVAILABLE", {});
       answerOpenFailure(read.requestId, OPEN_UNAVAILABLE_TEXT);
       return;
     }
 
+    const context = settledContext;
+
     try {
+      // A row is opened through the policy's own gate, which re-checks it against
+      // the scope and activation in force before the committed opener is called.
+      // Without a settled search there is no row on screen the open could belong
+      // to, so the answer is a refusal rather than an open.
+      const answer: SearchPageOpenResult | Promise<SearchPageOpenResult> =
+        scope !== undefined
+          ? context === null
+            ? { status: "refused", message: NO_SETTLED_SEARCH_TEXT }
+            : scope.openHit(read.hit, context)
+          : (opener as SearchPageOpenPort)(read.hit);
+
       // An opener may answer either way; a rejected promise is the same failure
       // as a synchronous throw, and neither may leave the row waiting.
-      const answer = opener(read.hit);
 
       void Promise.resolve(answer)
         .then(

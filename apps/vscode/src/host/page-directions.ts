@@ -35,6 +35,7 @@ import { createMemoryPageLink, type MemoryPageLink } from "./memory-page-link.js
 import { createSchedulePageLink, type SchedulePageLink } from "./schedule-page-link.js";
 import { openSearchHit } from "./search-hit-open.js";
 import type { SearchHitWiring } from "./search-hit-wiring.js";
+import type { SearchScopeWiring } from "./search-scope-wiring.js";
 import {
   createSearchPageLink,
   type SearchPageHitTriple,
@@ -63,6 +64,8 @@ export interface PageDirectionsDeps {
   readonly saveFile?: TopicPageSaveFile;
   /** The window's search-result wiring and pointer channel, when it has one. */
   readonly searchHits?: SearchHitWiring;
+  /** The window's search-scope policy, when this build has one. */
+  readonly searchScope?: SearchScopeWiring;
   /** Diagnostic sink. */
   readonly log: PageDirectionLog;
 }
@@ -88,6 +91,11 @@ export interface PageDirections {
  *
  * The pair is read at open time, not captured: a search page opened before the
  * engine settled would otherwise keep searching an empty scope after it did.
+ *
+ * The scope gate runs inside the search link, before this opener is called: the
+ * context a row belongs to is the document's own, so only the link that sent the
+ * query can state it. This function therefore supplies the committed opener and
+ * leaves the gate to the caller.
  *
  * @param wiring the window's open ports and pointer channel
  * @param binding this document's confirmed pair
@@ -122,6 +130,14 @@ export function createPageDirections(deps: PageDirectionsDeps): PageDirections {
           binding,
           log,
           ...(searchHitOpen === null ? {} : { openHit: searchHitOpen }),
+          // A widening is granted only by the window's policy: absent, the search
+          // page keeps its "not authorized" answer and nothing widens.
+          ...(deps.searchScope === undefined
+            ? {}
+            : {
+                scope: deps.searchScope,
+                allowsAllAgents: () => deps.searchScope?.allowsAllAgents() === true,
+              }),
         })
       : null;
 

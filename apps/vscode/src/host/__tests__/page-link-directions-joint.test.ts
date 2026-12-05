@@ -28,6 +28,7 @@ import type { DisplayPrefsPublished, StatusMessage } from "../panel-messages.js"
 import type { PanelLink } from "../panel.js";
 import type { SearchHitWiring } from "../search-hit-wiring.js";
 import { createSearchHitWiring } from "../search-hit-wiring.js";
+import { createSearchScopeWiring, type SearchScopeWiring } from "../search-scope-wiring.js";
 
 /** The pair every document in these cases is opened for. */
 const PAIR = { agentId: "agent-a", conversationId: "conv-1" } as const;
@@ -50,7 +51,9 @@ interface Document {
  * @param options the search wiring to hand the link, when a case needs one
  * @returns a way to open one document of one page, and the invoke spy
  */
-function createHost(options: { readonly searchHits?: SearchHitWiring } = {}) {
+function createHost(
+  options: { readonly searchHits?: SearchHitWiring; readonly searchScope?: SearchScopeWiring } = {},
+) {
   const invoke = vi.fn(async (): Promise<CommandReply> => REFUSED);
   const links = new Map<PageId, Map<string, PanelLink>>();
 
@@ -109,6 +112,7 @@ function createHost(options: { readonly searchHits?: SearchHitWiring } = {}) {
           writeDraft: async () => undefined,
         },
         ...(options.searchHits === undefined ? {} : { searchHits: options.searchHits }),
+        ...(options.searchScope === undefined ? {} : { searchScope: options.searchScope }),
       },
       {
         announcementOf: (raw: unknown) =>
@@ -249,5 +253,41 @@ describe("the conversation page's pointer, through the link", () => {
     await flush();
 
     expect(pointersOf(document)).toHaveLength(0);
+  });
+});
+
+describe("the search page's scope, through the link", () => {
+  /** One window policy over a settled home, with no whole-home permission. */
+  function scope(): SearchScopeWiring {
+    return createSearchScopeWiring({
+      source: {
+        connection: () => ({ home: HOME, generation: 1, phase: "connected" }),
+        invoke: async () =>
+          ({ ok: true, completion: "answered", data: { success: true, results: [] } }) as never,
+      },
+      binding: () => PAIR,
+      permissions: null,
+      confirm: async () => true,
+      open: async () => ({ status: "opened" }),
+    });
+  }
+
+  it("refuses a stated widening with the policy's own sentence", async () => {
+    const host = createHost({ searchScope: scope() });
+    const document = host.open("search", "search-1");
+
+    document.link.receive({
+      kind: "search.page.request",
+      requestId: "search-1",
+      query: "needle",
+      allAgents: true,
+    });
+
+    const failed = document.posted.find((frame) => frame["kind"] === "search.page.failed");
+
+    // The link received the policy through the page's own deps, and the policy had
+    // no host permission to grant: nothing is sent and the reader is told so.
+    expect(failed).toMatchObject({ requestId: "search-1", reason: "refused" });
+    expect(host.invoke).not.toHaveBeenCalled();
   });
 });

@@ -35,6 +35,9 @@ const HOME_SWITCH_LABEL = "Use This Home";
 /** The label that is the only affirmative answer to opening a search result. */
 const SEARCH_HIT_LABEL = "Open";
 
+/** The label that is the only affirmative answer to widening one search. */
+const SEARCH_SCOPE_LABEL = "Search Every Agent";
+
 /**
  * The editor surfaces one controller is handed.
  *
@@ -104,6 +107,18 @@ export function createPanelActionEditor(): ControllerEditor {
       );
 
       return answer === SEARCH_HIT_LABEL;
+    },
+
+    async confirmSearchScope(text: string): Promise<boolean> {
+      // The text already names every agent the widened scope would cover; this
+      // surface shows it and reports which label was chosen.
+      const answer = await vscode.window.showWarningMessage(
+        text,
+        { modal: true },
+        SEARCH_SCOPE_LABEL,
+      );
+
+      return answer === SEARCH_SCOPE_LABEL;
     },
   };
 }

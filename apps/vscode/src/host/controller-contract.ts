@@ -70,6 +70,15 @@ export interface ControllerEditor {
    */
   confirmSearchHit?(text: string): Promise<boolean>;
   /**
+   * Ask the user to confirm widening one search to more agents.
+   *
+   * A modal question owned by the entry. The text already names every agent the
+   * proposed scope would cover and the one it replaces; the answer decides whether
+   * the search runs over agents that are not the panel's own. A `false` answer is a
+   * refusal, not an error, and nothing widens without a `true`.
+   */
+  confirmSearchScope?(text: string): Promise<boolean>;
+  /**
    * Open the editor's own settings UI on one static extension setting.
    *
    * The key is the closed union the settings wire accepts, so the entry can only

@@ -16,7 +16,9 @@ import { listConversationPage } from "@haruyuki/core";
 import { decideHomeSelection, type HomeDiscovery } from "@haruyuki/core/engine";
 
 import { createControllerPanelLink } from "./controller-panel-link.js";
+import { openSearchHit } from "./search-hit-open.js";
 import { createSearchHitWiring } from "./search-hit-wiring.js";
+import { createSearchScopeWiring } from "./search-scope-wiring.js";
 import { createPagePosters } from "./page-posters.js";
 import { createSettingsSession } from "./settings-origin.js";
 import { createControllerSettingsDeps } from "./controller-settings-deps.js";
@@ -318,6 +320,22 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     log: (code, detail) => log.event(code, detail),
   });
 
+  // The window's one search-scope policy. It reads the trusted pair and the home
+  // serving it on every call, and it decides whether a stated widening may run.
+  // The whole-home permission port is `null` on purpose: neither shell injects one
+  // yet, so every widening is refused with the policy's own `permission-unknown`
+  // sentence instead of being granted by a default. A widening this build cannot
+  // prove must not look available.
+  const searchScope = createSearchScopeWiring({
+    source: workspace,
+    binding: () => conversation.identity,
+    permissions: null,
+    confirm: (text) => options.editor?.confirmSearchScope?.(text) ?? Promise.resolve(false),
+    open: (target) =>
+      openSearchHit(target, { ...searchHits.ports, binding: () => conversation.identity }),
+    log: (code, detail) => log.event(code, detail),
+  });
+
   // Check the page's compaction scope against the current workspace connection.
   const compaction = createCompactionSettingsDispatch({
     source: workspace,
@@ -519,6 +537,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     editor: options.editor,
     notifySettings: () => settings.notify(),
     searchHits,
+    searchScope,
   });
 
   /** One status snapshot from the child, to both sinks. */
@@ -926,6 +945,9 @@ export function createController(options: ControllerOptions): WorkspaceControlle
       prefsPosters.clear();
       workspace.dispose();
       searchHits.dispose();
+      // A confirmed widening is a grant for this window; it must not outlive the
+      // assembly that asked for it.
+      searchScope.policy.reset();
 
       for (const subscription of installed.splice(0)) {
         try {

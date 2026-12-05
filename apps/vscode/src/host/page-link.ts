@@ -59,6 +59,7 @@ import type { PagePosters } from "./page-posters.js";
 import { instanceSlot } from "./page-posters.js";
 import { createPageDirections } from "./page-directions.js";
 import type { SearchHitWiring } from "./search-hit-wiring.js";
+import type { SearchScopeWiring } from "./search-scope-wiring.js";
 import type { ShellLog } from "./log.js";
 import type { DisplayPrefsPublished, StatusMessage } from "./panel-messages.js";
 import { createModelChannel } from "./model-channel.js";
@@ -165,6 +166,14 @@ export interface PageLinkDeps {
    * has no open route, and the search page answers every activation with a sentence.
    */
   readonly searchHits?: SearchHitWiring;
+  /**
+   * The window's search-scope policy, when this build has one.
+   *
+   * It travels beside the opener because they answer one question together: what a
+   * search may cover, and which row of it may open. Absent, a search covers the
+   * panel's own agent and a stated widening keeps its refusal.
+   */
+  readonly searchScope?: SearchScopeWiring;
   readonly writable?: () => boolean;
   readonly chat?: {
     send(
@@ -423,6 +432,7 @@ export function createPageLink(
       log: pathLog,
       ...(deps.topicSaveFile === undefined ? {} : { saveFile: deps.topicSaveFile }),
       ...(deps.searchHits === undefined ? {} : { searchHits: deps.searchHits }),
+      ...(deps.searchScope === undefined ? {} : { searchScope: deps.searchScope }),
     });
 
   // 7. The three actions two documents can press at once, and the summarizer's

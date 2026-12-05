@@ -51,6 +51,26 @@ describe("the search-result confirmation", () => {
   });
 });
 
+describe("the search-scope confirmation", () => {
+  it("accepts only its own label and treats dismissal as a refusal", async () => {
+    const editor = createPanelActionEditor();
+    const question = "Search every agent this home lists: A, B? This search will cover 2 agents.";
+
+    showWarningMessage.mockResolvedValueOnce("Search Every Agent");
+
+    expect(await editor.confirmSearchScope?.(question)).toBe(true);
+    expect(showWarningMessage).toHaveBeenCalledWith(
+      question,
+      { modal: true },
+      "Search Every Agent",
+    );
+
+    showWarningMessage.mockResolvedValueOnce(undefined);
+
+    expect(await editor.confirmSearchScope?.(question)).toBe(false);
+  });
+});
+
 describe("the home-switch confirmation", () => {
   it("keeps its own label and the sentence describing the consequence", async () => {
     const editor = createPanelActionEditor();

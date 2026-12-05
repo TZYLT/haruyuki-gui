@@ -14,6 +14,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 
+import type { SearchScopeAgentSource } from "../search-scope-agents.js";
+import type { SearchScopeHitTarget } from "../search-scope-hits.js";
+import { createSearchScopeWiring, type SearchScopeWiring } from "../search-scope-wiring.js";
+import type { SearchHitOpenOutcome } from "../search-hit-open.js";
 import type { ConversationFeed } from "../conversation-feed.js";
 import type { CoreHost } from "../core-host.js";
 import type { PanelLink } from "../panel.js";
@@ -99,6 +103,7 @@ function harness(
     readonly openHit?: (
       hit: SearchPageHitTriple,
     ) => SearchPageOpenResult | Promise<SearchPageOpenResult>;
+    readonly scope?: SearchScopeWiring;
   } = {},
 ): Harness {
   const posted: Record<string, unknown>[] = [];
@@ -122,6 +127,7 @@ function harness(
     log,
     ...(options.allowsAllAgents === undefined ? {} : { allowsAllAgents: options.allowsAllAgents }),
     ...(options.openHit === undefined ? {} : { openHit: options.openHit }),
+    ...(options.scope === undefined ? {} : { scope: options.scope }),
   });
 
   return {
@@ -453,5 +459,296 @@ describe("the link's lifetime", () => {
     // leaves after the panel let go, and no answer is posted into it.
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(posted).toHaveLength(1);
+  });
+});
+
+/** One engine answer with the rows a case supplies. */
+function engineRows(
+  rows: ReadonlyArray<{ readonly agentId: string; readonly messageId: string }>,
+): unknown {
+  return {
+    success: true,
+    results: rows.map((row) => ({
+      message_id: row.messageId,
+      created_at: "2026-01-01T00:00:00.000Z",
+      agent_id: row.agentId,
+      conversation_id: PAIR.conversationId,
+      message_type: "user_message",
+      content: "the needle",
+    })),
+  };
+}
+
+/** The window's scope policy, over a source a case can move. */
+interface ScopeHarness {
+  readonly scope: SearchScopeWiring;
+  readonly opened: ReturnType<typeof vi.fn>;
+  readonly connection: { home: string; generation: number };
+  /** Replace the trusted pair the policy reads on the next call. */
+  bind(pair: typeof PAIR | null): void;
+}
+
+/**
+ * Build the real scope wiring one case drives.
+ *
+ * The permission port is `null`, which is what both shells pass today: a widening
+ * has no host grant to read, so the policy must refuse rather than assume one.
+ *
+ * @param options the home and activation the fake connection reports
+ * @returns the wiring, the committed opener and the movable facts
+ */
+function scopeHarness(
+  options: { readonly home?: string; readonly generation?: number } = {},
+): ScopeHarness {
+  const connection = {
+    home: options.home ?? "J:/engine-home",
+    generation: options.generation ?? 1,
+  };
+  let pair: typeof PAIR | null = PAIR;
+  const opened = vi.fn(async (_target: SearchScopeHitTarget): Promise<SearchHitOpenOutcome> => ({
+    status: "opened",
+  }));
+
+  const source: SearchScopeAgentSource = {
+    connection: () => ({ ...connection, phase: "connected" }),
+    invoke: async () =>
+      answered({
+        success: true,
+        agents: [
+          { id: PAIR.agentId, name: "A" },
+          { id: "agent-b", name: "B" },
+        ],
+      }),
+  };
+
+  const scope = createSearchScopeWiring({
+    source,
+    binding: () => pair,
+    permissions: null,
+    confirm: async () => true,
+    open: opened,
+    log: () => undefined,
+  });
+
+  return {
+    scope,
+    opened,
+    connection,
+    bind: (next): void => {
+      pair = next;
+    },
+  };
+}
+
+describe("the scope this window can prove", () => {
+  it("keeps the rows the captured scope covers and counts the rest", async () => {
+    const scoped = scopeHarness();
+    const test = harness({
+      scope: scoped.scope,
+      reply: () =>
+        answered(
+          engineRows([
+            { agentId: PAIR.agentId, messageId: "message-1" },
+            { agentId: "agent-b", messageId: "message-2" },
+          ]),
+        ),
+    });
+
+    test.link.receive(request());
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    // The foreign row is subtracted and counted, never drawn.
+    expect(test.posted[0]).toMatchObject({
+      kind: "search.page.result",
+      requestId: "search-1",
+      reading: {
+        hits: [{ agentId: PAIR.agentId, messageId: "message-1" }],
+        hidden: 1,
+      },
+    });
+  });
+
+  it("refuses the reading when the binding moved while the search ran", async () => {
+    const scoped = scopeHarness();
+    const test = harness({
+      scope: scoped.scope,
+      reply: () => {
+        scoped.bind({ agentId: "agent-b", conversationId: PAIR.conversationId });
+
+        return answered(engineAnswer("the needle"));
+      },
+    });
+
+    test.link.receive(request());
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.posted[0]).toMatchObject({ kind: "search.page.failed", reason: "refused" });
+    expect((test.posted[0]?.["message"] as string).length).toBeGreaterThan(0);
+  });
+
+  it("refuses the reading when the activation moved while the search ran", async () => {
+    const scoped = scopeHarness();
+    const test = harness({
+      scope: scoped.scope,
+      reply: () => {
+        scoped.connection.generation += 1;
+
+        return answered(engineAnswer("the needle"));
+      },
+    });
+
+    test.link.receive(request());
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    // A reading from another activation cannot be read as this window's, so the
+    // page draws an error rather than a result.
+    expect(test.posted[0]).toMatchObject({ kind: "search.page.failed", reason: "error" });
+    expect((test.posted[0]?.["message"] as string).length).toBeGreaterThan(0);
+  });
+
+  it("sends nothing when the panel has no scope to send under", async () => {
+    const scoped = scopeHarness({ home: "" });
+    const test = harness({ scope: scoped.scope });
+
+    test.link.receive(request());
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.invoke).not.toHaveBeenCalled();
+    expect(test.posted[0]).toMatchObject({ kind: "search.page.failed", reason: "refused" });
+  });
+
+  it("refuses a widening with no host permission and changes nothing", async () => {
+    const scoped = scopeHarness();
+    const test = harness({ scope: scoped.scope });
+
+    test.link.receive(request({ allAgents: true }));
+
+    expect(test.invoke).not.toHaveBeenCalled();
+    expect(test.posted[0]).toMatchObject({ kind: "search.page.failed", reason: "refused" });
+
+    // The policy itself reports the missing grant, and the scope is unchanged.
+    const outcome = await scoped.scope.policy.widen({ kind: "every-agent" });
+
+    expect(outcome.status).toBe("refused");
+
+    if (outcome.status === "refused") {
+      expect(outcome.reason).toBe("permission-unknown");
+      expect(outcome.message.length).toBeGreaterThan(0);
+    }
+
+    expect(scoped.scope.policy.current()).toEqual({ kind: "single", agentId: PAIR.agentId });
+  });
+
+  it("keeps the panel's own agent for a search that states no widening", async () => {
+    const scoped = scopeHarness();
+    const test = harness({ scope: scoped.scope });
+
+    test.link.receive(request());
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.calls[0]).toMatchObject({
+      runtime: { agent_id: PAIR.agentId, conversation_id: PAIR.conversationId },
+    });
+    expect(test.posted[0]).toMatchObject({ kind: "search.page.result" });
+  });
+});
+
+describe("opening through the scope gate", () => {
+  it("opens a row only after the gate proves it", async () => {
+    const scoped = scopeHarness();
+    // Production hands both; the policy's gate holds the opener that may run.
+    const documentOpener = vi.fn((): SearchPageOpenResult => ({ status: "opened" }));
+    const test = harness({ scope: scoped.scope, openHit: documentOpener });
+
+    test.link.receive(request());
+    await vi.waitFor(() => expect(test.posted).toHaveLength(1));
+
+    test.posted.length = 0;
+    test.link.receive(open());
+
+    await vi.waitFor(() => {
+      expect(scoped.opened).toHaveBeenCalledTimes(1);
+    });
+
+    expect(scoped.opened).toHaveBeenCalledWith({
+      agentId: PAIR.agentId,
+      conversationId: PAIR.conversationId,
+      messageId: "message-1",
+    });
+    expect(documentOpener).not.toHaveBeenCalled();
+    expect(test.posted).toHaveLength(0);
+  });
+
+  it("refuses an open before any search settled in this document", async () => {
+    const scoped = scopeHarness();
+    const test = harness({ scope: scoped.scope });
+
+    test.link.receive(open());
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(scoped.opened).not.toHaveBeenCalled();
+    expect(test.posted[0]).toMatchObject({ kind: "search.page.failed", reason: "error" });
+  });
+
+  it("refuses an open whose scope moved after the search settled", async () => {
+    const scoped = scopeHarness();
+    const documentOpener = vi.fn((): SearchPageOpenResult => ({ status: "opened" }));
+    const test = harness({ scope: scoped.scope, openHit: documentOpener });
+
+    test.link.receive(request());
+    await vi.waitFor(() => expect(test.posted).toHaveLength(1));
+
+    scoped.bind({ agentId: "agent-b", conversationId: PAIR.conversationId });
+
+    test.posted.length = 0;
+    test.link.receive(open());
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    // The row was proved against a scope this window no longer has; the committed
+    // opener is never called for it.
+    expect(scoped.opened).not.toHaveBeenCalled();
+    expect(documentOpener).not.toHaveBeenCalled();
+    expect(test.posted[0]).toMatchObject({ kind: "search.page.failed" });
+  });
+
+  it("refuses a row outside the scope the search ran under", async () => {
+    const scoped = scopeHarness();
+    const documentOpener = vi.fn((): SearchPageOpenResult => ({ status: "opened" }));
+    const test = harness({ scope: scoped.scope, openHit: documentOpener });
+
+    test.link.receive(request());
+    await vi.waitFor(() => expect(test.posted).toHaveLength(1));
+
+    test.posted.length = 0;
+    test.link.receive(open({ agentId: "agent-b", messageId: "message-2" }));
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(scoped.opened).not.toHaveBeenCalled();
+    expect(documentOpener).not.toHaveBeenCalled();
+    expect((test.posted[0]?.["message"] as string).length).toBeGreaterThan(0);
   });
 });
