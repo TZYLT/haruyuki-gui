@@ -28,6 +28,9 @@ exists for it yet.
 
 ### Added
 
+- **Desktop autostart switch.** Settings offers a per-home autostart switch for
+  the scheduled-task launcher. The switch shows the state it read back, and a
+  registration the system refuses is reported in the system's own words.
 - **Desktop domain pages read from the engine.** Search, Memory, Topics, Schedule
   and Dream mount in the Desktop window and read through the main process; a
   missing claim shows a failure instead of an empty page.
