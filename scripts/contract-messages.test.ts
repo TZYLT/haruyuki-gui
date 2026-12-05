@@ -3,7 +3,7 @@
  * inbound accepted set and the two-direction `file_ops` case.
  *
  * The locked counts are asserted against the real read-only engine mirror at
- * `_research/haruyuki` (v0.7.0 @ e89ca649), because 134 union members, 131
+ * `_research/haruyuki` (v0.7.0 @ 1edf5e8c), because 144 union members, 131
  * OR-chain items and 136 wire records are locked facts, not fixture choices. A
  * missing mirror skips those suites instead of failing: the mirror is not
  * committed and a clean clone must stay green.
@@ -78,15 +78,15 @@ beforeAll(() => {
 });
 
 describeWithEngine("extract-messages: the WsProtocolMessage union", () => {
-  it("reads 134 union members and keeps every raw member reference", () => {
+  it("reads 144 union members and keeps every raw member reference", () => {
     expect(result.union.name).toBe(MESSAGE_UNION);
-    expect(result.counts.unionMembers).toBe(134);
-    expect(result.union.refs).toHaveLength(134);
+    expect(result.counts.unionMembers).toBe(144);
+    expect(result.union.refs).toHaveLength(144);
   });
 
-  it("reports the union home as protocol_v2.ts:2604", () => {
+  it("reports the union home as protocol_v2.ts:2629", () => {
     expect(result.union.file).toBe(PROTOCOL_TYPES_FILE);
-    expect(result.union.line).toBe(2604);
+    expect(result.union.line).toBe(2629);
   });
 
   it("keeps the namespace member forms in the member references", () => {
@@ -116,9 +116,9 @@ describeWithEngine("extract-messages: the WsProtocolMessage union", () => {
     expect(record.home).toBe("src/types/queue-update-protocol.ts:21");
   });
 
-  it("turns 134 members into 143 wire records by expanding the cron alias", () => {
-    expect(result.counts).toEqual({ unionMembers: 134, wireMessages: 143 });
-    expect(result.messages).toHaveLength(143);
+  it("turns 144 members into 153 wire records by expanding the cron alias", () => {
+    expect(result.counts).toEqual({ unionMembers: 144, wireMessages: 153 });
+    expect(result.messages).toHaveLength(153);
     expect(result.aliases).toHaveLength(1);
     expect(result.aliases[0]).toEqual({
       type: "CronProtocolResponseMessage",
@@ -170,7 +170,7 @@ describeWithEngine("extract-messages: the WsProtocolMessage union", () => {
       "health",
     ]);
     expect(record.type).toBe("InputAcceptedResponseMessage");
-    expect(record.home).toBe("src/types/protocol_v2.ts:759");
+    expect(record.home).toBe("src/types/protocol_v2.ts:774");
     expect(record.shapeFingerprint).toMatch(/^[0-9a-f]{12}$/);
     expect(record.health).toBe("ok");
     expect(Object.hasOwn(record, "inbound")).toBe(false);
@@ -279,17 +279,17 @@ describeWithEngine("extract-messages: the WsProtocolMessage union", () => {
 });
 
 describeWithEngine("extract-messages: the inbound accepted set", () => {
-  it("reads 131 OR-chain items out of parseServerMessage", () => {
+  it("reads 141 OR-chain items out of parseServerMessage", () => {
     expect(result.inbound.file).toBe(INBOUND_FILE);
     expect(result.inbound.function).toBe(INBOUND_FUNCTION);
-    expect(result.inbound.guardCount).toBe(131);
-    expect(result.inbound.items).toHaveLength(131);
+    expect(result.inbound.guardCount).toBe(141);
+    expect(result.inbound.items).toHaveLength(141);
   });
 
-  it("accepts 131 distinct wires, deduplicated and sorted", () => {
+  it("accepts 141 distinct wires, deduplicated and sorted", () => {
     const accepted = result.inbound.accepted;
 
-    expect(accepted).toHaveLength(131);
+    expect(accepted).toHaveLength(141);
     expect(accepted).toEqual([...accepted].sort());
     expect(new Set(accepted).size).toBe(accepted.length);
     expect(new Set(result.inbound.items.map((/** @type {object} */ item) => item.wire))).toEqual(
@@ -358,7 +358,7 @@ describeWithEngine("extract-messages: guard lookup through the real index", () =
       ok: true,
       type: "InputCommand",
       wire: "input",
-      home: "src/types/protocol_v2.ts:751",
+      home: "src/types/protocol_v2.ts:766",
     });
     expect(lookupGuardType(index, "isNoSuchCommand", PROTOCOL_TYPES_FILE)).toMatchObject({
       ok: false,

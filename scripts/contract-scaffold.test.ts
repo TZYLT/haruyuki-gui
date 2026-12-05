@@ -5,8 +5,8 @@
  * Two kinds of suite live here:
  *
  *   - engine-bound suites read the real read-only engine mirror at
- *     `_research/haruyuki` (v0.7.0 @ e89ca649), because the union member counts
- *     are locked facts, not fixture choices: `WsProtocolCommand` has 122 members
+ *     `_research/haruyuki` (v0.7.0 @ 1edf5e8c), because the union member counts
+ *     are locked facts, not fixture choices: `WsProtocolCommand` has 132 members
  *     and `WsProtocolMessage` has 134.
  *   - synthetic suites only use strings, the committed
  *     `fixtures/contract/mini-engine` tree or a temp copy of it.
@@ -108,8 +108,8 @@ function withTempEngine(files: Record<string, string>, body: (engineRoot: string
 
 describeWithEngine("scan.mjs: union indexing on the pinned engine source", () => {
   it("indexes every production file under src/types", () => {
-    expect(index.stats.files).toBe(38);
-    expect(listTypeFiles(ENGINE_ROOT)).toHaveLength(38);
+    expect(index.stats.files).toBe(41);
+    expect(listTypeFiles(ENGINE_ROOT)).toHaveLength(41);
     expect(index.files).toContain(PROTOCOL_V2);
   });
 
@@ -120,22 +120,22 @@ describeWithEngine("scan.mjs: union indexing on the pinned engine source", () =>
     expect(files.filter((file) => /\.(test|spec)\.ts$/.test(file))).toEqual([]);
   });
 
-  it("reads 122 members from WsProtocolCommand", () => {
+  it("reads 132 members from WsProtocolCommand", () => {
     const union = index.resolveUnion(COMMAND_UNION, PROTOCOL_V2);
 
     expect(union.ok, JSON.stringify(union)).toBe(true);
-    expect(union.members).toHaveLength(122);
+    expect(union.members).toHaveLength(132);
 
     const unresolved = union.members.filter((/** @type {object} */ member) => !member.ok);
 
     expect(unresolved, JSON.stringify(unresolved)).toHaveLength(0);
   });
 
-  it("reads 134 members from WsProtocolMessage", () => {
+  it("reads 144 members from WsProtocolMessage", () => {
     const union = index.resolveUnion(MESSAGE_UNION, PROTOCOL_V2);
 
     expect(union.ok, JSON.stringify(union)).toBe(true);
-    expect(union.members).toHaveLength(134);
+    expect(union.members).toHaveLength(144);
 
     const refs = union.members.map((/** @type {object} */ member) => member.ref);
 
@@ -167,7 +167,7 @@ describeWithEngine("scan.mjs: resolving one type reference", () => {
     expect(result.ok, JSON.stringify(result)).toBe(true);
     expect(result.how).toBe("local");
     expect(result.entry.file).toBe(PROTOCOL_V2);
-    expect(result.entry.line).toBe(1631);
+    expect(result.entry.line).toBe(1646);
     expect(result.entry.typeLiteral).toBe("agent_list");
     expect(result.entry.fields.length).toBeGreaterThan(0);
     expect(result.entry.fields.map((/** @type {object} */ field) => field.name)).toContain(
