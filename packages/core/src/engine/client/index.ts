@@ -314,6 +314,56 @@ export type {
 } from "./recall-settings";
 
 /**
+ * The vector index's stored settings: config, device, connection and profiles.
+ *
+ * Nine actions cover the nine registered capabilities the index lifecycle does
+ * not touch. Every write ends in the read-back it reports, and the payload shapes
+ * with their decoders live in their own module beside them.
+ */
+export { createEmbeddingSettingsActions } from "./embedding-settings";
+export type {
+  EmbeddingCommandPort,
+  EmbeddingConfigReading,
+  EmbeddingConfigWriteReading,
+  EmbeddingConnectPatch,
+  EmbeddingConnectReading,
+  EmbeddingDeleteReading,
+  EmbeddingDeleteRequest,
+  EmbeddingFailure,
+  EmbeddingFailureReason,
+  EmbeddingProfileDeleteScope,
+  EmbeddingProfileTarget,
+  EmbeddingResult,
+  EmbeddingScope,
+  EmbeddingSelectReading,
+  EmbeddingSettingsActions,
+  EmbeddingTestReading,
+} from "./embedding-settings";
+export {
+  decodeEmbeddingConfig,
+  decodeEmbeddingConfigRows,
+  decodeEmbeddingDevice,
+  decodeEmbeddingProfiles,
+  decodeEndpoint,
+  readBackend,
+  readEndpointKind,
+} from "./embedding-settings-codec";
+export type {
+  EmbeddingBackend,
+  EmbeddingCalibration,
+  EmbeddingConfig,
+  EmbeddingConfigRow,
+  EmbeddingDecodeProblem,
+  EmbeddingDecoded,
+  EmbeddingDevice,
+  EmbeddingEndpoint,
+  EmbeddingEndpointKind,
+  EmbeddingGpuRole,
+  EmbeddingProfile,
+  EmbeddingQuantization,
+} from "./embedding-settings-codec";
+
+/**
  * The recall data plane: the status vocabulary and decoder, the pure state
  * machine, and the transport-bound actions.
  *
