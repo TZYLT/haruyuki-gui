@@ -41,6 +41,8 @@
 import {
   conversationCommandScopeKey,
   type ConversationCommandTransport,
+  type DomainAction,
+  type DomainActionCatalog,
   type ReloadCommandResult,
 } from "@haruyuki/ui";
 
@@ -106,6 +108,52 @@ export function sectionOf(
 /** @param section one contribution @returns whether it can answer a run at all */
 function hasRun(section: PaneCommandSection): boolean {
   return section.run !== undefined;
+}
+
+/** What one typed domain action needs from the pane that runs it. */
+export interface DomainActionSectionOptions {
+  /** The actions this domain declares, as the shared catalogue built them. */
+  readonly catalog: DomainActionCatalog;
+  /**
+   * Run one declared action for this pane.
+   *
+   * The caller owns the transport, so a family that needs the pane's claim (an
+   * engine write, a mod command) reads it here, exactly as it does when it
+   * supplies its own section. The four binding facts the receipt key is composed
+   * from stay with the slot: a domain that is handed this section cannot file a
+   * command under a second spelling of the same binding.
+   *
+   * @param action the typed action the path resolved to
+   * @param args everything the reader typed after the path
+   * @returns what the action came to
+   */
+  readonly run: (action: DomainAction, args: string) => Promise<ReloadCommandResult>;
+}
+
+/**
+ * Turn one domain's typed actions into the section its pane reads.
+ *
+ * This is the one line a domain contributes on this shell: declare its actions
+ * through the shared catalogue, hand the runner over, and the slot advertises
+ * exactly the paths the catalogue carries. A path the catalogue does not declare
+ * is refused here rather than passed to a runner that never advertised it.
+ *
+ * @param options the domain's catalogue and its runner
+ * @returns the section to hand {@link composePaneCommands}
+ */
+export function domainActionSection(options: DomainActionSectionOptions): PaneCommandSection {
+  return {
+    supports: (path: string): boolean => options.catalog.has(path),
+    run: (path: string, args: string): Promise<ReloadCommandResult> => {
+      const action = options.catalog.get(path);
+
+      // Not reachable through `supports`, but a page may still ask: the same
+      // refusal the slot composes for a path nobody claimed, not a throw.
+      if (action === undefined) return Promise.resolve({ kind: "refused", reason: null });
+
+      return options.run(action, args);
+    },
+  };
 }
 
 /**
