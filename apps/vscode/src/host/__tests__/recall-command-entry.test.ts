@@ -11,7 +11,9 @@
  * The child is a fake: no host starts and no engine answers. What the cases
  * assert is that a message the page may carry reaches the recall action the
  * reader asked for, on the pair the message named, and that the three display
- * states are the ones the shared classifier derives.
+ * states are the ones the shared classifier derives. The words are the passive
+ * recall family, so the capabilities named here are `the lexical settings capabilities` and the
+ * vector index's config read -- never `settings.getRecallStatus`.
  */
 
 import { describe, expect, it } from "vitest";
@@ -41,8 +43,8 @@ const SCOPE: PanelCommandScope = {
   origin: { homeId: HOME, connectionGeneration: String(GENERATION) },
 };
 
-/** The resolved settings a status reply carries. */
-const SETTINGS = {
+/** The vector index's resolved config, as its own config verb answers it. */
+const VECTOR = {
   enabled: false,
   backend: "builtin",
   model: "mock-embedding-v1",
@@ -59,23 +61,32 @@ const SETTINGS = {
   keep_spaces: 2,
 } as const;
 
-/** A successful status answer for an agent with nothing built. */
-const STATUS: CommandReply = {
+/** The ten lexical values the engine resolves, with passive recall off. */
+const LEXICAL = {
+  enabled: false,
+  timeoutMs: 1500,
+  dedupTurns: 10,
+  limit: 3,
+  excerptCharacters: 400,
+  totalCharacters: 1600,
+  minScoreRatio: 0.3,
+  diversity: "none",
+  excerptLines: 2,
+  display: "summary",
+} as const;
+
+/** A successful `settings.getRecallSettings` answer. */
+const SETTINGS: CommandReply = {
   ok: true,
   completion: "answered",
-  data: {
-    success: true,
-    status: {
-      enabled: false,
-      ready: false,
-      settings: SETTINGS,
-      space: null,
-      calibration: null,
-      build: null,
-      egress: false,
-      failure: null,
-    },
-  },
+  data: { success: true, settings: LEXICAL },
+};
+
+/** A successful vector-index config read, which the status receipt appends. */
+const VECTOR_CONFIG: CommandReply = {
+  ok: true,
+  completion: "answered",
+  data: { success: true, settings: VECTOR, keys: [] },
 };
 
 /** The fake child and the chain the activation composes. */
@@ -137,25 +148,32 @@ async function displayOf(
 }
 
 describe("a recall ask through the panel channel", () => {
-  it("reaches the status read and draws its receipt", async () => {
-    const { chain, invocations } = chainOf([STATUS]);
+  it("reaches the lexical status read and draws its receipt", async () => {
+    const { chain, invocations } = chainOf([SETTINGS, VECTOR_CONFIG]);
     const display = await displayOf(chain, "recall status");
 
-    expect(invocations.map((entry) => entry.call.capability)).toEqual(["settings.getRecallStatus"]);
+    expect(invocations.map((entry) => entry.call.capability)).toEqual([
+      "settings.getRecallSettings",
+      "settings.getRecallConfig",
+    ]);
 
     expect(display).toMatchObject({ kind: "completed" });
     if (display?.kind !== "completed") throw new Error("the read was not completed");
 
     expect(display.output).toContain(`recall status for ${AGENT}/${CONVERSATION}`);
-    expect(display.output).toContain("vector recall is off");
-    expect(display.output).toContain("index space: none reported");
+    expect(display.output).toContain("passive recall is off");
+    // The vector index's own status is a different read, and this word is not it.
+    expect(display.output).not.toContain("index space");
+    expect(invocations.map((entry) => entry.call.capability)).not.toContain(
+      "settings.getRecallStatus",
+    );
   });
 
   it("carries the memory spelling to the same action", async () => {
-    const { chain, invocations } = chainOf([STATUS]);
+    const { chain, invocations } = chainOf([SETTINGS, VECTOR_CONFIG]);
     const display = await displayOf(chain, "memory recall status");
 
-    expect(invocations).toHaveLength(1);
+    expect(invocations).toHaveLength(2);
     expect(display).toMatchObject({ kind: "completed" });
   });
 
@@ -180,10 +198,31 @@ describe("a recall ask through the panel channel", () => {
     expect(display).toEqual({ kind: "unknown" });
   });
 
+  it("asks for the lexical switch, never the vector index's", async () => {
+    const { chain, invocations } = chainOf([
+      { ok: true, completion: "answered", data: { success: true, settings: LEXICAL } },
+      SETTINGS,
+      SETTINGS,
+      VECTOR_CONFIG,
+    ]);
+    const display = await displayOf(chain, "recall on");
+
+    expect(display).toMatchObject({ kind: "completed" });
+    expect(invocations[0]?.call.capability).toBe("settings.setRecallSettings");
+    expect(invocations[0]?.call.body).toEqual({ patch: { enabled: true } });
+    expect(invocations.map((entry) => entry.call.capability)).not.toContain(
+      "settings.enableRecall",
+    );
+  });
+
   it("refuses a recall path the whitelist does not carry", async () => {
     const { chain, invocations } = chainOf([]);
 
-    expect(await displayOf(chain, "recall now")).toBeNull();
+    // The vector index's own words are not recalled by this dispatcher and the
+    // panel's declaration table does not list them, so the whitelist refuses them
+    // before any dispatcher runs.
+    expect(await displayOf(chain, "recall embedding", "build")).toBeNull();
+    expect(await displayOf(chain, "recall embedding status")).toBeNull();
     expect(invocations).toHaveLength(0);
   });
 });

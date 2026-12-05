@@ -48,10 +48,21 @@ import {
  * - `recall` is a domain owner the activation registers, because its verbs read
  *   the live connection the same way the maintenance verbs do;
  * - `topic` is the second such owner: its verbs rebuild one marker's span through
- *   the shared topic action and write an export through the host's own flow.
+ *   the shared topic action and write an export through the host's own flow;
+ * - `feedback` is the third: its one verb writes a local diagnostics report under
+ *   this extension's own storage, so it is composed with the activation's storage
+ *   root and revealed by the editor's own command.
  */
 export type PanelCommandOwner =
-  "agent" | "session" | "maintenance" | "controller" | "recall" | "topic";
+  | "agent"
+  | "session"
+  | "maintenance"
+  | "controller"
+  | "recall"
+  | "topic"
+  | "feedback"
+  | "dream"
+  | "schedule";
 
 /** One row of the channel's table. */
 export interface PanelCommandAction extends DomainActionEntry {
@@ -144,6 +155,13 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
         page: "settings",
         owner: "maintenance",
       },
+      // The local diagnostics export. It is its own owner because it writes a
+      // file under this extension's storage and reveals that folder through the
+      // editor's own command; the maintenance dispatcher runs engine slash
+      // commands and host records, and the export belongs to neither. The gate is
+      // `write`, the strongest effect it has, which is also how the desktop shell
+      // declares the same path.
+      { action: "feedback", kind: "write", path: "maintenance feedback", owner: "feedback" },
     ],
   },
   {
@@ -157,10 +175,45 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
       { action: "on", kind: "write", path: "recall on", owner: "recall" },
       { action: "off", kind: "write", path: "recall off", owner: "recall" },
       { action: "build", kind: "write", path: "recall build", owner: "recall" },
+      { action: "config", kind: "read", path: "recall config", owner: "recall" },
+      { action: "now", kind: "read", path: "recall now", owner: "recall" },
       { action: "memory-status", kind: "read", path: "memory recall status", owner: "recall" },
       { action: "memory-on", kind: "write", path: "memory recall on", owner: "recall" },
       { action: "memory-off", kind: "write", path: "memory recall off", owner: "recall" },
       { action: "memory-build", kind: "write", path: "memory recall build", owner: "recall" },
+      { action: "memory-config", kind: "read", path: "memory recall config", owner: "recall" },
+      { action: "memory-now", kind: "read", path: "memory recall now", owner: "recall" },
+    ],
+  },
+  {
+    // The dream words the panel runs. The page verbs are the ones already wired
+    // over the dream route; `status`, `notes` and the two queue mutations read
+    // the same route, and the hub is a usage answer.
+    domain: "dream",
+    actions: [
+      { action: "status", kind: "read", path: "dream status", owner: "dream" },
+      { action: "run", kind: "write", path: "dream run", owner: "dream" },
+      { action: "on", kind: "write", path: "dream on", owner: "dream" },
+      { action: "off", kind: "write", path: "dream off", owner: "dream" },
+      { action: "note", kind: "write", path: "dream note", owner: "dream" },
+      { action: "note-remove", kind: "write", path: "dream note remove", owner: "dream" },
+      { action: "notes", kind: "read", path: "dream notes", owner: "dream" },
+    ],
+  },
+  {
+    // The schedule words. `logs` reads the history of one run, the four writes
+    // change one task, and the hub is a usage answer.
+    domain: "schedule",
+    actions: [
+      { action: "hub", kind: "read", path: "schedule", owner: "schedule" },
+      { action: "list", kind: "read", path: "schedule list", owner: "schedule" },
+      { action: "show", kind: "read", path: "schedule show", owner: "schedule" },
+      { action: "add", kind: "write", path: "schedule add", owner: "schedule" },
+      { action: "run", kind: "write", path: "schedule run", owner: "schedule" },
+      { action: "pause", kind: "write", path: "schedule pause", owner: "schedule" },
+      { action: "resume", kind: "write", path: "schedule resume", owner: "schedule" },
+      { action: "delete", kind: "write", path: "schedule delete", owner: "schedule" },
+      { action: "logs", kind: "read", path: "schedule logs", owner: "schedule" },
     ],
   },
   {

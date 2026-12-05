@@ -1,50 +1,64 @@
 /**
- * The panel's recall commands: the four words the engine backs, bound to the
- * extension host's live connection and to the shared recall actions.
+ * The panel's recall commands: the lexical words the engine backs, bound to the
+ * extension host's live connection and to the shared passive-recall actions.
+ *
+ * Why the words are the lexical family
+ *   The terminal's `/recall` is *passive* recall: the switch and the ten scalar
+ *   knobs a real turn consults, read and written through the passive-recall read and
+ *   write verbs, with the engine's dry run as the `now` word. The vector
+ *   index is a different feature with its own status, switch and build
+ *   (the vector index's capabilities), reached by `/recall embedding`; nothing here may present
+ *   one as the other. `weight` and `depth` are printed beside the ten values
+ *   because the terminal prints them too, but they belong to the index: this
+ *   dispatcher reads them from the index's config verb and never writes them.
  *
  * Why the verbs are not re-implemented
- *   The status decode, the argument validation and the shape of each answer
- *   already live in the shared recall action module, which the child's settings
- *   host mounts for the settings page. This module chooses a path, stamps the
- *   live scope and turns one answer into the panel's reply vocabulary; it owns no
- *   decision of its own, so a command and the settings page cannot disagree
- *   about what the engine reported.
- *
- * Why the target is read at run time
- *   A panel names the pair it shows, never a home or a generation: the panel
- *   channel already checked that pair against the document's own binding, and
- *   the activation is the host's fact. The home is therefore read when the
- *   request is composed, and a page stamped under an activation this host no
- *   longer serves is refused instead of written into the new one.
+ *   The request, the readback and the failure classification already live in the
+ *   shared action module, which the settings page mounts. This module chooses a
+ *   path, stamps the live scope and turns one answer into the panel's reply
+ *   vocabulary; it owns no decision of its own, so a command and a settings page
+ *   cannot disagree about what the engine reported.
  *
  * Why every write ends in a read
- *   The engine's answer to a switch, a build or a cancel says what the request
- *   did, never what the index looks like afterwards, and a cancel is answered
- *   before the build stops. Each receipt therefore ends with a status read, and
- *   a failed read is reported as such. Nothing here says an index is ready or
- *   indexed: only the engine's status rows say that.
+ *   The engine's answer to a switch or a settings patch is a receipt. The shared
+ *   action reads the settings back after the write and hands out that readback as
+ *   the value, and this module prints the readback — never the request — as the
+ *   new state. Nothing here says "applied" before it has been read.
+ *
+ * Why `/recall build` refuses instead of sending a build
+ *   The engine answers a build-capability request, but the frozen contract has no
+ *   capability row for it, so a client cannot address it at all. Sending the
+ *   vector index's own build instead would build a different index and
+ *   look like success; the refusal therefore names the missing row.
  *
  * Why an unknown answer is not a refusal
  *   A timeout, a link that closed in flight, an answer that decoded into
  *   nothing attributable: this side reports them as unknown, so the page keeps
- *   the reader's line and invites a status read rather than a blind retry.
+ *   the reader's line and invites a read rather than a blind retry.
  */
 
 import {
-  createRecallSettingsActions,
-  type CommandReply,
-  type CommandCall,
-  type RecallCommandPort,
-  type RecallIndexStatus,
-  type RecallSettingsActions,
-  type RecallSettingsFailure,
-  type RecallSettingsResult,
+  createEmbeddingSettingsActions,
+  createPassiveRecall,
+  PASSIVE_RECALL_DISPLAYS,
+  PASSIVE_RECALL_DIVERSITIES,
+  readPassiveRecallQuery,
+  readPassiveRecallPatch,
+} from "@haruyuki/core";
+import type {
+  CommandReply,
+  CommandCall,
+  PassiveRecallNowReading,
+  PassiveRecallPatch,
+  PassiveRecallSnapshot,
+  RecallCommandPort,
+  RecallScope,
 } from "@haruyuki/core";
 
 import type { PanelCommandDispatch, PanelCommandScope } from "../shared/panel-command-messages.js";
 import type { AgentCommandSource } from "./agent-command-owner.js";
 
-/** The canonical paths, in the spellings the command tree declares. */
+/** The canonical paths the panel's table carries today. */
 export const RECALL_COMMAND_PATHS = Object.freeze({
   status: "recall status",
   on: "recall on",
@@ -56,23 +70,44 @@ export const RECALL_COMMAND_PATHS = Object.freeze({
   memoryBuild: "memory recall build",
 } as const);
 
+/**
+ * The two lexical words the panel's table does not carry yet.
+ *
+ * They are declared here so the dispatcher is complete and testable, and kept out
+ * of {@link RECALL_COMMAND_ACTION_PATHS} because that list is compared with the
+ * panel's own declaration table: a path this module claims but the table omits
+ * would be refused before any dispatcher saw it. Adding the four rows
+ * (`recall config`, `recall now` and their `memory recall` spellings) to that
+ * table is what makes these reachable; nothing in this module changes.
+ */
+export const RECALL_LEXICAL_PATHS = Object.freeze({
+  config: "recall config",
+  now: "recall now",
+  memoryConfig: "memory recall config",
+  memoryNow: "memory recall now",
+} as const);
+
 /** The one action each path carries. */
-type RecallCommandVerb = "status" | "on" | "off" | "build";
+type RecallCommandVerb = "status" | "on" | "off" | "config" | "now" | "build";
 
 /** Every canonical path this dispatcher carries, by verb. */
 const VERB_BY_PATH: ReadonlyMap<string, RecallCommandVerb> = new Map(
-  Object.entries(RECALL_COMMAND_PATHS).map(([key, path]) => [
-    path,
-    (key.startsWith("memory")
-      ? key.slice("memory".length).toLowerCase()
-      : key) as RecallCommandVerb,
-  ]),
+  [...Object.entries(RECALL_COMMAND_PATHS), ...Object.entries(RECALL_LEXICAL_PATHS)].map(
+    ([key, path]) => {
+      const bare = key.startsWith("memory")
+        ? key.slice("memory".length).toLowerCase()
+        : key.toLowerCase();
+
+      return [path, bare as RecallCommandVerb];
+    },
+  ),
 );
 
 /** The paths the panel's whitelist must carry for these commands to arrive. */
-export const RECALL_COMMAND_ACTION_PATHS: readonly string[] = Object.freeze(
-  Object.values(RECALL_COMMAND_PATHS),
-);
+export const RECALL_COMMAND_ACTION_PATHS: readonly string[] = Object.freeze([
+  ...Object.values(RECALL_COMMAND_PATHS),
+  ...Object.values(RECALL_LEXICAL_PATHS),
+]);
 
 /**
  * @param path a canonical tree path
@@ -99,145 +134,365 @@ export interface RecallCommandDispatch extends PanelCommandDispatch {
   handles(path: string): boolean;
 }
 
-/**
- * The engine's own reading, in one line per fact it reported.
- *
- * @param status the decoded status the shared action returned
- * @returns the receipt body, always stating what the read found
- */
-export function recallStatusLine(status: RecallIndexStatus): string {
+/* Copy ---------------------------------------------------------------------- */
+
+/** The ten keys `/recall config` prints, in the engine's own order. */
+export const RECALL_CONFIG_KEYS = [
+  "timeout",
+  "dedup",
+  "limit",
+  "excerpt",
+  "chars",
+  "ratio",
+  "diversity",
+  "display",
+  "weight",
+  "depth",
+] as const;
+
+/** One tuning key. */
+export type RecallConfigKey = (typeof RECALL_CONFIG_KEYS)[number];
+
+/** The eight keys the lexical settings verb owns. */
+const WRITABLE_KEYS = new Set<RecallConfigKey>([
+  "timeout",
+  "dedup",
+  "limit",
+  "excerpt",
+  "chars",
+  "ratio",
+  "diversity",
+  "display",
+]);
+
+/** The two keys the vector index owns; this family only reads them. */
+const VECTOR_KEYS = new Set<RecallConfigKey>(["weight", "depth"]);
+
+/** The vector index's two knobs, as the index's own config read reports them. */
+export interface RecallVectorKnobs {
+  readonly enabled: boolean;
+  readonly weight: number;
+  readonly candidateDepth: number;
+}
+
+/** What the panel prints for one scoped read. */
+interface RecallReading {
+  readonly snapshot: PassiveRecallSnapshot;
+  readonly vector: RecallVectorKnobs | null;
+  readonly vectorUnavailable: string | null;
+}
+
+/** One line per scalar, plus the two the vector index owns. */
+export function recallSettingsLines(reading: RecallReading): string[] {
+  const { snapshot } = reading;
   const lines = [
-    `vector recall is ${status.enabled ? "on" : "off"}; ${
-      status.ready ? "ready for queries" : "not ready for queries"
-    }; backend ${status.backend}, model ${status.model}`,
+    `  switch ${snapshot.enabled ? "on" : "off"} · timeout ${
+      snapshot.timeoutMs === 0 ? "none" : `${snapshot.timeoutMs}ms`
+    } · dedup ${snapshot.dedupTurns} turns · limit ${snapshot.limit}`,
+    `  excerpt ${snapshot.excerptCharacters}/${snapshot.totalCharacters} chars · ${snapshot.excerptLines} lines around a hit · ratio ${snapshot.minScoreRatio}`,
+    `  diversity ${snapshot.diversity} · display ${snapshot.display}`,
   ];
 
-  if (status.space === null) {
-    lines.push("index space: none reported for this agent");
-  } else {
+  if (reading.vector !== null) {
+    const vector = reading.vector;
     lines.push(
-      `index space: ${status.space.model}, ${String(status.space.chunks)} chunks from ${String(
-        status.space.conversations,
-      )} conversations, coverage ${String(status.space.coverage)}, built ${
-        status.space.builtAt ?? "at an unreported time"
-      }`,
+      `  weight ${vector.weight} · depth ${vector.candidateDepth} (vector index ${
+        vector.enabled ? "on" : "off"
+      }; owned by the vector index, not by the lexical settings)`,
     );
+  } else if (reading.vectorUnavailable !== null) {
+    lines.push(`  ${reading.vectorUnavailable}`);
   }
 
-  if (status.build === null) {
-    lines.push("build: none reported for this agent");
-  } else {
-    const failure = status.build.error === null ? "" : `: ${String(status.build.error)}`;
-
-    lines.push(
-      `build: ${status.build.state}, ${String(status.build.processedChunks)}/${String(
-        status.build.totalChunks,
-      )} chunks${failure}`,
-    );
-  }
-
-  if (status.failure !== null) lines.push(`engine failure: ${status.failure}`);
-  if (status.egress) lines.push("query text leaves this machine: the endpoint is not local");
-
-  return lines.join("\n");
+  return lines;
 }
 
 /**
  * The receipt for `/recall status`.
  *
- * @param status the decoded status
+ * The terminal's status word also reports the trip breaker, the consecutive
+ * failure count, the last decision and the transcript-index coverage. Those come
+ * from the in-process runtime and the local corpus, and the lexical settings read
+ * carries none of them: the receipt says what it read and does not invent the
+ * rest.
+ *
+ * @param reading the lexical values and the index's two knobs
  * @param scope the agent and conversation the read was filed under
  * @returns the receipt the input area draws
  */
-export function recallStatusReceipt(status: RecallIndexStatus, scope: string): string {
-  return `recall status for ${scope}\n${recallStatusLine(status)}`;
-}
-
-/** The status read that follows a write, or the sentence saying it failed. */
-function afterWrite(reread: RecallSettingsResult<RecallIndexStatus>): string {
-  return reread.ok
-    ? `status after the write:\n${recallStatusLine(reread.value)}`
-    : `the status could not be read back after the write: ${reread.error.message}\nRun /recall status to read it again.`;
+export function recallStatusReceipt(reading: RecallReading, scope: string): string {
+  return [
+    `recall status for ${scope}: passive recall is ${reading.snapshot.enabled ? "on" : "off"}`,
+    ...recallSettingsLines(reading),
+    "  the terminal's status word also reports the breaker and the transcript-index coverage; the lexical settings read does not carry them",
+  ].join("\n");
 }
 
 /**
- * The receipt for an accepted switch.
+ * The receipt for `/recall on` and `/recall off`.
  *
  * @param path the canonical path the reader typed
- * @param started whether the engine reported that a first build started
- * @param reason the engine's sentence when it did not
- * @param reread the status read after the write
+ * @param reading the values read back after the write
  * @param scope the agent and conversation the write was filed under
  * @returns the receipt the input area draws
  */
-export function recallSwitchReceipt(
+export function recallSwitchReceipt(path: string, reading: RecallReading, scope: string): string {
+  return [
+    `${path} for ${scope}: the engine accepted the write; the readback is passive recall ${
+      reading.snapshot.enabled ? "on" : "off"
+    }`,
+    ...recallSettingsLines(reading),
+  ].join("\n");
+}
+
+/**
+ * The receipt for `/recall config`.
+ *
+ * @param reading the ten lexical values and the index's two knobs
+ * @param scope the agent and conversation the read was filed under
+ * @param key one key to print, or omitted for the table
+ * @returns the receipt the input area draws
+ */
+export function recallConfigReceipt(
+  reading: RecallReading,
+  scope: string,
+  key?: RecallConfigKey,
+): string {
+  const rows = configRows(reading);
+
+  if (key !== undefined) {
+    return [
+      `recall config ${key} for ${scope}: ${rows[key]}`,
+      key === "weight" || key === "depth"
+        ? "  this key belongs to the vector index; the lexical settings write does not accept it"
+        : `  set it with /recall config ${key} <value>`,
+    ].join("\n");
+  }
+
+  return [
+    `recall config for ${scope}`,
+    ...RECALL_CONFIG_KEYS.map((name) => `  ${name.padEnd(10)} ${rows[name]}`),
+    ...(reading.vectorUnavailable === null ? [] : [`  ${reading.vectorUnavailable}`]),
+    "  set one with /recall config <key> <value>; weight and depth are vector-owned and read-only here",
+  ].join("\n");
+}
+
+/** One printable value per tuning key. */
+export function configRows(reading: RecallReading): Record<RecallConfigKey, string> {
+  const { snapshot } = reading;
+  return {
+    timeout: snapshot.timeoutMs === 0 ? "0 ms (no limit)" : `${snapshot.timeoutMs} ms`,
+    dedup: `${snapshot.dedupTurns} turns`,
+    limit: `${snapshot.limit}`,
+    excerpt: `${snapshot.excerptLines} lines`,
+    chars: `${snapshot.excerptCharacters} / ${snapshot.totalCharacters}`,
+    ratio: `${snapshot.minScoreRatio}`,
+    diversity: snapshot.diversity,
+    display: snapshot.display,
+    weight:
+      reading.vector === null
+        ? "not read"
+        : `${reading.vector.weight}${reading.vector.enabled ? "" : " (vector index off)"}`,
+    depth: reading.vector === null ? "not read" : `${reading.vector.candidateDepth}`,
+  };
+}
+
+/** The receipt for one accepted lexical write. */
+export function recallWriteReceipt(
   path: string,
-  started: boolean | null,
-  reason: string | null,
-  reread: RecallSettingsResult<RecallIndexStatus>,
-  scope: string,
-): string {
-  const firstBuild =
-    started === true
-      ? ", and the engine started a first build"
-      : reason === null
-        ? ""
-        : `; no first build started: ${reason}`;
-
-  return [
-    `${path} for ${scope}: the engine accepted the switch${firstBuild}`,
-    afterWrite(reread),
-  ].join("\n");
-}
-
-/**
- * The receipt for an accepted build request.
- *
- * @param reread the status read after the request
- * @param scope the agent and conversation the request was filed under
- * @returns the receipt the input area draws
- */
-export function recallBuildReceipt(
-  reread: RecallSettingsResult<RecallIndexStatus>,
+  label: string,
+  reading: RecallReading,
   scope: string,
 ): string {
   return [
-    `recall build for ${scope}: the engine accepted the request and started a build`,
-    afterWrite(reread),
+    `${path} ${label} for ${scope}: the engine accepted the write; the readback is`,
+    ...recallSettingsLines(reading),
   ].join("\n");
 }
 
+/** Words that make the dry run unmistakable. */
+const DRY_RUN = "dry run: a real turn would inject these passages";
+
 /**
- * The receipt for an accepted cancel request.
+ * The receipt for `/recall now`.
  *
- * The answer deliberately reports no outcome: the engine answers before the
- * build stops, so the read is the only thing that may say whether one is live.
+ * The engine's dry run never writes the dedup window, a reminder or a
+ * transcript, so the receipt states what would be injected rather than what was.
  *
- * @param reread the status read after the request
- * @param scope the agent and conversation the request was filed under
+ * @param reading the engine's verdict and passages
+ * @param scope the agent and conversation the search was filed under
+ * @param query the query the reader typed
  * @returns the receipt the input area draws
  */
-export function recallCancelReceipt(
-  reread: RecallSettingsResult<RecallIndexStatus>,
+export function recallNowReceipt(
+  reading: PassiveRecallNowReading,
   scope: string,
+  query: string,
 ): string {
-  const accepted = `recall build --cancel for ${scope}: the engine accepted the cancel request`;
+  const lines = [
+    `recall now for ${scope}: ${DRY_RUN}`,
+    `  verdict ${reading.status}; ${reading.passages.length} passage${
+      reading.passages.length === 1 ? "" : "s"
+    }${reading.timedOut ? "; the budget cut the search short" : ""}`,
+  ];
 
-  if (!reread.ok) {
-    return `${accepted}\nthe status could not be read back afterwards: ${reread.error.message}\nRun /recall status to see whether a build is still running.`;
+  if (reading.reason !== null) lines.push(`  engine reason: ${reading.reason}`);
+
+  for (const passage of reading.passages) {
+    lines.push(`  — ${passage.source}: ${passage.header}`, `    ${passage.text}`);
   }
 
-  const build = reread.value.build;
-
-  if (build === null) return `${accepted}\nstatus after the request: no build is reported now`;
-  if (build.state === "running" || build.state === "cancelling") {
-    return `${accepted}\nstatus after the request: the build is still running (${String(
-      build.processedChunks,
-    )}/${String(build.totalChunks)} chunks). Run /recall status to read it again.`;
+  if (reading.passages.length === 0) {
+    lines.push("  the engine returned no passage; nothing would be injected");
   }
 
-  return `${accepted}\nstatus after the request: the last build is ${build.state}`;
+  return lines.join("\n");
 }
+
+/**
+ * The refusal `/recall build` answers with.
+ *
+ * The engine has the request; the contract has no capability row for it. Sending
+ * the vector index's build instead would build a different index, so the sentence
+ * names the gap rather than pretending the word is wired.
+ */
+export const RECALL_BUILD_REFUSAL =
+  "recall build: the engine answers a transcript-index build request, but this build wires no action for it, so nothing was sent and no transcript index was built. The vector index's build is a different command (/recall embedding build), and this word does not send it.";
+
+/**
+ * A key's value written through the lexical settings verb.
+ *
+ * @param key one of the ten tuning keys
+ * @param words the words after the key
+ * @returns the patch, or the reason the value was refused
+ */
+export function configPatchOf(
+  key: RecallConfigKey,
+  words: readonly string[],
+):
+  | { readonly ok: true; readonly patch: PassiveRecallPatch; readonly label: string }
+  | { readonly ok: false; readonly detail: string } {
+  if (VECTOR_KEYS.has(key)) {
+    return {
+      ok: false,
+      detail: `${key} belongs to the vector index, and the lexical settings write does not accept it; this build has no wired vector-connect command to write it`,
+    };
+  }
+
+  if (!WRITABLE_KEYS.has(key)) return { ok: false, detail: `unknown recall config key: ${key}` };
+
+  const one = (): string | undefined => (words.length === 1 ? words[0] : undefined);
+  const count = (): number | null => {
+    const value = one();
+    if (value === undefined || !/^\d+$/.test(value)) return null;
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  };
+  const ratio = (): number | null => {
+    const value = one();
+    if (value === undefined) return null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : null;
+  };
+
+  switch (key) {
+    case "timeout": {
+      const value = count();
+      return value === null
+        ? {
+            ok: false,
+            detail: "`/recall config timeout` needs milliseconds, e.g. 1000 (0 = no limit)",
+          }
+        : { ok: true, patch: { timeoutMs: value }, label: "timeout" };
+    }
+    case "dedup": {
+      const value = count();
+      return value === null
+        ? {
+            ok: false,
+            detail: "`/recall config dedup` needs a number of turns, e.g. 10 (0 = no window)",
+          }
+        : { ok: true, patch: { dedupTurns: value }, label: "dedup window" };
+    }
+    case "limit": {
+      const value = count();
+      return value === null
+        ? {
+            ok: false,
+            detail: "`/recall config limit` needs a number of passages, e.g. 3 (0 = none)",
+          }
+        : { ok: true, patch: { limit: value }, label: "limit" };
+    }
+    case "excerpt": {
+      const value = count();
+      return value === null
+        ? {
+            ok: false,
+            detail: "`/recall config excerpt` needs a line count, e.g. 2 (0 = the hit line only)",
+          }
+        : { ok: true, patch: { excerptLines: value }, label: "excerpt lines" };
+    }
+    case "chars": {
+      const per = words.length >= 1 ? Number(words[0]) : Number.NaN;
+      if (!Number.isSafeInteger(per) || per < 0) {
+        return {
+          ok: false,
+          detail: "`/recall config chars` needs a per-passage budget, e.g. 400 [total]",
+        };
+      }
+      if (words.length === 1) {
+        return { ok: true, patch: { excerptCharacters: per }, label: "excerpt characters" };
+      }
+      const total = Number(words[1]);
+      if (words.length > 2 || !Number.isSafeInteger(total) || total < 0) {
+        return {
+          ok: false,
+          detail: "`/recall config chars` takes at most two non-negative numbers",
+        };
+      }
+      return {
+        ok: true,
+        patch: { excerptCharacters: per, totalCharacters: total },
+        label: "character budget",
+      };
+    }
+    case "ratio": {
+      const value = ratio();
+      return value === null
+        ? { ok: false, detail: "`/recall config ratio` needs a number from 0 to 1, e.g. 0.35" }
+        : { ok: true, patch: { minScoreRatio: value }, label: "score ratio" };
+    }
+    case "diversity": {
+      const value = one();
+      const match = PASSIVE_RECALL_DIVERSITIES.find((mode) => mode === value);
+      return match === undefined
+        ? {
+            ok: false,
+            detail: `\`/recall config diversity\` needs one of: ${PASSIVE_RECALL_DIVERSITIES.join(", ")}`,
+          }
+        : { ok: true, patch: { diversity: match }, label: "diversity" };
+    }
+    case "display": {
+      const value = one();
+      const match = PASSIVE_RECALL_DISPLAYS.find((tier) => tier === value);
+      return match === undefined
+        ? {
+            ok: false,
+            detail: `\`/recall config display\` needs one of: ${PASSIVE_RECALL_DISPLAYS.join(", ")}`,
+          }
+        : { ok: true, patch: { display: match }, label: "display" };
+    }
+    default:
+      return { ok: false, detail: `unknown recall config key: ${key}` };
+  }
+}
+
+/** Whether a typed word names a tuning key. */
+export function isRecallConfigKey(value: string | undefined): value is RecallConfigKey {
+  return value !== undefined && (RECALL_CONFIG_KEYS as readonly string[]).includes(value);
+}
+
+/* Sending ------------------------------------------------------------------- */
 
 /** The engine-side codes the command layer adds, mapped onto the client's set. */
 const ENGINE_CODE_OF: Readonly<Record<string, "UNKNOWN_COMMAND" | "REJECTED" | "NOT_CONNECTED">> = {
@@ -261,9 +516,6 @@ const CLIENT_CODES: ReadonlySet<string> = new Set([
 
 /**
  * Read one command-layer failure as the shared action's send answer.
- *
- * The shared module only branches on the code and on the engine's own sentence,
- * so a code it does not know is reported as a rejection rather than made up.
  *
  * @param reply the command layer's failure
  * @returns the send answer the shared action expects
@@ -291,6 +543,8 @@ function sendFailure(reply: Extract<CommandReply, { readonly ok: false }>): {
   };
 }
 
+/* The dispatcher ------------------------------------------------------------ */
+
 /**
  * Build the dispatcher over the workspace runtime.
  *
@@ -302,49 +556,39 @@ export function createRecallCommandDispatch(
 ): RecallCommandDispatch {
   const log = deps.log ?? ((): void => undefined);
 
-  /** Read the status the last command left, and say what it proved. */
-  type ReadAfterWrite = RecallSettingsResult<RecallIndexStatus>;
+  /** The command port for one agent over the live child. */
+  const portFor = (agentId: string): RecallCommandPort => ({
+    agentId,
+    send: async (request) => {
+      const live = deps.source.connection();
+      const body = request.body;
 
-  /** One shared action instance for one agent, over the live child. */
-  const actionsFor = (agentId: string): RecallSettingsActions => {
-    const port: RecallCommandPort = {
-      agentId,
-      send: async (request) => {
-        const live = deps.source.connection();
-        const body = request.body;
-
-        if (typeof body !== "object" || body === null || Array.isArray(body)) {
-          return {
-            ok: false,
-            error: { code: "REJECTED", detail: "the recall request carried no body" },
-          };
-        }
-
-        const call: CommandCall = {
-          capability: request.capability,
-          body: body as Record<string, unknown>,
-          ...(request.runtime === undefined ? {} : { runtime: request.runtime }),
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        return {
+          ok: false,
+          error: { code: "REJECTED", detail: "the recall request carried no body" },
         };
-        const reply = await deps.source.invoke(live.home, call);
+      }
 
-        if (reply.ok) {
-          return reply.completion === "answered"
-            ? { ok: true, data: reply.data, raw: reply }
-            : {
-                ok: false,
-                error: {
-                  code: "TIMEOUT",
-                  detail: "the engine wrote the request but sent no answer",
-                },
-              };
-        }
+      const call: CommandCall = {
+        capability: request.capability,
+        body: body as Record<string, unknown>,
+        ...(request.runtime === undefined ? {} : { runtime: request.runtime }),
+      };
+      const reply = await deps.source.invoke(live.home, call);
 
-        return sendFailure(reply);
-      },
-    };
+      if (reply.ok) {
+        return reply.completion === "answered"
+          ? { ok: true, data: reply.data, raw: reply }
+          : {
+              ok: false,
+              error: { code: "TIMEOUT", detail: "the engine wrote the request but sent no answer" },
+            };
+      }
 
-    return createRecallSettingsActions(port);
-  };
+      return sendFailure(reply);
+    },
+  });
 
   /** The sentence a page stamped under another activation is refused with. */
   const staleReason = (scope: PanelCommandScope): string | null => {
@@ -376,16 +620,17 @@ export function createRecallCommandDispatch(
   });
 
   /** Turn one failed action answer into the panel's reply. */
-  const failureReply = (failure: RecallSettingsFailure): CommandReply => {
-    // A failure classified by the engine client keeps its code: `REJECTED` is an
-    // answer that proves nothing ran, while a timeout or a lost link may have
-    // happened after the write left. The action's own reasons cover the cases
-    // decided before anything was sent.
+  const failureReply = (failure: {
+    readonly reason: string;
+    readonly clientCode?: string | null;
+    readonly message: string;
+    readonly engineText: string | null;
+  }): CommandReply => {
     const notSent =
-      failure.reason === "refused" ||
       failure.reason === "invalid-input" ||
       failure.reason === "scope-mismatch" ||
       failure.reason === "runtime-unavailable" ||
+      failure.reason === "refused" ||
       failure.clientCode === "REJECTED";
 
     return notSent
@@ -403,6 +648,37 @@ export function createRecallCommandDispatch(
         };
   };
 
+  /** Read the lexical values, plus the index's two knobs, for one scope. */
+  const readAll = async (scope: RecallScope): Promise<RecallReading | CommandReply> => {
+    const port = portFor(scope.agentId);
+    const passive = await createPassiveRecall(port).read(scope);
+
+    if (!passive.ok) return failureReply(passive.error);
+
+    const vectorReading = await createEmbeddingSettingsActions(port).readConfig(scope);
+
+    if (!vectorReading.ok) {
+      return {
+        snapshot: passive.value,
+        vector: null,
+        vectorUnavailable: `weight and depth are not shown: the vector index's own config could not be read (${vectorReading.error.message})`,
+      };
+    }
+
+    return {
+      snapshot: passive.value,
+      vector: {
+        enabled: vectorReading.value.config.enabled,
+        weight: vectorReading.value.config.weight,
+        candidateDepth: vectorReading.value.config.candidateDepth,
+      },
+      vectorUnavailable: null,
+    };
+  };
+
+  /** Whether a value is a receipt rather than a reading. */
+  const isReply = (value: RecallReading | CommandReply): value is CommandReply => "ok" in value;
+
   return {
     handles(path: string): boolean {
       return recallCommandVerbOf(path) !== null;
@@ -419,68 +695,106 @@ export function createRecallCommandDispatch(
         };
       }
 
-      const usage = verb === "build" ? `usage: /${path} [--cancel]` : `usage: /${path}`;
       const words = args.trim() === "" ? [] : args.trim().split(/\s+/);
-      const cancel = verb === "build" && words.length === 1 && words[0] === "--cancel";
 
-      if (
-        verb === "build" ? words.length > 1 || (words.length === 1 && !cancel) : words.length > 0
-      ) {
-        return refused(usage);
+      if (verb === "build") {
+        // Nothing is sent: the word has no capability to send. Refusing here is
+        // the whole answer, whether or not the reader typed an argument.
+        return refused(RECALL_BUILD_REFUSAL);
+      }
+
+      const usage =
+        verb === "now"
+          ? `usage: /${path} <query>`
+          : verb === "config"
+            ? `usage: /${path} [<key> [value]]`
+            : `usage: /${path}`;
+
+      if (verb === "status" || verb === "on" || verb === "off") {
+        if (words.length > 0) return refused(usage);
+      } else if (verb === "now") {
+        if (words.length === 0) return refused(usage);
       }
 
       const stale = staleReason(scope);
-
       if (stale !== null) return refused(stale);
 
-      const target = { agentId: scope.agentId, conversationId: scope.conversationId };
+      const target: RecallScope = {
+        agentId: scope.agentId,
+        conversationId: scope.conversationId,
+      };
       const scopeText = `${scope.agentId}/${scope.conversationId}`;
-      const actions = actionsFor(scope.agentId);
-      const readAfterWrite = (): Promise<ReadAfterWrite> => actions.readStatus(target);
 
       log("recall.command", { verb });
 
       if (verb === "status") {
-        const reading = await actions.readStatus(target);
-
-        return reading.ok
-          ? completed(recallStatusReceipt(reading.value, scopeText))
-          : failureReply(reading.error);
+        const reading = await readAll(target);
+        if (isReply(reading)) return reading;
+        return completed(recallStatusReceipt(reading, scopeText));
       }
 
       if (verb === "on" || verb === "off") {
-        const ack = await actions.setEnabled(target, verb === "on");
+        const passive = createPassiveRecall(portFor(target.agentId));
+        const written = await passive.write(target, { enabled: verb === "on" });
 
-        if (!ack.ok) return failureReply(ack.error);
+        if (!written.ok) return failureReply(written.error);
 
-        return completed(
-          recallSwitchReceipt(
-            path,
-            ack.value.buildStarted,
-            ack.value.reason,
-            await readAfterWrite(),
-            scopeText,
-          ),
+        const reading = await readAll(target);
+        if (isReply(reading)) return reading;
+        return completed(recallSwitchReceipt(path, reading, scopeText));
+      }
+
+      if (verb === "now") {
+        const query = readPassiveRecallQuery(words.join(" "));
+        if (!query.ok) return refused(query.error.message);
+
+        const passive = createPassiveRecall(portFor(target.agentId));
+        const reading = await passive.now(target, query.value);
+
+        return reading.ok
+          ? completed(recallNowReceipt(reading.value, scopeText, query.value))
+          : failureReply(reading.error);
+      }
+
+      // `config`: print the table, print one key, or write one of the eight
+      // lexical keys and print the readback.
+      const key = words[0];
+      if (key !== undefined && !isRecallConfigKey(key)) {
+        return refused(
+          `unknown recall config key: ${key}. Keys: ${RECALL_CONFIG_KEYS.join(", ")}.`,
         );
       }
 
-      if (cancel) {
-        const ack = await actions.cancel(target);
-
-        return ack.ok
-          ? completed(recallCancelReceipt(await readAfterWrite(), scopeText))
-          : failureReply(ack.error);
+      if (key !== undefined && words.length === 1) {
+        const reading = await readAll(target);
+        if (isReply(reading)) return reading;
+        return completed(recallConfigReceipt(reading, scopeText, key));
       }
 
-      const ack = await actions.build(target, { full: false });
-
-      if (!ack.ok) return failureReply(ack.error);
-
-      if (!ack.value.started) {
-        return refused(ack.value.reason ?? "the engine declined to start the recall build");
+      if (key === undefined) {
+        const reading = await readAll(target);
+        if (isReply(reading)) return reading;
+        return completed(recallConfigReceipt(reading, scopeText));
       }
 
-      return completed(recallBuildReceipt(await readAfterWrite(), scopeText));
+      const patch = configPatchOf(key, words.slice(1));
+      if (!patch.ok) return refused(patch.detail);
+
+      const typed = readPassiveRecallPatch(patch.patch);
+      if (!typed.ok) return refused(typed.error.message);
+
+      const passive = createPassiveRecall(portFor(target.agentId));
+      const written = await passive.write(target, typed.value);
+
+      if (!written.ok) return failureReply(written.error);
+
+      const reading = await readAll(target);
+      if (isReply(reading)) return reading;
+
+      return completed(
+        recallWriteReceipt(path, `<${key}>`, reading, scopeText) +
+          `\n  ${key} is now ${configRows(reading)[key]}`,
+      );
     },
   };
 }

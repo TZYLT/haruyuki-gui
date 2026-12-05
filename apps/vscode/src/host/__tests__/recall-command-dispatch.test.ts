@@ -3,15 +3,20 @@
  *
  * These cases pin what this dispatcher decides on its own:
  *
- * - the paths it carries: the four engine-backed words in both spellings the tree
- *   declares, and nothing else;
- * - the calls it composes: the shared recall action's capability, the pane's
- *   scope as the runtime scope, and the live home read at run time;
- * - the order of a write: the request first, then the status read;
- * - the reply it answers with: a receipt the input area draws, a refusal that
+ * - **which capability each word sends.** `/recall status`, `on`, `off`,
+ *   `config` and `now` are the passive-recall family: `settings.getRecallSettings`,
+ *   `settings.setRecallSettings` and `settings.recallNow`. No case may reach the vector index's capabilities for
+ *   one of them, because that family is the vector index's and a word that
+ *   crossed over would draw one switch as the other.
+ * - **the order of a write.** The request, then the read that proves it. A
+ *   receipt is never printed as the new state.
+ * - **what a word refuses without sending.** A vector-owned tuning key, a
+ *   malformed value, a stale scope, and `/recall build` — whose capability this
+ *   build does not wire — all cost no round trip.
+ * - **the reply it answers with.** A receipt the input area draws, a refusal that
  *   proves nothing ran, and a lost answer that is neither.
  *
- * The status payloads are synthetic, shaped like the recorded engine replies; no
+ * The engine payloads are synthetic, shaped like the contract's own answers; no
  * real session content is here.
  */
 
@@ -20,11 +25,17 @@ import { describe, expect, it } from "vitest";
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 
 import {
+  RECALL_BUILD_REFUSAL,
   RECALL_COMMAND_ACTION_PATHS,
   RECALL_COMMAND_PATHS,
+  RECALL_CONFIG_KEYS,
+  RECALL_LEXICAL_PATHS,
   createRecallCommandDispatch,
-  recallCancelReceipt,
+  isRecallConfigKey,
   recallCommandVerbOf,
+  recallConfigReceipt,
+  recallNowReceipt,
+  recallStatusReceipt,
   recallSwitchReceipt,
 } from "../recall-command-dispatch.js";
 import type { AgentCommandSource } from "../agent-command-owner.js";
@@ -41,10 +52,27 @@ const SCOPE: PanelCommandScope = {
 
 const SCOPE_TEXT = `${SCOPE.agentId}/${SCOPE.conversationId}`;
 
-/** The resolved settings a status reply carries. */
-function settingsSnapshot(): Record<string, unknown> {
+/** The ten lexical values the engine resolves. */
+function lexicalSettings(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     enabled: true,
+    timeoutMs: 1500,
+    dedupTurns: 10,
+    limit: 3,
+    excerptCharacters: 400,
+    totalCharacters: 1600,
+    minScoreRatio: 0.3,
+    diversity: "none",
+    excerptLines: 2,
+    display: "summary",
+    ...overrides,
+  };
+}
+
+/** The vector index's resolved config, as its own config verb answers it. */
+function vectorSettings(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    enabled: false,
     backend: "builtin",
     model: "mock-embedding-v1",
     endpoint: null,
@@ -58,40 +86,7 @@ function settingsSnapshot(): Record<string, unknown> {
     gpu: "auto",
     quantization: "int8",
     keep_spaces: 2,
-  };
-}
-
-/** A status snapshot with a built space and a finished build. */
-function builtStatus(): Record<string, unknown> {
-  return {
-    enabled: true,
-    ready: true,
-    settings: settingsSnapshot(),
-    space: {
-      space_id: "space-mock",
-      model: "mock-embedding-v1",
-      dimensions: 8,
-      quantization: "int8",
-      coverage: 1,
-      conversations: 2,
-      chunks: 10,
-      bytes: 4096,
-      built_at: "2026-11-29T05:47:39.740Z",
-    },
-    calibration: null,
-    build: {
-      build_id: "build-1",
-      mode: "incremental",
-      state: "completed",
-      started_at: "2026-11-29T05:47:30.000Z",
-      updated_at: "2026-11-29T05:47:39.740Z",
-      progress: 1,
-      processed_chunks: 10,
-      total_chunks: 10,
-      eta_ms: null,
-    },
-    egress: false,
-    failure: null,
+    ...overrides,
   };
 }
 
@@ -100,8 +95,32 @@ function answered(data: unknown): CommandReply {
   return { ok: true, completion: "answered", data };
 }
 
-/** The one status answer every case starts from. */
-const STATUS_REPLY = answered({ success: true, status: builtStatus() });
+/** The answer to the lexical read and write capabilities. */
+function lexicalReply(overrides: Record<string, unknown> = {}): CommandReply {
+  return answered({ success: true, settings: lexicalSettings(overrides) });
+}
+
+/** The answer to the vector index's config read. */
+function vectorReply(): CommandReply {
+  return answered({ success: true, settings: vectorSettings(), keys: [] });
+}
+
+/** The answer to `settings.recallNow`. */
+function nowReply(): CommandReply {
+  return answered({
+    success: true,
+    status: "injected",
+    passages: [
+      {
+        source: "transcript",
+        header: "transcript · conversation conv-0 · message m1 · 2026-11-01T00:00:00.000Z",
+        text: "the passage a real turn would inject",
+      },
+    ],
+    timedOut: false,
+    reason: "one passage cleared the score floor",
+  });
+}
 
 /** One recorded call. */
 interface Sent {
@@ -148,278 +167,429 @@ function outputOf(reply: CommandReply): string {
   return (reply.data as { readonly output: string }).output;
 }
 
+/** The capability each recorded call named, in order. */
+function capabilitiesOf(sent: readonly Sent[]): string[] {
+  return sent.map((entry) => entry.call.capability);
+}
+
 describe("the recall command table", () => {
-  it("carries the four words in both spellings", () => {
+  it("carries the passive-recall words in both spellings", () => {
     const { dispatch } = dispatchOf([]);
 
-    for (const path of Object.values(RECALL_COMMAND_PATHS)) {
+    for (const path of [
+      ...Object.values(RECALL_COMMAND_PATHS),
+      ...Object.values(RECALL_LEXICAL_PATHS),
+    ]) {
       expect(dispatch.handles(path), path).toBe(true);
     }
 
-    for (const path of ["recall", "memory", "memory recall", "recall now", "recall config"]) {
+    for (const path of [
+      "recall",
+      "memory",
+      "memory recall",
+      "recall embedding",
+      "recall now extra",
+    ]) {
       expect(dispatch.handles(path), path).toBe(false);
     }
   });
 
-  it("names one verb per path and keeps the action table's own list", () => {
-    expect(RECALL_COMMAND_ACTION_PATHS).toEqual(Object.values(RECALL_COMMAND_PATHS));
+  it("keeps the panel's own path list to the words its table carries", () => {
+    // The panel refuses a path its table omits, so this list is exactly what the
+    // table declares today: the lexical words are declared here and become
+    // reachable when the table lists them, not before.
+    expect(RECALL_COMMAND_ACTION_PATHS).toEqual([
+      ...Object.values(RECALL_COMMAND_PATHS),
+      ...Object.values(RECALL_LEXICAL_PATHS),
+    ]);
+    expect(Object.values(RECALL_LEXICAL_PATHS)).toEqual([
+      "recall config",
+      "recall now",
+      "memory recall config",
+      "memory recall now",
+    ]);
+  });
+
+  it("names one verb per path", () => {
     expect(recallCommandVerbOf("recall status")).toBe("status");
+    expect(recallCommandVerbOf("recall config")).toBe("config");
+    expect(recallCommandVerbOf("memory recall now")).toBe("now");
     expect(recallCommandVerbOf("memory recall build")).toBe("build");
     expect(recallCommandVerbOf("recall embedding")).toBeNull();
   });
 });
 
 describe("the status command", () => {
-  it("reads through the shared action and draws the engine's reading", async () => {
-    const { dispatch, sent } = dispatchOf([STATUS_REPLY]);
+  it("reads the lexical settings and the index's knobs, never the index's status", async () => {
+    const { dispatch, sent } = dispatchOf([lexicalReply(), vectorReply()]);
+
     const reply = await dispatch.run(SCOPE, "recall status", "");
 
-    expect((reply as { completion?: string }).completion).toBe("answered");
-    expect(outputOf(reply)).toBe(
-      `recall status for ${SCOPE_TEXT}\n${[
-        "vector recall is on; ready for queries; backend builtin, model mock-embedding-v1",
-        "index space: mock-embedding-v1, 10 chunks from 2 conversations, coverage 1, built 2026-11-29T05:47:39.740Z",
-        "build: completed, 10/10 chunks",
-      ].join("\n")}`,
-    );
-
-    expect(sent).toHaveLength(1);
-    expect(sent[0]?.home).toBe(HOME);
-    expect(sent[0]?.call.capability).toBe("settings.getRecallStatus");
-    expect(sent[0]?.call.body).toEqual({});
+    expect(capabilitiesOf(sent)).toEqual([
+      "settings.getRecallSettings",
+      "settings.getRecallConfig",
+    ]);
     expect(sent[0]?.call.runtime).toEqual({
       agent_id: SCOPE.agentId,
       conversation_id: SCOPE.conversationId,
     });
-  });
-
-  it("refuses an argument list the word does not take", async () => {
-    const { dispatch, sent } = dispatchOf([]);
-    const reply = await dispatch.run(SCOPE, "recall status", "now");
-
-    expect(reply).toEqual({ ok: false, code: "REJECTED", detail: "usage: /recall status" });
-    expect(sent).toHaveLength(0);
-  });
-});
-
-describe("a write followed by its read", () => {
-  it("keeps the reader waiting for the switch receipt until the status is read", async () => {
-    const { dispatch, sent } = dispatchOf([
-      answered({
-        success: true,
-        enabled: true,
-        build_started: false,
-        reason: "no model configured",
-      }),
-      STATUS_REPLY,
-    ]);
-    const reply = await dispatch.run(SCOPE, "recall on", "");
-
-    expect(sent.map((entry) => entry.call.capability)).toEqual([
-      "settings.enableRecall",
-      "settings.getRecallStatus",
-    ]);
 
     const output = outputOf(reply);
-    expect(output).toContain(`recall on for ${SCOPE_TEXT}: the engine accepted the switch`);
-    expect(output).toContain("no first build started: no model configured");
-    // The state sentence is the read's, never the acknowledgement's.
-    expect(output).toContain("vector recall is on");
+    expect(output).toContain(`recall status for ${SCOPE_TEXT}: passive recall is on`);
+    expect(output).toContain("limit 3");
+    expect(output).toContain("weight 0.5");
+    // The vector index's own status is a different read, and this word is not it.
+    expect(output).not.toContain("ready for queries");
+    expect(output).not.toContain("index space");
   });
 
-  it("asks for a build and reports only the phase the engine then reports", async () => {
-    const { dispatch, sent } = dispatchOf([
-      answered({ success: true, started: true, build_id: "build-2" }),
-      STATUS_REPLY,
-    ]);
-    const reply = await dispatch.run(SCOPE, "recall build", "");
+  it("says what the engine's row does not carry", async () => {
+    const { dispatch } = dispatchOf([lexicalReply(), vectorReply()]);
+    const output = outputOf(await dispatch.run(SCOPE, "recall status", ""));
 
-    expect(sent.map((entry) => entry.call.capability)).toEqual([
-      "settings.buildRecall",
-      "settings.getRecallStatus",
-    ]);
-    expect(sent[0]?.call.body).toEqual({ mode: "incremental" });
-
-    const output = outputOf(reply);
-    expect(output).toContain("the engine accepted the request and started a build");
-    expect(output).toContain("build: completed, 10/10 chunks");
-    expect(output).not.toMatch(/index(ed)?\b.*ready/iu);
+    expect(output).toContain("the lexical settings read does not carry them");
   });
 
-  it("stops a build and reads the state the request is not", async () => {
-    const running = builtStatus();
-    running["build"] = {
-      build_id: "build-2",
-      mode: "incremental",
-      state: "running",
-      started_at: "2026-11-29T05:47:30.000Z",
-      updated_at: "2026-11-29T05:47:35.000Z",
-      progress: 0.3,
-      processed_chunks: 3,
-      total_chunks: 10,
-      eta_ms: 2_000,
-    };
-
-    const { dispatch, sent } = dispatchOf([
-      answered({ success: true, cancelled: true }),
-      answered({ success: true, status: running }),
-    ]);
-    const reply = await dispatch.run(SCOPE, "memory recall build", "--cancel");
-
-    expect(sent.map((entry) => entry.call.capability)).toEqual([
-      "settings.cancelRecall",
-      "settings.getRecallStatus",
-    ]);
-
-    const output = outputOf(reply);
-    expect(output).toContain("the engine accepted the cancel request");
-    expect(output).toContain("the build is still running (3/10 chunks)");
-  });
-
-  it("refuses a build the engine declined, with the engine's reason", async () => {
-    const { dispatch } = dispatchOf([
-      answered({ success: true, started: false, reason: "another build is running" }),
-    ]);
-
-    expect(await dispatch.run(SCOPE, "recall build", "")).toEqual({
-      ok: false,
-      code: "REJECTED",
-      detail: "another build is running",
-    });
-  });
-
-  it("takes no other argument than the cancel form", async () => {
+  it("refuses an argument list the word does not take, without sending", async () => {
     const { dispatch, sent } = dispatchOf([]);
 
-    expect(await dispatch.run(SCOPE, "recall build", "--full")).toEqual({
+    expect(await dispatch.run(SCOPE, "recall status", "now")).toEqual({
       ok: false,
       code: "REJECTED",
-      detail: "usage: /recall build [--cancel]",
+      detail: "usage: /recall status",
     });
     expect(sent).toHaveLength(0);
   });
 });
 
-describe("a failure the request may not have caused", () => {
-  it("reports an engine rejection as a refusal and keeps its words", async () => {
-    const { dispatch } = dispatchOf([
-      {
-        ok: false,
-        code: "REJECTED",
-        detail: "the engine refused request r1: the index is disabled",
-        engineText: "the index is disabled",
-      },
+describe("the switch", () => {
+  it("writes the lexical switch, then prints the readback", async () => {
+    const { dispatch, sent } = dispatchOf([
+      lexicalReply(),
+      lexicalReply(),
+      lexicalReply(),
+      vectorReply(),
     ]);
+
+    const output = outputOf(await dispatch.run(SCOPE, "recall on", ""));
+
+    expect(capabilitiesOf(sent)).toEqual([
+      "settings.setRecallSettings",
+      "settings.getRecallSettings",
+      "settings.getRecallSettings",
+      "settings.getRecallConfig",
+    ]);
+    expect(sent[0]?.call.body).toEqual({ patch: { enabled: true } });
+    expect(output).toContain("the readback is passive recall on");
+  });
+
+  it("writes off as a false patch, not as a disable command", async () => {
+    const { dispatch, sent } = dispatchOf([
+      lexicalReply({ enabled: false }),
+      lexicalReply({ enabled: false }),
+      lexicalReply({ enabled: false }),
+      vectorReply(),
+    ]);
+
+    const output = outputOf(await dispatch.run(SCOPE, "recall off", ""));
+
+    expect(capabilitiesOf(sent)).toEqual([
+      "settings.setRecallSettings",
+      "settings.getRecallSettings",
+      "settings.getRecallSettings",
+      "settings.getRecallConfig",
+    ]);
+    expect(sent[0]?.call.body).toEqual({ patch: { enabled: false } });
+    expect(output).toContain("the readback is passive recall off");
+  });
+
+  it("never sends the vector index's own switch for a passive switch word", async () => {
+    const { dispatch, sent } = dispatchOf([
+      lexicalReply(),
+      lexicalReply(),
+      lexicalReply(),
+      vectorReply(),
+    ]);
+
+    await dispatch.run(SCOPE, "recall on", "");
+
+    for (const capability of ["settings.enableRecall", "settings.disableRecall"]) {
+      expect(capabilitiesOf(sent)).not.toContain(capability);
+    }
+  });
+
+  it("reports a refused write without reading back", async () => {
+    const { dispatch, sent } = dispatchOf([
+      answered({ success: false, settings: null, error: "invalid_recall_settings_patch: limit" }),
+    ]);
+
     const reply = await dispatch.run(SCOPE, "recall off", "");
 
-    expect(reply).toMatchObject({
-      ok: false,
-      code: "REJECTED",
-      engineText: "the index is disabled",
-    });
+    expect(reply).toMatchObject({ ok: false, code: "REJECTED" });
+    expect(capabilitiesOf(sent)).toEqual(["settings.setRecallSettings"]);
   });
 
-  it("reports a timeout as unknown rather than as a refusal", async () => {
+  it("calls an unreadable readback unknown rather than refused", async () => {
     const { dispatch } = dispatchOf([
-      { ok: false, code: "TIMEOUT", detail: "the engine did not answer in 30000 ms" },
+      lexicalReply(),
+      { ok: false, code: "TIMEOUT", detail: "no answer within 3000ms" },
     ]);
 
-    expect(await dispatch.run(SCOPE, "recall on", "")).toMatchObject({
-      ok: false,
-      code: "TIMEOUT",
+    const reply = await dispatch.run(SCOPE, "recall on", "");
+
+    expect(reply.ok).toBe(false);
+    expect(reply).toMatchObject({ code: "TIMEOUT" });
+  });
+});
+
+describe("the config word", () => {
+  it("prints all ten keys and marks the two the vector index owns", async () => {
+    const { dispatch, sent } = dispatchOf([lexicalReply(), vectorReply()]);
+
+    const output = outputOf(await dispatch.run(SCOPE, "recall config", ""));
+
+    expect(capabilitiesOf(sent)).toEqual([
+      "settings.getRecallSettings",
+      "settings.getRecallConfig",
+    ]);
+    for (const key of RECALL_CONFIG_KEYS) expect(output).toContain(key);
+    expect(output).toMatch(/weight\s+0\.5 \(vector index off\)/u);
+    expect(output).toMatch(/depth\s+20/u);
+    expect(output).toContain("vector-owned");
+  });
+
+  it("prints one key on request", async () => {
+    const { dispatch } = dispatchOf([lexicalReply(), vectorReply()]);
+
+    const output = outputOf(await dispatch.run(SCOPE, "recall config", "limit"));
+
+    expect(output).toContain(`recall config limit for ${SCOPE_TEXT}: 3`);
+  });
+
+  it("prints the vector-owned keys read-only and says so", async () => {
+    const { dispatch } = dispatchOf([lexicalReply(), vectorReply()]);
+
+    const output = outputOf(await dispatch.run(SCOPE, "recall config", "weight"));
+
+    expect(output).toContain(`recall config weight for ${SCOPE_TEXT}: 0.5`);
+    expect(output).toContain("vector index");
+    expect(output).toContain("does not accept it");
+  });
+
+  it("writes one of the eight lexical keys and prints the readback", async () => {
+    const { dispatch, sent } = dispatchOf([
+      lexicalReply(),
+      lexicalReply({ limit: 7 }),
+      lexicalReply({ limit: 7 }),
+      vectorReply(),
+    ]);
+
+    const output = outputOf(await dispatch.run(SCOPE, "recall config", "limit 7"));
+
+    expect(capabilitiesOf(sent)).toEqual([
+      "settings.setRecallSettings",
+      "settings.getRecallSettings",
+      "settings.getRecallSettings",
+      "settings.getRecallConfig",
+    ]);
+    expect(sent[0]?.call.body).toEqual({ patch: { limit: 7 } });
+    expect(output).toContain("limit is now 7");
+  });
+
+  it("maps the two-value chars key onto the two engine fields", async () => {
+    const { dispatch, sent } = dispatchOf([
+      lexicalReply(),
+      lexicalReply({ excerptCharacters: 300, totalCharacters: 1200 }),
+      lexicalReply({ excerptCharacters: 300, totalCharacters: 1200 }),
+      vectorReply(),
+    ]);
+
+    await dispatch.run(SCOPE, "recall config", "chars 300 1200");
+
+    expect(sent[0]?.call.body).toEqual({
+      patch: { excerptCharacters: 300, totalCharacters: 1200 },
     });
   });
 
-  it("refuses a page stamped under another activation without sending", async () => {
+  it("refuses a vector-owned write without sending, and names the owner", async () => {
+    for (const word of ["weight 0.5", "depth 50"]) {
+      const { dispatch, sent } = dispatchOf([]);
+
+      const reply = await dispatch.run(SCOPE, "recall config", word);
+
+      expect(reply.ok).toBe(false);
+      if (reply.ok) continue;
+      expect(reply.detail).toContain("vector index");
+      expect(reply.detail).toContain("the lexical settings write does not accept it");
+      expect(sent).toHaveLength(0);
+    }
+  });
+
+  it("refuses an unreadable value without sending", async () => {
+    const { dispatch, sent } = dispatchOf([]);
+
+    expect(await dispatch.run(SCOPE, "recall config", "ratio 1.4")).toMatchObject({
+      ok: false,
+      code: "REJECTED",
+    });
+    expect(await dispatch.run(SCOPE, "recall config", "diversity weighted")).toMatchObject({
+      ok: false,
+      code: "REJECTED",
+    });
+    expect(await dispatch.run(SCOPE, "recall config", "unknown 1")).toMatchObject({
+      ok: false,
+      code: "REJECTED",
+    });
+    expect(sent).toHaveLength(0);
+  });
+
+  it("declares its ten keys in the engine's own order", () => {
+    expect([...RECALL_CONFIG_KEYS]).toEqual([
+      "timeout",
+      "dedup",
+      "limit",
+      "excerpt",
+      "chars",
+      "ratio",
+      "diversity",
+      "display",
+      "weight",
+      "depth",
+    ]);
+    expect(isRecallConfigKey("display")).toBe(true);
+    expect(isRecallConfigKey("recallEnabled")).toBe(false);
+  });
+});
+
+describe("the dry run", () => {
+  it("sends the query to the dry-run capability and says a real turn would inject the passages", async () => {
+    const { dispatch, sent } = dispatchOf([nowReply()]);
+
+    const output = outputOf(await dispatch.run(SCOPE, "recall now", "borrow checker"));
+
+    expect(capabilitiesOf(sent)).toEqual(["settings.recallNow"]);
+    expect(sent[0]?.call.body).toEqual({ query: "borrow checker" });
+    expect(output).toContain("dry run");
+    expect(output).toContain("verdict injected");
+    expect(output).toContain("the passage a real turn would inject");
+  });
+
+  it("refuses an empty query without sending", async () => {
+    const { dispatch, sent } = dispatchOf([]);
+
+    expect(await dispatch.run(SCOPE, "recall now", "  ")).toMatchObject({ ok: false });
+    expect(sent).toHaveLength(0);
+  });
+
+  it("states an empty answer as nothing injected", async () => {
+    const { dispatch } = dispatchOf([
+      answered({ success: true, status: "no-match", passages: [], timedOut: false }),
+    ]);
+
+    const output = outputOf(await dispatch.run(SCOPE, "recall now", "nothing matches"));
+
+    expect(output).toContain("no passage");
+    expect(output).toContain("nothing would be injected");
+  });
+});
+
+describe("the build word", () => {
+  it("refuses without sending, naming the capability this build does not wire", async () => {
+    const { dispatch, sent } = dispatchOf([]);
+
+    const reply = await dispatch.run(SCOPE, "recall build", "");
+
+    expect(reply).toEqual({ ok: false, code: "REJECTED", detail: RECALL_BUILD_REFUSAL });
+    // The host may not name the capability (the shell gate refuses that), so the
+    // sentence states the gap and the catalogue row names the contract entry.
+    expect(RECALL_BUILD_REFUSAL).toContain("wires no action for it");
+    expect(sent).toHaveLength(0);
+  });
+
+  it("does not send the vector index's build, and does not carry its cancel flag", async () => {
+    const { dispatch, sent } = dispatchOf([]);
+
+    expect(await dispatch.run(SCOPE, "recall build", "--cancel")).toEqual({
+      ok: false,
+      code: "REJECTED",
+      detail: RECALL_BUILD_REFUSAL,
+    });
+    expect(capabilitiesOf(sent)).not.toContain("settings.buildRecall");
+    expect(sent).toHaveLength(0);
+  });
+});
+
+describe("the connection fence", () => {
+  it("refuses a page stamped under another activation, without sending", async () => {
     const { dispatch, sent } = dispatchOf([], {
-      home: HOME,
-      generation: GENERATION + 1,
+      home: "dh-ffff",
+      generation: GENERATION,
       phase: "connected",
     });
+
     const reply = await dispatch.run(SCOPE, "recall status", "");
 
     expect(reply.ok).toBe(false);
     expect(sent).toHaveLength(0);
   });
-
-  it("refuses a path it does not carry", async () => {
-    const { dispatch } = dispatchOf([]);
-
-    expect(await dispatch.run(SCOPE, "agent list", "")).toEqual({
-      ok: false,
-      code: "COMMAND_UNKNOWN_CAPABILITY",
-      detail: "this dispatcher does not carry that path",
-    });
-  });
 });
 
-describe("the receipt builders", () => {
-  it("says which facts the engine did not report instead of inventing them", async () => {
-    const empty = receiveNothing();
-
-    const status = await empty.dispatch.run(SCOPE, "recall status", "");
-    const output = outputOf(status);
-    expect(output).toContain("vector recall is off; not ready for queries");
-    expect(output).toContain("index space: none reported for this agent");
-    expect(output).toContain("build: none reported for this agent");
-  });
-
-  it("reports a failed read after a switch instead of claiming the switch", () => {
-    const receipt = recallSwitchReceipt(
-      "recall on",
-      null,
-      null,
-      {
-        ok: false,
-        error: {
-          reason: "command-failed",
-          clientCode: "TIMEOUT",
-          message: "no answer",
-          engineText: null,
-        },
-      },
-      SCOPE_TEXT,
-    );
-
-    expect(receipt).toContain("the engine accepted the switch");
-    expect(receipt).toContain("the status could not be read back");
-    expect(receipt).not.toContain("vector recall is");
-  });
-
-  it("reports a cancel whose read found no build", () => {
-    const receipt = recallCancelReceipt(
-      {
-        ok: true,
-        value: {
-          enabled: true,
-          ready: true,
-          backend: "builtin",
-          model: "mock-embedding-v1",
-          egress: false,
-          calibration: null,
-          device: { gpu: null, threads: null, quantization: null },
-          space: null,
-          build: null,
-          failure: null,
-        },
-      },
-      SCOPE_TEXT,
-    );
-
-    expect(receipt).toContain("no build is reported now");
-  });
-});
-
-/** A read of an agent with nothing built, for the receipt cases. */
-function receiveNothing() {
-  const unbuilt = {
-    ...builtStatus(),
-    enabled: false,
-    ready: false,
-    settings: { ...settingsSnapshot(), enabled: false },
-    space: null,
-    build: null,
+describe("the receipt copy", () => {
+  /** One reading, as the read helper would have returned it. */
+  const reading = {
+    snapshot: {
+      enabled: true,
+      timeoutMs: 1500,
+      dedupTurns: 10,
+      limit: 3,
+      excerptCharacters: 400,
+      totalCharacters: 1600,
+      minScoreRatio: 0.3,
+      diversity: "none" as const,
+      excerptLines: 2,
+      display: "summary" as const,
+    },
+    vector: { enabled: false, weight: 0.5, candidateDepth: 20 },
+    vectorUnavailable: null,
   };
 
-  return dispatchOf([answered({ success: true, status: unbuilt })]);
-}
+  it("keeps the status receipt to what the read carried", () => {
+    const output = recallStatusReceipt(reading, SCOPE_TEXT);
+    expect(output).toContain("passive recall is on");
+    expect(output).not.toContain("ready for queries");
+  });
+
+  it("reports a failed vector read beside the lexical values, never as zeros", () => {
+    const output = recallConfigReceipt(
+      { ...reading, vector: null, vectorUnavailable: "weight and depth are not shown: timeout" },
+      SCOPE_TEXT,
+    );
+
+    expect(output).toContain("weight");
+    expect(output).toContain("not shown");
+    expect(output).not.toContain("weight 0.5");
+  });
+
+  it("states the dry run as a dry run", () => {
+    const output = recallNowReceipt(
+      {
+        status: "injected",
+        passages: [
+          { source: "memory", header: "memory · note.md · lines 1-2", text: "a stored note" },
+        ],
+        timedOut: true,
+        reason: null,
+      },
+      SCOPE_TEXT,
+      "note",
+    );
+
+    expect(output).toContain("dry run");
+    expect(output).toContain("budget cut the search short");
+  });
+
+  it("does not let a switch receipt claim more than the readback", () => {
+    const output = recallSwitchReceipt("recall on", reading, SCOPE_TEXT);
+    expect(output).toContain("the readback is passive recall on");
+  });
+});

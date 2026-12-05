@@ -37,6 +37,7 @@ import { createConversationTree } from "./host/conversation-tree.js";
 import { registerDomainCommands } from "./host/domain-commands.js";
 import { createDreamCommand } from "./host/dream-command.js";
 import { createVSCodeEngineSettings } from "./host/engine-source.js";
+import { createFeedbackCommandOwner } from "./host/feedback-command-owner.js";
 import { createVSCodeHomeSettings } from "./host/home-settings.js";
 import { createLifecycle, type Lifecycle, type LifecycleCoreHost } from "./host/lifecycle.js";
 import { createShellLog, type ShellLog } from "./host/log.js";
@@ -905,7 +906,11 @@ export function activate(context: vscode.ExtensionContext): void {
     agent: agentCommandAssembly.dispatch,
     session: sessionPanelCommands,
     maintenance: maintenancePanelCommands,
-    owners: [{ owner: "recall", current: () => recallCommandDispatch }, topicCommand],
+    owners: [
+      { owner: "recall", current: () => recallCommandDispatch },
+      topicCommand,
+      createFeedbackCommandOwner({ source: controller.workspace, context, log }),
+    ],
   });
 
   const tree = createConversationTree({
