@@ -43,6 +43,7 @@
  */
 
 import type { MemoryTranslator } from "./copy.js";
+import type { MemoryLifecycleActions, MemoryLifecycleFacts } from "./lifecycle.js";
 
 /**
  * The home, agent and connection one reading belongs to.
@@ -318,4 +319,11 @@ export interface MemoryPageInjection {
   readonly actions?: MemoryReadActions;
   /** Write verbs. Absent means the page is read-only. */
   readonly writes?: MemoryWriteActions;
+  /**
+   * Store-lifecycle verbs. Absent means this shell performs none of them, and
+   * the lifecycle section is not drawn at all.
+   */
+  readonly lifecycle?: MemoryLifecycleActions;
+  /** What the host last learned about the store, or `null` before any read. */
+  readonly lifecycleFacts?: MemoryLifecycleFacts | null;
 }

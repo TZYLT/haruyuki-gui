@@ -69,11 +69,18 @@ import type {
   MemoryPageInjection,
   MemoryReadActions,
 } from "./types.js";
+import { MemoryLifecyclePanel } from "./lifecycle-panel.js";
+import { memoryLifecycleStateOf } from "./lifecycle-state.js";
 import {
   useMemoryActions,
   type MemoryActionsController,
   type MemoryWriteKind,
 } from "./use-memory-actions.js";
+import {
+  memoryLifecycleFactsOf,
+  memoryLifecycleStateOfOutcome,
+  useMemoryLifecycle,
+} from "./use-memory-lifecycle.js";
 
 /** Props of {@link MemoryPage}. */
 export interface MemoryPageProps {
@@ -776,6 +783,26 @@ export function MemoryPage({ injection }: MemoryPageProps): ReactElement {
 
   const t = injection.t;
   const controller = useMemoryActions(injection);
+  const lifecycle = useMemoryLifecycle({
+    scope: injection.scope,
+    actions: injection.lifecycle,
+    ...(injection.actions?.reloadList === undefined
+      ? {}
+      : { reload: injection.actions.reloadList }),
+  });
+  const lifecycleFacts = memoryLifecycleFactsOf(
+    lifecycle.outcome,
+    injection.lifecycleFacts ?? null,
+  );
+  const lifecycleState =
+    memoryLifecycleStateOfOutcome(lifecycle.outcome) ??
+    memoryLifecycleStateOf({
+      scope: injection.scope,
+      link: injection.link,
+      readings: injection.readings,
+      list: injection.readings.list,
+      facts: lifecycleFacts,
+    });
   const block: MemoryBlock = memoryBlockOf(injection.scope, injection.link, injection.readings);
   const selectedPath = memoryFileSelectionOf(injection.readings.file);
   const reloadList = injection.actions?.reloadList;
@@ -812,6 +839,13 @@ export function MemoryPage({ injection }: MemoryPageProps): ReactElement {
         </header>
 
         {controller.notice === null ? null : noticeBlock(controller.notice, controller, t)}
+
+        <MemoryLifecyclePanel
+          injection={injection}
+          controller={lifecycle}
+          state={lifecycleState}
+          facts={lifecycleFacts}
+        />
 
         {block.kind === "disconnected" ? (
           disconnectedBlock(block.reason, t)

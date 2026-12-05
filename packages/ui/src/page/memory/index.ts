@@ -18,6 +18,40 @@
 export const MEMORY_PAGE_LAYER = "page/memory" as const;
 
 export { MemoryPage, type MemoryPageProps } from "./memory-page.js";
+
+export { MemoryLifecyclePanel, type MemoryLifecyclePanelProps } from "./lifecycle-panel.js";
+
+export { memoryLifecycleStateOf } from "./lifecycle-state.js";
+
+export {
+  MEMORY_LIFECYCLE_FAILURE_CODES,
+  memoryLifecycleFailureKeyOf,
+  memoryLifecycleOutcomeKey,
+  type MemoryLifecycleActions,
+  type MemoryLifecycleArmedVerb,
+  type MemoryLifecycleFailure,
+  type MemoryLifecycleFailureCode,
+  type MemoryLifecycleFailureKey,
+  type MemoryLifecycleFacts,
+  type MemoryLifecycleNotice,
+  type MemoryLifecycleOutcome,
+  type MemoryLifecycleResult,
+  type MemoryLifecycleState,
+  type MemoryLifecycleVerb,
+  type MemoryRemoteView,
+  type MemoryResetPlanResult,
+  type MemoryResetPlanView,
+  type MemoryUnavailableFeature,
+} from "./lifecycle.js";
+
+export {
+  memoryLifecycleFactsOf,
+  memoryLifecycleOutcomeOf,
+  memoryLifecycleStateOfOutcome,
+  useMemoryLifecycle,
+  type MemoryLifecycleController,
+  type MemoryLifecycleHookInput,
+} from "./use-memory-lifecycle.js";
 export {
   useMemoryActions,
   type MemoryActionsController,
