@@ -538,6 +538,115 @@ describe("runAgentCommand: native extension controls", () => {
   });
 });
 
+describe("runAgentCommand: a loaded profile switches the window", () => {
+  it("switches to the located agent and only then reports the load", async () => {
+    const harness = harnessOf();
+    const events: string[] = [];
+    const ports: AgentCommandPorts = {
+      ...harness.ports,
+      activateAgent: async (agentId) => {
+        events.push(`activate:${agentId}`);
+
+        return true;
+      },
+    };
+
+    await expect(runAgentCommand("agent profile", "load Work", BINDING, ports)).resolves.toEqual({
+      kind: "completed",
+      output: "Ada",
+    });
+    expect(events).toEqual(["activate:agent-ada"]);
+    expect(harness.requests).toEqual([{ verb: "loadProfile", claim: "claim-1", name: "Work" }]);
+  });
+
+  it("switches to the profile the reader picked", async () => {
+    const harness = harnessOf({ choose: async () => "work" });
+    const activated: string[] = [];
+    const ports: AgentCommandPorts = {
+      ...harness.ports,
+      activateAgent: async (agentId) => {
+        activated.push(agentId);
+
+        return true;
+      },
+    };
+
+    await runAgentCommand("agent profile", "load", BINDING, ports);
+
+    expect(activated).toEqual(["agent-ada"]);
+  });
+
+  it("does not report a load whose window switch did not land", async () => {
+    const harness = harnessOf();
+    const ports: AgentCommandPorts = { ...harness.ports, activateAgent: () => false };
+
+    await expect(runAgentCommand("agent profile", "load Work", BINDING, ports)).resolves.toEqual({
+      kind: "refused",
+      reason: "the saved profile was located, but the window is still showing another agent.",
+    });
+  });
+
+  it("treats a navigation that threw as an answer nobody has", async () => {
+    const harness = harnessOf();
+    const ports: AgentCommandPorts = {
+      ...harness.ports,
+      activateAgent: () => {
+        throw new Error("the window is gone");
+      },
+    };
+
+    await expect(runAgentCommand("agent profile", "load Work", BINDING, ports)).resolves.toEqual({
+      kind: "unknown",
+    });
+  });
+
+  it("does not switch a window that moved while the load travelled", async () => {
+    const harness = harnessOf();
+    let agent: string | null = BINDING.agentId;
+    const activated: string[] = [];
+    const ports: AgentCommandPorts = {
+      ...harness.ports,
+      currentAgentId: () => agent,
+      activateAgent: async (agentId) => {
+        activated.push(agentId);
+
+        return true;
+      },
+    };
+    harness.answer(() => {
+      agent = "agent-bo";
+
+      return { ok: true, value: { agent: ADA, pinnedIds: ["agent-ada"] }, directory: DIRECTORY };
+    });
+
+    await expect(runAgentCommand("agent profile", "load Work", BINDING, ports)).resolves.toEqual({
+      kind: "unknown",
+    });
+    expect(activated).toEqual([]);
+  });
+
+  it("treats a located agent without an id as an answer nobody can use", async () => {
+    const harness = harnessOf();
+    harness.answer(() => ({
+      ok: true,
+      value: { agent: { name: "Ada", description: null }, pinnedIds: ["agent-ada"] },
+      directory: DIRECTORY,
+    }));
+
+    await expect(
+      runAgentCommand("agent profile", "load Work", BINDING, harness.ports),
+    ).resolves.toEqual({ kind: "unknown" });
+  });
+
+  it("makes no switch claim when the window has no navigation", async () => {
+    const harness = harnessOf();
+
+    await expect(
+      runAgentCommand("agent profile", "load Work", BINDING, harness.ports),
+    ).resolves.toEqual({ kind: "completed", output: "Ada" });
+  });
+});
+
 describe("buildAgentCommandTransport", () => {
   it("carries the host's binding key and advertises only runnable paths", () => {
     const harness = harnessOf();

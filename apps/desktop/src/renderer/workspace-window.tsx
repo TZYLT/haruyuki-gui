@@ -26,6 +26,7 @@ import {
 } from "../shared/bridge.js";
 import { AboutPage } from "./about-page.js";
 import { useAgentCommandDirectorySinkOwner } from "./agent-command-directory-sink.js";
+import { registerAgentCommandNavigation } from "./agent-command-navigation-sink.js";
 import { DesktopPageScope, DraftShareBoundary } from "./boundaries.js";
 import { shellBridge } from "./boot.js";
 import { DEFAULT_LAYOUT } from "./default-layout.js";
@@ -34,6 +35,7 @@ import { runtimeGate } from "./runtime-wiring.js";
 import { openConversationPage, openSettingsPage } from "./settings-page-host.js";
 import {
   activateWorkspaceAgentLayout,
+  activeWorkspaceAgentId,
   commitWorkspaceAgentLayout,
   selectWorkspaceAgentLayout,
   stripDerivedConversationParams,
@@ -225,6 +227,23 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
     nav.select(nextAgentId);
     selectWorkspaceAgentLayout(nextAgentId);
   };
+  // The agent commands' own switch: a saved profile may name an agent this
+  // window is not showing, and the command may not claim a move the frame did
+  // not make. The answer is the layout read back after the switch, so "loaded"
+  // and "now showing" are the same fact. The action is read at press time, which
+  // is why it stays registered for the window's lifetime and follows the current
+  // `selectAgent` through a ref rather than being rebuilt on every render.
+  const selectAgentRef = useRef(selectAgent);
+  selectAgentRef.current = selectAgent;
+  useEffect(
+    () =>
+      registerAgentCommandNavigation((nextAgentId) => {
+        selectAgentRef.current(nextAgentId);
+
+        return activeWorkspaceAgentId() === nextAgentId;
+      }),
+    [],
+  );
   // A selection the header did not make -- the first directory read, or a pair
   // the runtime bound -- still has to reach its workspace.
   useEffect(() => {

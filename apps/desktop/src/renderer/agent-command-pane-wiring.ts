@@ -10,6 +10,14 @@
  *   free of the session transport's page imports, so a test of the agent commands
  *   does not have to load a settings page to run.
  *
+ * Why the agent switch is read from the window's registration
+ *   Loading a saved profile locates an agent and has to move the window to it.
+ *   That move belongs to the window -- it owns the switcher's selection and the
+ *   frame layout that follows it -- so it is registered by the window and read
+ *   here when the command runs. Reading it at press time rather than composing
+ *   it in keeps the first render, which happens before the window registers,
+ *   from capturing "no navigation" for the rest of the pane's life.
+ *
  * @param input the window's bridge, the pane's facts, its claim and its sinks
  * @returns the transport the page reads, or `undefined` when neither half exists
  */
@@ -17,6 +25,7 @@
 import { conversationCommandScopeKey, type ConversationCommandTransport } from "@haruyuki/ui";
 import type { SubagentEntity } from "@haruyuki/protocol";
 
+import { readAgentCommandNavigation } from "./agent-command-navigation-sink.js";
 import {
   buildAgentCommandSection,
   type AgentCommandBridge,
@@ -97,6 +106,21 @@ export function buildPaneCommandTransports(
           scopeKey: conversationCommandScopeKey(binding),
         });
 
+  /**
+   * Move the window to the agent a loaded profile names.
+   *
+   * The registration lands after this transport is built -- the window owns the
+   * action and mounts above the page -- so the port asks at press time rather
+   * than capturing what the first render saw. `null` is this window offering no
+   * navigation: the shared transport then reports the profile it located and
+   * claims no switch.
+   */
+  const activateAgent = (agentId: string): boolean | null => {
+    const navigation = readAgentCommandNavigation();
+
+    return navigation === null ? null : navigation(agentId);
+  };
+
   const agent =
     input.bridge === null
       ? undefined
@@ -104,6 +128,7 @@ export function buildPaneCommandTransports(
           bridge: input.bridge,
           claim: input.claim,
           currentAgentId: () => input.agentId,
+          activateAgent,
           agentId: input.agentId,
           home: input.home,
           generation: input.generation,

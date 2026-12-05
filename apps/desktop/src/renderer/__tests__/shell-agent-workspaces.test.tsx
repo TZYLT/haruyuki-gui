@@ -110,6 +110,7 @@ vi.mock("../boot.js", () => ({
 }));
 
 import { DEFAULT_LAYOUT } from "../default-layout.js";
+import { readAgentCommandNavigation } from "../agent-command-navigation-sink.js";
 import { Shell } from "../shell.js";
 import {
   layoutView,
@@ -179,12 +180,18 @@ function followingTabDocument(tabId: string): LayoutDoc {
 }
 
 /** Mount the shell the entry point mounts. */
-async function mountShell(): Promise<void> {
+async function mountShell(): Promise<ReturnType<typeof render>> {
+  const view = { current: null as ReturnType<typeof render> | null };
+
   await act(async () => {
-    render(<Shell />);
+    view.current = render(<Shell />);
     await new Promise((resolve) => setTimeout(resolve, 10));
   });
   await settle();
+
+  if (view.current === null) throw new Error("the shell was not mounted");
+
+  return view.current;
 }
 
 beforeEach(() => {
@@ -231,5 +238,35 @@ describe("the shell's document for the active agent", () => {
     // And back to Beta: its restored tab still shows Beta's conversation.
     await switchAgent("agent-beta");
     expect(tabTitles()).toEqual(["Conversation · bbb-2222"]);
+  });
+
+  it("offers the agent commands a switch that reads the frame back and clears it on unmount", async () => {
+    publishRuntimeDraftHome({ home: "home-a", generation: 1 });
+    publishLayout(DEFAULT_LAYOUT, 1);
+
+    const view = await mountShell();
+    const navigate = readAgentCommandNavigation();
+
+    expect(navigate).not.toBeNull();
+
+    let switched = false;
+
+    await act(async () => {
+      switched = navigate?.("agent-beta") ?? false;
+
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+
+    // The shell's own layout is the proof: the command gets the frame's answer,
+    // not an acknowledgement that a callback ran.
+    expect(switched).toBe(true);
+
+    await act(async () => {
+      view.unmount();
+
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+
+    expect(readAgentCommandNavigation()).toBeNull();
   });
 });

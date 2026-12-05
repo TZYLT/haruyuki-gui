@@ -30,6 +30,13 @@
  *   in as `confirm` and `choose`: absent, the action refuses instead of performing
  *   a write nobody confirmed, and the reader keeps their input.
  *
+ * Why the switch is a port
+ *   Loading a saved profile locates an agent; it does not move the window. Only
+ *   the window knows which workspace may be switched and which conversation
+ *   belongs to the agent it shows, so the move travels in as `activateAgent`
+ *   and the receipt reports the window's own read-back. A window that supplies
+ *   none still locates the profile and claims nothing about switching.
+ *
  * Why the extension verbs are ports rather than requests
  *   Personality, system prompt and toolset are not part of the shell's agent
  *   route; they belong to the existing native settings surfaces, which own their
@@ -264,6 +271,18 @@ export interface AgentCommandPorts {
   readonly confirm?: (request: AgentConfirmation) => Promise<boolean>;
   /** Ask the reader to pick one target the line did not name. */
   readonly choose?: (request: AgentChoice) => Promise<string | null>;
+  /**
+   * Move the window to one agent, answering whether it now shows it.
+   *
+   * `true` is the window's own read-back that the frame shows the agent,
+   * `false` that the switch did not land, and `null` that this window has no
+   * navigation to offer at all. The third answer lets a receipt tell "the
+   * window would not move" from "there is no window to move": the first is a
+   * refusal the reader can act on, the second makes no claim. A load whose
+   * receipt said "loaded" while the old agent stayed on screen is the defect
+   * this port exists to prevent.
+   */
+  readonly activateAgent?: (agentId: string) => Promise<boolean | null> | boolean | null;
   /** The native settings verbs behind the extension paths. */
   readonly extensions?: AgentExtensionPorts;
   /** Repaint sink for the directory every write carries back. */
@@ -390,6 +409,24 @@ function pinnedAgentsOf(value: unknown): readonly AgentRecord[] | null {
   }
 
   return agents;
+}
+
+/** @param value one untrusted located profile @returns the agent it named, or `null` */
+function locatedAgentOf(value: unknown): AgentRecord | null {
+  if (!isRecord(value)) return null;
+
+  const located = value["agent"];
+
+  if (!isRecord(located)) return null;
+
+  const id = located["id"];
+  const name = located["name"];
+  const description = located["description"];
+
+  if (typeof id !== "string" || typeof name !== "string") return null;
+  if (description !== null && typeof description !== "string") return null;
+
+  return { id, name, description };
 }
 
 /**
@@ -629,6 +666,16 @@ async function runDescribe(
 const PROFILE_USAGE = "save <name> | load <name> | delete <name> | usage";
 
 /**
+ * The sentence a load shows when the profile was located but the window stayed.
+ *
+ * The file read happened and the agent is named; the switch the reader asked for
+ * did not. Saying so keeps the two facts apart instead of reporting the one that
+ * did happen as both.
+ */
+const PROFILE_NOT_SWITCHED =
+  "the saved profile was located, but the window is still showing another agent.";
+
+/**
  * Ask the reader which saved profile a command without a name means.
  *
  * The rows come from the pinned reading, because a saved profile is exactly a
@@ -724,11 +771,33 @@ async function runProfile(
 
   if (action === "delete") return { kind: "completed", output: null };
 
-  const located = isRecord(asked.reply.value) ? asked.reply.value["agent"] : null;
+  const located = locatedAgentOf(asked.reply.value);
 
-  return isRecord(located) && typeof located["name"] === "string"
-    ? { kind: "completed", output: located["name"] }
-    : { kind: "completed", output: null };
+  if (located === null) return unreadable();
+
+  // Locating a profile is a read; moving the window to the agent it names is the
+  // window's own navigation, and a window that offers none says only what it
+  // read rather than claiming a move nobody made.
+  const activate = ports.activateAgent;
+
+  if (activate === undefined) return { kind: "completed", output: located.name };
+
+  // An answer that lands after the reader moved to another agent must not drag
+  // the window somewhere it did not ask for.
+  if (!stillBound(binding, ports)) return { kind: "unknown" };
+
+  let switched: boolean | null;
+
+  try {
+    switched = await activate(located.id);
+  } catch {
+    return { kind: "unknown" };
+  }
+
+  if (switched === null) return { kind: "completed", output: located.name };
+  if (!switched) return { kind: "refused", reason: PROFILE_NOT_SWITCHED };
+
+  return { kind: "completed", output: located.name };
 }
 
 /** Map one extension outcome to the page's arm. */

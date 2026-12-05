@@ -113,6 +113,13 @@ export interface WindowAgentCommandInput {
    * instead of pretending something was opened.
    */
   readonly focusToolset?: () => void;
+  /**
+   * Move the window to one agent, reporting whether its frame now shows it.
+   *
+   * Loading a saved profile locates an agent and this verb performs the switch;
+   * a window without one still locates the profile and claims no move.
+   */
+  readonly activateAgent?: (agentId: string) => Promise<boolean | null> | boolean | null;
   /** Repaint sink for the directory every write carries back. */
   readonly onDirectory?: (reading: AgentDirectoryReading) => void;
   /** Diagnostic sink; codes and ids only, never the reader's text. */
@@ -624,6 +631,7 @@ export function buildWindowAgentCommandTransport(
       input.bridge.invoke(AGENT_COMMAND_CHANNEL, request),
     claim: input.claim,
     currentAgentId: input.currentAgentId,
+    ...(input.activateAgent === undefined ? {} : { activateAgent: input.activateAgent }),
     confirm: async (request) => {
       const reply = await ask(input, questionOfConfirmation(request));
 
