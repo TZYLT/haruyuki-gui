@@ -31,7 +31,9 @@ import {
   type AgentCommandBridge,
 } from "./agent-command-transport-wiring.js";
 import { composePaneCommands, sectionOf } from "./conversation-command-composition.js";
+import { buildFeedbackCommandSection } from "./feedback-command.js";
 import { buildMaintenanceRecordsSection } from "./maintenance-records-commands.js";
+import { buildRecallCommandSection } from "./recall-commands.js";
 import { buildWindowMaintenanceCommandTransport } from "./workspace-maintenance-command-wiring.js";
 import type { MaintenanceCommandDeclaration } from "./workspace-maintenance-commands.js";
 import {
@@ -192,6 +194,22 @@ export function buildPaneCommandTransports(
     sectionOf(session),
     sectionOf(agent),
     sectionOf(maintenance),
+    // The recall family needs the same confirmed binding the maintenance half
+    // does -- an agent, a conversation, the home they belong to and its
+    // activation -- plus the pane's claim, which the settings route re-checks.
+    // It reaches the engine through the route the settings page already mounts,
+    // so it adds no main-process verb and no second copy of the status.
+    agentId === null ||
+      conversationId === null ||
+      home === null ||
+      generation === null ||
+      input.bridge === null
+      ? undefined
+      : buildRecallCommandSection({
+          bridge: input.bridge,
+          binding: { agentId, conversationId, generation },
+          claim: input.claim,
+        }),
     /**
      * The maintenance surfaces: the pane's background processes and the settings
      * page's read-only hidden records. They need the bridge, the confirmed
@@ -215,6 +233,31 @@ export function buildPaneCommandTransports(
             generation: input.generation,
           },
           claim: input.claim,
+        }),
+    /**
+     * The local feedback report: one export and the folder it went to. It needs
+     * the pane's confirmed binding and its claim, and nothing the runtime
+     * advertises: a report is a fact about this machine and this window, so
+     * gating it on `supported_commands` would hide a write the host can perform
+     * behind an advertisement about the engine.
+     */
+    input.bridge === null ||
+      input.agentId === null ||
+      input.conversationId === null ||
+      input.home === null ||
+      input.generation === null
+      ? undefined
+      : buildFeedbackCommandSection({
+          bridge: input.bridge,
+          binding: {
+            agentId: input.agentId,
+            conversationId: input.conversationId,
+            home: input.home,
+            generation: input.generation,
+          },
+          claim: input.claim,
+          currentAgentId: () => input.agentId,
+          currentConversationId: () => input.conversationId,
         }),
   );
 }
