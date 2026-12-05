@@ -18,7 +18,9 @@
  *   fenced against, so answering a fresh read with it would describe an engine
  *   that is gone. The frame carries no generation of its own; the connection it
  *   arrived on is the handle (`onFrame` hands both), and it is compared with the
- *   live connection before the change is published.
+ *   live connection before the change is published. The workspace runtime reads
+ *   that connection where the host accepts the frame, so a frame delivered after
+ *   a restart is still named by the connection it actually came on.
  *
  * Why a malformed frame publishes nothing
  *   A frame that is not JSON, not this type, or lacking the pair this host files

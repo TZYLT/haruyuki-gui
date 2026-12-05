@@ -499,6 +499,53 @@ process.on("message", (message) => {
     expect(frames).toHaveLength(1);
   });
 
+  it("stamps a frame with the value read when the host accepted it", async () => {
+    // The stamp is the acceptance-time fact a listener cannot recover later: a
+    // frame may reach its listener after the connection that produced it moved.
+    const entry = makeChild(`
+process.on("message", (message) => {
+  if (message.kind === "init") {
+    process.send({ kind: "frame", channel: "control", payload: "first" });
+    process.send({ kind: "ready" });
+    return;
+  }
+  if (message.kind === "command.invoke") {
+    process.send({ kind: "frame", channel: "control", payload: "second" });
+    process.send({ kind: "command.reply", callId: message.callId,
+      reply: { ok: true, completion: "accepted" } });
+  }
+});
+`);
+    const host = hostFor(entry);
+    const seen: { payload: string; stamp: unknown }[] = [];
+    const release = host.stampFrames(() => "acceptance-stamp");
+
+    // A frame-only listener keeps receiving what it always did.
+    host.onFrame((frame, stamp) => seen.push({ payload: frame.payload, stamp }));
+
+    await host.start(INIT);
+
+    expect(seen).toEqual([{ payload: "first", stamp: "acceptance-stamp" }]);
+
+    release();
+
+    await host.invoke({ capability: "conversation.sync", body: {} });
+
+    // A supplier that throws costs the frame's stamp, never the frame or the
+    // pipe: the listener sees no stamp and the host keeps serving.
+    host.stampFrames(() => {
+      throw new Error("the stamp supplier failed");
+    });
+
+    await host.invoke({ capability: "conversation.sync", body: {} });
+
+    expect(seen).toEqual([
+      { payload: "first", stamp: "acceptance-stamp" },
+      { payload: "second", stamp: undefined },
+      { payload: "second", stamp: undefined },
+    ]);
+  });
+
   it("keeps a start failure reported by the child when it exits", async () => {
     const child = makeChild(`
 process.on("message", (message) => {

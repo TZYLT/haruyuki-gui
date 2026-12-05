@@ -63,6 +63,7 @@ import {
   type SecureOp,
 } from "../core/ipc.js";
 import type { ModCommandReply } from "../core/mod-command-messages.js";
+import { createFrameStamps } from "./core-host-frame-stamps.js";
 import {
   createModCommandTracker,
   type ModCommandAsk,
@@ -190,8 +191,14 @@ export type CoreHostOptions = {
   readonly stopTimeoutMs?: number;
 };
 
-/** One frame subscriber. */
-export type FrameListener = (frame: CoreFrame) => void;
+/**
+ * One frame subscriber.
+ *
+ * The optional second argument is the value a consumer registered through
+ * {@link CoreHost.stampFrames} for the acceptance moment; it is `undefined` when
+ * no consumer registered one, and a frame-only listener ignores it.
+ */
+export type FrameListener = (frame: CoreFrame, stamp?: unknown) => void;
 
 /** One status subscriber. */
 export type StatusListener = (status: CoreStatusSnapshot) => void;
@@ -250,6 +257,18 @@ export interface CoreHost {
   bindScope?(agentId: string | null, conversationId: string | null): boolean;
   /** @returns an unsubscribe function */
   onFrame(callback: FrameListener): () => void;
+  /**
+   * Stamp every frame with the value `stamp` answers when it is accepted.
+   *
+   * The value is read once per accepted frame, before any listener runs, so a
+   * listener that runs later still sees the connection the frame arrived on. The
+   * host only carries it and never reads a field; one stamp serves every
+   * listener, and a later registration replaces an earlier one.
+   *
+   * @param stamp what to read for each accepted frame
+   * @returns a release that clears this registration; idempotent
+   */
+  stampFrames?(stamp: () => unknown): () => void;
   /** @returns an unsubscribe function */
   onStatus(callback: StatusListener): () => void;
   /** @returns an unsubscribe function */
@@ -326,6 +345,9 @@ export class CoreProcessHost implements CoreHost {
   private readonly pendingSecure = new Map<string, PendingSecure>();
 
   private readonly frameListeners = new Set<FrameListener>();
+
+  /** The consumer-registered stamps read for every accepted frame. */
+  private readonly frameStamps = createFrameStamps();
 
   private readonly statusListeners = new Set<StatusListener>();
 
@@ -601,6 +623,11 @@ export class CoreProcessHost implements CoreHost {
     return subscribe(this.frameListeners, callback);
   }
 
+  /** {@link CoreHost.stampFrames}. */
+  stampFrames(stamp: () => unknown): () => void {
+    return this.frameStamps.register(stamp);
+  }
+
   /** @returns an unsubscribe function */
   onStatus(callback: StatusListener): () => void {
     return subscribe(this.statusListeners, callback);
@@ -679,9 +706,13 @@ export class CoreProcessHost implements CoreHost {
         this.ready = true;
         this.settleReadyWaiters();
         return;
-      case "frame":
-        for (const listener of [...this.frameListeners]) listener(message);
+      case "frame": {
+        // This is the acceptance moment: read the stamp before the listeners run.
+        const stamp = this.frameListeners.size === 0 ? undefined : this.frameStamps.read();
+
+        for (const listener of [...this.frameListeners]) listener(message, stamp);
         return;
+      }
       case "status":
         if (!this.ready && message.failure?.kind === "start-failed") {
           this.startupFailure = message.failure.detail;
