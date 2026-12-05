@@ -28,6 +28,9 @@ exists for it yet.
 
 ### Added
 
+- **Desktop domain pages read from the engine.** Search, Memory, Topics, Schedule
+  and Dream mount in the Desktop window and read through the main process; a
+  missing claim shows a failure instead of an empty page.
 - Open the Schedule, Memory and Topics pages from the VS Code Command Palette
   with **Schedule**, **Memory** and **Topics**, beside the existing **Search
   Conversations** and **Dream** commands. The sidebar rows open the same pages.
