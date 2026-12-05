@@ -505,7 +505,7 @@ const CONFIG_CHILDREN: readonly ConversationCommandNode[] = [
  *   entry teaches a word, and this is not a word anybody can run yet.
  */
 const MAINTENANCE_CHILDREN: readonly ConversationCommandNode[] = [
-  command("feedback", "Save a feedback report to the local log", { barrier: "not-wired" }),
+  command("feedback", "Save a feedback report to the local log"),
   // The free text after the path is the stop form. The action owns what a
   // process id is, so the tree forwards the words instead of judging them.
   command("bg", "Show the background shell processes", {

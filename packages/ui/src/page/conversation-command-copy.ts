@@ -409,7 +409,6 @@ const COMMAND_BARRIERS: Readonly<
   "config mcp": "not-wired",
   "config hooks": "not-wired",
   "config system-reminders": "not-wired",
-  "maintenance feedback": "not-wired",
   "maintenance workflows": "not-wired",
   schedule: "not-wired",
   "schedule list": "not-wired",
