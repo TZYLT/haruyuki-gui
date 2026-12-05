@@ -457,6 +457,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
       });
       workspace.agentCreated(agentId);
     },
+    settingsSession.follow,
   );
 
   settingsBackend.currentHome = () => servedHome();
@@ -494,6 +495,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     // Passing no target is what shared the window's feed with a page that named
     // another conversation, so its figures came from the wrong one.
     const target: PageTarget | null = pageTargetOf(params, conversation.identity);
+    const pane = target === null ? null : { home: pageHome, ...target };
     const feed =
       target === null
         ? conversation
@@ -558,7 +560,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     );
 
     // A conversation document asks the settings family too, under the page's link.
-    return withConversationSettings(conversationLink, settingsDeps, concrete, options.editor);
+    return withConversationSettings(conversationLink, settingsDeps, concrete, options.editor, pane);
   };
 
   /** One status snapshot from the child, to both sinks. */
