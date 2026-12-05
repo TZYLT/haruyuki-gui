@@ -763,6 +763,67 @@ describe("the paths the command matrix exercises", () => {
   });
 });
 
+describe("the recall family", () => {
+  it("reaches the four engine-backed actions under both spellings", () => {
+    for (const prefix of ["recall", "memory recall"]) {
+      for (const verb of ["status", "on", "off", "build"]) {
+        const path = `${prefix} ${verb}`;
+        expect(readConversationCommand(`/${path}`, NOTHING), path).toEqual({
+          kind: "command",
+          path,
+          args: [],
+          rawArgs: "",
+        });
+      }
+    }
+  });
+
+  it("still bars the recall words this build has no action for", () => {
+    for (const path of [
+      "recall now",
+      "recall config",
+      "recall embedding status",
+      "memory recall now",
+      "memory recall config",
+      "memory recall embedding build",
+    ]) {
+      expect(readConversationCommand(`/${path}`, NOTHING), path).toEqual({
+        kind: "unavailable",
+        path,
+        reason: COMMAND_UNAVAILABLE_REASONS.notWired,
+      });
+    }
+
+    // The barred embedding hub still renders its own help: a reader asking what
+    // the family offers gets the list and each child's reason, not silence.
+    for (const path of ["recall embedding", "memory recall embedding"]) {
+      expect(readConversationCommand(`/${path}`, NOTHING), path).toEqual({
+        kind: "command",
+        path,
+        args: [],
+        rawArgs: "",
+      });
+    }
+  });
+
+  it("carries the cancel form on build and nothing else", () => {
+    expect(readConversationCommand("/recall build --cancel", NOTHING)).toEqual({
+      kind: "command",
+      path: "recall build",
+      args: ["--cancel"],
+      rawArgs: "--cancel",
+    });
+    expect(readConversationCommand("/memory recall build --cancel", NOTHING)).toEqual({
+      kind: "command",
+      path: "memory recall build",
+      args: ["--cancel"],
+      rawArgs: "--cancel",
+    });
+    expect(readConversationCommand("/recall build extra", NOTHING).kind).toBe("invalid");
+    expect(readConversationCommand("/recall status now", NOTHING).kind).toBe("invalid");
+  });
+});
+
 describe("the help surface", () => {
   it("lists the visible roots without the hidden ones", () => {
     const rows = listConversationCommands();
@@ -841,8 +902,44 @@ describe("the help surface", () => {
   it("marks the not-yet-wired families and leaves the wired ones unmarked", () => {
     const rows = rowMap();
 
-    for (const path of ["memory", "search", "recall", "schedule", "dream", "topic"]) {
+    // The memory hub and the recall hub are offered, because each has words this
+    // build can run. What cannot run is stated per word, so a reader can see which
+    // child of a partly wired family is reachable and which is not.
+    for (const path of ["search", "schedule", "dream", "topic"]) {
       expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
+    }
+
+    expect(rows.get("memory")?.unavailableReason).toBeUndefined();
+    expect(rows.get("recall")?.unavailableReason).toBeUndefined();
+
+    for (const path of [
+      "memory init",
+      "memory memfs",
+      "memory remote",
+      "memory palace",
+      "memory config",
+      "recall now",
+      "recall config",
+      "recall embedding",
+      "memory recall now",
+      "memory recall config",
+      "memory recall embedding",
+    ]) {
+      expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
+    }
+
+    for (const path of [
+      "recall status",
+      "recall on",
+      "recall off",
+      "recall build",
+      "memory recall",
+      "memory recall status",
+      "memory recall on",
+      "memory recall off",
+      "memory recall build",
+    ]) {
+      expect(rows.get(path)?.unavailableReason, path).toBeUndefined();
     }
 
     // The maintenance hub is wired for two of its words; the rest keep their own

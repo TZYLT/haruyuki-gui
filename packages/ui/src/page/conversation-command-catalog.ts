@@ -188,22 +188,38 @@ const EMBEDDING_CHILDREN: readonly ConversationCommandNode[] = [
   }),
 ];
 
-/** The words below `/recall`, which `/memory recall` mirrors. */
+/**
+ * The words below `/recall`, which `/memory recall` mirrors.
+ * `status`, `on`, `off` and `build` run through the typed recall actions the
+ * settings page already mounts. The other three keep their own reason: `now` needs
+ * a retrieval read this build does not expose, `config` names lexical tuning keys
+ * with no control here, and `embedding` is not carried either.
+ */
 const RECALL_CHILDREN: readonly ConversationCommandNode[] = [
   command("status", "What passive recall is doing right now"),
   command("on", "Switch passive recall on, which also clears the breaker"),
   command("off", "Switch passive recall off"),
-  command("build", "Build the transcript index"),
-  command("now", "Run a search and show the passages", { usage: "<query>", textArg: true }),
+  command("build", "Build the transcript index", {
+    usage: "[--cancel]",
+    options: ["--cancel"],
+    positionals: { maximum: 0 },
+  }),
+  command("now", "Run a search and show the passages", {
+    usage: "<query>",
+    textArg: true,
+    barrier: "not-wired",
+  }),
   command("config", "Tuning keys: timeout, dedup, limit, excerpt, chars, ratio, diversity", {
     usage: "[<key> [value]]",
     options: RECALL_CONFIG_KEYS,
     textArg: true,
+    barrier: "not-wired",
   }),
   command("embedding", "Vector recall: status, on, off, connect, model, build, config, device", {
     usage: "[command]",
     defaultAction: { kind: "help" },
     children: EMBEDDING_CHILDREN,
+    barrier: "not-wired",
   }),
 ];
 
@@ -362,24 +378,31 @@ const SESSION_CHILDREN: readonly ConversationCommandNode[] = [
   }),
 ];
 
-/** The words below `/memory`. All of it is declared here; none of it runs yet. */
+/**
+ * The words below `/memory`.
+ *
+ * Only the recall child is performed here, by the same actions the recall hub
+ * runs; the rest keep their own reason rather than inheriting one from the hub.
+ */
 const MEMORY_CHILDREN: readonly ConversationCommandNode[] = [
   command("recall", "Configure passive recall of earlier conversations", {
     defaultAction: { kind: "help" },
     children: RECALL_CHILDREN,
   }),
-  command("init", "Initialize (or re-initialize) this agent's memory"),
+  command("init", "Initialize (or re-initialize) this agent's memory", { barrier: "not-wired" }),
   command("memfs", "Manage the filesystem-backed memory", {
     usage: "[enable|disable|sync|reset]",
     options: ["enable", "disable", "sync", "reset"],
+    barrier: "not-wired",
   }),
   command("remote", "Push this agent's memory repo to another git remote", {
     usage: "<set|unset|status|push> [url]",
     options: ["set", "unset", "status", "push"],
     textArg: true,
+    barrier: "not-wired",
   }),
-  command("palace", "Open the memory graph in the memory page"),
-  command("config", "Sleep-time reflection triggers and limits"),
+  command("palace", "Open the memory graph in the memory page", { barrier: "not-wired" }),
+  command("config", "Sleep-time reflection triggers and limits", { barrier: "not-wired" }),
 ];
 
 /** The words below `/messages`. */
@@ -522,7 +545,6 @@ export const CONVERSATION_COMMAND_TREE: readonly ConversationCommandNode[] = sor
   command("memory", "Memory: view, initialize, filesystem backend, remote, palace, recall", {
     order: 15,
     defaultAction: { kind: "self" },
-    barrier: "not-wired",
     children: MEMORY_CHILDREN,
   }),
   command("search", "Search messages across every agent", {
@@ -537,7 +559,6 @@ export const CONVERSATION_COMMAND_TREE: readonly ConversationCommandNode[] = sor
   command("recall", "Configure passive recall of earlier conversations and memory", {
     order: 15.4,
     defaultAction: { kind: "help" },
-    barrier: "not-wired",
     children: RECALL_CHILDREN,
   }),
   command("clear", "Clear the in-context messages", {
