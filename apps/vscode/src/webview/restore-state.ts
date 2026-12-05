@@ -33,6 +33,7 @@
  */
 
 import {
+  isPageOnlyRestoreState,
   PANEL_RESTORE_ACTIONS as RESTORE_RECOVERY_ACTIONS,
   PANEL_RESTORE_REASONS as RESTORE_REFUSAL_REASONS,
   PANEL_RESTORE_REFUSED_KIND,
@@ -496,9 +497,10 @@ function refusedOf(plan: RestorePlan, context: RestoreContext): boolean {
 /**
  * Check one decoded identity against the document.
  *
- * The settings page is the one page whose identity carries no engine scope: it
- * is restored with its page and instance and nothing is bound, which is also why
- * it never rewrites a conversation target.
+ * A page whose identity is the page alone -- settings, search, the scheduled
+ * tasks -- carries no engine scope: it is restored from its page and instance
+ * with nothing bound, on mount as well as from the host, which is also why it
+ * never rewrites a conversation target.
  *
  * @param state one decoded identity
  * @param context the document facts
@@ -512,7 +514,7 @@ function planAgainstDocument(
 ): RestorePlan {
   if (state.pageId !== context.pageId) return startPlan(context, "page");
 
-  if (state.pageId === "settings") return restoredPlan(state);
+  if (isPageOnlyRestoreState(state)) return restoredPlan(state);
 
   if (context.home === undefined) {
     // The document named no scope, so the saved home cannot be checked here. On

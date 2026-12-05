@@ -256,6 +256,42 @@ describe("planning a saved identity", () => {
       reason: "page",
     });
   });
+
+  it("restores the pages whose identity is the page alone from the saved value", () => {
+    // The search and scheduled-task pages are drawn from the build, so their
+    // saved identity is applied on mount without waiting for the host: there is
+    // no home to compare and no binding to confirm.
+    for (const pageId of ["search", "schedule"] as const) {
+      const pageOnly = saved({ pageId, home: null, target: null, instanceId: "p-1" });
+
+      expect(
+        planSavedRestore(pageOnly, {
+          pageId,
+          home: undefined,
+          target: null,
+          instanceId: "panel-minted",
+        }),
+      ).toEqual({
+        pageId,
+        home: null,
+        instanceId: "p-1",
+        target: null,
+        restored: true,
+      });
+
+      // A page-only state is not a conversation identity either: it cannot come
+      // back into a conversation tab, and a conversation state cannot come back
+      // into it.
+      expect(planSavedRestore(pageOnly, CONTEXT)).toMatchObject({
+        restored: false,
+        reason: "page",
+      });
+      expect(planSavedRestore(saved(), { ...CONTEXT, pageId })).toMatchObject({
+        restored: false,
+        reason: "page",
+      });
+    }
+  });
 });
 
 describe("planning an identity the host delivered", () => {
@@ -283,6 +319,16 @@ describe("planning an identity the host delivered", () => {
       restored: false,
       reason: "home",
     });
+  });
+
+  it("applies the host's page-only identity, which names no home at all", () => {
+    for (const pageId of ["search", "schedule"] as const) {
+      const state = decoded({ pageId, home: null, target: null, instanceId: "p-1" });
+
+      expect(
+        planHostRestore(state, { pageId, home: undefined, target: null, instanceId: "minted" }),
+      ).toEqual({ pageId, home: null, instanceId: "p-1", target: null, restored: true });
+    }
   });
 });
 

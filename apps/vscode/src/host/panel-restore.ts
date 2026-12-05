@@ -66,8 +66,15 @@ import { canonicalHomeKey } from "./settings-first-tier.js";
 const RECONNECT_ACTION: PanelRestoreAction = "reconnect";
 const NEW_CONVERSATION_ACTION: PanelRestoreAction = "newConversation";
 
-/** The pages a state this build cannot read may still have been saved for. */
-const DRAWABLE_PAGES = ["conversation", "context", "settings"] as const;
+/**
+ * The pages a state this build cannot read may still have been saved for.
+ *
+ * The list is the pages whose registration this build always has, so a state
+ * written by another build for one of them can still be filled with a skeleton
+ * and refused honestly. A page outside it has nothing to draw, and its tab is
+ * left exactly as the editor made it.
+ */
+const DRAWABLE_PAGES = ["conversation", "context", "settings", "search", "schedule"] as const;
 
 /** One page id a restored document may be filled with. */
 type DrawablePage = (typeof DRAWABLE_PAGES)[number];
@@ -655,9 +662,10 @@ export function createPanelRestore(ports: PanelRestorePorts): PanelRestorer {
       return;
     }
 
-    // The settings page is not home-scoped and has no conversation binding: it
-    // takes over its own assembly directly, without waiting for an engine or a
-    // target this contract never gave it.
+    // A page whose identity is the page alone -- settings, search, the scheduled
+    // tasks -- is not home-scoped and has no conversation binding: it takes over
+    // its own assembly directly, without waiting for an engine or a target this
+    // contract never gave it.
     if (state.home === null) {
       confirm();
 

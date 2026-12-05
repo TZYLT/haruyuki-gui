@@ -39,6 +39,7 @@ import {
   type PanelLog,
 } from "./panel-assembly.js";
 import {
+  isPageOnlyRestorePageId,
   PANEL_RESTORE_REFUSED_KIND,
   PANEL_RESTORE_VERSION,
   type PanelRestoreAction,
@@ -182,12 +183,14 @@ export interface PanelRecoveryDeps {
 /**
  * The identity this host can confirm for a panel it is about to show.
  *
- * Three shapes exist: a conversation or context page opened on an explicit pair,
- * whose home and binding are both known at the creation site, and the settings
- * page, whose identity is the page itself with no home and no binding. A page
- * opened without a pair follows the window, and nothing about its binding is
- * confirmed here -- claiming one would be exactly the guess the restore contract
- * exists to prevent.
+ * Two shapes exist. A conversation or context page opened on an explicit pair
+ * saves the home and the binding it was opened with, both known at the creation
+ * site. A page whose identity is the page itself -- settings, search, the
+ * scheduled tasks -- saves the page and its instance with no home and no
+ * binding, because it is drawn from the build rather than from an agent's work.
+ * A page opened without a pair follows the window, and nothing about its binding
+ * is confirmed here -- claiming one would be exactly the guess the restore
+ * contract exists to prevent.
  *
  * @param input the page, its params, its home, instance key and minted id
  * @returns the identity to tell the document, or `null` when none is confirmed
@@ -199,10 +202,10 @@ export function openedIdentity(input: {
   readonly instanceKey: string | null;
   readonly mintedInstanceId: string;
 }): PanelRestoreState | null {
-  if (input.pageId === "settings") {
+  if (isPageOnlyRestorePageId(input.pageId)) {
     return {
       version: PANEL_RESTORE_VERSION,
-      pageId: "settings",
+      pageId: input.pageId,
       home: null,
       target: null,
       instanceId: input.mintedInstanceId,

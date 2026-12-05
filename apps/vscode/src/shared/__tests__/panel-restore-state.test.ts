@@ -33,4 +33,31 @@ describe("panel restore identity", () => {
     expect(decodePanelRestoreState(settings)).toEqual(settings);
     expect(decodePanelRestoreState({ ...settings, target: panel.target })).toBeNull();
   });
+
+  it("restores the pages whose identity is the page alone", () => {
+    // The search and scheduled-task pages are drawn from the build itself: they
+    // have no engine home and no conversation to bind, so their identity is the
+    // page and its instance, exactly like the settings page's.
+    for (const pageId of ["search", "schedule"] as const) {
+      const pageOnly = { ...panel, pageId, home: null, target: null };
+
+      expect(decodePanelRestoreState(pageOnly)).toEqual(pageOnly);
+    }
+
+    // A page-only page cannot claim a home or a binding it never had: a restore
+    // would then compare a scope and bind a pair this page cannot verify.
+    const search = { ...panel, pageId: "search" as const, home: null, target: null };
+
+    expect(decodePanelRestoreState({ ...search, home: panel.home })).toBeNull();
+    expect(decodePanelRestoreState({ ...search, target: panel.target })).toBeNull();
+  });
+
+  it("leaves the gallery page outside the restore contract", () => {
+    // The gallery saves no identity in this build. Reading a state that names it
+    // would draw a page this build never restored, so the value is refused and
+    // the editor's tab is left where it was.
+    expect(
+      decodePanelRestoreState({ ...panel, pageId: "patterns", home: null, target: null }),
+    ).toBeNull();
+  });
 });

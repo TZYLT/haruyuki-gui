@@ -167,6 +167,20 @@ describe("the restore state this build reads", () => {
     });
   });
 
+  it("reads the search and scheduled-task pages as pages with no home and no binding", () => {
+    for (const pageId of ["search", "schedule"] as const) {
+      expect(
+        decodePanelRestoreState({
+          version: 1,
+          pageId,
+          home: null,
+          target: null,
+          instanceId: "view-1",
+        }),
+      ).toEqual({ version: 1, pageId, home: null, target: null, instanceId: "view-1" });
+    }
+  });
+
   it("refuses a version this build does not read", () => {
     expect(decodePanelRestoreState(state({ version: 2 }))).toBeNull();
     expect(decodePanelRestoreState(state({ version: undefined }))).toBeNull();
@@ -283,6 +297,97 @@ describe("the serializer", () => {
     expect(adoptedParams).toEqual({});
     expect(panel.webview.html).toContain('data-page-id="settings"');
     expect(panel.disposed).toBe(false);
+  });
+
+  it("restores a page that carries only its own identity, without asking the engine", async () => {
+    const { host } = createHost(true);
+    let homeReads = 0;
+    let engineWaits = 0;
+    let targetChecks = 0;
+    const restore = restoreFor(host, {
+      currentHome: async () => {
+        homeReads += 1;
+
+        return HOME;
+      },
+      engine: async () => {
+        engineWaits += 1;
+
+        return { kind: "connected" };
+      },
+      verify: async () => {
+        targetChecks += 1;
+
+        return { kind: "ok" };
+      },
+    });
+    const panel = restoredPanel();
+    const saved = {
+      version: 1,
+      pageId: "search",
+      home: null,
+      target: null,
+      instanceId: "search-1",
+    };
+
+    await restore.serializer.deserializeWebviewPanel(panel as never, saved);
+
+    // The page draws from the build, not from an engine: the persisted home is
+    // never read, no engine is awaited and no target is confirmed. The document
+    // is filled with the page, and told the same identity, so the next reload
+    // saves it again.
+    expect(panel.webview.html).toContain('data-page-id="search"');
+    expect(panel.disposed).toBe(false);
+    expect(homeReads).toBe(0);
+    expect(engineWaits).toBe(0);
+    expect(targetChecks).toBe(0);
+    expect(refusals(panel)).toHaveLength(0);
+    expect(identities(panel)).toEqual([{ kind: "panel.restoreIdentity", state: saved }]);
+  });
+
+  it("restores a scheduled-task panel in a window that serves another home", async () => {
+    const { host } = createHost();
+    const restore = restoreFor(host, {
+      currentHome: async () => `${HOME}/other-home`,
+      verify: async () => ({ kind: "ok" }),
+    });
+    const panel = restoredPanel();
+    const saved = {
+      version: 1,
+      pageId: "schedule",
+      home: null,
+      target: null,
+      instanceId: "schedule-1",
+    };
+
+    await restore.serializer.deserializeWebviewPanel(panel as never, saved);
+
+    // The page belongs to no home, so another window still brings it back: there
+    // is no scope it could leak across homes, and nothing to refuse.
+    expect(panel.webview.html).toContain('data-page-id="schedule"');
+    expect(refusals(panel)).toHaveLength(0);
+    expect(identities(panel)).toHaveLength(1);
+  });
+
+  it("fills the search skeleton of a state this build cannot read", async () => {
+    const { host } = createHost();
+    const restore = restoreFor(host);
+    const panel = restoredPanel();
+
+    await restore.serializer.deserializeWebviewPanel(panel as never, {
+      version: 99,
+      pageId: "search",
+      home: null,
+      target: null,
+      instanceId: "search-9",
+    });
+
+    // A state written by another build names a page this one can still draw, so
+    // the tab keeps a skeleton and is refused rather than left blank.
+    expect(panel.webview.html).toContain('data-page-id="search"');
+    expect(refusals(panel)).toEqual([
+      { kind: "panel.restoreRefused", reason: "unknown", actions: ["newConversation"] },
+    ]);
   });
 
   it("keeps a panel from another home, stating the refusal instead of an identity", async () => {
