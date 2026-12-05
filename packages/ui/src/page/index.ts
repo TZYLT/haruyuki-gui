@@ -167,6 +167,143 @@ export {
   topicsPage,
   treePage,
 } from "./pages/index.js";
+
+/*
+ * The domain page bodies.
+ *
+ * A shell that mounts one of these pages needs the body and the vocabulary its
+ * props are written in: the search reading, the schedule task, the memory
+ * injection, the topic list and the dream outcome. They are published here, and
+ * so through the package entry, rather than reached by a deep path, so a shell
+ * and the page it draws can move independently.
+ *
+ * Only the page's public contract is forwarded. Its stylesheet, its validation
+ * helpers and its copy tables stay in the page's own directory: a host injects
+ * wording and does not edit either, and a `t` typed by the key unions below is
+ * the whole translation surface a host is meant to use.
+ *
+ * No name here collides with an existing export of this entry: every page
+ * prefixes its own vocabulary, and `TopicDivider` was already published above.
+ */
+export {
+  SearchPageBody,
+  type SearchMessageKey,
+  type SearchPageBodyProps,
+  type SearchPageFailure,
+  type SearchPageFailureKind,
+  type SearchPageHit,
+  type SearchPageReading,
+  type SearchPageRequest,
+  type SearchPageState,
+  type SearchTranslate,
+} from "./search/index.js";
+
+export {
+  SchedulePageBody,
+  type SchedulePageActions,
+  type SchedulePageBodyProps,
+  type SchedulePageDeleteReceipt,
+  type SchedulePageFailure,
+  type SchedulePageFailureCode,
+  type SchedulePageKey,
+  type SchedulePageNextRun,
+  type SchedulePageOperation,
+  type SchedulePagePauseReason,
+  type SchedulePagePermission,
+  type SchedulePageReadInput,
+  type SchedulePageReadback,
+  type SchedulePageResult,
+  type SchedulePageStatus,
+  type SchedulePageTarget,
+  type SchedulePageTask,
+  type SchedulePageTaskType,
+  type SchedulePageTranslate,
+  type SchedulePageTriggerOutcome,
+  type SchedulePageValues,
+  type SchedulePageWriteReceipt,
+} from "./schedule/index.js";
+
+export {
+  createMemoryTranslator,
+  MemoryPage,
+  memoryFileStateOf,
+  memoryHistoryStateOf,
+  memoryListStateOf,
+  memoryScopeKeyOf,
+  type MemoryAck,
+  type MemoryCommit,
+  type MemoryCopyKey,
+  type MemoryFailure,
+  type MemoryFailureKind,
+  type MemoryFileContent,
+  type MemoryFileEntry,
+  type MemoryFileResult,
+  type MemoryFileState,
+  type MemoryHistoryResult,
+  type MemoryHistoryState,
+  type MemoryLink,
+  type MemoryListReading,
+  type MemoryListResult,
+  type MemoryListState,
+  type MemoryPageInjection,
+  type MemoryPageProps,
+  type MemoryReadActions,
+  type MemoryScope,
+  type MemoryTranslator,
+  type MemoryWriteActions,
+} from "./memory/index.js";
+
+export {
+  DreamPage,
+  type DreamCopyKey,
+  type DreamCopyValues,
+  type DreamFailureKind,
+  type DreamFailureView,
+  type DreamInstantFormatter,
+  type DreamLastRunView,
+  type DreamNoteView,
+  type DreamOutcome,
+  type DreamPageActions,
+  type DreamPageProps,
+  type DreamReading,
+  type DreamRunReceipt,
+  type DreamRunningView,
+  type DreamSettingsPatch,
+  type DreamSettingsView,
+  type DreamStatusView,
+  type DreamTranslate,
+} from "./dream/index.js";
+
+export {
+  TopicPageBody,
+  type TopicAllMarkerView,
+  type TopicAllReadingView,
+  type TopicAuthorView,
+  type TopicBlockView,
+  type TopicBlocksReadingView,
+  type TopicContextReadingView,
+  type TopicCopyKey,
+  type TopicCopyValues,
+  type TopicDegradationReason,
+  type TopicDegradationView,
+  type TopicFailureView,
+  type TopicListMode,
+  type TopicListReadingView,
+  type TopicListState,
+  type TopicMarkControls,
+  type TopicMarkRequestView,
+  type TopicMarkState,
+  type TopicMarkerView,
+  type TopicPageBodyProps,
+  type TopicShowControls,
+  type TopicShowRequestView,
+  type TopicShowState,
+  type TopicShowTargetView,
+  type TopicShowView,
+  type TopicTranslator,
+  type TopicUnreadableConversationView,
+} from "./topic/index.js";
+
 export {
   CONTEXT_PAGE_LAYER,
   CONTEXT_PAGE_ID,
