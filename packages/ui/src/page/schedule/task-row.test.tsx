@@ -1,0 +1,212 @@
+// @vitest-environment jsdom
+/**
+ * One schedule row.
+ *
+ * The row is where the page's honesty is visible per task, so the cases here are
+ * the row's own decisions: a column the engine did not report is named as
+ * unknown instead of skipped, a control a host did not wire is disabled and
+ * explained, and a run is called started only for a confirmed answer.
+ *
+ * The copy assertions run through the injected translator, including one case
+ * that overrides a sentence: that is the evidence the row is not drawing a
+ * literal of its own.
+ */
+
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import { createSchedulePageTranslate } from "./copy.js";
+import { ScheduleTaskRow } from "./task-row.js";
+import type { SchedulePageActions, SchedulePageTask, SchedulePageTriggerOutcome } from "./types.js";
+
+/** A task with the fields every case starts from. */
+function makeTask(overrides: Partial<SchedulePageTask> = {}): SchedulePageTask {
+  return {
+    id: "task-1",
+    name: "morning brief",
+    cron: "0 9 * * *",
+    timezone: "Asia/Shanghai",
+    type: "prompt",
+    target: { kind: "new", hidden: false },
+    permission: "standard",
+    status: "active",
+    pausedReason: null,
+    nextRun: { state: "derived", at: "2026-01-02T01:00:00.000Z", readVia: "list" },
+    ...overrides,
+  };
+}
+
+/** The port a row only reads the presence of. */
+function makeActions(overrides: Partial<SchedulePageActions> = {}): SchedulePageActions {
+  return {
+    list: async () => ({ ok: true, value: [] }),
+    trigger: async () => ({ ok: true, value: { state: "started", runId: null } }),
+    pause: async () => ({
+      ok: true,
+      value: { task: null, warning: null, readback: { action: "list", agentId: null } },
+    }),
+    resume: async () => ({
+      ok: true,
+      value: { task: null, warning: null, readback: { action: "list", agentId: null } },
+    }),
+    delete: async () => ({ ok: true, value: { found: true } }),
+    openRunLog: () => undefined,
+    ...overrides,
+  };
+}
+
+/** Render one row with spies for every verb. */
+function renderRow(
+  options: {
+    readonly task?: SchedulePageTask;
+    readonly actions?: SchedulePageActions;
+    readonly busy?: "trigger" | "pause" | "resume" | "delete" | null;
+    readonly outcome?: SchedulePageTriggerOutcome | null;
+  } = {},
+) {
+  const spies = {
+    onTrigger: vi.fn(),
+    onPause: vi.fn(),
+    onResume: vi.fn(),
+    onDelete: vi.fn(),
+    onRunLog: vi.fn(),
+  };
+
+  render(
+    <ul>
+      <ScheduleTaskRow
+        task={options.task ?? makeTask()}
+        t={createSchedulePageTranslate()}
+        actions={options.actions ?? makeActions()}
+        busy={options.busy ?? null}
+        outcome={options.outcome ?? null}
+        {...spies}
+      />
+    </ul>,
+  );
+
+  return spies;
+}
+
+describe("the schedule task row", () => {
+  it("draws every column the list promises", () => {
+    renderRow();
+
+    expect(screen.getByRole("heading", { level: 2, name: "morning brief" })).toBeDefined();
+    expect(screen.getByText("0 9 * * *")).toBeDefined();
+    expect(screen.getByText("Asia/Shanghai")).toBeDefined();
+    expect(screen.getByText("Prompt")).toBeDefined();
+    expect(screen.getByText("Standard")).toBeDefined();
+    expect(screen.getByText("A new conversation")).toBeDefined();
+    expect(screen.getByText("Next run: 2026-01-02T01:00:00.000Z")).toBeDefined();
+    expect(screen.getByText("Active")).toBeDefined();
+  });
+
+  it("draws an existing conversation target and the auto-pause reason", () => {
+    renderRow({
+      task: makeTask({
+        target: { kind: "existing", conversationId: "conversation-7" },
+        status: "paused",
+        pausedReason: "auto_failures",
+        nextRun: { state: "derived", at: null, readVia: "get" },
+      }),
+    });
+
+    expect(screen.getByText("Conversation conversation-7")).toBeDefined();
+    expect(screen.getByText("Paused after repeated failures")).toBeDefined();
+    expect(screen.getByText("No next run")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Resume: morning brief" })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Pause: morning brief" })).toBeNull();
+  });
+
+  it("names a next run it does not have instead of showing a time", () => {
+    renderRow({ task: makeTask({ nextRun: { state: "not-in-receipt" } }) });
+
+    expect(screen.getByText("Next run unknown")).toBeDefined();
+    expect(screen.queryByText(/Next run: /)).toBeNull();
+  });
+
+  it("disables a control the host did not wire, and says why next to it", async () => {
+    const user = userEvent.setup();
+    const actions: SchedulePageActions = { ...makeActions(), pause: undefined };
+    const spies = renderRow({
+      actions,
+      task: makeTask({ status: "active" }),
+    });
+    const pause = screen.getByRole("button", { name: "Pause: morning brief" });
+
+    expect(pause).toHaveProperty("disabled", true);
+    expect(pause.getAttribute("title")).toBe("Pause is not available in this build.");
+    const describedBy = pause.getAttribute("aria-describedby");
+    expect(describedBy).not.toBeNull();
+    expect(document.getElementById(describedBy ?? "")?.textContent).toBe(
+      "Pause is not available in this build.",
+    );
+    // The trigger is wired, so it is the one control that is pressable.
+    const trigger = screen.getByRole("button", { name: "Run now: morning brief" });
+    expect(trigger).toHaveProperty("disabled", false);
+    await user.click(trigger);
+    expect(spies.onTrigger).toHaveBeenCalledTimes(1);
+  });
+
+  it("calls started only for a confirmed answer, and shows the run id", () => {
+    renderRow({ outcome: { state: "started", runId: "run-42" } });
+
+    expect(screen.getByText(/^Run started\. /)).toBeDefined();
+    expect(screen.getByText(/Run run-42/)).toBeDefined();
+    expect(screen.queryByText(/Result unknown/)).toBeNull();
+  });
+
+  it("shows an unknown result, blocks a second trigger and offers the run log", async () => {
+    const user = userEvent.setup();
+    const spies = renderRow({ outcome: { state: "unknown", cause: "TIMEOUT" } });
+
+    expect(screen.getByText(/Result unknown/)).toBeDefined();
+    expect(screen.getByText(/a second trigger is a second run/)).toBeDefined();
+    expect(screen.queryByText("Run started.")).toBeNull();
+
+    const trigger = screen.getByRole("button", { name: "Run now: morning brief" });
+    expect(trigger).toHaveProperty("disabled", true);
+    expect(trigger.getAttribute("title")).toContain("check the run records");
+
+    const runLog = screen.getByRole("button", { name: "Run records: morning brief" });
+    expect(runLog).toHaveProperty("disabled", false);
+    await user.click(runLog);
+    expect(spies.onRunLog).toHaveBeenCalledTimes(1);
+    expect(spies.onTrigger).not.toHaveBeenCalled();
+  });
+
+  it("explains a run-log entry the host did not wire", () => {
+    const actions: SchedulePageActions = { ...makeActions(), openRunLog: undefined };
+    renderRow({ actions, outcome: { state: "unknown", cause: null } });
+
+    const runLog = screen.getByRole("button", { name: "Run records: morning brief" });
+    expect(runLog).toHaveProperty("disabled", true);
+    expect(runLog.getAttribute("title")).toBe("Run records is not available in this build.");
+  });
+
+  it("reads its copy through the injected translator", () => {
+    render(
+      <ul>
+        <ScheduleTaskRow
+          task={makeTask({ status: "paused", pausedReason: "manual" })}
+          t={createSchedulePageTranslate({
+            "page.schedule.action.resume": "Fortsetzen",
+            "page.schedule.action.named": "{action}: {name}",
+          })}
+          actions={makeActions()}
+          busy={null}
+          outcome={null}
+          onTrigger={() => undefined}
+          onPause={() => undefined}
+          onResume={() => undefined}
+          onDelete={() => undefined}
+          onRunLog={() => undefined}
+        />
+      </ul>,
+    );
+
+    expect(screen.getByRole("button", { name: "Fortsetzen: morning brief" })).toBeDefined();
+  });
+});
