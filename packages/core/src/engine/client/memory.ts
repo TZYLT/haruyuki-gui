@@ -116,6 +116,12 @@ const MEMORY_FAILURE_CODES = [
   "refused",
   "unreadable-answer",
   "transport-failed",
+  /** The host could not copy the store before a reset; nothing was reset. */
+  "backup-failed",
+  /** The pre-reset copy exists but could not be read back; nothing was reset. */
+  "backup-unreadable",
+  /** The store no longer matches the facts the reset was confirmed on. */
+  "target-changed",
 ] as const;
 
 export type MemoryFailureCode = (typeof MEMORY_FAILURE_CODES)[number] | EngineClientErrorCode;
@@ -285,6 +291,19 @@ function readAgentId(value: unknown): string | null {
     return null;
   }
   return MEMORY_PATH_INVALID_PATTERN.test(value) ? null : value;
+}
+
+/**
+ * Read one agent id for a memory command, or `null` when it cannot name one.
+ *
+ * Exported so a sibling memory module identifies an agent by the same rule
+ * instead of growing a second one.
+ *
+ * @param value the untrusted agent id
+ * @returns the id, or `null`
+ */
+export function readMemoryAgentId(value: unknown): string | null {
+  return readAgentId(value);
 }
 
 /** Only hex: the engine passes the sha as a bare `git show` argument. */

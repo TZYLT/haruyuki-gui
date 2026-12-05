@@ -503,6 +503,54 @@ export type {
   MemoryWriteReceipt,
 } from "./memory";
 
+/**
+ * The memory store's lifecycle, and the reset that backs it up first.
+ *
+ * A shell composes {@link createMemoryLifecycleActions} over the same sender its
+ * file-tree action uses, and mounts {@link resetMemoryWithBackup} where the
+ * reader's own copy has to exist before the engine is asked to replace the
+ * store. Both are exported here because the shell's composition site may name
+ * this package and nothing deeper.
+ */
+export {
+  MEMORY_LIFECYCLE_CAPABILITIES,
+  MEMORY_MAX_REMOTE_URL_CHARS,
+  createMemoryLifecycleActions,
+  readMemoryRemoteUrl,
+} from "./memory-lifecycle";
+export type {
+  MemoryAgentRequest,
+  MemoryDisableReading,
+  MemoryEnableReading,
+  MemoryLifecycleActions,
+  MemoryLifecycleCapability,
+  MemoryLifecycleFailureCode,
+  MemoryRemotePushReading,
+  MemoryRemoteSetReading,
+  MemoryRemoteSetRequest,
+  MemoryRemoteStatusReading,
+  MemoryRemoteUnsetReading,
+  MemoryResetReading,
+  MemorySyncReading,
+  MemoryUnavailableFeature,
+} from "./memory-lifecycle";
+export {
+  memoryBackupAgentSlug,
+  memoryBackupDirectoryOf,
+  planMemoryReset,
+  resetMemoryWithBackup,
+} from "./memory-backup";
+export type {
+  MemoryBackupCopy,
+  MemoryBackupPlan,
+  MemoryBackupSettled,
+  MemoryBackupStore,
+  MemoryBackupVerification,
+  MemoryResetDeps,
+  MemoryResetOutcome,
+  MemoryResetPlan,
+} from "./memory-backup";
+
 /* ------------------------------------------------------------------------- */
 /* Topics: the data plane a shell's topic route mounts                       */
 /* ------------------------------------------------------------------------- */

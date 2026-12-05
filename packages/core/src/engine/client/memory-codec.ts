@@ -210,6 +210,25 @@ function decodePayload<T>(
   return value === null ? unreadableOf("payload") : valueOf(value);
 }
 
+/**
+ * Decode one memory payload through one reader, with the envelope read first.
+ *
+ * Exported so a sibling module over the same family decodes an answer by this
+ * module's rule rather than by a second one: a refusal is never an empty answer,
+ * and a member that cannot be read is an unreadable answer rather than a value
+ * with `null` in it.
+ *
+ * @param response whatever the transport answered
+ * @param read the payload reader; `null` refuses the answer
+ * @returns the decoded value, the engine's refusal, or an unreadable problem
+ */
+export function decodeMemoryPayload<T>(
+  response: unknown,
+  read: (record: Record<string, unknown>) => T | null,
+): MemoryDecoded<T> {
+  return decodePayload(response, read);
+}
+
 /** The resolved wiki references, `null` when absent, `undefined` when malformed. */
 function readReferenceList(value: unknown): readonly string[] | null | undefined {
   if (value === undefined || value === null) return null;
