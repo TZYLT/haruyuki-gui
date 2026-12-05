@@ -20,6 +20,45 @@ import type { Frame } from "@haruyuki/protocol";
 import type { IpcMain } from "electron";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+// The composed graph reads Electron directly, and the memory route's lifecycle
+// ports take the backup root from the application profile. A real main process
+// is not the subject here, so this test stands in for the module: `getPath`
+// answers with a fixed path (nothing is written), and the members the graph
+// imports at load time answer inertly. Hoisted because `vi.mock` runs before the
+// file's own bindings exist.
+const electronDouble = vi.hoisted(() => ({
+  app: {
+    isPackaged: false,
+    getVersion: () => "0.0.0-test",
+    getAppPath: () => "D:/app",
+    getPath: (name: string) => `D:/user-data/${name}`,
+  },
+  BrowserWindow: class {
+    static getAllWindows(): readonly unknown[] {
+      return [];
+    }
+  },
+  dialog: {
+    showOpenDialog: async () => ({ canceled: true, filePaths: [] as string[] }),
+    showSaveDialog: async () => ({ canceled: true }),
+    showMessageBox: async () => ({ response: 0 }),
+  },
+  ipcMain: {
+    handle: () => undefined,
+    removeHandler: () => undefined,
+    on: () => undefined,
+    removeListener: () => undefined,
+  },
+  Menu: {
+    buildFromTemplate: () => ({}),
+    setApplicationMenu: () => undefined,
+  },
+  safeStorage: { isEncryptionAvailable: () => false },
+  shell: { openExternal: async () => undefined, openPath: async () => "" },
+}));
+
+vi.mock("electron", () => ({ ...electronDouble, default: electronDouble }));
+
 import { createShellServices } from "../services.js";
 import type { EngineHost } from "../supervision/engine-host.js";
 import type { BridgeWiring } from "../bridge/wire.js";
