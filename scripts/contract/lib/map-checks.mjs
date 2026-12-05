@@ -53,6 +53,17 @@ import { SNAPSHOT_SCHEMA_VERSION } from "./schema.mjs";
 /** Generated artifact, repo-relative posix path. */
 export const MAP_FILE = "packages/protocol/src/contract/command-map.generated.ts";
 
+/**
+ * Generated details artifact, repo-relative posix path.
+ *
+ * The artifact is split in two so neither generated file approaches the 1000
+ * line limit: the main file keeps the name union, the `CapabilityMeta` interface
+ * and `CAPABILITY_TO_WIRE`, and this file keeps the `CAPABILITY_META` record,
+ * which is the part that grows by one block per capability. The main file
+ * re-exports `CAPABILITY_META`, so the public surface is unchanged.
+ */
+export const MAP_DETAILS_FILE = "packages/protocol/src/contract/command-map.generated-details.ts";
+
 /** Capability table (the human truth source), repo-relative posix path. */
 export const CAPABILITIES_FILE = "packages/protocol/src/contract/capabilities.json";
 
@@ -102,6 +113,7 @@ export const CAPABILITY_DOMAINS = Object.freeze([
   "model",
   "provider",
   "queue",
+  "schedule",
   "settings",
   "skill",
   "slash",

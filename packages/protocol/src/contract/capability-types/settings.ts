@@ -1,9 +1,12 @@
 /**
  * Capability IO for the `settings` family.
  *
- * Two switches live here: experiment flags and the reflection switches. Both
- * answer with the full snapshot after the write, so the UI never guesses what
- * the engine accepted.
+ * Three settings surfaces live here: experiment flags, the reflection switches
+ * and the dream feature. Each answers with the full snapshot after a write, so
+ * the UI never guesses what the engine accepted. The dream rows use the engine's
+ * wire names (`dream_status`, `get_dream_settings`, `set_dream_settings`) while
+ * the capability names keep the settings surface that manages them, the same way
+ * the recall rows sit here above their `embedding_*` wires.
  *
  * The vector recall index lives here as well, under the settings surface that
  * manages it. Its rows use the product's word ("recall") while the capability
@@ -266,6 +269,150 @@ export interface SettingsCancelRecallOutput {
   readonly error?: string;
 }
 
+/* Dream -------------------------------------------------------------------- */
+/*
+ * Dream is the engine's background run over one agent's own memory. Its three
+ * wires live under the settings surface that manages the feature - `dream_status`
+ * reads, `get_dream_settings` and `set_dream_settings` read and patch - exactly
+ * like the vector recall rows above, whose wires are named `embedding_*`. All
+ * three are addressed by an agent runtime scope and all three answer in one
+ * round trip.
+ *
+ * The values are the engine's own vocabulary: a patch that omits a key keeps the
+ * current value, and the reply is always the fully resolved snapshot so a client
+ * never merges the global defaults and the agent override itself. The body's own
+ * `scope` field picks which of the two layers a patch writes; it is not the
+ * runtime scope the wire carries.
+ */
+
+/** One tier of a dream run, cheapest first. */
+export type DreamTier = "tidy" | "think" | "task" | "wander";
+
+/** Persisted outcome of a dream run. */
+export type DreamRunStatus =
+  "running" | "succeeded" | "failed" | "timeout" | "cancelled" | "budget_exhausted" | "unfinished";
+
+/** Which signal started a dream run. */
+export type DreamTriggerSource = "idle" | "manual" | "scheduled";
+
+/** Execution permission tier a dream run inherits. */
+export type DreamPermissionMode = "standard" | "acceptEdits" | "unrestricted";
+
+/** One idle window, in the agent's local clock (`HH:MM`). */
+export interface DreamIdleWindow {
+  readonly start: string;
+  readonly end: string;
+}
+
+/** One live run, as the status read reports it. */
+export interface DreamRunningRunSnapshot {
+  readonly runId: string;
+  /** Epoch milliseconds, written before the child process spawned. */
+  readonly startedAt: number;
+  readonly spentTokens: number;
+  readonly budgetTokens: number;
+  /** Highest tier reached so far; `null` before the first tier completes. */
+  readonly tier: DreamTier | null;
+}
+
+/** The last finished run, for a client that does not read conversation rows. */
+export interface DreamLastRunSnapshot {
+  readonly runId: string;
+  readonly status: DreamRunStatus;
+  readonly triggerSource: DreamTriggerSource;
+  readonly startedAt: number;
+  readonly endedAt: number | null;
+}
+
+/** The whole status answer of `dream_status`. */
+export interface DreamStatusSnapshot {
+  /** Master switch, resolved from the global defaults and the agent override. */
+  readonly enabled: boolean;
+  /** `null` when no run is live for this agent. */
+  readonly running: DreamRunningRunSnapshot | null;
+  /**
+   * Earliest next automatic evaluation, ISO. `null` means no window or cooldown
+   * pushed it; the signal source may still start a run on the next tick.
+   */
+  readonly nextEligibleAt: string | null;
+  readonly lastRun: DreamLastRunSnapshot | null;
+}
+
+/** Every dream knob resolved, plus the agent it belongs to. */
+export interface DreamSettingsSnapshot {
+  readonly agent_id: string;
+  readonly enabled: boolean;
+  readonly permissionMode: DreamPermissionMode;
+  readonly idleWindows: readonly DreamIdleWindow[];
+  readonly silenceMinutes: number;
+  readonly pressureThreshold: number;
+  readonly budgetFactor: number;
+  readonly maxPerRun: number;
+  readonly maxPerDay: number | null;
+  readonly timeLimitMinutes: number | null;
+  readonly tiers: Readonly<Record<DreamTier, boolean>>;
+  readonly autoTrigger: boolean;
+  readonly overBudgetApprovals: number;
+}
+
+/**
+ * A partial patch: an omitted key keeps its current resolved value. `tiers` is
+ * writable one tier at a time, because a caller flipping one tier must not have
+ * to restate the other three.
+ */
+export interface DreamSettingsPatch {
+  readonly enabled?: boolean;
+  readonly permissionMode?: DreamPermissionMode;
+  readonly idleWindows?: readonly DreamIdleWindow[];
+  readonly silenceMinutes?: number;
+  readonly pressureThreshold?: number;
+  readonly budgetFactor?: number;
+  readonly maxPerRun?: number;
+  readonly maxPerDay?: number | null;
+  readonly timeLimitMinutes?: number | null;
+  readonly tiers?: Partial<Record<DreamTier, boolean>>;
+  readonly autoTrigger?: boolean;
+  readonly overBudgetApprovals?: number;
+}
+
+/** The status read sends nothing but the runtime scope (envelope). */
+export type SettingsGetDreamStatusInput = Record<never, never>;
+
+/** The settings read sends nothing but the runtime scope (envelope). */
+export type SettingsGetDreamInput = Record<never, never>;
+
+/** Which storage layer a patch writes. Omitted means the global defaults. */
+export type DreamSettingsScope = "global" | "agent";
+
+export interface SettingsSetDreamInput {
+  readonly settings: DreamSettingsPatch;
+  /**
+   * `global` writes the defaults every agent inherits; `agent` writes this
+   * agent's override map. Omitted is `global`.
+   */
+  readonly scope?: DreamSettingsScope;
+}
+
+export interface SettingsGetDreamStatusOutput {
+  readonly success: boolean;
+  /** `null` when the listener has no dream port for this scope. */
+  readonly status: DreamStatusSnapshot | null;
+  readonly error?: string;
+}
+
+export interface SettingsGetDreamOutput {
+  readonly success: boolean;
+  readonly settings: DreamSettingsSnapshot | null;
+  readonly error?: string;
+}
+
+/** The patch reply is the full resolved snapshot, not just what was written. */
+export interface SettingsSetDreamOutput {
+  readonly success: boolean;
+  readonly settings: DreamSettingsSnapshot | null;
+  readonly error?: string;
+}
+
 export interface SettingsIo {
   readonly "settings.buildRecall": {
     readonly input: SettingsBuildRecallInput;
@@ -283,6 +430,14 @@ export interface SettingsIo {
     readonly input: SettingsEnableRecallInput;
     readonly output: SettingsEnableRecallOutput;
   };
+  readonly "settings.getDream": {
+    readonly input: SettingsGetDreamInput;
+    readonly output: SettingsGetDreamOutput;
+  };
+  readonly "settings.getDreamStatus": {
+    readonly input: SettingsGetDreamStatusInput;
+    readonly output: SettingsGetDreamStatusOutput;
+  };
   readonly "settings.getExperiments": {
     readonly input: SettingsGetExperimentsInput;
     readonly output: SettingsGetExperimentsOutput;
@@ -294,6 +449,10 @@ export interface SettingsIo {
   readonly "settings.getReflection": {
     readonly input: SettingsGetReflectionInput;
     readonly output: SettingsGetReflectionOutput;
+  };
+  readonly "settings.setDream": {
+    readonly input: SettingsSetDreamInput;
+    readonly output: SettingsSetDreamOutput;
   };
   readonly "settings.setExperiment": {
     readonly input: SettingsSetExperimentInput;

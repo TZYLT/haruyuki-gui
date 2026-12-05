@@ -3,6 +3,12 @@
  *
  * `queue.stopMonitor` is runtime-scoped: its reply echoes the process it
  * stopped, which is the only confirmation that the monitor is gone.
+ *
+ * The three `dream_note_*` rows are the dream note queue's app-server entrance.
+ * They are queued notes, not queue items: a note waits for the agent's next
+ * dream run, and that run answers it in its own report. All three are addressed
+ * by an agent runtime scope, and removing one that is no longer queued answers
+ * `deleted: false` - "already gone" is a reply, not an error.
  */
 
 export interface QueueRemoveInput {
@@ -29,7 +35,94 @@ export interface QueueStopMonitorOutput {
   readonly stopped: boolean;
 }
 
+/* Dream notes -------------------------------------------------------------- */
+
+/** Who left the note. `dream` is a run leaving a note for its next self. */
+export type DreamNoteAuthor = "user" | "agent" | "dream";
+
+/**
+ * How a run answered a note in its report.
+ *
+ * `applied` consumes the note; the other two keep it for a later run and record
+ * the attempt, so a note that keeps coming back is visible instead of silently
+ * ignored.
+ */
+export type DreamNoteOutcome = "applied" | "not-applicable" | "needs-authorization";
+
+/** Where a note came from. The desktop path always fills the conversation id. */
+export interface DreamNoteSource {
+  readonly conversationId?: string;
+}
+
+/** One queued note, as the wire stores and answers it. */
+export interface DreamNote {
+  readonly version: 1;
+  readonly id: string;
+  /** Epoch milliseconds. */
+  readonly createdAt: number;
+  readonly author: DreamNoteAuthor;
+  readonly text: string;
+  readonly source: DreamNoteSource;
+  /** The run that has read the note into its seed (not a consumption). */
+  readonly claimedByRunId?: string;
+  readonly claimedAt?: number;
+  /** The last run that answered the note and kept it. */
+  readonly lastAttemptRunId?: string;
+  readonly lastOutcome?: DreamNoteOutcome;
+}
+
+/**
+ * `dream_note_append`: the user's own entrance to the queue.
+ *
+ * The text is 1-2000 characters after trimming. An over-long or empty note is
+ * refused with a reason and never truncated, so the reply's `note` is `null` on
+ * a refusal rather than a shortened value.
+ */
+export interface QueueDreamNoteAppendInput {
+  readonly text: string;
+}
+
+/** The queue read sends nothing but the runtime scope (envelope). */
+export type QueueDreamNotesListInput = Record<never, never>;
+
+export interface QueueDreamNoteRemoveInput {
+  readonly note_id: string;
+}
+
+export interface QueueDreamNoteAppendOutput {
+  readonly success: boolean;
+  /** The queued note; `null` when the queue refused it (see `error`). */
+  readonly note: DreamNote | null;
+  readonly error?: string;
+}
+
+export interface QueueDreamNotesListOutput {
+  readonly success: boolean;
+  /** Oldest first; empty when the queue is empty. */
+  readonly notes: readonly DreamNote[];
+  readonly error?: string;
+}
+
+export interface QueueDreamNoteRemoveOutput {
+  readonly success: boolean;
+  /** `false` when no queued note held the id - already gone, not an error. */
+  readonly deleted: boolean;
+  readonly error?: string;
+}
+
 export interface QueueIo {
+  readonly "queue.dreamNoteAppend": {
+    readonly input: QueueDreamNoteAppendInput;
+    readonly output: QueueDreamNoteAppendOutput;
+  };
+  readonly "queue.dreamNoteRemove": {
+    readonly input: QueueDreamNoteRemoveInput;
+    readonly output: QueueDreamNoteRemoveOutput;
+  };
+  readonly "queue.dreamNotesList": {
+    readonly input: QueueDreamNotesListInput;
+    readonly output: QueueDreamNotesListOutput;
+  };
   readonly "queue.remove": { readonly input: QueueRemoveInput; readonly output: QueueRemoveOutput };
   readonly "queue.resume": { readonly input: QueueResumeInput; readonly output: QueueResumeOutput };
   readonly "queue.stopMonitor": {

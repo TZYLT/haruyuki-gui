@@ -29,6 +29,7 @@ import type { MessageIo } from "./message.js";
 import type { ModelIo } from "./model.js";
 import type { ProviderIo } from "./provider.js";
 import type { QueueIo } from "./queue.js";
+import type { ScheduleIo } from "./schedule.js";
 import type { SettingsIo } from "./settings.js";
 import type { SlashIo } from "./slash.js";
 import type { SubagentIo } from "./subagent.js";
@@ -64,6 +65,7 @@ export type CapabilityIoTypes = AgentIo &
   ModelIo &
   ProviderIo &
   QueueIo &
+  ScheduleIo &
   SettingsIo &
   SlashIo &
   SubagentIo &

@@ -443,6 +443,33 @@
       "notes": "wire list_connect_providers lists the providers configured in the local store with their auth methods and model handles; the list is the store view (configured rows), not a live connectivity probe, so a row marked connected may still fail on first use"
     },
     {
+      "name": "queue.dreamNoteAppend",
+      "wire": "dream_note_append",
+      "since": "0.7.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire dream_note_append queues one note (1-2000 characters after trimming, at most 50 notes per agent) for the agent's next dream run and answers the stored note; an over-long note is refused with a reason, never shortened"
+    },
+    {
+      "name": "queue.dreamNoteRemove",
+      "wire": "dream_note_remove",
+      "since": "0.7.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire dream_note_remove drops one queued dream note by note_id and answers deleted:false when the queue does not hold that id; 'already gone' is a reply, not an error"
+    },
+    {
+      "name": "queue.dreamNotesList",
+      "wire": "dream_notes_list",
+      "since": "0.7.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire dream_notes_list reads the agent's dream note queue oldest first; an empty queue answers an empty list, and unreadable queue lines are skipped rather than failing the read"
+    },
+    {
       "name": "queue.remove",
       "wire": "remove_queue_item",
       "since": "0.6.0",
@@ -468,6 +495,96 @@
       "shape": "request-response",
       "detail": true,
       "notes": "wire monitor_stop kills a running background monitor process owned by one runtime scope; grouped with the queue domain as background task control"
+    },
+    {
+      "name": "schedule.add",
+      "wire": "cron_add",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire cron_add creates one schedule task and answers the stored task; agent_id is a body field because the wire carries no runtime scope object, conversation_id is an optional target filter, and the reply may add a warning beside the task"
+    },
+    {
+      "name": "schedule.delete",
+      "wire": "cron_delete",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire cron_delete removes one task by task_id and answers found, so deleting an absent task is a reply rather than an error; the wire carries neither a runtime scope nor an agent id"
+    },
+    {
+      "name": "schedule.deleteAll",
+      "wire": "cron_delete_all",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire cron_delete_all removes every task the named agent owns and answers the deleted count; agent_id is a body field rather than a runtime scope object, like cron_add"
+    },
+    {
+      "name": "schedule.get",
+      "wire": "cron_get",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire cron_get reads one task by task_id and answers found with task:null when it has been removed; next_run_at is projected at read time and never stored"
+    },
+    {
+      "name": "schedule.list",
+      "wire": "cron_list",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire cron_list lists tasks and accepts agent_id and conversation_id as optional body filters rather than a runtime scope; next_run_at is projected at read time and never stored"
+    },
+    {
+      "name": "schedule.pause",
+      "wire": "cron_pause",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire cron_pause pauses one task by task_id and answers found plus the stored task; task_id resolves the owner, so the wire names no agent"
+    },
+    {
+      "name": "schedule.resume",
+      "wire": "cron_resume",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire cron_resume reactivates one task by task_id and answers found plus the stored task; scheduled_for is the new instant for an overdue one-off, and an unparsable one is refused"
+    },
+    {
+      "name": "schedule.runs",
+      "wire": "cron_runs",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire cron_runs pages one task's run log by task_id and answers a page with entries, total, offset, limit, hasMore and nextOffset"
+    },
+    {
+      "name": "schedule.trigger",
+      "wire": "cron_trigger",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire cron_trigger asks the engine to run one task now and answers found plus the stored task; a successful run answers success:true, a declined one answers success:false with found:true, because the launcher reports started:false as a refusal and never as a started run"
+    },
+    {
+      "name": "schedule.update",
+      "wire": "cron_update",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire cron_update patches one task by task_id; every other field is optional, and the reply carries the stored task so the caller can compare what the engine accepted"
     },
     {
       "name": "settings.buildRecall",
@@ -506,6 +623,24 @@
       "notes": "wire embedding_enable turns the index on and answers enabled with build_started; enabling while no space exists also starts the first build, and a reason explains why none started"
     },
     {
+      "name": "settings.getDream",
+      "wire": "get_dream_settings",
+      "since": "0.7.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire get_dream_settings reads the agent's resolved dream settings (switch, permission mode, idle windows, budgets and tiers); the reply is the full snapshot, so a client never merges the global defaults and the agent override itself"
+    },
+    {
+      "name": "settings.getDreamStatus",
+      "wire": "dream_status",
+      "since": "0.7.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire dream_status reads the agent's dream switch, the live run with its budget and tier, the last finished run and the next eligible instant; it is a read, and a manual run is a separate command"
+    },
+    {
       "name": "settings.getExperiments",
       "wire": "get_experiments",
       "since": "0.6.0",
@@ -531,6 +666,15 @@
       "shape": "request-response",
       "detail": true,
       "notes": "wire get_reflection_settings reads reflection settings inside one agent runtime scope"
+    },
+    {
+      "name": "settings.setDream",
+      "wire": "set_dream_settings",
+      "since": "0.7.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire set_dream_settings patches the dream settings and answers the full resolved snapshot; omitted keys keep their current value, and the body's own scope picks the global defaults (omitted) or this agent's override"
     },
     {
       "name": "settings.setExperiment",

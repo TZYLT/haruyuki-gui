@@ -49,7 +49,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { runGate, toPosix } from "./lib/gate-cli.mjs";
-import { CAPABILITIES_FILE, MAP_FILE, SNAPSHOT_FILE, checkMap } from "./contract/map.mjs";
+import {
+  CAPABILITIES_FILE,
+  MAP_DETAILS_FILE,
+  MAP_FILE,
+  SNAPSHOT_FILE,
+  checkMap,
+} from "./contract/map.mjs";
 
 /**
  * Every file the contract gate may point a violation at, as repo-relative posix
@@ -59,7 +65,12 @@ import { CAPABILITIES_FILE, MAP_FILE, SNAPSHOT_FILE, checkMap } from "./contract
  * from the arguments it receives; normalizing both to the scanned root keeps
  * the gate output identical for the real repository and for a `--root` fixture.
  */
-const ARTIFACT_FILES = Object.freeze([SNAPSHOT_FILE, CAPABILITIES_FILE, MAP_FILE]);
+const ARTIFACT_FILES = Object.freeze([
+  SNAPSHOT_FILE,
+  CAPABILITIES_FILE,
+  MAP_FILE,
+  MAP_DETAILS_FILE,
+]);
 
 /**
  * Resolve one repo-relative posix path against the scanned root.
@@ -141,6 +152,7 @@ export function collectContractViolations({ root = process.cwd(), verbose = fals
     snapshotPath: resolveInRoot(scanRoot, SNAPSHOT_FILE),
     capabilitiesPath: resolveInRoot(scanRoot, CAPABILITIES_FILE),
     generatedPath: resolveInRoot(scanRoot, MAP_FILE),
+    generatedDetailsPath: resolveInRoot(scanRoot, MAP_DETAILS_FILE),
   });
 
   const errors = result.violations.filter((entry) => entry.severity === "error");

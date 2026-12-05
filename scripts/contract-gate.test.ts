@@ -55,6 +55,7 @@ const CONTRACT_DIR = "packages/protocol/src/contract";
 const SNAPSHOT_FILE = `${CONTRACT_DIR}/snapshot.json`;
 const CAPABILITIES_FILE = `${CONTRACT_DIR}/capabilities.json`;
 const MAP_FILE = `${CONTRACT_DIR}/command-map.generated.ts`;
+const MAP_DETAILS_FILE = `${CONTRACT_DIR}/command-map.generated-details.ts`;
 
 /** One OS temp root for every artifact this suite creates. */
 const TEMP_ROOT = mkdtempSync(path.join(os.tmpdir(), "contract-gate-"));
@@ -270,11 +271,12 @@ function regenerateArtifact(root: string): void {
   }
 
   writeFileSync(contractFile(root, MAP_FILE), generated.text, "utf8");
+  writeFileSync(contractFile(root, MAP_DETAILS_FILE), generated.detailsText, "utf8");
 }
 
-/** Line where the hand-edited byte sits in the stale fixture artifact. */
+/** Line where the hand-edited byte sits in the stale fixture details artifact. */
 const STALE_LINE =
-  readFileSync(contractFile(fixture("red-stale"), MAP_FILE), "utf8")
+  readFileSync(contractFile(fixture("red-stale"), MAP_DETAILS_FILE), "utf8")
     .split("\n")
     .findIndex((line) => line.includes("hand edited after generation")) + 1;
 
@@ -326,7 +328,7 @@ const RED_CASES = [
     name: "red-stale",
     rule: "contract-stale",
     code: "stale-artifact",
-    file: MAP_FILE,
+    file: MAP_DETAILS_FILE,
   },
   {
     name: "red-cover",
@@ -365,7 +367,7 @@ describe("check-contract.mjs: green fixture", () => {
   });
 
   it("is byte-identical to the committed contract artifacts", () => {
-    for (const relative of [SNAPSHOT_FILE, CAPABILITIES_FILE, MAP_FILE]) {
+    for (const relative of [SNAPSHOT_FILE, CAPABILITIES_FILE, MAP_FILE, MAP_DETAILS_FILE]) {
       const green = readFileSync(contractFile(fixture("green"), relative));
       const committed = readFileSync(contractFile(REPO_ROOT, relative));
 
@@ -409,7 +411,7 @@ describe("check-contract.mjs: red fixtures", () => {
     const run = runGate(fixture("red-stale"));
 
     expect(run.status).toBe(1);
-    expect(run.stdout).toContain(`${MAP_FILE}:${STALE_LINE} contract-stale`);
+    expect(run.stdout).toContain(`${MAP_DETAILS_FILE}:${STALE_LINE} contract-stale`);
   });
 
   it("exits 2 when a truth source is missing", () => {
@@ -788,7 +790,7 @@ describe("check-contract.mjs: reusable collector", () => {
     const violations = collectContractViolations({ root: fixture("red-stale") });
 
     expect(violations).toHaveLength(1);
-    expect(first(violations, "violations").file).toBe(MAP_FILE);
+    expect(first(violations, "violations").file).toBe(MAP_DETAILS_FILE);
     expect(first(violations, "violations").line).toBe(STALE_LINE);
   });
 });

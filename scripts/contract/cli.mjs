@@ -40,6 +40,7 @@ const USAGE = `Usage:
 Exit codes: 0 pass, 1 violation, 2 broken input.`;
 
 import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 
 import { collectContractViolations } from "../check-contract.mjs";
 import { finish } from "../lib/gate-cli.mjs";
@@ -58,6 +59,7 @@ import { buildSnapshot, writeSnapshot } from "./snapshot.mjs";
 const DEFAULT_CAPABILITIES = "packages/protocol/src/contract/capabilities.json";
 const DEFAULT_SNAPSHOT = "packages/protocol/src/contract/snapshot.json";
 const DEFAULT_GENERATED = "packages/protocol/src/contract/command-map.generated.ts";
+const DEFAULT_GENERATED_DETAILS = "packages/protocol/src/contract/command-map.generated-details.ts";
 
 /**
  * Print usage to one stream and set the exit code.
@@ -425,9 +427,17 @@ function runGenerate(args) {
   }
 
   const outPath = parsed.options.get("--out") ?? DEFAULT_GENERATED;
+  // `--out` names the main artifact; the details half is its sibling, so a
+  // caller that redirects one file cannot leave the pair in two directories.
+  const detailsPath =
+    parsed.options.get("--out") === undefined
+      ? DEFAULT_GENERATED_DETAILS
+      : path.join(path.dirname(outPath), path.basename(DEFAULT_GENERATED_DETAILS));
 
   writeFileSync(outPath, result.text, "utf8");
+  writeFileSync(detailsPath, result.detailsText, "utf8");
   process.stdout.write(`generated ${outPath}\n`);
+  process.stdout.write(`generated ${detailsPath}\n`);
 }
 
 /**
