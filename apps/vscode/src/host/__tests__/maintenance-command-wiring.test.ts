@@ -13,7 +13,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import type { CommandCall, CommandReply } from "@haruyuki/core";
+import type { CommandCall, CommandReply, MergerChange } from "@haruyuki/core";
 
 import {
   createMaintenanceCommandWiring,
@@ -524,5 +524,205 @@ describe("createMaintenanceCommandWiring", () => {
     expect(() => {
       child.emitFrame({ channel: "control", payload: "not json" });
     }).not.toThrow();
+  });
+});
+
+describe("the record paths on the wiring", () => {
+  /** One device status frame for the wiring's own pair. */
+  function deviceChange(rows: readonly unknown[]): MergerChange {
+    return {
+      authorAgentId: AGENT,
+      runtimeAgentId: AGENT,
+      subagentId: null,
+      conversationId: CONVERSATION,
+      at: 1,
+      kind: "state.device",
+      value: {
+        runtime: { agent_id: AGENT, conversation_id: CONVERSATION },
+        device_status: { background_processes: rows },
+        event_seq: 3,
+      },
+    } as MergerChange;
+  }
+
+  /** A change stream a case pushes frames through. */
+  function streamOf() {
+    const listeners = new Set<(change: MergerChange) => void>();
+
+    return {
+      changes: {
+        subscribe(callback: (change: MergerChange) => void): () => void {
+          listeners.add(callback);
+
+          return () => {
+            listeners.delete(callback);
+          };
+        },
+      },
+      push(change: MergerChange): void {
+        for (const listener of [...listeners]) listener(change);
+      },
+    };
+  }
+
+  it("opens the hidden records through the host's own entry", async () => {
+    const { wiring, child } = wiringOf(childOf(), { openRecords: () => true });
+
+    const reply = await run(wiring, "maintenance sessions");
+
+    expect(reply).toMatchObject({ ok: true, completion: "answered" });
+
+    // The record paths consult no engine reading: the page entry is the host's.
+    expect(child.sent).toHaveLength(0);
+    expect(child.invocations).toHaveLength(0);
+
+    wiring.dispose();
+  });
+
+  /** Timers a case fires by hand, so a replay deadline is never the wall clock. */
+  function timersOf() {
+    const pending = new Map<number, () => void>();
+    let next = 1;
+
+    return {
+      timers: {
+        setTimeout(callback: () => void, _ms: number): unknown {
+          const id = next++;
+
+          pending.set(id, callback);
+
+          return id;
+        },
+        clearTimeout(handle: unknown): void {
+          pending.delete(handle as number);
+        },
+      },
+      fire(): void {
+        const callbacks = [...pending.values()];
+
+        pending.clear();
+
+        for (const callback of callbacks) callback();
+      },
+    };
+  }
+
+  it("answers unknown rather than an empty list when no device frame arrives", async () => {
+    const timers = timersOf();
+    const { wiring, child } = wiringOf(childOf(), { recordsTimers: timers.timers });
+    const pending = run(wiring, "maintenance bg");
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    timers.fire();
+
+    const reply = await pending;
+
+    expect(reply).toMatchObject({ ok: false, code: "TIMEOUT" });
+    expect(child.invocations.map((entry) => entry.call.capability)).toEqual(["conversation.sync"]);
+
+    wiring.dispose();
+  });
+
+  it("restores the child's device frame and projects the rows", async () => {
+    const child = childOf();
+    const wiring = createMaintenanceCommandWiring({
+      source: {
+        connection: () => ({ home: HOME, generation: GENERATION, phase: "ready" }),
+        async invoke(_home, call) {
+          // The child folds the device update and forwards its process view as a
+          // control frame; the host adapter restores the change the projection
+          // reads. The replay arrives ahead of the reply, as the child emits it.
+          if (call.capability === "conversation.sync") {
+            child.emitFrame({
+              channel: "control",
+              payload: JSON.stringify({
+                v: 1,
+                ch: "control",
+                seq: 0,
+                t: "device.processes",
+                body: {
+                  runtime: { agent_id: AGENT, conversation_id: CONVERSATION },
+                  event_seq: 5,
+                  device_status: {
+                    background_processes: [
+                      {
+                        process_id: "monitor-1",
+                        kind: "monitor",
+                        description: "watch the build",
+                        source: "command",
+                        started_at_ms: 1_700_000_000_000,
+                        status: "running",
+                        persistent: true,
+                      },
+                    ],
+                  },
+                },
+              }),
+            });
+          }
+
+          return { ok: true, completion: "accepted" };
+        },
+      },
+      sessionRequest: child.sessionRequest,
+      onFrame: child.onFrame,
+    });
+
+    const reply = await run(wiring, "maintenance bg");
+
+    expect(reply).toMatchObject({ ok: true, completion: "answered" });
+    if (reply.ok) {
+      const data = (reply as { readonly data?: { readonly output?: unknown } }).data;
+
+      expect(data?.output).toContain("- monitor-1 [monitor] running, since");
+      expect(data?.output).toContain("watch the build (source command, persistent)");
+    }
+
+    wiring.dispose();
+  });
+
+  it("reads the bound conversation's processes through the shared projection", async () => {
+    const stream = streamOf();
+    const child = childOf();
+    const wiring = createMaintenanceCommandWiring({
+      source: {
+        connection: () => ({ home: HOME, generation: GENERATION, phase: "ready" }),
+        async invoke(_home, call) {
+          // The forced replay arrives ahead of the reply, on the same stream the
+          // desktop's main process folds.
+          if (call.capability === "conversation.sync") {
+            stream.push(
+              deviceChange([
+                {
+                  process_id: "monitor-1",
+                  kind: "monitor",
+                  description: "watch the build",
+                  source: "command",
+                  started_at_ms: 1_700_000_000_000,
+                  status: "running",
+                  persistent: true,
+                },
+              ]),
+            );
+          }
+
+          return { ok: true, completion: "accepted" };
+        },
+      },
+      sessionRequest: child.sessionRequest,
+      onFrame: child.onFrame,
+      changes: stream.changes,
+    });
+
+    const reply = await run(wiring, "maintenance bg");
+
+    expect(reply).toMatchObject({ ok: true, completion: "answered" });
+    if (reply.ok) {
+      const data = (reply as { readonly data?: { readonly output?: unknown } }).data;
+
+      expect(data?.output).toContain("- monitor-1 [monitor] running");
+    }
+
+    wiring.dispose();
   });
 });

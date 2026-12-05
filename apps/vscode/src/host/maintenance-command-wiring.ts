@@ -43,7 +43,14 @@
  *   already draws; this file only carries the receipt.
  */
 
-import type { CommandReply, MaintenanceConversationState } from "@haruyuki/core";
+import type {
+  BackgroundChangeStream,
+  BackgroundProcessStopConfirmation,
+  BackgroundProcessTimers,
+  CommandCall,
+  CommandReply,
+  MaintenanceConversationState,
+} from "@haruyuki/core";
 
 import {
   createMaintenanceCommandDispatch,
@@ -52,6 +59,12 @@ import {
   type MaintenanceCommandDispatch,
   type MaintenanceNativeConfirm,
 } from "./maintenance-command-dispatch.js";
+import {
+  describeEnding,
+  maintenanceRecordsCommandOfPath,
+  type MaintenanceRecordsHostPorts,
+} from "./maintenance-records-command.js";
+import { createDeviceProcessesStream } from "./maintenance-device-stream.js";
 import type { AgentCommandSource } from "./agent-command-owner.js";
 import {
   DEFAULT_TIMERS,
@@ -113,6 +126,42 @@ export function maintenanceRecompileQuestion(
   };
 }
 
+/** The sentence a person is asked to approve before a managed process is stopped. */
+export interface MaintenanceStopQuestion {
+  /** The one-line question. */
+  readonly message: string;
+  /** The detail that says what the process is and what stopping it ends. */
+  readonly detail: string;
+  /** The label of the button that agrees. */
+  readonly accept: string;
+  /** The label that cancels; any other answer is a cancel too. */
+  readonly cancel: string;
+}
+
+/**
+ * Compose the native question for one background-process stop.
+ *
+ * The question names the engine's own process id and the detail says what the
+ * process is, in the terms the row reported, so what a person approves is the
+ * row the engine reported rather than a value a page remembered.
+ *
+ * @param request the row the host is about to stop
+ * @returns the wording the editor's modal shows
+ */
+export function maintenanceStopQuestion(
+  request: BackgroundProcessStopConfirmation,
+): MaintenanceStopQuestion {
+  return {
+    message: `Stop background process ${request.processId}?`,
+    detail: [
+      `Agent ${request.agentId}, conversation ${request.conversationId}.`,
+      `The process is ${describeEnding(request.ending)}. Stopping it ends that process.`,
+    ].join(" "),
+    accept: "Stop",
+    cancel: "Cancel",
+  };
+}
+
 /** What one maintenance run is about: the pair the panel verified. */
 interface ReadingScope {
   readonly agentId: string;
@@ -167,6 +216,31 @@ export interface MaintenanceCommandWiringDeps {
    * a visible sentence instead of being sent without consent.
    */
   readonly confirm?: MaintenanceNativeConfirm;
+  /**
+   * An override for the device-state change stream.
+   *
+   * Normally absent: this wiring builds the stream from the child's control
+   * frames ({@link createDeviceProcessesStream}), which is where the device
+   * update is folded. A caller that already holds a stream — a test, or a shell
+   * that folds frames itself — passes it here instead.
+   */
+  readonly changes?: BackgroundChangeStream | undefined;
+  /**
+   * The editor's native stop confirmation.
+   *
+   * Absent means this build cannot ask a person, and a stop is refused with a
+   * visible sentence instead of being sent without consent.
+   */
+  readonly confirmStop?: ((request: BackgroundProcessStopConfirmation) => Promise<boolean>) | null;
+  /**
+   * Open the settings page at its read-only record list for one agent.
+   *
+   * Absent means this build cannot open that page, which the entry answers with
+   * its own sentence rather than claiming the records were opened.
+   */
+  readonly openRecords?: ((agentId: string, conversationId: string) => boolean) | undefined;
+  /** Timers the forced replay's settle window uses; defaults to the environment's. */
+  readonly recordsTimers?: BackgroundProcessTimers | undefined;
   /** Called after the engine answered, so a surface holding the feed re-reads. */
   readonly refresh?: () => void;
   /** Diagnostic sink; codes and ids only, never the engine's text. */
@@ -443,11 +517,49 @@ export function createMaintenanceCommandWiring(
     },
   };
 
+  // The device-state source. The child folds device updates, so the frame pipe is
+  // where the maintenance projection's change stream comes from; a caller that
+  // supplies one (a test, another folder) keeps it instead.
+  const deviceStream =
+    deps.changes === undefined
+      ? createDeviceProcessesStream({
+          onFrame: deps.onFrame,
+          current: () => liveConnectionOf(deps.source),
+          ...(deps.log === undefined ? {} : { log: deps.log }),
+        })
+      : null;
+
+  // The record seams. The pair, the home and the generation are stamped per run
+  // by the dispatcher from the host's own binding and connection, so only the
+  // ports live here; the send is read at call time for the reason every other
+  // call is -- the home a run was fenced against is the one it writes to.
+  const records: MaintenanceRecordsHostPorts = {
+    send: async (call: CommandCall): Promise<CommandReply> => {
+      const connection = deps.source.connection();
+
+      return deps.source.invoke(connection.home, call);
+    },
+    currentGeneration: () => {
+      const live = liveConnectionOf(deps.source);
+
+      return live === null ? -1 : live.generation;
+    },
+    ...(deviceStream === null && deps.changes !== undefined ? { changes: deps.changes } : {}),
+    ...(deviceStream === null ? {} : { changes: deviceStream.changes }),
+    ...(deps.recordsTimers === undefined ? {} : { timers: deps.recordsTimers }),
+    ...(deps.confirmStop === undefined || deps.confirmStop === null
+      ? {}
+      : { confirmStop: deps.confirmStop }),
+    ...(deps.openRecords === undefined ? {} : { openRecords: deps.openRecords }),
+    ...(deps.log === undefined ? {} : { log: deps.log }),
+  };
+
   const dispatch: MaintenanceCommandDispatch = createMaintenanceCommandDispatch({
     source: deps.source,
     commandsOf: (agentId) => readings.commandsOf(agentId),
     conversation: (agentId, conversationId) => readings.conversation(agentId, conversationId),
     ...(deps.confirm === undefined ? {} : { confirm: deps.confirm }),
+    records,
     ...(deps.refresh === undefined ? {} : { refresh: deps.refresh }),
     ...(deps.log === undefined ? {} : { log: deps.log }),
   });
@@ -479,13 +591,18 @@ export function createMaintenanceCommandWiring(
         };
       }
 
-      try {
-        await refresh({ agentId: scope.agentId, conversationId: scope.conversationId });
-      } catch {
-        // A reading that threw leaves both getters unstated; the dispatcher's
-        // own refusals are the visible answer, so the command still runs through
-        // the gates rather than failing here.
-        report("MAINTENANCE_READS_FAILED", { path });
+      // The record paths read a device frame or open a page this shell already
+      // draws. The two readings below are the engine slash commands' gates, and
+      // asking for them here would only delay a command that never consults them.
+      if (maintenanceRecordsCommandOfPath(path) === null) {
+        try {
+          await refresh({ agentId: scope.agentId, conversationId: scope.conversationId });
+        } catch {
+          // A reading that threw leaves both getters unstated; the dispatcher's
+          // own refusals are the visible answer, so the command still runs through
+          // the gates rather than failing here.
+          report("MAINTENANCE_READS_FAILED", { path });
+        }
       }
 
       return dispatch.run(scope, path, args);
@@ -496,6 +613,7 @@ export function createMaintenanceCommandWiring(
 
       disposed = true;
       stopFrames();
+      deviceStream?.dispose();
 
       for (const waiting of pending.values()) {
         timers.clearTimeout(waiting.timer);
@@ -508,5 +626,5 @@ export function createMaintenanceCommandWiring(
   };
 }
 
-/** The three paths this wiring carries, for a composition that logs them. */
+/** Every path this wiring carries, for a composition that logs them. */
 export const MAINTENANCE_COMMAND_WIRING_PATHS = MAINTENANCE_COMMAND_ACTION_PATHS;

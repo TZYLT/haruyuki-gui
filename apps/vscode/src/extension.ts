@@ -23,7 +23,7 @@ import { homedir } from "node:os";
 
 import * as vscode from "vscode";
 
-import type { AgentPersonalityPreset } from "@haruyuki/core";
+import type { AgentPersonalityPreset, BackgroundProcessStopConfirmation } from "@haruyuki/core";
 import { createTranslator, type PageId } from "@haruyuki/ui";
 
 import {
@@ -44,8 +44,10 @@ import type { MaintenanceCommandConfirmation } from "./host/maintenance-command-
 import {
   createMaintenanceCommandWiring,
   maintenanceRecompileQuestion,
+  maintenanceStopQuestion,
   type MaintenanceCommandWiring,
 } from "./host/maintenance-command-wiring.js";
+import { createRecordsEntry, type RecordsEntry } from "./host/maintenance-records-entry.js";
 import { createPanelCommandChain } from "./host/panel-command-chain.js";
 import { createPanelHost, type PanelLinkFactory, type PanelTitles } from "./host/panel.js";
 import {
@@ -271,6 +273,54 @@ async function confirmMaintenanceRecompile(
   );
 
   return answer === question.accept;
+}
+
+/**
+ * Ask the reader before one background process is stopped.
+ *
+ * The row is the engine's own last statement, and the sentence names the process
+ * and what stopping it ends. The dispatcher sends nothing when the reader
+ * cancels, so a dismissal is a zero-signal answer rather than a retry.
+ *
+ * @param request the process the maintenance route is about to stop
+ * @returns whether the reader confirmed
+ */
+async function confirmMaintenanceStop(
+  request: BackgroundProcessStopConfirmation,
+): Promise<boolean> {
+  const question = maintenanceStopQuestion(request);
+  const answer = await vscode.window.showWarningMessage(
+    question.message,
+    { modal: true, detail: question.detail },
+    question.accept,
+  );
+
+  return answer === question.accept;
+}
+
+/**
+ * The hidden-record entry this shell can offer a maintenance command.
+ *
+ * The settings page follows the active conversation pane, so the entry reads
+ * that pane at press time and refuses a pair it does not match: opening the page
+ * for another conversation would show a different agent's hidden records. The
+ * page is opened exactly as the native entries do, at its `records` route, with
+ * a token that makes each entry a new landing.
+ *
+ * @param controller the workspace controller, for its panel host and its pages
+ * @returns the opener the maintenance wiring calls
+ */
+function createSettingsRecordsEntry(controller: ReturnType<typeof createController>): RecordsEntry {
+  return createRecordsEntry({
+    activeScope: () => {
+      const pane = controller.panelHost().activeConversationScope?.() ?? null;
+
+      return pane === null ? null : { agentId: pane.agentId, conversationId: pane.conversationId };
+    },
+    openSettings: (params) => {
+      controller.open("settings", params);
+    },
+  });
 }
 
 /**
@@ -816,15 +866,19 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // The maintenance verbs are the third path owner. They read the same live
   // runtime, the same child session wire and the same frame pipe as the agent
-  // verbs -- doctor, reflect and recompile are the child's own commands -- and
-  // the editor's modal confirms a recompile before anything is sent. The wiring
-  // is built before the channel is composed so the channel can read it lazily.
+  // verbs. Doctor, reflect and recompile are the child's own commands; the two
+  // record paths read the child's device frame and open the settings page, and
+  // the editor's modal confirms a recompile or a stop before anything is sent.
+  const settingsRecordsEntry = createSettingsRecordsEntry(controller);
+
   maintenanceCommandWiring = createMaintenanceCommandWiring({
     source: controller.workspace,
     sessionRequest: (home, payload) => controller.workspace.sessionRequest(home, payload),
     onFrame: (listener) =>
       controller.workspace.onFrame((frame, connection) => listener(frame, connection)),
     confirm: confirmMaintenanceRecompile,
+    confirmStop: confirmMaintenanceStop,
+    openRecords: (agentId, conversationId) => settingsRecordsEntry.open(agentId, conversationId),
     // Doctor's answer is the injected turn the conversation feed already draws;
     // re-reading the shell's own lists is how a surface holding them sees a row
     // that moved. It never fabricates a message.
