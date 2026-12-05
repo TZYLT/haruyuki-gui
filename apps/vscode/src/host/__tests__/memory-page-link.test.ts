@@ -336,12 +336,23 @@ describe("the memory page's engine port", () => {
     await Promise.resolve();
 
     expect(test.invoke).not.toHaveBeenCalled();
-    // One statement from the explicit publish and one from the read that could
-    // not be answered: both say the same thing, and neither is an empty folder.
-    expect(test.posted).toHaveLength(2);
-    expect(test.posted[0]).toMatchObject({ kind: "memory.page.binding", scope: null });
-    expect(test.posted[1]).toMatchObject({ kind: "memory.page.binding", scope: null });
-    expect(String(test.posted[1]?.["reason"])).toContain("no confirmed conversation");
+
+    // The host also states which of its optional verbs exist; that statement is
+    // not a scope and is counted separately here.
+    const bindings = test.posted.filter((message) => message["kind"] === "memory.page.binding");
+
+    expect(bindings).toHaveLength(2);
+    expect(bindings[0]).toMatchObject({ kind: "memory.page.binding", scope: null });
+    expect(bindings[1]).toMatchObject({ kind: "memory.page.binding", scope: null });
+    expect(String(bindings[1]?.["reason"])).toContain("no confirmed conversation");
+
+    // This build was handed no backup location, so it offers no reset.
+    expect(
+      test.posted.filter((message) => message["kind"] === "memory.page.lifecycle.capabilities"),
+    ).toEqual([
+      { kind: "memory.page.lifecycle.capabilities", reset: false },
+      { kind: "memory.page.lifecycle.capabilities", reset: false },
+    ]);
   });
 
   it("refuses a read whose path is blank without sending it", async () => {
@@ -379,20 +390,21 @@ describe("following the pair the host settles on", () => {
   it("states the scope as soon as the pair exists", async () => {
     const test = harness();
 
+    const bindings = (): Record<string, unknown>[] =>
+      test.posted.filter((message) => message["kind"] === "memory.page.binding");
+
     test.bind(null);
     test.link.publishBinding();
 
-    expect(test.posted[0]).toMatchObject({ kind: "memory.page.binding", scope: null });
+    expect(bindings().at(-1)).toMatchObject({ kind: "memory.page.binding", scope: null });
 
     // The window settled its conversation after the panel opened: the page has
     // no second announcement of its own, so the host settles it here.
     test.settle(PAIR);
 
     await vi.waitFor(() => {
-      expect(test.posted).toHaveLength(2);
+      expect(bindings().at(-1)).toEqual({ kind: "memory.page.binding", scope: SCOPE });
     });
-
-    expect(test.posted[1]).toEqual({ kind: "memory.page.binding", scope: SCOPE });
 
     test.link.receive(request());
 
@@ -483,19 +495,21 @@ describe("the link's lifetime", () => {
     if (link === undefined) throw new Error("the memory page's link was not registered");
 
     // A direction built for a panel that is already listening states its scope
-    // at once: a restored panel sent its announcement before this link existed.
+    // at once, and says which optional verbs this build mounts: a restored panel
+    // sent its announcement before this link existed.
     expect(posted).toEqual([
+      { kind: "memory.page.lifecycle.capabilities", reset: false },
       { kind: "memory.page.binding", scope: { homeId: "", agentId: PAIR.agentId, generation: 0 } },
     ]);
 
     link.receive(request());
 
     await vi.waitFor(() => {
-      expect(posted).toHaveLength(2);
+      expect(posted).toHaveLength(3);
     });
 
     expect(invoke).toHaveBeenCalledWith(expect.objectContaining({ capability: "memory.list" }));
-    expect(posted[1]).toMatchObject({ kind: "memory.page.list", requestId: "read-1" });
+    expect(posted[2]).toMatchObject({ kind: "memory.page.list", requestId: "read-1" });
 
     link.dispose();
     link.receive(request({ requestId: "read-2" }));
@@ -505,6 +519,6 @@ describe("the link's lifetime", () => {
     // The panel's own dispose is what releases the direction: no second command
     // leaves after the panel let go, and no answer is posted into it.
     expect(invoke).toHaveBeenCalledTimes(1);
-    expect(posted).toHaveLength(2);
+    expect(posted).toHaveLength(3);
   });
 });

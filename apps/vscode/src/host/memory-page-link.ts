@@ -90,7 +90,12 @@ import type {
 } from "@haruyuki/ui";
 
 import type { TrustedBinding } from "./command-path.js";
-import { answerMemoryLifecycleRequest } from "./memory-lifecycle-link.js";
+import type { MemoryResetBackupHost } from "./memory-backup-store.js";
+import {
+  answerMemoryLifecycleRequest,
+  MEMORY_LIFECYCLE_CAPABILITIES_KIND,
+  type MemoryLifecycleCapabilitiesMessage,
+} from "./memory-lifecycle-link.js";
 
 /* ------------------------------------------------------------------------- */
 /* What the document posts                                                   */
@@ -200,6 +205,13 @@ export interface MemoryPageLinkDeps {
    * document announces itself once and the host has no second occasion to speak.
    */
   readonly onBindingChange?: (listener: () => void) => () => void;
+  /**
+   * The backup location and store, when this build can reset with a backup.
+   *
+   * Absent means the page's reset verbs are not mounted: the direction
+   * announces no reset capability, and the document draws no reset control.
+   */
+  readonly backup?: MemoryResetBackupHost;
   /** Diagnostic sink: codes and ids, never a path or a body. */
   readonly log: (code: string, detail?: Record<string, unknown>) => void;
 }
@@ -559,7 +571,9 @@ export function createMemoryPageLink(deps: MemoryPageLinkDeps): MemoryPageLink {
    *
    * @param message the message to post
    */
-  function post(message: MemoryPageAnswer | MemoryPageBindingMessage): void {
+  function post(
+    message: MemoryPageAnswer | MemoryPageBindingMessage | MemoryLifecycleCapabilitiesMessage,
+  ): void {
     if (closed) return;
 
     try {
@@ -778,6 +792,16 @@ export function createMemoryPageLink(deps: MemoryPageLinkDeps): MemoryPageLink {
   function publishBinding(): void {
     if (closed) return;
 
+    // What this build can do, said beside the scope it can do it to: a document
+    // that reloaded never heard the earlier statement, and a reset control is
+    // drawn only when the host announced one. The backup root is not named here
+    // — the reset plan states it when the reader opens the confirmation, and a
+    // capability statement before that would be a path nobody asked for.
+    post({
+      kind: MEMORY_LIFECYCLE_CAPABILITIES_KIND,
+      reset: deps.backup !== undefined,
+    });
+
     const binding = deps.binding();
 
     if (binding === null) {
@@ -809,6 +833,7 @@ export function createMemoryPageLink(deps: MemoryPageLinkDeps): MemoryPageLink {
           },
           binding: deps.binding,
           sendFor: (binding) => createSender(deps.invoke, binding),
+          ...(deps.backup === undefined ? {} : { backup: deps.backup }),
           log: deps.log,
         })
       ) {
