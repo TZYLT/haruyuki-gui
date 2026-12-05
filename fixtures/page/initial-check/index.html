@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>haruyuki ui - initial check</title>
+    <style>
+      /* The host panel the page is drawn in: one viewport-sized box with no
+         margin, so the page surface's height: 100% is bounded and the surface's
+         body -- not the document -- owns the scroll. A document that scrolled
+         as well would put two scrollbars beside each other, which is the exact
+         failure the harness measures. */
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+      }
+
+      #root {
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <!-- A render target for the fixture harness, not a demo page: the query
+         string names one page in one state, and the entry draws only that. -->
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

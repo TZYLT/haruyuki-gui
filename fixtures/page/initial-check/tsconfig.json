@@ -1,0 +1,18 @@
+{
+  "//": "Type checking for the initial-check fixture. The files under fixtures/ are outside every workspace tsconfig, so without this config a wrong prop name or a missing union arm would only surface at run time, in a browser, as a blank or partial capture. Run it with: pnpm exec tsc -p fixtures/page/initial-check",
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "allowJs": true,
+    "checkJs": false,
+    "types": [],
+    "exactOptionalPropertyTypes": false,
+    "paths": {
+      "react": ["../../../packages/ui/node_modules/@types/react"],
+      "react/jsx-runtime": ["../../../packages/ui/node_modules/@types/react/jsx-runtime"],
+      "react-dom": ["../../../packages/ui/node_modules/@types/react-dom"],
+      "react-dom/client": ["../../../packages/ui/node_modules/@types/react-dom/client"]
+    }
+  },
+  "include": ["./**/*.ts", "./**/*.tsx"]
+}
