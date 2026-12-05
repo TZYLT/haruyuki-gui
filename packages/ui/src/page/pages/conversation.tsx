@@ -72,6 +72,8 @@ import { useConversationLive } from "./conversation-live.js";
 import { ConversationModelPicker } from "./conversation-model-picker.js";
 import { contextPageParams } from "./conversation-local-actions.js";
 import { ConversationReadingLayout } from "./conversation-reading-layout.js";
+import type { WorkflowRunsReading, WorkflowRunsScope } from "./conversation-workflow-runs.js";
+import { ConversationWorkflowRuns } from "./conversation-workflow-runs-section.js";
 import { QueuedLine } from "./queued-line.js";
 import { createToolCallLookup, NO_TOOL_CALLS } from "./tool-call-lookup.js";
 
@@ -248,6 +250,18 @@ export type ConversationPageProps = PageProps<ConversationPageParams> & {
    * mounted without a host queue draws no line rather than a guessed zero.
    */
   readonly queuedCount?: number;
+  /**
+   * The workflow runs the engine reports for this conversation, as the host read
+   * them.
+   *
+   * The engine publishes no workflow command and no workflow message: the only
+   * trace a shell can read is the `workflow` rows inside the device status
+   * payload, which the engine already filters to one `(agent, conversation)`
+   * pair. The host hands over that reading, and absent means it has not been
+   * answered yet -- the strip then draws nothing rather than claiming no run is
+   * going.
+   */
+  readonly workflowRuns?: WorkflowRunsReading | null;
   /** The context reading the host pushed; absent when it has none. */
   readonly contextView?: Parameters<typeof contextChip>[0];
   /**
@@ -476,7 +490,7 @@ function ConversationPage(props: ConversationPageProps) {
     feed.blocks,
   );
 
-  const { pendingApprovals, onAnswerApproval, queuedCount } = props;
+  const { pendingApprovals, onAnswerApproval, queuedCount, workflowRuns } = props;
   const { subagents, topicBoundaries, onOpenTranscript, transcript } = props;
 
   /*
@@ -689,6 +703,19 @@ function ConversationPage(props: ConversationPageProps) {
   // the row is not grown around nothing.
   const contextReading = contextChip(props.contextView, openContextPage);
 
+  // The pair the workflow strip may draw for. Both halves are needed: the engine
+  // attributes a run to an agent *and* a conversation, and a page that could name
+  // only one would be guessing at the other. `null` means the page names no pair,
+  // which the strip treats as "nothing to draw" rather than as an empty reading.
+  const workflowConversation: WorkflowRunsScope | null =
+    contextAgentId === null || conversationId === null
+      ? null
+      : { agentId: contextAgentId, conversationId };
+  const workflowStrip =
+    workflowRuns === undefined ? null : (
+      <ConversationWorkflowRuns reading={workflowRuns} conversation={workflowConversation} />
+    );
+
   // The same facts go to the one pane every host draws. The values are one
   // object rather than an inline prop list because the pane's props and the
   // page's own state have to stay in step as the page grows.
@@ -744,6 +771,11 @@ function ConversationPage(props: ConversationPageProps) {
               instead of handing over a value the component would have to
               interpret. */}
           <QueuedLine {...(queuedCount === undefined ? {} : { count: queuedCount })} />
+          {/* The workflow strip sits with the queued line: both answer "is the work
+              I started still going?", which is the question the reader has while
+              the box is busy. It draws itself only when it has something the
+              engine reported, and it never offers a control. */}
+          {workflowStrip}
           {/* The compaction panel sits directly above the box, and below the bars:
               a preview is a decision about this conversation's history, so it
               belongs next to the control that asked for it, and a waiting request

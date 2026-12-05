@@ -1,0 +1,401 @@
+// @vitest-environment jsdom
+/**
+ * The footer strip that names this conversation's running workflow runs.
+ *
+ * Every case mounts the real conversation page and reads the real footer, the
+ * same way the queued line's file does. The component is small; the defects worth
+ * preventing are in the page: a strip drawn for another conversation's reading, a
+ * run drawn as finished when the engine only ever reports running runs, a notice
+ * that claims an outcome nobody read, or a control that would invite a press no
+ * capability answers.
+ *
+ * The facts that cannot be faked by a plausible-looking strip:
+ *
+ * - **no reading draws nothing**, and so does a reading that names another pair:
+ *   absent is not empty, and another conversation's work is not this one's;
+ * - **the row is the engine's**: its status word, description and counters are
+ *   drawn verbatim, and the counters are labelled as what the engine reported
+ *   (agents scheduled so far, not a planned total);
+ * - **a disappearance is news, and only news**: the run's description survives,
+ *   the sentence names the engine's five-minute retention, and no word in the
+ *   strip says the run completed or failed;
+ * - **nothing is pressable**: no button, link, field or focusable element --
+ *   starting, stopping and deleting a run have no command on this side of the
+ *   wire, so an affordance would be a lie about a capability;
+ * - **a stale reading is dropped**: after the page moves to another
+ *   conversation, the previous conversation's disappeared run is not reported
+ *   under the new one.
+ */
+
+import { render, screen, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import { LocaleProvider } from "../../i18n/index.js";
+import { ConversationFeedProvider, type ConversationFeedValue } from "../conversation-feed.js";
+import type { PageProps } from "../types.js";
+
+import { conversationPage, type ConversationPageProps } from "./conversation.js";
+import type { ConversationWorkflowRun, WorkflowRunsReading } from "./conversation-workflow-runs.js";
+import { ConversationWorkflowRuns } from "./conversation-workflow-runs-section.js";
+
+/** The page as the host mounts it. */
+const Page = conversationPage.component as unknown as (
+  props: ConversationPageProps,
+) => React.ReactElement;
+
+/** The ids the page is opened with. */
+const AGENT_ID = "agent-1";
+const CONVERSATION_ID = "conv-1";
+const OTHER_CONVERSATION_ID = "conv-2";
+
+/** A feed with nothing in it, as a conversation that just started. */
+const FEED: ConversationFeedValue = {
+  status: "ready",
+  blocks: [],
+  hasMore: false,
+  loadOlder: async () => undefined,
+  reload: async () => undefined,
+  error: null,
+};
+
+/**
+ * The page props for one conversation, as a host mounts the page.
+ *
+ * @param conversationId the conversation the pane shows
+ * @param params the params to use instead, when a case varies them
+ * @returns the props
+ */
+function pageProps(conversationId: string, params?: PageProps["params"]): PageProps {
+  return {
+    instanceId: "instance-1",
+    params: params ?? { conversationId, agentId: AGENT_ID },
+    active: true,
+    visible: true,
+    setTitle: () => undefined,
+    setBadge: () => undefined,
+    openPage: () => "next",
+    close: () => undefined,
+  };
+}
+
+/** One run, as the core reader projects it. */
+function run(
+  processId: string,
+  overrides: Partial<ConversationWorkflowRun> = {},
+): ConversationWorkflowRun {
+  return {
+    processId,
+    status: "running",
+    description: `audit ${processId}`,
+    startedAtMs: 1_000,
+    progress: {
+      agentsTotal: 6,
+      agentsDone: 3,
+      agentsFailed: 1,
+      agentsRunning: 2,
+      totalTokens: 1_234,
+    },
+    ...overrides,
+  };
+}
+
+/**
+ * One reading for a pair.
+ *
+ * @param runs the runs the reading carried
+ * @param scope the pair the reading names
+ * @returns the reading
+ */
+function reading(
+  runs: readonly ConversationWorkflowRun[],
+  scope: { agentId: string; conversationId: string } = {
+    agentId: AGENT_ID,
+    conversationId: CONVERSATION_ID,
+  },
+): WorkflowRunsReading {
+  return { ...scope, home: "C:\\homes\\main", generation: 4, runs };
+}
+
+/**
+ * The page element a host would mount.
+ *
+ * @param value the reading, or `undefined` when the host has none
+ * @param conversationId the conversation the pane shows
+ * @param params the params to use instead, when a case varies them
+ * @returns the element
+ */
+function pageElement(
+  value: WorkflowRunsReading | null | undefined,
+  conversationId = CONVERSATION_ID,
+  params?: PageProps["params"],
+) {
+  return (
+    <LocaleProvider locale="en">
+      <ConversationFeedProvider value={FEED}>
+        <Page
+          {...pageProps(conversationId, params)}
+          {...(value === undefined ? {} : { workflowRuns: value })}
+        />
+      </ConversationFeedProvider>
+    </LocaleProvider>
+  );
+}
+
+/** The strip, when the page drew one. */
+function strip(): HTMLElement | null {
+  return screen.queryByTestId("conversation-workflow-runs");
+}
+
+/** The run rows the strip drew. */
+function rows(): HTMLElement[] {
+  return screen.queryAllByTestId("conversation-workflow-run");
+}
+
+describe("a page the host has not answered for", () => {
+  it("draws no strip at all", () => {
+    render(pageElement(undefined));
+
+    // Absent is not empty: a page with no reading knows nothing about runs, and
+    // a strip claiming there are none would be the page inventing an answer.
+    expect(strip()).toBeNull();
+  });
+
+  it("draws no strip for another conversation's reading", () => {
+    render(
+      pageElement(
+        reading([run("wf-other")], { agentId: AGENT_ID, conversationId: OTHER_CONVERSATION_ID }),
+      ),
+    );
+
+    // A reading that names another pair is not this page's answer, whatever it
+    // says. Two panes of one window must never trade rows.
+    expect(strip()).toBeNull();
+    expect(screen.queryByText("audit wf-other")).toBeNull();
+  });
+
+  it("draws no strip when the page names no pair to attribute a run to", () => {
+    // A pane whose params pin a conversation but no owner carries only the id.
+    // The engine attributes a run to a pair, so a strip drawn here would be
+    // guessing the other half.
+    render(
+      pageElement(reading([run("wf-1")]), CONVERSATION_ID, { conversationId: CONVERSATION_ID }),
+    );
+
+    expect(strip()).toBeNull();
+  });
+});
+
+describe("a conversation with running workflow runs", () => {
+  it("draws one row per run the engine listed", () => {
+    render(pageElement(reading([run("wf-1"), run("wf-2", { description: "second audit" })])));
+
+    const drawn = rows();
+
+    expect(drawn).toHaveLength(2);
+    expect(drawn.map((row) => row.getAttribute("data-process-id"))).toEqual(["wf-1", "wf-2"]);
+    expect(screen.getByText("Workflow runs in this conversation")).toBeDefined();
+  });
+
+  it("draws the engine's own status word rather than a page label", () => {
+    render(pageElement(reading([run("wf-1")])));
+
+    expect(rows()[0]?.getAttribute("data-status")).toBe("running");
+  });
+
+  it("draws the counters the engine reported, labelled as what they are", () => {
+    render(pageElement(reading([run("wf-1")])));
+
+    const row = rows()[0];
+
+    expect(row).toBeDefined();
+    if (row === undefined) throw new Error("no run row was drawn");
+
+    const counters =
+      within(row).getByTestId("conversation-workflow-run-progress").textContent ?? "";
+
+    expect(counters).toContain("done 3");
+    expect(counters).toContain("running 2");
+    expect(counters).toContain("failed 1");
+    // "scheduled so far" is the engine's semantic: the total is workers scheduled
+    // so far, not a planned figure the page could call a percentage of.
+    expect(counters).toContain("scheduled so far 6");
+    expect(within(row).getByTestId("conversation-workflow-run-tokens").textContent).toContain(
+      "1234",
+    );
+  });
+
+  it("says so when the engine reported no counters", () => {
+    render(pageElement(reading([run("wf-1", { progress: null })])));
+
+    const row = rows()[0];
+
+    expect(row).toBeDefined();
+    if (row === undefined) throw new Error("no run row was drawn");
+
+    expect(within(row).getByTestId("conversation-workflow-run-progress").textContent).toBe(
+      "the engine reported no progress for this run",
+    );
+  });
+
+  it("carries the pair, home and connection generation the reading was made for", () => {
+    render(pageElement(reading([run("wf-1")])));
+
+    const drawn = strip();
+
+    expect(drawn?.getAttribute("data-agent-id")).toBe(AGENT_ID);
+    expect(drawn?.getAttribute("data-conversation-id")).toBe(CONVERSATION_ID);
+    expect(drawn?.getAttribute("data-home")).toBe("C:\\homes\\main");
+    expect(drawn?.getAttribute("data-generation")).toBe("4");
+  });
+
+  it("names the pair it was read for, so the attribution is on screen too", () => {
+    render(pageElement(reading([run("wf-1")])));
+
+    const attribution = screen.getByTestId("conversation-workflow-runs-attribution");
+
+    expect(attribution.textContent).toContain(AGENT_ID);
+    expect(attribution.textContent).toContain(CONVERSATION_ID);
+    expect(attribution.textContent).toContain("C:\\homes\\main");
+    expect(attribution.textContent).toContain("4");
+  });
+});
+
+describe("a run the engine no longer lists", () => {
+  it("is reported as no longer listed, with the description the last reading had", () => {
+    const { rerender } = render(
+      pageElement(reading([run("wf-1"), run("wf-2", { description: "second audit" })])),
+    );
+
+    rerender(pageElement(reading([run("wf-1")])));
+
+    const notice = screen.getByTestId("conversation-workflow-runs-vanished");
+
+    expect(within(notice).getByText("second audit")).toBeDefined();
+    expect(within(notice).getByText("No longer listed")).toBeDefined();
+  });
+
+  it("does not claim the run completed or failed", () => {
+    const { rerender } = render(pageElement(reading([run("wf-1")])));
+
+    rerender(pageElement(reading([])));
+
+    const drawn = strip();
+    const text = drawn?.textContent ?? "";
+
+    expect(drawn).not.toBeNull();
+    // The engine's list carries running runs only, so a run that left it may have
+    // finished or been stopped, and this page cannot say which. Neither word may
+    // appear as a claim about the run.
+    expect(text).not.toMatch(/\bcompleted\b/i);
+    expect(text).not.toMatch(/\bsucceeded\b/i);
+    expect(text).toContain("No longer listed");
+    expect(text).toContain("no longer lists");
+  });
+
+  it("names the engine's five-minute retention window as the reason the outcome is gone", () => {
+    const { rerender } = render(pageElement(reading([run("wf-1")])));
+
+    rerender(pageElement(reading([])));
+
+    const text = strip()?.textContent ?? "";
+
+    expect(text).toContain("5 minutes");
+    expect(text).toContain("outcome");
+  });
+
+  it("keeps the vanished entry out of the run rows", () => {
+    const { rerender } = render(pageElement(reading([run("wf-1")])));
+
+    rerender(pageElement(reading([])));
+
+    // A disappeared run is not a run row: it has no engine status and no
+    // counters, and drawing it as one would be the page filling in the gaps.
+    expect(rows()).toHaveLength(0);
+  });
+
+  it("draws nothing once the host stops handing over a reading", () => {
+    const { rerender } = render(pageElement(reading([run("wf-1")])));
+
+    rerender(pageElement(null));
+
+    // The notice's sentence is a claim about what the engine lists now. With no
+    // reading there is nothing that claim could rest on.
+    expect(strip()).toBeNull();
+  });
+
+  it("draws nothing for a disappearance while the host has no reading", () => {
+    const { rerender } = render(pageElement(reading([run("wf-1")])));
+
+    rerender(pageElement(reading([])));
+
+    expect(screen.getByTestId("conversation-workflow-runs-vanished")).toBeDefined();
+
+    rerender(pageElement(null));
+
+    expect(strip()).toBeNull();
+  });
+
+  it("does not report the previous conversation's disappeared run under the new one", () => {
+    const { rerender } = render(pageElement(reading([run("wf-1")])));
+
+    // The engine's next reading for this conversation lists nothing, so the run's
+    // disappearance is on screen...
+    rerender(pageElement(reading([])));
+
+    expect(screen.getByTestId("conversation-workflow-runs-vanished")).toBeDefined();
+
+    // ...and the reader switches pane to another conversation. Nothing read under
+    // the first conversation may be reported under the second.
+    rerender(
+      pageElement(
+        reading([], { agentId: AGENT_ID, conversationId: OTHER_CONVERSATION_ID }),
+        OTHER_CONVERSATION_ID,
+      ),
+    );
+
+    expect(strip()).toBeNull();
+  });
+});
+
+describe("the strip is a reading, not a control", () => {
+  it("carries nothing pressable or focusable", () => {
+    render(pageElement(reading([run("wf-1")])));
+
+    const drawn = strip();
+
+    expect(drawn).not.toBeNull();
+    if (drawn === null) throw new Error("no strip was drawn");
+
+    // Start, stop and delete are not built and have no command on this side of
+    // the wire. A button, a link or a clickable row here would invite a press
+    // that does nothing.
+    expect(drawn.querySelectorAll("button, a, input, select, textarea")).toHaveLength(0);
+    expect(drawn.querySelector('[role="button"]')).toBeNull();
+    expect(drawn.querySelector("[tabindex]")).toBeNull();
+    expect(drawn.getAttribute("role")).toBeNull();
+  });
+
+  it("is a section of the footer, not a dialog or a panel over the page", () => {
+    render(pageElement(reading([run("wf-1")])));
+
+    expect(strip()?.tagName).toBe("SECTION");
+  });
+});
+
+describe("a host that replaces the sentences", () => {
+  it("draws the replacement, so the keys can move into a catalogue later", () => {
+    render(
+      <ConversationWorkflowRuns
+        reading={reading([run("wf-1")])}
+        conversation={{ agentId: AGENT_ID, conversationId: CONVERSATION_ID }}
+        copy={{ "page.conversation.workflowRunsTitle": "Werkstrom-lopende" }}
+      />,
+    );
+
+    expect(screen.getByText("Werkstrom-lopende")).toBeDefined();
+    // The unsupplied keys keep their English defaults, so a host replacing one
+    // sentence does not blank the rest.
+    expect(screen.getByTestId("conversation-workflow-run-tokens").textContent).toContain("tokens");
+    expect(screen.queryByText("Workflow runs in this conversation")).toBeNull();
+  });
+});
