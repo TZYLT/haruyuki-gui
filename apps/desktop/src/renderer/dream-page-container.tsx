@@ -5,10 +5,10 @@
  *
  * The page body in `packages/ui/src/page/dream` draws one `DreamPageProps`: the
  * host's verbs, the wording, the clock presentation and the scope key. This
- * module is the half that produces those props on the desktop. It builds the six
- * verbs from the pane's transport, maps every answer into the page's outcome
- * union through the decoders in `./dream-page-state.js`, passes the scope key
- * the page resets on, and answers locally when the pane has no claim to send
+ * module is the half that produces those props on the desktop. It builds the
+ * eight verbs from the pane's transport, maps every answer into the page's
+ * outcome union through the decoders in `./dream-page-state.js`, passes the scope
+ * key the page resets on, and answers locally when the pane has no claim to send
  * with. The mapping itself lives beside this file, so what an answer means can
  * be tested without React and the container stays about wiring.
  *
@@ -21,17 +21,15 @@
  * host's. So this module takes the transport as a value and its tests use a
  * fake; the real bridge never appears here.
  *
- * ## Why no `runNow` verb
+ * ## Why the run and the clear build their own receipt arms
  *
- * The manual run is the one dream request this build does not register as a
- * capability, and the dream route does not offer it. A run verb here would have
- * to name a channel nobody has, so the container simply omits it: the page's
- * own contract turns an absent run verb into "This host does not provide a
- * manual dream run", which is the true state rather than a button that fails on
- * press. When the run request is registered, the verb and its receipt mapping
- * are added here together; the page already treats the engine's
- * `started: false` answer as a refusal and reads the status back after a run
- * that did start.
+ * A manual run and a whole-queue clear answer more than a reading, so their verbs
+ * decode the route's receipt instead of a reading: the run's started arm carries
+ * the status and queue the host read after it, and a follow-up read that produced
+ * nothing is passed through in `readBackFailures` so the page can say "started,
+ * state not read" instead of guessing. A clear's count is only forwarded once the
+ * host read the queue back empty. A budget the engine refuses is refused with the
+ * engine's sentence; nothing here clamps it into a value the engine might accept.
  *
  * ## Why the page resets and this module does not
  *
@@ -55,20 +53,25 @@ import type {
   DreamOutcome,
   DreamPageActions,
   DreamPageProps,
+  DreamRunReceipt,
   DreamSettingsView,
   DreamStatusView,
   DreamTranslate,
 } from "@haruyuki/ui";
 
 import {
+  DREAM_PAGE_UNREADABLE_CLEAR_SENTENCE,
   DREAM_PAGE_UNREADABLE_NOTE_SENTENCE,
   DREAM_PAGE_UNREADABLE_REMOVAL_SENTENCE,
+  DREAM_PAGE_UNREADABLE_RUN_SENTENCE,
+  dreamClearReceiptOf,
   dreamFailureViewOf,
   dreamNoClaimFailure,
   dreamNoteViewOf,
   dreamNotesViewOf,
   dreamPaneIsReadable,
   dreamRemoveReceiptOf,
+  dreamRunReceiptOf,
   dreamScopeKeyOf,
   dreamSettingsEchoOfPatch,
   dreamSettingsViewOf,
@@ -83,9 +86,12 @@ import {
 export {
   DREAM_PAGE_NO_CLAIM_SENTENCE,
   DREAM_PAGE_TRANSPORT_THREW_SENTENCE,
+  DREAM_PAGE_UNREADABLE_CLEAR_SENTENCE,
   DREAM_PAGE_UNREADABLE_NOTE_SENTENCE,
   DREAM_PAGE_UNREADABLE_REMOVAL_SENTENCE,
+  DREAM_PAGE_UNREADABLE_RUN_SENTENCE,
   DREAM_TRANSPORT_FAILURE_CODES,
+  dreamClearReceiptOf,
   dreamFailureKindOf,
   dreamFailureViewOf,
   dreamNoteViewOf,
@@ -93,6 +99,7 @@ export {
   dreamNoClaimFailure,
   dreamPaneIsReadable,
   dreamRemoveReceiptOf,
+  dreamRunReceiptOf,
   dreamScopeKeyOf,
   dreamSettingsEchoOfPatch,
   dreamSettingsViewOf,
@@ -289,6 +296,62 @@ function buildActions(transport: DreamPageTransport, readable: boolean): DreamPa
        */
       return receipt === null
         ? { ok: false, failure: dreamUnreadableFailure(DREAM_PAGE_UNREADABLE_REMOVAL_SENTENCE) }
+        : { ok: true, value: receipt };
+    },
+
+    runNow: async (budgetTokens): Promise<DreamOutcome<DreamRunReceipt>> => {
+      const refused = localRefusal();
+
+      if (refused !== null) return { ok: false, failure: refused };
+
+      let reply: DreamTransportReply;
+
+      try {
+        reply = await transport.runNow(budgetTokens);
+      } catch {
+        return { ok: false, failure: dreamThrewFailure() };
+      }
+
+      if (!reply.ok) return { ok: false, failure: dreamFailureViewOf(reply) };
+
+      const receipt = dreamRunReceiptOf(reply.reading);
+
+      /*
+       * The budget crosses untouched: this verb is where a run's request is made,
+       * and rounding a refused number into one the engine might accept would be
+       * the page reporting a run the reader did not ask for. An unreadable answer
+       * is reported as one -- the run may have started, and the reader is told to
+       * refresh rather than left to press again blindly.
+       */
+      return receipt === null
+        ? { ok: false, failure: dreamUnreadableFailure(DREAM_PAGE_UNREADABLE_RUN_SENTENCE) }
+        : { ok: true, value: receipt };
+    },
+
+    clearNotes: async (): Promise<DreamOutcome<{ readonly cleared: number }>> => {
+      const refused = localRefusal();
+
+      if (refused !== null) return { ok: false, failure: refused };
+
+      let reply: DreamTransportReply;
+
+      try {
+        reply = await transport.clearNotes();
+      } catch {
+        return { ok: false, failure: dreamThrewFailure() };
+      }
+
+      if (!reply.ok) return { ok: false, failure: dreamFailureViewOf(reply) };
+
+      const receipt = dreamClearReceiptOf(reply.reading);
+
+      /*
+       * A clear's count is a receipt, not the list the page draws: the page asks
+       * for a fresh queue read after this answer either way, so `0` is the
+       * "already empty" value and only a count that is not one is unreadable.
+       */
+      return receipt === null
+        ? { ok: false, failure: dreamUnreadableFailure(DREAM_PAGE_UNREADABLE_CLEAR_SENTENCE) }
         : { ok: true, value: receipt };
     },
   };

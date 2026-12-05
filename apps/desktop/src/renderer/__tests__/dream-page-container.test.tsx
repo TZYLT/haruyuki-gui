@@ -9,7 +9,7 @@
  * route and no Electron are involved.
  *
  * The page's own transitions are already covered by the page's tests. What is
- * checked here is the half this container owns: the six verbs it builds, the
+ * checked here is the half this container owns: the eight verbs it builds, the
  * `scopeKey` it hands the page so the page's reset fires, and the fact that a
  * pane without a claim never reaches the transport at all.
  */
@@ -41,6 +41,9 @@ import {
 import {
   DREAM_PAGE_NO_CLAIM_SENTENCE,
   DREAM_PAGE_TRANSPORT_THREW_SENTENCE,
+  DREAM_PAGE_UNREADABLE_CLEAR_SENTENCE,
+  DREAM_PAGE_UNREADABLE_RUN_SENTENCE,
+  dreamClearReceiptOf,
   dreamFailureKindOf,
   dreamFailureViewOf,
   dreamNoClaimFailure,
@@ -48,6 +51,7 @@ import {
   dreamNoteViewOf,
   dreamPaneIsReadable,
   dreamRemoveReceiptOf,
+  dreamRunReceiptOf,
   dreamScopeKeyOf,
   dreamSettingsViewOf,
   dreamStatusViewOf,
@@ -138,7 +142,21 @@ interface FakeTransport {
   readonly writeSettings: Mock<DreamPageTransport["writeSettings"]>;
   readonly addNote: Mock<DreamPageTransport["addNote"]>;
   readonly removeNote: Mock<DreamPageTransport["removeNote"]>;
+  readonly runNow: Mock<DreamPageTransport["runNow"]>;
+  readonly clearNotes: Mock<DreamPageTransport["clearNotes"]>;
 }
+
+/** The receipt a healthy started run answers with. */
+const RUN_RECEIPT = {
+  started: true,
+  runId: "run-2",
+  status: STATUS_READING,
+  notes: [NOTE_READING],
+  readBackFailures: [],
+};
+
+/** The receipt a healthy clear answers with. */
+const CLEAR_RECEIPT = { cleared: 1 };
 
 /** Build a fake transport; `overrides` replaces single methods. */
 function makeTransport(overrides: Partial<DreamPageTransport> = {}): FakeTransport {
@@ -166,6 +184,14 @@ function makeTransport(overrides: Partial<DreamPageTransport> = {}): FakeTranspo
     ok: true,
     reading: { deleted: true },
   }));
+  const runNow = vi.fn<DreamPageTransport["runNow"]>(async () => ({
+    ok: true,
+    reading: RUN_RECEIPT,
+  }));
+  const clearNotes = vi.fn<DreamPageTransport["clearNotes"]>(async () => ({
+    ok: true,
+    reading: CLEAR_RECEIPT,
+  }));
 
   const transport: DreamPageTransport = {
     readStatus: overrides.readStatus ?? readStatus,
@@ -174,6 +200,8 @@ function makeTransport(overrides: Partial<DreamPageTransport> = {}): FakeTranspo
     writeSettings: overrides.writeSettings ?? writeSettings,
     addNote: overrides.addNote ?? addNote,
     removeNote: overrides.removeNote ?? removeNote,
+    runNow: overrides.runNow ?? runNow,
+    clearNotes: overrides.clearNotes ?? clearNotes,
   };
 
   return {
@@ -184,6 +212,8 @@ function makeTransport(overrides: Partial<DreamPageTransport> = {}): FakeTranspo
     writeSettings: transport.writeSettings as Mock<DreamPageTransport["writeSettings"]>,
     addNote: transport.addNote as Mock<DreamPageTransport["addNote"]>,
     removeNote: transport.removeNote as Mock<DreamPageTransport["removeNote"]>,
+    runNow: transport.runNow as Mock<DreamPageTransport["runNow"]>,
+    clearNotes: transport.clearNotes as Mock<DreamPageTransport["clearNotes"]>,
   };
 }
 
@@ -278,6 +308,62 @@ describe("the answer mapping", () => {
 
     expect(dreamRemoveReceiptOf({ deleted: false })).toEqual({ deleted: false });
     expect(dreamRemoveReceiptOf({ deleted: "false" })).toBeNull();
+
+    expect(dreamRunReceiptOf(RUN_RECEIPT)).toEqual({
+      started: true,
+      runId: "run-2",
+      status: dreamStatusViewOf(STATUS_READING),
+      notes: dreamNotesViewOf([NOTE_READING]),
+      readBackFailures: [],
+    });
+    // A started run whose follow-up reads produced nothing is still a started run.
+    expect(
+      dreamRunReceiptOf({
+        ...RUN_RECEIPT,
+        runId: null,
+        status: null,
+        notes: null,
+        readBackFailures: [
+          {
+            kind: "transport",
+            message: "The run started, but its status could not be read back.",
+            engineText: null,
+          },
+        ],
+      }),
+    ).toEqual({
+      started: true,
+      runId: null,
+      status: null,
+      notes: null,
+      readBackFailures: [
+        {
+          kind: "transport",
+          message: "The run started, but its status could not be read back.",
+          engineText: null,
+        },
+      ],
+    });
+    // The declined arm is a receipt, not a failure.
+    expect(dreamRunReceiptOf({ started: false, reason: "the queue is disabled" })).toEqual({
+      started: false,
+      reason: "the queue is disabled",
+    });
+    expect(dreamRunReceiptOf({ started: false })).toBeNull();
+    expect(dreamRunReceiptOf({ ...RUN_RECEIPT, runId: 7 })).toBeNull();
+    expect(dreamRunReceiptOf({ ...RUN_RECEIPT, readBackFailures: "none" })).toBeNull();
+    expect(
+      dreamRunReceiptOf({
+        ...RUN_RECEIPT,
+        readBackFailures: [{ kind: "unexpected", message: "x", engineText: null }],
+      }),
+    ).toBeNull();
+
+    expect(dreamClearReceiptOf({ cleared: 0 })).toEqual({ cleared: 0 });
+    expect(dreamClearReceiptOf({ cleared: 2 })).toEqual({ cleared: 2 });
+    expect(dreamClearReceiptOf({ cleared: -1 })).toBeNull();
+    expect(dreamClearReceiptOf({ cleared: 1.5 })).toBeNull();
+    expect(dreamClearReceiptOf(null)).toBeNull();
   });
 
   it("classifies each code once and keeps the engine's words on a refusal", () => {
@@ -355,11 +441,11 @@ describe("the container", () => {
     // empty state instead of a column of unknowns.
     expect(await screen.findByText("No notes queued")).toBeDefined();
     expect(await screen.findByText("The next dream run reads this queue.")).toBeDefined();
-    expect(await screen.findByText("This host does not provide a manual dream run.")).toBeDefined();
-    // A host with no run verb draws no control at all: a disabled button would
-    // still promise an action this pane cannot perform.
-    expect(screen.queryByTestId("dream-run-now")).toBeNull();
-    expect(screen.queryByTestId("dream-run-budget")).toBeNull();
+    // The container offers the run verb, so the page draws the budget field and
+    // the button instead of its "no manual run" hint.
+    expect(await screen.findByTestId("dream-run-budget")).toBeDefined();
+    expect(screen.getByTestId("dream-run-now")).toBeDefined();
+    expect(screen.queryByText("This host does not provide a manual dream run.")).toBeNull();
   });
 
   it("re-reads the settings after a save and draws the read-back value, not the receipt", async () => {
@@ -499,6 +585,207 @@ describe("the container", () => {
 
     await waitFor(() => expect(within(status).getByText("Disabled")).toBeDefined());
     expect(within(status).queryByText("Enabled")).toBeNull();
+  });
+
+  it("starts a run with the budget the reader typed and draws the started receipt", async () => {
+    const user = userEvent.setup();
+    const { transport, runNow } = makeTransport();
+
+    render(<DreamHarness transport={transport} pane={PANE} />);
+
+    await screen.findByTestId("dream-run-budget");
+    // The test id sits on the field's wrapping element, so the text box inside is
+    // the element a reader types into.
+    await user.type(within(screen.getByTestId("dream-run-budget")).getByRole("textbox"), "40000");
+    await user.click(screen.getByTestId("dream-run-now"));
+
+    await waitFor(() => expect(runNow).toHaveBeenCalledWith(40_000));
+
+    expect(await screen.findByText("The run started.")).toBeDefined();
+    expect(await screen.findByText("Run id: run-2")).toBeDefined();
+    expect(screen.queryByText(/part of the follow-up state could not be read/)).toBeNull();
+  });
+
+  it("reports a started run whose read-back failed as started, with the failure named", async () => {
+    const user = userEvent.setup();
+    const { transport } = makeTransport({
+      runNow: vi.fn<DreamPageTransport["runNow"]>(async () => ({
+        ok: true,
+        reading: {
+          started: true,
+          runId: null,
+          status: null,
+          notes: null,
+          readBackFailures: [
+            {
+              kind: "transport",
+              message: "The run started, but its status could not be read back.",
+              engineText: null,
+            },
+            {
+              kind: "transport",
+              message: "The run started, but its note queue could not be read back.",
+              engineText: null,
+            },
+          ],
+        },
+      })),
+    });
+
+    render(<DreamHarness transport={transport} pane={PANE} />);
+
+    await screen.findByTestId("dream-run-budget");
+    await user.click(screen.getByTestId("dream-run-now"));
+
+    // The run started: the missing follow-up state is named beside it instead of
+    // the whole answer becoming a failure.
+    expect(await screen.findByText("The run started.")).toBeDefined();
+    expect(
+      await screen.findByText(
+        "The run started, but part of the follow-up state could not be read.",
+      ),
+    ).toBeDefined();
+    expect(
+      await screen.findByText("The run started, but its status could not be read back."),
+    ).toBeDefined();
+    expect(
+      await screen.findByText("The run started, but its note queue could not be read back."),
+    ).toBeDefined();
+  });
+
+  it("refuses a declined run with the engine's sentence and never clamps the budget", async () => {
+    const { transport, runNow } = makeTransport({
+      runNow: vi.fn<DreamPageTransport["runNow"]>(async () => ({
+        ok: false,
+        code: "refused",
+        detail: "the engine declined the dream run",
+        engineText: "a dream run already holds the lock",
+      })),
+    });
+
+    const { result } = renderHook(() => useDreamPageContainer({ transport, pane: PANE }));
+
+    // The page refuses a budget above its own ceiling before asking, so this
+    // verb is called directly: the point is that this layer hands the number on
+    // rather than rounding it into one the engine might accept.
+    const outcome = await result.current.actions.runNow?.(250_000);
+
+    expect(runNow).toHaveBeenCalledWith(250_000);
+    expect(outcome).toEqual({
+      ok: false,
+      failure: {
+        kind: "refused",
+        message: "the engine declined the dream run",
+        engineText: "a dream run already holds the lock",
+      },
+    });
+  });
+
+  it("clears the queue and draws the engine's list read back empty", async () => {
+    const user = userEvent.setup();
+    const { transport, readNotes, clearNotes } = makeTransport();
+
+    readNotes
+      .mockResolvedValueOnce({ ok: true, reading: [NOTE_READING] })
+      .mockResolvedValueOnce({ ok: true, reading: [] });
+
+    render(<DreamHarness transport={transport} pane={PANE} />);
+
+    await screen.findByText("Remember the release");
+
+    await user.click(screen.getByTestId("dream-notes-clear"));
+
+    await waitFor(() => expect(clearNotes).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(readNotes).toHaveBeenCalledTimes(2));
+
+    expect(await screen.findByText("Cleared 1 note(s); the queue was read again.")).toBeDefined();
+    expect(await screen.findByText("No notes queued")).toBeDefined();
+  });
+
+  it("keeps the engine's queue when a clear is refused", async () => {
+    const user = userEvent.setup();
+    const { transport, readNotes } = makeTransport({
+      clearNotes: vi.fn(async () => failure("refused", "the queue is read-only for this agent.")),
+    });
+
+    render(<DreamHarness transport={transport} pane={PANE} />);
+
+    await screen.findByText("Remember the release");
+
+    await user.click(screen.getByTestId("dream-notes-clear"));
+
+    expect(await screen.findByText("The notes could not be cleared.")).toBeDefined();
+    expect(await screen.findByText("the queue is read-only for this agent.")).toBeDefined();
+    // The queue on screen is still the one the engine reports, and it was read
+    // again rather than emptied locally.
+    expect(await screen.findByText("Remember the release")).toBeDefined();
+    await waitFor(() => expect(readNotes).toHaveBeenCalledTimes(2));
+  });
+
+  it("reports an unreadable run or clear receipt instead of inventing one", async () => {
+    const { transport } = makeTransport({
+      runNow: vi.fn<DreamPageTransport["runNow"]>(async () => ({
+        ok: true,
+        reading: { started: true },
+      })),
+      clearNotes: vi.fn<DreamPageTransport["clearNotes"]>(async () => ({
+        ok: true,
+        reading: { cleared: "many" },
+      })),
+    });
+
+    const { result } = renderHook(() => useDreamPageContainer({ transport, pane: PANE }));
+
+    await expect(result.current.actions.runNow?.(null)).resolves.toEqual({
+      ok: false,
+      failure: {
+        kind: "malformed",
+        message: DREAM_PAGE_UNREADABLE_RUN_SENTENCE,
+        engineText: null,
+      },
+    });
+    await expect(result.current.actions.clearNotes?.()).resolves.toEqual({
+      ok: false,
+      failure: {
+        kind: "malformed",
+        message: DREAM_PAGE_UNREADABLE_CLEAR_SENTENCE,
+        engineText: null,
+      },
+    });
+  });
+
+  it("drops a late run answer after the pane moved", async () => {
+    const pending: Array<(reply: DreamTransportReply) => void> = [];
+    const runNow = vi.fn<DreamPageTransport["runNow"]>(
+      () =>
+        new Promise<DreamTransportReply>((resolve) => {
+          pending.push(resolve);
+        }),
+    );
+    const user = userEvent.setup();
+    const { transport } = makeTransport({ runNow });
+
+    const view = render(<DreamHarness transport={transport} pane={PANE} />);
+
+    await screen.findByTestId("dream-run-budget");
+    await user.click(screen.getByTestId("dream-run-now"));
+
+    await waitFor(() => expect(runNow).toHaveBeenCalledTimes(1));
+
+    view.rerender(<DreamHarness transport={transport} pane={{ ...PANE, generation: 8 }} />);
+
+    const stale = pending[0];
+
+    if (stale === undefined) throw new Error("the run was not sent");
+
+    // The old scope's started receipt arrives after the pane moved. The page's
+    // generation guard must drop it rather than paint a run under the new pane.
+    await act(async () => {
+      stale({ ok: true, reading: RUN_RECEIPT });
+    });
+
+    expect(screen.queryByText("The run started.")).toBeNull();
+    expect(screen.queryByText("Run id: run-2")).toBeNull();
   });
 
   it("turns a transport that throws into the channel's failure sentence", async () => {

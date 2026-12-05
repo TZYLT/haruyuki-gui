@@ -12,14 +12,13 @@
  *
  * ## Why the port is declared here
  *
- * Dream has no capability row in the contract this build ships, so the main
- * process answers it over one route and the renderer wraps that route in a
- * transport. The transport module is the host's to write; this module states the
- * shape the page's container consumes, so the two sides can be checked against
- * one declaration instead of a call site. Every reading is `unknown` until a
- * decoder below says otherwise: the route forwards the data surface's own
- * resolved reading, and a member this page does not read is still a member the
- * route may send.
+ * The dream capabilities are reached through one route, and the renderer wraps
+ * that route in a transport. The transport module is the host's to write; this
+ * module states the shape the page's container consumes, so the two sides can be
+ * checked against one declaration instead of a call site. Every reading is
+ * `unknown` until a decoder below says otherwise: the route forwards the data
+ * surface's own resolved reading, and a member this page does not read is still a
+ * member the route may send.
  *
  * The methods take the page's own shapes (`DreamSettingsPatch` for a write, a
  * text and the queue size the reader last saw for an append). A transport that
@@ -35,26 +34,28 @@
  * page then draws its own error arm for each section, which is the honest state:
  * nothing was asked, so nothing is unknown about the engine.
  *
- * ## Why `runNow` is absent
+ * ## Why a run and a clear answer receipts
  *
- * The manual run is the one dream request that is not registered as a capability
- * in this build, and the route does not offer it yet. A run verb invented here
- * would have to reach the engine through a channel that does not exist. The port
- * therefore stops at the queue and the settings, and the page's own contract
- * draws its "This host does not provide a manual dream run" hint because
- * `actions.runNow` is missing. When the run request is registered, the verb and
- * its receipt mapping are added here together -- the page already models the
- * engine's `started: false` refusal as a refusal, not a success.
+ * The manual run and the whole-queue clear take more than one round trip, so
+ * their answers carry what the follow-up reads saw: a started run travels with
+ * the status and queue readings taken after it, and one of those reads that
+ * produced nothing is named beside the receipt rather than turning a started run
+ * into a failure. A clear travels with the count it removed, and the host only
+ * sends it once the queue read back empty. The page re-reads the queue anyway,
+ * because the list it draws is the queue, not the receipt.
  */
 
 import type {
   DreamFailureKind,
   DreamFailureView,
   DreamNoteView,
+  DreamRunReceipt,
   DreamSettingsPatch,
   DreamSettingsView,
   DreamStatusView,
 } from "@haruyuki/ui";
+
+import { DREAM_PAGE_FAILURE_KINDS, type DreamPageFailureKind } from "../shared/channels/dream.js";
 
 /* ------------------------------------------------------------------------- */
 /* The transport port                                                        */
@@ -116,9 +117,13 @@ export type DreamTransportReply =
  * A transport is built once per pane from the claim that pane's bind issued; the
  * methods carry no scope of their own, exactly like the topic and memory
  * transports next door. The three reads are required because the page's contract
- * requires them; the three writes are required here too, because whether a host
+ * requires them; the five writes are required here too, because whether a host
  * offers a write is the container's choice (it passes the verbs only when the
  * transport can honour them), not a hole the page has to draw around.
+ *
+ * `runNow` takes the budget the reader typed, or `null` for the engine's own. The
+ * value crosses untouched: a budget the engine refuses is refused with the
+ * engine's sentence, never clamped into one it might accept.
  */
 export interface DreamPageTransport {
   readStatus(): Promise<DreamTransportReply>;
@@ -127,6 +132,8 @@ export interface DreamPageTransport {
   writeSettings(patch: DreamSettingsPatch): Promise<DreamTransportReply>;
   addNote(text: string, queuedNotes: number | null): Promise<DreamTransportReply>;
   removeNote(noteId: string): Promise<DreamTransportReply>;
+  runNow(budgetTokens: number | null): Promise<DreamTransportReply>;
+  clearNotes(): Promise<DreamTransportReply>;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -272,6 +279,14 @@ export const DREAM_PAGE_UNREADABLE_NOTE_SENTENCE =
 /** Shown when a removal's answer could not be read; the note may be gone. */
 export const DREAM_PAGE_UNREADABLE_REMOVAL_SENTENCE =
   "The removal's answer could not be read; refresh the queue before trying again.";
+
+/** Shown when a run's answer could not be read; the run may have started. */
+export const DREAM_PAGE_UNREADABLE_RUN_SENTENCE =
+  "The run's answer could not be read; refresh the status before starting again.";
+
+/** Shown when a clear's answer could not be read; the notes may be gone. */
+export const DREAM_PAGE_UNREADABLE_CLEAR_SENTENCE =
+  "The clear's answer could not be read; refresh the queue before clearing again.";
 
 /**
  * The failure for a pane whose claim is not usable.
@@ -550,6 +565,123 @@ export function dreamRemoveReceiptOf(raw: unknown): { readonly deleted: boolean 
   const deleted = readBoolean(record["deleted"]);
 
   return deleted === null ? null : { deleted };
+}
+
+/**
+ * Whether a value is one of the page's own failure classes.
+ *
+ * The list is declared beside the channel because the main process classifies a
+ * follow-up read's failure there; this side only checks that what arrived is a
+ * class the page can draw.
+ *
+ * @param value the decoded string
+ * @returns whether it is a page failure class
+ */
+function isPageFailureKind(value: string): value is DreamPageFailureKind {
+  return (DREAM_PAGE_FAILURE_KINDS as readonly string[]).includes(value);
+}
+
+/**
+ * Decode one follow-up read's failure, as a started run's receipt reports it.
+ *
+ * @param raw the route's relayed failure
+ * @returns the page's failure view, or `null` when the answer is not one
+ */
+function readBackFailureViewOf(raw: unknown): DreamFailureView | null {
+  const record = asRecord(raw);
+
+  if (record === null) return null;
+
+  const kind = readString(record["kind"]);
+  const message = readString(record["message"]);
+  const engineTextRaw = record["engineText"];
+  const engineText = engineTextRaw === null ? null : readString(engineTextRaw);
+
+  if (kind === null || !isPageFailureKind(kind)) return null;
+  if (message === null || message === "") return null;
+  if (engineTextRaw !== null && engineText === null) return null;
+
+  return { kind, message, engineText };
+}
+
+/**
+ * Decode one manual-run receipt.
+ *
+ * Both arms are read: `started: false` is the engine's declined answer and is a
+ * receipt, not a failure, so it must reach the page's own refused arm rather than
+ * being reported as an unreadable answer. A missing reading is `null` in the
+ * started arm and is drawn as "started, state not read" beside the entry in
+ * `readBackFailures`; the receipt itself is only unreadable when a member that
+ * must be there is not.
+ *
+ * @param raw the route's forwarded receipt
+ * @returns the page's receipt, or `null` when the answer is not one
+ */
+export function dreamRunReceiptOf(raw: unknown): DreamRunReceipt | null {
+  const record = asRecord(raw);
+
+  if (record === null) return null;
+
+  const started = record["started"];
+
+  if (started === false) {
+    const reason = readString(record["reason"]);
+
+    return reason === null ? null : { started: false, reason };
+  }
+
+  if (started !== true) return null;
+
+  const runIdRaw = record["runId"];
+  const runId = runIdRaw === null ? null : readString(runIdRaw);
+
+  if (runIdRaw !== null && runId === null) return null;
+
+  const statusRaw = record["status"];
+  const status = statusRaw === null ? null : dreamStatusViewOf(statusRaw);
+
+  if (statusRaw !== null && status === null) return null;
+
+  const notesRaw = record["notes"];
+  const notes = notesRaw === null ? null : dreamNotesViewOf(notesRaw);
+
+  if (notesRaw !== null && notes === null) return null;
+
+  const failuresRaw = record["readBackFailures"];
+
+  if (!Array.isArray(failuresRaw)) return null;
+
+  const readBackFailures: DreamFailureView[] = [];
+
+  for (const entry of failuresRaw) {
+    const failure = readBackFailureViewOf(entry);
+
+    if (failure === null) return null;
+
+    readBackFailures.push(failure);
+  }
+
+  return { started: true, runId, status, notes, readBackFailures };
+}
+
+/**
+ * Decode one whole-queue clear receipt.
+ *
+ * `0` is a value: the queue was already empty. Only a count that is not a whole
+ * number at or above zero is an unreadable answer, and the caller then tells the
+ * reader to refresh rather than showing an empty queue it did not read.
+ *
+ * @param raw the route's forwarded receipt
+ * @returns the receipt, or `null` when the answer is not one
+ */
+export function dreamClearReceiptOf(raw: unknown): { readonly cleared: number } | null {
+  const record = asRecord(raw);
+
+  if (record === null) return null;
+
+  const cleared = readNumber(record["cleared"]);
+
+  return cleared !== null && Number.isInteger(cleared) && cleared >= 0 ? { cleared } : null;
 }
 
 /**

@@ -1,13 +1,14 @@
 /**
- * The renderer's calls into the dream route: three reads, one settings write and
- * the two queue mutations, over the pane claim that decides whose dream they are.
+ * The renderer's calls into the dream route: three reads, one settings write, the
+ * two queue mutations, and the two writes that take more than one round trip.
  *
  * Why this is a module rather than a call site
  *   The dream page reads a status, resolved settings and a note queue, and it
- *   writes the settings and the queue. All six paths are one channel and one
- *   payload shape; re-deriving them per page would make a second spelling of the
- *   route's vocabulary, which the preload's exact-string allowlist would refuse
- *   at the worst possible moment. This module is the single call site.
+ *   writes the settings, the queue, one manual run and one whole-queue clear. All
+ *   eight paths are one channel and one payload shape; re-deriving them per page
+ *   would make a second spelling of the route's vocabulary, which the preload's
+ *   exact-string allowlist would refuse at the worst possible moment. This module
+ *   is the single call site.
  *
  * Why the claim is read at call time
  *   A claim is issued by one pane's bind and means nothing for another pane. The
@@ -125,6 +126,11 @@ function readFailure(value: Record<string, unknown>): DreamTransportFailure | nu
 /**
  * Read one successful answer as the operation's own reply.
  *
+ * A removal, a manual run and a whole-queue clear answer a receipt; the two reads
+ * that follow a run and a clear travel inside that receipt, and the container's
+ * decoders read them. Everything else answers a reading: a note list is a list,
+ * the rest are records.
+ *
  * @param value the answer's record
  * @param operation the operation this call asked for
  * @returns the reply, or `null` when the reading is not that operation's
@@ -141,6 +147,12 @@ function readSuccess(
     if (!isRecord(receipt) || typeof receipt["deleted"] !== "boolean") return null;
 
     return { ok: true, reading: { deleted: receipt["deleted"] } };
+  }
+
+  if (operation === "runNow" || operation === "clearNotes") {
+    const receipt = value["receipt"];
+
+    return isRecord(receipt) ? { ok: true, reading: receipt } : null;
   }
 
   const reading = value["reading"];
@@ -270,5 +282,9 @@ export function createDreamTransport(options: DreamTransportOptions): DreamPageT
       ),
 
     removeNote: (noteId) => send("removeNote", { noteId }, "dream.remove-note.unreadable-answer"),
+
+    runNow: (budgetTokens) => send("runNow", { budgetTokens }, "dream.run-now.unreadable-answer"),
+
+    clearNotes: () => send("clearNotes", {}, "dream.clear-notes.unreadable-answer"),
   };
 }

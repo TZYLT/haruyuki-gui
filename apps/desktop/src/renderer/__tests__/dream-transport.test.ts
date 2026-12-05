@@ -1,15 +1,15 @@
 /**
  * The renderer's dream transport.
  *
- * The facts pinned here are the six payloads the route decodes (operation
+ * The facts pinned here are the eight payloads the route decodes (operation
  * included, the pane's claim read from its provider, camel-case members spelled
- * as the route reads them, and the queue size omitted when the caller has no
- * reading of it); the answer names the operation that was asked and is forwarded
- * only when its reading is that operation's kind; the route's classified
- * refusals passed back with the engine's own sentence; the pane with no usable
- * claim answered locally and never sent; and the two failures that exist only on
- * this side of the bridge. The invoke is a fake, so no Electron and no preload
- * are involved.
+ * as the route reads them, the queue size omitted when the caller has no reading
+ * of it, and a null run budget sent as null rather than dropped); the answer names
+ * the operation that was asked and is forwarded only when its reading is that
+ * operation's kind; the route's classified refusals passed back with the engine's
+ * own sentence; the pane with no usable claim answered locally and never sent; and
+ * the two failures that exist only on this side of the bridge. The invoke is a
+ * fake, so no Electron and no preload are involved.
  */
 
 import { describe, expect, it, vi } from "vitest";
@@ -76,6 +76,8 @@ describe("createDreamTransport", () => {
       "readNotes",
       "addNote",
       "removeNote",
+      "runNow",
+      "clearNotes",
     ]);
     expect(DREAM_RUN_FAILURE_CODES).toEqual(DREAM_TRANSPORT_FAILURE_CODES);
   });
@@ -173,6 +175,79 @@ describe("createDreamTransport", () => {
       operation: "removeNote",
       noteId: "note-1",
       claim: CLAIM,
+    });
+  });
+
+  it("starts a run with the typed budget or an explicit null, and forwards the receipt", async () => {
+    const receipt = {
+      started: true,
+      runId: "run-2",
+      status: STATUS_READING,
+      notes: [NOTE],
+      readBackFailures: [],
+    };
+    const withBudget = harnessOf({ ok: true, operation: "runNow", receipt });
+
+    await expect(withBudget.transport.runNow(40_000)).resolves.toEqual({
+      ok: true,
+      reading: receipt,
+    });
+    expect(withBudget.invoke.mock.calls[0]?.[1]).toEqual({
+      operation: "runNow",
+      budgetTokens: 40_000,
+      claim: CLAIM,
+    });
+
+    const engineBudget = harnessOf({ ok: true, operation: "runNow", receipt });
+
+    await expect(engineBudget.transport.runNow(null)).resolves.toEqual({
+      ok: true,
+      reading: receipt,
+    });
+    // A null budget is a member, not an omission: the route reads it as "the
+    // engine's own budget" and refuses a payload that never asked the question.
+    expect(engineBudget.invoke.mock.calls[0]?.[1]).toEqual({
+      operation: "runNow",
+      budgetTokens: null,
+      claim: CLAIM,
+    });
+  });
+
+  it("clears the queue and forwards the count as a reading", async () => {
+    const { invoke, transport } = harnessOf({
+      ok: true,
+      operation: "clearNotes",
+      receipt: { cleared: 3 },
+    });
+
+    await expect(transport.clearNotes()).resolves.toEqual({
+      ok: true,
+      reading: { cleared: 3 },
+    });
+    expect(invoke.mock.calls[0]?.[1]).toEqual({ operation: "clearNotes", claim: CLAIM });
+  });
+
+  it("refuses an answer whose run or clear receipt is not a record", async () => {
+    for (const [operation, call] of [
+      ["runNow", (transport: DreamPageTransport) => transport.runNow(null)],
+      ["clearNotes", (transport: DreamPageTransport) => transport.clearNotes()],
+    ] as const) {
+      const { transport } = harnessOf({ ok: true, operation, receipt: "not a receipt" });
+
+      await expect(call(transport)).resolves.toEqual({
+        ok: false,
+        code: "unreadable-answer",
+        detail: "the dream answer could not be read",
+        engineText: null,
+      });
+    }
+
+    // An answer for another operation is not this operation's receipt either.
+    const crossed = harnessOf({ ok: true, operation: "clearNotes", receipt: { cleared: 1 } });
+
+    await expect(crossed.transport.runNow(null)).resolves.toMatchObject({
+      ok: false,
+      code: "unreadable-answer",
     });
   });
 
