@@ -78,10 +78,30 @@ import {
   type TopicMarkRequestView,
   type TopicMarkerView,
   type TopicMarkState,
+  type TopicShowControls,
+  type TopicShowState,
+  type TopicShowView,
   type TopicUnreadableConversationView,
 } from "@haruyuki/ui";
 
 import { webviewApi } from "./bridge.js";
+import {
+  readPreviewAnswer,
+  type TopicPagePreviewAnswer,
+  type TopicPageShowRequestMessage,
+  type TopicPageExportRequestMessage,
+} from "./topic-page-show.js";
+
+export type {
+  TopicPageExportCancelledMessage,
+  TopicPageExportFailedMessage,
+  TopicPageExportRequestMessage,
+  TopicPageExportedMessage,
+  TopicPagePreviewAnswer,
+  TopicPageShowFailedMessage,
+  TopicPageShowRequestMessage,
+  TopicPageShowResultMessage,
+} from "./topic-page-show.js";
 
 /* ------------------------------------------------------------------------- */
 /* The messages this document speaks                                         */
@@ -106,7 +126,11 @@ export interface TopicPageMarkRequestMessage {
 }
 
 /** Every message this document posts, as one closed union. */
-export type TopicPageOutboundMessage = TopicPageListRequestMessage | TopicPageMarkRequestMessage;
+export type TopicPageOutboundMessage =
+  | TopicPageListRequestMessage
+  | TopicPageMarkRequestMessage
+  | TopicPageShowRequestMessage
+  | TopicPageExportRequestMessage;
 
 /** Host to webview: a finished list read, already in the shared view shapes. */
 export interface TopicPageResultMessage {
@@ -152,7 +176,8 @@ export type TopicPageAnswerMessage =
   | TopicPageFailedMessage
   | TopicPageBindingMessage
   | TopicPageMarkedMessage
-  | TopicPageMarkFailedMessage;
+  | TopicPageMarkFailedMessage
+  | TopicPagePreviewAnswer;
 
 /* ------------------------------------------------------------------------- */
 /* The channel                                                               */
@@ -556,7 +581,7 @@ export function readTopicPageAnswer(raw: unknown): TopicPageAnswerMessage | null
     return failure === null ? null : { kind, requestId, failure };
   }
 
-  return null;
+  return readPreviewAnswer(kind, record, requestId);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -569,11 +594,20 @@ const LIST_ID_PREFIX = "topic-list";
 /** The prefix every mark request id this document mints begins with. */
 const MARK_ID_PREFIX = "topic-mark";
 
+/** The prefix every preview request id this document mints begins with. */
+const SHOW_ID_PREFIX = "topic-show";
+
+/** The prefix every export request id this document mints begins with. */
+const EXPORT_ID_PREFIX = "topic-export";
+
 /** The state before any answer exists. */
 const IDLE: TopicListState = { kind: "idle" };
 
 /** The write state before any answer exists. */
 const IDLE_MARK: TopicMarkState = { kind: "idle" };
+
+/** The preview state before any answer exists. */
+const IDLE_SHOW: TopicShowState = { kind: "idle" };
 
 /** The container's props. */
 export interface TopicPageContainerProps {
@@ -606,6 +640,15 @@ export function TopicPageContainer({ port }: TopicPageContainerProps): ReactElem
   const [mode, setMode] = useState<TopicListMode>("blocks");
   const [list, setList] = useState<TopicListState>(IDLE);
   const [mark, setMark] = useState<TopicMarkState>(IDLE_MARK);
+  const [show, setShow] = useState<TopicShowState>(IDLE_SHOW);
+
+  /**
+   * Whether the last preview answer said this host can write a file.
+   *
+   * The host owns that fact: a build without a file write answers a preview with
+   * `canExport: false`, and the panel then draws no export control.
+   */
+  const [canExport, setCanExport] = useState(false);
 
   /** The list request this document is waiting for, so a stale answer is dropped. */
   const asked = useRef<string | null>(null);
@@ -613,9 +656,20 @@ export function TopicPageContainer({ port }: TopicPageContainerProps): ReactElem
   /** The write this document is waiting for, so a stale receipt is dropped. */
   const markAsked = useRef<string | null>(null);
 
+  /** The preview this document is waiting for, so a stale reading is dropped. */
+  const showAsked = useRef<string | null>(null);
+
+  /** The export this document is waiting for, so a stale outcome is dropped. */
+  const exportAsked = useRef<string | null>(null);
+
+  /** The selector the preview on screen was drawn from. */
+  const shownSelector = useRef<string | null>(null);
+
   /** The sequence each family's request id is taken from; page-local is enough. */
   const listSequence = useRef(0);
   const markSequence = useRef(0);
+  const showSequence = useRef(0);
+  const exportSequence = useRef(0);
 
   /**
    * The latest render's shape and reading.
@@ -699,6 +753,35 @@ export function TopicPageContainer({ port }: TopicPageContainerProps): ReactElem
           return;
         }
 
+        if (answer.requestId === showAsked.current) {
+          showAsked.current = null;
+
+          if (answer.kind === "topic.page.show.result") {
+            setShow({ kind: "ready", reading: answer.reading });
+            setCanExport(answer.canExport === true);
+
+            return;
+          }
+
+          if (answer.kind === "topic.page.show.failed") {
+            setShow({ kind: "failure", failure: answer.failure });
+          }
+
+          return;
+        }
+
+        if (answer.requestId === exportAsked.current) {
+          exportAsked.current = null;
+
+          if (answer.kind === "topic.page.export.failed") {
+            setShow({ kind: "failure", failure: answer.failure });
+          }
+
+          // `exported` and `cancelled` both leave the preview on screen: the file
+          // is the host's own dialog, and a dismissal wrote nothing.
+          return;
+        }
+
         if (answer.requestId !== markAsked.current) return;
 
         markAsked.current = null;
@@ -770,6 +853,67 @@ export function TopicPageContainer({ port }: TopicPageContainerProps): ReactElem
     [channel],
   );
 
+  /**
+   * Post one preview read and wait for it.
+   *
+   * @param selector the marker or title the reader addressed
+   */
+  const openShow = useCallback(
+    (selector: string): void => {
+      showSequence.current += 1;
+
+      const requestId = `${SHOW_ID_PREFIX}-${String(showSequence.current)}`;
+
+      showAsked.current = requestId;
+      shownSelector.current = selector;
+      setCanExport(false);
+      setShow({ kind: "loading" });
+
+      channel.post({ kind: "topic.page.show", requestId, selector });
+    },
+    [channel],
+  );
+
+  /** Dismiss the preview; a late answer for it is no longer news. */
+  const closeShow = useCallback((): void => {
+    showSequence.current += 1;
+    showAsked.current = null;
+    shownSelector.current = null;
+    setCanExport(false);
+    setShow(IDLE_SHOW);
+  }, []);
+
+  /**
+   * Write the preview on screen to a file the host chooses.
+   *
+   * The selector travels again: the host rebuilds the span for the confirmed pair
+   * and writes that assembly, so no text from this document becomes a file.
+   */
+  const exportShow = useCallback((): void => {
+    const selector = shownSelector.current;
+
+    if (selector === null) return;
+
+    exportSequence.current += 1;
+
+    const requestId = `${EXPORT_ID_PREFIX}-${String(exportSequence.current)}`;
+
+    exportAsked.current = requestId;
+
+    channel.post({ kind: "topic.page.export", requestId, selector });
+  }, [channel]);
+
+  const showControls: TopicShowControls | undefined = connected
+    ? {
+        state: show,
+        open: (request) => {
+          openShow(request.selector);
+        },
+        close: closeShow,
+        ...(canExport ? { exportText: (): void => exportShow() } : {}),
+      }
+    : undefined;
+
   const markControls: TopicMarkControls | undefined = connected
     ? { state: mark, submit: submitMark }
     : undefined;
@@ -783,6 +927,7 @@ export function TopicPageContainer({ port }: TopicPageContainerProps): ReactElem
       list={list}
       {...(retry === undefined ? {} : { onRetryList: retry })}
       {...(markControls === undefined ? {} : { mark: markControls })}
+      {...(showControls === undefined ? {} : { show: showControls })}
     />
   );
 }

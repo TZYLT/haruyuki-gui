@@ -13,7 +13,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 
-import { createTopicPageLink, type TopicPageLink } from "../topic-page-link.js";
+import {
+  createTopicPageLink,
+  type TopicPageLink,
+  type TopicPageSaveFile,
+} from "../topic-page-link.js";
 
 /** The pair every case runs as, when the host has confirmed one. */
 const PAIR = { agentId: "agent-a", conversationId: "conv-1" };
@@ -151,7 +155,12 @@ interface Harness {
  * @param options the reply to answer commands with
  * @returns the link and everything it was handed
  */
-function harness(options: { readonly reply?: (call: CommandCall) => CommandReply } = {}): Harness {
+function harness(
+  options: {
+    readonly reply?: (call: CommandCall) => CommandReply;
+    readonly saveFile?: TopicPageSaveFile;
+  } = {},
+): Harness {
   const posted: Record<string, unknown>[] = [];
   const calls: CommandCall[] = [];
   let pair: typeof PAIR | null = PAIR;
@@ -178,6 +187,7 @@ function harness(options: { readonly reply?: (call: CommandCall) => CommandReply
         bindingListener = null;
       };
     },
+    ...(options.saveFile === undefined ? {} : { saveFile: options.saveFile }),
     log,
   });
 
@@ -595,5 +605,333 @@ describe("the binding announcement", () => {
     test.settleBinding();
 
     expect(test.posted).toHaveLength(0);
+  });
+});
+
+describe("the topic page's preview direction", () => {
+  /** One transcript answer: four messages, newest first. */
+  const transcriptAnswer = {
+    messages: [
+      {
+        id: "message-4",
+        message_type: "assistant_message",
+        content: [{ type: "text", text: "four" }],
+      },
+      { id: "message-3", message_type: "user_message", content: [{ type: "text", text: "three" }] },
+      {
+        id: "message-2",
+        message_type: "assistant_message",
+        content: [{ type: "text", text: "two" }],
+      },
+      { id: "message-1", message_type: "user_message", content: [{ type: "text", text: "one" }] },
+    ],
+    has_more: false,
+    next_before: null,
+  };
+
+  /** Answer each capability the preview reads. */
+  const replyFor = (call: CommandCall): CommandReply =>
+    call.capability === "message.list" ? answered(transcriptAnswer) : answered(listAnswer());
+
+  it("rebuilds a preview through the registered transcript pages", async () => {
+    const test = harness({ reply: replyFor });
+
+    test.link.receive({ kind: "topic.page.show", requestId: "show-1", selector: "#1" });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.calls.map((call) => call.capability)).toEqual(["topic.list", "message.list"]);
+    expect(test.calls[1]?.body).toMatchObject({
+      conversation_id: PAIR.conversationId,
+      query: { order: "desc", limit: 100 },
+    });
+
+    const answer = test.posted[0] as Record<string, unknown>;
+    const reading = answer["reading"] as Record<string, unknown>;
+    const target = reading["target"] as Record<string, unknown>;
+
+    expect(answer["kind"]).toBe("topic.page.show.result");
+    expect(answer["canExport"]).toBe(false);
+    expect(target["number"]).toBe(1);
+    expect(reading["completeText"]).toContain("one");
+    expect(reading["completeText"]).toContain(
+      "The topic ends 3 messages before the newest message of the session.",
+    );
+  });
+
+  it("locates a title through the agent's topic index", async () => {
+    const test = harness({
+      reply: (call) => {
+        if (call.capability === "topic.index") {
+          return answered({
+            success: true,
+            agent_id: PAIR.agentId,
+            entries: [
+              {
+                conversation_id: PAIR.conversationId,
+                topic_id: "marker-2",
+                title: "Build the page",
+                created_by: "agent",
+                created_at: "2026-01-02T00:00:00.000Z",
+                anchor_message_id: "message-4",
+                evicted: false,
+              },
+            ],
+            total: 1,
+            has_more: false,
+            next_cursor: null,
+          });
+        }
+
+        return call.capability === "message.list"
+          ? answered(transcriptAnswer)
+          : answered(listAnswer());
+      },
+    });
+
+    test.link.receive({ kind: "topic.page.show", requestId: "show-1", selector: "Build the page" });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.posted[0]).toMatchObject({
+      kind: "topic.page.show.result",
+      requestId: "show-1",
+      reading: { target: { number: 2, title: "Build the page" } },
+    });
+    // One index read, one list read for the marker, one transcript page.
+    expect(test.calls.map((call) => call.capability)).toEqual([
+      "topic.index",
+      "topic.list",
+      "message.list",
+    ]);
+  });
+
+  it("asks the data plane for the wider tier when the frame states it", async () => {
+    const test = harness({ reply: replyFor });
+
+    test.link.receive({
+      kind: "topic.page.show",
+      requestId: "show-1",
+      selector: "#1",
+      full: true,
+    });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    const posted = test.posted[0] as Record<string, unknown>;
+    const reading = posted["reading"] as Record<string, unknown>;
+
+    // The wider tier was requested; the data plane picked the budget.
+    expect(reading["budgetBytes"]).toBe(30000);
+  });
+
+  it("answers a preview failure with the host's sentence", async () => {
+    const test = harness({
+      reply: () => ({ ok: false, code: "NOT_CONNECTED", detail: "the link is closed" }),
+    });
+
+    test.link.receive({ kind: "topic.page.show", requestId: "show-1", selector: "#1" });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.posted[0]).toEqual({
+      kind: "topic.page.show.failed",
+      requestId: "show-1",
+      failure: { kind: "failed", message: "the link is closed" },
+    });
+  });
+
+  it("answers a preview that arrived with no confirmed conversation", async () => {
+    const test = harness({ reply: replyFor });
+
+    test.bind(null);
+    test.link.receive({ kind: "topic.page.show", requestId: "show-1", selector: "#1" });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.posted[0]).toMatchObject({ kind: "topic.page.show.failed" });
+    expect(test.calls).toHaveLength(0);
+  });
+
+  it("reports that this host cannot export when it was handed no file write", async () => {
+    const test = harness({ reply: replyFor });
+
+    test.link.receive({ kind: "topic.page.show", requestId: "show-1", selector: "#1" });
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    test.link.receive({ kind: "topic.page.export", requestId: "export-1", selector: "#1" });
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(2);
+    });
+
+    expect(test.posted[1]).toEqual({
+      kind: "topic.page.export.failed",
+      requestId: "export-1",
+      failure: { kind: "failed", message: "this build has no file writer for a topic export" },
+    });
+  });
+});
+
+describe("the topic page's export direction", () => {
+  /** One transcript answer: four messages, newest first. */
+  const transcriptAnswer = {
+    messages: [
+      {
+        id: "message-4",
+        message_type: "assistant_message",
+        content: [{ type: "text", text: "four" }],
+      },
+      { id: "message-3", message_type: "user_message", content: [{ type: "text", text: "three" }] },
+      {
+        id: "message-2",
+        message_type: "assistant_message",
+        content: [{ type: "text", text: "two" }],
+      },
+      { id: "message-1", message_type: "user_message", content: [{ type: "text", text: "one" }] },
+    ],
+    has_more: false,
+    next_before: null,
+  };
+
+  /** Answer each capability the export reads. */
+  const replyFor = (call: CommandCall): CommandReply =>
+    call.capability === "message.list" ? answered(transcriptAnswer) : answered(listAnswer());
+
+  /** One save-file fake that records every call and writes the text exactly. */
+  function saveFileOf(overrides: Partial<TopicPageSaveFile> = {}): {
+    readonly saveFile: TopicPageSaveFile;
+    readonly written: Array<{ path: string; text: string }>;
+    readonly confirmed: Array<{ path: string; bytes: number; overwritten: boolean }>;
+  } {
+    const written: Array<{ path: string; text: string }> = [];
+    const confirmed: Array<{ path: string; bytes: number; overwritten: boolean }> = [];
+    const saveFile: TopicPageSaveFile = {
+      choose: async () => "C:\\tmp\\topic-1-intro.md",
+      exists: async () => false,
+      confirm: async (request) => {
+        confirmed.push(request);
+
+        return true;
+      },
+      write: async (target, text) => {
+        written.push({ path: target, text });
+
+        return Buffer.byteLength(text, "utf8");
+      },
+      ...overrides,
+    };
+
+    return { saveFile, written, confirmed };
+  }
+
+  it("writes the rebuild byte for byte after naming the target and the bytes", async () => {
+    const test = saveFileOf();
+    const link = harness({ reply: replyFor, saveFile: test.saveFile });
+
+    link.link.receive({ kind: "topic.page.show", requestId: "show-1", selector: "#1" });
+    await vi.waitFor(() => {
+      expect(link.posted).toHaveLength(1);
+    });
+
+    const reading = (link.posted[0] as Record<string, unknown>)["reading"] as Record<
+      string,
+      unknown
+    >;
+    const completeText = reading["completeText"] as string;
+    const bytes = Buffer.byteLength(completeText, "utf8");
+
+    link.link.receive({ kind: "topic.page.export", requestId: "export-1", selector: "#1" });
+    await vi.waitFor(() => {
+      expect(link.posted).toHaveLength(2);
+    });
+
+    expect(test.confirmed).toEqual([
+      { path: "C:\\tmp\\topic-1-intro.md", bytes, overwritten: false },
+    ]);
+    expect(test.written).toEqual([{ path: "C:\\tmp\\topic-1-intro.md", text: completeText }]);
+    expect(link.posted[1]).toEqual({
+      kind: "topic.page.exported",
+      requestId: "export-1",
+      path: "C:\\tmp\\topic-1-intro.md",
+      bytes,
+      overwritten: false,
+    });
+  });
+
+  it("writes nothing when the reader dismisses the save dialog", async () => {
+    const test = saveFileOf({ choose: async () => null });
+    const link = harness({ reply: replyFor, saveFile: test.saveFile });
+
+    link.link.receive({ kind: "topic.page.export", requestId: "export-1", selector: "#1" });
+    await vi.waitFor(() => {
+      expect(link.posted).toHaveLength(1);
+    });
+
+    expect(test.written).toHaveLength(0);
+    expect(test.confirmed).toHaveLength(0);
+    expect(link.posted[0]).toEqual({ kind: "topic.page.export.cancelled", requestId: "export-1" });
+  });
+
+  it("writes nothing when the confirmation is declined", async () => {
+    const asked: Array<{ path: string; bytes: number; overwritten: boolean }> = [];
+    const test = saveFileOf({
+      confirm: async (request) => {
+        asked.push(request);
+
+        return false;
+      },
+    });
+    const link = harness({ reply: replyFor, saveFile: test.saveFile });
+
+    link.link.receive({ kind: "topic.page.export", requestId: "export-1", selector: "#1" });
+    await vi.waitFor(() => {
+      expect(link.posted).toHaveLength(1);
+    });
+
+    expect(test.written).toHaveLength(0);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.path).toBe("C:\\tmp\\topic-1-intro.md");
+    expect(link.posted[0]).toEqual({ kind: "topic.page.export.cancelled", requestId: "export-1" });
+  });
+
+  it("refuses a relative target and writes nothing", async () => {
+    const test = saveFileOf({ choose: async () => "topic.md" });
+    const link = harness({ reply: replyFor, saveFile: test.saveFile });
+
+    link.link.receive({ kind: "topic.page.export", requestId: "export-1", selector: "#1" });
+    await vi.waitFor(() => {
+      expect(link.posted).toHaveLength(1);
+    });
+
+    expect(test.written).toHaveLength(0);
+    expect(test.confirmed).toHaveLength(0);
+    expect(link.posted[0]).toMatchObject({ kind: "topic.page.export.failed" });
+  });
+
+  it("fails the export when the written size does not match the text", async () => {
+    const test = saveFileOf({ write: async () => 12 });
+    const link = harness({ reply: replyFor, saveFile: test.saveFile });
+
+    link.link.receive({ kind: "topic.page.export", requestId: "export-1", selector: "#1" });
+    await vi.waitFor(() => {
+      expect(link.posted).toHaveLength(1);
+    });
+
+    const answer = link.posted[0] as Record<string, unknown>;
+
+    expect(answer["kind"]).toBe("topic.page.export.failed");
+    expect((answer["failure"] as Record<string, unknown>)["message"]).toContain("12");
   });
 });

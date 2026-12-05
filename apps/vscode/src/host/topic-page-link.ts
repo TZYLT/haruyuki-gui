@@ -75,6 +75,8 @@ import {
   TOPIC_ALL_MAX_CONVERSATIONS,
   TOPIC_MARK_CAPABILITY,
   createTopicService,
+  createTopicTitleIndexReader,
+  createTopicTranscriptReader,
   listConversationPage,
   type CommandCall,
   type CommandReply,
@@ -90,6 +92,7 @@ import {
   type TopicMarkBody,
   type TopicMarkSent,
   type TopicPorts,
+  type TopicShowReading,
 } from "@haruyuki/core";
 import type {
   TopicAllReadingView,
@@ -101,9 +104,24 @@ import type {
   TopicListMode,
   TopicListReadingView,
   TopicMarkerView,
+  TopicShowView,
 } from "@haruyuki/ui";
 
 import type { TrustedBinding } from "./command-path.js";
+import { writeTopicExport, type TopicPageSaveFile } from "./topic-page-export.js";
+import type { TopicPagePreviewMessage } from "./topic-page-preview.js";
+
+export type { TopicPageSaveFile, TopicPageSaveRequest } from "./topic-page-export.js";
+export type {
+  TopicPageExportCancelledMessage,
+  TopicPageExportFailedMessage,
+  TopicPageExportRequestMessage,
+  TopicPageExportedMessage,
+  TopicPagePreviewMessage,
+  TopicPageShowFailedMessage,
+  TopicPageShowRequestMessage,
+  TopicPageShowResultMessage,
+} from "./topic-page-preview.js";
 
 /* ------------------------------------------------------------------------- */
 /* The page's message family                                                 */
@@ -177,7 +195,8 @@ export type TopicPageAnswerMessage =
   | TopicPageFailedMessage
   | TopicPageBindingMessage
   | TopicPageMarkedMessage
-  | TopicPageMarkFailedMessage;
+  | TopicPageMarkFailedMessage
+  | TopicPagePreviewMessage;
 
 /* ------------------------------------------------------------------------- */
 /* What the page link supplies                                               */
@@ -200,6 +219,13 @@ export interface TopicPageLinkDeps {
    * page relies on its own retry.
    */
   readonly onBindingChange?: (listener: () => void) => () => void;
+  /**
+   * The host's file write, when this shell can export.
+   *
+   * Absent means no export control: the preview still answers, and an export
+   * request is refused with a sentence rather than writing nothing silently.
+   */
+  readonly saveFile?: TopicPageSaveFile;
   /** Diagnostic sink: codes and ids, never a title or a reading. */
   readonly log: (code: string, detail?: Record<string, unknown>) => void;
 }
@@ -222,6 +248,15 @@ const NO_BINDING_LIST = "The topic list has no confirmed conversation to read.";
 /** A mark write that arrived before the panel had a confirmed conversation. */
 const NO_BINDING_MARK = "The topic marker has no confirmed conversation to write to.";
 
+/** A preview request that arrived before the panel had a confirmed conversation. */
+const NO_BINDING_SHOW = "The topic preview has no confirmed conversation to read.";
+
+/** An export request that arrived before the panel had a confirmed conversation. */
+const NO_BINDING_EXPORT = "The topic export has no confirmed conversation to read.";
+
+/** An export in a build that has no file write. */
+const NO_SAVE_FILE = "this build has no file writer for a topic export";
+
 /** A topic frame whose request id is readable but whose rest is not. */
 const UNREADABLE_REQUEST = "The topic request could not be read.";
 
@@ -235,18 +270,6 @@ const NO_ANSWER: EngineClientError = {
 const UNREADABLE_BODY: EngineClientError = {
   code: "MALFORMED_RESPONSE",
   detail: "the topic request body is not a record",
-};
-
-/** The preview reader this build does not mount. */
-const NO_TRANSCRIPT_READER: EngineClientError = {
-  code: "UNKNOWN_COMMAND",
-  detail: "the topic transcript reader is not wired in this build",
-};
-
-/** The title lookup this build does not mount. */
-const NO_TITLE_INDEX: EngineClientError = {
-  code: "UNKNOWN_COMMAND",
-  detail: "the topic title index is not wired in this build",
 };
 
 /**
@@ -430,10 +453,38 @@ function createConversationEnumerator(
 /* ------------------------------------------------------------------------- */
 
 /**
- * Read one marker row as the page's view row.
+ * Read one rebuilt preview as the page's view shape.
  *
- * The engine's author word and the view's author word are the same three values
- * plus "unknown", so the row is carried through unchanged.
+ * Every member is the data plane's own fact: the marker number is the write-order
+ * number a list row prints, the two texts are the assemblies it produced, and the
+ * byte counts are measured over them. This layer recomputes nothing.
+ *
+ * @param reading the data plane's reading
+ * @returns the view the shared panel draws
+ */
+function showViewOf(reading: TopicShowReading): TopicShowView {
+  return {
+    target: {
+      number: reading.target.markerNumber,
+      title: reading.target.title,
+      author: reading.target.createdBy,
+      createdAt: reading.target.createdAt,
+      evicted: reading.target.evicted,
+    },
+    text: reading.text,
+    completeText: reading.completeText,
+    bytes: reading.bytes,
+    budgetBytes: reading.budgetBytes,
+    completeBytes: reading.completeBytes,
+    truncated: reading.truncated,
+    messageCount: reading.messageCount,
+    shownMessageCount: reading.shownMessageCount,
+    omittedMessageCount: reading.omittedMessageCount,
+  };
+}
+
+/**
+ * Read one marker row as the page's view row.
  *
  * @param marker the decoded marker
  * @returns the view row
@@ -566,12 +617,15 @@ export function createTopicPageLink(deps: TopicPageLinkDeps): TopicPageLink {
   /** `true` after disposal, so a late answer posts nowhere. */
   let closed = false;
 
+  const send = createSendPort(deps.invoke);
   const service = createTopicService({
-    send: createSendPort(deps.invoke),
+    send,
     mark: createMarkPort(deps.invoke),
     listConversations: createConversationEnumerator(deps.invoke),
-    readTranscriptPage: () => Promise.resolve({ ok: false, error: NO_TRANSCRIPT_READER }),
-    readTitleIndex: () => Promise.resolve({ ok: false, error: NO_TITLE_INDEX }),
+    // The preview's readers are the shared ones: the transcript's `before` cursor
+    // and the index's own cursor are read by one rule in both shells.
+    readTranscriptPage: createTopicTranscriptReader(send),
+    readTitleIndex: createTopicTitleIndexReader(send),
   });
 
   /**
@@ -711,6 +765,139 @@ export function createTopicPageLink(deps: TopicPageLinkDeps): TopicPageLink {
     });
   }
 
+  /**
+   * Rebuild one marker's text and answer the document.
+   *
+   * The pair is the host's confirmed one; the selector is the page's. A host with
+   * no file write still answers the preview and says it cannot export, so the page
+   * draws no export control here.
+   *
+   * @param requestId the id the document minted
+   * @param selector the marker or title the page addressed
+   * @param full ask for the wider text tier instead of the ordinary one
+   */
+  async function showPreview(requestId: string, selector: string, full: boolean): Promise<void> {
+    const binding = deps.binding();
+
+    if (binding === null) {
+      post({
+        kind: "topic.page.show.failed",
+        requestId,
+        failure: { kind: "failed", message: NO_BINDING_SHOW },
+      });
+
+      return;
+    }
+
+    const settled = await service.show({
+      agentId: binding.agentId,
+      conversationId: binding.conversationId,
+      selector,
+      ...(full ? { full: true } : {}),
+    });
+
+    if (!settled.ok) {
+      deps.log("TOPIC_PAGE_SHOW_FAILED", { code: settled.failure.code });
+
+      post({ kind: "topic.page.show.failed", requestId, failure: failureViewOf(settled.failure) });
+
+      return;
+    }
+
+    post({
+      kind: "topic.page.show.result",
+      requestId,
+      reading: showViewOf(settled.value),
+      canExport: deps.saveFile !== undefined,
+    });
+  }
+
+  /**
+   * Write the rebuild behind one preview to a file the reader chooses.
+   *
+   * The order is the point: the span is rebuilt for the verified pair, then the
+   * target is chosen, then the confirmation names the absolute path, the
+   * overwrite and the byte count. Nothing is written before the reader allows it,
+   * and a size that does not match the text is a failure rather than a receipt.
+   *
+   * @param requestId the id the document minted
+   * @param selector the marker or title the preview was drawn from
+   */
+  async function exportPreview(requestId: string, selector: string): Promise<void> {
+    const binding = deps.binding();
+
+    if (binding === null) {
+      post({
+        kind: "topic.page.export.failed",
+        requestId,
+        failure: { kind: "failed", message: NO_BINDING_EXPORT },
+      });
+
+      return;
+    }
+
+    const saveFile = deps.saveFile;
+
+    if (saveFile === undefined) {
+      post({
+        kind: "topic.page.export.failed",
+        requestId,
+        failure: { kind: "failed", message: NO_SAVE_FILE },
+      });
+
+      return;
+    }
+
+    const settled = await service.show({
+      agentId: binding.agentId,
+      conversationId: binding.conversationId,
+      selector,
+    });
+
+    if (!settled.ok) {
+      deps.log("TOPIC_PAGE_EXPORT_SHOW_FAILED", { code: settled.failure.code });
+
+      post({
+        kind: "topic.page.export.failed",
+        requestId,
+        failure: failureViewOf(settled.failure),
+      });
+
+      return;
+    }
+
+    const reading = settled.value;
+    const outcome = await writeTopicExport(saveFile, {
+      completeText: reading.completeText,
+      title: reading.target.title,
+      markerNumber: reading.target.markerNumber,
+    });
+
+    if (outcome.kind === "cancelled") {
+      post({ kind: "topic.page.export.cancelled", requestId });
+
+      return;
+    }
+
+    if (outcome.kind === "failed") {
+      post({
+        kind: "topic.page.export.failed",
+        requestId,
+        failure: { kind: "failed", message: outcome.message },
+      });
+
+      return;
+    }
+
+    post({
+      kind: "topic.page.exported",
+      requestId,
+      path: outcome.path,
+      bytes: outcome.bytes,
+      overwritten: outcome.overwritten,
+    });
+  }
+
   return {
     receive(raw: unknown): void {
       if (closed) return;
@@ -757,6 +944,42 @@ export function createTopicPageLink(deps: TopicPageLinkDeps): TopicPageLink {
         }
 
         void writeMark(requestId, title);
+
+        return;
+      }
+
+      if (kind === "topic.page.show") {
+        const selector = frame["selector"];
+
+        if (typeof selector !== "string" || selector.trim() === "") {
+          post({
+            kind: "topic.page.show.failed",
+            requestId,
+            failure: { kind: "failed", message: UNREADABLE_REQUEST },
+          });
+
+          return;
+        }
+
+        void showPreview(requestId, selector, frame["full"] === true);
+
+        return;
+      }
+
+      if (kind === "topic.page.export") {
+        const selector = frame["selector"];
+
+        if (typeof selector !== "string" || selector.trim() === "") {
+          post({
+            kind: "topic.page.export.failed",
+            requestId,
+            failure: { kind: "failed", message: UNREADABLE_REQUEST },
+          });
+
+          return;
+        }
+
+        void exportPreview(requestId, selector);
       }
     },
     dispose(): void {

@@ -583,3 +583,189 @@ describe("the registered page", () => {
     expect(within(row).getByText("#1")).toBeDefined();
   });
 });
+
+/** One ready preview reading, in the shared view shape. */
+function showReading(): unknown {
+  return {
+    target: {
+      number: 1,
+      title: "Intro",
+      author: "user",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      evicted: false,
+    },
+    text: "Topic: Intro\n\nThe topic ends at the newest message of the session.\n\n1. user:\none",
+    completeText: "Topic: Intro\n\n1. user:\none",
+    bytes: 80,
+    budgetBytes: 8000,
+    completeBytes: 20,
+    truncated: true,
+    messageCount: 1,
+    shownMessageCount: 1,
+    omittedMessageCount: 0,
+  };
+}
+
+/** Render the document with a ready context reading, so a marker row has its preview. */
+async function renderWithMarkers(channel: RecordingPort): Promise<void> {
+  render(<TopicPageContainer port={channel.port} />);
+
+  act(() => {
+    channel.deliver({
+      kind: "topic.page.result",
+      requestId: channel.posted[0]?.requestId ?? "",
+      reading: contextReading(),
+    });
+  });
+}
+
+describe("the preview direction", () => {
+  it("posts the row's selector and draws the host's reading", async () => {
+    const user = userEvent.setup();
+    const channel = recordingPort();
+
+    await renderWithMarkers(channel);
+
+    const row = screen.getByTestId("topic-marker-row");
+
+    await user.click(within(row).getByRole("button", { name: "Preview #1" }));
+
+    const previewRequest = channel.posted[1];
+
+    expect(previewRequest).toMatchObject({ kind: "topic.page.show", selector: "#1" });
+
+    act(() => {
+      channel.deliver({
+        kind: "topic.page.show.result",
+        requestId: previewRequest?.requestId ?? "",
+        reading: showReading(),
+        canExport: true,
+      });
+    });
+
+    expect(screen.getByTestId("topic-show-preview")).toBeDefined();
+    expect(screen.getByText(/The topic ends at the newest message of the session/)).toBeDefined();
+    expect(screen.getByTestId("topic-show-export")).toBeDefined();
+  });
+
+  it("draws no export control when the host cannot write a file", async () => {
+    const user = userEvent.setup();
+    const channel = recordingPort();
+
+    await renderWithMarkers(channel);
+    await user.click(
+      within(screen.getByTestId("topic-marker-row")).getByRole("button", { name: "Preview #1" }),
+    );
+
+    const previewRequest = channel.posted[1];
+
+    act(() => {
+      channel.deliver({
+        kind: "topic.page.show.result",
+        requestId: previewRequest?.requestId ?? "",
+        reading: showReading(),
+        canExport: false,
+      });
+    });
+
+    expect(screen.queryByTestId("topic-show-export")).toBeNull();
+  });
+
+  it("posts an export for the selector the preview was drawn from", async () => {
+    const user = userEvent.setup();
+    const channel = recordingPort();
+
+    await renderWithMarkers(channel);
+    await user.click(
+      within(screen.getByTestId("topic-marker-row")).getByRole("button", { name: "Preview #1" }),
+    );
+
+    const previewRequest = channel.posted[1];
+
+    act(() => {
+      channel.deliver({
+        kind: "topic.page.show.result",
+        requestId: previewRequest?.requestId ?? "",
+        reading: showReading(),
+        canExport: true,
+      });
+    });
+
+    await user.click(screen.getByTestId("topic-show-export"));
+
+    expect(channel.posted[2]).toMatchObject({
+      kind: "topic.page.export",
+      selector: previewRequest?.kind === "topic.page.show" ? previewRequest.selector : "",
+    });
+  });
+
+  it("keeps the preview when the export was cancelled", async () => {
+    const user = userEvent.setup();
+    const channel = recordingPort();
+
+    await renderWithMarkers(channel);
+    await user.click(
+      within(screen.getByTestId("topic-marker-row")).getByRole("button", { name: "Preview #1" }),
+    );
+
+    const previewRequest = channel.posted[1];
+
+    act(() => {
+      channel.deliver({
+        kind: "topic.page.show.result",
+        requestId: previewRequest?.requestId ?? "",
+        reading: showReading(),
+        canExport: true,
+      });
+    });
+
+    await user.click(screen.getByTestId("topic-show-export"));
+
+    const exportRequest = channel.posted[2];
+
+    act(() => {
+      channel.deliver({
+        kind: "topic.page.export.cancelled",
+        requestId: exportRequest?.requestId ?? "",
+      });
+    });
+
+    expect(screen.getByTestId("topic-show-preview")).toBeDefined();
+  });
+
+  it("draws the host's sentence when the export wrote nothing", async () => {
+    const user = userEvent.setup();
+    const channel = recordingPort();
+
+    await renderWithMarkers(channel);
+    await user.click(
+      within(screen.getByTestId("topic-marker-row")).getByRole("button", { name: "Preview #1" }),
+    );
+
+    const previewRequest = channel.posted[1];
+
+    act(() => {
+      channel.deliver({
+        kind: "topic.page.show.result",
+        requestId: previewRequest?.requestId ?? "",
+        reading: showReading(),
+        canExport: true,
+      });
+    });
+
+    await user.click(screen.getByTestId("topic-show-export"));
+
+    const exportRequest = channel.posted[2];
+
+    act(() => {
+      channel.deliver({
+        kind: "topic.page.export.failed",
+        requestId: exportRequest?.requestId ?? "",
+        failure: failure("failed", "the file holds 12 bytes after a 42-byte write"),
+      });
+    });
+
+    expect(screen.getByTestId("topic-show-error")).toBeDefined();
+    expect(screen.getByText("the file holds 12 bytes after a 42-byte write")).toBeDefined();
+  });
+});
