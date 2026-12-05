@@ -48,6 +48,7 @@ import {
   settingsCopyFor,
   settingsPage as sharedSettingsPage,
   useT,
+  type AutostartActions,
   type DockPageDefinition,
   type SessionScope,
 } from "@haruyuki/ui";
@@ -85,6 +86,17 @@ export interface SettingsPageHostProps {
   readonly scope: SessionScope | null;
   /** Called after the main process bound an explicitly chosen agent. */
   readonly onOpenConversation: (pair: SettingsScope) => void;
+  /**
+   * The main process's per-home autostart verbs, when the composition root can
+   * provide them.
+   *
+   * The page draws no autostart block without this, which is the honest state
+   * for a renderer whose main process has no autostart route yet: an entry point
+   * that could do nothing is not an entry point. A test supplies a fake and a
+   * wired shell supplies the host built over the bridge; neither this component
+   * nor the page ever registers a machine task itself.
+   */
+  readonly autostart?: AutostartActions;
 }
 
 /**
@@ -160,6 +172,12 @@ export function SettingsPageHost(props: SettingsPageHostProps): ReactElement {
   // the section is not offered.
   const compactionHome = workspaceAgentLayoutFence().home;
 
+  // Autostart is kept per engine home, so the home and the connection
+  // generation are the section's re-read identity: another home is another
+  // login item, and a reconnected main process may have read a different
+  // machine state. The page treats the string as opaque.
+  const autostartScope = JSON.stringify([compactionHome, generation]);
+
   const value = useMemo(
     () => ({
       firstRunProviderPresentation: "compact" as const,
@@ -170,6 +188,7 @@ export function SettingsPageHost(props: SettingsPageHostProps): ReactElement {
         ...(actions.secrets === undefined ? {} : { secrets: actions.secrets }),
         ...(actions.experiments === undefined ? {} : { experiments: actions.experiments }),
         ...(actions.compaction === undefined ? {} : { compaction: actions.compaction }),
+        ...(props.autostart === undefined ? {} : { autostart: props.autostart }),
       },
       copy: copy.copy,
       ...(copy.recallCopy === undefined ? {} : { recallCopy: copy.recallCopy }),
@@ -177,9 +196,19 @@ export function SettingsPageHost(props: SettingsPageHostProps): ReactElement {
       firstRunScope: props.scope,
       generation,
       ...(compactionHome === null ? {} : { compactionScope: { home: compactionHome, generation } }),
+      ...(props.autostart === undefined ? {} : { autostartScope }),
       engineSection: <EngineHomeSection />,
     }),
-    [actions, compactionHome, copy, generation, props.scope, target.scope],
+    [
+      actions,
+      autostartScope,
+      compactionHome,
+      copy,
+      generation,
+      props.autostart,
+      props.scope,
+      target.scope,
+    ],
   );
 
   return (

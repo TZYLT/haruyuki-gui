@@ -336,6 +336,7 @@ export {
   type UsageState,
 } from "./context/index.js";
 export {
+  AutostartSection,
   DEFAULT_RECALL_COPY,
   DEFAULT_SETTINGS_PAGE_COPY,
   ensureSettingsPageStyles,
@@ -359,6 +360,10 @@ export {
   type AgentPersonality,
   type AgentRow,
   type AllowAllNoticeState,
+  type AutostartActions,
+  type AutostartReading,
+  type AutostartSectionProps,
+  type AutostartState,
   type CredentialField,
   type HiddenConversationRecord,
   type HiddenConversationSummary,

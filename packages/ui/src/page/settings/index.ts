@@ -85,6 +85,8 @@ export {
   type SettingsPageCopyPack,
 } from "./copy.js";
 export { SETTINGS_PAGE_STYLE_ELEMENT_ID, ensureSettingsPageStyles } from "./styles.js";
+export { AutostartSection, type AutostartSectionProps } from "./autostart-section.js";
+export type { AutostartActions, AutostartReading, AutostartState } from "./autostart-state.js";
 export { normalizeGeneration } from "./contract.js";
 export type { SettingsPageActions, SettingsPageInjection } from "./contract.js";
 

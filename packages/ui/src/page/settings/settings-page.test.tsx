@@ -51,6 +51,7 @@ import type {
   RecallStatusView,
 } from "../settings-recall/index.js";
 
+import type { AutostartActions } from "./autostart-state.js";
 import { DEFAULT_SETTINGS_PAGE_COPY } from "./copy.js";
 import type { SettingsPageInjection } from "./contract.js";
 import { SettingsPageProvider } from "./provider.js";
@@ -205,6 +206,22 @@ function hiddenActions(overrides: Partial<HiddenRecordsActions> = {}): HiddenRec
       conversations: [hiddenSummary],
     })),
     read: vi.fn(async (): Promise<HiddenReadResult> => ({ ok: true, conversation: hiddenRecord })),
+    ...overrides,
+  };
+}
+
+function autostartActions(overrides: Partial<AutostartActions> = {}): AutostartActions {
+  return {
+    readAutostartState: vi.fn(async () => ({
+      enabled: false,
+      home: "C:\\Users\\reader\\Haruyuki",
+      supported: true,
+    })),
+    setAutostart: vi.fn(async (enabled: boolean) => ({
+      enabled,
+      home: "C:\\Users\\reader\\Haruyuki",
+      supported: true,
+    })),
     ...overrides,
   };
 }
@@ -622,6 +639,31 @@ describe("the assembled settings page", () => {
     expect(await screen.findByTestId("host-home")).toBeTruthy();
     expect(screen.queryByTestId("settings-main-providers")).toBeNull();
     expect(screen.queryByTestId("settings-main-session")).toBeNull();
+  });
+
+  it("draws the autostart block on the engine route beside the host's section", async () => {
+    const autostart = autostartActions();
+    renderPage(
+      injection({
+        actions: {
+          main: mainActions(),
+          recall: recallActions(),
+          hidden: hiddenActions(),
+          autostart,
+        },
+        autostartScope: "home-a:1",
+        engineSection: <section data-testid="host-home">Engine directory control</section>,
+      }),
+    );
+
+    expect(await screen.findByTestId("settings-main-providers")).toBeTruthy();
+    expect(screen.queryByTestId("settings-autostart")).toBeNull();
+
+    await openRoute("Engine home");
+
+    expect(await screen.findByTestId("settings-autostart")).toBeTruthy();
+    expect(screen.getByTestId("host-home")).toBeTruthy();
+    expect(autostart.readAutostartState).toHaveBeenCalledTimes(1);
   });
 
   it("does not offer the engine route when the host supplies no engine section", async () => {

@@ -70,6 +70,7 @@ import type {
   RecallCopyOverrides,
 } from "../settings-recall/index.js";
 
+import type { AutostartActions } from "./autostart-state.js";
 import type { CompactionScope, CompactionSettingsActions } from "./compaction-settings-state.js";
 import type { ExperimentSettingsActions } from "./experiment-settings-state.js";
 import type { SecretSettingsActions } from "./secret-settings-state.js";
@@ -91,6 +92,15 @@ export interface SettingsPageActions {
   readonly secrets?: SecretSettingsActions;
   readonly experiments?: ExperimentSettingsActions;
   readonly compaction?: CompactionSettingsActions;
+  /**
+   * The per-home login-item verbs; omit when the host has no autostart seam.
+   *
+   * This is a machine setting rather than an engine setting: the host owns the
+   * platform call, and only a shell that can prove which state the machine holds
+   * may offer the switch. Absent means the page draws no autostart block at all,
+   * which is the product rule for a capability the host cannot provide.
+   */
+  readonly autostart?: AutostartActions;
 }
 
 /**
@@ -157,6 +167,15 @@ export interface SettingsPageInjection {
   readonly generation?: number;
   /** The current engine home and generation, when compaction is available. */
   readonly compactionScope?: CompactionScope;
+  /**
+   * The host's identity for the engine home the autostart setting belongs to.
+   *
+   * Autostart is kept per engine home, so a home switch is a different question
+   * and the section re-reads rather than carrying the old answer across. The
+   * string is opaque to the page: a host composes it from the home and its own
+   * connection generation, and a host that tracks neither omits it.
+   */
+  readonly autostartScope?: string;
   /**
    * The host's own content for the grouped layout's engine route.
    *

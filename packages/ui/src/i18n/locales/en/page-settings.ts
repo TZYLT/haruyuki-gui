@@ -93,6 +93,23 @@ export const pageSettings = {
     "The engine path and notifications live in the editor's own settings. These open that page on the setting.",
   "page.settings.home.nativeEnginePath": "Engine path",
   "page.settings.home.nativeNotifications": "Notifications",
+  // The per-home autostart switch. Every sentence here frames what the machine
+  // was read back as saying; none of them promises a state the page did not read.
+  "page.settings.autostart.title": "Start at login",
+  "page.settings.autostart.description":
+    "Run this engine home's scheduled-task tick when you sign in to Windows. The setting is kept per home and read back from Task Scheduler.",
+  "page.settings.autostart.homeLabel": "Engine home",
+  "page.settings.autostart.toggle": "Start the schedule tick at login",
+  "page.settings.autostart.loading": "Reading the autostart setting…",
+  "page.settings.autostart.readFailed": "The autostart setting could not be read.",
+  "page.settings.autostart.retry": "Read again",
+  "page.settings.autostart.working": "Saving…",
+  "page.settings.autostart.enabledNote": "Read back: the task for this home is registered.",
+  "page.settings.autostart.disabledNote": "Read back: no task is registered for this home.",
+  "page.settings.autostart.reasonLabel": "The host reported: {detail}",
+  "page.settings.autostart.changeFailed": "The change was not made.",
+  "page.settings.autostart.confirmed": "Saved. The state was read back.",
+  "page.settings.autostart.unsupportedTitle": "Start at login is unavailable",
   "page.settings.model.title": "Model",
   "page.settings.model.empty": "The engine listed no models",
   "page.settings.agent.title": "Agent",

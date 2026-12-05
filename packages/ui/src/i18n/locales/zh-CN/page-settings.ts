@@ -89,6 +89,23 @@ export const pageSettings = {
     "引擎路径和通知位于编辑器自身的设置中；这些按钮会在对应设置上打开编辑器设置页。",
   "page.settings.home.nativeEnginePath": "引擎路径",
   "page.settings.home.nativeNotifications": "通知",
+  // 按 Home 的登录自启开关。这里的每一句都只转述机器读回的事实，不承诺页面
+  // 没有读到的状态。
+  "page.settings.autostart.title": "登录时启动",
+  "page.settings.autostart.description":
+    "登录 Windows 时运行该引擎 Home 的排程任务。该设置按 Home 保存，并从任务计划程序读回。",
+  "page.settings.autostart.homeLabel": "引擎 Home",
+  "page.settings.autostart.toggle": "登录时启动排程任务",
+  "page.settings.autostart.loading": "正在读取自启设置…",
+  "page.settings.autostart.readFailed": "无法读取自启设置。",
+  "page.settings.autostart.retry": "重新读取",
+  "page.settings.autostart.working": "正在保存…",
+  "page.settings.autostart.enabledNote": "已读回：该 Home 的任务已注册。",
+  "page.settings.autostart.disabledNote": "已读回：该 Home 未注册任务。",
+  "page.settings.autostart.reasonLabel": "宿主报告：{detail}",
+  "page.settings.autostart.changeFailed": "更改未生效。",
+  "page.settings.autostart.confirmed": "已保存，并已读回状态。",
+  "page.settings.autostart.unsupportedTitle": "无法使用登录时启动",
   "page.settings.model.title": "模型",
   "page.settings.model.empty": "引擎没有列出模型",
   "page.settings.agent.title": "Agent",

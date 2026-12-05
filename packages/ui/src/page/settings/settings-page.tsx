@@ -8,7 +8,8 @@
  * and how the current conversation may act -- and draws exactly one route at a
  * time:
  *
- * - **App & engine** -- providers, the host's engine home, and the agents.
+ * - **App & engine** -- providers, the host's engine home (with the per-home
+ *   autostart switch when the host supplies it), and the agents.
  * - **Current agent** -- the recall index and the hidden-record reader.
  * - **Current conversation** -- the session's permission level, rules, working
  *   directory and toolset.
@@ -102,6 +103,7 @@ import type {
   RecallScope,
 } from "../settings-recall/index.js";
 
+import { AutostartSection } from "./autostart-section.js";
 import { compactionCopyFor } from "./compaction-settings-copy.js";
 import { CompactionSettingsPanel } from "./compaction-settings-panel.js";
 import { settingsCopyFor } from "./copy.js";
@@ -355,6 +357,28 @@ export function SettingsPage({ params, visible = true }: SettingsPageInput = {})
       />
     );
 
+  // The engine route is the home's route, so the per-home autostart section
+  // belongs beside the host's own home controls inside it. The route is offered
+  // when either half exists: a host that supplies the autostart verbs but no home
+  // picker still gets a place for the switch, and one that supplies neither
+  // keeps the route out of the navigation.
+  const autostart =
+    actions.autostart === undefined ? null : (
+      <AutostartSection actions={actions.autostart} scopeKey={injection.autostartScope ?? ""} />
+    );
+  const engineOffered = injection.engineSection !== undefined || autostart !== null;
+  const engineBody: ReactNode =
+    injection.engineSection === undefined ? (
+      autostart
+    ) : autostart === null ? (
+      injection.engineSection
+    ) : (
+      <>
+        {injection.engineSection}
+        {autostart}
+      </>
+    );
+
   // An omitted key is a route this host cannot offer; a `null` value is an
   // offered route that has nothing to draw until a pair is bound. The layout
   // hides the first and says so about the second.
@@ -369,7 +393,7 @@ export function SettingsPage({ params, visible = true }: SettingsPageInput = {})
           view="session"
         />
       ),
-    ...(injection.engineSection === undefined ? {} : { engine: injection.engineSection }),
+    ...(engineOffered ? { engine: engineBody } : {}),
     ...(actions.recall === undefined ? {} : { recall }),
     ...(actions.hidden === undefined ? {} : { records }),
     ...(actions.secrets === undefined
