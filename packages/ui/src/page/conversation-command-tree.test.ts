@@ -159,8 +159,8 @@ describe("the candidate list", () => {
     const refused = completeConversationCommand("/dream", 6, NO_PERMISSION);
     expect(candidate(refused, "/dream")?.unavailableReason).toBe("no-permission");
 
-    const declared = completeConversationCommand("/dream", 6, NOTHING);
-    expect(candidate(declared, "/dream")?.unavailableReason).toBe(
+    const declared = completeConversationCommand("/search", 7, NOTHING);
+    expect(candidate(declared, "/search")?.unavailableReason).toBe(
       COMMAND_UNAVAILABLE_REASONS.notWired,
     );
 
@@ -247,9 +247,10 @@ describe("the draft reading", () => {
     expect(expectCommand(readConversationCommand("/topic", NOTHING)).path).toBe("topic");
     expect(expectCommand(readConversationCommand("/help", NOTHING)).path).toBe("help");
     expect(readConversationCommand("/dream", NOTHING)).toEqual({
-      kind: "unavailable",
+      kind: "command",
       path: "dream status",
-      reason: COMMAND_UNAVAILABLE_REASONS.notWired,
+      args: [],
+      rawArgs: "",
     });
   });
 
@@ -385,26 +386,23 @@ describe("the draft reading", () => {
   });
 
   it("answers a barred word before judging the arguments it was given", () => {
-    // The schedule family and the topic words this build cannot run are barred,
-    // so their own reason is answered first; the shape of the title and its flags
-    // cannot turn the line into a malformed command.
-    expect(readConversationCommand("/topic mark --release notes", NOTHING)).toEqual({
-      kind: "unavailable",
-      path: "topic mark",
-      reason: COMMAND_UNAVAILABLE_REASONS.notWired,
-    });
+    // The words this build cannot run are barred, so their own reason is
+    // answered first; the shape of the line's arguments cannot turn it into a
+    // malformed command.
+    const cases: readonly (readonly [string, string])[] = [
+      ["/topic mark --release notes", "topic mark"],
+      ["/topic list --all", "topic list"],
+      ["/schedule autostart on", "schedule autostart"],
+      ["/dream config", "dream config"],
+    ];
 
-    expect(readConversationCommand("/topic list --all", NOTHING)).toEqual({
-      kind: "unavailable",
-      path: "topic list",
-      reason: COMMAND_UNAVAILABLE_REASONS.notWired,
-    });
-
-    expect(readConversationCommand('/schedule add --cron "0 9 * * *"', NOTHING)).toEqual({
-      kind: "unavailable",
-      path: "schedule add",
-      reason: COMMAND_UNAVAILABLE_REASONS.notWired,
-    });
+    for (const [line, path] of cases) {
+      expect(readConversationCommand(line, NOTHING), line).toEqual({
+        kind: "unavailable",
+        path,
+        reason: COMMAND_UNAVAILABLE_REASONS.notWired,
+      });
+    }
   });
 
   it("judges compact's arguments by the frozen command's accepted set", () => {
@@ -714,9 +712,7 @@ describe("the paths the command matrix exercises", () => {
     const cases: readonly (readonly [string, string])[] = [
       ["/recall embedding config chunk-target 512", "recall embedding config"],
       ["/schedule autostart on", "schedule autostart"],
-      ["/dream note hello world", "dream note"],
-      ["/dream note remove 4", "dream note remove"],
-      ["/memory recall config limit 5", "memory recall config"],
+      ["/memory recall embedding config chunk-target 512", "memory recall embedding config"],
     ];
 
     for (const [draft, path] of cases) {
@@ -730,9 +726,10 @@ describe("the paths the command matrix exercises", () => {
     // The reserved child word inside free text stays text: this writes a note whose
     // body begins with the word `remove`.
     expect(readConversationCommand("/dream note buy remove", NOTHING)).toEqual({
-      kind: "unavailable",
+      kind: "command",
       path: "dream note",
-      reason: COMMAND_UNAVAILABLE_REASONS.notWired,
+      args: ["buy", "remove"],
+      rawArgs: "buy remove",
     });
   });
 
@@ -773,9 +770,9 @@ describe("the paths the command matrix exercises", () => {
 });
 
 describe("the recall family", () => {
-  it("reaches the four engine-backed actions under both spellings", () => {
+  it("reaches the five passive-recall actions under both spellings", () => {
     for (const prefix of ["recall", "memory recall"]) {
-      for (const verb of ["status", "on", "off", "build"]) {
+      for (const verb of ["status", "on", "off", "config"]) {
         const path = `${prefix} ${verb}`;
         expect(readConversationCommand(`/${path}`, NOTHING), path).toEqual({
           kind: "command",
@@ -784,18 +781,39 @@ describe("the recall family", () => {
           rawArgs: "",
         });
       }
+
+      // `now` carries the query the engine's dry run needs.
+      const now = `${prefix} now`;
+      expect(readConversationCommand(`/${now} borrow checker`, NOTHING), now).toEqual({
+        kind: "command",
+        path: now,
+        args: ["borrow", "checker"],
+        rawArgs: "borrow checker",
+      });
+      expect(readConversationCommand(`/${prefix} config limit 5`, NOTHING)).toEqual({
+        kind: "command",
+        path: `${prefix} config`,
+        args: ["limit", "5"],
+        rawArgs: "limit 5",
+      });
     }
   });
 
-  it("still bars the recall words this build has no action for", () => {
-    for (const path of [
-      "recall now",
-      "recall config",
-      "recall embedding status",
-      "memory recall now",
-      "memory recall config",
-      "memory recall embedding build",
-    ]) {
+  it("bars the transcript-index build, which has no contract row", () => {
+    // The engine answers a `recall_build` request, but the frozen contract has no
+    // capability row for it, so nothing can be sent from this build.
+    for (const path of ["recall build", "memory recall build", "recall build --cancel"]) {
+      const word = path.endsWith("--cancel") ? path.replace(" --cancel", "") : path;
+      expect(readConversationCommand(`/${path}`, NOTHING), path).toEqual({
+        kind: "unavailable",
+        path: word,
+        reason: COMMAND_UNAVAILABLE_REASONS.notWired,
+      });
+    }
+  });
+
+  it("still bars the vector-recall words this build has no action for", () => {
+    for (const path of ["recall embedding status", "memory recall embedding build"]) {
       expect(readConversationCommand(`/${path}`, NOTHING), path).toEqual({
         kind: "unavailable",
         path,
@@ -815,21 +833,9 @@ describe("the recall family", () => {
     }
   });
 
-  it("carries the cancel form on build and nothing else", () => {
-    expect(readConversationCommand("/recall build --cancel", NOTHING)).toEqual({
-      kind: "command",
-      path: "recall build",
-      args: ["--cancel"],
-      rawArgs: "--cancel",
-    });
-    expect(readConversationCommand("/memory recall build --cancel", NOTHING)).toEqual({
-      kind: "command",
-      path: "memory recall build",
-      args: ["--cancel"],
-      rawArgs: "--cancel",
-    });
-    expect(readConversationCommand("/recall build extra", NOTHING).kind).toBe("invalid");
+  it("keeps a trailing word on a one-argument word an error", () => {
     expect(readConversationCommand("/recall status now", NOTHING).kind).toBe("invalid");
+    expect(readConversationCommand("/memory recall on now", NOTHING).kind).toBe("invalid");
   });
 });
 
@@ -914,9 +920,12 @@ describe("the help surface", () => {
     // The memory hub and the recall hub are offered, because each has words this
     // build can run. What cannot run is stated per word, so a reader can see which
     // child of a partly wired family is reachable and which is not.
-    for (const path of ["search", "schedule", "dream"]) {
-      expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
-    }
+    expect(rows.get("search")?.unavailableReason).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
+
+    // The dream and schedule families are wired word by word, so neither hub is
+    // barred; the words this build cannot run keep their own reason.
+    expect(rows.get("dream")?.unavailableReason).toBeUndefined();
+    expect(rows.get("schedule")?.unavailableReason).toBeUndefined();
 
     // The topic hub is offered because one of its words runs; the words this
     // build cannot run keep their own reason rather than inheriting one.
@@ -936,11 +945,9 @@ describe("the help surface", () => {
       "memory remote",
       "memory palace",
       "memory config",
-      "recall now",
-      "recall config",
+      "recall build",
       "recall embedding",
-      "memory recall now",
-      "memory recall config",
+      "memory recall build",
       "memory recall embedding",
     ]) {
       expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
@@ -950,12 +957,14 @@ describe("the help surface", () => {
       "recall status",
       "recall on",
       "recall off",
-      "recall build",
+      "recall now",
+      "recall config",
       "memory recall",
       "memory recall status",
       "memory recall on",
       "memory recall off",
-      "memory recall build",
+      "memory recall now",
+      "memory recall config",
     ]) {
       expect(rows.get(path)?.unavailableReason, path).toBeUndefined();
     }

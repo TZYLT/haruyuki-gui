@@ -43,99 +43,28 @@
  *   stated on the nodes below rather than left to the reader to infer.
  */
 
-/** Why a declared path cannot run, when the reason is a property of this build. */
-export type ConversationCommandBarrier =
-  "not-wired" | "shell-only" | "host-native" | "backend-only" | "unproven-backend";
+import { DREAM_CHILDREN } from "./conversation-command-dream.js";
+import { SCHEDULE_CHILDREN } from "./conversation-command-schedule.js";
+import {
+  command,
+  optionFlags,
+  type ConversationCommandNode,
+  type ConversationCommandOptionSpec,
+} from "./conversation-command-nodes.js";
 
-/** What a bare invocation of a node means. */
-export type ConversationCommandDefaultAction =
-  | { readonly kind: "self" }
-  | { readonly kind: "help" }
-  | { readonly kind: "subcommand"; readonly path: string };
-
-/**
- * How one declared flag reads the word after it.
- *
- * A `boolean` consumes nothing; every other kind consumes exactly one token and
- * judges it here, so a malformed value is refused at the same edge that names
- * the flag instead of being forwarded for an action to reinterpret.
- */
-export type ConversationCommandOptionValue =
-  | { readonly kind: "boolean" }
-  | { readonly kind: "integer"; readonly minimum?: number; readonly maximum?: number }
-  | { readonly kind: "enum"; readonly values: readonly string[] }
-  | { readonly kind: "date" }
-  | { readonly kind: "text" };
-
-/**
- * One flag a command node declares, with the typed value it consumes.
- *
- * This is the declaration both the menu and the action layer read; the node's
- * plain `options` list is derived from these specs rather than written twice, so
- * a flag cannot be offered by one reader and unknown to the other.
- */
-export interface ConversationCommandOptionSpec {
-  /** The accepted spelling, leading dashes included. */
-  readonly flag: string;
-  /** What follows the flag, and how it is judged. */
-  readonly value: ConversationCommandOptionValue;
-}
-
-/** The positional window of a node that declares typed flags. */
-export interface ConversationCommandPositionalSpec {
-  /** Words that must be present before the path means anything. */
-  readonly required?: number;
-  /** Most non-flag words accepted; absent means the rest of the line is text. */
-  readonly maximum?: number;
-}
-
-/** One word of the command tree. */
-export interface ConversationCommandNode {
-  /** The canonical word typed at this level, without a slash. */
-  readonly segment: string;
-  /** One-line description, shown by the menu and by help. */
-  readonly detail: string;
-  /** Presentation order among siblings; absent sorts last. */
-  readonly order?: number;
-  /** Syntax hint for the argument window, without the path in front of it. */
-  readonly usage?: string;
-  /** Enumerated values and flags offered at the argument window. */
-  readonly options?: readonly string[];
-  /** The typed reading of those flags; absent keeps `options` a plain word set. */
-  readonly optionSpecs?: readonly ConversationCommandOptionSpec[];
-  /** The positional window those specs are read against. */
-  readonly positionals?: ConversationCommandPositionalSpec;
-  /** The rest of the line is free text, so no further word is completed. */
-  readonly textArg?: boolean;
-  /** The fixed words that may follow, in menu order. */
-  readonly children?: readonly ConversationCommandNode[];
-  /** What a bare invocation means; required for every node with children. */
-  readonly defaultAction?: ConversationCommandDefaultAction;
-  /** Accepted as input, never offered by a menu, help or a usage line. */
-  readonly hidden?: boolean;
-  /** Why this node cannot run in this build. */
-  readonly barrier?: ConversationCommandBarrier;
-  /** The surviving path a hidden compatibility word points at. */
-  readonly replacement?: string;
-}
-
-/** Build one node, so the table below stays a table. */
-function command(
-  segment: string,
-  detail: string,
-  extra: Omit<ConversationCommandNode, "segment" | "detail"> = {},
-): ConversationCommandNode {
-  return { segment, detail, ...extra };
-}
+/** The declaration shapes, re-exported so consumers keep this module's API. */
+export type {
+  ConversationCommandBarrier,
+  ConversationCommandDefaultAction,
+  ConversationCommandNode,
+  ConversationCommandOptionSpec,
+  ConversationCommandOptionValue,
+  ConversationCommandPositionalSpec,
+} from "./conversation-command-nodes.js";
 
 /** Present roots in menu order, leaving ties where they were declared. */
 function sortRoots(nodes: readonly ConversationCommandNode[]): readonly ConversationCommandNode[] {
   return [...nodes].sort((left, right) => (left.order ?? 100) - (right.order ?? 100));
-}
-
-/** The flat word list a menu offers, derived from the typed declarations. */
-function optionFlags(specs: readonly ConversationCommandOptionSpec[]): readonly string[] {
-  return specs.map(({ flag }) => flag);
 }
 
 /** The tuning keys `/recall config` accepts, in the order the parser lists them. */
@@ -190,86 +119,49 @@ const EMBEDDING_CHILDREN: readonly ConversationCommandNode[] = [
 
 /**
  * The words below `/recall`, which `/memory recall` mirrors.
- * `status`, `on`, `off` and `build` run through the typed recall actions the
- * settings page already mounts. The other three keep their own reason: `now` needs
- * a retrieval read this build does not expose, `config` names lexical tuning keys
- * with no control here, and `embedding` is not carried either.
+ *
+ * Each word acts on what the terminal's same word acts on, and the terminal's
+ * `/recall` is the *passive* recall family: `status`, `on`, `off`, `config` and
+ * `now` read or write the lexical settings record a real turn consults
+ * (`recall_settings_get` / `recall_settings_set` / `recall_now`). The vector
+ * index's own switch, status and build are a different family — they live under
+ * `/recall embedding`, whose words are not wired here.
+ *
+ * `build` is the one word this build cannot run: the engine answers a
+ * `recall_build` request and the contract declares it, but this build wires no
+ * action for that capability, so nothing can be sent. It is declared and barred
+ * rather than left out, so a reader learns the reason instead of a silence.
  */
 const RECALL_CHILDREN: readonly ConversationCommandNode[] = [
-  command("status", "What passive recall is doing right now"),
+  command("status", "The passive recall switch and its tuning values"),
   command("on", "Switch passive recall on, which also clears the breaker"),
   command("off", "Switch passive recall off"),
-  command("build", "Build the transcript index", {
-    usage: "[--cancel]",
-    options: ["--cancel"],
-    positionals: { maximum: 0 },
-  }),
-  command("now", "Run a search and show the passages", {
+  command(
+    "build",
+    "Build the transcript index (settings.buildRecallCorpus is declared, not wired here)",
+    {
+      positionals: { maximum: 0 },
+      barrier: "not-wired",
+    },
+  ),
+  command("now", "Dry-run a search and show the passages a turn would inject", {
     usage: "<query>",
     textArg: true,
-    barrier: "not-wired",
   }),
-  command("config", "Tuning keys: timeout, dedup, limit, excerpt, chars, ratio, diversity", {
-    usage: "[<key> [value]]",
-    options: RECALL_CONFIG_KEYS,
-    textArg: true,
-    barrier: "not-wired",
-  }),
+  command(
+    "config",
+    "Tuning keys: timeout, dedup, limit, excerpt, chars, ratio, diversity, display (weight and depth are vector-owned)",
+    {
+      usage: "[<key> [value]]",
+      options: RECALL_CONFIG_KEYS,
+      textArg: true,
+    },
+  ),
   command("embedding", "Vector recall: status, on, off, connect, model, build, config, device", {
     usage: "[command]",
     defaultAction: { kind: "help" },
     children: EMBEDDING_CHILDREN,
     barrier: "not-wired",
-  }),
-];
-
-/** The words below `/dream`. `note` reserves one child and still takes text. */
-const DREAM_CHILDREN: readonly ConversationCommandNode[] = [
-  command("status", "Show dream settings, recent runs and ledger spend"),
-  command("run", "Start one dream run now, within the configured budget", {
-    usage: "[--budget <tokens>]",
-    options: ["--budget"],
-    textArg: true,
-  }),
-  command("config", "Open the dream section of the settings page"),
-  command("on", "Enable dream and finish first-run setup"),
-  command("off", "Disable dream"),
-  command("note", "Queue a note the next dream run reads first", {
-    usage: "<text>",
-    textArg: true,
-    children: [command("remove", "Remove a queued dream note", { usage: "<id>", textArg: true })],
-  }),
-  command("notes", "List the queued dream notes", { usage: "[clear]", options: ["clear"] }),
-];
-
-/** The words below `/schedule`. */
-const SCHEDULE_CHILDREN: readonly ConversationCommandNode[] = [
-  command("list", "List tasks, the current agent's only by default", {
-    usage: "[--all]",
-    options: ["--all"],
-  }),
-  command("show", "Show one task", { usage: "<id|name>", textArg: true }),
-  command("add", "Create a task; complete flags create in one step, otherwise the wizard asks", {
-    usage: "[options]",
-    textArg: true,
-  }),
-  command("run", "Run once now without consuming the next scheduled trigger", {
-    usage: "<id|name>",
-    textArg: true,
-  }),
-  command("pause", "Pause one task", { usage: "<id|name>", textArg: true }),
-  command("resume", "Resume one task and reset its failure streak", {
-    usage: "<id|name>",
-    textArg: true,
-  }),
-  command("delete", "Delete one task", { usage: "<id|name>", textArg: true }),
-  command("logs", "Run history for one task, grouped by run", {
-    usage: "<id|name>",
-    textArg: true,
-  }),
-  command("autostart", "Operating-system autostart", {
-    usage: "on|off|status",
-    options: ["on", "off", "status"],
   }),
 ];
 
@@ -629,14 +521,12 @@ export const CONVERSATION_COMMAND_TREE: readonly ConversationCommandNode[] = sor
   command("schedule", "Scheduled tasks: list, show, add, run, pause, resume, delete, logs", {
     order: 36.2,
     defaultAction: { kind: "help" },
-    barrier: "not-wired",
     children: SCHEDULE_CHILDREN,
   }),
   command("exit", "Exit this session", { order: 43, hidden: true, barrier: "host-native" }),
   command("dream", "Dream: run, status, configure, notes", {
     order: 49,
     defaultAction: { kind: "subcommand", path: "dream status" },
-    barrier: "not-wired",
     children: DREAM_CHILDREN,
   }),
   command("reflect", "Reflect on this conversation and update the agent's memory", {
