@@ -314,6 +314,41 @@ export type {
 } from "./recall-settings";
 
 /**
+ * Passive recall's own settings: the lexical half of `/recall`.
+ *
+ * Three actions cover the lexical read, the lexical write and the dry-run
+ * search. They read and write the ten scalar knobs a real turn consults —
+ * separate from the vector index above, whose switch is a different fact. Every
+ * write ends in the read that proves it, and the decoders refuse a reply this
+ * build cannot read rather than filling in defaults.
+ */
+export {
+  PASSIVE_RECALL_DISPLAYS,
+  PASSIVE_RECALL_DIVERSITIES,
+  PASSIVE_RECALL_FIELDS,
+  PASSIVE_RECALL_QUERY_MAX_LENGTH,
+  createPassiveRecall,
+  decodePassiveRecallNow,
+  decodePassiveRecallSnapshot,
+  readPassiveRecallPatch,
+  readPassiveRecallQuery,
+} from "./passive-recall";
+export type {
+  PassiveRecallActions,
+  PassiveRecallDisplay,
+  PassiveRecallDiversity,
+  PassiveRecallFailure,
+  PassiveRecallField,
+  PassiveRecallNowReading,
+  PassiveRecallPassage,
+  PassiveRecallPatch,
+  PassiveRecallResult,
+  PassiveRecallSnapshot,
+  PassiveRecallVerdict,
+  PassiveRecallWriteReading,
+} from "./passive-recall";
+
+/**
  * The vector index's stored settings: config, device, connection and profiles.
  *
  * Nine actions cover the nine registered capabilities the index lifecycle does
