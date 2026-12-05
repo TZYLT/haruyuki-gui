@@ -186,6 +186,20 @@ export const SETTINGS_ACTION_NAMES = [
   "readCompactionSettings",
   "writeCompactionSettings",
   /**
+   * The vector-index family. The names are on the wire so a document and a host
+   * can agree about them, and the host refuses them until a build supplies the
+   * verbs: an engine capability is not announced by a name alone.
+   */
+  "embeddingReadConfig",
+  "embeddingWriteConfig",
+  "embeddingReadDevice",
+  "embeddingTestDevice",
+  "embeddingConnect",
+  "embeddingListProfiles",
+  "embeddingSelectProfile",
+  "embeddingDeleteProfile",
+  "embeddingPinProfile",
+  /**
    * The per-home login item. Its two verbs answer on this one family so the page
    * has one channel, but they are the extension host's own machine boundary:
    * the link answers them locally and never forwards them to the child.
@@ -195,6 +209,56 @@ export const SETTINGS_ACTION_NAMES = [
 
 /** One settings action name the wire accepts. */
 export type SettingsActionName = (typeof SETTINGS_ACTION_NAMES)[number];
+
+/** The vector-index verbs, as their own family. */
+export const EMBEDDING_SETTINGS_ACTION_NAMES = [
+  "embeddingReadConfig",
+  "embeddingWriteConfig",
+  "embeddingReadDevice",
+  "embeddingTestDevice",
+  "embeddingConnect",
+  "embeddingListProfiles",
+  "embeddingSelectProfile",
+  "embeddingDeleteProfile",
+  "embeddingPinProfile",
+] as const;
+
+/** One vector-index verb. */
+export type EmbeddingSettingsActionName = (typeof EMBEDDING_SETTINGS_ACTION_NAMES)[number];
+
+/**
+ * Whether an action belongs to the vector-index family.
+ *
+ * @param action the closed wire name
+ * @returns whether it is one of the nine
+ */
+export function isEmbeddingSettingsAction(
+  action: SettingsActionName,
+): action is EmbeddingSettingsActionName {
+  return (EMBEDDING_SETTINGS_ACTION_NAMES as readonly string[]).includes(action);
+}
+
+/**
+ * Whether an action is tagged with the connection generation.
+ *
+ * One predicate rather than a name list at every call site: the recall, hidden
+ * and vector-index families all carry the generation, and a list that drifted
+ * would let a stale request through the fence.
+ *
+ * @param action the closed wire name
+ * @returns whether the action's parameters carry a generation
+ */
+export function isGenerationScopedSettingsAction(action: SettingsActionName): boolean {
+  return (
+    action === "recallRead" ||
+    action === "recallSetEnabled" ||
+    action === "recallBuild" ||
+    action === "recallCancel" ||
+    action === "hiddenList" ||
+    action === "hiddenRead" ||
+    isEmbeddingSettingsAction(action)
+  );
+}
 
 /** Webview to host: run one settings action and answer with its value. */
 export interface SettingsActionRequest {

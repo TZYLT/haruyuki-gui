@@ -44,6 +44,8 @@ import {
 import type { PanelLink } from "./panel.js";
 import type { ShellLog } from "./log.js";
 import {
+  isEmbeddingSettingsAction,
+  isGenerationScopedSettingsAction,
   isNativeSettingKey,
   readSettingsPanelMessage,
   readSettingsPanelRequest,
@@ -658,6 +660,15 @@ export function createSettingsLink(
       return;
     }
 
+    // The vector-index family is on the wire so a document and a host can agree
+    // about it, but this build has no producer for those verbs yet. Refusing them
+    // by name is the honest answer: forwarding them would earn a generic child
+    // failure that reads like the engine's verdict.
+    if (isEmbeddingSettingsAction(action)) {
+      actionFailed(requestId, "The vector index settings are not available in this build.");
+      return;
+    }
+
     if (!(await deps.settings.ready())) {
       actionFailed(requestId, "The engine is not ready.");
       return;
@@ -694,13 +705,7 @@ export function createSettingsLink(
       action === "writeCwd" ||
       action === "writeToolset" ||
       action === "writePermissionMode";
-    const generationScoped =
-      action === "recallRead" ||
-      action === "recallSetEnabled" ||
-      action === "recallBuild" ||
-      action === "recallCancel" ||
-      action === "hiddenList" ||
-      action === "hiddenRead";
+    const generationScoped = isGenerationScopedSettingsAction(action);
 
     if (generationScoped) {
       const record =
