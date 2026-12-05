@@ -727,7 +727,6 @@ describe("checkMap against the artifact on disk", () => {
         capabilitiesPath: CAPABILITIES_PATH,
         generatedPath: editedPath,
         generatedDetailsPath: detailsPath,
-        generatedDetailsPath: detailsPath,
       }).ok,
     ).toBe(true);
   });
