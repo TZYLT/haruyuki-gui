@@ -159,3 +159,181 @@ describe("createMessageSearchTransport", () => {
     expect(reply.ok ? null : reply.code).toBe("unreadable-answer");
   });
 });
+
+/* ------------------------------------------------------------------------- */
+/* The restricted-scope frames                                               */
+/* ------------------------------------------------------------------------- */
+
+describe("the restricted-scope frames", () => {
+  /** @param reply the answer the fake bridge resolves @returns the fake + the transport */
+  function scopeHarnessOf(reply: unknown) {
+    const invoke = vi.fn(async (_channel: string, _payload?: unknown) => reply);
+
+    return { invoke, transport: createMessageSearchTransport({ bridge: { invoke } }) };
+  }
+
+  it("asks for a listing with the pane claim", async () => {
+    const harness = scopeHarnessOf({ ok: true, agents: [], selected: [] });
+
+    await harness.transport.listScopeAgents({ ...CLAIM });
+
+    expect(harness.invoke).toHaveBeenCalledWith(MESSAGE_SEARCH_CHANNEL, {
+      kind: "scope.list",
+      claim: CLAIM,
+    });
+  });
+
+  it("decodes the listing and the set applied now", async () => {
+    const harness = scopeHarnessOf({
+      ok: true,
+      agents: [
+        { id: "agent-a", name: "Alpha" },
+        { id: "agent-b", name: "Beta", description: "second" },
+      ],
+      selected: ["agent-b"],
+    });
+
+    expect(await harness.transport.listScopeAgents({ ...CLAIM })).toEqual({
+      ok: true,
+      agents: [
+        { id: "agent-a", name: "Alpha" },
+        { id: "agent-b", name: "Beta", description: "second" },
+      ],
+      selected: ["agent-b"],
+    });
+  });
+
+  it("hands the host the whole selection and confirms nothing itself", async () => {
+    const harness = scopeHarnessOf({
+      ok: true,
+      changed: false,
+      selected: [],
+      message: null,
+    });
+
+    const reply = await harness.transport.chooseScopeAgents({ ...CLAIM }, ["agent-a", "agent-b"]);
+
+    expect(harness.invoke).toHaveBeenCalledWith(MESSAGE_SEARCH_CHANNEL, {
+      kind: "scope.choose",
+      claim: CLAIM,
+      agentIds: ["agent-a", "agent-b"],
+    });
+    // A page-side apply never decides the scope: the host's answer does.
+    expect(reply).toEqual({ ok: true, changed: false, selected: [], message: null });
+  });
+
+  it("keeps the host's sentence for a refused set", async () => {
+    const harness = scopeHarnessOf({
+      ok: false,
+      code: "refused",
+      message: "None of the chosen agents is listed in this home.",
+    });
+
+    expect(await harness.transport.chooseScopeAgents({ ...CLAIM }, ["agent-z"])).toEqual({
+      ok: false,
+      code: "refused",
+      message: "None of the chosen agents is listed in this home.",
+    });
+  });
+
+  it("asks the host to re-verify a row before it is opened", async () => {
+    const harness = scopeHarnessOf({ ok: true });
+
+    const reply = await harness.transport.verifyOpen(
+      { ...CLAIM },
+      {
+        agentId: "agent-a",
+        conversationId: "conv-1",
+        messageId: "m-1",
+      },
+    );
+
+    expect(harness.invoke).toHaveBeenCalledWith(MESSAGE_SEARCH_CHANNEL, {
+      kind: "scope.open",
+      claim: CLAIM,
+      agentId: "agent-a",
+      conversationId: "conv-1",
+      messageId: "m-1",
+    });
+    expect(reply).toEqual({ ok: true });
+  });
+
+  it("keeps the host's sentence when a row may not be opened", async () => {
+    const harness = scopeHarnessOf({
+      ok: false,
+      code: "stale",
+      message: "The engine home or connection changed after this search ran.",
+    });
+
+    expect(
+      await harness.transport.verifyOpen(
+        { ...CLAIM },
+        {
+          agentId: "agent-a",
+          conversationId: "conv-1",
+          messageId: "m-1",
+        },
+      ),
+    ).toEqual({
+      ok: false,
+      code: "stale",
+      message: "The engine home or connection changed after this search ran.",
+    });
+  });
+
+  it("classifies an unreadable scope answer as unreadable-answer", async () => {
+    const harness = scopeHarnessOf({ ok: true, agents: "not-a-list" });
+
+    const reply = await harness.transport.listScopeAgents({ ...CLAIM });
+
+    expect(reply.ok ? null : reply.code).toBe("unreadable-answer");
+  });
+
+  it("classifies a missing bridge as transport-failed for every scope frame", async () => {
+    const transport = createMessageSearchTransport({ bridge: null });
+
+    expect(await transport.listScopeAgents({ ...CLAIM })).toMatchObject({
+      ok: false,
+      code: "transport-failed",
+    });
+    expect(await transport.chooseScopeAgents({ ...CLAIM }, ["agent-a"])).toMatchObject({
+      ok: false,
+      code: "transport-failed",
+    });
+    expect(
+      await transport.verifyOpen(
+        { ...CLAIM },
+        {
+          agentId: "agent-a",
+          conversationId: "conv-1",
+          messageId: "m-1",
+        },
+      ),
+    ).toMatchObject({ ok: false, code: "transport-failed" });
+  });
+
+  it("passes the coverage of a merged reading through", async () => {
+    const harness = scopeHarnessOf({
+      ok: true,
+      reading: {
+        hits: [HIT],
+        empty: false,
+        hidden: 0,
+        unattributed: 0,
+        coverage: {
+          requested: ["agent-a", "agent-b"],
+          answered: ["agent-a"],
+          failed: [{ agentId: "agent-b", message: "the engine refused the search" }],
+        },
+      },
+    });
+
+    const reply = await harness.transport.search({ query: "needle", claim: { ...CLAIM } });
+
+    expect(reply.ok ? reply.reading.coverage : null).toEqual({
+      requested: ["agent-a", "agent-b"],
+      answered: ["agent-a"],
+      failed: [{ agentId: "agent-b", message: "the engine refused the search" }],
+    });
+  });
+});

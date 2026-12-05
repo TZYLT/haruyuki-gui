@@ -91,6 +91,7 @@ import type { MessageSearchSnippet, MessageSearchSnippetReason } from "@haruyuki
 
 import { SearchPageBody } from "@haruyuki/ui";
 import type {
+  SearchPageAgentChoices,
   SearchPageBodyProps,
   SearchPageFailure,
   SearchPageFailureKind,
@@ -168,6 +169,14 @@ export interface SearchPageContainerCopy {
   readonly openMissing: string;
   /** Shown when locating the message failed without a text of its own. */
   readonly openUnreadable: string;
+  /**
+   * Shown when this window cannot offer a chosen set.
+   *
+   * Optional so a host that never widened keeps its existing copy object; when
+   * absent, the same generic sentence the page uses for an unusable answer
+   * stands in, which is what the restricted control then prints.
+   */
+  readonly widenUnavailable?: string;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -275,6 +284,10 @@ export function mapMessageSearchReading(
     hidden: reading.hidden,
     unattributed: reading.unattributed,
     withheld,
+    // The coverage is forwarded unchanged: it is the host's account of which
+    // agents answered, and the page draws it verbatim so a partial answer is
+    // never presented as the whole one.
+    ...(reading.coverage === undefined ? {} : { coverage: reading.coverage }),
   };
 }
 
@@ -388,6 +401,14 @@ export interface SearchPageController {
   readonly search: (request: SearchPageRequest) => void;
   /** Retry the last search, only while the page is failed. */
   readonly retry: (() => void) | undefined;
+  /**
+   * Drop the reading on screen and return to the idle state.
+   *
+   * Called when the applied scope changed: rows produced under the previous
+   * scope no longer describe the one the page now states, and leaving them
+   * painted would read as results for the new agents.
+   */
+  readonly reset: () => void;
 }
 
 /**
@@ -499,6 +520,15 @@ export function useSearchPageController(
     if (last !== null) search(last);
   }, [search]);
 
+  const reset = useCallback((): void => {
+    // A newer attempt number makes any in-flight answer drop itself when it
+    // arrives, so a reading from the previous scope cannot repaint over the
+    // state this call just cleared.
+    attemptRef.current += 1;
+    lastRequestRef.current = null;
+    setState({ kind: "idle" });
+  }, []);
+
   return {
     state,
     search,
@@ -506,6 +536,7 @@ export function useSearchPageController(
     // repeat before the first search, so the host is handed the action only
     // where the page can offer it.
     retry: state.kind === "failed" ? retryAttempt : undefined,
+    reset,
   };
 }
 
@@ -540,6 +571,20 @@ export function SearchPageContainer(props: SearchPageContainerProps): ReactEleme
   /** Whether the page is still mounted. */
   const alive = useRef(true);
 
+  /** The restricted-set control's view, as this host has served it so far. */
+  const [choices, setChoices] = useState<SearchPageAgentChoices>({
+    status: "idle",
+    agents: [],
+    selected: [],
+    message: null,
+  });
+
+  /** The listing or choice currently allowed to settle the control's view. */
+  const choicesAttempt = useRef(0);
+
+  const unavailableText = props.copy.widenUnavailable ?? props.copy.answerUnusable;
+  const { claimOf, copy, transport } = props;
+
   useEffect(() => {
     alive.current = true;
 
@@ -547,6 +592,90 @@ export function SearchPageContainer(props: SearchPageContainerProps): ReactEleme
       alive.current = false;
     };
   }, []);
+
+  /**
+   * Ask the host which agents this window may search instead of its own.
+   *
+   * The rows are the host's; this page only draws them. A listing that cannot
+   * be produced becomes the control's own unavailable state with the host's
+   * sentence, never an empty list that reads as "this home has no agents".
+   */
+  const loadAgents = useCallback((): void => {
+    const claim = claimOf();
+
+    if (claim === null) {
+      setChoices({ status: "unavailable", agents: [], selected: [], message: unavailableText });
+
+      return;
+    }
+
+    const attempt = choicesAttempt.current + 1;
+    choicesAttempt.current = attempt;
+    setChoices((previous) => ({ ...previous, status: "loading", message: null }));
+
+    void (async (): Promise<void> => {
+      const reply = await transport.listScopeAgents(claim);
+
+      if (!alive.current || choicesAttempt.current !== attempt) return;
+
+      if (!reply.ok) {
+        setChoices({ status: "unavailable", agents: [], selected: [], message: reply.message });
+
+        return;
+      }
+
+      setChoices({
+        status: "listed",
+        agents: reply.agents,
+        selected: reply.selected,
+        message: null,
+      });
+    })();
+  }, [claimOf, transport, unavailableText]);
+
+  /**
+   * Ask the host to apply the reader's whole selection.
+   *
+   * It is a request: the host names every covered agent in its own confirmation
+   * and answers whether anything moved. Only a change drops the reading on
+   * screen, because rows produced under the previous scope do not describe the
+   * agents the page would now state.
+   */
+  const chooseAgents = useCallback(
+    (agentIds: readonly string[]): void => {
+      const claim = claimOf();
+
+      if (claim === null) {
+        setChoices((previous) => ({ ...previous, message: unavailableText }));
+
+        return;
+      }
+
+      const attempt = choicesAttempt.current + 1;
+      choicesAttempt.current = attempt;
+
+      void (async (): Promise<void> => {
+        const reply = await transport.chooseScopeAgents(claim, agentIds);
+
+        if (!alive.current || choicesAttempt.current !== attempt) return;
+
+        if (!reply.ok) {
+          setChoices((previous) => ({ ...previous, message: reply.message }));
+
+          return;
+        }
+
+        setChoices((previous) => ({
+          ...previous,
+          selected: reply.selected,
+          message: reply.message,
+        }));
+
+        if (reply.changed) controller.reset();
+      })();
+    },
+    [claimOf, controller, transport, unavailableText],
+  );
 
   // One activation at a time: a newer press replaces the one in flight, and the
   // replaced answer must not paint a notice over the request the reader made
@@ -561,6 +690,37 @@ export function SearchPageContainer(props: SearchPageContainerProps): ReactEleme
       setOpenNotice({ kind: "pending" });
 
       void (async (): Promise<void> => {
+        const claim = claimOf();
+        let refusal: string | null = null;
+
+        if (claim === null) {
+          refusal = copy.noClaim;
+        } else {
+          // The host re-checks the applied set, the row's triple and the engine
+          // it was produced under. Opening without that answer would let a row
+          // from another agent's scope move the reader somewhere they did not
+          // choose.
+          try {
+            const verdict = await transport.verifyOpen(claim, {
+              agentId: hit.agentId,
+              conversationId: hit.conversationId,
+              messageId: hit.messageId,
+            });
+
+            if (!verdict.ok) refusal = verdict.message;
+          } catch {
+            refusal = copy.openUnreadable;
+          }
+        }
+
+        if (!alive.current || openAttempt.current !== attempt) return;
+
+        if (refusal !== null) {
+          setOpenNotice({ kind: "failed", detail: refusal });
+
+          return;
+        }
+
         let outcome: SearchHitOpenOutcome | null = null;
 
         try {
@@ -588,7 +748,7 @@ export function SearchPageContainer(props: SearchPageContainerProps): ReactEleme
         );
       })();
     },
-    [onOpenHit],
+    [claimOf, copy, onOpenHit, transport],
   );
 
   const dismiss = useCallback(() => setOpenNotice(null), []);
@@ -600,6 +760,9 @@ export function SearchPageContainer(props: SearchPageContainerProps): ReactEleme
     t: props.t,
     state,
     allAgents: props.allAgents === true,
+    agentChoices: choices,
+    onLoadAgents: loadAgents,
+    onChooseAgents: chooseAgents,
     onSearch: controller.search,
     ...(controller.retry === undefined ? {} : { onRetry: controller.retry }),
     ...(onOpenHit === undefined ? {} : { onOpenHit: open }),

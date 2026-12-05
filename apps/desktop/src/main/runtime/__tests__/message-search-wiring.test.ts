@@ -18,10 +18,11 @@
 
 import { MESSAGE_SEARCH_CAPABILITY } from "@haruyuki/core";
 import type { CommandReply } from "@haruyuki/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { MESSAGE_SEARCH_IPC_CHANNEL, type MessageSearchIpcReply } from "../message-search-ipc.js";
 import { registerMessageSearchWiring } from "../message-search-wiring.js";
+import type { EngineFacts, HostAgentListing } from "../search-scope.js";
 
 /** The pair every claim in this file was verified for. */
 const PANE = { agentId: "agent-a", conversationId: "conv-1" } as const;
@@ -50,27 +51,45 @@ interface Harness {
   readonly handlers: Map<string, (event: unknown, raw?: unknown) => unknown>;
   readonly dispose: () => void;
   send(payload: unknown): Promise<MessageSearchIpcReply>;
+  sendRaw(payload: unknown): Promise<unknown>;
+}
+
+/** What the harness lets a case vary; the defaults are the happy path. */
+interface HarnessOptions {
+  readonly binding?: { readonly agentId: string; readonly conversationId: string } | null;
+  /** What the command invoker answers; a function sees every call. */
+  readonly reply?: CommandReply | ((call: Record<string, unknown>) => CommandReply);
+  readonly allAgentsAllowed?: () => boolean;
+  /** The connection facts the restricted composition reads. */
+  readonly facts?: () => EngineFacts | null;
+  /** The listing the restricted composition reads. */
+  readonly listAgents?: () => Promise<HostAgentListing>;
+  /** The reader's confirmation; the default declines. */
+  readonly confirm?: (text: string) => Promise<boolean>;
 }
 
 /**
  * Build the wiring over fakes.
  *
  * `binding` is the pair the claim registry answers with; `reply` is what the
- * command invoker answers. The defaults are the happy path.
+ * command invoker answers; the scope member is where a case states the host
+ * facts a widening reads. The defaults are the happy path, and the default
+ * confirmation declines so a case that installs nothing widens nothing.
  */
-function harnessOf(
-  options: {
-    readonly binding?: { readonly agentId: string; readonly conversationId: string } | null;
-    readonly reply?: CommandReply;
-    readonly allAgentsAllowed?: () => boolean;
-  } = {},
-): Harness {
+function harnessOf(options: HarnessOptions = {}): Harness {
   const calls: Array<Record<string, unknown>> = [];
   const handlers = new Map<string, (event: unknown, raw?: unknown) => unknown>();
-  let binding =
+  const binding =
     options.binding === undefined
       ? { agentId: PANE.agentId, conversationId: PANE.conversationId }
       : options.binding;
+
+  const scope = {
+    facts: options.facts ?? ((): EngineFacts => ({ home: "home-a", generation: 1 })),
+    listAgents:
+      options.listAgents ?? (async (): Promise<HostAgentListing> => ({ ok: true, agents: [] })),
+    confirm: options.confirm ?? (async (): Promise<boolean> => false),
+  };
 
   const dispose = registerMessageSearchWiring(
     {
@@ -83,27 +102,46 @@ function harnessOf(
     },
     {
       async invoke(call) {
-        calls.push(call as Record<string, unknown>);
+        const record = call as Record<string, unknown>;
 
-        return options.reply ?? answered();
+        calls.push(record);
+
+        if (options.reply === undefined) return answered();
+
+        return typeof options.reply === "function" ? options.reply(record) : options.reply;
       },
     },
     { resolve: () => binding },
     { keyOf: () => "win-1", generationOf: () => 1 },
-    options.allAgentsAllowed === undefined ? {} : { allAgentsAllowed: options.allAgentsAllowed },
+    {
+      ...(options.allAgentsAllowed === undefined
+        ? {}
+        : { allAgentsAllowed: options.allAgentsAllowed }),
+      scope,
+    },
   );
+
+  /**
+   * Send one frame through the actually registered handler.
+   *
+   * @param payload the frame @returns the raw answer
+   */
+  async function sendRaw(payload: unknown): Promise<unknown> {
+    const handler = handlers.get(MESSAGE_SEARCH_IPC_CHANNEL);
+
+    if (handler === undefined) throw new Error("the search channel was not registered");
+
+    return handler({ sender: {} }, payload);
+  }
 
   return {
     calls,
     handlers,
     dispose,
     async send(payload) {
-      const handler = handlers.get(MESSAGE_SEARCH_IPC_CHANNEL);
-
-      if (handler === undefined) throw new Error("the search channel was not registered");
-
-      return (await handler({ sender: {} }, payload)) as MessageSearchIpcReply;
+      return (await sendRaw(payload)) as MessageSearchIpcReply;
     },
+    sendRaw,
   };
 }
 
@@ -241,5 +279,222 @@ describe("the classified answer", () => {
     // addresses its connection by agent, so the sender refuses before any send.
     expect(reply.ok ? null : reply.code).toBe("refused");
     expect(harness.calls).toHaveLength(0);
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* The restricted-set family                                                 */
+/* ------------------------------------------------------------------------- */
+
+/** Two agents this home lists; the rows a selector may offer. */
+const LISTING: HostAgentListing = {
+  ok: true,
+  agents: [
+    { id: "agent-a", name: "Alpha" },
+    { id: "agent-b", name: "Beta" },
+  ],
+};
+
+/** One search result for the agent that was asked. */
+function resultFor(call: Record<string, unknown>): CommandReply {
+  const runtime = call["runtime"] as {
+    readonly agent_id: string;
+    readonly conversation_id: string;
+  };
+
+  return answered([
+    {
+      message_id: `m-${runtime.agent_id}`,
+      created_at: "2026-12-01T10:00:00.000Z",
+      agent_id: runtime.agent_id,
+      conversation_id: runtime.conversation_id,
+      message_type: "user_message",
+      content: "needle in the transcript",
+    },
+  ]);
+}
+
+describe("the restricted-set family", () => {
+  it("answers a listing with exactly the agents the host proved", async () => {
+    const harness = harnessOf({ listAgents: async () => LISTING });
+
+    const reply = await harness.sendRaw({ kind: "scope.list", claim: { ...CLAIM } });
+
+    expect(reply).toEqual({ ok: true, agents: LISTING.agents, selected: [] });
+  });
+
+  it("answers a listing the host could not read with its sentence", async () => {
+    const harness = harnessOf({
+      listAgents: async () => ({
+        ok: false,
+        reason: "home-unknown",
+        detail: "no engine home is in force",
+      }),
+    });
+
+    const reply = (await harness.sendRaw({
+      kind: "scope.list",
+      claim: { ...CLAIM },
+    })) as { readonly ok: boolean; readonly code: string; readonly message: string };
+
+    expect(reply.ok).toBe(false);
+    expect(reply.code).toBe("refused");
+    expect(reply.message).toContain("no engine home is in force");
+  });
+
+  it("requires a readable pane claim for every scope frame", async () => {
+    const harness = harnessOf({ listAgents: async () => LISTING });
+
+    expect(await harness.sendRaw({ kind: "scope.list" })).toEqual({
+      ok: false,
+      code: "invalid-request",
+      message: "The scope request could not be read.",
+    });
+  });
+
+  it("changes nothing when the reader did not confirm", async () => {
+    const harness = harnessOf({ listAgents: async () => LISTING });
+    const choose = await harness.sendRaw({
+      kind: "scope.choose",
+      claim: { ...CLAIM },
+      agentIds: ["agent-b"],
+    });
+
+    expect(choose).toMatchObject({ ok: true, changed: false, selected: [] });
+
+    await harness.send({ query: "needle", claim: { ...CLAIM } });
+
+    const searches = harness.calls.filter(
+      (call) => call["capability"] === MESSAGE_SEARCH_CAPABILITY,
+    );
+
+    expect(searches).toHaveLength(1);
+    expect((searches[0]?.["runtime"] as { readonly agent_id: string }).agent_id).toBe(PANE.agentId);
+  });
+
+  it("names every agent in the confirmation, then searches once per agent", async () => {
+    const confirm = vi.fn(async (_text: string) => true);
+    const harness = harnessOf({
+      listAgents: async () => LISTING,
+      confirm,
+      reply: (call) => resultFor(call),
+    });
+
+    const choose = await harness.sendRaw({
+      kind: "scope.choose",
+      claim: { ...CLAIM },
+      agentIds: ["agent-a", "agent-b"],
+    });
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0]?.[0]).toContain("agent agent-a");
+    expect(confirm.mock.calls[0]?.[0]).toContain("agent agent-b");
+    expect(choose).toMatchObject({ ok: true, changed: true, selected: ["agent-a", "agent-b"] });
+
+    const reply = await harness.send({ query: "needle", claim: { ...CLAIM } });
+
+    if (!reply.ok) throw new Error(reply.detail);
+
+    const searches = harness.calls.filter(
+      (call) => call["capability"] === MESSAGE_SEARCH_CAPABILITY,
+    );
+
+    expect(
+      searches.map((call) => (call["runtime"] as { readonly agent_id: string }).agent_id),
+    ).toEqual(["agent-a", "agent-b"]);
+    // One row per (conversation, message): each agent answered its own message.
+    expect(reply.reading.hits).toHaveLength(2);
+    expect(reply.reading.coverage).toEqual({
+      requested: ["agent-a", "agent-b"],
+      answered: ["agent-a", "agent-b"],
+      failed: [],
+    });
+  });
+
+  it("opens a row only while the applied set still covers it", async () => {
+    const harness = harnessOf({
+      listAgents: async () => LISTING,
+      confirm: async () => true,
+      reply: (call) => resultFor(call),
+    });
+
+    await harness.sendRaw({
+      kind: "scope.choose",
+      claim: { ...CLAIM },
+      agentIds: ["agent-a", "agent-b"],
+    });
+    await harness.send({ query: "needle", claim: { ...CLAIM } });
+
+    expect(
+      await harness.sendRaw({
+        kind: "scope.open",
+        claim: { ...CLAIM },
+        agentId: "agent-a",
+        conversationId: PANE.conversationId,
+        messageId: "m-agent-a",
+      }),
+    ).toEqual({ ok: true });
+
+    const refused = (await harness.sendRaw({
+      kind: "scope.open",
+      claim: { ...CLAIM },
+      agentId: "agent-z",
+      conversationId: "conv-z",
+      messageId: "m-z",
+    })) as { readonly ok: boolean; readonly code: string; readonly message: string };
+
+    expect(refused.ok).toBe(false);
+    expect(refused.code).toBe("refused");
+    expect(refused.message).toContain("does not cover this result's agent");
+  });
+
+  it("refuses the whole answer when the engine moved during the run", async () => {
+    let facts: EngineFacts = { home: "home-a", generation: 1 };
+    const harness = harnessOf({
+      listAgents: async () => LISTING,
+      confirm: async () => true,
+      facts: () => facts,
+      reply: (call) => {
+        const reply = resultFor(call);
+
+        // The child restarts after the first agent's search: the second call
+        // would describe another engine.
+        facts = { home: "home-b", generation: 2 };
+
+        return reply;
+      },
+    });
+
+    await harness.sendRaw({
+      kind: "scope.choose",
+      claim: { ...CLAIM },
+      agentIds: ["agent-a", "agent-b"],
+    });
+
+    const reply = (await harness.send({ query: "needle", claim: { ...CLAIM } })) as {
+      readonly ok: boolean;
+      readonly code: string;
+      readonly engineText: string | null;
+    };
+
+    expect(reply.ok).toBe(false);
+    expect(reply.code).toBe("invalid-scope");
+    expect(reply.engineText).toContain("changed while the search ran");
+  });
+
+  it("refuses a chosen set whose agents this home does not list", async () => {
+    const confirm = vi.fn(async (_text: string) => true);
+    const harness = harnessOf({ listAgents: async () => LISTING, confirm });
+
+    const reply = (await harness.sendRaw({
+      kind: "scope.choose",
+      claim: { ...CLAIM },
+      agentIds: ["agent-z"],
+    })) as { readonly ok: boolean; readonly code: string; readonly message: string };
+
+    expect(confirm).not.toHaveBeenCalled();
+    expect(reply.ok).toBe(false);
+    expect(reply.code).toBe("refused");
+    expect(reply.message).toContain("None of the chosen agents is listed");
   });
 });

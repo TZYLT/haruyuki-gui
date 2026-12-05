@@ -65,6 +65,28 @@
  * literal in the preload or the renderer is how a route that works in the main
  * process fails silently from the page.
  */
+import {
+  readReading,
+  SEARCH_MODES,
+  type MessageSearchAction,
+  type MessageSearchActionOutcome,
+  type MessageSearchActionRequest,
+  type MessageSearchMode,
+  type MessageSearchReadingView,
+} from "./message-search-reading.js";
+
+// Re-exported so a caller keeps naming the action's vocabulary through the
+// route that drives it; the definitions live beside the reading they describe.
+export type {
+  MessageSearchAction,
+  MessageSearchActionOutcome,
+  MessageSearchActionRequest,
+  MessageSearchCoverageFailureView,
+  MessageSearchCoverageView,
+  MessageSearchMode,
+  MessageSearchReadingView,
+} from "./message-search-reading.js";
+
 export const MESSAGE_SEARCH_IPC_CHANNEL = "bridge:control.message-search.run" as const;
 
 /** Longest agent id, conversation id or claim token this route accepts. */
@@ -81,84 +103,83 @@ const MAX_QUERY_CHARS = 4096;
 /** Longest date bound this route forwards; the action owns what a date means. */
 const MAX_DATE_CHARS = 64;
 
-/**
- * The three search modes the capability accepts.
- *
- * The action re-validates them; the list exists here because the route decodes a
- * typed request, and an unknown mode must be a bad payload rather than a value
- * the action has to guess about.
- */
-const SEARCH_MODES = ["fts", "vector", "hybrid"] as const;
-
-/** One wire-legal search mode. */
-export type MessageSearchMode = (typeof SEARCH_MODES)[number];
-
 /* ------------------------------------------------------------------------- */
-/* The action this route drives                                              */
+/* The restricted-scope family                                               */
 /* ------------------------------------------------------------------------- */
 
-/**
- * One search in the action's own vocabulary.
- *
- * Structurally the product request the shared search action accepts, restated
- * rather than imported because this shell build cannot reach that module through
- * the package entry yet. The wiring passes the action's `search` straight in, so
- * a drift between the two shapes is a type error at the composition site instead
- * of a runtime surprise.
- */
-export interface MessageSearchActionRequest {
-  /** Free text to search for; the action decides what a usable query is. */
+/** The scope frames this route answers, beside the search family. */
+export type MessageSearchScopeFrameKind = "scope.list" | "scope.choose" | "scope.open";
+
+/** The search fields a restricted run forwards; the runtime is built per agent. */
+export interface MessageSearchScopeQuery {
   readonly query: string;
-  /** Omitted lets the action apply its own default. */
   readonly searchMode?: MessageSearchMode;
-  /** Omitted lets the action apply its own page size and bounds. */
   readonly limit?: number;
-  /** Lower bound; the action validates it. */
   readonly startDate?: string;
-  /** Upper bound; the action validates it. */
   readonly endDate?: string;
+}
+
+/** Which agents a search would cover right now, as the host decided it. */
+export type MessageSearchAppliedScope =
+  /** The one agent the pane's claim verified; an ordinary single search. */
+  | { readonly kind: "single"; readonly agentId: string }
   /**
-   * The trusted runtime the search runs in.
-   *
-   * Built from the verified claim, never from the page. A granted widening omits
-   * the agent so the request cannot carry a scope that narrows it again.
+   * A chosen set the reader confirmed. The home and generation it was confirmed
+   * under travel with it, so the run can tell the engine changed under it out.
    */
-  readonly runtime?: {
-    readonly agentId?: string;
-    readonly conversationId?: string;
-  };
-  /** The one explicit widening; only `true` reaches the action. */
-  readonly allAgents?: boolean;
+  | {
+      readonly kind: "restricted";
+      readonly agentIds: readonly string[];
+      readonly home: string;
+      readonly generation: number;
+    }
+  /**
+   * A widening was confirmed earlier but the current connection cannot be
+   * named, so this build cannot prove it still applies. Refused, never narrowed.
+   */
+  | { readonly kind: "unstable" };
+
+/** The verified pane pair a scope frame is answered for. */
+export interface MessageSearchBinding {
+  readonly agentId: string;
+  readonly conversationId: string;
 }
 
 /**
- * One successful reading, in the shape the shared action produces.
+ * The restricted-scope family, as the shell's wiring serves it.
  *
- * The hits are passed through untouched: decoding a whole message and applying
- * the visibility fact is the action's job, and this route only forwards what it
- * answered. `empty` is a successful answer with nothing in it, not a failure.
+ * The route owns attribution -- which pane asked -- and the wiring owns every
+ * engine fact. This port is the seam: it answers which agents a search covers,
+ * runs the per-agent fan-out, records the facts a settled answer belongs to, and
+ * answers the three scope frames the page may post.
  */
-export interface MessageSearchReadingView {
-  readonly hits: readonly unknown[];
-  readonly empty: boolean;
-  /** Results the action's visibility re-check removed. */
-  readonly hidden: number;
-  /** Results dropped because they named no agent or no conversation. */
-  readonly unattributed: number;
+export interface MessageSearchScopePort {
+  /** Which agents the search for this pane would cover right now. */
+  applied(binding: MessageSearchBinding): MessageSearchAppliedScope;
+  /**
+   * Run the applied restricted set: one engine call per chosen agent, merged.
+   *
+   * The failure is the action's own vocabulary, so this route classifies it the
+   * same way it classifies a single search.
+   */
+  runRestricted(
+    binding: MessageSearchBinding,
+    scope: {
+      readonly agentIds: readonly string[];
+      readonly home: string;
+      readonly generation: number;
+    },
+    query: MessageSearchScopeQuery,
+  ): Promise<MessageSearchActionOutcome>;
+  /** Record that one answer settled, so an open can be re-checked against it. */
+  noteSettled(binding: MessageSearchBinding): void;
+  /** Answer one scope frame; the route already verified the pane claim. */
+  handle(
+    kind: MessageSearchScopeFrameKind,
+    raw: unknown,
+    binding: MessageSearchBinding,
+  ): Promise<unknown>;
 }
-
-/** What one action call settled to: the reading, or a classified failure. */
-export type MessageSearchActionOutcome =
-  | { readonly ok: true; readonly reading: MessageSearchReadingView }
-  | {
-      readonly ok: false;
-      readonly failure: { readonly code: string; readonly message: string };
-    };
-
-/** The action port this route drives. */
-export type MessageSearchAction = (
-  request: MessageSearchActionRequest,
-) => Promise<MessageSearchActionOutcome>;
 
 /* ------------------------------------------------------------------------- */
 /* What the page states                                                      */
@@ -212,6 +233,8 @@ export const MESSAGE_SEARCH_FAILURE_CODES = [
   "transport-failed",
   /** The pane moved while the search was out; the answer is not delivered. */
   "stale",
+  /** This window cannot offer a chosen set: the search stays on its own agent. */
+  "scope-unavailable",
 ] as const;
 
 /** One failure code from {@link MESSAGE_SEARCH_FAILURE_CODES}. */
@@ -267,6 +290,14 @@ export interface MessageSearchIpcDeps {
   readonly ledger: MessageSearchSenderLedger;
   /** The shared search action, composed by the wiring over a naming sender. */
   readonly search: MessageSearchAction;
+  /**
+   * The restricted-scope family, when this window can widen a search.
+   *
+   * Absent means this build cannot offer a chosen set: the page still searches
+   * its own agent, and every scope frame is answered with the host's sentence
+   * saying so instead of being dropped.
+   */
+  readonly scope?: MessageSearchScopePort;
   /**
    * Whether the host authorizes searching every agent.
    *
@@ -549,27 +580,6 @@ function actionRequestOf(
   };
 }
 
-/** @param value any value @returns the reading, or `null` when unreadable */
-function readReading(value: unknown): MessageSearchReadingView | null {
-  if (!isRecord(value)) return null;
-
-  const hits = value["hits"];
-  const empty = value["empty"];
-  const hidden = value["hidden"];
-  const unattributed = value["unattributed"];
-
-  if (
-    !Array.isArray(hits) ||
-    typeof empty !== "boolean" ||
-    typeof hidden !== "number" ||
-    typeof unattributed !== "number"
-  ) {
-    return null;
-  }
-
-  return { hits, empty, hidden, unattributed };
-}
-
 /**
  * Map one failed outcome to this route's code.
  *
@@ -671,8 +681,170 @@ const ALL_AGENTS_TEXT = "searching every agent is not authorized on this surface
 /** The refusal for an answer that outlived its claim. */
 const STALE_TEXT = "the conversation changed while the search was running";
 
+/** The refusal when the scope a widening was confirmed under cannot be verified. */
+const UNVERIFIABLE_SCOPE_TEXT =
+  "the scope applied to this search can no longer be verified, so the search was not run";
+
+/** The refusal for a restricted run whose action broke before it answered. */
+const RESTRICTED_FAILED_TEXT = "the restricted search failed before it could answer";
+
+/** The answer for a scope frame this build has no wiring to serve. */
+const SCOPE_UNAVAILABLE_TEXT = "This window cannot widen the search scope.";
+
+/** The answer for a scope frame whose selection cannot be read. */
+const SCOPE_UNREADABLE_TEXT = "The scope request could not be read.";
+
+/** The answer for a scope frame whose handler broke. */
+const SCOPE_FAILED_TEXT = "The scope request could not be completed.";
+
 /** The route's handler, as a plain function over the injected ports. */
-export type MessageSearchRoute = (event: unknown, raw?: unknown) => Promise<MessageSearchIpcReply>;
+export type MessageSearchRoute = (event: unknown, raw?: unknown) => Promise<unknown>;
+
+/**
+ * Read the kind of one restricted-scope frame.
+ *
+ * The scope family shares the search channel because it shares the pane claim
+ * and the attribution rule; the kind is the one field that says which family a
+ * payload belongs to, so only an exact name routes a frame here.
+ *
+ * @param raw what the page posted
+ * @returns the frame's kind, or `null` when it is not a scope frame
+ */
+function scopeFrameKindOf(raw: unknown): MessageSearchScopeFrameKind | null {
+  if (!isRecord(raw)) return null;
+
+  const kind = raw["kind"];
+
+  return kind === "scope.list" || kind === "scope.choose" || kind === "scope.open" ? kind : null;
+}
+
+/** One scope frame's refusal, in the shape the page reads it as. */
+function scopeRefusal(code: MessageSearchFailureCode, message: string): unknown {
+  return { ok: false, code, message };
+}
+
+/**
+ * Ask the wiring which agents the search for this pane would cover.
+ *
+ * A port that throws is `unstable`, never a silent fall back to the pane's own
+ * agent: an unreadable scope must not narrow a widening the reader confirmed.
+ *
+ * @param deps the host ports
+ * @param binding the verified claim
+ * @returns the applied scope
+ */
+function appliedScopeOf(
+  deps: MessageSearchIpcDeps,
+  binding: MessageSearchBinding,
+): MessageSearchAppliedScope {
+  const scope = deps.scope;
+
+  if (scope === undefined) return { kind: "single", agentId: binding.agentId };
+
+  try {
+    return scope.applied(binding);
+  } catch {
+    return { kind: "unstable" };
+  }
+}
+
+/**
+ * Run one restricted search through the wiring and classify its answer.
+ *
+ * @param deps the host ports
+ * @param request the decoded page request
+ * @param binding the verified claim
+ * @param applied the chosen set the reader confirmed
+ * @returns the merged reading with its coverage, or the classified failure
+ */
+async function runRestrictedScope(
+  deps: MessageSearchIpcDeps,
+  request: MessageSearchIpcRequest,
+  binding: MessageSearchBinding,
+  applied: Extract<MessageSearchAppliedScope, { readonly kind: "restricted" }>,
+): Promise<MessageSearchIpcReply> {
+  const scope = deps.scope;
+
+  if (scope === undefined) return refusal("scope-unavailable", SCOPE_UNAVAILABLE_TEXT);
+
+  try {
+    const outcome = await scope.runRestricted(
+      binding,
+      { agentIds: applied.agentIds, home: applied.home, generation: applied.generation },
+      {
+        query: request.query,
+        ...(request.searchMode === undefined ? {} : { searchMode: request.searchMode }),
+        ...(request.limit === undefined ? {} : { limit: request.limit }),
+        ...(request.startDate === undefined ? {} : { startDate: request.startDate }),
+        ...(request.endDate === undefined ? {} : { endDate: request.endDate }),
+      },
+    );
+
+    return mapOutcome(outcome);
+  } catch {
+    return refusal("transport-failed", RESTRICTED_FAILED_TEXT);
+  }
+}
+
+/**
+ * Answer one restricted-scope frame.
+ *
+ * The claim is read and verified exactly as a search's is: a listing is about
+ * the agents of one pane's home, and a set may only be applied for a pane this
+ * process has confirmed. The frame's own decode and every policy check belong to
+ * the wiring behind the port.
+ *
+ * @param deps the host ports
+ * @param sender the event's sender
+ * @param raw the frame
+ * @param kind the family the frame belongs to
+ * @returns the host's answer
+ */
+async function answerScopeFrame(
+  deps: MessageSearchIpcDeps,
+  sender: unknown,
+  raw: unknown,
+  kind: MessageSearchScopeFrameKind,
+): Promise<unknown> {
+  const log = deps.log ?? ((): void => undefined);
+  const claim = isRecord(raw) ? readClaim(raw["claim"]) : null;
+
+  if (claim === null) {
+    log("message.search.scope-unreadable");
+
+    return scopeRefusal("invalid-request", SCOPE_UNREADABLE_TEXT);
+  }
+
+  const verdict = verifyClaim(deps, sender, claim);
+
+  if (verdict.kind === "not-claimed") {
+    log("message.search.scope-claim-refused");
+
+    return scopeRefusal("not-claimed", NOT_CLAIMED_TEXT);
+  }
+
+  if (verdict.kind === "mismatch") {
+    log("message.search.scope-claim-mismatch");
+
+    return scopeRefusal("claim-mismatch", CLAIM_MISMATCH_TEXT);
+  }
+
+  const scope = deps.scope;
+
+  if (scope === undefined) {
+    log("message.search.scope-unavailable");
+
+    return scopeRefusal("scope-unavailable", SCOPE_UNAVAILABLE_TEXT);
+  }
+
+  try {
+    return await scope.handle(kind, raw, verdict.binding);
+  } catch {
+    log("message.search.scope-failed");
+
+    return scopeRefusal("transport-failed", SCOPE_FAILED_TEXT);
+  }
+}
 
 /**
  * Build the route over the injected ports.
@@ -688,6 +860,11 @@ export function createMessageSearchRoute(deps: MessageSearchIpcDeps): MessageSea
   const log = deps.log ?? ((): void => undefined);
 
   return async (event, raw) => {
+    const sender = isRecord(event) ? event["sender"] : null;
+    const scopeKind = scopeFrameKindOf(raw);
+
+    if (scopeKind !== null) return answerScopeFrame(deps, sender, raw, scopeKind);
+
     const request = readMessageSearchIpcRequest(raw);
 
     if (request === null) {
@@ -696,7 +873,6 @@ export function createMessageSearchRoute(deps: MessageSearchIpcDeps): MessageSea
       return refusal("invalid-request", BAD_REQUEST_TEXT);
     }
 
-    const sender = isRecord(event) ? event["sender"] : null;
     const verdict = verifyClaim(deps, sender, request.claim);
 
     if (verdict.kind === "not-claimed") {
@@ -717,7 +893,20 @@ export function createMessageSearchRoute(deps: MessageSearchIpcDeps): MessageSea
       return refusal("all-agents-not-authorized", ALL_AGENTS_TEXT);
     }
 
-    const reply = await runSearch(deps, request, verdict.binding);
+    const applied: MessageSearchAppliedScope = request.allAgents
+      ? { kind: "single", agentId: verdict.binding.agentId }
+      : appliedScopeOf(deps, verdict.binding);
+
+    if (applied.kind === "unstable") {
+      log("message.search.scope-unverifiable");
+
+      return refusal("stale", UNVERIFIABLE_SCOPE_TEXT);
+    }
+
+    const reply =
+      applied.kind === "restricted"
+        ? await runRestrictedScope(deps, request, verdict.binding, applied)
+        : await runSearch(deps, request, verdict.binding);
 
     // The answer belongs to the pane that asked. If that pane moved while the
     // search was out, the reading is dropped rather than handed to the pane now
@@ -726,6 +915,17 @@ export function createMessageSearchRoute(deps: MessageSearchIpcDeps): MessageSea
       log("message.search.stale");
 
       return refusal("stale", STALE_TEXT);
+    }
+
+    // The settled answer is what a later open is re-checked against, so it is
+    // recorded only once the pane it belongs to is still the one in force.
+    if (reply.ok && deps.scope !== undefined) {
+      try {
+        deps.scope.noteSettled(verdict.binding);
+      } catch {
+        // A scope that cannot record the answer only costs the open re-check.
+        log("message.search.settle-unrecorded");
+      }
     }
 
     return reply;

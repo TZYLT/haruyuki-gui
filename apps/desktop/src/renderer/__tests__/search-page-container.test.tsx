@@ -29,8 +29,12 @@ import type { MessageSearchSnippet } from "@haruyuki/core";
 import type { SearchMessageKey, SearchPageHit, SearchTranslate } from "@haruyuki/ui";
 import type {
   MessageSearchClaim,
+  MessageSearchCoverage,
   MessageSearchReply,
   MessageSearchRequest,
+  MessageSearchScopeChooseReply,
+  MessageSearchScopeListReply,
+  MessageSearchScopeOpenReply,
 } from "../../shared/channels/message-search.js";
 import {
   mapMessageSearchReading,
@@ -61,6 +65,14 @@ const SEARCH_COPY: Readonly<Record<SearchMessageKey, string>> = {
   "page.search.submit": "Search",
   "page.search.scopeAgent": "This agent only",
   "page.search.scopeAllAgents": "All agents",
+  "page.search.scopeRestricted": "Searching agents {agents}",
+  "page.search.scopeTitle": "Search scope",
+  "page.search.scopeChoose": "Choose agents",
+  "page.search.scopeLoading": "Reading the agents this window may search",
+  "page.search.scopeApply": "Apply",
+  "page.search.coverageAnswered": "Results from {agents}",
+  "page.search.coverageFailed": "Agent {agentId}: {reason}",
+  "page.search.emptyDescriptionAgents": "No message these agents wrote contains that word",
   "page.search.idleTitle": "Nothing searched yet",
   "page.search.idleDescription": "Type a word and press Enter",
   "page.search.searching": "Searching for {query}",
@@ -199,6 +211,26 @@ const WIDENING_REPLY = {
   engineText: null,
 } as const satisfies MessageSearchReply;
 
+/** One merged answer whose coverage states which agents were actually read. */
+function readingWithCoverage(): MessageSearchReply {
+  const coverage: MessageSearchCoverage = {
+    requested: ["agent-a", "agent-b"],
+    answered: ["agent-a"],
+    failed: [{ agentId: "agent-b", message: "the engine refused the search" }],
+  };
+
+  return {
+    ok: true,
+    reading: {
+      hits: [transportedHit()],
+      empty: false,
+      hidden: 0,
+      unattributed: 0,
+      coverage,
+    },
+  };
+}
+
 /** What a fake transport is asked, and what it answers. */
 type ReplySource =
   MessageSearchReply | ((request: MessageSearchRequest) => Promise<MessageSearchReply>);
@@ -208,6 +240,12 @@ interface HarnessOptions {
   readonly reply?: ReplySource;
   readonly claim?: MessageSearchClaim | null;
   readonly allAgents?: boolean;
+  /** What the host answers for a listing; the default lists two agents. */
+  readonly listScope?: MessageSearchScopeListReply;
+  /** What the host answers for a chosen set; the default changes nothing. */
+  readonly chooseScope?: MessageSearchScopeChooseReply;
+  /** What the host answers for an open re-check; the default allows it. */
+  readonly openVerdict?: MessageSearchScopeOpenReply;
   readonly onOpenHit?: (
     hit: SearchPageHit,
   ) => SearchHitOpenOutcome | Promise<SearchHitOpenOutcome> | void;
@@ -224,11 +262,29 @@ function harnessOf(options: HarnessOptions = {}) {
   const search = vi.fn(async (request: MessageSearchRequest): Promise<MessageSearchReply> =>
     typeof replyOption === "function" ? replyOption(request) : replyOption,
   );
+  const listScopeAgents = vi.fn(
+    async (): Promise<MessageSearchScopeListReply> =>
+      options.listScope ?? {
+        ok: true,
+        agents: [
+          { id: "agent-a", name: "Alpha" },
+          { id: "agent-b", name: "Beta" },
+        ],
+        selected: [],
+      },
+  );
+  const chooseScopeAgents = vi.fn(
+    async (): Promise<MessageSearchScopeChooseReply> =>
+      options.chooseScope ?? { ok: true, changed: false, selected: [], message: null },
+  );
+  const verifyOpen = vi.fn(
+    async (): Promise<MessageSearchScopeOpenReply> => options.openVerdict ?? { ok: true },
+  );
   const claimOf = vi.fn((): MessageSearchClaim | null =>
     options.claim === undefined ? CLAIM : options.claim,
   );
   const controllerOptions: SearchPageControllerOptions = {
-    transport: { search },
+    transport: { search, listScopeAgents, chooseScopeAgents, verifyOpen },
     claimOf,
     snippetOf,
     copy: CONTAINER_COPY,
@@ -236,7 +292,7 @@ function harnessOf(options: HarnessOptions = {}) {
     ...(options.onOpenHit === undefined ? {} : { onOpenHit: options.onOpenHit }),
   };
 
-  return { search, claimOf, controllerOptions };
+  return { search, listScopeAgents, chooseScopeAgents, verifyOpen, claimOf, controllerOptions };
 }
 
 /**
@@ -656,5 +712,108 @@ describe("SearchPageContainer", () => {
 
     // The replaced answer is not painted over the request that replaced it.
     expect(screen.queryByText(CONTAINER_COPY.openMissing)).toBeNull();
+  });
+  it("lists only the agents the host proved for this connection", async () => {
+    const harness = draw();
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Choose agents" }));
+
+    expect(harness.listScopeAgents).toHaveBeenCalledWith(CLAIM);
+    expect(await screen.findByRole("checkbox", { name: "Alpha agent-a" })).toBeDefined();
+    expect(screen.getByRole("checkbox", { name: "Beta agent-b" })).toBeDefined();
+    expect(screen.queryByText("agent-c")).toBeNull();
+  });
+
+  it("states that widening is unavailable instead of widening silently", async () => {
+    draw({
+      listScope: {
+        ok: false,
+        code: "scope-unavailable",
+        message: "This window cannot widen the search scope.",
+      },
+    });
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Choose agents" }));
+
+    expect(await screen.findByText("This window cannot widen the search scope.")).toBeTruthy();
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    // The single-agent story is untouched: nothing was widened by falling back.
+    expect(screen.getByText("This agent only")).toBeDefined();
+  });
+
+  it("hands the host the whole selection and drops the previous scope's reading", async () => {
+    const harness = draw({
+      chooseScope: { ok: true, changed: true, selected: ["agent-b"], message: null },
+    });
+
+    await submit("needle");
+    expect(await screen.findByText("a matching passage")).toBeDefined();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Choose agents" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Beta agent-b" }));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(harness.chooseScopeAgents).toHaveBeenCalledWith(CLAIM, ["agent-b"]);
+    // The applied scope moved, so the old rows are dropped rather than painted
+    // under the agents the page now states.
+    await waitFor(() => expect(screen.queryByText("a matching passage")).toBeNull());
+    expect(screen.getByText("Nothing searched yet")).toBeDefined();
+    expect(screen.getByText("Searching agents agent-b")).toBeDefined();
+  });
+
+  it("keeps the reading when the host answered that nothing changed", async () => {
+    const harness = draw();
+
+    await submit("needle");
+    expect(await screen.findByText("a matching passage")).toBeDefined();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Choose agents" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Beta agent-b" }));
+    await user.click(screen.getByRole("button", { name: "Apply" }));
+
+    expect(harness.chooseScopeAgents).toHaveBeenCalledWith(CLAIM, ["agent-b"]);
+    // A cancel is not a partial change: the rows produced under the applied
+    // scope stay exactly where they were.
+    expect(screen.getByText("a matching passage")).toBeDefined();
+    expect(screen.getByText("This agent only")).toBeDefined();
+  });
+
+  it("draws the coverage a merged answer states", async () => {
+    draw({ reply: readingWithCoverage() });
+
+    await submit("needle");
+
+    expect(await screen.findByText("Results from agent-a")).toBeDefined();
+    expect(screen.getByText("Agent agent-b: the engine refused the search")).toBeDefined();
+  });
+
+  it("refuses to open a row the host will not re-verify", async () => {
+    const opened: SearchPageHit[] = [];
+    draw({
+      reply: MIXED_REPLY,
+      openVerdict: {
+        ok: false,
+        code: "refused",
+        message:
+          "The applied search scope does not cover this result's agent, so nothing was opened.",
+      },
+      onOpenHit: (hit) => {
+        opened.push(hit);
+      },
+    });
+
+    await submit("needle");
+    const row = (await screen.findByText("a matching passage")).closest("li");
+    row?.focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(
+      await screen.findByText(
+        "The applied search scope does not cover this result's agent, so nothing was opened.",
+      ),
+    ).toBeTruthy();
+    expect(opened).toHaveLength(0);
   });
 });

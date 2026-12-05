@@ -332,7 +332,7 @@ function routeHarnessOf(options: { readonly allAgentsAllowed?: () => boolean } =
 
   return {
     calls,
-    send: (payload) => route({ sender: {} }, payload),
+    send: async (payload) => (await route({ sender: {} }, payload)) as MessageSearchIpcReply,
   };
 }
 

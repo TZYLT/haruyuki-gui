@@ -26,6 +26,7 @@ import {
   type MessageSearchIpcMain,
   type MessageSearchIpcReply,
   type MessageSearchReadingView,
+  type MessageSearchScopePort,
 } from "../message-search-ipc.js";
 
 /** The pair every claim in this file was verified for. */
@@ -82,6 +83,7 @@ interface Harness {
   readonly calls: readonly MessageSearchActionRequest[];
   readonly search: ReturnType<typeof vi.fn>;
   send(body: unknown, event?: unknown): Promise<MessageSearchIpcReply>;
+  sendRaw(body: unknown, event?: unknown): Promise<unknown>;
 }
 
 /**
@@ -99,6 +101,7 @@ function harnessOf(
     readonly senderKey?: string | null;
     readonly allAgentsAllowed?: () => boolean;
     readonly throwOnSearch?: boolean;
+    readonly scope?: MessageSearchScopePort;
   } = {},
 ): Harness {
   const calls: MessageSearchActionRequest[] = [];
@@ -126,6 +129,7 @@ function harnessOf(
     ...(options.allAgentsAllowed === undefined
       ? {}
       : { allAgentsAllowed: options.allAgentsAllowed }),
+    ...(options.scope === undefined ? {} : { scope: options.scope }),
   };
 
   const route = createMessageSearchRoute(deps);
@@ -133,7 +137,9 @@ function harnessOf(
   return {
     calls,
     search,
-    send: (body, event = { sender: {} }) => route(event, body),
+    send: async (body, event = { sender: {} }) =>
+      (await route(event, body)) as MessageSearchIpcReply,
+    sendRaw: (body, event = { sender: {} }) => route(event, body),
   };
 }
 
@@ -517,5 +523,161 @@ describe("registerMessageSearchIpc", () => {
     dispose();
 
     expect(handlers.has(MESSAGE_SEARCH_IPC_CHANNEL)).toBe(false);
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* The restricted-scope family                                               */
+/* ------------------------------------------------------------------------- */
+
+/** A scope port whose every method is a spy; a case overrides what it needs. */
+function scopePort(overrides: Partial<MessageSearchScopePort> = {}): MessageSearchScopePort {
+  return {
+    applied: () => ({ kind: "single", agentId: PANE.agentId }),
+    runRestricted: vi.fn(async () => answered(READING)),
+    noteSettled: vi.fn(),
+    handle: vi.fn(async () => ({ ok: true })),
+    ...overrides,
+  };
+}
+
+describe("the restricted-scope frames", () => {
+  it("ignores a page-supplied agent list: the applied scope is the host's", async () => {
+    const harness = harnessOf();
+
+    const reply = await harness.send({
+      query: "needle",
+      claim: { ...CLAIM },
+      agent_ids: ["agent-b"],
+      agents: ["agent-b"],
+      scope: "restricted",
+    });
+
+    expect(reply.ok).toBe(true);
+    // The action request names only the verified pane agent: a payload cannot
+    // smuggle a scope the host never applied.
+    expect(harness.calls[0]).toEqual({
+      query: "needle",
+      runtime: { agentId: PANE.agentId, conversationId: PANE.conversationId },
+    });
+  });
+
+  it("answers scope-unavailable when this build wired no scope", async () => {
+    const harness = harnessOf();
+
+    expect(await harness.sendRaw({ kind: "scope.list", claim: { ...CLAIM } })).toEqual({
+      ok: false,
+      code: "scope-unavailable",
+      message: "This window cannot widen the search scope.",
+    });
+  });
+
+  it("refuses a scope frame whose claim did not resolve", async () => {
+    const harness = harnessOf({ binding: null, scope: scopePort() });
+
+    expect(await harness.sendRaw({ kind: "scope.list", claim: { ...CLAIM } })).toEqual({
+      ok: false,
+      code: "not-claimed",
+      message: "the search presents no current pane claim",
+    });
+  });
+
+  it("refuses a scope frame that carries no readable claim", async () => {
+    const harness = harnessOf({ scope: scopePort() });
+
+    expect(await harness.sendRaw({ kind: "scope.choose", agentIds: ["agent-b"] })).toEqual({
+      ok: false,
+      code: "invalid-request",
+      message: "The scope request could not be read.",
+    });
+  });
+
+  it("hands the verified pair to the scope port", async () => {
+    const handle = vi.fn(async () => ({ ok: true, agents: [], selected: [] }));
+    const harness = harnessOf({ scope: scopePort({ handle }) });
+
+    const frame = { kind: "scope.list", claim: { ...CLAIM } };
+
+    await harness.sendRaw(frame);
+
+    expect(handle).toHaveBeenCalledWith("scope.list", frame, PANE);
+  });
+
+  it("answers a scope frame whose handler broke with its own refusal", async () => {
+    const harness = harnessOf({
+      scope: scopePort({
+        handle: vi.fn(async () => {
+          throw new Error("the port broke");
+        }),
+      }),
+    });
+
+    expect(await harness.sendRaw({ kind: "scope.list", claim: { ...CLAIM } })).toEqual({
+      ok: false,
+      code: "transport-failed",
+      message: "The scope request could not be completed.",
+    });
+  });
+
+  it("runs a confirmed set through the restricted port instead of one action", async () => {
+    const restricted = {
+      ok: true as const,
+      reading: {
+        hits: [HIT],
+        empty: false,
+        hidden: 0,
+        unattributed: 0,
+        coverage: {
+          requested: ["agent-a", "agent-b"],
+          answered: ["agent-a"],
+          failed: [{ agentId: "agent-b", message: "the engine refused the search" }],
+        },
+      },
+    };
+    const runRestricted = vi.fn(async () => restricted);
+    const harness = harnessOf({
+      scope: scopePort({
+        applied: () => ({
+          kind: "restricted",
+          agentIds: ["agent-a", "agent-b"],
+          home: "home-a",
+          generation: 7,
+        }),
+        runRestricted,
+      }),
+    });
+
+    const reply = await harness.send({ query: "needle", claim: { ...CLAIM } });
+
+    expect(harness.search).not.toHaveBeenCalled();
+    expect(runRestricted).toHaveBeenCalledWith(
+      PANE,
+      { agentIds: ["agent-a", "agent-b"], home: "home-a", generation: 7 },
+      { query: "needle" },
+    );
+    expect(reply.ok).toBe(true);
+    expect(reply.ok ? reply.reading.coverage : null).toEqual(restricted.reading.coverage);
+  });
+
+  it("refuses the search when the applied scope cannot be verified", async () => {
+    const harness = harnessOf({
+      scope: scopePort({ applied: () => ({ kind: "unstable" }) }),
+    });
+
+    const reply = await harness.send({ query: "needle", claim: { ...CLAIM } });
+
+    expect(reply.ok).toBe(false);
+    expect(reply.ok ? null : reply.code).toBe("stale");
+    expect(harness.search).not.toHaveBeenCalled();
+  });
+
+  it("records a settled answer only after the pane is still the one in force", async () => {
+    const noteSettled = vi.fn();
+    const harness = harnessOf({ scope: scopePort({ noteSettled }) });
+
+    const reply = await harness.send({ query: "needle", claim: { ...CLAIM } });
+
+    expect(reply.ok).toBe(true);
+    expect(noteSettled).toHaveBeenCalledWith(PANE);
   });
 });
