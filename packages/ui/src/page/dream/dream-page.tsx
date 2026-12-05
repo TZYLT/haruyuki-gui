@@ -232,6 +232,40 @@ function Notice({
   );
 }
 
+/**
+ * Draw a reading's failure with only the sentences that exist.
+ *
+ * `ErrorState`'s `detail` is optional, which under `exactOptionalPropertyTypes`
+ * means "string when present", not "string or undefined". Passing an explicit
+ * `undefined` is therefore a type error in a shell that compiles with that flag
+ * (the desktop renderer does) even though it is a no-op at runtime. Spreading the
+ * property only when a detail sentence exists keeps both contracts true and the
+ * rendered element identical: `ErrorState` draws its description paragraph only
+ * for a string, so no empty paragraph appears either way.
+ *
+ * @param props the failure, wording and retry verb
+ * @returns the error block
+ */
+function ReadingError({
+  failure,
+  t,
+  onRetry,
+}: {
+  readonly failure: DreamFailureView;
+  readonly t: DreamTranslate;
+  readonly onRetry: () => void;
+}): ReactElement {
+  const detail = failureDetail(t, failure);
+
+  return (
+    <ErrorState
+      title={t(FAILURE_KEY[failure.kind])}
+      {...(detail === undefined ? {} : { detail })}
+      onRetry={onRetry}
+    />
+  );
+}
+
 /* ------------------------------------------------------------------------- */
 /* Status                                                                    */
 /* ------------------------------------------------------------------------- */
@@ -307,11 +341,7 @@ export function DreamStatusSection({
       {reading.kind === "loading" ? (
         <Skeleton height={16} count={3} />
       ) : reading.kind === "error" ? (
-        <ErrorState
-          title={t(FAILURE_KEY[reading.failure.kind])}
-          detail={failureDetail(t, reading.failure)}
-          onRetry={onRefresh}
-        />
+        <ReadingError failure={reading.failure} t={t} onRetry={onRefresh} />
       ) : (
         <div className="hz-dream__rows">
           <Row label={t("status.enabled")} value={enabled} />
@@ -402,11 +432,7 @@ export function DreamSettingsSection({
       {reading.kind === "loading" && draft === null ? (
         <Skeleton height={16} count={3} />
       ) : reading.kind === "error" && draft === null ? (
-        <ErrorState
-          title={t(FAILURE_KEY[reading.failure.kind])}
-          detail={failureDetail(t, reading.failure)}
-          onRetry={onRefresh}
-        />
+        <ReadingError failure={reading.failure} t={t} onRetry={onRefresh} />
       ) : draft === null ? (
         <p className="hz-dream__muted">{t("unknown")}</p>
       ) : (
@@ -630,11 +656,7 @@ export function DreamNotesSection({
       {reading.kind === "loading" ? (
         <Skeleton height={16} count={3} />
       ) : reading.kind === "error" ? (
-        <ErrorState
-          title={t(FAILURE_KEY[reading.failure.kind])}
-          detail={failureDetail(t, reading.failure)}
-          onRetry={onRefresh}
-        />
+        <ReadingError failure={reading.failure} t={t} onRetry={onRefresh} />
       ) : notes === null ? (
         <p className="hz-dream__muted">{t("unknown")}</p>
       ) : notes.length === 0 ? (

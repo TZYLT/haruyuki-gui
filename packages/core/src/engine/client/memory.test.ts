@@ -19,6 +19,8 @@
 
 import { describe, expect, it, vi } from "vitest";
 
+import { wireIdOf } from "./capability-names.js";
+
 import type { EngineClientErrorCode } from "./errors.js";
 import {
   MEMORY_DEFAULT_HISTORY_LIMIT,
@@ -188,7 +190,7 @@ describe("classifyMemoryRefusal", () => {
     ["EACCES: permission denied, open 'x'", "permission-denied"],
     ["EPERM: operation not permitted", "permission-denied"],
     ["memfs is not enabled for this agent", "permission-denied"],
-    ["read_memory_file: path must resolve inside the memory root", "outside-root"],
+    [`${wireIdOf("memory.readFile")}: path must resolve inside the memory root`, "outside-root"],
     ["something else went wrong", "refused"],
   ] as const)("classifies %j as %s", (message, code) => {
     expect(classifyMemoryRefusal(message)).toBe(code);
@@ -701,7 +703,7 @@ describe("readFile", () => {
     ["ENOENT: no such file or directory, open 'x'", "not-found"],
     ["EACCES: permission denied, open 'x'", "permission-denied"],
     ["EPERM: operation not permitted", "permission-denied"],
-    ["read_memory_file: path must resolve inside the memory root", "outside-root"],
+    [`${wireIdOf("memory.readFile")}: path must resolve inside the memory root`, "outside-root"],
   ] as const)("classifies %j as %s", async (message, code) => {
     const { actions } = harness(answered(refusalOf(message)));
     const result = await actions.readFile({ agentId: AGENT, path: PATH });
