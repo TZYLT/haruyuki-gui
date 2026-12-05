@@ -16,12 +16,13 @@
 
 import { act, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { conversationCommandScopeKey, useConversationTransport } from "@haruyuki/ui";
 
 import type { ConversationHistoryReply } from "../../shared/bridge.js";
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
+import { publishClearSupport } from "../clear-support-store.js";
 import { ConversationTransportHost, type TransportBridge } from "../conversation-transport-host.js";
 import type { SessionCommandPorts } from "../workspace-session-command-transport.js";
 import type { WorkspaceCreateOutcome } from "../workspace-session-commands.js";
@@ -46,6 +47,8 @@ interface Harness {
   readonly ports: SessionCommandPorts;
   readonly opened: Opened[];
   readonly create: ReturnType<typeof vi.fn>;
+  /** The agent the window's rail shows; a case moves it to mean a switch. */
+  readonly window: { agent: string | null };
 }
 
 /**
@@ -65,10 +68,12 @@ function harness(
 ): Harness {
   const opened: Opened[] = [];
   const createSpy = vi.fn(create);
+  const window: { agent: string | null } = { agent: OWNER };
 
   return {
     opened,
     create: createSpy,
+    window,
     ports: {
       create: createSpy,
       resume: () =>
@@ -82,7 +87,7 @@ function harness(
       },
       readHistory: (): Promise<ConversationHistoryReply> =>
         Promise.resolve({ blocks: [], hasMore: false, cursor: null, error: null }),
-      currentAgentId: () => OWNER,
+      currentAgentId: () => window.agent,
     },
   };
 }
@@ -115,6 +120,7 @@ function Probe({ sink }: { readonly sink: Received }): ReactElement {
 async function mount(props: {
   readonly ports?: SessionCommandPorts;
   readonly agentId?: string | null;
+  readonly conversationId?: string;
 }): Promise<Received> {
   const sink: Received = { commands: undefined };
   const bridge = makeBridge();
@@ -122,7 +128,7 @@ async function mount(props: {
   render(
     <ConversationTransportHost
       bridge={bridge}
-      conversationId={CONVERSATION}
+      conversationId={props.conversationId ?? CONVERSATION}
       agentId={props.agentId === undefined ? OWNER : props.agentId}
       draftHome={DRAFT_HOME}
       {...(props.ports === undefined ? {} : { sessionCommands: props.ports })}
@@ -337,5 +343,177 @@ describe("the conversation write verbs on the page's commands", () => {
 
     expect(calls).toBe(1);
     expect(read?.()).toBe(TOKEN);
+  });
+});
+
+/**
+ * A pane pinned to another agent than the window shows.
+ *
+ * The window's rail names one workspace, but a pinned conversation page draws a
+ * conversation that belongs to another agent. The window's current agent is not
+ * evidence that this pane's binding moved, so no command here may be answered as
+ * unestablished merely because the two differ.
+ */
+describe("a pane pinned to another agent than the window shows", () => {
+  /** The agent the pinned pane's conversation belongs to. */
+  const PINNED_AGENT = "agent-beta";
+  /** The conversation the pinned pane shows. */
+  const PINNED_CONVERSATION = "conversation-pinned";
+
+  afterEach(() => {
+    // The clear proof is module-level state, so every case starts from "none".
+    publishClearSupport(null);
+  });
+
+  /**
+   * Mount the host for the pinned pair while the window stays on its own agent.
+   *
+   * @param ports the window's verbs
+   * @returns the commands the pinned page received
+   */
+  async function mountPinned(ports: SessionCommandPorts): Promise<Received> {
+    return mount({ ports, agentId: PINNED_AGENT, conversationId: PINNED_CONVERSATION });
+  }
+
+  /** The reply type the composed slot produces. */
+  type Reply = Awaited<ReturnType<NonNullable<Received["commands"]>["run"]>>;
+
+  it("answers /session id from the pane's own binding", async () => {
+    const { ports } = harness();
+    const sink = await mountPinned(ports);
+
+    let reply: Reply | undefined;
+    await act(async () => {
+      reply = await sink.commands?.run("session id", "");
+    });
+
+    expect(reply).toEqual({ kind: "completed", output: PINNED_CONVERSATION });
+  });
+
+  it("runs /new for the pane's agent and opens what it created", async () => {
+    const created = "conversation-created";
+    const { ports, opened, create } = harness(() =>
+      Promise.resolve({
+        status: "created",
+        agentId: PINNED_AGENT,
+        conversationId: created,
+        reused: false,
+      }),
+    );
+    const sink = await mountPinned(ports);
+
+    let reply: Reply | undefined;
+    await act(async () => {
+      reply = await sink.commands?.run("new", "");
+    });
+
+    expect(create).toHaveBeenCalledExactlyOnceWith(PINNED_AGENT);
+    expect(opened).toEqual([{ agentId: PINNED_AGENT, conversationId: created }]);
+    expect(reply).toEqual({ kind: "completed", output: null });
+  });
+
+  it("runs /clear on the pinned pane once the runtime proved it", async () => {
+    publishClearSupport({ supported: true, reason: null });
+
+    const created = "conversation-cleared";
+    const { ports, opened, create } = harness(() =>
+      Promise.resolve({
+        status: "created",
+        agentId: PINNED_AGENT,
+        conversationId: created,
+        reused: false,
+      }),
+    );
+    const sink = await mountPinned(ports);
+
+    expect(sink.commands?.supports("clear")).toBe(true);
+
+    let reply: Reply | undefined;
+    await act(async () => {
+      reply = await sink.commands?.run("clear", "");
+    });
+
+    expect(create).toHaveBeenCalledExactlyOnceWith(PINNED_AGENT);
+    expect(opened).toEqual([{ agentId: PINNED_AGENT, conversationId: created }]);
+    expect(reply).toEqual({ kind: "completed", output: null });
+  });
+
+  it("reads history for the pane's own pair", async () => {
+    const { ports } = harness();
+    const readHistory = vi.fn(
+      (_target: { agentId: string; conversationId: string }, _before: string | null) =>
+        Promise.resolve<ConversationHistoryReply>({
+          blocks: [],
+          hasMore: false,
+          cursor: null,
+          error: null,
+        }),
+    );
+    const sink = await mountPinned({ ...ports, readHistory });
+
+    let reply: Reply | undefined;
+    await act(async () => {
+      reply = await sink.commands?.run("messages history", "");
+    });
+
+    expect(readHistory).toHaveBeenCalledExactlyOnceWith(
+      { agentId: PINNED_AGENT, conversationId: PINNED_CONVERSATION },
+      null,
+    );
+    expect(reply).toEqual({ kind: "completed", output: null });
+  });
+
+  it("keeps working when the window moves away and back to its own agent", async () => {
+    const { ports, window } = harness();
+    const sink = await mountPinned(ports);
+
+    /** Press `/session id` and read what the page would draw. */
+    async function press(): Promise<Reply | undefined> {
+      let reply: Reply | undefined;
+      await act(async () => {
+        reply = await sink.commands?.run("session id", "");
+      });
+
+      return reply;
+    }
+
+    expect(await press()).toEqual({ kind: "completed", output: PINNED_CONVERSATION });
+
+    window.agent = "agent-gamma";
+    expect(await press()).toEqual({ kind: "completed", output: PINNED_CONVERSATION });
+
+    window.agent = OWNER;
+    expect(await press()).toEqual({ kind: "completed", output: PINNED_CONVERSATION });
+  });
+
+  it("still reports a following pane's late create as unestablished", async () => {
+    const { ports, opened, window } = harness();
+    let release: ((outcome: WorkspaceCreateOutcome) => void) | undefined;
+    const create = vi.fn(
+      () =>
+        new Promise<WorkspaceCreateOutcome>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const sink = await mount({ ports: { ...ports, create } });
+
+    let reply: Reply | undefined;
+    await act(async () => {
+      const running = sink.commands?.run("new", "");
+
+      // The reader moves the window while the create travels.
+      window.agent = "agent-gamma";
+      release?.({
+        status: "created",
+        agentId: OWNER,
+        conversationId: "conversation-late",
+        reused: false,
+      });
+      reply = await running;
+    });
+
+    expect(create).toHaveBeenCalledExactlyOnceWith(OWNER);
+    expect(opened).toEqual([]);
+    expect(reply).toEqual({ kind: "unknown" });
   });
 });
