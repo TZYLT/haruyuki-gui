@@ -103,6 +103,17 @@ function fakeActions(): SettingsActions {
       readExperiments: vi.fn(async () => ({ ok: true as const, value: [] })),
       setExperiment: vi.fn(async () => ({ ok: true as const, value: [] })),
     },
+    embedding: {
+      readConfig: vi.fn(async () => ({ ok: true as const, value: { config: {}, keys: [] } })),
+      writeConfig: vi.fn(async () => ({ ok: true as const, value: { config: {}, keys: [] } })),
+      readDevice: vi.fn(async () => ({ ok: true as const, value: null })),
+      testDevice: vi.fn(async () => ({ ok: true as const, value: { calibration: null } })),
+      connect: vi.fn(async () => ({ ok: true as const, value: { config: {}, keys: [] } })),
+      listProfiles: vi.fn(async () => ({ ok: true as const, value: [] })),
+      selectProfile: vi.fn(async () => ({ ok: true as const, value: { config: {}, keys: [] } })),
+      deleteProfile: vi.fn(async () => ({ ok: true as const, value: { profiles: [] } })),
+      pinProfile: vi.fn(async () => ({ ok: true as const, value: [] })),
+    },
   } as unknown as SettingsActions;
 }
 
@@ -536,5 +547,110 @@ describe("advanced settings verbs", () => {
 
     expect(refused).toMatchObject({ ok: false });
     expect(actions.experiments.setExperiment).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the vector-index settings route", () => {
+  it("answers a read for the pair and generation this process serves", async () => {
+    const { ipc, actions } = mount();
+
+    expect(
+      await ipc.invoke({
+        action: "embeddingReadConfig",
+        request: { scope: SCOPE, generation: 3 },
+      }),
+    ).toEqual({ ok: true, value: { config: {}, keys: [] } });
+
+    expect(actions.embedding.readConfig).toHaveBeenCalledWith(SCOPE, 3, undefined);
+  });
+
+  it("refuses another pair before the engine is reached", async () => {
+    const { ipc, actions } = mount();
+
+    const reply = await ipc.invoke({
+      action: "embeddingListProfiles",
+      request: {
+        scope: { agentId: "agent-1", conversationId: "other" },
+        generation: 3,
+      },
+    });
+
+    expect(reply).toMatchObject({ ok: false, error: { code: "invalid-scope" } });
+    expect(actions.embedding.listProfiles).not.toHaveBeenCalled();
+  });
+
+  it("refuses a request stamped with an older connection", async () => {
+    const { ipc, actions } = mount();
+
+    const reply = await ipc.invoke({
+      action: "embeddingTestDevice",
+      request: { scope: SCOPE, generation: 2 },
+    });
+
+    expect(reply).toMatchObject({ ok: false, error: { code: "invalid-scope" } });
+    expect(actions.embedding.testDevice).not.toHaveBeenCalled();
+  });
+
+  it("refuses a write whose fields are malformed", async () => {
+    const { ipc, actions } = mount();
+
+    const reply = await ipc.invoke({
+      action: "embeddingWriteConfig",
+      request: { scope: SCOPE, generation: 3, key: "weight", value: Number.NaN },
+    });
+
+    expect(reply).toMatchObject({ ok: false, error: { code: "invalid-request" } });
+    expect(actions.embedding.writeConfig).not.toHaveBeenCalled();
+  });
+
+  it("passes a pin through with the row number and the state", async () => {
+    const { ipc, actions } = mount();
+
+    await ipc.invoke({
+      action: "embeddingPinProfile",
+      request: { scope: SCOPE, generation: 3, index: 2, pinned: true },
+    });
+
+    expect(actions.embedding.pinProfile).toHaveBeenCalledWith(
+      SCOPE,
+      { index: 2, pinned: true },
+      3,
+      undefined,
+    );
+  });
+
+  it("passes a confirmed delete through and refuses an unknown scope", async () => {
+    const { ipc, actions } = mount();
+
+    await ipc.invoke({
+      action: "embeddingDeleteProfile",
+      request: { scope: SCOPE, generation: 3, deleteScope: "all", confirm: true },
+    });
+
+    expect(actions.embedding.deleteProfile).toHaveBeenCalledWith(
+      SCOPE,
+      { scope: "all", confirm: true },
+      3,
+      undefined,
+    );
+
+    // The delete scope travels under its own field name; a value the engine does
+    // not declare is refused rather than forwarded.
+    const refused = await ipc.invoke({
+      action: "embeddingDeleteProfile",
+      request: { scope: SCOPE, generation: 3, deleteScope: "everything", index: 1 },
+    });
+
+    expect(refused).toMatchObject({ ok: false, error: { code: "invalid-request" } });
+    expect(actions.embedding.deleteProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses an action outside the closed set even when the family matches", async () => {
+    const { ipc, actions } = mount();
+
+    const reply = await ipc.invoke({ action: "embeddingRebuild" });
+
+    expect(reply).toMatchObject({ ok: false });
+    expect(actions.embedding.readConfig).not.toHaveBeenCalled();
   });
 });

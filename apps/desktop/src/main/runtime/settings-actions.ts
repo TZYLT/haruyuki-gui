@@ -29,6 +29,7 @@ import {
   createAgentAdvancedSettings,
   createHiddenTranscripts,
   createProviderSettingsActions,
+  createEmbeddingSettingsActions,
   createRecallSettingsActions,
   createSessionSettings,
   mapMessageListPage,
@@ -73,6 +74,10 @@ import type {
 import type { SettingsContext, SettingsScope } from "../../shared/bridge.js";
 import { discardCreatedAgent } from "../command/settings-cleanup.js";
 import { createAdvancedSettingsActions } from "./settings-advanced-actions.js";
+import {
+  createEmbeddingSettingsVerbs,
+  type EmbeddingVerbSet,
+} from "./settings-actions-embedding.js";
 import { readModelCatalogue } from "./catalog-window.js";
 import { createFirstConversation } from "./first-conversation.js";
 import { createPendingAgents, type PendingAgents } from "./settings-pending.js";
@@ -243,6 +248,14 @@ export interface SettingsActions {
    * the connection generation is the only fence this process can place.
    */
   readonly experiments: ExperimentVerbSet;
+  /**
+   * The vector-index settings verbs.
+   *
+   * They read and write the stored settings behind the index -- the config, the
+   * device block, the connection patch and the stored spaces -- over the same
+   * connection and behind the same pair/generation fence as the recall verbs.
+   */
+  readonly embedding: EmbeddingVerbSet;
 }
 
 /** A failed projection the page can show, attributed to its phase. */
@@ -590,6 +603,13 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
   /** Start the recall adapter with the agent the scope checks authorised. */
   const recall = (agentId: string): RecallSettingsActions =>
     createRecallSettingsActions({ agentId, send: port.send });
+
+  /** The vector-index verbs, fenced on the same pair and connection. */
+  const embedding = createEmbeddingSettingsVerbs({
+    actionsFor: (agentId) => createEmbeddingSettingsActions({ agentId, send: port.send }),
+    generation: deps.generation,
+    currentScope: deps.currentScope,
+  });
 
   /** Read the provider catalogue and project it for the page. */
   const readProviders = async (): Promise<Settled<readonly ProviderRow[]>> => {
@@ -943,6 +963,8 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
     // The secrets and experiment groups, built over the same connection. Their
     // before/after agent and generation fence lives in the helper module.
     ...advancedVerbs,
+
+    embedding,
 
     initializeConversation(agentId, conversationId, zeroHistory) {
       return first.initialize(agentId, conversationId, zeroHistory);

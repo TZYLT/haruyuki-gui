@@ -19,6 +19,15 @@ import type {
   AgentCreateReply,
   AgentCreateRequest,
   AllowAllNoticeState,
+  EmbeddingConfigReadingView,
+  EmbeddingConfigWriteReadingView,
+  EmbeddingConnectReadingView,
+  EmbeddingDeleteReadingView,
+  EmbeddingDeviceView,
+  EmbeddingProfileView,
+  EmbeddingRead,
+  EmbeddingSelectReadingView,
+  EmbeddingTestReadingView,
   HiddenListResult,
   HiddenReadResult,
   HiddenRecordsActions,
@@ -63,6 +72,25 @@ type CompactionSettingsActionName = Extract<
   SettingsActionName,
   "readCompactionSettings" | "writeCompactionSettings"
 >;
+
+/** The failure a rejected vector-index transport produces. */
+function embeddingFailure<T>(detail: string): T {
+  return { ok: false, error: { code: "transport", message: detail } } as T;
+}
+
+/**
+ * Carry one vector-index verb.
+ *
+ * A transport rejection becomes the page's own failure arm, with the same `code`
+ * the main process would have used for a refusal it classified itself.
+ */
+function embeddingCall<T>(
+  bridge: SettingsActionsBridge | undefined,
+  action: SettingsActionName,
+  body: unknown,
+): Promise<EmbeddingRead<T>> {
+  return fallibleCall<EmbeddingRead<T>>(bridge, action, body, embeddingFailure);
+}
 
 /** One settled transport failure, in the page's own shape. */
 function transportFailure<T>(phase: "read" | "save", error: unknown): Settled<T> {
@@ -148,6 +176,14 @@ export interface DesktopSettingsActions {
    * there breaks this file.
    */
   readonly compaction?: NonNullable<SettingsPageActions["compaction"]>;
+  /**
+   * The vector-index settings verbs, carried over the same channel.
+   *
+   * Typed through the page's own group so this adapter, the preload bridge and the
+   * main process cannot drift. Each verb stamps the pair and the generation the
+   * page was given; the main process refuses one it did not issue.
+   */
+  readonly embedding: NonNullable<SettingsPageActions["embedding"]>;
 }
 
 /**
@@ -281,7 +317,65 @@ export function createDesktopSettingsActions(
       compactionWrite(bridge, "writeCompactionSettings", requestBody),
   };
 
-  return { main, recall, hidden, secrets, experiments, compaction };
+  // The vector-index group. The main process owns the engine protocol and the
+  // read-back; this half only carries the verb and the scope the page draws.
+  const embedding: NonNullable<SettingsPageActions["embedding"]> = {
+    readConfig: (scope, generation) =>
+      embeddingCall<EmbeddingConfigReadingView>(bridge, "embeddingReadConfig", {
+        scope,
+        generation,
+      }),
+    writeConfig: (scope, request, generation) =>
+      embeddingCall<EmbeddingConfigWriteReadingView>(bridge, "embeddingWriteConfig", {
+        scope,
+        generation,
+        ...request,
+      }),
+    readDevice: (scope, generation) =>
+      embeddingCall<EmbeddingDeviceView | null>(bridge, "embeddingReadDevice", {
+        scope,
+        generation,
+      }),
+    testDevice: (scope, generation) =>
+      embeddingCall<EmbeddingTestReadingView>(bridge, "embeddingTestDevice", {
+        scope,
+        generation,
+      }),
+    connect: (scope, patch, generation) =>
+      embeddingCall<EmbeddingConnectReadingView>(bridge, "embeddingConnect", {
+        scope,
+        generation,
+        patch,
+      }),
+    listProfiles: (scope, generation) =>
+      embeddingCall<readonly EmbeddingProfileView[]>(bridge, "embeddingListProfiles", {
+        scope,
+        generation,
+      }),
+    selectProfile: (scope, target, generation) =>
+      embeddingCall<EmbeddingSelectReadingView>(bridge, "embeddingSelectProfile", {
+        scope,
+        generation,
+        ...target,
+      }),
+    deleteProfile: (scope, request, generation) =>
+      embeddingCall<EmbeddingDeleteReadingView>(bridge, "embeddingDeleteProfile", {
+        scope,
+        generation,
+        ...(request.scope === undefined ? {} : { deleteScope: request.scope }),
+        ...(request.index === undefined ? {} : { index: request.index }),
+        ...(request.spaceId === undefined ? {} : { spaceId: request.spaceId }),
+        ...(request.confirm === undefined ? {} : { confirm: request.confirm }),
+      }),
+    pinProfile: (scope, request, generation) =>
+      embeddingCall<readonly EmbeddingProfileView[]>(bridge, "embeddingPinProfile", {
+        scope,
+        generation,
+        ...request,
+      }),
+  };
+
+  return { main, recall, hidden, secrets, experiments, compaction, embedding };
 }
 
 /** The answer of the page's compaction read. */

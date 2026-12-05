@@ -55,6 +55,10 @@ import {
   runCompactionSettingsAction,
   type CompactionSettingsVerbs,
 } from "./compaction-settings-ipc.js";
+import {
+  isEmbeddingSettingsAction,
+  runEmbeddingSettingsAction,
+} from "./settings-actions-embedding-ipc.js";
 
 function isSettingsAction(value: unknown): value is SettingsActionName {
   return typeof value === "string" && (SETTINGS_ACTION_NAMES as readonly string[]).includes(value);
@@ -527,6 +531,20 @@ async function dispatch(
   const access =
     verified === null || verified === undefined ? ([] as const) : ([verified] as const);
   const serving = deps.generation();
+
+  // The vector-index family carries the same pair and generation fence as the
+  // recall verbs, and its payloads are read by its own helper so this table stays
+  // one line per verb family.
+  if (isEmbeddingSettingsAction(action)) {
+    return await runEmbeddingSettingsAction(
+      actions.embedding,
+      action,
+      request,
+      current,
+      verified,
+      serving,
+    );
+  }
 
   switch (action) {
     case "context": {

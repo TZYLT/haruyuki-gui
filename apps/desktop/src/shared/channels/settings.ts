@@ -56,6 +56,28 @@ export const SETTINGS_CHANNELS = {
 } as const;
 
 /**
+ * The vector-index settings verbs.
+ *
+ * They ride the same settings channel and the same claim/generation fence as the
+ * rest; they are listed here as their own family so the page adapter, this wire
+ * and the main-process route cannot drift about which verbs exist.
+ */
+export const EMBEDDING_SETTINGS_ACTION_NAMES = [
+  "embeddingReadConfig",
+  "embeddingWriteConfig",
+  "embeddingReadDevice",
+  "embeddingTestDevice",
+  "embeddingConnect",
+  "embeddingListProfiles",
+  "embeddingSelectProfile",
+  "embeddingDeleteProfile",
+  "embeddingPinProfile",
+] as const;
+
+/** One vector-index settings verb. */
+export type EmbeddingSettingsActionName = (typeof EMBEDDING_SETTINGS_ACTION_NAMES)[number];
+
+/**
  * Every verb the settings channel accepts.
  *
  * Closed on purpose: an unknown action is refused before any engine call, so a
@@ -88,6 +110,7 @@ export const SETTINGS_ACTION_NAMES = [
   "setExperiment",
   "readCompactionSettings",
   "writeCompactionSettings",
+  ...EMBEDDING_SETTINGS_ACTION_NAMES,
 ] as const;
 
 /** One accepted action name. */
