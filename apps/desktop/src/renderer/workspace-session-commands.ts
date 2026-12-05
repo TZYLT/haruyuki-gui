@@ -22,12 +22,14 @@
  *
  * What a resume answers
  *   A bare resume has no target, so the answer is the listing a surface already
- *   shows, with the rows the engine listed for the current agent. A resume that
- *   names a conversation is resolved against that same listing rather than
- *   trusted: the id is looked up in pages read for the owning agent, a row that
- *   states another agent is ignored, and only a row that read back is returned as
- *   a target. Opening that target, focusing a tab and binding a runtime stay the
- *   host's decisions, which is why nothing here touches a layout.
+ *   shows, with the rows the engine listed for the agent the request is scoped to:
+ *   the pane's own confirmed binding when its surface passes it, and the window's
+ *   current agent otherwise. A resume that names a conversation is resolved
+ *   against that same listing rather than trusted: the id is looked up in pages
+ *   read for the owning agent, a row that states another agent is ignored, and
+ *   only a row that read back is returned as a target. Opening that target,
+ *   focusing a tab and binding a runtime stay the host's decisions, which is why
+ *   nothing here touches a layout.
  *
  * What is deliberately absent
  *   No wire vocabulary and no capability call: the two functions a caller passes
@@ -139,7 +141,12 @@ export interface WorkspaceSessionCommandOptions {
   readonly createConversation: (request: WorkspaceCreateRequest) => Promise<unknown>;
   /** Read one page of the listing the rail reads, for one agent. */
   readonly readConversations: (request: ConversationListRequest) => Promise<unknown>;
-  /** The agent the window shows now, or `null` when it shows none. */
+  /**
+   * The agent the window shows now, or `null` when it shows none.
+   *
+   * This is the scope a resume falls back to when its surface names no pane owner;
+   * a pinned pane passes its own confirmed binding instead.
+   */
   readonly currentAgentId: () => string | null;
   /**
    * A counter that moves when the window's target does.
@@ -170,16 +177,22 @@ export interface WorkspaceSessionCommands {
    */
   create(agentId: string | null): Promise<WorkspaceCreateOutcome>;
   /**
-   * Resolve a resume argument against the conversations the current agent lists.
+   * Resolve a resume argument against the conversations one agent lists.
+   *
+   * The agent is the scope of the read: the pane's own confirmed binding when a
+   * surface passes it (a pinned pane's owner is not the window's), and the
+   * window's current agent when it does not. There is no second target rule: the
+   * owner is the target, and every row this returns is stamped with it.
    *
    * A bare request (`null`, `undefined` or blank) offers the first page back as
-   * choices. A named one is looked up by conversation id across the pages the
-   * agent lists, and only a row read back for that owner becomes a target.
+   * choices. A named one is looked up by conversation id across the pages that
+   * owner lists, and only a row read back for that owner becomes a target.
    *
    * @param query the conversation id a surface received, already tokenised
+   * @param agentId the pane binding's confirmed owner, or `null` to use the window's
    * @returns the target, the choices, or why neither could be produced
    */
-  resolveResume(query?: string | null): Promise<WorkspaceResumeOutcome>;
+  resolveResume(query?: string | null, agentId?: string | null): Promise<WorkspaceResumeOutcome>;
   /** Whether one agent's create is travelling right now. */
   isCreating(agentId: string): boolean;
   /** Make every later receipt a no-op; the window that owned this is gone. */
@@ -369,12 +382,16 @@ export function createWorkspaceSessionCommands(
       }
     },
 
-    async resolveResume(query = null) {
+    async resolveResume(query = null, owner = null) {
       if (!available()) {
         return { status: "refused", agentId: null, code: "unavailable", reason: null };
       }
 
-      const agentId = agentIdOf(options.currentAgentId());
+      // The pane's confirmed owner wins over the window's live agent: a pinned
+      // conversation lists and resolves its own agent's conversations even while
+      // the rail names another workspace, and the window's agent is then only the
+      // witness a following pane has. An absent owner keeps the window's answer.
+      const agentId = agentIdOf(owner) ?? agentIdOf(options.currentAgentId());
 
       if (agentId === null) {
         return { status: "refused", agentId: null, code: "no-agent", reason: null };

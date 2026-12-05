@@ -454,3 +454,75 @@ describe("workspace session resume", () => {
     expect(noBridge.reads).toEqual([]);
   });
 });
+
+describe("workspace session resume on a pinned pane", () => {
+  const WINDOW_AGENT = "agent-alpha";
+  const PANE_AGENT = "agent-beta";
+  const WINDOW_ROWS = [
+    { conversationId: "alpha-1", title: "Alpha one" },
+    { conversationId: "shared", title: "Window copy" },
+  ];
+  const PANE_ROWS = [
+    { conversationId: "beta-1", title: "Beta one" },
+    { conversationId: "shared", title: "Pane copy" },
+  ];
+
+  /**
+   * Both agents' listings, each answered only for the agent that asked.
+   *
+   * @returns the action over a window that shows `agent-alpha`
+   */
+  function pinnedHarness(): Harness {
+    return harness({
+      agent: () => WINDOW_AGENT,
+      read: (request) =>
+        Promise.resolve(page(request.agentId === PANE_AGENT ? PANE_ROWS : WINDOW_ROWS)),
+    });
+  }
+
+  it("lists the pinned agent's conversations for a bare request", async () => {
+    const test = pinnedHarness();
+
+    await expect(test.commands.resolveResume(null, PANE_AGENT)).resolves.toEqual({
+      status: "choices",
+      agentId: PANE_AGENT,
+      rows: [
+        { agentId: PANE_AGENT, conversationId: "beta-1", title: "Beta one" },
+        { agentId: PANE_AGENT, conversationId: "shared", title: "Pane copy" },
+      ],
+      hasMore: false,
+    });
+    expect(test.reads).toEqual([{ agentId: PANE_AGENT, after: null }]);
+  });
+
+  it("resolves a named conversation inside the pinned agent's listing", async () => {
+    const test = pinnedHarness();
+
+    await expect(test.commands.resolveResume("shared", PANE_AGENT)).resolves.toEqual({
+      status: "resolved",
+      target: { agentId: PANE_AGENT, conversationId: "shared" },
+      title: "Pane copy",
+    });
+    expect(test.reads.map((request) => request.agentId)).toEqual([PANE_AGENT]);
+  });
+
+  it("does not resolve a conversation only the window's agent lists", async () => {
+    const test = pinnedHarness();
+
+    await expect(test.commands.resolveResume("alpha-1", PANE_AGENT)).resolves.toEqual({
+      status: "not-found",
+      agentId: PANE_AGENT,
+      conversationId: "alpha-1",
+    });
+    expect(test.reads.map((request) => request.agentId)).toEqual([PANE_AGENT]);
+  });
+
+  it("falls back to the window's agent when no pane owner is supplied", async () => {
+    const test = pinnedHarness();
+
+    await expect(test.commands.resolveResume("alpha-1")).resolves.toMatchObject({
+      status: "resolved",
+      target: { agentId: WINDOW_AGENT, conversationId: "alpha-1" },
+    });
+  });
+});

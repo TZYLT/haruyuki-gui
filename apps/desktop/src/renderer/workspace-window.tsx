@@ -327,7 +327,14 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
       // back to the runner, which opens it only while the reader is still on the
       // agent it belongs to.
       create: (agentId) => navRef.current.create(agentId, () => undefined),
-      resume: (query) => navRef.current.resume(query),
+      // The pane's confirmed owner travels with the request. The transport runs a
+      // pinned pane's commands under that pane's own binding, so forwarding it
+      // here is what keeps a pinned `/resume` inside its own agent instead of
+      // falling back to the workspace the rail shows. The parameter stays optional
+      // only until the port type beside this window names it; a closure that
+      // dropped it would silently resolve the window's agent again.
+      resume: (query: string | null, agentId?: string | null) =>
+        navRef.current.resume(query, agentId ?? null),
       open: (target) => openRef.current(target),
       readHistory: (target, before) => readConversationHistory(bridge, target, before),
       currentAgentId: () => navRef.current.agentId,

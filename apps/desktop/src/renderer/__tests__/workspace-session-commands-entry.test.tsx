@@ -337,4 +337,30 @@ describe("the command entry into a resume", () => {
       conversationId: "deleted-or-elsewhere",
     });
   });
+
+  it("resolves inside the pinned pane's agent, not the window's", async () => {
+    wireUp(() => Promise.resolve(EMPTY_PAGE), [() => Promise.resolve(LISTED_PAGE)]);
+    const test = sink();
+    await mount(test);
+
+    let outcome: WorkspaceResumeOutcome | undefined;
+
+    await act(async () => {
+      outcome = await test.navigation?.resume("conversation-2", "agent-beta");
+    });
+
+    // The pin's owner is the target: the window's rail still shows `agent-alpha`,
+    // and the row this read returns is stamped with the agent the pane is bound to.
+    expect(outcome).toEqual({
+      status: "resolved",
+      target: { agentId: "agent-beta", conversationId: "conversation-2" },
+      title: "Weekly sync",
+    });
+
+    const reads = wire.calls.filter(
+      (call) => call.channel === BRIDGE_CHANNEL_NAMES.conversationList,
+    );
+
+    expect(reads.at(-1)?.payload).toMatchObject({ agentId: "agent-beta" });
+  });
 });

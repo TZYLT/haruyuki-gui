@@ -211,8 +211,13 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
   }
 
   /**
-   * Resolve the conversation a resume argument names, against the listing the
-   * window already reads.
+   * Resolve the conversation a resume argument names, against the listing read
+   * for the agent the caller is bound to.
+   *
+   * The owner is the pane's own confirmed binding when a command surface passes
+   * it: a pinned pane resolves inside its own agent even while the window's rail
+   * shows another one. A caller that names no owner keeps the window's agent, so
+   * the rail's own entries and the window keep one resolution rule.
    *
    * Opening the target stays the caller's decision -- a command surface and the
    * rail's row both hand a pair to the frame -- so this returns the confirmed
@@ -220,9 +225,13 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
    * first page as choices, which is the list a surface already draws.
    *
    * @param query the conversation id the input carried, already tokenised
+   * @param agentId the pane binding's confirmed owner, or `null` for the window's
    * @returns the target, the choices, or why neither could be produced
    */
-  function resume(query: string | null = null): Promise<WorkspaceResumeOutcome> {
+  function resume(
+    query: string | null = null,
+    agentId: string | null = null,
+  ): Promise<WorkspaceResumeOutcome> {
     const action = commands.current;
 
     if (action === null) {
@@ -234,7 +243,7 @@ export function useWorkspaceNavigation(initialAgentId: string | null) {
       });
     }
 
-    return action.resolveResume(query);
+    return action.resolveResume(query, agentId);
   }
 
   /**
