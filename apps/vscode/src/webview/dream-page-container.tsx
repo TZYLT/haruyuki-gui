@@ -42,12 +42,22 @@
  * Rebuilding one from an engine payload would be a second decoder with a second
  * idea of what a note or a run is.
  *
- * ## Why the run verb is absent
+ * ## Why a write is answered by a read, and why the run is too
  *
- * The manual run is not registered as a capability in this build, so no verb is
- * passed. The page's own contract turns that into "This host does not provide a
- * manual dream run", which is the true state rather than a button that fails on
- * press.
+ * A save, an append and a removal are answered only after the host has read the
+ * same source again. The manual run follows the same rule from the other side:
+ * its receipt says a launch was accepted, and the status and queue readings that
+ * follow are what this document draws. A clear is the same shape as a save: the
+ * answer arrives only once the host's follow-up read reports an empty queue. A
+ * receipt this document never asked the source about is not drawn as state.
+ *
+ * ## Why the run and clear verbs are present only when the host answers them
+ *
+ * Both verbs are optional on the page. This document always supplies them
+ * because its host half implements both; a host without them leaves the controls
+ * out rather than failing on press. The budget field travels with the run
+ * request, and the budget a run drew is never taken from it -- the status
+ * reading after the launch is the only place a budget is shown.
  *
  * ## Where the body comes from
  *
@@ -61,12 +71,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 
 import {
   DreamPage,
-  type DreamFailureKind,
   type DreamFailureView,
   type DreamNoteView,
   type DreamOutcome,
   type DreamPageActions,
-  type DreamSettingsPatch,
+  type DreamRunReceipt,
   type DreamSettingsView,
   type DreamStatusView,
   type PageDefinition,
@@ -74,98 +83,29 @@ import {
 } from "@haruyuki/ui";
 
 import { webviewApi } from "./bridge.js";
+import {
+  readDreamPageMessage,
+  type DreamPageInboundMessage,
+  type DreamPagePort,
+  type DreamPageRequestMessage,
+  type DreamPageScope,
+} from "./dream-page-messages.js";
 
-/* ------------------------------------------------------------------------- */
-/* The messages this document speaks                                         */
-/* ------------------------------------------------------------------------- */
-
-/** The two ids a dream request is scoped by; the host's confirmed pair. */
-export interface DreamPageScope {
-  readonly agentId: string;
-  readonly conversationId: string;
-}
-
-/** The three readings this page may ask for. */
-export type DreamPageReading = "status" | "settings" | "notes";
-
-/** One finished read, in the shape the body draws. */
-export type DreamPageReadingValue =
-  | { readonly reading: "status"; readonly value: DreamStatusView }
-  | { readonly reading: "settings"; readonly value: DreamSettingsView }
-  | { readonly reading: "notes"; readonly notes: readonly DreamNoteView[] };
-
-/** One confirmed write, answered from the read that followed it. */
-export type DreamPageWriteValue =
-  | { readonly write: "settings"; readonly value: DreamSettingsView }
-  | { readonly write: "note-added"; readonly note: DreamNoteView }
-  | { readonly write: "note-removed"; readonly deleted: boolean };
-
-/** Every message this document posts, as one closed union. */
-export type DreamPageRequestMessage =
-  | {
-      readonly kind: "dream.page.read";
-      readonly requestId: string;
-      readonly reading: DreamPageReading;
-    }
-  | {
-      readonly kind: "dream.page.write-settings";
-      readonly requestId: string;
-      readonly patch: DreamSettingsPatch;
-    }
-  | {
-      readonly kind: "dream.page.add-note";
-      readonly requestId: string;
-      readonly text: string;
-      readonly queuedNotes: number | null;
-    }
-  | {
-      readonly kind: "dream.page.remove-note";
-      readonly requestId: string;
-      readonly noteId: string;
-    };
-
-/** Every message this document accepts, as one closed union. */
-export type DreamPageInboundMessage =
-  | {
-      readonly kind: "dream.page.binding";
-      readonly scope: DreamPageScope | null;
-      readonly reason?: string;
-    }
-  | {
-      readonly kind: "dream.page.reading";
-      readonly requestId: string;
-      readonly scope: DreamPageScope;
-      readonly result: DreamPageReadingValue;
-    }
-  | {
-      readonly kind: "dream.page.written";
-      readonly requestId: string;
-      readonly scope: DreamPageScope;
-      readonly result: DreamPageWriteValue;
-    }
-  | {
-      readonly kind: "dream.page.failed";
-      readonly requestId: string;
-      readonly scope: DreamPageScope | null;
-      readonly failure: DreamFailureView;
-    };
+export { readDreamPageMessage } from "./dream-page-messages.js";
+export type {
+  DreamPageInboundMessage,
+  DreamPagePort,
+  DreamPageReading,
+  DreamPageReadingValue,
+  DreamPageRequestMessage,
+  DreamPageScope,
+  DreamPageStartedRun,
+  DreamPageWriteValue,
+} from "./dream-page-messages.js";
 
 /* ------------------------------------------------------------------------- */
 /* The channel                                                               */
 /* ------------------------------------------------------------------------- */
-
-/** The panel channel this page needs: one send, one subscription. */
-export interface DreamPagePort {
-  /** Hand one request to the extension host. */
-  post(message: DreamPageRequestMessage): void;
-  /**
-   * Listen for the host's statements and answers.
-   *
-   * @param listener called once per message that reaches the document
-   * @returns a function that stops the listening
-   */
-  subscribe(listener: (message: unknown) => void): () => void;
-}
 
 /**
  * The panel's own channel.
@@ -192,309 +132,6 @@ export function createWebviewDreamPagePort(): DreamPagePort {
       };
     },
   };
-}
-
-/* ------------------------------------------------------------------------- */
-/* Reading the host's frames                                                 */
-/* ------------------------------------------------------------------------- */
-
-/** @param value any value @returns whether it is a plain record */
-function readRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-/** @param value any value @returns the non-blank string, or `null` */
-function readText(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
-}
-
-/** @param value any value @returns the finite number, or `null` */
-function readFiniteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-/** @param value any value @returns the pair, or `null` when it is not one */
-function readScope(value: unknown): DreamPageScope | null {
-  const record = readRecord(value);
-
-  if (record === null) return null;
-
-  const agentId = readText(record["agentId"]);
-  const conversationId = readText(record["conversationId"]);
-
-  return agentId === null || conversationId === null ? null : { agentId, conversationId };
-}
-
-/** @param value any value @returns the switches record, or `null` */
-function readSwitches(value: unknown): Record<string, boolean> | null {
-  const record = readRecord(value);
-
-  if (record === null) return null;
-
-  const switches: Record<string, boolean> = {};
-
-  for (const [key, on] of Object.entries(record)) {
-    if (typeof on !== "boolean") return null;
-
-    switches[key] = on;
-  }
-
-  return switches;
-}
-
-/** @param value any value @returns the status reading, or `null` */
-function readStatusView(value: unknown): DreamStatusView | null {
-  const record = readRecord(value);
-
-  if (record === null) return null;
-
-  const enabled = record["enabled"];
-  const nextEligibleAt = record["nextEligibleAt"];
-  const runningRaw = record["running"];
-  const lastRunRaw = record["lastRun"];
-
-  if (typeof enabled !== "boolean" || nextEligibleAt === undefined) return null;
-  if (runningRaw === undefined || lastRunRaw === undefined) return null;
-  if (nextEligibleAt !== null && typeof nextEligibleAt !== "string") return null;
-
-  let running: DreamStatusView["running"] = null;
-
-  if (runningRaw !== null) {
-    const run = readRecord(runningRaw);
-
-    if (run === null) return null;
-
-    const runId = readText(run["runId"]);
-    const startedAt = readFiniteNumber(run["startedAt"]);
-    const spentTokens = readFiniteNumber(run["spentTokens"]);
-    const budgetTokens = readFiniteNumber(run["budgetTokens"]);
-    const tier = run["tier"];
-
-    if (runId === null || startedAt === null || spentTokens === null) return null;
-    if (budgetTokens === null || (tier !== null && typeof tier !== "string")) return null;
-
-    running = { runId, startedAt, spentTokens, budgetTokens, tier: tier === null ? null : tier };
-  }
-
-  let lastRun: DreamStatusView["lastRun"] = null;
-
-  if (lastRunRaw !== null) {
-    const last = readRecord(lastRunRaw);
-
-    if (last === null) return null;
-
-    const runId = readText(last["runId"]);
-    const status = readText(last["status"]);
-    const triggerSource = readText(last["triggerSource"]);
-    const startedAt = readFiniteNumber(last["startedAt"]);
-    const endedAt = last["endedAt"];
-
-    if (runId === null || status === null || triggerSource === null || startedAt === null)
-      return null;
-    if (endedAt !== null && readFiniteNumber(endedAt) === null) return null;
-
-    lastRun = {
-      runId,
-      status,
-      triggerSource,
-      startedAt,
-      endedAt: endedAt === null ? null : readFiniteNumber(endedAt),
-    };
-  }
-
-  return { enabled, running, nextEligibleAt, lastRun };
-}
-
-/** @param value any value @returns the settings reading, or `null` */
-function readSettingsView(value: unknown): DreamSettingsView | null {
-  const record = readRecord(value);
-
-  if (record === null) return null;
-
-  const enabled = record["enabled"];
-  const maxPerRun = readFiniteNumber(record["maxPerRun"]);
-  const tiers = readSwitches(record["tiers"]);
-
-  return typeof enabled === "boolean" && maxPerRun !== null && tiers !== null
-    ? { enabled, maxPerRun, tiers }
-    : null;
-}
-
-/** @param value any value @returns the note row, or `null` */
-function readNoteView(value: unknown): DreamNoteView | null {
-  const record = readRecord(value);
-
-  if (record === null) return null;
-
-  const id = readText(record["id"]);
-  const text = record["text"];
-  const author = readText(record["author"]);
-  const createdAt = readFiniteNumber(record["createdAt"]);
-  const lastOutcome = record["lastOutcome"];
-
-  if (id === null || typeof text !== "string" || author === null || createdAt === null) return null;
-  if (lastOutcome !== undefined && lastOutcome !== null && typeof lastOutcome !== "string") {
-    return null;
-  }
-
-  return {
-    id,
-    text,
-    author,
-    createdAt,
-    lastOutcome: lastOutcome === undefined || lastOutcome === null ? null : lastOutcome,
-  };
-}
-
-/** @param value any value @returns the note rows, or `null` */
-function readNoteViews(value: unknown): readonly DreamNoteView[] | null {
-  if (!Array.isArray(value)) return null;
-
-  const rows: DreamNoteView[] = [];
-
-  for (const entry of value) {
-    const row = readNoteView(entry);
-
-    if (row === null) return null;
-
-    rows.push(row);
-  }
-
-  return rows;
-}
-
-/** The failure classes the page branches on. */
-const FAILURE_KINDS: readonly DreamFailureKind[] = [
-  "refused",
-  "transport",
-  "permission",
-  "engine",
-  "invalid",
-  "malformed",
-];
-
-/** @param value any value @returns the failure, or `null` */
-function readFailure(value: unknown): DreamFailureView | null {
-  const record = readRecord(value);
-
-  if (record === null) return null;
-
-  const kind = record["kind"];
-  const message = record["message"];
-  const engineText = record["engineText"];
-
-  if (typeof kind !== "string" || !FAILURE_KINDS.includes(kind as DreamFailureKind)) return null;
-  if (typeof message !== "string") return null;
-  if (engineText !== null && typeof engineText !== "string") return null;
-
-  return { kind: kind as DreamFailureKind, message, engineText: engineText ?? null };
-}
-
-/** @param value any value @returns the reading value, or `null` */
-function readReadingValue(value: unknown): DreamPageReadingValue | null {
-  const record = readRecord(value);
-
-  if (record === null) return null;
-
-  if (record["reading"] === "status") {
-    const reading = readStatusView(record["value"]);
-
-    return reading === null ? null : { reading: "status", value: reading };
-  }
-
-  if (record["reading"] === "settings") {
-    const reading = readSettingsView(record["value"]);
-
-    return reading === null ? null : { reading: "settings", value: reading };
-  }
-
-  if (record["reading"] !== "notes") return null;
-
-  const notes = readNoteViews(record["notes"]);
-
-  return notes === null ? null : { reading: "notes", notes };
-}
-
-/** @param value any value @returns the write value, or `null` */
-function readWriteValue(value: unknown): DreamPageWriteValue | null {
-  const record = readRecord(value);
-
-  if (record === null) return null;
-
-  if (record["write"] === "settings") {
-    const reading = readSettingsView(record["value"]);
-
-    return reading === null ? null : { write: "settings", value: reading };
-  }
-
-  if (record["write"] === "note-added") {
-    const note = readNoteView(record["note"]);
-
-    return note === null ? null : { write: "note-added", note };
-  }
-
-  if (record["write"] !== "note-removed") return null;
-
-  const deleted = record["deleted"];
-
-  return typeof deleted === "boolean" ? { write: "note-removed", deleted } : null;
-}
-
-/**
- * Narrow one window message to a statement or an answer this page may apply.
- *
- * @param raw whatever reached the listener, unvalidated
- * @returns the message, or `null` when this message is not one of the family
- */
-export function readDreamPageMessage(raw: unknown): DreamPageInboundMessage | null {
-  const record = readRecord(raw);
-
-  if (record === null) return null;
-
-  const kind = record["kind"];
-
-  if (kind === "dream.page.binding") {
-    const reason = record["reason"];
-
-    if (reason !== undefined && typeof reason !== "string") return null;
-
-    if (record["scope"] === null) {
-      return reason === undefined
-        ? { kind: "dream.page.binding", scope: null }
-        : { kind: "dream.page.binding", scope: null, reason };
-    }
-
-    const scope = readScope(record["scope"]);
-
-    return scope === null ? null : { kind: "dream.page.binding", scope };
-  }
-
-  const requestId = readText(record["requestId"]);
-
-  if (requestId === null) return null;
-
-  if (kind === "dream.page.reading") {
-    const scope = readScope(record["scope"]);
-    const result = readReadingValue(record["result"]);
-
-    return scope === null || result === null ? null : { kind, requestId, scope, result };
-  }
-
-  if (kind === "dream.page.written") {
-    const scope = readScope(record["scope"]);
-    const result = readWriteValue(record["result"]);
-
-    return scope === null || result === null ? null : { kind, requestId, scope, result };
-  }
-
-  if (kind !== "dream.page.failed") return null;
-
-  const failure = readFailure(record["failure"]);
-  const scope = record["scope"] === null ? null : readScope(record["scope"]);
-
-  return failure === null ? null : { kind, requestId, scope, failure };
 }
 
 /* ------------------------------------------------------------------------- */
@@ -828,6 +465,41 @@ export function DreamPageContainer({ port }: DreamPageContainerProps): ReactElem
           if (message.result.write !== "note-removed") return null;
 
           return { ok: true, value: { deleted: message.result.deleted } };
+        });
+      },
+
+      clearNotes: async (): Promise<DreamOutcome<{ readonly cleared: number }>> => {
+        const answer = await ask({
+          kind: "dream.page.clear-notes",
+          requestId: nextId(sequence, "clear-notes"),
+        });
+
+        return outcomeOf(answer, unavailable(), (message) => {
+          const failure = failureIn(message);
+
+          if (failure !== null) return { ok: false, failure };
+          if (message.kind !== "dream.page.written") return null;
+          if (message.result.write !== "notes-cleared") return null;
+
+          return { ok: true, value: { cleared: message.result.cleared } };
+        });
+      },
+
+      runNow: async (budgetTokens): Promise<DreamOutcome<DreamRunReceipt>> => {
+        const answer = await ask({
+          kind: "dream.page.run",
+          requestId: nextId(sequence, "run"),
+          budgetTokens,
+        });
+
+        return outcomeOf(answer, unavailable(), (message) => {
+          const failure = failureIn(message);
+
+          if (failure !== null) return { ok: false, failure };
+          if (message.kind !== "dream.page.written") return null;
+          if (message.result.write !== "run") return null;
+
+          return { ok: true, value: message.result.value };
         });
       },
     };

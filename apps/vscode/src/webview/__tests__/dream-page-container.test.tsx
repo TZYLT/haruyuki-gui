@@ -138,6 +138,30 @@ function failedAnswer(
   };
 }
 
+/** One started-run answer for the request that names it. */
+function runAnswer(
+  requestId: string,
+  scope: DreamPageScope,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    kind: "dream.page.written",
+    requestId,
+    scope,
+    result: {
+      write: "run",
+      value: {
+        started: true,
+        runId: "run-9",
+        status: statusValue(),
+        notes: [],
+        readBackFailures: [],
+        ...overrides,
+      },
+    },
+  };
+}
+
 /** State one pair and wait for the three reads its mount posts. */
 async function statePair(channel: RecordingPort, scope: DreamPageScope): Promise<void> {
   await act(async () => {
@@ -373,6 +397,219 @@ describe("a dream page with a stated pair", () => {
   });
 });
 
+describe("the manual run in a panel", () => {
+  /** The id of the latest run request, or a failure when none was posted. */
+  function runIdOf(channel: RecordingPort): string {
+    const found = [...channel.posted]
+      .reverse()
+      .find((message) => message.kind === "dream.page.run");
+
+    if (found === undefined) throw new Error("no run request was posted");
+
+    return found.requestId;
+  }
+
+  /** How many reads this document has posted so far. */
+  function readCount(channel: RecordingPort): number {
+    return channel.posted.filter((message) => message.kind === "dream.page.read").length;
+  }
+
+  it("draws the readings that followed the launch instead of asking again", async () => {
+    const channel = recordingPort();
+
+    render(<DreamPageContainer port={channel.port} />);
+
+    await settlePair(channel, PAIR);
+
+    const readsBefore = readCount(channel);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByTestId("dream-run-now"));
+
+    const requestId = runIdOf(channel);
+    const running = statusValue({
+      running: {
+        runId: "run-9",
+        startedAt: 1,
+        spentTokens: 10,
+        budgetTokens: 5_000,
+        tier: null,
+      },
+    });
+
+    await act(async () => {
+      channel.deliver(runAnswer(requestId, PAIR, { status: running }));
+    });
+
+    expect(await screen.findByText("The run started.")).toBeDefined();
+    // The budget on screen is the status reading's, not the number typed anywhere.
+    expect(await screen.findByText("10 / 5000")).toBeDefined();
+    // The receipt carried both readings, so the page needs no further read.
+    expect(readCount(channel)).toBe(readsBefore);
+  });
+
+  it("carries the typed budget on the run request", async () => {
+    const channel = recordingPort();
+
+    render(<DreamPageContainer port={channel.port} />);
+
+    await settlePair(channel, PAIR);
+    await screen.findByLabelText("Budget for this run (tokens, optional)");
+
+    const budget = screen.getByLabelText(
+      "Budget for this run (tokens, optional)",
+    ) as HTMLInputElement;
+    const user = userEvent.setup();
+
+    await user.type(budget, "40000");
+    await user.click(screen.getByTestId("dream-run-now"));
+
+    const posted = [...channel.posted]
+      .reverse()
+      .find((message) => message.kind === "dream.page.run");
+
+    expect(posted?.kind === "dream.page.run" ? posted.budgetTokens : null).toBe(40_000);
+  });
+
+  it("draws a declined launch as a refusal and changes no reading", async () => {
+    const channel = recordingPort();
+
+    render(<DreamPageContainer port={channel.port} />);
+
+    await settlePair(channel, PAIR);
+
+    const readsBefore = readCount(channel);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByTestId("dream-run-now"));
+
+    await act(async () => {
+      channel.deliver({
+        kind: "dream.page.failed",
+        requestId: runIdOf(channel),
+        scope: PAIR,
+        failure: {
+          kind: "refused",
+          message: "The engine declined the dream run.",
+          engineText: "dream is disabled for this agent",
+        },
+      });
+    });
+
+    expect(await screen.findByText("The engine declined this run; no run started.")).toBeDefined();
+    expect(screen.getByText("dream is disabled for this agent")).toBeDefined();
+    // A decline changed nothing, so the page asks the engine nothing further.
+    expect(readCount(channel)).toBe(readsBefore);
+  });
+
+  it("drops a run answer that belongs to the pair the document left", async () => {
+    const channel = recordingPort();
+
+    render(<DreamPageContainer port={channel.port} />);
+
+    await settlePair(channel, PAIR);
+
+    const user = userEvent.setup();
+
+    await user.click(screen.getByTestId("dream-run-now"));
+
+    const requestId = runIdOf(channel);
+
+    await statePair(channel, OTHER);
+
+    await act(async () => {
+      channel.deliver(runAnswer(requestId, PAIR));
+    });
+
+    expect(screen.queryByText("The run started.")).toBeNull();
+  });
+});
+
+describe("clearing the queue in a panel", () => {
+  it("posts one clear and draws the empty queue only after the read", async () => {
+    const channel = recordingPort();
+
+    render(<DreamPageContainer port={channel.port} />);
+
+    await settlePair(channel, PAIR, { notes: [noteRow()] });
+    await screen.findByText("remember");
+
+    const user = userEvent.setup();
+
+    await user.click(screen.getByTestId("dream-notes-clear"));
+
+    const cleared = [...channel.posted]
+      .reverse()
+      .find((message) => message.kind === "dream.page.clear-notes");
+
+    expect(cleared).toBeDefined();
+
+    if (cleared === undefined) return;
+
+    await act(async () => {
+      channel.deliver({
+        kind: "dream.page.written",
+        requestId: cleared.requestId,
+        scope: PAIR,
+        result: { write: "notes-cleared", cleared: 1 },
+      });
+    });
+
+    // The answer only proves the host's read; the document reads again itself.
+    await vi.waitFor(() => {
+      expect(channel.posted.filter((message) => message.kind === "dream.page.read").length).toBe(4);
+    });
+
+    await act(async () => {
+      channel.deliver(
+        readingAnswer(readId(channel, "notes"), PAIR, { reading: "notes", notes: [] }),
+      );
+    });
+
+    expect(await screen.findByText("No notes queued")).toBeDefined();
+  });
+
+  it("keeps the list the engine reports when the clear is refused", async () => {
+    const channel = recordingPort();
+
+    render(<DreamPageContainer port={channel.port} />);
+
+    await settlePair(channel, PAIR, { notes: [noteRow()] });
+    await screen.findByText("remember");
+
+    const user = userEvent.setup();
+
+    await user.click(screen.getByTestId("dream-notes-clear"));
+
+    const cleared = [...channel.posted]
+      .reverse()
+      .find((message) => message.kind === "dream.page.clear-notes");
+
+    if (cleared === undefined) throw new Error("no clear request was posted");
+
+    await act(async () => {
+      channel.deliver(failedAnswer(cleared.requestId, PAIR, "the queue rewrite failed"));
+    });
+
+    await vi.waitFor(() => {
+      expect(channel.posted.filter((message) => message.kind === "dream.page.read").length).toBe(4);
+    });
+
+    await act(async () => {
+      channel.deliver(
+        readingAnswer(readId(channel, "notes"), PAIR, {
+          reading: "notes",
+          notes: [noteRow({ text: "still queued" })],
+        }),
+      );
+    });
+
+    expect(await screen.findByText("The notes could not be cleared.")).toBeDefined();
+    expect(await screen.findByText("still queued")).toBeDefined();
+    expect(screen.queryByText("No notes queued")).toBeNull();
+  });
+});
+
 describe("what this document accepts", () => {
   it("narrows a binding statement and refuses a malformed one", () => {
     expect(readDreamPageMessage({ kind: "dream.page.binding", scope: PAIR })).toEqual({
@@ -392,5 +629,33 @@ describe("what this document accepts", () => {
     );
 
     expect(message).toMatchObject({ kind: "dream.page.failed", failure: { kind: "engine" } });
+  });
+
+  it("narrows a started-run answer and refuses one without its readings", () => {
+    expect(readDreamPageMessage(runAnswer("run-1", PAIR))).toMatchObject({
+      kind: "dream.page.written",
+      requestId: "run-1",
+      result: { write: "run", value: { started: true, readBackFailures: [] } },
+    });
+
+    // A started run without its follow-up readings is not the shape the host
+    // answers, so the document refuses it rather than drawing it half-read.
+    expect(
+      readDreamPageMessage({
+        kind: "dream.page.written",
+        requestId: "run-1",
+        scope: PAIR,
+        result: { write: "run", value: { started: true } },
+      }),
+    ).toBeNull();
+
+    expect(
+      readDreamPageMessage({
+        kind: "dream.page.written",
+        requestId: "clear-1",
+        scope: PAIR,
+        result: { write: "notes-cleared", cleared: 2 },
+      }),
+    ).toMatchObject({ kind: "dream.page.written", result: { write: "notes-cleared", cleared: 2 } });
   });
 });

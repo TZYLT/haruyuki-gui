@@ -12,22 +12,26 @@
  * a second place that decides whose dream state is on screen. A panel with no
  * confirmed pair answers a failure without sending anything.
  *
- * The six capability names come from core's frozen table, which is also where
- * the note text validator, the settings patch validator and the queue bound
- * live: the capability gate refuses a shell tree that spells a wire name.
+ * The eight capability names come from core's frozen table, which is also where
+ * the note text validator, the settings patch validator, the run budget validator
+ * and the queue bound live: the capability gate refuses a shell tree that spells
+ * a wire name.
  *
  * A write is answered by a read of the same source. A settings write's own
  * answer is a receipt; only the read that follows it says whether the written
  * values are what the engine now reports, so a readback that disagrees is a
  * failed save rather than an applied one. The two queue writes are confirmed
- * the same way against the queue read that follows them.
+ * the same way against the queue read that follows them, and the whole-queue
+ * clear is confirmed by a read that must report an empty queue.
  *
- * The manual run is deliberately absent: its request is the one dream command
- * this build's contract does not register as a capability yet, and a verb that
- * named a channel nobody has would be a button that fails on press. The page's
- * own contract turns an absent verb into "This host does not provide a manual
- * dream run", which is the true state; when the request is registered, the verb
- * and its readback are added here together.
+ * The manual run is the one dream request whose receipt is not its state. A
+ * `started: false` answer is a refusal -- a successful reply that launched
+ * nothing -- and it never becomes a success here. A started run is followed by a
+ * status read and a queue read; those readings travel with the receipt, and a
+ * read that did not land is named beside a run that really did start rather than
+ * being guessed at or turning the launch into a failure. The request's budget is
+ * validated before anything is sent, and an out-of-bounds number is refused
+ * instead of clamped.
  *
  * An answer is posted even when the request failed, because a page that asked
  * and heard nothing cannot tell "still working" from "there is no engine"; the
@@ -35,6 +39,12 @@
  * has nobody to answer, so it is logged only. A released page hears nothing:
  * the panel's own lifetime owns the inbound subscription, and the same disposal
  * releases this link.
+ *
+ * Every answer carries the pair it was read for. A panel whose binding moved
+ * while a request was in flight still receives that answer stamped with the old
+ * pair, and the document drops it; this module never re-reads the binding to
+ * restamp an answer, because that would hand one Agent's queue to another's
+ * heading.
  */
 
 import {
@@ -45,11 +55,9 @@ import {
   validateDreamNoteText,
   validateDreamSettingsPatch,
   type CommandCall,
-  type CommandErrorCode,
   type CommandReply,
 } from "@haruyuki/core";
 import type {
-  DreamFailureKind,
   DreamFailureView,
   DreamNoteView,
   DreamSettingsPatch,
@@ -58,17 +66,28 @@ import type {
 } from "@haruyuki/ui";
 
 import type { TrustedBinding } from "./command-path.js";
+import type { DreamRunStartedView } from "./dream-page-command.js";
+import { clearDreamNotes, sendDreamCommand, startDreamRun } from "./dream-page-command.js";
+import {
+  UNREADABLE_ANSWER_SENTENCE,
+  failureViewOf,
+  noteViewOf,
+  notesViewOf,
+  readPatch,
+  readText,
+  refusalOf,
+  settingsAgree,
+  settingsViewOf,
+  statusViewOf,
+  type DreamPageScope,
+} from "./dream-page-codec.js";
 
-/** The two ids a dream request is scoped by; carried on answers, never requests. */
-export interface DreamPageScope {
-  readonly agentId: string;
-  readonly conversationId: string;
-}
+export type { DreamPageScope } from "./dream-page-codec.js";
 
 /** The three readings this page may ask for. */
 export type DreamPageReading = "status" | "settings" | "notes";
 
-/** Webview to host: read one reading, or write one of the three writes. */
+/** Webview to host: read one reading, or one of the four writes. */
 export type DreamPageRequestMessage =
   | {
       readonly kind: "dream.page.read";
@@ -91,6 +110,16 @@ export type DreamPageRequestMessage =
       readonly kind: "dream.page.remove-note";
       readonly requestId: string;
       readonly noteId: string;
+    }
+  | {
+      readonly kind: "dream.page.clear-notes";
+      readonly requestId: string;
+    }
+  | {
+      readonly kind: "dream.page.run";
+      readonly requestId: string;
+      /** A one-run override, or `null` for the engine's own budget. */
+      readonly budgetTokens: number | null;
     };
 
 /** One finished read, in the shape the body draws. */
@@ -103,7 +132,9 @@ export type DreamPageReadingValue =
 export type DreamPageWriteValue =
   | { readonly write: "settings"; readonly value: DreamSettingsView }
   | { readonly write: "note-added"; readonly note: DreamNoteView }
-  | { readonly write: "note-removed"; readonly deleted: boolean };
+  | { readonly write: "note-removed"; readonly deleted: boolean }
+  | { readonly write: "notes-cleared"; readonly cleared: number }
+  | { readonly write: "run"; readonly value: DreamRunStartedView };
 
 /** Every answer this host posts, as one closed union. */
 export type DreamPageAnswerMessage =
@@ -167,15 +198,6 @@ const NO_BINDING_WRITE = "This dream page has no confirmed conversation, so noth
 /** A frame whose request id is readable but whose rest is not. */
 const UNREADABLE_REQUEST = "The dream request could not be read.";
 
-/** An answer where the command layer reported acceptance but owed a reply. */
-const NO_ANSWER = "The dream command reported acceptance where an answer was owed.";
-
-/** A reply that is not the envelope every dream capability answers with. */
-const UNREADABLE_ANSWER = "The dream answer could not be read.";
-
-/** The engine declined a request it understood. */
-const REFUSED_ANSWER = "The engine declined the dream request.";
-
 /** A successful reply whose payload is `null`: this scope has no dream port. */
 const NO_PORT: Readonly<Record<DreamPageReading, string>> = {
   status: "This agent has no dream status to read.",
@@ -196,277 +218,10 @@ const NOTE_NOT_LISTED = "The queue answered the append, but its own read does no
 const REMOVAL_READ_BACK_FAILED = "The removal was answered, but the queue could not be read back.";
 const NOTE_STILL_LISTED = "The queue answered the removal, but its own read still lists the note.";
 
-/** @param value any value @returns whether it is a plain record */
-function readRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-/** @param value any value @returns the non-blank string, or `null` */
-function readText(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
-}
-
-/** @param value any value @returns the finite number, or `null` */
-function readFiniteNumber(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
 /** @param value any value @returns whether it is one of the three readings */
 function readRequestedReading(value: unknown): DreamPageReading | null {
   return value === "status" || value === "settings" || value === "notes" ? value : null;
 }
-
-/** @param value any value @returns a record whose values are all booleans, or `null` */
-function readSwitches(value: unknown): Record<string, boolean> | null {
-  const record = readRecord(value);
-
-  if (record === null) return null;
-
-  const switches: Record<string, boolean> = {};
-
-  for (const [key, on] of Object.entries(record)) {
-    if (typeof on !== "boolean") return null;
-
-    switches[key] = on;
-  }
-
-  return switches;
-}
-
-/** Read one value as the settings patch the page drew; the bounds are the validator's. */
-function readPatch(value: unknown): DreamSettingsPatch | null {
-  const record = readRecord(value);
-
-  if (record === null) return null;
-
-  const enabled = record["enabled"];
-  const maxPerRun = readFiniteNumber(record["maxPerRun"]);
-  const tiers = readSwitches(record["tiers"]);
-
-  return typeof enabled === "boolean" && maxPerRun !== null && tiers !== null
-    ? { enabled, maxPerRun, tiers }
-    : null;
-}
-
-/** @param value the decoded block @returns the row, or `null` when unreadable */
-function runningViewOf(value: unknown): DreamStatusView["running"] {
-  const record = readRecord(value);
-
-  if (record === null) return null;
-
-  const runId = readText(record["runId"]);
-  const startedAt = readFiniteNumber(record["startedAt"]);
-  const spentTokens = readFiniteNumber(record["spentTokens"]);
-  const budgetTokens = readFiniteNumber(record["budgetTokens"]);
-  const tier = record["tier"];
-
-  if (runId === null || startedAt === null || spentTokens === null || budgetTokens === null) {
-    return null;
-  }
-  if (tier !== null && typeof tier !== "string") return null;
-
-  return { runId, startedAt, spentTokens, budgetTokens, tier: tier === null ? null : tier };
-}
-
-/** @param value the decoded block @returns the row, or `null` when unreadable */
-function lastRunViewOf(value: unknown): DreamStatusView["lastRun"] {
-  const record = readRecord(value);
-
-  if (record === null) return null;
-
-  const runId = readText(record["runId"]);
-  const status = readText(record["status"]);
-  const triggerSource = readText(record["triggerSource"]);
-  const startedAt = readFiniteNumber(record["startedAt"]);
-  const endedAt = record["endedAt"];
-
-  if (runId === null || status === null || triggerSource === null || startedAt === null)
-    return null;
-  if (endedAt !== null && readFiniteNumber(endedAt) === null) return null;
-
-  return {
-    runId,
-    status,
-    triggerSource,
-    startedAt,
-    endedAt: endedAt === null ? null : readFiniteNumber(endedAt),
-  };
-}
-
-/** @param value the `status` payload @returns the reading, or `null` when unreadable */
-function statusViewOf(value: unknown): DreamStatusView | null {
-  const record = readRecord(value);
-
-  if (record === null) return null;
-
-  const enabled = record["enabled"];
-  const nextEligibleAt = record["nextEligibleAt"];
-  const runningRaw = record["running"];
-  const lastRunRaw = record["lastRun"];
-
-  if (typeof enabled !== "boolean" || nextEligibleAt === undefined) return null;
-  if (runningRaw === undefined || lastRunRaw === undefined) return null;
-  if (nextEligibleAt !== null && typeof nextEligibleAt !== "string") return null;
-
-  let running: DreamStatusView["running"] = null;
-
-  if (runningRaw !== null) {
-    running = runningViewOf(runningRaw);
-
-    if (running === null) return null;
-  }
-
-  let lastRun: DreamStatusView["lastRun"] = null;
-
-  if (lastRunRaw !== null) {
-    lastRun = lastRunViewOf(lastRunRaw);
-
-    if (lastRun === null) return null;
-  }
-
-  return { enabled, running, nextEligibleAt, lastRun };
-}
-
-/** @param value the `settings` payload @returns the reading, or `null` when unreadable */
-function settingsViewOf(value: unknown): DreamSettingsView | null {
-  const record = readRecord(value);
-
-  if (record === null) return null;
-
-  const enabled = record["enabled"];
-  const maxPerRun = readFiniteNumber(record["maxPerRun"]);
-  const tiers = readSwitches(record["tiers"]);
-
-  return typeof enabled === "boolean" && maxPerRun !== null && tiers !== null
-    ? { enabled, maxPerRun, tiers }
-    : null;
-}
-
-/** @param value the decoded note @returns the row, or `null` when unreadable */
-function noteViewOf(value: unknown): DreamNoteView | null {
-  const record = readRecord(value);
-
-  if (record === null) return null;
-
-  const id = readText(record["id"]);
-  const text = record["text"];
-  const author = readText(record["author"]);
-  const createdAt = readFiniteNumber(record["createdAt"]);
-  const lastOutcome = record["lastOutcome"];
-
-  if (id === null || typeof text !== "string" || author === null || createdAt === null) return null;
-  if (lastOutcome !== undefined && lastOutcome !== null && typeof lastOutcome !== "string") {
-    return null;
-  }
-
-  return {
-    id,
-    text,
-    author,
-    createdAt,
-    lastOutcome: lastOutcome === undefined || lastOutcome === null ? null : lastOutcome,
-  };
-}
-
-/**
- * Read the queue payload as the page's rows. An empty list is a measured "no
- * notes queued", not a missing reading; only an unreadable list is `null`.
- */
-function notesViewOf(value: unknown): readonly DreamNoteView[] | null {
-  if (!Array.isArray(value)) return null;
-
-  const rows: DreamNoteView[] = [];
-
-  for (const entry of value) {
-    const row = noteViewOf(entry);
-
-    if (row === null) return null;
-
-    rows.push(row);
-  }
-
-  return rows;
-}
-
-/**
- * Classify one command-layer code as the page's failure class. A capability
- * this build does not offer is a build problem, not a lost link.
- */
-function kindOfCommandCode(code: CommandErrorCode): DreamFailureKind {
-  switch (code) {
-    case "REJECTED":
-      return "refused";
-    case "AUTH_FAILED":
-      return "permission";
-    case "MALFORMED_RESPONSE":
-      return "malformed";
-    case "COMMAND_SCOPE_REQUIRED":
-    case "COMMAND_BAD_PAYLOAD":
-      return "invalid";
-    case "COMMAND_UNKNOWN_CAPABILITY":
-    case "COMMAND_CAPABILITY_UNAVAILABLE":
-    case "UNKNOWN_COMMAND":
-      return "engine";
-    case "COMMAND_CHANNEL_UNAVAILABLE":
-    case "NOT_CONNECTED":
-    case "SEND_FAILED":
-    case "TIMEOUT":
-      return "transport";
-  }
-}
-
-/** @param kind the page's class @param message a sentence @returns the failure */
-function failureViewOf(
-  kind: DreamFailureKind,
-  message: string,
-  engineText: string | null = null,
-): DreamFailureView {
-  return { kind, message, engineText };
-}
-
-/** @param reply the failed reply @returns the failure the page draws */
-function replyFailureOf(reply: Extract<CommandReply, { readonly ok: false }>): DreamFailureView {
-  return failureViewOf(
-    kindOfCommandCode(reply.code),
-    reply.detail ?? "The dream command was refused.",
-    reply.engineText ?? null,
-  );
-}
-
-/** One capability answer, read: its record, success flag and engine sentence. */
-interface DreamEnvelope {
-  readonly record: Record<string, unknown>;
-  readonly success: boolean;
-  /** The engine's own sentence when it wrote one. */
-  readonly error: string | null;
-}
-
-/** @param data the command's decoded answer @returns the envelope, or `null` */
-function envelopeOf(data: unknown): DreamEnvelope | null {
-  const record = readRecord(data);
-
-  if (record === null) return null;
-
-  const success = record["success"];
-  const error = record["error"];
-
-  if (typeof success !== "boolean") return null;
-  if (error !== undefined && error !== null && typeof error !== "string") return null;
-
-  return { record, success, error: error === null || error === undefined ? null : error };
-}
-
-/** @param envelope the answer @returns the failure the page draws */
-function refusalOf(envelope: DreamEnvelope): DreamFailureView {
-  return failureViewOf("refused", REFUSED_ANSWER, envelope.error);
-}
-
-/** One command's envelope, or the failure the page draws. */
-type Sent =
-  | { readonly ok: true; readonly envelope: DreamEnvelope }
-  | { readonly ok: false; readonly failure: DreamFailureView };
 
 /**
  * Read one payload as the reading the page draws.
@@ -503,6 +258,9 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
   /** `true` after disposal, so a late answer posts nowhere. */
   let closed = false;
 
+  /** The command port both single-round-trip requests and the two writes use. */
+  const port = { invoke: deps.invoke, log: deps.log };
+
   /** The pair this link answers for, or `null` before the host has one. */
   function scopeOf(): DreamPageScope | null {
     const binding = deps.binding();
@@ -533,46 +291,6 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
     post({ kind: "dream.page.failed", requestId, scope, failure });
   }
 
-  /**
-   * Send one dream capability and read its envelope, or the failure. The
-   * command layer forwards the capability and body verbatim and adds the runtime
-   * scope here; acceptance where a reply was owed is malformed.
-   */
-  async function send(
-    capability: string,
-    body: Record<string, unknown>,
-    scope: DreamPageScope,
-  ): Promise<Sent> {
-    let reply: CommandReply;
-
-    try {
-      reply = await deps.invoke({
-        capability,
-        body,
-        runtime: { agent_id: scope.agentId, conversation_id: scope.conversationId },
-      });
-    } catch {
-      return {
-        ok: false,
-        failure: failureViewOf(
-          "transport",
-          "The dream request could not be delivered to the engine.",
-        ),
-      };
-    }
-
-    if (!reply.ok) return { ok: false, failure: replyFailureOf(reply) };
-    if (reply.completion !== "answered") {
-      return { ok: false, failure: failureViewOf("malformed", NO_ANSWER) };
-    }
-
-    const envelope = envelopeOf(reply.data);
-
-    return envelope === null
-      ? { ok: false, failure: failureViewOf("malformed", UNREADABLE_ANSWER) }
-      : { ok: true, envelope };
-  }
-
   /** Read one of the page's three readings and answer the document. */
   async function readReading(requestId: string, reading: DreamPageReading): Promise<void> {
     const scope = scopeOf();
@@ -581,7 +299,7 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
       return answerFailure(requestId, null, failureViewOf("transport", NO_BINDING_READ));
     }
 
-    const sent = await send(DREAM_CAPABILITIES[reading], {}, scope);
+    const sent = await sendDreamCommand(port, DREAM_CAPABILITIES[reading], {}, scope);
 
     if (!sent.ok) {
       deps.log("DREAM_PAGE_READ_FAILED", { reading, code: sent.failure.kind });
@@ -605,7 +323,11 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
     const result = readingValueOf(reading, payload);
 
     if (result === null) {
-      return answerFailure(requestId, scope, failureViewOf("malformed", UNREADABLE_ANSWER));
+      return answerFailure(
+        requestId,
+        scope,
+        failureViewOf("malformed", UNREADABLE_ANSWER_SENTENCE),
+      );
     }
 
     post({ kind: "dream.page.reading", requestId, scope, result });
@@ -621,7 +343,7 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
     scope: DreamPageScope,
     patch: DreamSettingsPatch,
   ): Promise<void> {
-    const read = await send(DREAM_CAPABILITIES.settings, {}, scope);
+    const read = await sendDreamCommand(port, DREAM_CAPABILITIES.settings, {}, scope);
 
     if (!read.ok) {
       return answerFailure(requestId, scope, {
@@ -680,7 +402,8 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
 
     // The page speaks about one agent, so a write that omitted its layer would
     // silently change the defaults every agent inherits.
-    const sent = await send(
+    const sent = await sendDreamCommand(
+      port,
       DREAM_CAPABILITIES.setSettings,
       { settings: validated.value, scope: "agent" },
       scope,
@@ -711,7 +434,7 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
     | { readonly ok: true; readonly notes: readonly DreamNoteView[] }
     | { readonly ok: false; readonly failure: DreamFailureView }
   > {
-    const read = await send(DREAM_CAPABILITIES.notes, {}, scope);
+    const read = await sendDreamCommand(port, DREAM_CAPABILITIES.notes, {}, scope);
 
     if (!read.ok) {
       return {
@@ -773,7 +496,12 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
       return answerFailure(requestId, scope, failureViewOf("invalid", DREAM_QUEUE_FULL_SENTENCE));
     }
 
-    const sent = await send(DREAM_CAPABILITIES.appendNote, { text: validated.value }, scope);
+    const sent = await sendDreamCommand(
+      port,
+      DREAM_CAPABILITIES.appendNote,
+      { text: validated.value },
+      scope,
+    );
 
     if (!sent.ok) {
       deps.log("DREAM_PAGE_ADD_NOTE_FAILED", { code: sent.failure.kind });
@@ -788,7 +516,11 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
     const appended = noteViewOf(sent.envelope.record["note"]);
 
     if (appended === null) {
-      return answerFailure(requestId, scope, failureViewOf("malformed", UNREADABLE_ANSWER));
+      return answerFailure(
+        requestId,
+        scope,
+        failureViewOf("malformed", UNREADABLE_ANSWER_SENTENCE),
+      );
     }
 
     const confirmed = await readQueueBack(scope, NOTE_READ_BACK_FAILED);
@@ -832,7 +564,12 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
       );
     }
 
-    const sent = await send(DREAM_CAPABILITIES.removeNote, { note_id: noteId }, scope);
+    const sent = await sendDreamCommand(
+      port,
+      DREAM_CAPABILITIES.removeNote,
+      { note_id: noteId },
+      scope,
+    );
 
     if (!sent.ok) {
       deps.log("DREAM_PAGE_REMOVE_NOTE_FAILED", { code: sent.failure.kind });
@@ -847,7 +584,11 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
     const deleted = sent.envelope.record["deleted"];
 
     if (typeof deleted !== "boolean") {
-      return answerFailure(requestId, scope, failureViewOf("malformed", UNREADABLE_ANSWER));
+      return answerFailure(
+        requestId,
+        scope,
+        failureViewOf("malformed", UNREADABLE_ANSWER_SENTENCE),
+      );
     }
 
     const confirmed = await readQueueBack(scope, REMOVAL_READ_BACK_FAILED);
@@ -867,6 +608,62 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
       requestId,
       scope,
       result: { write: "note-removed", deleted },
+    });
+  }
+
+  /**
+   * Start one manual run and answer the started receipt with its readings.
+   *
+   * The refusal sentence is the engine's own; this module does not paraphrase a
+   * decline into success, and it does not read the state a declined run never
+   * changed.
+   */
+  async function runNow(requestId: string, budgetTokens: number | null): Promise<void> {
+    const scope = scopeOf();
+
+    if (scope === null) {
+      return answerFailure(requestId, null, failureViewOf("transport", NO_BINDING_WRITE));
+    }
+
+    const outcome = await startDreamRun(port, scope, budgetTokens);
+
+    if (outcome.kind === "failed") {
+      return answerFailure(requestId, scope, outcome.failure);
+    }
+
+    post({
+      kind: "dream.page.written",
+      requestId,
+      scope,
+      result: { write: "run", value: outcome.receipt },
+    });
+  }
+
+  /**
+   * Clear the whole queue and answer only after the follow-up read is empty.
+   *
+   * A refused or failed clear answers the failure and leaves the queue where it
+   * was; the page re-reads it, so what is drawn is the engine's queue rather than
+   * this module's assumption.
+   */
+  async function clearNotes(requestId: string): Promise<void> {
+    const scope = scopeOf();
+
+    if (scope === null) {
+      return answerFailure(requestId, null, failureViewOf("transport", NO_BINDING_WRITE));
+    }
+
+    const outcome = await clearDreamNotes(port, scope);
+
+    if (outcome.kind === "failed") {
+      return answerFailure(requestId, scope, outcome.failure);
+    }
+
+    post({
+      kind: "dream.page.written",
+      requestId,
+      scope,
+      result: { write: "notes-cleared", cleared: outcome.cleared },
     });
   }
 
@@ -896,6 +693,11 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
           publishBinding();
         });
 
+  /** @param frame the message @returns the readable request id, or `null` */
+  function requestIdOf(frame: Record<string, unknown>): string | null {
+    return readText(frame["requestId"]);
+  }
+
   return {
     receive(raw: unknown): void {
       if (closed) return;
@@ -905,7 +707,7 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
       if (frame === null) return;
 
       const kind = frame["kind"];
-      const requestId = readText(frame["requestId"]);
+      const requestId = requestIdOf(frame);
 
       if (requestId === null) {
         // Nobody to answer: inventing an id would answer an ask no document made.
@@ -959,6 +761,24 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
         }
 
         void removeNote(requestId, noteId);
+
+        return;
+      }
+
+      if (kind === "dream.page.clear-notes") {
+        void clearNotes(requestId);
+
+        return;
+      }
+
+      if (kind === "dream.page.run") {
+        const budgetTokens = frame["budgetTokens"];
+
+        if (budgetTokens !== null && typeof budgetTokens !== "number") {
+          return answerFailure(requestId, scopeOf(), failureViewOf("invalid", UNREADABLE_REQUEST));
+        }
+
+        void runNow(requestId, budgetTokens);
       }
     },
     publishBinding,
@@ -969,18 +789,9 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
   };
 }
 
-/**
- * Whether a fresh settings read carries the values a write asked for. Only the
- * three knobs the page draws are compared: the resolved snapshot also carries
- * knobs this page never wrote, and comparing those would fail a correct save.
- */
-function settingsAgree(patch: DreamSettingsPatch, reading: DreamSettingsView): boolean {
-  if (reading.enabled !== patch.enabled) return false;
-  if (reading.maxPerRun !== patch.maxPerRun) return false;
-
-  for (const [tier, on] of Object.entries(patch.tiers)) {
-    if (reading.tiers[tier] !== on) return false;
-  }
-
-  return true;
+/** @param value any value @returns whether it is a plain record */
+function readRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 }

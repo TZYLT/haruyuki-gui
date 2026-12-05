@@ -537,6 +537,299 @@ describe("the dream page's queue writes", () => {
   });
 });
 
+describe("the dream page's manual run", () => {
+  /** One engine answer for a run that started. */
+  function startedRun(overrides: Record<string, unknown> = {}): unknown {
+    return { success: true, started: true, runId: "run-1", ...overrides };
+  }
+
+  /** A reply function that answers the run, its status and its queue. */
+  function runReply(): (call: CommandCall) => CommandReply {
+    return (call) => {
+      if (call.capability === DREAM_CAPABILITIES.run) return answered(startedRun());
+      if (call.capability === DREAM_CAPABILITIES.status) return answered(statusAnswer());
+      if (call.capability === DREAM_CAPABILITIES.notes)
+        return answered({ success: true, notes: [] });
+
+      throw new Error(`unexpected capability ${call.capability}`);
+    };
+  }
+
+  it("starts a run with the engine's own budget and answers its readings", async () => {
+    const test = harness({ reply: runReply() });
+
+    test.link.receive({ kind: "dream.page.run", requestId: "run-1", budgetTokens: null });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.calls.map((call) => call.capability)).toEqual([
+      DREAM_CAPABILITIES.run,
+      DREAM_CAPABILITIES.status,
+      DREAM_CAPABILITIES.notes,
+    ]);
+    // No budget asked for: the body says nothing and the engine uses its own.
+    expect(test.calls[0]?.body).toEqual({});
+    expect(last(test)).toMatchObject({
+      kind: "dream.page.written",
+      requestId: "run-1",
+      scope: PAIR,
+      result: {
+        write: "run",
+        value: {
+          started: true,
+          runId: "run-1",
+          status: { enabled: true, running: null, nextEligibleAt: null, lastRun: null },
+          notes: [],
+          readBackFailures: [],
+        },
+      },
+    });
+  });
+
+  it("carries a typed budget on the request instead of dropping it", async () => {
+    const test = harness({ reply: runReply() });
+
+    test.link.receive({ kind: "dream.page.run", requestId: "run-1", budgetTokens: 40_000 });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.calls[0]?.body).toEqual({ budget_tokens: 40_000 });
+  });
+
+  it("refuses an out-of-bounds budget before sending anything", async () => {
+    const test = harness();
+
+    test.link.receive({ kind: "dream.page.run", requestId: "run-1", budgetTokens: 100_001 });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.invoke).not.toHaveBeenCalled();
+    expect(last(test)).toMatchObject({
+      kind: "dream.page.failed",
+      requestId: "run-1",
+      scope: PAIR,
+      failure: {
+        kind: "invalid",
+        message: "A dream run budget may be at most 100000 tokens.",
+      },
+    });
+  });
+
+  it("treats started:false as a refusal carrying the engine's sentence", async () => {
+    const test = harness({
+      reply: () =>
+        answered({ success: true, started: false, reason: "dream is disabled for this agent" }),
+    });
+
+    test.link.receive({ kind: "dream.page.run", requestId: "run-1", budgetTokens: null });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    // The launch reply is a successful answer that started nothing: a refusal,
+    // and the only request sent is the one the engine declined.
+    expect(test.calls.map((call) => call.capability)).toEqual([DREAM_CAPABILITIES.run]);
+    expect(last(test)).toEqual({
+      kind: "dream.page.failed",
+      requestId: "run-1",
+      scope: PAIR,
+      failure: {
+        kind: "refused",
+        message: "The engine declined the dream run.",
+        engineText: "dream is disabled for this agent",
+      },
+    });
+  });
+
+  it("keeps a started run started when a read-back did not land", async () => {
+    const test = harness({
+      reply: (call) => {
+        if (call.capability === DREAM_CAPABILITIES.run) return answered(startedRun());
+        if (call.capability === DREAM_CAPABILITIES.status) {
+          return { ok: false, code: "TIMEOUT", detail: "timed out reading status" };
+        }
+
+        return answered({ success: true, notes: [] });
+      },
+    });
+
+    test.link.receive({ kind: "dream.page.run", requestId: "run-1", budgetTokens: null });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    // The launch really happened, so the receipt stays started; only the reading
+    // that did not arrive is named.
+    expect(last(test)).toMatchObject({
+      kind: "dream.page.written",
+      result: {
+        write: "run",
+        value: {
+          started: true,
+          status: null,
+          readBackFailures: [
+            {
+              kind: "transport",
+              message: "The run started, but its status could not be read back.",
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  it("stamps a run answer with the pair the request started under", async () => {
+    let release: (reply: CommandReply) => void = () => undefined;
+    const slow = new Promise<CommandReply>((resolve) => {
+      release = resolve;
+    });
+    const test = harness();
+
+    test.invoke.mockImplementation(async (call: CommandCall) => {
+      test.calls.push(call);
+
+      if (call.capability === DREAM_CAPABILITIES.run) return slow;
+      if (call.capability === DREAM_CAPABILITIES.status) return answered(statusAnswer());
+
+      return answered({ success: true, notes: [] });
+    });
+
+    test.link.receive({ kind: "dream.page.run", requestId: "run-1", budgetTokens: null });
+
+    // A re-bind while the run is out does not move the answer to the new pair.
+    test.bind({ agentId: "agent-b", conversationId: "other" });
+    release(answered(startedRun()));
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(last(test)).toMatchObject({
+      kind: "dream.page.written",
+      requestId: "run-1",
+      scope: PAIR,
+      result: { write: "run", value: { started: true } },
+    });
+  });
+});
+
+describe("the dream page's whole-queue clear", () => {
+  it("answers the clear only after the queue reads back empty", async () => {
+    const test = harness({
+      reply: (call) =>
+        call.capability === DREAM_CAPABILITIES.clearNotes
+          ? answered({ success: true, cleared: 2 })
+          : answered({ success: true, notes: [] }),
+    });
+
+    test.link.receive({ kind: "dream.page.clear-notes", requestId: "clear-1" });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.calls.map((call) => call.capability)).toEqual([
+      DREAM_CAPABILITIES.clearNotes,
+      DREAM_CAPABILITIES.notes,
+    ]);
+    expect(test.calls[0]?.body).toEqual({});
+    expect(last(test)).toMatchObject({
+      kind: "dream.page.written",
+      result: { write: "notes-cleared", cleared: 2 },
+    });
+  });
+
+  it("refuses an engine-declined clear and sends no confirming read", async () => {
+    const test = harness({
+      reply: () => answered({ success: false, error: "the queue rewrite failed" }),
+    });
+
+    test.link.receive({ kind: "dream.page.clear-notes", requestId: "clear-1" });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.calls.map((call) => call.capability)).toEqual([DREAM_CAPABILITIES.clearNotes]);
+    expect(last(test)).toMatchObject({
+      kind: "dream.page.failed",
+      failure: {
+        kind: "refused",
+        message: "The engine declined the dream request.",
+        engineText: "the queue rewrite failed",
+      },
+    });
+  });
+
+  it("refuses to claim an empty queue the follow-up read still lists", async () => {
+    const test = harness({
+      reply: (call) =>
+        call.capability === DREAM_CAPABILITIES.clearNotes
+          ? answered({ success: true, cleared: 1 })
+          : answered({ success: true, notes: [note()] }),
+    });
+
+    test.link.receive({ kind: "dream.page.clear-notes", requestId: "clear-1" });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(last(test)).toMatchObject({
+      kind: "dream.page.failed",
+      failure: {
+        kind: "engine",
+        message: "The queue answered the clear, but its own read still lists notes.",
+      },
+    });
+  });
+
+  it("reports a clear whose confirming read did not land", async () => {
+    const test = harness({
+      reply: (call) =>
+        call.capability === DREAM_CAPABILITIES.clearNotes
+          ? answered({ success: true, cleared: 1 })
+          : { ok: false, code: "NOT_CONNECTED", detail: "link is down" },
+    });
+
+    test.link.receive({ kind: "dream.page.clear-notes", requestId: "clear-1" });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(last(test)).toMatchObject({
+      kind: "dream.page.failed",
+      failure: {
+        kind: "transport",
+        message: "The notes may have been cleared, but the queue could not be read back.",
+      },
+    });
+  });
+
+  it("answers a clear with no confirmed pair without sending", async () => {
+    const test = harness();
+
+    test.bind(null);
+    test.link.receive({ kind: "dream.page.clear-notes", requestId: "clear-1" });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.invoke).not.toHaveBeenCalled();
+    expect(last(test)).toMatchObject({ kind: "dream.page.failed", scope: null });
+  });
+});
+
 describe("the dream page's binding announcements", () => {
   it("states the pair when the conversation settles", () => {
     const test = harness();
