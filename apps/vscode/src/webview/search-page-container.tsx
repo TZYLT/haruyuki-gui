@@ -1,0 +1,505 @@
+/**
+ * The search page's webview half: host readings in, search requests out.
+ *
+ * ## What this module owns
+ *
+ * The shared body in `packages/ui/src/page/search` draws one `SearchPageState`
+ * and owns no transport: it hands a query to whoever mounted it and draws the
+ * state it is given. This module is that owner inside a panel document. It holds
+ * the state machine -- idle, waiting for one answer, results, failed -- posts one
+ * request per search, and turns the host's answer into the state the body draws.
+ * Retrying is the same request again under a new id, so the page's failed arm can
+ * offer the one control it draws.
+ *
+ * ## What it refuses to own
+ *
+ * It does not read an engine payload. A search hit on the wire is a whole
+ * message, and which part of a message a result row shows is a decision for the
+ * side that may read the message: the host sends finished `snippet` strings and
+ * this module checks their shape and forwards them untouched. Extracting text
+ * here would be a second extractor with a second idea of what "visible" means,
+ * and the two shells would then disagree about one result.
+ *
+ * ## Why an answer carries the request's id
+ *
+ * Every request names itself, and an answer for any other id is dropped. A page
+ * can have a second search in flight while the host still owes it the first
+ * answer; that late answer is not news about the query on screen. Without the id
+ * the page would paint the previous query's results under the current query's
+ * wait. An unreadable frame is dropped the same way: a malformed reading, a
+ * missing sentence or an unknown kind leaves the last drawn state alone rather
+ * than inventing an arm for it.
+ *
+ * ## Why a failure is drawn, not paraphrased
+ *
+ * A refusal, a failed run, a timeout and a dropped channel are different facts.
+ * The body has one heading for a refusal and one for everything else, and the
+ * host's sentence below it; this module composes neither. The host writes the
+ * sentence -- the engine's own text for a refusal, the host's account of a
+ * timeout or a closed channel -- and this module draws it verbatim. That is why
+ * the answer's reason is kept as four values even though the body has two
+ * headings: the distinction survives in the sentence, and a comment here is the
+ * only place allowed to say so.
+ *
+ * ## Widening is stated, never inferred
+ *
+ * `allAgents` arrives as a prop and is `false` unless the host says the reader
+ * explicitly asked to search every agent and may. The container never derives it
+ * from a missing agent, a blank scope or a previous request. The body prints the
+ * effective scope above the results, so a narrow page says in text that it is
+ * narrow; a request that claims a widening this document was not authorized for
+ * is clamped back to `false` before it is posted, which is the second half of the
+ * same rule. A widening the host refused is not silently narrowed either: the
+ * host answers it as a refusal and its own sentence reaches the page.
+ *
+ * ## Why one import reaches into the renderer package
+ *
+ * `@haruyuki/ui` publishes the page definitions but not this body: there is no
+ * package subpath for it today. The container therefore imports the body and its
+ * state types from the renderer package's source, the same way the desktop
+ * shell's containers do. The wiring that mounts this container swaps that one
+ * import for the package entry once the renderer package publishes the search
+ * surface; keeping it in one place makes that a one-line change.
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+
+import { useT, type PageDefinition, type PageProps } from "@haruyuki/ui";
+
+import {
+  SearchPageBody,
+  type SearchPageHit,
+  type SearchPageReading,
+  type SearchPageRequest,
+  type SearchPageState,
+  type SearchTranslate,
+} from "../../../../packages/ui/src/page/search/index.js";
+
+import { webviewApi } from "./bridge.js";
+
+/* ------------------------------------------------------------------------- */
+/* The messages this document speaks                                         */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * Why a search produced no reading, in the host's terms.
+ *
+ * `refused` is an answer the engine wrote itself. The other three are the host's
+ * account of a search that did not finish, and the sentence that travels with
+ * each is the one the page draws.
+ */
+export type SearchPageAnswerFailureReason = "refused" | "error" | "timeout" | "disconnected";
+
+/** Webview to host: one search, named so its answer can be matched. */
+export interface SearchPageRequestMessage {
+  readonly kind: "search.page.request";
+  /** This document's id for the request; unique within the page's lifetime. */
+  readonly requestId: string;
+  /** The query exactly as it was typed. */
+  readonly query: string;
+  /** `true` only when this document was authorized and the reader asked for it. */
+  readonly allAgents: boolean;
+}
+
+/** Host to webview: a finished search, already narrowed and text-extracted. */
+export interface SearchPageResultMessage {
+  readonly kind: "search.page.result";
+  readonly requestId: string;
+  /** Hits that passed the host's visibility re-check, with their visible text. */
+  readonly reading: SearchPageReading;
+}
+
+/** Host to webview: no reading, and the host's own sentence saying why. */
+export interface SearchPageFailedMessage {
+  readonly kind: "search.page.failed";
+  readonly requestId: string;
+  readonly reason: SearchPageAnswerFailureReason;
+  /** The engine's sentence for a refusal, the host's account otherwise. */
+  readonly message: string;
+}
+
+/** Every answer this document accepts, as one closed union. */
+export type SearchPageAnswerMessage = SearchPageResultMessage | SearchPageFailedMessage;
+
+/* ------------------------------------------------------------------------- */
+/* The channel                                                               */
+/* ------------------------------------------------------------------------- */
+
+/** The panel channel this page needs: one send, one subscription. */
+export interface SearchPagePort {
+  /** Hand one request to the extension host. */
+  post(message: SearchPageRequestMessage): void;
+  /**
+   * Listen for answers.
+   *
+   * The listener receives whatever reached the window, still unvalidated: the
+   * narrowing belongs to this module, next to the state it changes.
+   *
+   * @param listener called once per message that reaches the document
+   * @returns a function that stops the listening
+   */
+  subscribe(listener: (message: unknown) => void): () => void;
+}
+
+/**
+ * The panel's own channel.
+ *
+ * A document without a host handle posts nothing and hears nothing, which is the
+ * honest state for a plain browser: there is no engine behind it to answer. The
+ * bridge owns the handle, so this module never calls `acquireVsCodeApi` itself.
+ *
+ * @returns the channel backed by the panel bridge
+ */
+export function createWebviewSearchPagePort(): SearchPagePort {
+  return {
+    post(message: SearchPageRequestMessage): void {
+      webviewApi()?.postMessage(message);
+    },
+    subscribe(listener: (message: unknown) => void): () => void {
+      const onMessage = (event: MessageEvent): void => {
+        listener(event.data);
+      };
+
+      globalThis.addEventListener?.("message", onMessage);
+
+      return () => {
+        globalThis.removeEventListener?.("message", onMessage);
+      };
+    },
+  };
+}
+
+/* ------------------------------------------------------------------------- */
+/* Reading the host's frames                                                 */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * Read one value as a non-empty string.
+ *
+ * @param value anything a frame carried
+ * @returns the string, or `null` when the frame did not carry one
+ */
+function readText(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+/**
+ * Read one value as a count.
+ *
+ * A count is a non-negative integer. The reading is the host's statement, so a
+ * missing count is not read as zero: "no results were hidden" and "the host did
+ * not say" are different facts, and only the first one may be printed.
+ *
+ * @param value anything a frame carried
+ * @returns the count, or `null` when the frame did not carry a usable one
+ */
+function readCount(value: unknown): number | null {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+    return null;
+  }
+
+  return value;
+}
+
+/**
+ * Read one value as a result row.
+ *
+ * The snippet may be empty: an empty visible text is a row with nothing to show,
+ * not a row to drop, and dropping it would be a silent subtraction from the
+ * engine's answer.
+ *
+ * @param value anything a frame carried
+ * @returns the hit, or `null` when any part of the row is unreadable
+ */
+function readHit(value: unknown): SearchPageHit | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const record = value as Record<string, unknown>;
+  const agentId = readText(record["agentId"]);
+  const conversationId = readText(record["conversationId"]);
+  const messageId = readText(record["messageId"]);
+  const createdAt = readText(record["createdAt"]);
+  const snippet = record["snippet"];
+
+  if (agentId === null || conversationId === null) return null;
+  if (messageId === null || createdAt === null) return null;
+
+  // A snippet that is not a string is not "no snippet": the host states the text
+  // it extracted, so a missing one is an unreadable frame rather than an empty
+  // row.
+  if (typeof snippet !== "string") return null;
+
+  return { agentId, conversationId, messageId, createdAt, snippet };
+}
+
+/**
+ * Read one value as the post-recheck reading the body draws.
+ *
+ * @param value anything a frame carried
+ * @returns the reading, or `null` when the frame did not carry a usable one
+ */
+function readReading(value: unknown): SearchPageReading | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const record = value as Record<string, unknown>;
+  const rows = record["hits"];
+  const hidden = readCount(record["hidden"]);
+  const unattributed = readCount(record["unattributed"]);
+
+  if (!Array.isArray(rows) || hidden === null || unattributed === null) return null;
+
+  const hits: SearchPageHit[] = [];
+
+  for (const row of rows) {
+    const hit = readHit(row);
+
+    if (hit === null) return null;
+
+    hits.push(hit);
+  }
+
+  return { hits, hidden, unattributed };
+}
+
+/**
+ * Read one value as a failure reason.
+ *
+ * @param value anything a frame carried
+ * @returns the reason, or `null` when the frame named another one
+ */
+function readReason(value: unknown): SearchPageAnswerFailureReason | null {
+  switch (value) {
+    case "refused":
+    case "error":
+    case "timeout":
+    case "disconnected":
+      return value;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Narrow one window message to an answer this page may apply.
+ *
+ * @param raw whatever reached the listener, unvalidated
+ * @returns the answer, or `null` when this message is not one
+ */
+export function readSearchPageAnswer(raw: unknown): SearchPageAnswerMessage | null {
+  if (typeof raw !== "object" || raw === null) return null;
+
+  const record = raw as Record<string, unknown>;
+  const requestId = readText(record["requestId"]);
+
+  if (requestId === null) return null;
+
+  const kind = record["kind"];
+
+  if (kind === "search.page.result") {
+    const reading = readReading(record["reading"]);
+
+    return reading === null ? null : { kind, requestId, reading };
+  }
+
+  if (kind === "search.page.failed") {
+    const reason = readReason(record["reason"]);
+    const message = readText(record["message"]);
+
+    if (reason === null || message === null) return null;
+
+    return { kind, requestId, reason, message };
+  }
+
+  return null;
+}
+
+/* ------------------------------------------------------------------------- */
+/* Building the request                                                      */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * Build the request message for one search.
+ *
+ * The widening is `requested && authorized`: the body echoes the scope it was
+ * handed, but a page that claimed a widening this document was not authorized
+ * for must not reach the host, so the clamp is here rather than in a comment.
+ *
+ * @param requestId this document's id for the request
+ * @param request what the body asked for
+ * @param authorized whether the host stated this document may search every agent
+ * @returns the one message shape this page posts
+ */
+export function searchPageRequestMessage(
+  requestId: string,
+  request: SearchPageRequest,
+  authorized: boolean,
+): SearchPageRequestMessage {
+  return {
+    kind: "search.page.request",
+    requestId,
+    query: request.query,
+    allAgents: request.allAgents && authorized,
+  };
+}
+
+/* ------------------------------------------------------------------------- */
+/* The container                                                             */
+/* ------------------------------------------------------------------------- */
+
+/** The prefix every request id this document mints begins with. */
+const SEARCH_REQUEST_ID_PREFIX = "search";
+
+/** What the page holds between one answer and the next. */
+interface SearchPageView {
+  /** The state the body draws. */
+  readonly state: SearchPageState;
+  /** The request a failure may be retried with, or `null` when there is none. */
+  readonly retry: { readonly query: string; readonly allAgents: boolean } | null;
+}
+
+/** The container's props. */
+export interface SearchPageContainerProps {
+  /** Injected translator; the body types no sentence of its own. */
+  readonly t: SearchTranslate;
+  /**
+   * Whether the reader explicitly widened the search to every agent, and was
+   * allowed to. Omitted means this agent only; the container never widens on its
+   * own and never reads the value from a previous request.
+   */
+  readonly allAgents?: boolean;
+  /**
+   * The channel to use, when a document or a test supplies its own.
+   *
+   * Omitted means the panel's own channel, which is what every real mount uses.
+   */
+  readonly port?: SearchPagePort;
+}
+
+/**
+ * The search page inside a panel document.
+ *
+ * @param props injected translator, the authorized widening and an optional channel
+ * @returns the shared body drawing this document's state
+ */
+export function SearchPageContainer({
+  t,
+  allAgents = false,
+  port,
+}: SearchPageContainerProps): ReactElement {
+  const channel = useMemo<SearchPagePort>(() => port ?? createWebviewSearchPagePort(), [port]);
+
+  const [view, setView] = useState<SearchPageView>({ state: { kind: "idle" }, retry: null });
+
+  /** The request the page is waiting for, so a stale answer can be dropped. */
+  const asked = useRef<string | null>(null);
+
+  /** The sequence the next request id is taken from; page-local is enough. */
+  const sequence = useRef(0);
+
+  /**
+   * Post one search and wait for its answer.
+   *
+   * @param query the query exactly as typed
+   * @param widen whether the reader asked for every agent
+   */
+  const send = useCallback(
+    (query: string, widen: boolean): void => {
+      sequence.current += 1;
+
+      const requestId = `${SEARCH_REQUEST_ID_PREFIX}-${String(sequence.current)}`;
+
+      asked.current = requestId;
+
+      setView({ state: { kind: "loading", query }, retry: { query, allAgents: widen } });
+
+      channel.post(searchPageRequestMessage(requestId, { query, allAgents: widen }, allAgents));
+    },
+    [allAgents, channel],
+  );
+
+  useEffect(
+    () =>
+      channel.subscribe((raw: unknown): void => {
+        const answer = readSearchPageAnswer(raw);
+
+        if (answer === null) return;
+        if (answer.requestId !== asked.current) return;
+
+        // The answer is being applied, so a second copy of it is not news either.
+        asked.current = null;
+
+        if (answer.kind === "search.page.result") {
+          setView({ state: { kind: "results", reading: answer.reading }, retry: null });
+
+          return;
+        }
+
+        setView((current) => ({
+          state: {
+            kind: "failed",
+            failure: {
+              // Only an engine-written refusal gets the refusal heading; a
+              // timeout and a closed channel are the other heading, told apart
+              // by the host's sentence the page prints below it.
+              kind: answer.reason === "refused" ? "refused" : "error",
+              message: answer.message,
+            },
+          },
+          retry: current.retry,
+        }));
+      }),
+    [channel],
+  );
+
+  const onSearch = useCallback(
+    (request: SearchPageRequest): void => {
+      send(request.query, request.allAgents);
+    },
+    [send],
+  );
+
+  const retry = view.retry;
+  const failed = view.state.kind === "failed";
+  const onRetry = useMemo<(() => void) | undefined>(
+    () =>
+      failed && retry !== null
+        ? () => {
+            send(retry.query, retry.allAgents);
+          }
+        : undefined,
+    [failed, retry, send],
+  );
+
+  return (
+    <SearchPageBody
+      t={t}
+      state={view.state}
+      allAgents={allAgents}
+      onSearch={onSearch}
+      // Spread rather than pass `undefined`: `exactOptionalPropertyTypes`
+      // distinguishes "no retry" from "a retry whose value is undefined".
+      {...(onRetry === undefined ? {} : { onRetry })}
+    />
+  );
+}
+
+/**
+ * Wrap the shared page definition so the panel draws this document's container.
+ *
+ * Registration is the host's call; this wrapper is the one line it calls, the
+ * same shape the settings page uses to add this shell's own section. The shared
+ * definition still supplies the id, title, icon and instance rule, so a page
+ * added to the declaration list cannot point at a body that is not this one.
+ *
+ * @param shared the shared page definition to wrap
+ * @returns the definition whose component is the panel's container
+ */
+export function withSearchPageContainer(shared: PageDefinition): PageDefinition {
+  function SearchPageHost(_props: PageProps): ReactElement {
+    const t = useT();
+
+    return <SearchPageContainer t={t} />;
+  }
+
+  return { ...shared, component: SearchPageHost };
+}
