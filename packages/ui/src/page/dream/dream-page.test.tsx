@@ -132,7 +132,7 @@ describe("readings and empty states", () => {
     render(
       <DreamStatusSection
         reading={{ kind: "unknown" }}
-        t={dreamTranslator()}
+        copy={dreamTranslator()}
         formatInstant={formatInstant}
         onRefresh={() => undefined}
       />,

@@ -30,7 +30,7 @@
  * ## Why the copy is injected
  *
  * Every sentence comes from {@link dreamTranslator}, whose default is this
- * module's English sheet. A host that supplies `t` gets its own language; a host
+ * module's English sheet. A host that supplies `copy` gets its own language; a host
  * that does not still gets readable English. Nothing user-facing is inlined in
  * JSX, which is the shape the repository's i18n lint rule enforces.
  *
@@ -138,30 +138,30 @@ function defaultFormatInstant(instant: number | string): string {
 /**
  * Resolve a draft refusal into the sentence that explains it.
  *
- * @param t the page's translator
+ * @param copy the page's translator
  * @param reason why the draft was refused
  * @returns the sentence shown beside the control
  */
-function refusalSentence(t: DreamTranslate, reason: DreamDraftRefusal): string {
+function refusalSentence(copy: DreamTranslate, reason: DreamDraftRefusal): string {
   switch (reason) {
     case "note-too-long":
-      return t("validation.noteTooLong", { limit: DREAM_NOTE_MAX_CHARS });
+      return copy("validation.noteTooLong", { limit: DREAM_NOTE_MAX_CHARS });
     case "queue-full":
-      return t("validation.queueFull", { limit: DREAM_NOTE_QUEUE_LIMIT });
+      return copy("validation.queueFull", { limit: DREAM_NOTE_QUEUE_LIMIT });
     default:
-      return t(REFUSAL_KEY[reason]);
+      return copy(REFUSAL_KEY[reason]);
   }
 }
 
 /**
  * The failure's own sentences: its headline, the host's message, the engine's words.
  *
- * @param t the page's translator
+ * @param copy the page's translator
  * @param failure the failure to describe
  * @returns the lines, headline first
  */
-function failureLines(t: DreamTranslate, failure: DreamFailureView): string[] {
-  const lines = [t(FAILURE_KEY[failure.kind])];
+function failureLines(copy: DreamTranslate, failure: DreamFailureView): string[] {
+  const lines = [copy(FAILURE_KEY[failure.kind])];
 
   if (failure.message.trim() !== "") lines.push(failure.message);
 
@@ -176,12 +176,12 @@ function failureLines(t: DreamTranslate, failure: DreamFailureView): string[] {
  * The detail sentence for an {@link ErrorState}, or `undefined` when the headline
  * already says everything.
  *
- * @param t the page's translator
+ * @param copy the page's translator
  * @param failure the failure to describe
  * @returns the remaining sentences joined, or `undefined`
  */
-function failureDetail(t: DreamTranslate, failure: DreamFailureView): string | undefined {
-  const detail = failureLines(t, failure).slice(1).join("\n");
+function failureDetail(copy: DreamTranslate, failure: DreamFailureView): string | undefined {
+  const detail = failureLines(copy, failure).slice(1).join("\n");
 
   return detail === "" ? undefined : detail;
 }
@@ -248,18 +248,18 @@ function Notice({
  */
 function ReadingError({
   failure,
-  t,
+  copy,
   onRetry,
 }: {
   readonly failure: DreamFailureView;
-  readonly t: DreamTranslate;
+  readonly copy: DreamTranslate;
   readonly onRetry: () => void;
 }): ReactElement {
-  const detail = failureDetail(t, failure);
+  const detail = failureDetail(copy, failure);
 
   return (
     <ErrorState
-      title={t(FAILURE_KEY[failure.kind])}
+      title={copy(FAILURE_KEY[failure.kind])}
       {...(detail === undefined ? {} : { detail })}
       onRetry={onRetry}
     />
@@ -273,7 +273,7 @@ function ReadingError({
 /** Props of {@link DreamStatusSection}. */
 export interface DreamStatusSectionProps {
   readonly reading: DreamReading<DreamStatusView>;
-  readonly t: DreamTranslate;
+  readonly copy: DreamTranslate;
   readonly formatInstant: DreamInstantFormatter;
   readonly onRefresh: () => void;
 }
@@ -291,23 +291,23 @@ export interface DreamStatusSectionProps {
  */
 export function DreamStatusSection({
   reading,
-  t,
+  copy,
   formatInstant,
   onRefresh,
 }: DreamStatusSectionProps): ReactElement {
   const headingId = useId();
   const value = reading.kind === "ready" ? reading.value : null;
-  const unknown = t("unknown");
+  const unknown = copy("unknown");
 
-  const enabled = value === null ? unknown : t(value.enabled ? "status.on" : "status.off");
+  const enabled = value === null ? unknown : copy(value.enabled ? "status.on" : "status.off");
 
   let running: ReactNode = unknown;
 
   if (value !== null) {
     running =
       value.running === null
-        ? t("status.notRunning")
-        : t("status.runningSince", { at: formatInstant(value.running.startedAt) });
+        ? copy("status.notRunning")
+        : copy("status.runningSince", { at: formatInstant(value.running.startedAt) });
   }
 
   let lastRun: ReactNode = unknown;
@@ -315,8 +315,8 @@ export function DreamStatusSection({
   if (value !== null) {
     lastRun =
       value.lastRun === null
-        ? t("status.noLastRun")
-        : t("status.lastRunEntry", {
+        ? copy("status.noLastRun")
+        : copy("status.lastRunEntry", {
             status: value.lastRun.status,
             trigger: value.lastRun.triggerSource,
             at: formatInstant(value.lastRun.endedAt ?? value.lastRun.startedAt),
@@ -328,33 +328,36 @@ export function DreamStatusSection({
   if (value !== null) {
     nextEligible =
       value.nextEligibleAt === null
-        ? t("status.noNextEligible")
-        : t("status.nextEligibleAt", { at: formatInstant(value.nextEligibleAt) });
+        ? copy("status.noNextEligible")
+        : copy("status.nextEligibleAt", { at: formatInstant(value.nextEligibleAt) });
   }
 
   return (
     <section className="hz-dream__section" aria-labelledby={headingId} data-testid="dream-status">
       <h2 className="hz-dream__heading" id={headingId}>
-        {t("status.heading")}
+        {copy("status.heading")}
       </h2>
 
       {reading.kind === "loading" ? (
         <Skeleton height={16} count={3} />
       ) : reading.kind === "error" ? (
-        <ReadingError failure={reading.failure} t={t} onRetry={onRefresh} />
+        <ReadingError failure={reading.failure} copy={copy} onRetry={onRefresh} />
       ) : (
         <div className="hz-dream__rows">
-          <Row label={t("status.enabled")} value={enabled} />
-          <Row label={t("status.running")} value={running} />
-          <Row label={t("status.lastRun")} value={lastRun} />
-          <Row label={t("status.nextEligible")} value={nextEligible} />
+          <Row label={copy("status.enabled")} value={enabled} />
+          <Row label={copy("status.running")} value={running} />
+          <Row label={copy("status.lastRun")} value={lastRun} />
+          <Row label={copy("status.nextEligible")} value={nextEligible} />
           {value !== null && value.running !== null ? (
             <>
               <Row
-                label={t("status.runningUsage")}
+                label={copy("status.runningUsage")}
                 value={`${value.running.spentTokens} / ${value.running.budgetTokens}`}
               />
-              <Row label={t("status.runningTier")} value={value.running.tier ?? t("unknown")} />
+              <Row
+                label={copy("status.runningTier")}
+                value={value.running.tier ?? copy("unknown")}
+              />
             </>
           ) : null}
         </div>
@@ -367,7 +370,7 @@ export function DreamStatusSection({
           loading={reading.kind === "loading"}
           onClick={onRefresh}
         >
-          {t("status.refresh")}
+          {copy("status.refresh")}
         </Button>
       </div>
     </section>
@@ -382,7 +385,7 @@ export function DreamStatusSection({
 export interface DreamSettingsSectionProps {
   readonly reading: DreamReading<DreamSettingsView>;
   readonly state: DreamPageState;
-  readonly t: DreamTranslate;
+  readonly copy: DreamTranslate;
   readonly writable: boolean;
   readonly onRefresh: () => void;
   readonly onEditBudget: (text: string) => void;
@@ -406,7 +409,7 @@ export interface DreamSettingsSectionProps {
 export function DreamSettingsSection({
   reading,
   state,
-  t,
+  copy,
   writable,
   onRefresh,
   onEditBudget,
@@ -426,27 +429,27 @@ export function DreamSettingsSection({
   return (
     <section className="hz-dream__section" aria-labelledby={headingId} data-testid="dream-settings">
       <h2 className="hz-dream__heading" id={headingId}>
-        {t("settings.heading")}
+        {copy("settings.heading")}
       </h2>
 
       {reading.kind === "loading" && draft === null ? (
         <Skeleton height={16} count={3} />
       ) : reading.kind === "error" && draft === null ? (
-        <ReadingError failure={reading.failure} t={t} onRetry={onRefresh} />
+        <ReadingError failure={reading.failure} copy={copy} onRetry={onRefresh} />
       ) : draft === null ? (
-        <p className="hz-dream__muted">{t("unknown")}</p>
+        <p className="hz-dream__muted">{copy("unknown")}</p>
       ) : (
         <>
           <Switch
             checked={draft.enabled}
             onChange={onToggleEnabled}
-            label={t("settings.enabled")}
+            label={copy("settings.enabled")}
             disabled={!writable || state.savingSettings}
           />
 
           <div className="hz-dream__field">
             <label className="hz-dream__field-label" htmlFor={budgetId}>
-              {t("settings.budget")}
+              {copy("settings.budget")}
             </label>
             <Input
               className="hz-dream__budget"
@@ -460,13 +463,13 @@ export function DreamSettingsSection({
               data-testid="dream-budget"
             />
             <p className="hz-dream__muted" id={budgetHintId}>
-              {t("settings.budgetHint")}
+              {copy("settings.budgetHint")}
             </p>
           </div>
 
           <div className="hz-dream__field">
             <span className="hz-dream__field-label" id={tiersId}>
-              {t("settings.tiers")}
+              {copy("settings.tiers")}
             </span>
             <div className="hz-dream__tiers" role="group" aria-labelledby={tiersId}>
               {Object.keys(draft.tiers).map((tier) => (
@@ -489,32 +492,32 @@ export function DreamSettingsSection({
               loading={state.savingSettings}
               data-testid="dream-save"
             >
-              {state.savingSettings ? t("settings.saving") : t("settings.save")}
+              {state.savingSettings ? copy("settings.saving") : copy("settings.save")}
             </Button>
           </div>
 
-          {!writable ? <p className="hz-dream__muted">{t("settings.unavailable")}</p> : null}
+          {!writable ? <p className="hz-dream__muted">{copy("settings.unavailable")}</p> : null}
 
           {notice === null ? null : notice.kind === "saved" ? (
-            <Notice tone="success" title={t("settings.saved")} testId="dream-settings-notice" />
+            <Notice tone="success" title={copy("settings.saved")} testId="dream-settings-notice" />
           ) : notice.kind === "refused" ? (
             <Notice
               tone="danger"
-              title={refusalSentence(t, notice.reason)}
+              title={refusalSentence(copy, notice.reason)}
               testId="dream-settings-notice"
             />
           ) : notice.kind === "failed" ? (
             <Notice
               tone="danger"
-              title={t("settings.saveFailed")}
-              detail={failureLines(t, notice.failure)}
+              title={copy("settings.saveFailed")}
+              detail={failureLines(copy, notice.failure)}
               testId="dream-settings-notice"
             />
           ) : (
             <Notice
               tone="warning"
-              title={t("settings.unconfirmed")}
-              detail={failureLines(t, notice.failure).slice(1)}
+              title={copy("settings.unconfirmed")}
+              detail={failureLines(copy, notice.failure).slice(1)}
               testId="dream-settings-notice"
             />
           )}
@@ -532,7 +535,7 @@ export function DreamSettingsSection({
 export interface DreamNotesSectionProps {
   readonly reading: DreamReading<readonly DreamNoteView[]>;
   readonly state: DreamPageState;
-  readonly t: DreamTranslate;
+  readonly copy: DreamTranslate;
   readonly formatInstant: DreamInstantFormatter;
   readonly addable: boolean;
   readonly removable: boolean;
@@ -567,7 +570,7 @@ function excerpt(text: string): string {
 export function DreamNotesSection({
   reading,
   state,
-  t,
+  copy,
   formatInstant,
   addable,
   removable,
@@ -587,28 +590,28 @@ export function DreamNotesSection({
   return (
     <section className="hz-dream__section" aria-labelledby={headingId} data-testid="dream-notes">
       <h2 className="hz-dream__heading" id={headingId}>
-        {t("notes.heading")}
+        {copy("notes.heading")}
       </h2>
 
       <p className="hz-dream__muted" id={hintId}>
-        {t("notes.hint", { limit: DREAM_NOTE_MAX_CHARS })}
+        {copy("notes.hint", { limit: DREAM_NOTE_MAX_CHARS })}
       </p>
 
       <div className="hz-dream__field">
         <label className="hz-dream__field-label" htmlFor={noteId}>
-          {t("notes.label")}
+          {copy("notes.label")}
         </label>
         <textarea
           className="hz-dream__note-input"
           id={noteId}
           value={state.noteText}
           onChange={(event) => onEditText(event.target.value)}
-          placeholder={t("notes.placeholder")}
+          placeholder={copy("notes.placeholder")}
           aria-describedby={`${hintId} ${counterId}`}
           data-testid="dream-note-input"
         />
         <p className="hz-dream__counter" id={counterId}>
-          {t("notes.counter", { used: state.noteText.length, limit: DREAM_NOTE_MAX_CHARS })}
+          {copy("notes.counter", { used: state.noteText.length, limit: DREAM_NOTE_MAX_CHARS })}
         </p>
       </div>
 
@@ -620,35 +623,35 @@ export function DreamNotesSection({
           loading={state.addingNote}
           data-testid="dream-note-add"
         >
-          {state.addingNote ? t("notes.adding") : t("notes.add")}
+          {state.addingNote ? copy("notes.adding") : copy("notes.add")}
         </Button>
         <Button variant="secondary" onClick={onRefresh} loading={reading.kind === "loading"}>
-          {t("notes.refresh")}
+          {copy("notes.refresh")}
         </Button>
       </div>
 
-      {!addable ? <p className="hz-dream__muted">{t("notes.unavailable")}</p> : null}
+      {!addable ? <p className="hz-dream__muted">{copy("notes.unavailable")}</p> : null}
       {full ? (
         <p className="hz-dream__muted" data-testid="dream-queue-full">
-          {t("validation.queueFull", { limit: DREAM_NOTE_QUEUE_LIMIT })}
+          {copy("validation.queueFull", { limit: DREAM_NOTE_QUEUE_LIMIT })}
         </p>
       ) : null}
 
       {notice === null ? null : notice.kind === "added" ? (
-        <Notice tone="success" title={t("notes.added")} testId="dream-notes-notice" />
+        <Notice tone="success" title={copy("notes.added")} testId="dream-notes-notice" />
       ) : notice.kind === "already-gone" ? (
-        <Notice tone="warning" title={t("notes.alreadyGone")} testId="dream-notes-notice" />
+        <Notice tone="warning" title={copy("notes.alreadyGone")} testId="dream-notes-notice" />
       ) : notice.kind === "refused" ? (
         <Notice
           tone="danger"
-          title={refusalSentence(t, notice.reason)}
+          title={refusalSentence(copy, notice.reason)}
           testId="dream-notes-notice"
         />
       ) : (
         <Notice
           tone="danger"
-          title={notice.action === "add" ? t("notes.addFailed") : t("notes.removeFailed")}
-          detail={failureLines(t, notice.failure)}
+          title={notice.action === "add" ? copy("notes.addFailed") : copy("notes.removeFailed")}
+          detail={failureLines(copy, notice.failure)}
           testId="dream-notes-notice"
         />
       )}
@@ -656,11 +659,11 @@ export function DreamNotesSection({
       {reading.kind === "loading" ? (
         <Skeleton height={16} count={3} />
       ) : reading.kind === "error" ? (
-        <ReadingError failure={reading.failure} t={t} onRetry={onRefresh} />
+        <ReadingError failure={reading.failure} copy={copy} onRetry={onRefresh} />
       ) : notes === null ? (
-        <p className="hz-dream__muted">{t("unknown")}</p>
+        <p className="hz-dream__muted">{copy("unknown")}</p>
       ) : notes.length === 0 ? (
-        <EmptyState title={t("notes.emptyTitle")} description={t("notes.emptyBody")} />
+        <EmptyState title={copy("notes.emptyTitle")} description={copy("notes.emptyBody")} />
       ) : (
         <ul className="hz-dream__notes" data-testid="dream-note-list">
           {notes.map((note) => (
@@ -680,9 +683,9 @@ export function DreamNotesSection({
                   onClick={() => onRemove(note.id)}
                   disabled={!removable || state.noteBusyId !== null}
                   loading={state.noteBusyId === note.id}
-                  aria-label={`${t("notes.remove")}: ${excerpt(note.text)}`}
+                  aria-label={`${copy("notes.remove")}: ${excerpt(note.text)}`}
                 >
-                  {state.noteBusyId === note.id ? t("notes.removing") : t("notes.remove")}
+                  {state.noteBusyId === note.id ? copy("notes.removing") : copy("notes.remove")}
                 </Button>
               </span>
             </li>
@@ -700,7 +703,7 @@ export function DreamNotesSection({
 /** Props of {@link DreamRunSection}. */
 export interface DreamRunSectionProps {
   readonly state: DreamPageState;
-  readonly t: DreamTranslate;
+  readonly copy: DreamTranslate;
   readonly available: boolean;
   readonly onRun: () => void;
 }
@@ -719,7 +722,7 @@ export interface DreamRunSectionProps {
  */
 export function DreamRunSection({
   state,
-  t,
+  copy,
   available,
   onRun,
 }: DreamRunSectionProps): ReactElement {
@@ -728,17 +731,17 @@ export function DreamRunSection({
   const run = state.run;
   const hint =
     blocked === "unavailable"
-      ? t("run.unavailable")
+      ? copy("run.unavailable")
       : blocked === "running"
-        ? t("run.inProgress")
+        ? copy("run.inProgress")
         : blocked === "pending"
-          ? t("run.running")
+          ? copy("run.running")
           : null;
 
   return (
     <section className="hz-dream__section" aria-labelledby={headingId} data-testid="dream-run">
       <h2 className="hz-dream__heading" id={headingId}>
-        {t("run.heading")}
+        {copy("run.heading")}
       </h2>
 
       <div className="hz-dream__actions">
@@ -749,7 +752,7 @@ export function DreamRunSection({
           loading={run.kind === "pending"}
           data-testid="dream-run-now"
         >
-          {run.kind === "pending" ? t("run.running") : t("run.start")}
+          {run.kind === "pending" ? copy("run.running") : copy("run.start")}
         </Button>
       </div>
 
@@ -762,26 +765,26 @@ export function DreamRunSection({
       {run.kind === "started" ? (
         <Notice
           tone="success"
-          title={t("run.started")}
+          title={copy("run.started")}
           detail={[
-            ...(run.runId === null ? [] : [t("run.runId", { id: run.runId })]),
-            ...(run.readBackFailures.length === 0 ? [] : [t("run.startedUnread")]),
-            ...run.readBackFailures.flatMap((failure) => failureLines(t, failure)),
+            ...(run.runId === null ? [] : [copy("run.runId", { id: run.runId })]),
+            ...(run.readBackFailures.length === 0 ? [] : [copy("run.startedUnread")]),
+            ...run.readBackFailures.flatMap((failure) => failureLines(copy, failure)),
           ]}
           testId="dream-run-notice"
         />
       ) : run.kind === "refused" ? (
         <Notice
           tone="danger"
-          title={t("run.refused")}
+          title={copy("run.refused")}
           detail={run.reason === "" ? [] : [run.reason]}
           testId="dream-run-notice"
         />
       ) : run.kind === "failed" ? (
         <Notice
           tone="danger"
-          title={t("run.failed")}
-          detail={[...failureLines(t, run.failure), t("run.outcomeNote")]}
+          title={copy("run.failed")}
+          detail={[...failureLines(copy, run.failure), copy("run.outcomeNote")]}
           testId="dream-run-notice"
         />
       ) : null}
@@ -816,7 +819,7 @@ export function DreamPage({
 }: DreamPageProps): ReactElement {
   ensureDreamStyles();
 
-  const t = dreamTranslator(translate);
+  const copy = dreamTranslator(translate);
   const format = formatInstant ?? defaultFormatInstant;
   const [state, setState] = useState<DreamPageState>(initialDreamPageState);
   const stateRef = useRef(state);
@@ -939,11 +942,11 @@ export function DreamPage({
   }, [scopeKey]);
 
   return (
-    <PageSurface title={t("title")} scroll="surface">
+    <PageSurface title={copy("title")} scroll="surface">
       <div className="hz-dream" data-testid="dream-page">
         <DreamStatusSection
           reading={state.status}
-          t={t}
+          copy={copy}
           formatInstant={format}
           onRefresh={() => apply(dreamRefreshStatus(stateRef.current))}
         />
@@ -951,7 +954,7 @@ export function DreamPage({
         <DreamSettingsSection
           reading={state.settings}
           state={state}
-          t={t}
+          copy={copy}
           writable={actions.writeSettings !== undefined}
           onRefresh={() => apply(dreamRefreshSettings(stateRef.current))}
           onEditBudget={(text) => setState((current) => editDreamBudgetText(current, text))}
@@ -963,7 +966,7 @@ export function DreamPage({
         <DreamNotesSection
           reading={state.notes}
           state={state}
-          t={t}
+          copy={copy}
           formatInstant={format}
           addable={actions.addNote !== undefined}
           removable={actions.removeNote !== undefined}
@@ -975,7 +978,7 @@ export function DreamPage({
 
         <DreamRunSection
           state={state}
-          t={t}
+          copy={copy}
           available={actions.runNow !== undefined}
           onRun={() => apply(beginDreamRun(stateRef.current))}
         />
