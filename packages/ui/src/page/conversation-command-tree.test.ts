@@ -524,17 +524,77 @@ describe("the draft reading", () => {
       rawArgs: "",
     });
     expect(readConversationCommand("/hidden-sessions", NOTHING)).toEqual({
-      kind: "unavailable",
+      kind: "command",
       path: "maintenance sessions",
-      reason: COMMAND_UNAVAILABLE_REASONS.notWired,
+      args: [],
+      rawArgs: "",
     });
   });
 
   it("lets a bare family whose only meaning is help stay runnable while barred", () => {
+    expect(expectCommand(readConversationCommand("/topic", NOTHING)).path).toBe("topic");
+    expect(readConversationCommand("/topic mark Release notes", NOTHING).kind).toBe("unavailable");
+  });
+
+  it("reaches the two maintenance surfaces this build answers", () => {
+    // The hub itself only renders help, which needs no action.
     expect(expectCommand(readConversationCommand("/maintenance", NOTHING)).path).toBe(
       "maintenance",
     );
-    expect(readConversationCommand("/maintenance bg", NOTHING).kind).toBe("unavailable");
+
+    // The list reading, with no argument: an empty argument line is the reading.
+    expect(readConversationCommand("/maintenance bg", NOTHING)).toEqual({
+      kind: "command",
+      path: "maintenance bg",
+      args: [],
+      rawArgs: "",
+    });
+
+    // The stop form is free text after the path, so the action decides what a
+    // process id is rather than the tree.
+    expect(readConversationCommand("/maintenance bg stop monitor-1", NOTHING)).toEqual({
+      kind: "command",
+      path: "maintenance bg",
+      args: ["stop", "monitor-1"],
+      rawArgs: "stop monitor-1",
+    });
+
+    // A stop with no id still reaches the action, which answers with its usage:
+    // the tree refusing a word the action owns would hide that sentence.
+    expect(readConversationCommand("/maintenance bg stop", NOTHING)).toEqual({
+      kind: "command",
+      path: "maintenance bg",
+      args: ["stop"],
+      rawArgs: "stop",
+    });
+
+    // The hidden-record panel is opened, not read.
+    expect(readConversationCommand("/maintenance sessions", NOTHING)).toEqual({
+      kind: "command",
+      path: "maintenance sessions",
+      args: [],
+      rawArgs: "",
+    });
+  });
+
+  it("keeps the three deferred maintenance words unavailable", () => {
+    for (const word of ["feedback", "workflows", "install-github-app"]) {
+      expect(readConversationCommand(`/maintenance ${word}`, NOTHING), word).toMatchObject({
+        kind: "unavailable",
+        path: `maintenance ${word}`,
+        reason: COMMAND_UNAVAILABLE_REASONS.notWired,
+      });
+    }
+  });
+
+  it("keeps the retired spelling of the hidden word answering with its reason", () => {
+    // Hidden means "not taught in a menu", not "unrecognised": the old top-level
+    // word still resolves and still explains why it cannot run.
+    expect(readConversationCommand("/install-github-app", NOTHING)).toEqual({
+      kind: "unavailable",
+      path: "maintenance install-github-app",
+      reason: COMMAND_UNAVAILABLE_REASONS.notWired,
+    });
   });
 });
 
@@ -745,9 +805,10 @@ describe("the help surface", () => {
       "config console-font",
       "config stream",
       "config reasoning-tab",
+      "maintenance install-github-app",
     ];
 
-    expect(offered).toHaveLength(36);
+    expect(offered).toHaveLength(35);
     expect(offered.length + hiddenLeaves.length).toBe(46);
   });
 
@@ -760,20 +821,39 @@ describe("the help surface", () => {
     expect(rows.get("context")?.defaultAction).toEqual({ kind: "self" });
     expect(rows.get("session")?.defaultAction).toEqual({ kind: "help" });
     expect(rows.get("dream")?.defaultAction).toEqual({ kind: "subcommand", path: "dream status" });
+    expect(rows.get("maintenance bg")?.usage).toBe("/maintenance bg [stop <process id>]");
+  });
+
+  it("does not teach the deferred GitHub-app word in help or completion", () => {
+    expect(
+      listConversationCommands().some((row) => row.path === "maintenance install-github-app"),
+    ).toBe(false);
+
+    const word = "/maintenance ";
+    const entries = labels(completeConversationCommand(word, word.length, NOTHING));
+
+    expect(entries).toContain("bg");
+    expect(entries).toContain("sessions");
+    expect(entries).toContain("feedback");
+    expect(entries).not.toContain("install-github-app");
   });
 
   it("marks the not-yet-wired families and leaves the wired ones unmarked", () => {
     const rows = rowMap();
 
-    for (const path of [
-      "memory",
-      "search",
-      "recall",
-      "maintenance",
-      "schedule",
-      "dream",
-      "topic",
-    ]) {
+    for (const path of ["memory", "search", "recall", "schedule", "dream", "topic"]) {
+      expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
+    }
+
+    // The maintenance hub is wired for two of its words; the rest keep their own
+    // reason rather than inheriting one from the family.
+    expect(rows.get("maintenance")?.unavailableReason).toBeUndefined();
+    expect(rows.get("maintenance bg")?.unavailableReason).toBeUndefined();
+    expect(rows.get("maintenance sessions")?.unavailableReason).toBeUndefined();
+
+    // The deferred GitHub-app word has no help row at all, so it is absent here
+    // rather than marked; its typed answer is pinned with the other two below.
+    for (const path of ["maintenance feedback", "maintenance workflows"]) {
       expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
     }
 

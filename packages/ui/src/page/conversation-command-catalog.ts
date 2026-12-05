@@ -467,12 +467,35 @@ const CONFIG_CHILDREN: readonly ConversationCommandNode[] = [
   }),
 ];
 
-/** The words below `/maintenance`. */
+/**
+ * The words below `/maintenance`.
+ *
+ * Two of them have a destination in this build: the background-process list with
+ * the stop it enables, and the hidden-record panel, which is a page the setting
+ * surface already draws read-only. The other three keep their own reason so the
+ * family is not widened by accident:
+ *
+ * - `feedback` and `workflows` stay visible with their reason, because the rule
+ *   for a declared path is that it explains itself when typed;
+ * - the GitHub-app word is deferred past this batch, so it keeps the same
+ *   explicit answer when typed but is hidden from help and completion: a menu
+ *   entry teaches a word, and this is not a word anybody can run yet.
+ */
 const MAINTENANCE_CHILDREN: readonly ConversationCommandNode[] = [
-  command("feedback", "Save a feedback report to the local log"),
-  command("bg", "Show the background shell processes"),
-  command("workflows", "Show workflow runs, their agents and token usage"),
-  command("install-github-app", "Set up the GitHub action in this repository"),
+  command("feedback", "Save a feedback report to the local log", { barrier: "not-wired" }),
+  // The free text after the path is the stop form. The action owns what a
+  // process id is, so the tree forwards the words instead of judging them.
+  command("bg", "Show the background shell processes", {
+    usage: "[stop <process id>]",
+    textArg: true,
+  }),
+  command("workflows", "Show workflow runs, their agents and token usage", {
+    barrier: "not-wired",
+  }),
+  command("install-github-app", "Set up the GitHub action in this repository", {
+    hidden: true,
+    barrier: "not-wired",
+  }),
   command("sessions", "Browse the hidden sessions, read-only"),
 ];
 
@@ -580,7 +603,6 @@ export const CONVERSATION_COMMAND_TREE: readonly ConversationCommandNode[] = sor
     {
       order: 36,
       defaultAction: { kind: "help" },
-      barrier: "not-wired",
       children: MAINTENANCE_CHILDREN,
     },
   ),
