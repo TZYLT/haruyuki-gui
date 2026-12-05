@@ -23,11 +23,11 @@
  *    enter the in-flight table at all. Entering it for a silent capability turns
  *    every send into a false TIMEOUT.
  * 2. `scopeCarrier` - how the wire expresses its scope. The scope label alone is
- *    not enough to send a command: 13 of the 14 scoped capabilities carry a
- *    nested `runtime` object, while `conversation.switch` expresses the same
- *    scope through top-level `agent_id` / `conversation_id` fields. A sender that
- *    attaches a runtime object to that one wire sends a field the engine does not
- *    read, and a capability therefore cannot be sent on `scope !== "none"` alone.
+ *    not enough to send a command: 19 of the 21 scoped capabilities carry a
+ *    nested `runtime` object, while `conversation.switch` and `topic.index`
+ *    express the same scope through top-level id fields. A sender that attaches a
+ *    runtime object to either wire sends a field the engine does not read, and a
+ *    capability therefore cannot be sent on `scope !== "none"` alone.
  * 3. A single import site. Every other module under `client/` reads this table
  *    from here, so the client cannot grow a second, drifting copy.
  *
@@ -65,9 +65,10 @@ export type CompletionMode = "response" | "silent" | "untracked" | "duplex";
  *              `AgentRuntimeScope`) names the scope, and its shape differs by
  *              scope, so the sender has to know which one it is addressing.
  * - `top-level` the scope is expressed by top-level id fields instead of a
- *              nested object. Only `conversation.switch` does this: starting a
- *              runtime cannot be addressed *by* the runtime it is about to
- *              create, so it takes `agent_id` / `conversation_id` directly.
+ *              nested object. `conversation.switch` and `topic.index` do this:
+ *              starting a runtime cannot be addressed *by* the runtime it is
+ *              about to create, and the agent-wide index takes its `agent_id`
+ *              flat, so both send their scope directly.
  * - `none`     the command is not scoped; there is nothing to attach.
  */
 export type ScopeCarrier = "runtime" | "top-level" | "none";
@@ -136,15 +137,16 @@ const UNTRACKED_NAMES: readonly CapabilityName[] = [
 ];
 
 /**
- * The one scoped capability that expresses its scope with top-level id fields.
+ * The scoped capabilities that express their scope with top-level id fields.
  *
  * `conversation.switch` starts or switches a conversation runtime. It cannot
  * carry `runtime: { conversation_id }`, because the runtime is what the command
- * creates; it takes the ids at the top level instead. `capabilities.json` still
- * files it under `scope: "conversation"`, which is correct: the *semantics* are
- * conversation-scoped, only the encoding differs.
+ * creates; it takes the ids at the top level instead. `topic.index` reads one
+ * agent's derived index and takes its `agent_id` flat, with no nested runtime
+ * object on the wire. `capabilities.json` still files both under their semantic
+ * scope, which is correct: the *semantics* are scoped, only the encoding differs.
  */
-const TOP_LEVEL_SCOPE_NAMES: readonly CapabilityName[] = ["conversation.switch"];
+const TOP_LEVEL_SCOPE_NAMES: readonly CapabilityName[] = ["conversation.switch", "topic.index"];
 
 /**
  * Capabilities whose wire declares `request_id` as optional.
@@ -482,9 +484,9 @@ export function scopeCarrierOf(name: CapabilityName): ScopeCarrier {
  *
  * The narrow question, and the one a sender actually asks: `true` only for the
  * scoped capabilities whose wire carries a runtime object. `conversation.switch`
- * is scoped but answers `false`, so a sender that gates on this never sends it a
- * runtime object it cannot read. Use {@link needsScope} to ask the broad
- * question instead.
+ * and `topic.index` are scoped but answer `false`, so a sender that gates on this
+ * never sends them a runtime object they cannot read. Use {@link needsScope} to
+ * ask the broad question instead.
  *
  * @param name capability name
  * @returns `true` when a nested runtime object belongs in the body
