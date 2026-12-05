@@ -27,7 +27,14 @@
  */
 
 import type { HomeDiscovery } from "@haruyuki/core/engine";
+import type { AutostartActions } from "@haruyuki/ui";
 
+import {
+  autostartActions,
+  isAutostartSettingsAction,
+  runAutostartSettingsAction,
+  AUTOSTART_UNAVAILABLE_SENTENCE,
+} from "./autostart-actions.js";
 import type { HomeSelectionOutcome } from "./controller-contract.js";
 import {
   isCompactionSettingsAction,
@@ -156,6 +163,16 @@ export interface SettingsPanelDeps {
    * with a value no engine produced.
    */
   readonly compaction?: CompactionSettingsVerbs;
+  /**
+   * The per-home login item, when this build has the machine route.
+   *
+   * It runs in this process because the shell owns the Task Scheduler write and
+   * the executable the launcher starts; the core child has neither. Absent means
+   * the two action names answer "not available" instead of a reading no machine
+   * produced. Production fills it from the installed seam; a test may pass one
+   * directly.
+   */
+  readonly autostart?: AutostartActions;
   /** The persistent per-agent notice store; absent falls back to the child. */
   readonly notices?: SettingsNoticeStore;
   /** `vscode.window.showOpenDialog`; absent means this build has no native picker. */
@@ -503,6 +520,30 @@ export function createSettingsLink(
     action: SettingsActionName,
     params: unknown,
   ): Promise<void> {
+    // The login item is a machine setting, not an engine command: it is answered
+    // in this process and never forwarded to the child, and it stays answerable
+    // before the first child starts because the home it belongs to is a host
+    // fact. A build with no port answers "not available" rather than inventing a
+    // reading no Task Scheduler query produced.
+    if (isAutostartSettingsAction(action)) {
+      const autostart = deps.autostart ?? autostartActions();
+
+      if (autostart === null) {
+        actionFailed(requestId, AUTOSTART_UNAVAILABLE_SENTENCE);
+        return;
+      }
+
+      try {
+        const value = await runAutostartSettingsAction(autostart, action, params);
+
+        post({ kind: "settings.action.result", requestId, value: value ?? null });
+      } catch {
+        actionFailed(requestId);
+      }
+
+      return;
+    }
+
     if (deps.settings === undefined) {
       actionFailed(requestId, UNAVAILABLE_SENTENCE);
       return;

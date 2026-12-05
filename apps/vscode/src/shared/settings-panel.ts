@@ -29,6 +29,8 @@
  *   settings panel that received a frame would have no page to route it to.
  */
 
+import { AUTOSTART_SETTINGS_ACTION_NAMES } from "./autostart.js";
+
 /** The shared settings page's id, as the page catalogue declares it. */
 export const SETTINGS_PANEL_PAGE_ID = "settings";
 
@@ -183,6 +185,12 @@ export const SETTINGS_ACTION_NAMES = [
   "setExperiment",
   "readCompactionSettings",
   "writeCompactionSettings",
+  /**
+   * The per-home login item. Its two verbs answer on this one family so the page
+   * has one channel, but they are the extension host's own machine boundary:
+   * the link answers them locally and never forwards them to the child.
+   */
+  ...AUTOSTART_SETTINGS_ACTION_NAMES,
 ] as const;
 
 /** One settings action name the wire accepts. */
