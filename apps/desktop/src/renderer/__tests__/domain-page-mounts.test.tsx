@@ -1,24 +1,28 @@
 // @vitest-environment jsdom
 /**
- * The desktop mounts for the three wired domain pages.
+ * The desktop mounts for the five wired domain pages.
  *
- * Four kinds of fact are pinned here. The **wiring**: each mount drives the real
+ * Five kinds of fact are pinned here. The **wiring**: each mount drives the real
  * container over the real transport and puts the pane's claim into the payload it
  * sends. The **honesty**: a pane with no claim never sends a request and never
  * draws an empty list -- search states the failure, memory states the dropped
- * link, topics states the route's `not-claimed` refusal. The **widening**: the
- * search widening travels only when the host says the reader asked for it. And
- * the **table**: three definitions point at these mounts while schedule and dream
- * keep the shared not-wired bodies, every page is single-instance, and an unknown
- * page id resolves to nothing.
+ * link, topics states the route's `not-claimed` refusal, schedule states the
+ * missing schedule claim, and dream states the missing verified claim. The
+ * **widening**: the search widening travels only when the host says the reader
+ * asked for it. The **schedule and dream surfaces**: a refused trigger keeps the
+ * engine's own sentence, an ambiguous one is `unknown` with no invented run, the
+ * delete confirmation travels over the route, and every dream read carries the
+ * claim. And the **table**: five definitions point at these mounts, every page is
+ * single-instance, an unknown page id resolves to nothing, and each page mounts
+ * itself rather than the shared not-wired body.
  *
  * The bridge is a fake throughout, so no preload, engine or main process is
  * involved, and the shared page bodies are the real ones.
  */
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { MessageSearchSnippet } from "@haruyuki/core";
 import {
@@ -29,8 +33,11 @@ import {
   schedulePage,
   searchPage,
   topicsPage,
+  type DockPageDefinition,
   type PageProps,
 } from "@haruyuki/ui";
+
+const { bridgeInvoke } = vi.hoisted(() => ({ bridgeInvoke: vi.fn() }));
 
 vi.mock("../boot.js", () => ({
   boot: {
@@ -42,18 +49,39 @@ vi.mock("../boot.js", () => ({
     bridge: { appVersion: "0.0.0", bridgeVersion: "1", frameProtocolVersion: 1 },
     identity: null,
   },
-  shellBridge: { invoke: () => Promise.resolve(undefined), on: () => () => undefined },
+  shellBridge: { invoke: bridgeInvoke, on: () => () => undefined },
 }));
 
+vi.mock("../workspace-selection.js", () => ({
+  useWorkspaceSelection: () => ({
+    home: "home-a",
+    agentId: "agent-a",
+    conversationId: "conversation-1",
+  }),
+}));
+
+vi.mock("../runtime-wiring.js", () => ({
+  engineReady: {
+    subscribe: () => () => undefined,
+    get: () => true,
+  },
+}));
+
+import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
+import { DREAM_RUN_CHANNEL } from "../../shared/channels/dream.js";
 import { MESSAGE_SEARCH_CHANNEL } from "../../shared/channels/message-search.js";
+import { SCHEDULE_RUN_CHANNEL } from "../../shared/channels/schedule.js";
 import {
+  DreamDomainPageMount,
   MemoryDomainPageMount,
+  ScheduleDomainPageMount,
   SearchDomainPageMount,
   TopicsDomainPageMount,
   type DomainPageBridgeSurface,
   type DomainPageClaim,
   type DomainPagePane,
 } from "../domain-page-mounts.js";
+import { DREAM_PAGE_NO_CLAIM_SENTENCE } from "../dream-page-container.js";
 import { MEMORY_TRANSPORT_CHANNEL } from "../memory-transport.js";
 import {
   DESKTOP_DOMAIN_PAGES,
@@ -63,6 +91,7 @@ import {
   desktopMemoryPage,
   desktopTopicsPage,
 } from "../pending-page-host.js";
+import { SCHEDULE_CLAIM_UNAVAILABLE } from "../schedule-page-state.js";
 import { TOPIC_TRANSPORT_CHANNELS } from "../topic-transport.js";
 
 /* ------------------------------------------------------------------------- */
@@ -178,6 +207,138 @@ const TOPIC_BLOCKS_REPLY = {
   },
 } as const;
 
+/** One scheduled-task record in the shape the route forwards. */
+const SCHEDULE_LIST_REPLY = {
+  ok: true,
+  operation: "list",
+  reading: {
+    tasks: [
+      {
+        id: "task-1",
+        name: "Daily report",
+        cron: "0 9 * * *",
+        timezone: "Asia/Shanghai",
+        type: "prompt",
+        target: { kind: "new", hidden: false },
+        permission: "standard",
+        status: "active",
+        pausedReason: null,
+        nextRunAt: { state: "derived", at: "2026-12-06T01:00:00Z", readVia: "list" },
+      },
+    ],
+  },
+} as const;
+
+/** The dream status reading a healthy route forwards. */
+const DREAM_STATUS_READING = {
+  enabled: true,
+  running: null,
+  nextEligibleAt: "2026-12-06T00:00:00.000Z",
+  lastRun: null,
+} as const;
+
+/** The dream settings reading a healthy route forwards. */
+const DREAM_SETTINGS_READING = {
+  agentId: "agent-a",
+  enabled: true,
+  maxPerRun: 5_000,
+  tiers: { shallow: true, deep: false },
+} as const;
+
+/** One queued dream note. */
+const DREAM_NOTE_READING = {
+  id: "note-1",
+  text: "Remember the release",
+  author: "user",
+  createdAt: 1_700_000_100_000,
+  lastOutcome: null,
+} as const;
+
+/**
+ * Read the operation a domain request names.
+ *
+ * @param payload the request the page sent
+ * @returns the operation, or `null` when the payload names none
+ */
+function operationOf(payload: unknown): string | null {
+  if (typeof payload !== "object" || payload === null) return null;
+
+  const operation = (payload as Record<string, unknown>)["operation"];
+
+  return typeof operation === "string" ? operation : null;
+}
+
+/**
+ * Answer one dream request by the operation it names.
+ *
+ * @param _channel the channel the call used
+ * @param payload the request the page sent
+ * @returns the route's answer for that operation
+ */
+function answerDream(_channel: string, payload: unknown): unknown {
+  switch (operationOf(payload)) {
+    case "readStatus":
+      return { ok: true, operation: "readStatus", reading: DREAM_STATUS_READING };
+    case "readSettings":
+      return { ok: true, operation: "readSettings", reading: DREAM_SETTINGS_READING };
+    case "readNotes":
+      return { ok: true, operation: "readNotes", reading: [DREAM_NOTE_READING] };
+    default:
+      return {
+        ok: false,
+        code: "invalid-request",
+        detail: "unexpected operation",
+        engineText: null,
+      };
+  }
+}
+
+/**
+ * Answer one schedule request by the operation it names.
+ *
+ * @param _channel the channel the call used
+ * @param payload the request the page sent
+ * @returns the route's answer for that operation
+ */
+function answerSchedule(_channel: string, payload: unknown): unknown {
+  switch (operationOf(payload)) {
+    case "list":
+      return SCHEDULE_LIST_REPLY;
+    case "delete":
+      return { ok: true, operation: "delete", reading: { found: true } };
+    default:
+      return {
+        ok: false,
+        code: "invalid-request",
+        detail: "unexpected operation",
+        engineText: null,
+      };
+  }
+}
+
+/**
+ * Answer one call on the shell bridge, for the pages mounted through the host
+ * table.
+ *
+ * @param channel the channel the call named
+ * @param payload the request, when the call carried one
+ * @returns the answer the fake route would give
+ */
+function answerDomain(channel: string, payload: unknown): unknown {
+  switch (channel) {
+    case SCHEDULE_RUN_CHANNEL:
+      return answerSchedule(channel, payload);
+    case DREAM_RUN_CHANNEL:
+      return answerDream(channel, payload);
+    case MESSAGE_SEARCH_CHANNEL:
+      return SEARCH_REPLY;
+    case MEMORY_TRANSPORT_CHANNEL:
+      return MEMORY_LIST_REPLY;
+    default:
+      return channel === TOPIC_TRANSPORT_CHANNELS.list ? TOPIC_BLOCKS_REPLY : undefined;
+  }
+}
+
 /* ------------------------------------------------------------------------- */
 /* The mounts                                                                */
 /* ------------------------------------------------------------------------- */
@@ -291,12 +452,180 @@ describe("the topics mount", () => {
   });
 });
 
+describe("the schedule mount", () => {
+  it("reads the list with the pane's claim and draws the task", async () => {
+    const { bridge, calls } = fakeBridge(() => SCHEDULE_LIST_REPLY);
+
+    render(<ScheduleDomainPageMount bridge={bridge} pane={PANE} claimOf={() => CLAIM} />);
+
+    expect(await screen.findByText("Daily report")).toBeTruthy();
+    expect(calls[0]?.channel).toBe(SCHEDULE_RUN_CHANNEL);
+    expect(calls[0]?.payload).toMatchObject({
+      operation: "list",
+      conversationId: "conversation-1",
+      claim: CLAIM,
+    });
+  });
+
+  it("treats the engine's started:false as a refusal and relays its reason", async () => {
+    const user = userEvent.setup();
+    const { bridge, calls } = fakeBridge((_channel, payload) =>
+      operationOf(payload) === "trigger"
+        ? {
+            ok: true,
+            operation: "trigger",
+            reading: { started: false, reason: "the task was cancelled by the engine" },
+          }
+        : SCHEDULE_LIST_REPLY,
+    );
+
+    render(<ScheduleDomainPageMount bridge={bridge} pane={PANE} claimOf={() => CLAIM} />);
+    await screen.findByText("Daily report");
+
+    await user.click(screen.getByRole("button", { name: "Run now: Daily report" }));
+
+    expect(await screen.findByText("the task was cancelled by the engine")).toBeTruthy();
+    expect(screen.queryByText(/Result unknown: the engine did not confirm the run\./)).toBeNull();
+    expect(
+      calls.filter((call) => operationOf(call.payload) === "trigger")[0]?.payload,
+    ).toMatchObject({ operation: "trigger", taskId: "task-1", claim: CLAIM });
+  });
+
+  it("draws an ambiguous trigger as unknown and opens the run records", async () => {
+    const user = userEvent.setup();
+    const onOpenRunLog = vi.fn();
+    const { bridge, calls } = fakeBridge((_channel, payload) =>
+      operationOf(payload) === "trigger"
+        ? { ok: false, code: "timeout", detail: "the engine did not answer", engineText: null }
+        : SCHEDULE_LIST_REPLY,
+    );
+
+    render(
+      <ScheduleDomainPageMount
+        bridge={bridge}
+        pane={PANE}
+        claimOf={() => CLAIM}
+        onOpenRunLog={onOpenRunLog}
+      />,
+    );
+    await screen.findByText("Daily report");
+
+    await user.click(screen.getByRole("button", { name: "Run now: Daily report" }));
+
+    expect(
+      await screen.findByText(/Result unknown: the engine did not confirm the run\./),
+    ).toBeTruthy();
+    expect(screen.queryByText(/^Run started\.$/)).toBeNull();
+    expect(
+      calls.filter((call) => operationOf(call.payload) === "trigger")[0]?.payload,
+    ).toMatchObject({ operation: "trigger", taskId: "task-1", claim: CLAIM });
+
+    await user.click(screen.getByRole("button", { name: "Run records: Daily report" }));
+    expect(onOpenRunLog).toHaveBeenCalledWith("task-1");
+  });
+
+  it("carries the page's delete confirmation over the route", async () => {
+    const user = userEvent.setup();
+    const { bridge, calls } = fakeBridge((_channel, payload) =>
+      operationOf(payload) === "delete"
+        ? { ok: true, operation: "delete", reading: { found: true } }
+        : SCHEDULE_LIST_REPLY,
+    );
+
+    render(<ScheduleDomainPageMount bridge={bridge} pane={PANE} claimOf={() => CLAIM} />);
+    await screen.findByText("Daily report");
+
+    await user.click(screen.getByRole("button", { name: "Delete: Daily report" }));
+    const dialog = await screen.findByRole("dialog");
+
+    expect(calls.filter((call) => operationOf(call.payload) === "delete")).toHaveLength(0);
+
+    await user.click(within(dialog).getByRole("button", { name: "Delete the task" }));
+
+    expect(await screen.findByText("Deleted Daily report.")).toBeTruthy();
+    expect(
+      calls.filter((call) => operationOf(call.payload) === "delete")[0]?.payload,
+    ).toMatchObject({ operation: "delete", taskId: "task-1", claim: CLAIM });
+  });
+
+  it("states the missing schedule claim without sending a request", async () => {
+    const { bridge, calls } = fakeBridge(() => SCHEDULE_LIST_REPLY);
+
+    render(<ScheduleDomainPageMount bridge={bridge} pane={PANE} claimOf={() => null} />);
+
+    expect(await screen.findByText(SCHEDULE_CLAIM_UNAVAILABLE)).toBeTruthy();
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("the dream mount", () => {
+  it("reads status, settings and notes with the pane's claim", async () => {
+    const { bridge, calls } = fakeBridge(answerDream);
+
+    render(<DreamDomainPageMount bridge={bridge} pane={PANE} claimOf={() => CLAIM} />);
+
+    expect(await screen.findByText("Remember the release")).toBeTruthy();
+    expect((await screen.findAllByText("Enabled")).length).toBeGreaterThan(0);
+
+    const operations = calls.map((call) => operationOf(call.payload));
+
+    expect(operations).toEqual(expect.arrayContaining(["readStatus", "readSettings", "readNotes"]));
+
+    for (const call of calls) {
+      expect(call.channel).toBe(DREAM_RUN_CHANNEL);
+      expect(call.payload).toMatchObject({ claim: CLAIM });
+    }
+  });
+
+  it("states the missing claim on every read without sending a request", async () => {
+    const { bridge, calls } = fakeBridge(answerDream);
+
+    render(<DreamDomainPageMount bridge={bridge} pane={PANE} claimOf={() => null} />);
+
+    expect((await screen.findAllByText(DREAM_PAGE_NO_CLAIM_SENTENCE)).length).toBeGreaterThan(0);
+    expect(calls).toHaveLength(0);
+  });
+});
+
 /* ------------------------------------------------------------------------- */
 /* The placement table                                                       */
 /* ------------------------------------------------------------------------- */
 
+/** The sentence each shared not-wired body draws; a real mount draws none. */
+const NOT_WIRED_SENTENCES = [
+  "Conversation search is not available in this version.",
+  "Scheduled tasks are not available in this version.",
+  "The memory folder is not wired in this build.",
+  "Topic markers are not wired in this build.",
+  "Dream runs are not wired in this build.",
+] as const;
+
+/**
+ * What proves one page's real body drew for the pane the host mocked.
+ *
+ * Each page is mounted through its registered definition, so these are the
+ * surfaces a reader would see, not the mount's props.
+ */
+const REAL_SURFACES: Readonly<Record<string, () => Promise<void>>> = {
+  search: async (): Promise<void> => {
+    expect(await screen.findByLabelText("Search query")).toBeTruthy();
+  },
+  schedule: async (): Promise<void> => {
+    expect(await screen.findByText("Daily report")).toBeTruthy();
+  },
+  memory: async (): Promise<void> => {
+    expect(await screen.findByText("notes.md")).toBeTruthy();
+  },
+  topics: async (): Promise<void> => {
+    expect(await screen.findByRole("button", { name: "Blocks" })).toBeTruthy();
+  },
+  dream: async (): Promise<void> => {
+    expect(await screen.findByText("Remember the release")).toBeTruthy();
+  },
+};
+
 describe("the desktop domain page table", () => {
-  it("places the wired pages on the real mounts and keeps the unwired ones", () => {
+  it("places every page on its real mount", () => {
     expect(DESKTOP_DOMAIN_PAGES.map((page) => page.id)).toEqual([
       "search",
       "schedule",
@@ -310,18 +639,17 @@ describe("the desktop domain page table", () => {
       expect(page.zone).toBe("main");
     }
 
-    // The three pages with a route and a container point at the desktop mounts.
+    // Every page with a route and a container points at a desktop mount; the
+    // shared definitions keep their own not-wired bodies for other shells.
     expect(desktopSearchPage.component).not.toBe(searchPage.component);
+    expect(desktopSchedulePage.component).not.toBe(schedulePage.component);
     expect(desktopMemoryPage.component).not.toBe(memoryPage.component);
     expect(desktopTopicsPage.component).not.toBe(topicsPage.component);
-
-    // The two without a data layer keep the shared explicit not-wired bodies.
-    expect(desktopSchedulePage.component).toBe(schedulePage.component);
-    expect(desktopDreamPage.component).toBe(dreamPage.component);
+    expect(desktopDreamPage.component).not.toBe(dreamPage.component);
   });
 
   it("keeps each page single-instance", () => {
-    for (const page of [desktopSearchPage, desktopMemoryPage, desktopTopicsPage]) {
+    for (const page of DESKTOP_DOMAIN_PAGES) {
       expect(page.allowMultiple).toBe(false);
       expect(page.instanceKey).toBeUndefined();
     }
@@ -335,15 +663,65 @@ describe("the desktop domain page table", () => {
     expect(registry.get("search")?.component).toBe(desktopSearchPage.component);
     expect(registry.get("no-such-page")).toBeUndefined();
   });
+});
 
-  it("mounts the search page itself, not its not-wired body", async () => {
-    const SearchPage = desktopSearchPage.component;
+describe("the pages mounted through the host table", () => {
+  beforeEach(() => {
+    bridgeInvoke.mockReset();
+    bridgeInvoke.mockImplementation((channel: string, payload?: unknown) => {
+      // The host resolves its claim through the same bridge before any page
+      // reads; a claimed token is what lets a mount read at all.
+      if (channel === BRIDGE_CHANNEL_NAMES.conversationBind) {
+        return Promise.resolve({ ok: true, token: "claim-1" });
+      }
 
-    render(<SearchPage {...pageProps()} />);
+      return Promise.resolve(answerDomain(channel, payload));
+    });
+  });
 
-    // The real mount draws the shared search form; the not-wired body would
-    // draw the catalogue's unavailable sentence instead.
-    expect(await screen.findByLabelText("Search query")).toBeTruthy();
-    expect(screen.queryByText("Conversation search is not available in this version.")).toBeNull();
+  it("issues the schedule page's first list from the registered definition", async () => {
+    const SchedulePage = desktopSchedulePage.component;
+
+    render(<SchedulePage {...pageProps()} />);
+
+    expect(await screen.findByText("Daily report")).toBeTruthy();
+
+    const lists = bridgeInvoke.mock.calls.filter(
+      ([channel, payload]) => channel === SCHEDULE_RUN_CHANNEL && operationOf(payload) === "list",
+    );
+
+    expect(lists.length).toBeGreaterThan(0);
+  });
+
+  it("issues the dream page's first status read from the registered definition", async () => {
+    const DreamPage = desktopDreamPage.component;
+
+    render(<DreamPage {...pageProps()} />);
+
+    expect(await screen.findByText("Remember the release")).toBeTruthy();
+
+    const statusReads = bridgeInvoke.mock.calls.filter(
+      ([channel, payload]) =>
+        channel === DREAM_RUN_CHANNEL && operationOf(payload) === "readStatus",
+    );
+
+    expect(statusReads.length).toBeGreaterThan(0);
+  });
+
+  it("mounts every page itself, not its not-wired body", async () => {
+    for (const page of DESKTOP_DOMAIN_PAGES as readonly DockPageDefinition[]) {
+      const view = render(<page.component {...pageProps()} />);
+      const surface = REAL_SURFACES[page.id];
+
+      expect(surface, page.id).toBeDefined();
+
+      if (surface !== undefined) await surface();
+
+      for (const sentence of NOT_WIRED_SENTENCES) {
+        expect(screen.queryByText(sentence), `${page.id} drew the not-wired body`).toBeNull();
+      }
+
+      view.unmount();
+    }
   });
 });

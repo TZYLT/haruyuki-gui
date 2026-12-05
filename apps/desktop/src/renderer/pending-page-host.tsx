@@ -14,15 +14,13 @@
  *   for. `480` is the frame's main-area minimum, so the page cannot be laid out
  *   narrower than the area it is meant for; no second floor is invented for it.
  *
- * Why three pages mount real containers and two do not
- *   Search, memory and topics have a main-process route, a renderer transport and
- *   a container that drives it, so their definitions point at the mounts in
- *   `./domain-page-mounts.tsx`: a page that opened the shared not-wired body while
- *   a working route sat behind it would be telling the reader the feature is
- *   missing. Schedule and dream still have no host data layer, so their shared
- *   bodies stay mounted with the explicit not-wired ports the shared catalogue
- *   supplies. The status list this build reports follows the same split: three
- *   pages are wired, two say they are not.
+ * Why every page mounts a real container
+ *   Search, schedule, memory, topics and dream each have a main-process route, a
+ *   renderer transport and a container that drives it, so every definition points
+ *   at a mount in `./domain-page-mounts.tsx`: a page that opened the shared
+ *   not-wired body while a working route sat behind it would be telling the reader
+ *   the feature is missing. The status list this build reports therefore says five
+ *   pages are wired, and none say they are not.
  *
  * Why the host facts are read here
  *   A page definition is handed nothing but `PageProps`, and a domain page's
@@ -61,7 +59,9 @@ import {
 
 import { shellBridge } from "./boot.js";
 import {
+  DreamDomainPageMount,
   MemoryDomainPageMount,
+  ScheduleDomainPageMount,
   SearchDomainPageMount,
   TopicsDomainPageMount,
   type DomainPageBridgeSurface,
@@ -221,6 +221,18 @@ function DesktopSearchPage(props: PageProps): ReactElement {
 }
 
 /**
+ * The desktop schedule page: the shared body over the scheduled-task route.
+ *
+ * @param props the frame's page props
+ * @returns the mounted page
+ */
+function DesktopSchedulePage(props: PageProps): ReactElement {
+  const host = useDesktopDomainHost(props.instanceId);
+
+  return <ScheduleDomainPageMount bridge={host.bridge} pane={host.pane} claimOf={host.claimOf} />;
+}
+
+/**
  * The desktop memory page: the shared body over the memory route.
  *
  * @param props the frame's page props
@@ -244,6 +256,18 @@ function DesktopTopicsPage(props: PageProps): ReactElement {
   return <TopicsDomainPageMount bridge={host.bridge} pane={host.pane} claimOf={host.claimOf} />;
 }
 
+/**
+ * The desktop dream page: the shared body over the dream route.
+ *
+ * @param props the frame's page props
+ * @returns the mounted page
+ */
+function DesktopDreamPage(props: PageProps): ReactElement {
+  const host = useDesktopDomainHost(props.instanceId);
+
+  return <DreamDomainPageMount bridge={host.bridge} pane={host.pane} claimOf={host.claimOf} />;
+}
+
 /* ------------------------------------------------------------------------- */
 /* The placement table                                                       */
 /* ------------------------------------------------------------------------- */
@@ -259,6 +283,7 @@ export const desktopSearchPage: DockPageDefinition = {
 /** The schedule page, placed the same way for the same reason. */
 export const desktopSchedulePage: DockPageDefinition = {
   ...schedulePage,
+  component: DesktopSchedulePage,
   zone: "main",
   minWidth: 480,
 };
@@ -282,6 +307,7 @@ export const desktopTopicsPage: DockPageDefinition = {
 /** The dream page, placed the same way for the same reason. */
 export const desktopDreamPage: DockPageDefinition = {
   ...dreamPage,
+  component: DesktopDreamPage,
   zone: "main",
   minWidth: 480,
 };

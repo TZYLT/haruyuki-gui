@@ -23,12 +23,14 @@
  *
  * ## Why a claim-less transport never carries a request
  *
- * The memory and topic transports are built once per claim. When the pane holds
- * none, the mount still has to hand the container a value: the memory page is
- * given a transport whose bridge is `null`, and the topics page one that answers
- * every request with the route's own `not-claimed` refusal. Neither can reach the
+ * The memory transport is built once per claim. When the pane holds none, the
+ * mount still has to hand the container a value: the memory page is given a
+ * transport whose bridge is `null`, and the topics page one that answers every
+ * request with the route's own `not-claimed` refusal. Neither can reach the
  * engine, and both leave the page in a state that names the missing binding
- * instead of an empty surface.
+ * instead of an empty surface. The schedule and dream transports read the same
+ * claim provider on every call, so a pane that holds none is refused by the
+ * transport itself before any bridge is touched.
  *
  * ## Why the visible-text projection may be absent
  *
@@ -40,13 +42,25 @@
  * the container records the loss beside the reading -- a row is never silently
  * dropped, and a host that later injects the real projection changes nothing else.
  *
- * ## Why the topic body's translator is optional
+ * ## Why the topic, schedule and dream translators are optional
  *
- * The shared page body falls back to its own English table when no translator is
- * injected, and the `@haruyuki/ui` entry does not publish the topic translator
- * factory yet. This mount therefore accepts one from a host that has it and
- * leaves the body's documented fallback in place otherwise, instead of inventing
- * a second mapping of the page's copy keys here.
+ * The shared page bodies fall back to their own English tables when no translator
+ * is injected, and the `@haruyuki/ui` entry publishes neither the topic, the
+ * schedule nor the dream translator factory yet. These mounts therefore accept one
+ * from a host that has it and leave the body's documented fallback in place
+ * otherwise, instead of inventing a second mapping of the page's copy keys here.
+ *
+ * ## Why the schedule and dream mounts read the claim during render
+ *
+ * Their containers decide what to draw from pane facts that include the claim's
+ * presence: the schedule pane's link says whether a request can be attributed at
+ * all, and the dream pane carries `claimAvailable`. The mount therefore reads the
+ * provider once per render to state that fact, while the transports it builds read
+ * the same provider at send time -- a re-bind between two requests is a different
+ * claim, and the main process would refuse a stale one. A claim-less pane never
+ * reaches the engine either way: the schedule container answers the missing claim
+ * before it calls the transport, and the dream container's verbs answer the same
+ * failure without touching it.
  *
  * ## Why the widening is a host fact
  *
@@ -62,9 +76,13 @@ import type { MessageSearchSnippet } from "@haruyuki/core";
 
 import { TopicPageBody, useT, type MemoryLink, type TopicTranslator } from "@haruyuki/ui";
 
+import { DreamPageContainer, type DreamPaneFacts } from "./dream-page-container.js";
+import { createDreamTransport, type DreamInvoke } from "./dream-transport.js";
 import { MemoryPageContainer, type MemoryPaneFacts } from "./memory-page-container.js";
 import { createMemoryTransport } from "./memory-transport.js";
 import { createMessageSearchTransport } from "./message-search-transport.js";
+import { SchedulePageContainer, type SchedulePaneFacts } from "./schedule-page-container.js";
+import { createScheduleTransport } from "./schedule-transport.js";
 import { SearchPageContainer, type SearchPageContainerCopy } from "./search-page-container.js";
 import { useTopicPageContainer } from "./topic-page-container.js";
 import { createTopicTransport } from "./topic-transport.js";
@@ -73,7 +91,7 @@ import { createTopicTransport } from "./topic-transport.js";
 /* What a host injects                                                       */
 /* ------------------------------------------------------------------------- */
 
-/** The one member of the preload surface the three transports invoke through. */
+/** The one member of the preload surface the domain transports invoke through. */
 export interface DomainPageBridgeSurface {
   invoke(channel: string, payload?: unknown): Promise<unknown>;
 }
@@ -334,4 +352,137 @@ export function TopicsDomainPageMount(props: TopicsDomainPageMountProps): ReactE
       {...(props.translate === undefined ? {} : { t: props.translate })}
     />
   );
+}
+
+/* ------------------------------------------------------------------------- */
+/* Schedule                                                                  */
+/* ------------------------------------------------------------------------- */
+
+/** Props of {@link ScheduleDomainPageMount}. */
+export interface ScheduleDomainPageMountProps extends DomainPageMountProps {
+  /**
+   * The host's run-records entry.
+   *
+   * Absent means this shell has no run-records page, so the container omits the
+   * port and the page draws its own "not available in this build" hint instead of
+   * a control that fails when pressed.
+   */
+  readonly onOpenRunLog?: (taskId: string) => void;
+}
+
+/**
+ * Mount the shared schedule page over the desktop's scheduled-task route.
+ *
+ * The container owns the page's in-place delete confirmation and the read-back it
+ * waits for; this mount only hands it the transport built over the pane's claim
+ * and the host's run-log entry. The missing-claim arm is stated through the pane's
+ * link, so a pane that cannot attribute a request never sends one.
+ *
+ * @param props the bridge, the pane facts, the claim provider and the run-log port
+ * @returns the page body
+ */
+export function ScheduleDomainPageMount(props: ScheduleDomainPageMountProps): ReactElement {
+  const t = useT();
+  const claim = props.claimOf();
+
+  // The transport reads the same provider at send time, so a re-bind between two
+  // operations travels under the claim live at that moment rather than this one.
+  const transport = useMemo(
+    () => createScheduleTransport({ bridge: props.bridge, claimOf: props.claimOf }),
+    [props.bridge, props.claimOf],
+  );
+
+  const pane = useMemo<SchedulePaneFacts>(() => {
+    // The schedule pane needs a sentence when the link is down; the host's own
+    // link may carry none, so the catalogue's connection sentence is the
+    // fallback. A pane without a claim is disconnected whatever the host says.
+    const fallbackReason = t("page.workspace.restore.connection");
+
+    return {
+      homeId: props.pane.homeId,
+      agentId: props.pane.agentId,
+      conversationId: props.pane.conversationId,
+      generation: props.pane.generation,
+      link:
+        claim === null
+          ? { status: "disconnected", reason: fallbackReason }
+          : props.pane.link.status === "connected"
+            ? { status: "connected" }
+            : { status: "disconnected", reason: props.pane.link.reason ?? fallbackReason },
+    };
+  }, [claim, props.pane, t]);
+
+  // The schedule page loads once per mount, and a pane that opens before its
+  // bind settled draws the missing-claim failure on that first load. Keying the
+  // container by the claim restarts that one load under the claim that just
+  // arrived, so a bind that lands a moment after the open still reads the list
+  // instead of leaving the reader to press refresh.
+  const bindKey = claim === null ? "unclaimed" : claim.token;
+
+  return (
+    <SchedulePageContainer
+      key={bindKey}
+      transport={transport}
+      pane={pane}
+      {...(props.onOpenRunLog === undefined ? {} : { onOpenRunLog: props.onOpenRunLog })}
+    />
+  );
+}
+
+/* ------------------------------------------------------------------------- */
+/* Dream                                                                     */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * The invoke a dream transport is built with while the preload is absent.
+ *
+ * The transport only calls it when the pane holds a claim, and a host cannot
+ * issue one before the bridge loads. Answering with a rejection keeps the call's
+ * failure classified by the transport's own guard rather than leaving it
+ * undefined.
+ *
+ * @returns a rejected promise
+ */
+const UNREACHABLE_INVOKE: DreamInvoke = () =>
+  Promise.reject(new Error("the preload bridge is not available"));
+
+/**
+ * Mount the shared dream page over the desktop's dream route.
+ *
+ * All six verbs the container builds -- the three reads, the settings write and
+ * the two queue mutations -- travel over the transport built here, under the claim
+ * the host's provider answers at send time. The pane's `claimAvailable` fact is
+ * the same answer read during render, so a claim-less pane draws the container's
+ * local refusal and never reaches the bridge.
+ *
+ * @param props the bridge, the pane facts and the claim provider
+ * @returns the page body
+ */
+export function DreamDomainPageMount(props: DomainPageMountProps): ReactElement {
+  const claim = props.claimOf();
+
+  const transport = useMemo(() => {
+    const bridge = props.bridge;
+
+    return createDreamTransport({
+      invoke:
+        bridge === null
+          ? UNREACHABLE_INVOKE
+          : (channel, payload) => bridge.invoke(channel, payload),
+      claimOf: props.claimOf,
+    });
+  }, [props.bridge, props.claimOf]);
+
+  const pane = useMemo<DreamPaneFacts>(
+    () => ({
+      homeId: props.pane.homeId,
+      agentId: props.pane.agentId,
+      conversationId: props.pane.conversationId,
+      generation: props.pane.generation,
+      claimAvailable: claim !== null,
+    }),
+    [claim, props.pane],
+  );
+
+  return <DreamPageContainer transport={transport} pane={pane} />;
 }
