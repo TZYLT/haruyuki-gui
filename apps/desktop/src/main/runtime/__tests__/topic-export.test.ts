@@ -189,3 +189,151 @@ describe("exporting a rebuilt topic", () => {
     expect(test.reported[0]).toContain("C:\\tmp\\topic-3-deploy.md");
   });
 });
+
+describe("exporting to a target the command named", () => {
+  /** A target a command states instead of opening the choice dialog. */
+  const TARGET = "C:\\tmp\\named\\topic-3-deploy.md";
+
+  it("writes byte for byte without a choice dialog and reports the resolved path", async () => {
+    const showSaveDialog = vi.fn(async () => ({ canceled: true }));
+    const test = harness({ showSaveDialog });
+    const outcome = await createTopicExporter(test.deps)(
+      request({ target: "C:\\tmp\\named\\..\\named\\topic-3-deploy.md" }),
+    );
+
+    expect(showSaveDialog).not.toHaveBeenCalled();
+    expect(outcome).toEqual({
+      ok: true,
+      path: TARGET,
+      bytes: Buffer.byteLength(TEXT, "utf8"),
+      overwritten: false,
+    });
+    expect(test.written).toHaveLength(1);
+    expect(test.written[0]?.target).toBe(TARGET);
+    expect(test.written[0]?.text).toBe(TEXT);
+  });
+
+  it("names the absolute target, the absence of a file and the byte count before writing", async () => {
+    const test = harness();
+    const bytes = Buffer.byteLength(TEXT, "utf8");
+
+    await createTopicExporter(test.deps)(request({ target: TARGET }));
+
+    expect(test.confirmed).toHaveLength(1);
+    expect(test.confirmed[0]?.message).toContain(TARGET);
+    expect(test.confirmed[0]?.message).toContain(bytes.toLocaleString("en-US"));
+    expect(test.confirmed[0]?.message).not.toContain("already exists");
+  });
+
+  it("asks a second, replacement-specific permission when the target exists", async () => {
+    const test = harness({ exists: async () => true });
+    const bytes = Buffer.byteLength(TEXT, "utf8");
+
+    const outcome = await createTopicExporter(test.deps)(request({ target: TARGET }));
+
+    expect(outcome).toMatchObject({ ok: true, overwritten: true });
+    expect(test.confirmed).toHaveLength(2);
+    // The first permission names the target, the replacement and the size.
+    expect(test.confirmed[0]?.message).toContain(TARGET);
+    expect(test.confirmed[0]?.message).toContain("already exists and will be replaced");
+    expect(test.confirmed[0]?.message).toContain(bytes.toLocaleString("en-US"));
+    // The second is the replacement alone, and its safe button is the default one
+    // through the port; the flow only records the sentence and the buttons it asked
+    // for, so the buttons are what proves it was a separate question.
+    expect(test.confirmed[1]?.message).toContain(TARGET);
+    expect(test.confirmed[1]?.message).toContain("Replace");
+    expect(test.confirmed[1]?.buttons).toEqual([
+      TOPIC_EXPORT_LABELS.replaceButton,
+      TOPIC_EXPORT_LABELS.cancelButton,
+    ]);
+  });
+
+  it("writes nothing when the replacement permission is refused", async () => {
+    const write = vi.fn();
+    let asked = 0;
+    const test = harness({
+      exists: async () => true,
+      write,
+      confirm: async () => {
+        asked += 1;
+
+        return { response: asked === 1 ? 0 : 1 };
+      },
+    });
+
+    const outcome = await createTopicExporter(test.deps)(request({ target: TARGET }));
+
+    expect(outcome).toMatchObject({ ok: false, code: "cancelled" });
+    expect(asked).toBe(2);
+    expect(write).not.toHaveBeenCalled();
+    expect(test.written).toHaveLength(0);
+  });
+
+  it("writes nothing when the first permission is refused", async () => {
+    const write = vi.fn();
+    const sentences: string[] = [];
+    const test = harness({
+      write,
+      confirm: async (options) => {
+        sentences.push(options.message);
+
+        return { response: 1 };
+      },
+    });
+
+    const outcome = await createTopicExporter(test.deps)(request({ target: TARGET }));
+
+    expect(outcome).toMatchObject({ ok: false, code: "cancelled" });
+    expect(write).not.toHaveBeenCalled();
+    expect(sentences).toHaveLength(1);
+  });
+
+  it("writes nothing when the guard says the conversation moved", async () => {
+    const write = vi.fn();
+    const test = harness({ write });
+
+    const outcome = await createTopicExporter(test.deps)(
+      request({
+        target: TARGET,
+        guard: () => "the conversation changed while the dialog was open",
+      }),
+    );
+
+    expect(outcome).toMatchObject({ ok: false, code: "stale" });
+    expect(write).not.toHaveBeenCalled();
+    expect(test.confirmed).toHaveLength(1);
+  });
+
+  it("writes nothing when the target appears while the reader is confirming", async () => {
+    const write = vi.fn();
+    let reads = 0;
+    const test = harness({
+      write,
+      exists: async () => {
+        reads += 1;
+
+        // Absent at the confirmation, present at the pre-write re-check.
+        return reads > 1;
+      },
+    });
+
+    const outcome = await createTopicExporter(test.deps)(request({ target: TARGET }));
+
+    expect(outcome).toMatchObject({ ok: false, code: "stale" });
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("refuses a relative named target without asking anything", async () => {
+    const write = vi.fn();
+    const confirm = vi.fn();
+    const test = harness({ write, confirm });
+
+    const outcome = await createTopicExporter(test.deps)(
+      request({ target: "notes/topic-3-deploy.md" }),
+    );
+
+    expect(outcome).toMatchObject({ ok: false, code: "invalid-target" });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
+});

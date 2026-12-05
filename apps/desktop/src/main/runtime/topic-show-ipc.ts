@@ -94,6 +94,9 @@ export const TOPIC_SHOW_IPC_CHANNEL = "bridge:control.topic.show" as const;
 /** Longest agent id, conversation id, claim token or selector this route accepts. */
 const MAX_ID_CHARS = 512;
 
+/** Longest target path this route forwards to the exporter. */
+const MAX_TARGET_CHARS = 4096;
+
 /* ------------------------------------------------------------------------- */
 /* The action this route drives                                              */
 /* ------------------------------------------------------------------------- */
@@ -150,6 +153,15 @@ export interface TopicShowIpcRequest {
    * write, so it is the same request with one explicit operation.
    */
   readonly operation: "show" | "export";
+  /**
+   * An absolute target named by the caller instead of the save dialog's answer.
+   *
+   * Present only on an export: a command that names a file (`--out <path>`) has
+   * already told the host which file it means, and opening a choice dialog would
+   * silently ignore that. The exporter keeps the confirmations and the read-back
+   * either way, and refuses a relative target rather than guessing its base.
+   */
+  readonly target?: string;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -302,12 +314,24 @@ export function readTopicShowRequest(raw: unknown): TopicShowIpcRequest | null {
     return null;
   }
 
+  const operation = rawOperation === "export" ? "export" : "show";
+  const rawTarget = raw["target"];
+
+  if (rawTarget !== undefined && (typeof rawTarget !== "string" || rawTarget.trim() === "")) {
+    return null;
+  }
+
+  if (typeof rawTarget === "string" && rawTarget.length > MAX_TARGET_CHARS) return null;
+
   return {
     claim,
     conversationId,
     selector,
     full: rawFull === true,
-    operation: rawOperation === "export" ? "export" : "show",
+    operation,
+    // A target on a preview is not a second question: the preview writes nothing,
+    // so the field is carried only when the invocation would use it.
+    ...(operation === "export" && typeof rawTarget === "string" ? { target: rawTarget } : {}),
   };
 }
 
@@ -582,15 +606,27 @@ function exportAnswer(outcome: TopicExportOutcome): TopicExportIpcReply {
  * title only for the suggested name. A reading whose complete text is missing is
  * refused rather than exported as an empty file.
  *
+ * A caller that named a target hands it to the exporter, which keeps the native
+ * confirmations and the read-back; a caller that named none is the page's export,
+ * where the save dialog chooses. Either way the exporter runs one guard after the
+ * dialogs and before the first byte: the claim is re-resolved, so a write the
+ * reader confirmed for this conversation cannot land after the pane re-bound.
+ *
+ * @param deps the host ports, for the guard's claim re-check
  * @param exporter the host flow
  * @param value the preview reading the action answered
- * @param conversationId the verified conversation
+ * @param request the decoded request, for the target it named
+ * @param sender the event's sender
+ * @param binding the pair the claim verified to
  * @returns the receipt, or the classified refusal
  */
 async function exportReading(
+  deps: TopicShowIpcDeps,
   exporter: TopicExporter,
   value: unknown,
-  conversationId: string,
+  request: TopicShowIpcRequest,
+  sender: unknown,
+  binding: TopicShowBinding,
 ): Promise<TopicExportIpcReply> {
   const reading = isRecord(value) ? value : null;
   const target = reading === null ? null : reading["target"];
@@ -602,6 +638,7 @@ async function exportReading(
 
   const markerNumber = target["markerNumber"];
   const title = target["title"];
+  const named = request.target;
 
   try {
     return exportAnswer(
@@ -609,7 +646,10 @@ async function exportReading(
         completeText,
         title: typeof title === "string" ? title : "",
         markerNumber: isFiniteNumber(markerNumber) ? markerNumber : 0,
-        conversationId,
+        conversationId: binding.conversationId,
+        ...(named === undefined ? {} : { target: named }),
+        guard: (): string | null =>
+          claimMoved(deps, sender, request.claim, binding) ? STALE_TEXT : null,
       }),
     );
   } catch {
@@ -758,7 +798,7 @@ export function createTopicShowRoute(deps: TopicShowIpcDeps): TopicShowRoute {
           return refusal("stale", STALE_TEXT);
         }
 
-        return exportReading(deps.exporter, answer.reading, verdict.binding.conversationId);
+        return exportReading(deps, deps.exporter, answer.reading, request, sender, verdict.binding);
       },
       refusal("transport-failed", SHOW_FAILED_TEXT),
     );

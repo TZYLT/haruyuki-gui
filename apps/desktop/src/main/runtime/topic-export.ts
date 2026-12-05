@@ -52,6 +52,15 @@ export const TOPIC_EXPORT_FAILURE_CODES = [
   "invalid-target",
   /** The write or its read-back did not produce the stated bytes. */
   "write-failed",
+  /**
+   * The claim or the target moved after the reader confirmed; nothing was written.
+   *
+   * A confirmed write is only the same write if the conversation it was read from
+   * and the target it named still are: a pane that re-bound, or a file that
+   * appeared or vanished while a dialog was open, would otherwise be written on a
+   * reading the reader never saw.
+   */
+  "stale",
 ] as const;
 
 /** One export failure code. */
@@ -67,6 +76,24 @@ export interface TopicExportRequest {
   readonly markerNumber: number;
   /** The conversation the topic belongs to, for the diagnostic sink only. */
   readonly conversationId: string;
+  /**
+   * An absolute target named before the flow started, instead of a save dialog.
+   *
+   * Present when a command names the file (`--out <path>`): the flow then skips
+   * the choice dialog but keeps every other step -- the existence fact, the
+   * native confirmations, the guard, the write and the size read-back. Absent is
+   * the page's ordinary export, where the save dialog picks the file.
+   */
+  readonly target?: string;
+  /**
+   * Re-checked immediately before the write, whatever the reader confirmed.
+   *
+   * Answers a sentence when the fact the write was confirmed against has moved
+   * (the pane re-bound, the conversation changed); `null` means nothing moved.
+   * The flow runs it after the dialogs and before the first byte is written, so a
+   * confirmed write cannot land on a conversation the reader has left.
+   */
+  readonly guard?: () => string | null;
 }
 
 /** One finished export: the absolute path and the bytes that are on disk. */
@@ -132,7 +159,11 @@ export interface TopicExportLabels {
   readonly filterName: string;
   readonly createMessage: (target: string, bytes: number) => string;
   readonly overwriteMessage: (target: string, bytes: number) => string;
+  /** The second, replacement-specific permission an existing target needs. */
+  readonly replaceMessage: (target: string, bytes: number) => string;
   readonly writeButton: string;
+  /** The button that allows replacing an existing file. */
+  readonly replaceButton: string;
   readonly cancelButton: string;
   readonly reportTitle: string;
   readonly reportMessage: (target: string, bytes: number) => string;
@@ -147,7 +178,10 @@ export const TOPIC_EXPORT_LABELS: TopicExportLabels = {
   createMessage: (target, bytes) => `Write ${bytes.toLocaleString("en-US")} bytes to ${target}?`,
   overwriteMessage: (target, bytes) =>
     `Write ${bytes.toLocaleString("en-US")} bytes to ${target}? That file already exists and will be replaced.`,
+  replaceMessage: (target, bytes) =>
+    `${target} already exists and its current contents would be lost. Replace it with ${bytes.toLocaleString("en-US")} bytes?`,
   writeButton: "Write",
+  replaceButton: "Replace",
   cancelButton: "Cancel",
   reportTitle: "Topic exported",
   reportMessage: (target, bytes) => `Wrote ${bytes.toLocaleString("en-US")} bytes to ${target}.`,
@@ -219,9 +253,236 @@ export function createTopicExporter(deps: TopicExportDeps): TopicExporter {
   const labels = deps.labels ?? TOPIC_EXPORT_LABELS;
   const log = deps.log ?? ((): void => undefined);
 
-  return async (request) => {
-    const bytes = Buffer.byteLength(request.completeText, "utf8");
+  /**
+   * The last steps of every export, whatever chose the target: re-check the fact
+   * the reader confirmed against, write, read the size back, report.
+   *
+   * The guard runs first and the target's existence is re-read second, both after
+   * the dialogs and before the write. A pane that re-bound or a file that appeared
+   * or vanished while a dialog was open is not the write the reader agreed to, and
+   * announcing that state is the only honest answer: nothing is deleted, nothing
+   * is truncated, and the reader is told what actually happened.
+   *
+   * @param request the export being written
+   * @param target the resolved absolute path
+   * @param existedBefore whether the target existed when the reader confirmed
+   * @param bytes the UTF-8 size of the text
+   * @param overwritten whether this write replaces a file
+   * @returns the receipt, or the classified failure
+   */
+  async function writeChecked(
+    request: TopicExportRequest,
+    target: string,
+    existedBefore: boolean,
+    bytes: number,
+    overwritten: boolean,
+  ): Promise<TopicExportOutcome> {
+    const moved = request.guard === undefined ? null : request.guard();
 
+    if (moved !== null) {
+      log("topic.export.stale");
+
+      return failure("stale", moved);
+    }
+
+    let existsNow: boolean;
+
+    try {
+      existsNow = await deps.exists(target);
+    } catch {
+      log("topic.export.target-unreadable");
+
+      return failure(
+        "invalid-target",
+        "The chosen target could not be inspected, so nothing was written.",
+      );
+    }
+
+    if (existsNow !== existedBefore) {
+      log("topic.export.target-changed");
+
+      return failure(
+        "stale",
+        existedBefore
+          ? "The file the reader agreed to replace is gone, so nothing was written."
+          : "A file appeared at that target while the reader was confirming, so nothing was written.",
+      );
+    }
+
+    try {
+      await deps.write(target, Buffer.from(request.completeText, "utf8"));
+    } catch (error) {
+      log("topic.export.write-failed");
+
+      return failure("write-failed", `The write failed: ${messageOf(error)}.`);
+    }
+
+    let written: number | null;
+
+    try {
+      written = await deps.sizeOf(target);
+    } catch {
+      written = null;
+    }
+
+    if (written !== bytes) {
+      log("topic.export.readback-mismatch");
+
+      return failure(
+        "write-failed",
+        written === null
+          ? `The file was written but its size could not be read back; ${bytes} bytes were requested.`
+          : `The file holds ${written} bytes after a ${bytes}-byte write.`,
+      );
+    }
+
+    if (deps.report !== undefined) {
+      try {
+        await deps.report({
+          type: "info",
+          title: labels.reportTitle,
+          message: labels.reportMessage(target, written),
+          buttons: ["OK"],
+        });
+      } catch {
+        // A notice that cannot be shown does not change what is on disk.
+      }
+    }
+
+    log("topic.export.written", { bytes });
+
+    return { ok: true, path: target, bytes: written, overwritten };
+  }
+
+  /**
+   * Ask one confirmation, or answer nothing when it could not be shown.
+   *
+   * @param options the confirmation
+   * @returns its answer, or `null` when showing it failed
+   */
+  async function ask(options: TopicExportConfirmOptions): Promise<TopicExportConfirmResult | null> {
+    try {
+      return await deps.confirm(options);
+    } catch {
+      log("topic.export.confirm-failed");
+
+      return null;
+    }
+  }
+
+  /**
+   * Write to a target the command named, without the choice dialog.
+   *
+   * The reader is asked twice at most, and the two questions are two permissions:
+   * the first allows the write and names the absolute target, whether it exists
+   * and the exact byte count; the second is asked only when the target exists and
+   * is the replacement permission on its own. Either refusal writes nothing.
+   *
+   * The target must be absolute. A relative one is refused instead of resolved,
+   * because resolving it here would guess a base directory the reader never named.
+   *
+   * @param request the export being written
+   * @param named the target the command named
+   * @param bytes the UTF-8 size of the text
+   * @returns the receipt, or the classified failure
+   */
+  async function toNamedTarget(
+    request: TopicExportRequest,
+    named: string,
+    bytes: number,
+  ): Promise<TopicExportOutcome> {
+    if (named.trim() === "") {
+      log("topic.export.no-target");
+
+      return failure("invalid-target", "No target was named, so nothing was written.");
+    }
+
+    if (!path.isAbsolute(named)) {
+      log("topic.export.relative-target");
+
+      return failure(
+        "invalid-target",
+        "The named target is not an absolute path, so nothing was written.",
+      );
+    }
+
+    const target = path.resolve(named);
+
+    let overwritten: boolean;
+
+    try {
+      overwritten = await deps.exists(target);
+    } catch {
+      log("topic.export.target-unreadable");
+
+      return failure(
+        "invalid-target",
+        "The chosen target could not be inspected, so nothing was written.",
+      );
+    }
+
+    const written = await ask({
+      type: "warning",
+      title: labels.saveTitle,
+      message: overwritten
+        ? labels.overwriteMessage(target, bytes)
+        : labels.createMessage(target, bytes),
+      buttons: [labels.writeButton, labels.cancelButton],
+      // Replacing a file is the destructive arm, so the safe button is the default
+      // one there; a new file defaults to writing it.
+      defaultId: overwritten ? 1 : 0,
+      cancelId: 1,
+    });
+
+    if (written === null) {
+      return failure("cancelled", "The confirmation could not be shown, so nothing was written.");
+    }
+
+    if (written.response !== 0) {
+      log("topic.export.declined");
+
+      return failure("cancelled", "The reader declined the write.");
+    }
+
+    if (overwritten) {
+      const replaced = await ask({
+        type: "warning",
+        title: labels.saveTitle,
+        message: labels.replaceMessage(target, bytes),
+        buttons: [labels.replaceButton, labels.cancelButton],
+        // The file already exists, so the safe answer is to keep it.
+        defaultId: 1,
+        cancelId: 1,
+      });
+
+      if (replaced === null) {
+        return failure(
+          "cancelled",
+          "The replacement confirmation could not be shown, so nothing was written.",
+        );
+      }
+
+      if (replaced.response !== 0) {
+        log("topic.export.replace-declined");
+
+        return failure("cancelled", "The reader declined to replace the existing file.");
+      }
+    }
+
+    return writeChecked(request, target, overwritten, bytes, overwritten);
+  }
+
+  /**
+   * The page's arm: the save dialog chooses the target, then one confirmation.
+   *
+   * @param request the export being written
+   * @param bytes the UTF-8 size of the text
+   * @returns the receipt, or the classified failure
+   */
+  async function toChosenTarget(
+    request: TopicExportRequest,
+    bytes: number,
+  ): Promise<TopicExportOutcome> {
     let picked: TopicExportSaveResult;
 
     try {
@@ -274,24 +535,20 @@ export function createTopicExporter(deps: TopicExportDeps): TopicExporter {
       );
     }
 
-    let answer: TopicExportConfirmResult;
+    const answer = await ask({
+      type: "warning",
+      title: labels.saveTitle,
+      message: overwritten
+        ? labels.overwriteMessage(target, bytes)
+        : labels.createMessage(target, bytes),
+      buttons: [labels.writeButton, labels.cancelButton],
+      // Replacing a file is the destructive arm, so the safe button is the default
+      // one there; a new file defaults to writing it.
+      defaultId: overwritten ? 1 : 0,
+      cancelId: 1,
+    });
 
-    try {
-      answer = await deps.confirm({
-        type: "warning",
-        title: labels.saveTitle,
-        message: overwritten
-          ? labels.overwriteMessage(target, bytes)
-          : labels.createMessage(target, bytes),
-        buttons: [labels.writeButton, labels.cancelButton],
-        // Replacing a file is the destructive arm, so the safe button is the
-        // default one there; a new file defaults to writing it.
-        defaultId: overwritten ? 1 : 0,
-        cancelId: 1,
-      });
-    } catch {
-      log("topic.export.confirm-failed");
-
+    if (answer === null) {
       return failure("cancelled", "The confirmation could not be shown, so nothing was written.");
     }
 
@@ -301,49 +558,16 @@ export function createTopicExporter(deps: TopicExportDeps): TopicExporter {
       return failure("cancelled", "The reader declined the write.");
     }
 
-    try {
-      await deps.write(target, Buffer.from(request.completeText, "utf8"));
-    } catch (error) {
-      log("topic.export.write-failed");
+    return writeChecked(request, target, overwritten, bytes, overwritten);
+  }
 
-      return failure("write-failed", `The write failed: ${messageOf(error)}.`);
-    }
+  return async (request) => {
+    const bytes = Buffer.byteLength(request.completeText, "utf8");
+    const named = request.target;
 
-    let written: number | null;
-
-    try {
-      written = await deps.sizeOf(target);
-    } catch {
-      written = null;
-    }
-
-    if (written !== bytes) {
-      log("topic.export.readback-mismatch");
-
-      return failure(
-        "write-failed",
-        written === null
-          ? `The file was written but its size could not be read back; ${bytes} bytes were requested.`
-          : `The file holds ${written} bytes after a ${bytes}-byte write.`,
-      );
-    }
-
-    if (deps.report !== undefined) {
-      try {
-        await deps.report({
-          type: "info",
-          title: labels.reportTitle,
-          message: labels.reportMessage(target, written),
-          buttons: ["OK"],
-        });
-      } catch {
-        // A notice that cannot be shown does not change what is on disk.
-      }
-    }
-
-    log("topic.export.written", { bytes });
-
-    return { ok: true, path: target, bytes: written, overwritten };
+    return named === undefined
+      ? toChosenTarget(request, bytes)
+      : toNamedTarget(request, named, bytes);
   };
 }
 

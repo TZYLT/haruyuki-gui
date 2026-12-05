@@ -152,6 +152,7 @@ function harnessOf(
     readonly binding?: { readonly agentId: string; readonly conversationId: string } | null;
     readonly showOutcome?: TopicShowActionOutcome;
     readonly duringShow?: { readonly agentId: string; readonly conversationId: string } | null;
+    readonly duringExport?: { readonly agentId: string; readonly conversationId: string } | null;
     readonly senderKey?: string | null;
     readonly throwOnShow?: boolean;
     readonly ipc?: TopicShowIpcDeps["ipc"];
@@ -179,6 +180,8 @@ function harnessOf(
       ? undefined
       : async (request) => {
           exportCalls.push(request);
+
+          if (options.duringExport !== undefined) binding = options.duringExport;
 
           return options.exporter?.(request) ?? { ok: false, code: "cancelled", detail: "none" };
         };
@@ -675,6 +678,8 @@ describe("the export operation on the preview channel", () => {
       title: SHOW_READING.target.title,
       markerNumber: SHOW_READING.target.markerNumber,
       conversationId: PANE.conversationId,
+      // The write itself carries the guard the exporter runs before writing.
+      guard: expect.any(Function),
     });
     // One rebuild per export: the preview and the file come from one reading.
     expect(harness.show).toHaveBeenCalledTimes(1);
@@ -735,5 +740,83 @@ describe("the export operation on the preview channel", () => {
       code: "stale",
     });
     expect(harness.exportCalls).toHaveLength(0);
+  });
+});
+
+describe("an export the caller pointed at a file", () => {
+  /** One exporter answer that reports the file it was pointed at. */
+  const written = {
+    ok: true as const,
+    path: "C:\\tmp\\named.md",
+    bytes: 66,
+    overwritten: false,
+  };
+
+  it("carries the named target to the exporter through the same operation", async () => {
+    const harness = harnessOf({ exporter: async () => written });
+
+    const reply = await harness.send(
+      showPayload({ operation: "export", target: "C:\\tmp\\named.md" }),
+    );
+
+    // The named target is forwarded untouched: resolving it belongs to the host's
+    // exporter, which refuses a relative one instead of guessing a base.
+    expect(harness.exportCalls[0]).toMatchObject({ target: "C:\\tmp\\named.md" });
+    expect(reply).toEqual({
+      ok: true,
+      receipt: { path: written.path, bytes: written.bytes, overwritten: written.overwritten },
+    });
+  });
+
+  it("drops a target on a preview, which writes nothing", () => {
+    const request = readTopicShowRequest(showPayload({ target: "C:\\tmp\\named.md" }));
+
+    expect(request).not.toBeNull();
+    expect(request).not.toHaveProperty("target");
+  });
+
+  it("refuses a target that is not usable text", () => {
+    expect(readTopicShowRequest(showPayload({ operation: "export", target: "" }))).toBeNull();
+    expect(readTopicShowRequest(showPayload({ operation: "export", target: "   " }))).toBeNull();
+    expect(readTopicShowRequest(showPayload({ operation: "export", target: 7 }))).toBeNull();
+    expect(
+      readTopicShowRequest(showPayload({ operation: "export", target: "x".repeat(4097) })),
+    ).toBeNull();
+  });
+
+  it("hands the exporter a guard that answers for the claim", async () => {
+    let firstGuard: string | null | undefined;
+    const harness = harnessOf({
+      exporter: async (request) => {
+        firstGuard = request.guard?.() ?? null;
+
+        return written;
+      },
+    });
+
+    await harness.send(showPayload({ operation: "export", target: "C:\\tmp\\named.md" }));
+
+    // Nothing moved, so the write may proceed.
+    expect(firstGuard).toBeNull();
+  });
+
+  it("answers the stale sentence when the pane moves while the reader confirms", async () => {
+    const harness = harnessOf({
+      duringExport: { agentId: "agent-a", conversationId: "conv-2" },
+      exporter: async (request) => {
+        const moved = request.guard?.() ?? null;
+
+        return moved === null
+          ? written
+          : { ok: false as const, code: "stale" as const, detail: moved };
+      },
+    });
+
+    const reply = await harness.send(
+      showPayload({ operation: "export", target: "C:\\tmp\\named.md" }),
+    );
+
+    expect(reply).toMatchObject({ ok: false, code: "stale" });
+    expect((reply as { readonly detail: string }).detail).toContain("the conversation changed");
   });
 });
