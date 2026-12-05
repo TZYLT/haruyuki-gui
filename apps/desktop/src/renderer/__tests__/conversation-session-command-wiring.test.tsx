@@ -18,12 +18,23 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { conversationCommandScopeKey, useConversationTransport } from "@haruyuki/ui";
+import {
+  ConversationFeedProvider,
+  LiveFeedProvider,
+  LocaleProvider,
+  conversationCommandScopeKey,
+  useConversationTransport,
+  type ConversationFeedValue,
+  type LiveFeedValue,
+  type PageProps,
+} from "@haruyuki/ui";
 
 import type { ConversationHistoryReply } from "../../shared/bridge.js";
 import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
 import { publishClearSupport } from "../clear-support-store.js";
+import { desktopConversationPage } from "../conversation-page-host.js";
 import { ConversationTransportHost, type TransportBridge } from "../conversation-transport-host.js";
+import type { WorkspaceConversationCommandIo } from "../workspace-conversation-command-io.js";
 import type { SessionCommandPorts } from "../workspace-session-command-transport.js";
 import type { WorkspaceCreateOutcome } from "../workspace-session-commands.js";
 
@@ -121,6 +132,7 @@ async function mount(props: {
   readonly ports?: SessionCommandPorts;
   readonly agentId?: string | null;
   readonly conversationId?: string;
+  readonly selected?: boolean;
 }): Promise<Received> {
   const sink: Received = { commands: undefined };
   const bridge = makeBridge();
@@ -131,6 +143,7 @@ async function mount(props: {
       conversationId={props.conversationId ?? CONVERSATION}
       agentId={props.agentId === undefined ? OWNER : props.agentId}
       draftHome={DRAFT_HOME}
+      {...(props.selected === undefined ? {} : { selected: props.selected })}
       {...(props.ports === undefined ? {} : { sessionCommands: props.ports })}
     >
       <Probe sink={sink} />
@@ -372,7 +385,12 @@ describe("a pane pinned to another agent than the window shows", () => {
    * @returns the commands the pinned page received
    */
   async function mountPinned(ports: SessionCommandPorts): Promise<Received> {
-    return mount({ ports, agentId: PINNED_AGENT, conversationId: PINNED_CONVERSATION });
+    return mount({
+      ports,
+      agentId: PINNED_AGENT,
+      conversationId: PINNED_CONVERSATION,
+      selected: true,
+    });
   }
 
   /** The reply type the composed slot produces. */
@@ -486,6 +504,41 @@ describe("a pane pinned to another agent than the window shows", () => {
     expect(await press()).toEqual({ kind: "completed", output: PINNED_CONVERSATION });
   });
 
+  it("keeps the pane's target after the window showed its agent and moved away", async () => {
+    const { ports, opened, window } = harness();
+    let release: ((outcome: WorkspaceCreateOutcome) => void) | undefined;
+    const create = vi.fn(
+      () =>
+        new Promise<WorkspaceCreateOutcome>((resolve) => {
+          release = resolve;
+        }),
+    );
+    // The edge the window's agent cannot judge: this pane is pinned, and the
+    // window happens to show the same agent when the command is pressed.
+    window.agent = PINNED_AGENT;
+
+    const sink = await mountPinned({ ...ports, create });
+
+    let reply: Reply | undefined;
+    await act(async () => {
+      const running = sink.commands?.run("new", "");
+
+      // The window moves while the create travels, as it would on a switch.
+      window.agent = OWNER;
+      release?.({
+        status: "created",
+        agentId: PINNED_AGENT,
+        conversationId: "conversation-after-move",
+        reused: false,
+      });
+      reply = await running;
+    });
+
+    expect(create).toHaveBeenCalledExactlyOnceWith(PINNED_AGENT);
+    expect(opened).toEqual([{ agentId: PINNED_AGENT, conversationId: "conversation-after-move" }]);
+    expect(reply).toEqual({ kind: "completed", output: null });
+  });
+
   it("still reports a following pane's late create as unestablished", async () => {
     const { ports, opened, window } = harness();
     let release: ((outcome: WorkspaceCreateOutcome) => void) | undefined;
@@ -515,5 +568,239 @@ describe("a pane pinned to another agent than the window shows", () => {
     expect(create).toHaveBeenCalledExactlyOnceWith(OWNER);
     expect(opened).toEqual([]);
     expect(reply).toEqual({ kind: "unknown" });
+  });
+});
+
+/**
+ * A pinned pane's write verbs, from the line a reader actually types.
+ *
+ * The command slot is the seam the conversation page reads, so mounting the
+ * registered page under the transport host is what makes these cases an entry
+ * test rather than a runner test. The window shows the pane's own agent when the
+ * command is pressed and moves while the write travels: the only fact that can
+ * keep the pane's target then is the host's statement that this pane is pinned.
+ */
+describe("a pinned pane's write commands from the conversation entry", () => {
+  /** The agent the pinned pane's conversation belongs to. */
+  const PINNED_AGENT = "agent-beta";
+  /** The conversation the pinned pane shows. */
+  const PINNED_CONVERSATION = "conversation-pinned";
+  /** The branch the fake write handle reports. */
+  const BRANCH = { agentId: PINNED_AGENT, conversationId: "branch-b" } as const;
+
+  /** The props the frame hands every page instance. */
+  const PAGE_PROPS: PageProps = {
+    instanceId: "pane-b",
+    params: {},
+    active: true,
+    visible: true,
+    setTitle: () => undefined,
+    setBadge: () => undefined,
+    openPage: () => "next",
+    close: () => undefined,
+  };
+
+  /** A feed with no history: these cases only type a command. */
+  const FEED: ConversationFeedValue = {
+    status: "ready",
+    blocks: [],
+    hasMore: false,
+    loadOlder: async () => undefined,
+    reload: async () => undefined,
+    error: null,
+  };
+
+  /** A live store with nothing arriving. */
+  function idleLive(): LiveFeedValue {
+    return {
+      blocks: [],
+      streaming: false,
+      late: 0,
+      apply: () => undefined,
+      reset: () => undefined,
+    };
+  }
+
+  /** A bridge that answers the draft channels and nothing else. */
+  function draftBridge(): TransportBridge {
+    return {
+      invoke: vi.fn(async (channel: string) => {
+        if (channel === BRIDGE_CHANNEL_NAMES.draftRead) return { text: "" };
+        if (channel === BRIDGE_CHANNEL_NAMES.draftWrite) return { ok: true };
+
+        return { ok: false, code: "NOT_READY" };
+      }),
+    };
+  }
+
+  /** A promise a case settles by hand, so the window can move mid-request. */
+  function deferred<T>(): {
+    readonly promise: Promise<T>;
+    readonly resolve: (value: T) => void;
+  } {
+    let settle: (value: T) => void = () => undefined;
+    const promise = new Promise<T>((resolve) => {
+      settle = resolve;
+    });
+
+    return { promise, resolve: (value) => settle(value) };
+  }
+
+  /** The pane's write handle, with the verbs a case settles by hand. */
+  function fakeIo(
+    overrides: Partial<WorkspaceConversationCommandIo>,
+  ): WorkspaceConversationCommandIo {
+    return {
+      rename: async (target, title) => ({ status: "renamed", target, title }),
+      fork: async (parent) => ({ status: "forked", parent, branch: BRANCH, title: null }),
+      btw: async (parent) => ({ status: "sent", parent, branch: BRANCH, title: null }),
+      isWriting: () => false,
+      dispose: () => undefined,
+      ...overrides,
+    };
+  }
+
+  /** Mount the registered page under the host that supplies this pane's slot. */
+  function mountPinnedPage(ports: SessionCommandPorts): void {
+    render(
+      <LocaleProvider locale="en">
+        <ConversationFeedProvider value={FEED}>
+          <LiveFeedProvider value={idleLive()}>
+            <ConversationTransportHost
+              bridge={draftBridge()}
+              selected
+              conversationId={PINNED_CONVERSATION}
+              agentId={PINNED_AGENT}
+              draftHome={DRAFT_HOME}
+              tabId="pane-b"
+              sessionCommands={ports}
+            >
+              <desktopConversationPage.component {...PAGE_PROPS} />
+            </ConversationTransportHost>
+          </LiveFeedProvider>
+        </ConversationFeedProvider>
+      </LocaleProvider>,
+    );
+  }
+
+  /** Type one command line and submit it, the way the reader does. */
+  async function submit(line: string): Promise<void> {
+    const input = screen.getByTestId("composer-input") as HTMLTextAreaElement;
+
+    await act(async () => {
+      input.dispatchEvent(new Event("focus", { bubbles: true }));
+    });
+
+    // The draft is controlled, so the prototype setter is what makes the
+    // element look changed to the page's own change handler.
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+
+      setter?.call(input, line);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+  }
+
+  /** One mounted pinned pane, with the window and the opened targets it records. */
+  function mountWriteCase(io: WorkspaceConversationCommandIo): Harness {
+    const shell = harness();
+    const ports: SessionCommandPorts = {
+      ...shell.ports,
+      conversationIo: () => io,
+    };
+
+    // The window happens to show the pinned pane's own agent at press time.
+    shell.window.agent = PINNED_AGENT;
+    mountPinnedPage(ports);
+
+    return shell;
+  }
+
+  it("renames the pane's conversation and reports the completion", async () => {
+    const renamed = deferred<Awaited<ReturnType<WorkspaceConversationCommandIo["rename"]>>>();
+    const rename = vi.fn(
+      (_target: { readonly agentId: string; readonly conversationId: string }, _title: string) =>
+        renamed.promise,
+    );
+    const shell = mountWriteCase(fakeIo({ rename }));
+
+    await submit("/session rename Weekly sync");
+    await waitFor(() => expect(rename).toHaveBeenCalled());
+
+    // The window moves while the write travels.
+    shell.window.agent = OWNER;
+    await act(async () => {
+      renamed.resolve({
+        status: "renamed",
+        target: { agentId: PINNED_AGENT, conversationId: PINNED_CONVERSATION },
+        title: "Weekly sync",
+      });
+    });
+
+    expect(rename).toHaveBeenCalledExactlyOnceWith(
+      { agentId: PINNED_AGENT, conversationId: PINNED_CONVERSATION },
+      "Weekly sync",
+    );
+    // The receipt, not just the request: an unknown answer would leave a line
+    // the reader cannot act on and keep the draft they already spent.
+    await waitFor(() => expect(screen.getByText("Command completed.")).toBeTruthy());
+  });
+
+  it("forks the pane's conversation and opens the branch", async () => {
+    const forked = deferred<Awaited<ReturnType<WorkspaceConversationCommandIo["fork"]>>>();
+    const fork = vi.fn(() => forked.promise);
+    const shell = mountWriteCase(fakeIo({ fork }));
+
+    await submit("/fork");
+    await waitFor(() => expect(fork).toHaveBeenCalled());
+
+    shell.window.agent = OWNER;
+    await act(async () => {
+      forked.resolve({
+        status: "forked",
+        parent: { agentId: PINNED_AGENT, conversationId: PINNED_CONVERSATION },
+        branch: BRANCH,
+        title: null,
+      });
+    });
+
+    expect(fork).toHaveBeenCalledExactlyOnceWith({
+      agentId: PINNED_AGENT,
+      conversationId: PINNED_CONVERSATION,
+    });
+    expect(shell.opened).toEqual([BRANCH]);
+    await waitFor(() => expect(screen.getByText("Command completed.")).toBeTruthy());
+  });
+
+  it("asks the pane's branch-and-ask question and opens the branch", async () => {
+    const asked = deferred<Awaited<ReturnType<WorkspaceConversationCommandIo["btw"]>>>();
+    const btw = vi.fn(
+      (_target: { agentId: string; conversationId: string }, _text: string) => asked.promise,
+    );
+    const shell = mountWriteCase(fakeIo({ btw }));
+
+    await submit("/btw what does --force do");
+    await waitFor(() => expect(btw).toHaveBeenCalled());
+
+    shell.window.agent = OWNER;
+    await act(async () => {
+      asked.resolve({
+        status: "sent",
+        parent: { agentId: PINNED_AGENT, conversationId: PINNED_CONVERSATION },
+        branch: BRANCH,
+        title: null,
+      });
+    });
+
+    expect(btw).toHaveBeenCalledExactlyOnceWith(
+      { agentId: PINNED_AGENT, conversationId: PINNED_CONVERSATION },
+      "what does --force do",
+    );
+    expect(shell.opened).toEqual([BRANCH]);
+    await waitFor(() => expect(screen.getByText("Command completed.")).toBeTruthy());
   });
 });

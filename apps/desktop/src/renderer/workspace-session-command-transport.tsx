@@ -28,9 +28,11 @@
  *   reader switched agents: it is reported as unestablished rather than applied to
  *   the workspace now on screen. A pinned pane is not that reader switching: the
  *   binding it was built with is the target it draws and acts on, so the window's
- *   agent is only a witness for a pane that follows the window. `portsForPane`
- *   draws that line, and a pane on the other side of it keeps its own binding
- *   instead of losing every command to the window's rail.
+ *   agent is only a witness for a pane that follows the window. The host states
+ *   which pane it is with `SessionCommandPorts.followsWindow`; `portsForPane`
+ *   reads that fact rather than inferring it from the current agent, because a
+ *   pinned pane can happen to show the same agent the window does when a command
+ *   is pressed.
  *
  * What is deliberately absent
  *   No wire vocabulary: the verbs that create, resolve, reopen and read are
@@ -119,8 +121,15 @@ export type SessionBtwReply =
 export interface SessionCommandPorts {
   /** Ask for one agent's conversation, through the window's shared session action. */
   readonly create: (agentId: string) => Promise<WorkspaceCreateOutcome>;
-  /** Resolve a resume argument against the listing the window already reads. */
-  readonly resume: (query: string | null) => Promise<WorkspaceResumeOutcome>;
+  /**
+   * Resolve a resume argument against the listing for one agent.
+   *
+   * The pane names its own confirmed owner, so a pinned pane's `/resume` reads
+   * that agent's listing instead of the workspace the rail shows. A window that
+   * has not wired the second argument ignores it and keeps resolving for the
+   * agent it shows; the command surface never restates the pane's binding.
+   */
+  readonly resume: (query: string | null, agentId?: string) => Promise<WorkspaceResumeOutcome>;
   /** Navigate the frame to one confirmed pair. */
   readonly open: (target: SessionCommandTarget) => void;
   /** Read one page of one conversation's history, newest page first. */
@@ -131,10 +140,22 @@ export interface SessionCommandPorts {
   /**
    * The agent the window shows now, for the target guard.
    *
-   * A witness for a pane that follows the window; a pinned pane is handed its own
-   * agent here instead. See `portsForPane` below.
+   * A witness only for a pane that follows the window. The host states which
+   * pane this is with {@link SessionCommandPorts.followsWindow}; `portsForPane`
+   * below hands a pinned pane its own agent here instead.
    */
   readonly currentAgentId: () => string | null;
+  /**
+   * Whether this pane's commands act on the window's agent or on its own.
+   *
+   * The window hands one set of verbs to every pane it draws, but whether this
+   * pane follows the window is a per-pane fact its assembly already holds. It is
+   * stated on the verbs the pane reads (`false` for a pinned pane) instead of
+   * being inferred from the window's current agent: a pinned pane that happens
+   * to name the window's agent at press time is still pinned, and a later window
+   * move must not be read as this pane moving.
+   */
+  readonly followsWindow?: boolean;
   /** Rename one confirmed conversation, when this window has the route wired. */
   readonly rename?: (target: SessionCommandTarget, title: string) => Promise<ReloadCommandResult>;
   /** Fork one confirmed conversation, when this window has the route wired. */
@@ -208,6 +229,30 @@ export function sessionCommandPortsWithConversationIo(
       }
     },
   };
+}
+
+/**
+ * State one pane's target fact on the verbs its commands read.
+ *
+ * The window's verbs are shared by every pane, so the one fact that differs --
+ * whether this pane follows the window -- has to travel with them. It is set
+ * here rather than inferred later: a pane pinned to the window's own agent at
+ * press time is still pinned, and the guard must not read a later window move as
+ * this pane moving.
+ *
+ * @param ports the window's verbs
+ * @param io this pane's write handle, when it has one
+ * @param followsWindow whether this pane follows the window's agent
+ * @returns the verbs with the pane's target fact stated
+ */
+export function sessionCommandPortsForPane(
+  ports: SessionCommandPorts,
+  io: WorkspaceConversationCommandIo | undefined,
+  followsWindow: boolean,
+): SessionCommandPorts {
+  const verbs = io === undefined ? ports : sessionCommandPortsWithConversationIo(ports, io);
+
+  return { ...verbs, followsWindow };
 }
 
 /**
@@ -304,11 +349,11 @@ function firstArg(raw: string): string | null {
  *
  * The binding is the pane's own confirmed pair, and a window that shows the same
  * agent is a second witness: a page that follows the window moves with it, so a
- * current agent that no longer names the binding is a page that moved. A pane
- * pinned to another agent has no such witness -- the window's rail names a
- * workspace the pane deliberately does not follow -- and {@link portsForPane}
- * hands the guard the pane's own agent in that case, so an answer is unestablished
- * only when the binding itself can no longer be established.
+ * current agent that no longer names the binding is a page that moved. A pinned
+ * pane has no such witness -- it does not follow the window -- and
+ * {@link portsForPane} hands the guard the pane's own agent in that case, so an
+ * answer is unestablished only when the binding itself can no longer be
+ * established.
  *
  * @param binding the binding the command was issued under
  * @param ports the target guard's verbs, as the pane narrowed them
@@ -321,32 +366,31 @@ function stillBound(binding: SessionCommandBinding, ports: SessionCommandPorts):
 /**
  * The window's verbs with the target this pane's commands act on.
  *
- * A pane can be pinned to an agent other than the window's. The window then names
- * a workspace the pane does not follow, so its current agent says nothing about
- * whether this pane moved: the pane's own confirmed binding is the target its
- * commands read and write, and a window move while an answer travels is not a
- * reason to report that answer as unestablished.
+ * A pinned pane does not follow the window, so the window's current agent says
+ * nothing about whether this pane moved: the pane's own confirmed binding is the
+ * target its commands read and write, and a window move while an answer travels
+ * is not a reason to report that answer as unestablished. The host states the
+ * fact when it hands the pane its verbs; it is not inferred from the current
+ * agent, because a pinned pane can happen to show the same agent the window does
+ * at press time and move with nothing afterwards.
  *
- * When the two agree the window is a usable witness. A pane that follows the
- * window cannot disagree with it at press time, because its binding is derived
- * from the window itself, so a current agent that changes afterwards means the
- * page moved with the window and the answer must not land in the new workspace.
- * A window that names no agent is not evidence either way, so the live value is
- * kept and the run reports unestablished rather than guessing.
+ * A pane that follows the window is its window: the live agent is the witness,
+ * and a current agent that changes afterwards means the page moved with the
+ * window, so the answer must not land in the new workspace. A window that names
+ * no agent is not evidence either way, so the live value is kept and the run
+ * reports unestablished rather than guessing.
  *
  * @param binding the pane's confirmed binding
- * @param ports the window's verbs
+ * @param ports the window's verbs, with this pane's target fact stated
  * @returns the verbs the run's target guard reads
  */
 function portsForPane(
   binding: SessionCommandBinding,
   ports: SessionCommandPorts,
 ): SessionCommandPorts {
-  const windowAgent = ports.currentAgentId();
+  if (ports.followsWindow === false) return { ...ports, currentAgentId: () => binding.agentId };
 
-  if (windowAgent === null || windowAgent === binding.agentId) return ports;
-
-  return { ...ports, currentAgentId: () => binding.agentId };
+  return ports;
 }
 
 /**
@@ -392,6 +436,9 @@ async function runNew(
  * conversation. A named request that resolves to another agent's pair is refused
  * and never opened.
  *
+ * The pane's own agent travels with the request: the listing is read for the
+ * binding the command acts on, not for whatever agent the window's rail shows.
+ *
  * @param raw the argument text the reader typed
  * @param binding the confirmed binding
  * @param ports the window's verbs
@@ -403,7 +450,7 @@ async function runResume(
   ports: SessionCommandPorts,
 ): Promise<ReloadCommandResult> {
   const wanted = firstArg(raw);
-  const outcome = await ports.resume(wanted);
+  const outcome = await ports.resume(wanted, binding.agentId);
 
   switch (outcome.status) {
     case "resolved": {

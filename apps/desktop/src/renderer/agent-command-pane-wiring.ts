@@ -42,7 +42,13 @@ import type { AgentDirectoryReading } from "./workspace-agent-command-transport.
 
 /** Everything one pane's command slot needs from its window. */
 export interface PaneCommandInput {
-  /** The session verbs this pane may run, when its window offers them. */
+  /**
+   * The session verbs this pane may run, when its window offers them.
+   *
+   * They carry this pane's target fact (`followsWindow`): the host narrows the
+   * window's shared verbs per pane, so a pinned pane's commands act on its own
+   * binding rather than on the workspace the rail shows.
+   */
   readonly session: SessionCommandPorts | undefined;
   /** The preload bridge, or `null` when the page has none. */
   readonly bridge: AgentCommandBridge | null;

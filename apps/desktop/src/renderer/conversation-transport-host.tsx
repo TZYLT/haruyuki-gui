@@ -64,7 +64,7 @@ import { engineReady } from "./runtime-wiring.js";
 import { UNKNOWN_READING, type ReloadAvailabilityStore } from "./reload-availability.js";
 import { abortTurn } from "./turn-abort.js";
 import {
-  sessionCommandPortsWithConversationIo,
+  sessionCommandPortsForPane,
   type SessionCommandPorts,
 } from "./workspace-session-command-transport.js";
 
@@ -105,7 +105,7 @@ export interface ConversationTransportHostProps {
    * rather than guessing which home the text belongs to.
    */
   readonly draftHome?: RuntimeDraftHome | null;
-  /** An explicitly chosen conversation must carry its identity on writes. */
+  /** An explicitly chosen conversation carries its identity on writes and commands. */
   readonly selected?: boolean;
   /**
    * This pane's own id.
@@ -888,15 +888,15 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
   // A released pane takes its write handle with it.
   useEffect(() => () => conversationIo?.dispose(), [conversationIo]);
 
-  /** The verbs a command judges, with the write half when this pane has one. */
+  // The pane's target fact rides with the verbs: `selected` is the same statement
+  // as "this pane does not follow the window", so its commands act on the pane's
+  // own binding instead of waiting on the window's agent.
   const effectiveSessionCommands = useMemo(
     () =>
       sessionCommands === null || sessionCommands === undefined
         ? undefined
-        : conversationIo === undefined
-          ? sessionCommands
-          : sessionCommandPortsWithConversationIo(sessionCommands, conversationIo),
-    [conversationIo, sessionCommands],
+        : sessionCommandPortsForPane(sessionCommands, conversationIo, props.selected !== true),
+    [conversationIo, props.selected, sessionCommands],
   );
 
   /** The window's rail sink for an agent-directory refresh, when it has one. */

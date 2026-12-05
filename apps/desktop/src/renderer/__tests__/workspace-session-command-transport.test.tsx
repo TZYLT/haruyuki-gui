@@ -249,8 +249,28 @@ describe("/resume", () => {
 
     const reply = await runSessionCommand("resume", "conversation-2", binding(), ports);
 
-    expect(resume).toHaveBeenCalledExactlyOnceWith("conversation-2");
+    expect(resume).toHaveBeenCalledExactlyOnceWith("conversation-2", "agent-alpha");
     expect(opened).toEqual([{ agentId: "agent-alpha", conversationId: "conversation-2" }]);
+    expect(reply).toEqual({ kind: "completed", output: null });
+  });
+
+  it("names the pane binding's own agent to the listing", async () => {
+    const resume = vi.fn(async (_query: string | null, _agentId?: string | null) => ({
+      status: "resolved" as const,
+      target: { agentId: "agent-beta", conversationId: "conversation-9" },
+      title: null,
+    }));
+    const { ports, opened, state } = harness({ resume });
+
+    state.agent = "agent-beta";
+
+    const reply = await runSessionCommand("resume", "", binding({ agentId: "agent-beta" }), ports);
+
+    // The pane's binding, not the window's rail, is the scope the listing is
+    // read under: the transport must forward it rather than silently dropping
+    // the second argument.
+    expect(resume).toHaveBeenCalledExactlyOnceWith(null, "agent-beta");
+    expect(opened).toEqual([{ agentId: "agent-beta", conversationId: "conversation-9" }]);
     expect(reply).toEqual({ kind: "completed", output: null });
   });
 
