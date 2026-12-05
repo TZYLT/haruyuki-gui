@@ -1,0 +1,225 @@
+/**
+ * The copy keys this module draws, the English defaults it draws them from, and
+ * the translator a host injects.
+ *
+ * ## Why the keys live here and the text arrives through `t`
+ *
+ * The shared catalogues under `i18n/locales` are owned by the copy package, and
+ * this module may not edit them. So it declares the keys it needs, ships an
+ * English default for each one, and takes a translator through the injection.
+ * A host that owns the catalogue resolves these keys to its own locale and
+ * passes the result in; a test or a shell that has not wired the catalogue yet
+ * builds one with {@link createMemoryTranslator} and gets the defaults.
+ *
+ * The keys follow the catalogue's own grammar (a closed namespace, then two to
+ * four lowerCamelCase segments) so they can be copied into `en` and `zh-CN`
+ * without renaming. The values are plain strings rather than ICU templates:
+ * every sentence here is a fixed label, or a sentence whose data the page draws
+ * in a separate field, which keeps a translation from having to reproduce a
+ * template this module cannot format.
+ *
+ * ## Why a translator rather than a copy object
+ *
+ * A page that formatted its own copy would be a second translation mechanism.
+ * A translator is the same shape the rest of the renderer passes around, so a
+ * host that later moves these keys into the catalogue changes where the
+ * sentences come from without touching the page.
+ *
+ * ## Why a resolved map is frozen
+ *
+ * A caller may build two translators from the same override object. Returning a
+ * mutable merge would let one panel's accidental assignment change the other's
+ * wording; freezing makes that a failed write in strict mode instead of a
+ * mystery on another screen.
+ */
+
+/** Every key this module needs from the copy package, in catalogue order. */
+export const MEMORY_COPY_KEYS = [
+  "page.memory.filesTitle",
+  "page.memory.fileTitle",
+  "page.memory.refresh",
+  "page.memory.readOnly",
+  "page.memory.agentLabel",
+  "page.memory.noAgentTitle",
+  "page.memory.noAgentDescription",
+  "page.memory.listIdle",
+  "page.memory.loading",
+  "page.memory.loadFailed",
+  "page.memory.permissionDenied",
+  "page.memory.emptyTitle",
+  "page.memory.emptyDescription",
+  "page.memory.memfsOffTitle",
+  "page.memory.memfsOffDescription",
+  "page.memory.memfsUninitializedTitle",
+  "page.memory.memfsUninitializedDescription",
+  "page.memory.listPartial",
+  "page.memory.totalLabel",
+  "page.memory.systemTag",
+  "page.memory.selectPrompt",
+  "page.memory.fileLoading",
+  "page.memory.fileFailed",
+  "page.memory.fileEmpty",
+  "page.memory.fileMissing",
+  "page.memory.truncatedTitle",
+  "page.memory.truncatedBody",
+  "page.memory.returnedLabel",
+  "page.memory.binaryNote",
+  "page.memory.editLabel",
+  "page.memory.save",
+  "page.memory.discard",
+  "page.memory.delete",
+  "page.memory.working",
+  "page.memory.confirmWriteTitle",
+  "page.memory.confirmWriteBody",
+  "page.memory.confirmWriteKeep",
+  "page.memory.confirmWriteAction",
+  "page.memory.confirmDeleteTitle",
+  "page.memory.confirmDeleteBody",
+  "page.memory.confirmDeleteKeep",
+  "page.memory.confirmDeleteAction",
+  "page.memory.saveAccepted",
+  "page.memory.saveNotCommitted",
+  "page.memory.deleteAccepted",
+  "page.memory.deleteNotCommitted",
+  "page.memory.committedLabel",
+  "page.memory.committedUnreported",
+  "page.memory.actionFailed",
+  "page.memory.actionFailedFallback",
+  "page.memory.historyTitle",
+  "page.memory.historyLoading",
+  "page.memory.historyEmpty",
+  "page.memory.historyFailed",
+  "page.memory.commitBy",
+  "page.memory.clearedHomeTitle",
+  "page.memory.clearedAgentTitle",
+  "page.memory.clearedConnectionTitle",
+  "page.memory.clearedScopeTitle",
+  "page.memory.clearedBody",
+  "page.memory.disconnectedTitle",
+  "page.memory.disconnectedBody",
+] as const;
+
+/** One key this module draws. */
+export type MemoryCopyKey = (typeof MEMORY_COPY_KEYS)[number];
+
+/** A complete copy map: every key resolved to a sentence. */
+export type MemoryCopy = Readonly<Record<MemoryCopyKey, string>>;
+
+/** A caller's overrides. Unsupplied keys keep the English default. */
+export type MemoryCopyOverrides = Partial<Record<MemoryCopyKey, string>>;
+
+/**
+ * The translate function a host injects.
+ *
+ * Deliberately narrower than the renderer's `Translator`: memory keys are not in
+ * a catalogue yet, so a host cannot pass the shared one unchanged. A host that
+ * owns these keys builds this function around its own catalogue.
+ */
+export type MemoryTranslator = (key: MemoryCopyKey) => string;
+
+/** The English defaults, frozen so a caller cannot edit them for the next one. */
+export const DEFAULT_MEMORY_COPY: MemoryCopy = Object.freeze({
+  "page.memory.filesTitle": "Memory files",
+  "page.memory.fileTitle": "File",
+  "page.memory.refresh": "Refresh files",
+  "page.memory.readOnly": "Read-only",
+  "page.memory.agentLabel": "Agent",
+  "page.memory.noAgentTitle": "Select an agent",
+  "page.memory.noAgentDescription":
+    "The memory folder belongs to one agent. Select an agent to read its files.",
+  "page.memory.listIdle": "The memory folder has not been read yet.",
+  "page.memory.loading": "Reading the memory folder…",
+  "page.memory.loadFailed": "The memory folder could not be read.",
+  "page.memory.permissionDenied": "The engine refused access to this memory folder.",
+  "page.memory.emptyTitle": "No memory files",
+  "page.memory.emptyDescription": "This agent's memory folder has no files.",
+  "page.memory.memfsOffTitle": "The memory store is off",
+  "page.memory.memfsOffDescription":
+    "The engine reports that this agent's memory store is not enabled, so there is no folder to list.",
+  "page.memory.memfsUninitializedTitle": "The memory store is empty",
+  "page.memory.memfsUninitializedDescription":
+    "The memory store is enabled, and the engine reports that no files have been created in it yet.",
+  "page.memory.listPartial":
+    "This list is incomplete: the engine has more entries than were read here.",
+  "page.memory.totalLabel": "Reported total",
+  "page.memory.systemTag": "System",
+  "page.memory.selectPrompt": "Select a memory file to read it.",
+  "page.memory.fileLoading": "Reading the file…",
+  "page.memory.fileFailed": "The file could not be read.",
+  "page.memory.fileEmpty": "This memory file is empty.",
+  "page.memory.fileMissing": "The engine returned no content for this file.",
+  "page.memory.truncatedTitle": "Only part of this file is shown",
+  "page.memory.truncatedBody":
+    "The read stopped before the end of the file, so the text below is incomplete. The full file is still on disk.",
+  "page.memory.returnedLabel": "Characters shown",
+  "page.memory.binaryNote":
+    "This file is stored as binary data, so its content is not drawn as text here.",
+  "page.memory.editLabel": "File content editor",
+  "page.memory.save": "Save changes",
+  "page.memory.discard": "Discard changes",
+  "page.memory.delete": "Delete file",
+  "page.memory.working": "Sending the change…",
+  "page.memory.confirmWriteTitle": "Save changes to this file?",
+  "page.memory.confirmWriteBody":
+    "The write is committed to the memory folder's own git history, and the agent reads the new content from then on.",
+  "page.memory.confirmWriteKeep": "Keep editing",
+  "page.memory.confirmWriteAction": "Save and commit",
+  "page.memory.confirmDeleteTitle": "Delete this memory file?",
+  "page.memory.confirmDeleteBody":
+    "The deletion is committed to the memory folder's own git history, and the agent stops finding this file.",
+  "page.memory.confirmDeleteKeep": "Keep the file",
+  "page.memory.confirmDeleteAction": "Delete and commit",
+  "page.memory.saveAccepted": "The engine accepted the write.",
+  "page.memory.saveNotCommitted": "The engine accepted the write but reported no commit.",
+  "page.memory.deleteAccepted": "The engine accepted the deletion.",
+  "page.memory.deleteNotCommitted": "The engine accepted the deletion but reported no commit.",
+  "page.memory.committedLabel": "Commit",
+  "page.memory.committedUnreported":
+    "The engine reported a commit but did not return its identifier.",
+  "page.memory.actionFailed": "The engine refused the request.",
+  "page.memory.actionFailedFallback": "The engine did not report a reason.",
+  "page.memory.historyTitle": "File history",
+  "page.memory.historyLoading": "Reading the file history…",
+  "page.memory.historyEmpty": "No commit touches this file yet.",
+  "page.memory.historyFailed": "The file history could not be read.",
+  "page.memory.commitBy": "by",
+  "page.memory.clearedHomeTitle": "The home changed",
+  "page.memory.clearedAgentTitle": "The agent changed",
+  "page.memory.clearedConnectionTitle": "The connection was re-established",
+  "page.memory.clearedScopeTitle": "The memory view was cleared",
+  "page.memory.clearedBody":
+    "Files read for the previous scope were cleared. They must not be drawn under this one; wait for the new read.",
+  "page.memory.disconnectedTitle": "The engine is disconnected",
+  "page.memory.disconnectedBody":
+    "The connection to the engine was lost, so the memory folder drawn before was cleared.",
+});
+
+/**
+ * Merge a caller's overrides over the defaults.
+ *
+ * @param overrides sentences to replace, or `undefined` for the defaults
+ * @returns a frozen complete copy map
+ */
+export function resolveMemoryCopy(overrides?: MemoryCopyOverrides): MemoryCopy {
+  if (overrides === undefined) {
+    return DEFAULT_MEMORY_COPY;
+  }
+
+  return Object.freeze({ ...DEFAULT_MEMORY_COPY, ...overrides });
+}
+
+/**
+ * Build the translator a memory page injection carries.
+ *
+ * A host with a catalogue of its own passes the overrides it resolved; a test
+ * passes one or two sentences to prove the page draws injected copy; a shell
+ * that has wired nothing yet passes nothing and gets the English defaults.
+ *
+ * @param overrides sentences to replace, or `undefined` for the defaults
+ * @returns the translator the page calls
+ */
+export function createMemoryTranslator(overrides?: MemoryCopyOverrides): MemoryTranslator {
+  const copy = resolveMemoryCopy(overrides);
+
+  return (key: MemoryCopyKey): string => copy[key];
+}
