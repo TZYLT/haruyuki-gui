@@ -20,6 +20,7 @@ import { AGENT_COMMAND_ASK_CHANNEL, AGENT_COMMAND_CHANNEL } from "./agent-comman
 import { CONVERSATION_CHANNEL_NAMES, CONVERSATION_HISTORY_CHANNEL } from "./conversation.js";
 import { CONTEXT_PENDING_CHANNEL } from "./context-pending.js";
 import { DIAGNOSTICS_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS } from "./diagnostics.js";
+import { DREAM_RUN_CHANNEL } from "./dream.js";
 import { DROPPED_FILES_CHANNEL, FRAME_CHANNEL_NAMES } from "./frame.js";
 import { MAINTENANCE_COMMAND_CHANNEL } from "./maintenance-command.js";
 import { MEMORY_RUN_CHANNEL } from "./memory.js";
@@ -162,6 +163,12 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // refuses a name it cannot find, which is what a route that works in the main
   // process and not from the page looks like.
   MEMORY_RUN_CHANNEL,
+  // The dream page's one route: an operation and the pane claim that says whose
+  // queue and settings it reads or writes. One channel rather than six, because
+  // every operation shares the claim and the reply's operation discriminator;
+  // listed here because the preload refuses a name it cannot find, which is what
+  // a route that works in the main process and not from the page looks like.
+  DREAM_RUN_CHANNEL,
   // The topic page's three routes: the three list shapes, the one write, and one
   // marker's rebuilt text. Three channels rather than one because a reading, a
   // receipt and a preview are different answers, and a page that asked for a list

@@ -49,6 +49,21 @@ export {
 } from "./channels/conversation.js";
 export { DIAGNOSTICS_CHANNELS } from "./channels/diagnostics.js";
 export {
+  DREAM_RUN_CHANNEL,
+  DREAM_RUN_FAILURE_CODES,
+  DREAM_RUN_OPERATIONS,
+  type DreamRunClaim,
+  type DreamRunFailureCode,
+  type DreamRunFailureReply,
+  type DreamRunOperation,
+  type DreamRunPayload,
+  type DreamRunReadingReply,
+  type DreamRunRemovalReceipt,
+  type DreamRunRemoveNoteReply,
+  type DreamRunReply,
+  type DreamRunSettingsPatch,
+} from "./channels/dream.js";
+export {
   MESSAGE_SEARCH_CHANNEL,
   MESSAGE_SEARCH_FAILURE_CODES,
   type MessageSearchClaim,

@@ -13,6 +13,7 @@ import {
   validateChannelName,
 } from "../bridge.js";
 import { AGENT_COMMAND_ASK_CHANNEL, AGENT_COMMAND_CHANNEL } from "../channels/agent-command.js";
+import { DREAM_RUN_CHANNEL } from "../channels/dream.js";
 import { MAINTENANCE_COMMAND_CHANNEL } from "../channels/maintenance-command.js";
 import { MEMORY_RUN_CHANNEL } from "../channels/memory.js";
 import { MESSAGE_SEARCH_CHANNEL } from "../channels/message-search.js";
@@ -267,6 +268,10 @@ describe("allowlist", () => {
       // The memory page's one route: an operation and the claim that says whose
       // store it touches, answered with that operation's reading or a refusal.
       MEMORY_RUN_CHANNEL,
+      // The dream page's one route: an operation and the claim that says whose
+      // queue and settings it reads or writes, answered with that operation's
+      // reading, receipt or refusal.
+      DREAM_RUN_CHANNEL,
       // The topic page's three routes: the three list shapes, the one write, and
       // one marker's rebuilt text. Three channels because a reading, a receipt
       // and a preview are different answers.

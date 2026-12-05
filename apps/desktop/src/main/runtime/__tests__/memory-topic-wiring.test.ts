@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from "vitest";
 
 import { createMemoryActions, createTopicService, type CommandReply } from "@haruyuki/core";
 
+import { DREAM_RUN_CHANNEL } from "../../../shared/channels/dream.js";
 import {
   MEMORY_RUN_CHANNEL,
   MEMORY_RUN_FAILURE_CODES,
@@ -88,14 +89,20 @@ function answered(data: unknown): CommandReply {
 }
 
 describe("registerMemoryTopicWiring", () => {
-  it("registers the four channels the preload allowlist carries", () => {
+  it("registers the five channels the preload allowlist carries", () => {
     const { ipc, handlers } = createFakeIpc();
     const { command } = createCommand(() => answered({}));
 
     const dispose = registerMemoryTopicWiring(ipc, command, createBindings(BINDING), LEDGER);
 
     expect([...handlers.keys()].sort()).toEqual(
-      [MEMORY_RUN_CHANNEL, TOPIC_LIST_CHANNEL, TOPIC_MARK_CHANNEL, TOPIC_SHOW_CHANNEL].sort(),
+      [
+        DREAM_RUN_CHANNEL,
+        MEMORY_RUN_CHANNEL,
+        TOPIC_LIST_CHANNEL,
+        TOPIC_MARK_CHANNEL,
+        TOPIC_SHOW_CHANNEL,
+      ].sort(),
     );
 
     dispose();

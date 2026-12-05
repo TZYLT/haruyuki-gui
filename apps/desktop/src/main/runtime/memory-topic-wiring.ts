@@ -1,5 +1,5 @@
 /**
- * The desktop's composition of the shared memory and topic data planes.
+ * The desktop's composition of the shared memory, topic and dream data planes.
  *
  * Why this module exists
  *   `registerMemoryIpc`, `registerTopicIpc` and `registerTopicShowIpc` own
@@ -11,11 +11,18 @@
  *   `main/services.ts` names one function and stays inside its size budget.
  *
  * Why one sender
- *   All three routes answer command capabilities through the same command
+ *   All four routes answer command capabilities through the same command
  *   lifecycle, so one {@link dispatchedSend} over the lifecycle's invoker serves
  *   them. The sender reports the command layer's failure codes in the engine
  *   client's vocabulary; the shared actions classify those, and the routes forward
  *   the classification. Nothing here inspects a reply's text.
+ *
+ * Why dream rides this composition
+ *   The dream route needs the same four facts the other three need -- the
+ *   `ipcMain` pair, the lifecycle's invoker, the pane claims and the sender
+ *   ledger -- so it is registered here rather than from the composition root,
+ *   whose file is already at its size budget. Its own composition lives in
+ *   `dream-wiring.ts`; this module only names one more registrar.
  *
  * Why the capability name comes from core
  *   The topic write has no request builder in the data plane yet: the engine's
@@ -63,6 +70,7 @@ import {
 
 import type { MemoryClaimRegistry, MemoryIpcMain, MemorySenderLedger } from "./memory-ipc.js";
 import { registerMemoryIpc } from "./memory-ipc.js";
+import { registerDreamWiring } from "./dream-wiring.js";
 import { dispatchedSend } from "./mod-command-ipc.js";
 import type { TopicClaimRegistry, TopicIpcMain, TopicSenderLedger } from "./topic-ipc.js";
 import { registerTopicIpc } from "./topic-ipc.js";
@@ -122,7 +130,7 @@ function markPortOf(send: MemoryPorts["send"]): (body: TopicMarkBody) => Promise
 }
 
 /**
- * Compose the shared actions and register the three renderer routes.
+ * Compose the shared actions and register the four renderer routes.
  *
  * The four required facts are positional rather than one object so the
  * composition root can name them in one line beside its other registrars; the
@@ -134,7 +142,7 @@ function markPortOf(send: MemoryPorts["send"]): (body: TopicMarkBody) => Promise
  * @param bindings the pane claims this process has verified
  * @param ledger the sender identity and document generation a claim is re-read through
  * @param options the diagnostic sink
- * @returns the three channels' disposer; a second call removes nothing
+ * @returns the four channels' disposer; a second call removes nothing
  */
 export function registerMemoryTopicWiring(
   ipc: MemoryIpcMain & TopicIpcMain,
@@ -189,12 +197,18 @@ export function registerMemoryTopicWiring(
     ...(options.log === undefined ? {} : { log: options.log }),
   });
 
+  // The dream route rides the same four facts: the verified claim says whose
+  // queue and settings a request reads or writes, and the lifecycle's invoker
+  // carries the six capability names the shared data plane owns.
+  const closeDream = registerDreamWiring(ipc, command, bindings, ledger, options);
+
   let disposed = false;
 
   return () => {
     if (disposed) return;
 
     disposed = true;
+    closeDream();
     closeShow();
     closeTopic();
     closeMemory();
