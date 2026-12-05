@@ -7,10 +7,11 @@
  * a dream settings field changes.
  *
  * The dream surface has no domain of its own in the closed capability
- * vocabulary: its three settings-managed wires are registered as
- * `settings.getDreamStatus` / `settings.getDream` / `settings.setDream`, and its
- * three queue operations as `queue.dreamNotesList` / `queue.dreamNoteAppend` /
- * `queue.dreamNoteRemove`. This file proves those six names are exactly the rows
+ * vocabulary: its four settings-managed wires are registered as
+ * `settings.getDreamStatus` / `settings.getDream` / `settings.setDream` /
+ * `settings.dreamRun`, and its four queue operations as
+ * `queue.dreamNotesList` / `queue.dreamNoteAppend` / `queue.dreamNoteRemove` /
+ * `queue.dreamNotesClear`. This file proves those names are exactly the rows
  * present, so a row cannot quietly move to another domain or disappear.
  *
  * To see it fail: add a field to `DreamSettingsPatch` and run the package
@@ -21,13 +22,18 @@ import type {
   DreamNote,
   QueueDreamNoteAppendInput,
   QueueDreamNoteRemoveInput,
+  QueueDreamNotesClearInput,
+  QueueDreamNotesClearOutput,
   QueueDreamNotesListInput,
   QueueIo,
 } from "../queue.js";
+import { DREAM_MAX_BUDGET_TOKENS } from "../settings.js";
 import type {
   DreamSettingsPatch,
   DreamSettingsSnapshot,
   DreamStatusSnapshot,
+  SettingsDreamRunInput,
+  SettingsDreamRunOutput,
   SettingsGetDreamInput,
   SettingsGetDreamOutput,
   SettingsGetDreamStatusInput,
@@ -36,6 +42,7 @@ import type {
   SettingsSetDreamInput,
   SettingsSetDreamOutput,
 } from "../settings.js";
+import type { CapabilityInput, CapabilityOutput } from "../types.js";
 
 /** True only when the two types are identical, not merely assignable either way. */
 type Equal<A, B> =
@@ -44,25 +51,31 @@ type Equal<A, B> =
 /** Fails the build unless its argument is `true`. */
 type Expect<T extends true> = T;
 
-/** The three settings-managed dream rows are registered under their names. */
+/** The four settings-managed dream rows are registered under their names. */
 type SettingsRows = Expect<
   Equal<
     Extract<
       keyof SettingsIo,
-      "settings.getDream" | "settings.getDreamStatus" | "settings.setDream"
+      "settings.dreamRun" | "settings.getDream" | "settings.getDreamStatus" | "settings.setDream"
     >,
-    "settings.getDream" | "settings.getDreamStatus" | "settings.setDream"
+    "settings.dreamRun" | "settings.getDream" | "settings.getDreamStatus" | "settings.setDream"
   >
 >;
 
-/** The three queue rows are registered under their names. */
+/** The four queue rows are registered under their names. */
 type QueueRows = Expect<
   Equal<
     Extract<
       keyof QueueIo,
-      "queue.dreamNoteAppend" | "queue.dreamNoteRemove" | "queue.dreamNotesList"
+      | "queue.dreamNoteAppend"
+      | "queue.dreamNoteRemove"
+      | "queue.dreamNotesClear"
+      | "queue.dreamNotesList"
     >,
-    "queue.dreamNoteAppend" | "queue.dreamNoteRemove" | "queue.dreamNotesList"
+    | "queue.dreamNoteAppend"
+    | "queue.dreamNoteRemove"
+    | "queue.dreamNotesClear"
+    | "queue.dreamNotesList"
   >
 >;
 
@@ -146,6 +159,39 @@ type NoteKeys = Expect<
   >
 >;
 
+/** A manual run takes only the trigger it accepts and the optional budget. */
+type RunBodyKeys = Expect<Equal<keyof SettingsDreamRunInput, "trigger" | "budget_tokens">>;
+
+/** The launch reply always says whether it started, and may name the run. */
+type RunReplyKeys = Expect<
+  Equal<
+    keyof SettingsDreamRunOutput,
+    "success" | "started" | "runId" | "budget_tokens" | "reason" | "error"
+  >
+>;
+
+/** The accepted budget is echoed back as a number on the same reply. */
+type RunBudgetIsEchoed = Expect<
+  Equal<SettingsDreamRunOutput["budget_tokens"], SettingsDreamRunInput["budget_tokens"]>
+>;
+
+/** The engine's own per-run ceiling is the bound a client validates against. */
+type RunBudgetCeiling = Expect<Equal<typeof DREAM_MAX_BUDGET_TOKENS, number>>;
+
+/** The atomic clear takes only the runtime scope and answers the count. */
+type ClearBodyEmpty = Expect<Equal<keyof QueueDreamNotesClearInput, never>>;
+
+type ClearReplyKeys = Expect<
+  Equal<keyof QueueDreamNotesClearOutput, "success" | "cleared" | "error">
+>;
+
+/** The package's typed aliases resolve the new rows, not a placeholder. */
+type RunInputIsPublic = Expect<Equal<CapabilityInput<"settings.dreamRun">, SettingsDreamRunInput>>;
+
+type ClearOutputIsPublic = Expect<
+  Equal<CapabilityOutput<"queue.dreamNotesClear">, QueueDreamNotesClearOutput>
+>;
+
 export type DreamIoContractTripwire =
   | SettingsRows
   | QueueRows
@@ -163,4 +209,12 @@ export type DreamIoContractTripwire =
   | PatchIsPartial
   | AppendKeys
   | RemoveKeys
-  | NoteKeys;
+  | NoteKeys
+  | RunBodyKeys
+  | RunReplyKeys
+  | RunBudgetIsEchoed
+  | RunBudgetCeiling
+  | ClearBodyEmpty
+  | ClearReplyKeys
+  | RunInputIsPublic
+  | ClearOutputIsPublic;

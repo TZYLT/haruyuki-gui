@@ -308,6 +308,15 @@
       "notes": "wire delete_memory_file removes one path from the agent memory worktree and commits the deletion; it is idempotent and reports success without a commit when the file is already absent"
     },
     {
+      "name": "memory.disable",
+      "wire": "disable_memfs",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire disable_memfs flips the MemFS setting off for one agent and answers what was kept (directory, file count, git history) plus the runs that now refuse with a reason; files and history stay on disk, so a settings surface can show a recoverable disable"
+    },
+    {
       "name": "memory.enable",
       "wire": "enable_memfs",
       "since": "0.6.0",
@@ -351,6 +360,60 @@
       "shape": "request-response",
       "detail": true,
       "notes": "wire read_memory_file reads one file from the agent memory worktree as utf8 text or base64 bytes; the path is relative to the memory root"
+    },
+    {
+      "name": "memory.remotePush",
+      "wire": "memory_remote_push",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire memory_remote_push performs one explicit push to the configured memory remote and answers the attempt summary (ok, branch, redacted URL, redacted output); a push that ran and was rejected is success with push.ok false, so the receipt stays readable"
+    },
+    {
+      "name": "memory.remoteSet",
+      "wire": "memory_remote_set",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire memory_remote_set stores the extra git remote URL for one agent's memory repository and does not push; the URL is echoed redacted, because a settings write must never perform a network operation as a side effect"
+    },
+    {
+      "name": "memory.remoteStatus",
+      "wire": "memory_remote_status",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire memory_remote_status reads whether a remote is configured, its redacted URL, the push log tail and whether the memory repository exists; the GUI reads the real remote state instead of caching the last write"
+    },
+    {
+      "name": "memory.remoteUnset",
+      "wire": "memory_remote_unset",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire memory_remote_unset removes the configured memory remote and answers cleared plus the previous redacted URL; nothing configured is a reply with cleared:false, not an error"
+    },
+    {
+      "name": "memory.reset",
+      "wire": "reset_memfs",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire reset_memfs copies the memory tree to a backup, verifies the copy and only then replaces the working tree; it answers the repository path, the verified backup path and the file count so a destructive reset stays recoverable"
+    },
+    {
+      "name": "memory.sync",
+      "wire": "sync_memfs",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire sync_memfs validates or creates the agent's local memory repository and reports its position (repo presence, HEAD, branch, dirty files, commits); it never contacts a remote, so it is the read-back for the sync action"
     },
     {
       "name": "memory.writeFile",
@@ -459,6 +522,15 @@
       "shape": "request-response",
       "detail": true,
       "notes": "wire dream_note_remove drops one queued dream note by note_id and answers deleted:false when the queue does not hold that id; 'already gone' is a reply, not an error"
+    },
+    {
+      "name": "queue.dreamNotesClear",
+      "wire": "dream_notes_clear",
+      "since": "0.7.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire dream_notes_clear empties one agent's whole dream note queue in a single atomic rewrite and answers the cleared count; clearing note by note would allow a partial state and a concurrent writer, so the queue family exposes the one clear"
     },
     {
       "name": "queue.dreamNotesList",
@@ -605,6 +677,24 @@
       "notes": "wire embedding_cancel asks the live build, or the one named by build_id, to stop at its next checkpoint and answers cancelled; committed chunks are kept, and the terminal state must be re-read because a request made before the build directory exists is refused"
     },
     {
+      "name": "settings.connectRecall",
+      "wire": "embedding_connect",
+      "since": "0.6.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire embedding_connect replaces the vector source settings (backend, endpoint, model, chunking and device knobs) and answers the resolved settings, the space it addresses and whether a rebuild is required; api_key is write-only and never echoed, so a settings form can read back without redaction"
+    },
+    {
+      "name": "settings.deleteRecallProfile",
+      "wire": "embedding_profile_delete",
+      "since": "0.6.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire embedding_profile_delete previews or removes stored vector spaces by scope (current, all or one row) and requires confirm for the destructive call; the reply carries the removed count and a preview so the GUI confirms against real state"
+    },
+    {
       "name": "settings.disableRecall",
       "wire": "embedding_disable",
       "since": "0.6.0",
@@ -612,6 +702,15 @@
       "shape": "request-response",
       "detail": true,
       "notes": "wire embedding_disable writes only the enabled flag and answers enabled; a build already running keeps going to completion, so stopping it is a separate command"
+    },
+    {
+      "name": "settings.dreamRun",
+      "wire": "dream_run",
+      "since": "0.6.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire dream_run starts one manual run for the agent runtime scope and answers whether it started, the run id and the budget echoed back; budget_tokens is optional and validated before launch, so a refused budget is an error while a declined launcher is started:false with a reason"
     },
     {
       "name": "settings.enableRecall",
@@ -650,6 +749,33 @@
       "notes": "wire get_experiments reads the feature-flag snapshot; the command carries no runtime scope because experiments are device-wide"
     },
     {
+      "name": "settings.getRecallConfig",
+      "wire": "embedding_config_get",
+      "since": "0.6.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire embedding_config_get reads the build knobs the vector index is tuned with, optionally one key, beside the resolved settings; it is the read half of the config pair a tuning form shows"
+    },
+    {
+      "name": "settings.getRecallDevice",
+      "wire": "embedding_device",
+      "since": "0.6.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire embedding_device reports which device the last build actually used, what was requested and initialized, and whether it degraded; the device panel shows engine facts instead of inferring hardware from a setting"
+    },
+    {
+      "name": "settings.getRecallSettings",
+      "wire": "recall_settings_get",
+      "since": "0.7.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire recall_settings_get reads the ten scalar knobs of passive recall (budget, dedup window, limits, excerpt sizes, score floor, diversity, excerpt lines, display); the runtime names the asking conversation but the settings are global, and this source is separate from the vector index that settings.getRecallStatus reports"
+    },
+    {
       "name": "settings.getRecallStatus",
       "wire": "embedding_status",
       "since": "0.6.0",
@@ -666,6 +792,42 @@
       "shape": "request-response",
       "detail": true,
       "notes": "wire get_reflection_settings reads reflection settings inside one agent runtime scope"
+    },
+    {
+      "name": "settings.listRecallProfiles",
+      "wire": "embedding_profiles_list",
+      "since": "0.6.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire embedding_profiles_list lists the stored vector spaces with their 1-based row numbers, sizes, build times and active, pinned and legacy flags; the profile picker needs that list before select, delete or pin can name a row"
+    },
+    {
+      "name": "settings.pinRecallProfile",
+      "wire": "embedding_profile_pin",
+      "since": "0.6.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire embedding_profile_pin pins or unpins one stored vector space so retention keeps it, and answers the refreshed list; pinning is a per-row preference rather than a global settings patch"
+    },
+    {
+      "name": "settings.recallNow",
+      "wire": "recall_now",
+      "since": "0.7.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire recall_now runs a dry-run passive search for one query in the agent runtime and answers the passages it would inject, the verdict and whether the budget cut it short; it writes no dedup window, reminder or transcript, so a probe does not change the next turn"
+    },
+    {
+      "name": "settings.selectRecallProfile",
+      "wire": "embedding_profile_select",
+      "since": "0.6.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire embedding_profile_select restores the settings that produced one stored space, by row number or space id, and says whether a rebuild is required; a legacy space is listed but refused with a reason"
     },
     {
       "name": "settings.setDream",
@@ -686,6 +848,24 @@
       "notes": "wire set_experiment flips one experiment id on or off; the command carries no runtime scope because experiments are device-wide"
     },
     {
+      "name": "settings.setRecallConfig",
+      "wire": "embedding_config_set",
+      "since": "0.6.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire embedding_config_set writes one build knob and answers the resolved settings plus whether the change invalidates the current space; the engine decides which keys are writable, so the row exists for the tuning form rather than a second settings parser"
+    },
+    {
+      "name": "settings.setRecallSettings",
+      "wire": "recall_settings_set",
+      "since": "0.7.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire recall_settings_set patches those ten passive-recall scalars all-or-nothing and answers the snapshot read back after the write; the runtime is the asking conversation while the write is the one global record, and a refused patch changes nothing"
+    },
+    {
       "name": "settings.setReflection",
       "wire": "set_reflection_settings",
       "since": "0.6.0",
@@ -693,6 +873,15 @@
       "shape": "request-response",
       "detail": true,
       "notes": "wire set_reflection_settings writes reflection trigger settings inside one agent runtime scope; omitted fields keep their current values"
+    },
+    {
+      "name": "settings.testRecallDevice",
+      "wire": "embedding_device_test",
+      "since": "0.6.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire embedding_device_test runs the bounded device measurement and answers the calibration snapshot; the reply is a measurement, not a saved setting, so a probe is shown as a result rather than retried as a write"
     },
     {
       "name": "slash.exec",

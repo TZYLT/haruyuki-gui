@@ -64,6 +64,18 @@ export const MAP_FILE = "packages/protocol/src/contract/command-map.generated.ts
  */
 export const MAP_DETAILS_FILE = "packages/protocol/src/contract/command-map.generated-details.ts";
 
+/**
+ * Second half of the details artifact, repo-relative posix path.
+ *
+ * `CAPABILITY_META` grows by one block per capability, so it outgrew the 1000
+ * line limit that the file-size gate enforces on every source file. The record
+ * is emitted in two files - this one holds the tail - and the details artifact
+ * imports the tail and spreads it into the one `CAPABILITY_META` export, so the
+ * public surface is still a single total record.
+ */
+export const MAP_DETAILS_REST_FILE =
+  "packages/protocol/src/contract/command-map.generated-details-rest.ts";
+
 /** Capability table (the human truth source), repo-relative posix path. */
 export const CAPABILITIES_FILE = "packages/protocol/src/contract/capabilities.json";
 

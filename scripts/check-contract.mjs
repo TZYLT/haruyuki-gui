@@ -52,6 +52,7 @@ import { runGate, toPosix } from "./lib/gate-cli.mjs";
 import {
   CAPABILITIES_FILE,
   MAP_DETAILS_FILE,
+  MAP_DETAILS_REST_FILE,
   MAP_FILE,
   SNAPSHOT_FILE,
   checkMap,
@@ -70,6 +71,7 @@ const ARTIFACT_FILES = Object.freeze([
   CAPABILITIES_FILE,
   MAP_FILE,
   MAP_DETAILS_FILE,
+  MAP_DETAILS_REST_FILE,
 ]);
 
 /**
@@ -153,6 +155,7 @@ export function collectContractViolations({ root = process.cwd(), verbose = fals
     capabilitiesPath: resolveInRoot(scanRoot, CAPABILITIES_FILE),
     generatedPath: resolveInRoot(scanRoot, MAP_FILE),
     generatedDetailsPath: resolveInRoot(scanRoot, MAP_DETAILS_FILE),
+    generatedDetailsRestPath: resolveInRoot(scanRoot, MAP_DETAILS_REST_FILE),
   });
 
   const errors = result.violations.filter((entry) => entry.severity === "error");

@@ -157,6 +157,7 @@ export const COMMAND_PARAMS = {
     { name: "commit_message", kind: "string", required: false },
     { name: "path", kind: "string", required: true },
   ],
+  "memory.disable": [{ name: "agent_id", kind: "string", required: true }],
   "memory.enable": [{ name: "agent_id", kind: "string", required: true }],
   "memory.fileAtRef": [
     { name: "agent_id", kind: "string", required: true },
@@ -177,6 +178,15 @@ export const COMMAND_PARAMS = {
     { name: "encoding", kind: "enum", required: false, options: ["utf8", "base64"] },
     { name: "path", kind: "string", required: true },
   ],
+  "memory.remotePush": [{ name: "agent_id", kind: "string", required: true }],
+  "memory.remoteSet": [
+    { name: "agent_id", kind: "string", required: true },
+    { name: "url", kind: "string", required: true },
+  ],
+  "memory.remoteStatus": [{ name: "agent_id", kind: "string", required: true }],
+  "memory.remoteUnset": [{ name: "agent_id", kind: "string", required: true }],
+  "memory.reset": [{ name: "agent_id", kind: "string", required: true }],
+  "memory.sync": [{ name: "agent_id", kind: "string", required: true }],
   "memory.writeFile": [
     { name: "agent_id", kind: "string", required: true },
     { name: "commit_message", kind: "string", required: false },
@@ -279,6 +289,31 @@ export const COMMAND_PARAMS = {
     { name: "mode", kind: "value", required: false },
   ],
   "settings.cancelRecall": [{ name: "build_id", kind: "string", required: false }],
+  "settings.connectRecall": [{ name: "patch", kind: "value", required: true }],
+  "settings.deleteRecallProfile": [
+    { name: "confirm", kind: "boolean", required: false },
+    { name: "index", kind: "number", required: false },
+    { name: "scope", kind: "enum", required: false, options: ["current", "all", "model"] },
+    { name: "space_id", kind: "string", required: false },
+  ],
+  "settings.dreamRun": [
+    { name: "budget_tokens", kind: "number", required: false },
+    { name: "trigger", kind: "enum", required: false, options: ["manual"] },
+  ],
+  "settings.getRecallConfig": [{ name: "key", kind: "string", required: false }],
+  "settings.pinRecallProfile": [
+    { name: "index", kind: "number", required: false },
+    { name: "pinned", kind: "boolean", required: true },
+    { name: "space_id", kind: "string", required: false },
+  ],
+  "settings.recallNow": [
+    { name: "query", kind: "string", required: true },
+    { name: "timeout_ms", kind: "number", required: false },
+  ],
+  "settings.selectRecallProfile": [
+    { name: "index", kind: "number", required: false },
+    { name: "space_id", kind: "string", required: false },
+  ],
   "settings.setDream": [
     { name: "scope", kind: "enum", required: false, options: ["global", "agent"] },
     { name: "settings", kind: "value", required: true },
@@ -287,6 +322,11 @@ export const COMMAND_PARAMS = {
     { name: "enabled", kind: "boolean", required: true },
     { name: "experiment_id", kind: "value", required: true },
   ],
+  "settings.setRecallConfig": [
+    { name: "key", kind: "string", required: true },
+    { name: "value", kind: "value", required: true },
+  ],
+  "settings.setRecallSettings": [{ name: "patch", kind: "value", required: true }],
   "settings.setReflection": [
     { name: "scope", kind: "value", required: false },
     { name: "settings", kind: "object", required: true },

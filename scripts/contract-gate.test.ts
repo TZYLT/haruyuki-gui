@@ -56,6 +56,7 @@ const SNAPSHOT_FILE = `${CONTRACT_DIR}/snapshot.json`;
 const CAPABILITIES_FILE = `${CONTRACT_DIR}/capabilities.json`;
 const MAP_FILE = `${CONTRACT_DIR}/command-map.generated.ts`;
 const MAP_DETAILS_FILE = `${CONTRACT_DIR}/command-map.generated-details.ts`;
+const MAP_DETAILS_REST_FILE = `${CONTRACT_DIR}/command-map.generated-details-rest.ts`;
 
 /** One OS temp root for every artifact this suite creates. */
 const TEMP_ROOT = mkdtempSync(path.join(os.tmpdir(), "contract-gate-"));
@@ -272,6 +273,7 @@ function regenerateArtifact(root: string): void {
 
   writeFileSync(contractFile(root, MAP_FILE), generated.text, "utf8");
   writeFileSync(contractFile(root, MAP_DETAILS_FILE), generated.detailsText, "utf8");
+  writeFileSync(contractFile(root, MAP_DETAILS_REST_FILE), generated.detailsRestText, "utf8");
 }
 
 /** Line where the hand-edited byte sits in the stale fixture details artifact. */
@@ -367,12 +369,47 @@ describe("check-contract.mjs: green fixture", () => {
   });
 
   it("is byte-identical to the committed contract artifacts", () => {
-    for (const relative of [SNAPSHOT_FILE, CAPABILITIES_FILE, MAP_FILE, MAP_DETAILS_FILE]) {
+    for (const relative of [
+      SNAPSHOT_FILE,
+      CAPABILITIES_FILE,
+      MAP_FILE,
+      MAP_DETAILS_FILE,
+      MAP_DETAILS_REST_FILE,
+    ]) {
       const green = readFileSync(contractFile(fixture("green"), relative));
       const committed = readFileSync(contractFile(REPO_ROOT, relative));
 
       expect(green.equals(committed)).toBe(true);
     }
+  });
+
+  it("reds a missing details rest artifact while the first two artifacts stay fresh", () => {
+    const root = copyGreen("missing-rest");
+    unlinkSync(contractFile(root, MAP_DETAILS_REST_FILE));
+
+    const run = runGate(root);
+
+    expect(run.status).toBe(1);
+    expect(run.output).toContain(`${MAP_DETAILS_REST_FILE} contract-stale missing-artifact`);
+    expect(run.output).toContain("FAIL: 1 violation(s)");
+    expect(run.output).not.toContain(MAP_DETAILS_FILE);
+  });
+
+  it("reds a hand-edited details rest artifact at its own line", () => {
+    const root = copyGreen("stale-rest");
+    const restPath = contractFile(root, MAP_DETAILS_REST_FILE);
+    const original = readFileSync(restPath, "utf8");
+    const edited = original.replace(/wire: "([a-z_]+)"/, 'wire: "$1_edited"');
+
+    expect(edited).not.toBe(original);
+    writeFileSync(restPath, edited);
+
+    const run = runGate(root);
+
+    expect(run.status).toBe(1);
+    expect(run.output).toContain(`${MAP_DETAILS_REST_FILE}:`);
+    expect(run.output).toContain("contract-stale stale-artifact");
+    expect(run.output).toContain("FAIL: 1 violation(s)");
   });
 });
 

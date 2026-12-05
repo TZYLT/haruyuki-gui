@@ -57,6 +57,7 @@ import {
   CAPABILITY_SCOPES,
   CAPABILITY_SHAPES,
   MAP_DETAILS_FILE,
+  MAP_DETAILS_REST_FILE,
   MAP_FILE,
   MAP_RULES,
   SNAPSHOT_FILE,
@@ -79,6 +80,7 @@ export {
   CAPABILITY_SHAPES,
   MAP_CHECK_CODES,
   MAP_DETAILS_FILE,
+  MAP_DETAILS_REST_FILE,
   MAP_FILE,
   MAP_RULES,
   SNAPSHOT_FILE,
@@ -91,15 +93,17 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const PRINT_WIDTH = 100;
 
 /**
- * Module specifier the main artifact uses to reach the details artifact.
+ * Module specifier the details artifact uses to reach the second half of
+ * `CAPABILITY_META`.
  *
- * Derived from {@link MAP_DETAILS_FILE} so the two paths cannot drift: the
+ * Derived from {@link MAP_DETAILS_REST_FILE} so the two paths cannot drift: the
  * generated import always names the file `contract:generate` actually writes.
  */
-const DETAILS_MODULE = `./${MAP_DETAILS_FILE.slice(MAP_DETAILS_FILE.lastIndexOf("/") + 1)}`.replace(
-  /\.ts$/,
-  ".js",
-);
+const DETAILS_REST_MODULE =
+  `./${MAP_DETAILS_REST_FILE.slice(MAP_DETAILS_REST_FILE.lastIndexOf("/") + 1)}`.replace(
+    /\.ts$/,
+    ".js",
+  );
 
 /** Module specifier the details artifact uses to reach the main artifact. */
 const MAIN_MODULE = `./${MAP_FILE.slice(MAP_FILE.lastIndexOf("/") + 1)}`.replace(/\.ts$/, ".js");
@@ -522,11 +526,11 @@ function emitMap({ snapshot, capabilities }) {
 /**
  * Emit the details artifact text (already Prettier-clean, LF terminated).
  *
- * This half holds `CAPABILITY_META`, the record that grows by one block per
- * capability and is therefore the part that needs its own file. It imports the
- * two types it is checked against from the main artifact, so the record stays
- * total and exhaustive: a capability added to the union without a meta row, or a
- * meta row for a name the union does not declare, is a compile error at the
+ * This half holds the first part of `CAPABILITY_META`, the record that grows by
+ * one block per capability. Because it outgrew the 1000 line limit the file-size
+ * gate enforces, the tail lives in {@link MAP_DETAILS_REST_FILE} and this file
+ * imports and spreads it: the one exported record stays total and exhaustive, and
+ * a capability missing from either half is still a compile error at the
  * `satisfies` clause.
  *
  * @param {{snapshot: unknown, capabilities: unknown}} input
@@ -534,16 +538,65 @@ function emitMap({ snapshot, capabilities }) {
  */
 function emitDetails({ snapshot, capabilities }) {
   const entries = sortedEntries(capabilities);
+  const head = splitMetaEntries(entries).head;
+
+  const lines = [
+    ...emitHeader({ snapshot, capabilities }),
+    "",
+    `import type { CapabilityMeta, CapabilityName } from "${MAIN_MODULE}";`,
+    `import { CAPABILITY_META_REST } from "${DETAILS_REST_MODULE}";`,
+    "",
+    "export const CAPABILITY_META = {",
+    ...head.map((entry) => emitMetaProperty(entry)).flat(),
+    "  ...CAPABILITY_META_REST,",
+    "} as const satisfies Record<CapabilityName, CapabilityMeta>;",
+  ];
+
+  return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Emit the tail of `CAPABILITY_META` (already Prettier-clean, LF terminated).
+ *
+ * The per-row format is the same as the details artifact's, so the pair reads as
+ * one record split at a boundary. The `satisfies` clause is `Partial` on
+ * purpose: this file owns only the tail, and the details artifact's total check
+ * is what proves the two halves together cover every capability.
+ *
+ * @param {{snapshot: unknown, capabilities: unknown}} input
+ * @returns {string}
+ */
+function emitDetailsRest({ snapshot, capabilities }) {
+  const entries = sortedEntries(capabilities);
+  const tail = splitMetaEntries(entries).tail;
 
   const lines = [
     ...emitHeader({ snapshot, capabilities }),
     "",
     `import type { CapabilityMeta, CapabilityName } from "${MAIN_MODULE}";`,
     "",
-    ...emitRecord("CAPABILITY_META", "CapabilityMeta", null, entries),
+    "export const CAPABILITY_META_REST = {",
+    ...tail.map((entry) => emitMetaProperty(entry)).flat(),
+    "} as const satisfies Partial<Record<CapabilityName, CapabilityMeta>>;",
   ];
 
   return `${lines.join("\n")}\n`;
+}
+
+/**
+ * Split the sorted capability entries into the two emitted halves.
+ *
+ * The head keeps the smaller half so the details artifact stays below the limit
+ * with room for its import lines; both halves are balanced enough to stay far
+ * from it. Purely positional, never content-based, so the split is deterministic.
+ *
+ * @param {Record<string, unknown>[]} entries Sorted capability entries.
+ * @returns {{head: Record<string, unknown>[], tail: Record<string, unknown>[]}}
+ */
+function splitMetaEntries(entries) {
+  const boundary = Math.floor(entries.length / 2);
+
+  return { head: entries.slice(0, boundary), tail: entries.slice(boundary) };
 }
 
 /**
@@ -597,9 +650,9 @@ export function parseGeneratedNames(text) {
  *
  * Returns `{code: 0, text, detailsText, violations}` when nothing is red
  * (violations may still hold warnings) and `{code: 1, violations}` otherwise -
- * never a partial or "plausible looking" file. `text` is the main artifact and
- * `detailsText` the details artifact; both are written by the caller. Inputs are
- * not mutated.
+ * never a partial or "plausible looking" file. `text` is the main artifact,
+ * `detailsText` the details artifact and `detailsRestText` the second half of
+ * the meta record; all three are written by the caller. Inputs are not mutated.
  *
  * `generatedNames` is optional and exists for the stale/consistency path: when
  * the caller passes the names read back from the committed artifact, the
@@ -613,7 +666,8 @@ export function parseGeneratedNames(text) {
  *   generatedNames?: string[] | null,
  *   capabilitiesText?: string | null,
  * }} input
- * @returns {{code: 0, text: string, detailsText: string, violations: object[]}
+ * @returns {{code: 0, text: string, detailsText: string, detailsRestText: string,
+ *   violations: object[]}
  *   | {code: 1, violations: object[]}}
  *   Violations follow the `Violation` shape documented in `lib/map-checks.mjs`.
  */
@@ -639,6 +693,7 @@ export function generateMap({
     code: 0,
     text: emitMap({ snapshot, capabilities }),
     detailsText: emitDetails({ snapshot, capabilities }),
+    detailsRestText: emitDetailsRest({ snapshot, capabilities }),
     violations,
   };
 }
@@ -739,6 +794,7 @@ function snapshotStructureViolations(report) {
  *   capabilitiesPath?: string,
  *   generatedPath?: string,
  *   generatedDetailsPath?: string,
+ *   generatedDetailsRestPath?: string,
  * }} [options]
  * @returns {{ok: boolean, violations: object[], summary: Record<string, unknown>}}
  */
@@ -747,6 +803,7 @@ export function checkMap({
   capabilitiesPath = repoPath(CAPABILITIES_FILE),
   generatedPath = repoPath(MAP_FILE),
   generatedDetailsPath = repoPath(MAP_DETAILS_FILE),
+  generatedDetailsRestPath = repoPath(MAP_DETAILS_REST_FILE),
 } = {}) {
   const snapshot = readJsonFile(snapshotPath, "snapshot");
   const capabilitiesText = readTextFile(capabilitiesPath, "capabilities");
@@ -803,6 +860,14 @@ export function checkMap({
     generatedDetailsText = null;
   }
 
+  let generatedDetailsRestText = null;
+
+  try {
+    generatedDetailsRestText = readFileSync(generatedDetailsRestPath, "utf8");
+  } catch {
+    generatedDetailsRestText = null;
+  }
+
   const generatedNames = generatedText === null ? null : parseGeneratedNames(generatedText);
   const generated = generateMap({ snapshot, capabilities, generatedNames, capabilitiesText });
   const violations = generated.violations.slice();
@@ -848,6 +913,26 @@ export function checkMap({
         message:
           `stale-artifact: generated details file differs from a fresh generation at line ` +
           `${firstDifferentLine(generatedDetailsText, generated.detailsText)}; ` +
+          "run contract:generate",
+      });
+    } else if (generatedDetailsRestText === null) {
+      violations.push({
+        file: displayPath(generatedDetailsRestPath),
+        rule: "contract-stale",
+        code: "missing-artifact",
+        severity: "error",
+        message:
+          "missing-artifact: generated details rest file does not exist; run contract:generate",
+      });
+    } else if (generatedDetailsRestText !== generated.detailsRestText) {
+      violations.push({
+        file: displayPath(generatedDetailsRestPath),
+        rule: "contract-stale",
+        code: "stale-artifact",
+        severity: "error",
+        message:
+          `stale-artifact: generated details rest file differs from a fresh generation at ` +
+          `line ${firstDifferentLine(generatedDetailsRestText, generated.detailsRestText)}; ` +
           "run contract:generate",
       });
     }

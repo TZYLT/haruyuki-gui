@@ -4,11 +4,14 @@
  * `queue.stopMonitor` is runtime-scoped: its reply echoes the process it
  * stopped, which is the only confirmation that the monitor is gone.
  *
- * The three `dream_note_*` rows are the dream note queue's app-server entrance.
+ * The four `dream_note_*` rows are the dream note queue's app-server entrance.
  * They are queued notes, not queue items: a note waits for the agent's next
- * dream run, and that run answers it in its own report. All three are addressed
+ * dream run, and that run answers it in its own report. All four are addressed
  * by an agent runtime scope, and removing one that is no longer queued answers
- * `deleted: false` - "already gone" is a reply, not an error.
+ * `deleted: false` - "already gone" is a reply, not an error. The clear row
+ * empties the whole queue in one atomic rewrite, so a partial clear cannot be
+ * observed and a concurrent writer cannot leave the file half-rewritten; the
+ * run that consumes the queue is a settings-surface action, not a queue one.
  */
 
 export interface QueueRemoveInput {
@@ -89,6 +92,9 @@ export interface QueueDreamNoteRemoveInput {
   readonly note_id: string;
 }
 
+/** The atomic clear sends nothing but the runtime scope (envelope). */
+export type QueueDreamNotesClearInput = Record<never, never>;
+
 export interface QueueDreamNoteAppendOutput {
   readonly success: boolean;
   /** The queued note; `null` when the queue refused it (see `error`). */
@@ -110,6 +116,17 @@ export interface QueueDreamNoteRemoveOutput {
   readonly error?: string;
 }
 
+export interface QueueDreamNotesClearOutput {
+  readonly success: boolean;
+  /**
+   * Notes removed by this clear; `0` with `success: true` means the queue was
+   * already empty. A failed rewrite is `success: false` with the engine's error
+   * instead - never a silent zero.
+   */
+  readonly cleared: number;
+  readonly error?: string;
+}
+
 export interface QueueIo {
   readonly "queue.dreamNoteAppend": {
     readonly input: QueueDreamNoteAppendInput;
@@ -118,6 +135,10 @@ export interface QueueIo {
   readonly "queue.dreamNoteRemove": {
     readonly input: QueueDreamNoteRemoveInput;
     readonly output: QueueDreamNoteRemoveOutput;
+  };
+  readonly "queue.dreamNotesClear": {
+    readonly input: QueueDreamNotesClearInput;
+    readonly output: QueueDreamNotesClearOutput;
   };
   readonly "queue.dreamNotesList": {
     readonly input: QueueDreamNotesListInput;

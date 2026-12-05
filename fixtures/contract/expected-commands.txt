@@ -1,4 +1,4 @@
-# Wire command ids pinned for engine 0.7.0 @ 1edf5e8c (human checklist).
+# Wire command ids pinned for engine 0.7.0 @ e70acad6 (human checklist).
 # Regenerate only when the pinned engine changes; every id must stay in snapshot.json.
 # One id per line, lexicographic order.
 abort_message
@@ -62,6 +62,7 @@ disable_memfs
 disconnect_provider
 dream_note_append
 dream_note_remove
+dream_notes_clear
 dream_notes_list
 dream_run
 dream_status

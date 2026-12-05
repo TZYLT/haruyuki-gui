@@ -17,6 +17,12 @@
  * the command ran, the payload says what the engine now believes, and `error`
  * carries a refusal. Nothing here is confirmed by a pushed frame except the
  * progress summary, which a caller reads through a forced device status.
+ *
+ * The passive-recall scalars are a **second, separate recall source**: the ten
+ * turn-path knobs (budget, dedup window, caps, display) are global settings named
+ * `settings.*RecallSettings`, while the vector index keeps its own switch, build
+ * and profile rows. A client must never present one as the other, so the two
+ * families keep distinct capability names even though both say "recall".
  */
 
 import type {
@@ -269,6 +275,338 @@ export interface SettingsCancelRecallOutput {
   readonly error?: string;
 }
 
+/* Vector index: profiles, device and build knobs --------------------------- */
+
+/**
+ * One stored vector space, as the profile picker lists it.
+ *
+ * `index` is the 1-based row number the select/delete/pin bodies take; the
+ * `space_id` is the stable alternative. A `legacy` space predates the profile
+ * metadata file: it can be listed and deleted, but selecting it is refused.
+ */
+export interface RecallProfileRow {
+  readonly index: number;
+  readonly space_id: string;
+  readonly model: string;
+  readonly dimensions: number | null;
+  readonly quantization: string | null;
+  readonly chunks: number;
+  readonly bytes: number | null;
+  readonly built_at: string | null;
+  readonly active: boolean;
+  readonly pinned: boolean;
+  readonly legacy: boolean;
+}
+
+/**
+ * Which device the last build actually used, projected from its state file.
+ *
+ * The optional fields keep the record small when a build predates the block;
+ * `degraded_reason` is already redacted by the handler, so it is safe to show.
+ */
+export interface RecallDeviceSnapshot {
+  readonly backend: RecallBackendKind;
+  readonly requested: readonly string[];
+  readonly initialized: readonly string[];
+  /** True when a non-CPU provider was accepted. */
+  readonly gpu: boolean;
+  readonly degraded: boolean;
+  readonly degraded_reason?: string;
+  readonly threads: number;
+  readonly warmup_ms: number;
+  /** ISO timestamp of the run that recorded the block. */
+  readonly measured_at: string;
+}
+
+/** One build knob row the config read answers. */
+export interface RecallConfigRow {
+  readonly key: string;
+  readonly value: number | string;
+}
+
+/**
+ * Mutable subset `embedding_connect` accepts.
+ *
+ * `api_key` is the write-only credential and is never part of a resolved
+ * snapshot, so a form can read the settings back without redaction.
+ */
+export interface RecallConnectPatch {
+  readonly enabled?: boolean;
+  readonly backend?: RecallBackendKind;
+  readonly model?: string;
+  readonly endpoint?: RecallEndpointConfig | null;
+  readonly api_key?: string;
+  readonly weight?: number;
+  readonly candidate_depth?: number;
+  readonly chunk_target?: number;
+  readonly chunk_max?: number;
+  readonly chunk_overlap?: number;
+  readonly max_chunks_per_message?: number;
+  readonly threads?: number;
+  readonly gpu?: RecallGpuRole;
+  readonly quantization?: RecallQuantization;
+  readonly keep_spaces?: number;
+}
+
+export interface SettingsConnectRecallInput {
+  readonly patch: RecallConnectPatch;
+}
+
+export interface SettingsGetRecallConfigInput {
+  /** Omit to read every key. */
+  readonly key?: string;
+}
+
+export interface SettingsSetRecallConfigInput {
+  readonly key: string;
+  readonly value: number | string;
+}
+
+/** The device and device-test reads send nothing but the scope (envelope). */
+export type SettingsGetRecallDeviceInput = Record<never, never>;
+
+export type SettingsTestRecallDeviceInput = Record<never, never>;
+
+/** The profile list sends nothing but the scope (envelope). */
+export type SettingsListRecallProfilesInput = Record<never, never>;
+
+export interface SettingsSelectRecallProfileInput {
+  /** 1-based row number from the list; an alternative to `space_id`. */
+  readonly index?: number;
+  readonly space_id?: string;
+}
+
+/** Which stored spaces a delete removes; omitted means `current`. */
+export type RecallProfileDeleteScope = "current" | "all" | "model";
+
+export interface SettingsDeleteRecallProfileInput {
+  readonly scope?: RecallProfileDeleteScope;
+  readonly index?: number;
+  readonly space_id?: string;
+  /** The destructive call needs this to proceed; without it the reply previews. */
+  readonly confirm?: boolean;
+}
+
+export interface SettingsPinRecallProfileInput {
+  readonly index?: number;
+  readonly space_id?: string;
+  readonly pinned: boolean;
+}
+
+export interface SettingsConnectRecallOutput {
+  readonly success: boolean;
+  readonly settings: RecallSettingsSnapshot | null;
+  /** The space the merged settings address; `null` when the id could not resolve. */
+  readonly space_id: string | null;
+  /** True when the patch invalidated the existing space. */
+  readonly requires_rebuild: boolean;
+  readonly error?: string;
+}
+
+export interface SettingsGetRecallConfigOutput {
+  readonly success: boolean;
+  readonly keys: readonly RecallConfigRow[];
+  readonly settings: RecallSettingsSnapshot | null;
+  readonly error?: string;
+}
+
+export interface SettingsSetRecallConfigOutput {
+  readonly success: boolean;
+  readonly settings: RecallSettingsSnapshot | null;
+  readonly requires_rebuild: boolean;
+  readonly error?: string;
+}
+
+export interface SettingsGetRecallDeviceOutput {
+  readonly success: boolean;
+  readonly device: RecallDeviceSnapshot | null;
+  readonly error?: string;
+}
+
+export interface SettingsTestRecallDeviceOutput {
+  readonly success: boolean;
+  readonly calibration: RecallCalibrationSnapshot | null;
+  readonly error?: string;
+}
+
+export interface SettingsListRecallProfilesOutput {
+  readonly success: boolean;
+  readonly profiles: readonly RecallProfileRow[];
+  readonly error?: string;
+}
+
+export interface SettingsSelectRecallProfileOutput {
+  readonly success: boolean;
+  readonly settings: RecallSettingsSnapshot | null;
+  readonly requires_rebuild: boolean;
+  /** Set when the space is legacy and cannot be selected. */
+  readonly reason?: string;
+  readonly error?: string;
+}
+
+export interface SettingsDeleteRecallProfileOutput {
+  readonly success: boolean;
+  /** Spaces removed; `0` when the request was only a preview. */
+  readonly removed_spaces: number;
+  readonly requires_rebuild: boolean;
+  /** True when the destructive call needs `confirm: true` to proceed. */
+  readonly requires_confirmation?: boolean;
+  /** Human-readable preview of what would be deleted. */
+  readonly preview?: string;
+  readonly error?: string;
+}
+
+export interface SettingsPinRecallProfileOutput {
+  readonly success: boolean;
+  readonly profiles: readonly RecallProfileRow[];
+  readonly error?: string;
+}
+
+/* Passive recall scalars --------------------------------------------------- */
+
+/**
+ * How the two recall arms share the injected slots.
+ *
+ * `none` lets the best-scoring passages win, `file` keeps one passage per
+ * source file, and `split` reserves half the slots for each arm.
+ */
+export type RecallDiversityMode = "none" | "file" | "split";
+
+/** How much of an injected recall block the transcript shows. */
+export type RecallDisplayMode = "silent" | "summary" | "full";
+
+/**
+ * The ten passive-recall scalars, resolved.
+ *
+ * This is the turn path's own configuration - the budget, dedup window, caps and
+ * display knobs - and it is deliberately separate from {@link
+ * RecallSettingsSnapshot}, which configures the vector index. `enabled` here is
+ * the passive recall switch only; the index switch lives behind the status row.
+ */
+export interface RecallScalarSettings {
+  readonly enabled: boolean;
+  /** Wall-clock budget per turn in ms; `0` means no budget. */
+  readonly timeoutMs: number;
+  /** User turns a recalled passage stays suppressed for; `0` means no window. */
+  readonly dedupTurns: number;
+  /** Passages injected per turn, across both sources. */
+  readonly limit: number;
+  /** Characters kept per passage before truncation. */
+  readonly excerptCharacters: number;
+  /** Hard ceiling on the injected excerpt text. */
+  readonly totalCharacters: number;
+  /** Relative score floor as a share of the best surviving score, `[0, 1]`. */
+  readonly minScoreRatio: number;
+  readonly diversity: RecallDiversityMode;
+  /** Memory context: lines on each side of the hit line. */
+  readonly excerptLines: number;
+  readonly display: RecallDisplayMode;
+}
+
+/**
+ * The writable subset: every scalar optional, so an old client keeps working
+ * when the family grows. The handler validates the whole patch before writing
+ * any of it, so a partly invalid patch changes nothing.
+ */
+export type RecallScalarSettingsPatch = Partial<RecallScalarSettings>;
+
+/**
+ * Verdict of one recall search.
+ *
+ * A dry run never reports `suppressed`: suppression writes the dedup window,
+ * which a dry run does not touch.
+ */
+export type RecallVerdict = "injected" | "no-match" | "suppressed" | "unavailable" | "failed";
+
+/** One passage a dry-run search would inject. */
+export interface RecallNowPassage {
+  readonly source: "transcript" | "memory";
+  /** The one-line origin label the engine already formats. */
+  readonly header: string;
+  /** The passage text, truncated to the configured per-entry budget. */
+  readonly text: string;
+}
+
+/** The scalar read sends nothing but the runtime scope (envelope). */
+export type SettingsGetRecallSettingsInput = Record<never, never>;
+
+export interface SettingsSetRecallSettingsInput {
+  readonly patch: RecallScalarSettingsPatch;
+}
+
+export interface SettingsRecallNowInput {
+  /** The query text; required and non-empty. */
+  readonly query: string;
+  /** Override the configured budget in ms; `0` disables the budget. */
+  readonly timeout_ms?: number;
+}
+
+export interface SettingsGetRecallSettingsOutput {
+  readonly success: boolean;
+  /** The resolved scalars; `null` only when the read itself failed. */
+  readonly settings: RecallScalarSettings | null;
+  readonly error?: string;
+}
+
+export interface SettingsSetRecallSettingsOutput {
+  readonly success: boolean;
+  /**
+   * The snapshot read back after the write, not an echo of the patch: the
+   * resolver owns the defaults and clamping, so this is what the turn path uses.
+   */
+  readonly settings: RecallScalarSettings | null;
+  readonly error?: string;
+}
+
+export interface SettingsRecallNowOutput {
+  readonly success: boolean;
+  /** The search verdict; `null` only when the command itself failed. */
+  readonly status: RecallVerdict | null;
+  /** Empty is a real answer (no match or a failed search); never omitted. */
+  readonly passages: readonly RecallNowPassage[];
+  /** The budget cut the search short; `passages` is what was found by then. */
+  readonly timedOut: boolean;
+  /** Why the search produced what it did, when the service says so. */
+  readonly reason?: string;
+  readonly error?: string;
+}
+
+/* Dream run ---------------------------------------------------------------- */
+
+/**
+ * Largest per-run token budget a manual run may request.
+ *
+ * The engine bounds its own per-run setting to the same value, so a wire budget
+ * can never describe an allowance the settings layer itself would refuse.
+ */
+export const DREAM_MAX_BUDGET_TOKENS = Number.MAX_SAFE_INTEGER;
+
+/**
+ * The manual run body.
+ *
+ * `trigger` accepts only `manual`: idle and scheduled runs are started by the
+ * engine's own signals and cannot be requested over the wire. An omitted
+ * `budget_tokens` uses the resolved `min(pressure x factor, maxPerRun)`
+ * allowance; a value outside `1..DREAM_MAX_BUDGET_TOKENS` is refused before the
+ * launcher sees it.
+ */
+export interface SettingsDreamRunInput {
+  readonly trigger?: "manual";
+  readonly budget_tokens?: number;
+}
+
+export interface SettingsDreamRunOutput {
+  readonly success: boolean;
+  /** `false` with a `reason` when the launcher declined; not a started run. */
+  readonly started: boolean;
+  /** The run this launch produced; absent when nothing started. */
+  readonly runId?: string;
+  /** The budget the engine accepted for this launch, echoed when one was sent. */
+  readonly budget_tokens?: number;
+  readonly reason?: string;
+  readonly error?: string;
+}
+
 /* Dream -------------------------------------------------------------------- */
 /*
  * Dream is the engine's background run over one agent's own memory. Its three
@@ -422,9 +760,21 @@ export interface SettingsIo {
     readonly input: SettingsCancelRecallInput;
     readonly output: SettingsCancelRecallOutput;
   };
+  readonly "settings.connectRecall": {
+    readonly input: SettingsConnectRecallInput;
+    readonly output: SettingsConnectRecallOutput;
+  };
+  readonly "settings.deleteRecallProfile": {
+    readonly input: SettingsDeleteRecallProfileInput;
+    readonly output: SettingsDeleteRecallProfileOutput;
+  };
   readonly "settings.disableRecall": {
     readonly input: SettingsDisableRecallInput;
     readonly output: SettingsDisableRecallOutput;
+  };
+  readonly "settings.dreamRun": {
+    readonly input: SettingsDreamRunInput;
+    readonly output: SettingsDreamRunOutput;
   };
   readonly "settings.enableRecall": {
     readonly input: SettingsEnableRecallInput;
@@ -442,6 +792,18 @@ export interface SettingsIo {
     readonly input: SettingsGetExperimentsInput;
     readonly output: SettingsGetExperimentsOutput;
   };
+  readonly "settings.getRecallConfig": {
+    readonly input: SettingsGetRecallConfigInput;
+    readonly output: SettingsGetRecallConfigOutput;
+  };
+  readonly "settings.getRecallDevice": {
+    readonly input: SettingsGetRecallDeviceInput;
+    readonly output: SettingsGetRecallDeviceOutput;
+  };
+  readonly "settings.getRecallSettings": {
+    readonly input: SettingsGetRecallSettingsInput;
+    readonly output: SettingsGetRecallSettingsOutput;
+  };
   readonly "settings.getRecallStatus": {
     readonly input: SettingsGetRecallStatusInput;
     readonly output: SettingsGetRecallStatusOutput;
@@ -449,6 +811,22 @@ export interface SettingsIo {
   readonly "settings.getReflection": {
     readonly input: SettingsGetReflectionInput;
     readonly output: SettingsGetReflectionOutput;
+  };
+  readonly "settings.listRecallProfiles": {
+    readonly input: SettingsListRecallProfilesInput;
+    readonly output: SettingsListRecallProfilesOutput;
+  };
+  readonly "settings.pinRecallProfile": {
+    readonly input: SettingsPinRecallProfileInput;
+    readonly output: SettingsPinRecallProfileOutput;
+  };
+  readonly "settings.recallNow": {
+    readonly input: SettingsRecallNowInput;
+    readonly output: SettingsRecallNowOutput;
+  };
+  readonly "settings.selectRecallProfile": {
+    readonly input: SettingsSelectRecallProfileInput;
+    readonly output: SettingsSelectRecallProfileOutput;
   };
   readonly "settings.setDream": {
     readonly input: SettingsSetDreamInput;
@@ -458,8 +836,20 @@ export interface SettingsIo {
     readonly input: SettingsSetExperimentInput;
     readonly output: SettingsSetExperimentOutput;
   };
+  readonly "settings.setRecallConfig": {
+    readonly input: SettingsSetRecallConfigInput;
+    readonly output: SettingsSetRecallConfigOutput;
+  };
+  readonly "settings.setRecallSettings": {
+    readonly input: SettingsSetRecallSettingsInput;
+    readonly output: SettingsSetRecallSettingsOutput;
+  };
   readonly "settings.setReflection": {
     readonly input: SettingsSetReflectionInput;
     readonly output: SettingsSetReflectionOutput;
+  };
+  readonly "settings.testRecallDevice": {
+    readonly input: SettingsTestRecallDeviceInput;
+    readonly output: SettingsTestRecallDeviceOutput;
   };
 }

@@ -60,6 +60,8 @@ const DEFAULT_CAPABILITIES = "packages/protocol/src/contract/capabilities.json";
 const DEFAULT_SNAPSHOT = "packages/protocol/src/contract/snapshot.json";
 const DEFAULT_GENERATED = "packages/protocol/src/contract/command-map.generated.ts";
 const DEFAULT_GENERATED_DETAILS = "packages/protocol/src/contract/command-map.generated-details.ts";
+const DEFAULT_GENERATED_DETAILS_REST =
+  "packages/protocol/src/contract/command-map.generated-details-rest.ts";
 
 /**
  * Print usage to one stream and set the exit code.
@@ -427,17 +429,21 @@ function runGenerate(args) {
   }
 
   const outPath = parsed.options.get("--out") ?? DEFAULT_GENERATED;
-  // `--out` names the main artifact; the details half is its sibling, so a
-  // caller that redirects one file cannot leave the pair in two directories.
-  const detailsPath =
+  // `--out` names the main artifact; the two details halves are its siblings, so
+  // a caller that redirects one file cannot leave the set in two directories.
+  const siblingOf = (defaultPath) =>
     parsed.options.get("--out") === undefined
-      ? DEFAULT_GENERATED_DETAILS
-      : path.join(path.dirname(outPath), path.basename(DEFAULT_GENERATED_DETAILS));
+      ? defaultPath
+      : path.join(path.dirname(outPath), path.basename(defaultPath));
+  const detailsPath = siblingOf(DEFAULT_GENERATED_DETAILS);
+  const detailsRestPath = siblingOf(DEFAULT_GENERATED_DETAILS_REST);
 
   writeFileSync(outPath, result.text, "utf8");
   writeFileSync(detailsPath, result.detailsText, "utf8");
+  writeFileSync(detailsRestPath, result.detailsRestText, "utf8");
   process.stdout.write(`generated ${outPath}\n`);
   process.stdout.write(`generated ${detailsPath}\n`);
+  process.stdout.write(`generated ${detailsRestPath}\n`);
 }
 
 /**

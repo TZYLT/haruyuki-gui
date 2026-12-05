@@ -20,9 +20,12 @@
  *
  * The engine projects `next_run_at` while answering `cron_list` and `cron_get`,
  * from its registered signal sources. It is never persisted, so it cannot go
- * stale after an edit and must not be read off a write receipt. The receipt
+ * stale after an edit and must not be read off a plain write receipt. The receipt
  * types below therefore carry the stored task without that field, and a client
- * that needs the next wake re-reads the task.
+ * that needs the next wake re-reads the task. The one exception is the trigger
+ * receipt: the engine awaits the run and then reads the task back through the
+ * same projection, so that reply carries it as a post-run read, never as a
+ * stored field.
  *
  * ## A trigger is a receipt, not a run
  *
@@ -31,7 +34,11 @@
  * which travels as `success: false` with `found: true` - so "found but not
  * started" is distinguishable from "not found", and neither is a started run.
  * The run itself is a separate record the caller reads through
- * `schedule.runs`.
+ * `schedule.runs`. The receipt now also names the run it produced when the
+ * engine wrote one: `run_id` is the value `cron_runs` accepts, so a caller can
+ * follow exactly the run this request started instead of guessing by time. An
+ * absent `run_id` is unknown attribution (not found, no scheduler, lease held),
+ * not a failed run.
  */
 
 /** Lifecycle status the engine stores on a task. */
@@ -124,8 +131,9 @@ export interface ScheduleTask {
   readonly last_outcome_v2?: ScheduleRunOutcome | null;
   readonly last_run_reason_v2?: string | null;
   /**
-   * Present on `schedule.list` / `schedule.get` replies only, and `null` when no
-   * signal source owns the task's wake. A write receipt never carries it.
+   * Present on `schedule.list` / `schedule.get` replies and on the trigger
+   * receipt, which re-reads the task after the run. `null` when no signal source
+   * owns the task's wake. A plain write receipt never carries it.
    */
   readonly next_run_at?: string | null;
 }
@@ -310,6 +318,25 @@ export interface ScheduleFoundTaskOutput {
   readonly error?: string;
 }
 
+/**
+ * `cron_trigger`'s receipt.
+ *
+ * The command awaits the run, so the task is read after it finished and carries
+ * the terminal state plus the same derived `next_run_at` a list/get read would
+ * show. `run_id` names the run this request produced: it is the id the run log
+ * and `cron_runs` use, present whenever the engine wrote a record - a pre-start
+ * failure included, which is why `success: false` may still carry one. Absent
+ * means the engine could not attribute a run; treat that as unknown rather than
+ * inventing an id or retrying blindly.
+ */
+export interface ScheduleTriggerOutput {
+  readonly success: boolean;
+  readonly found: boolean;
+  readonly task?: ScheduleTask;
+  readonly run_id?: string;
+  readonly error?: string;
+}
+
 /* Rows -------------------------------------------------------------------- */
 
 export interface ScheduleIo {
@@ -347,7 +374,7 @@ export interface ScheduleIo {
   };
   readonly "schedule.trigger": {
     readonly input: ScheduleTaskIdInput;
-    readonly output: ScheduleFoundTaskOutput;
+    readonly output: ScheduleTriggerOutput;
   };
   readonly "schedule.update": {
     readonly input: ScheduleUpdateInput;

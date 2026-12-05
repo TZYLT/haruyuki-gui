@@ -26,8 +26,10 @@ import type {
   ScheduleRunsInput,
   ScheduleTask,
   ScheduleTaskIdInput,
+  ScheduleTriggerOutput,
   ScheduleUpdateInput,
 } from "../schedule.js";
+import type { CapabilityInput, CapabilityOutput } from "../types.js";
 
 /** True only when the two types are identical, not merely assignable either way. */
 type Equal<A, B> =
@@ -103,8 +105,33 @@ type RunsKeys = Expect<Equal<keyof ScheduleRunsInput, "task_id" | "limit" | "off
 /** `tasks` is always present, so a list refusal still reads one shape. */
 type ListTasksAlwaysPresent = Expect<Equal<ScheduleListOutput["tasks"], readonly ScheduleTask[]>>;
 
-/** A read-time projection: never a stored field a write receipt may carry. */
+/** A read-time projection: a plain write receipt never carries it. */
 type NextRunIsOptional = Expect<Equal<ScheduleTask["next_run_at"], string | null | undefined>>;
+
+/**
+ * The trigger receipt names the run it produced, in the same vocabulary the run
+ * log filters by, and carries the post-run task projection.
+ */
+type TriggerReplyKeys = Expect<
+  Equal<keyof ScheduleTriggerOutput, "success" | "found" | "task" | "run_id" | "error">
+>;
+
+type TriggerRunIdOptional = Expect<Equal<ScheduleTriggerOutput["run_id"], string | undefined>>;
+
+type TriggerRunIdIsRunFilter = Expect<
+  Equal<ScheduleTriggerOutput["run_id"], ScheduleRunsInput["run_id"]>
+>;
+
+type TriggerTaskMayBeAbsent = Expect<
+  Equal<ScheduleTriggerOutput["task"], ScheduleTask | undefined>
+>;
+
+/** The trigger row keeps the bare task-id body: the run id is an answer, not a field. */
+type TriggerBodyKeys = Expect<Equal<keyof CapabilityInput<"schedule.trigger">, "task_id">>;
+
+type TriggerOutputIsPublic = Expect<
+  Equal<CapabilityOutput<"schedule.trigger">, ScheduleTriggerOutput>
+>;
 
 /** The agent-scoped delete-all reply echoes the agent and the count. */
 type DeleteAllReplyKeys = Expect<
@@ -127,4 +154,10 @@ export type ScheduleIoContractTripwire =
   | RunsKeys
   | ListTasksAlwaysPresent
   | NextRunIsOptional
-  | DeleteAllReplyKeys;
+  | DeleteAllReplyKeys
+  | TriggerReplyKeys
+  | TriggerRunIdOptional
+  | TriggerRunIdIsRunFilter
+  | TriggerTaskMayBeAbsent
+  | TriggerBodyKeys
+  | TriggerOutputIsPublic;

@@ -5,8 +5,8 @@
  *
  *   1. the artifact produced from the committed truth sources
  *      (`packages/protocol/src/contract/snapshot.json` +
- *      `capabilities.json`), asserted for shape (76 entries, 76 union
- *      literals, 75 detail entries), determinism, ASCII-only output, quote
+ *      `capabilities.json`), asserted for shape (116 entries, 116 union
+ *      literals, 115 detail entries), determinism, ASCII-only output, quote
  *      escaping, and - the frozen promise of risk R-11 - a clean
  *      `prettier --check` and `tsc --strict` run;
  *
@@ -51,8 +51,8 @@ const SNAPSHOT_PATH = path.join(REPO_ROOT, ...SNAPSHOT_FILE.split("/"));
 const CAPABILITIES_PATH = path.join(REPO_ROOT, ...CAPABILITIES_FILE.split("/"));
 
 /** Locked facts for the committed data. */
-const LOCKED_TOTAL = 95;
-const LOCKED_DETAIL = 94;
+const LOCKED_TOTAL = 116;
+const LOCKED_DETAIL = 115;
 
 /** @type {any} */
 const SNAPSHOT = JSON.parse(readFileSync(SNAPSHOT_PATH, "utf8"));
@@ -183,9 +183,16 @@ function capabilityNameUnion(text) {
  * @returns {string[]}
  */
 function metaNames(text) {
-  const start = text.indexOf("export const CAPABILITY_META = {");
-  const end = text.indexOf("} as const satisfies Record<CapabilityName, CapabilityMeta>;", start);
-  const block = start === -1 ? "" : text.slice(start, end === -1 ? undefined : end);
+  const start = Math.max(
+    text.indexOf("export const CAPABILITY_META = {"),
+    text.indexOf("export const CAPABILITY_META_REST = {"),
+  );
+  const ends = [
+    text.indexOf("} as const satisfies Record<CapabilityName, CapabilityMeta>;", start),
+    text.indexOf("} as const satisfies Partial<Record<CapabilityName, CapabilityMeta>>;", start),
+  ].filter((index) => index !== -1);
+  const end = ends.length === 0 ? undefined : Math.min(...ends);
+  const block = start === -1 ? "" : text.slice(start, end);
 
   return [...block.matchAll(/^ {2}"((?:[^"\\]|\\.)*)": \{/gm)].map((match) =>
     JSON.parse(`"${match[1]}"`),
@@ -276,6 +283,7 @@ function typecheck(file) {
 let tempDirectory = "";
 let artifactPath = "";
 let detailsPath = "";
+let detailsRestPath = "";
 /** Files this suite creates, removed in `afterAll`. */
 const tempFiles: string[] = [];
 
@@ -293,18 +301,22 @@ function createTempFile(name) {
 /** The generated texts for the committed data, computed once. */
 let generatedText = "";
 let generatedDetailsText = "";
+let generatedDetailsRestText = "";
 
 beforeAll(() => {
   tempDirectory = mkdtempSync(path.join(os.tmpdir(), "contract-map-"));
   artifactPath = createTempFile("command-map.generated.ts");
   detailsPath = createTempFile("command-map.generated-details.ts");
+  detailsRestPath = createTempFile("command-map.generated-details-rest.ts");
   const generated = generateMap({ snapshot: SNAPSHOT, capabilities: CAPABILITIES });
 
   expectGeneratedMap(generated, "the committed data");
   generatedText = generated.text;
   generatedDetailsText = generated.detailsText;
+  generatedDetailsRestText = generated.detailsRestText;
   writeFileSync(artifactPath, generatedText);
   writeFileSync(detailsPath, generatedDetailsText);
+  writeFileSync(detailsRestPath, generatedDetailsRestText);
 });
 
 afterAll(() => {
@@ -316,10 +328,13 @@ afterAll(() => {
 });
 
 describe("generated artifact", () => {
-  it("registers every capability once, sorted, with 75 detail entries", () => {
+  it("registers every capability once, sorted, with 115 detail entries", () => {
     const wireNames = parseGeneratedNames(generatedText);
     const unionNames = capabilityNameUnion(generatedText);
-    const metaBlockNames = metaNames(generatedDetailsText);
+    const metaBlockNames = [
+      ...metaNames(generatedDetailsText),
+      ...metaNames(generatedDetailsRestText),
+    ];
 
     expect(wireNames).not.toBeNull();
     expect(wireNames).toHaveLength(LOCKED_TOTAL);
@@ -333,8 +348,12 @@ describe("generated artifact", () => {
     const declaredDetail = CAPABILITIES.capabilities.filter(
       /** @param {any} entry */ (entry) => entry.detail === true,
     ).length;
+    const detailMarkers = [
+      ...(generatedDetailsText.match(/detail: true/g) ?? []),
+      ...(generatedDetailsRestText.match(/detail: true/g) ?? []),
+    ];
     expect(declaredDetail).toBe(LOCKED_DETAIL);
-    expect(generatedDetailsText.match(/detail: true/g) ?? []).toHaveLength(LOCKED_DETAIL);
+    expect(detailMarkers).toHaveLength(LOCKED_DETAIL);
   });
 
   it("exports exactly the frozen shape and carries the three header lines", () => {
@@ -356,7 +375,10 @@ describe("generated artifact", () => {
     expect(generatedText.endsWith("\n\n")).toBe(false);
 
     // The details half carries the same header and only the meta record, which
-    // is the part that would otherwise grow past the file-size limit.
+    // is the part that would otherwise grow past the file-size limit. The record
+    // is emitted in two files because one had outgrown the limit; the tail file
+    // carries the same header and a `Partial` check, and the details file's total
+    // check is what proves the pair covers every capability.
     expect(
       generatedDetailsText.startsWith(
         "// AUTO-GENERATED by scripts/contract/map.mjs - DO NOT EDIT.\n",
@@ -370,19 +392,46 @@ describe("generated artifact", () => {
     expect(generatedDetailsText).toContain(
       'import type { CapabilityMeta, CapabilityName } from "./command-map.generated.js";',
     );
+    expect(generatedDetailsText).toContain(
+      'import { CAPABILITY_META_REST } from "./command-map.generated-details-rest.js";',
+    );
+    expect(generatedDetailsText).toContain(
+      "} as const satisfies Record<CapabilityName, CapabilityMeta>;",
+    );
     // The dependency runs one way only. A re-export in the main file would make
     // the pair a module cycle, which the cycle gate rejects.
     expect(generatedText).not.toContain("command-map.generated-details");
     expect(generatedDetailsText.endsWith("\n")).toBe(true);
     expect(generatedDetailsText.endsWith("\n\n")).toBe(false);
+
+    // The rest half carries the same header and exactly the meta tail.
+    expect(
+      generatedDetailsRestText.startsWith(
+        "// AUTO-GENERATED by scripts/contract/map.mjs - DO NOT EDIT.\n",
+      ),
+    ).toBe(true);
+    expect(generatedDetailsRestText).toContain("// source: snapshot.json@sha256:");
+    expect(generatedDetailsRestText).toContain(
+      `// engine: ${SNAPSHOT.engine.version} @ ${SNAPSHOT.engine.commit}`,
+    );
+    expect(generatedDetailsRestText.match(/^export /gm) ?? []).toHaveLength(1);
+    expect(generatedDetailsRestText).toContain(
+      'import type { CapabilityMeta, CapabilityName } from "./command-map.generated.js";',
+    );
+    expect(generatedDetailsRestText).toContain(
+      "} as const satisfies Partial<Record<CapabilityName, CapabilityMeta>>;",
+    );
+    expect(generatedDetailsRestText.endsWith("\n")).toBe(true);
+    expect(generatedDetailsRestText.endsWith("\n\n")).toBe(false);
   });
 
-  it("keeps both generated files inside the 1000-line limit", () => {
+  it("keeps all three generated files inside the 1000-line limit", () => {
     // The split exists for this rule; a file that grows back over the limit would
     // pass every other assertion here and still fail the file-size gate.
     const count = (/** @type {string} */ text) => text.split("\n").length - 1;
     expect(count(generatedText)).toBeLessThanOrEqual(1000);
     expect(count(generatedDetailsText)).toBeLessThanOrEqual(1000);
+    expect(count(generatedDetailsRestText)).toBeLessThanOrEqual(1000);
   });
 
   it("is byte-identical across two runs", () => {
@@ -395,6 +444,8 @@ describe("generated artifact", () => {
     expect(first.text).toBe(generatedText);
     expect(second.detailsText).toBe(first.detailsText);
     expect(first.detailsText).toBe(generatedDetailsText);
+    expect(second.detailsRestText).toBe(first.detailsRestText);
+    expect(first.detailsRestText).toBe(generatedDetailsRestText);
   });
 
   it("is byte-identical when the JSON key order changes", () => {
@@ -409,11 +460,25 @@ describe("generated artifact", () => {
     expectGeneratedMap(generated, "the reordered-key table");
     expect(generated.text).toBe(generatedText);
     expect(generated.detailsText).toBe(generatedDetailsText);
+    expect(generated.detailsRestText).toBe(generatedDetailsRestText);
+  });
+
+  it("keeps the generated dependency chain one-way", () => {
+    // The main artifact imports nothing local, the details artifact imports the
+    // main types and the rest half, and the rest half imports only the main types.
+    // A re-export in the main file would close a module cycle the cycle gate
+    // rejects.
+    expect(generatedText).not.toContain('from "./');
+    expect(generatedDetailsText).toContain('from "./command-map.generated.js"');
+    expect(generatedDetailsText).toContain('from "./command-map.generated-details-rest.js"');
+    expect(generatedDetailsRestText).toContain('from "./command-map.generated.js"');
+    expect(generatedDetailsRestText).not.toContain("./command-map.generated-details");
   });
 
   it("contains ASCII only", () => {
     expect(/^[\t\n\r\x20-\x7e]*$/.test(generatedText)).toBe(true);
     expect(/^[\t\n\r\x20-\x7e]*$/.test(generatedDetailsText)).toBe(true);
+    expect(/^[\t\n\r\x20-\x7e]*$/.test(generatedDetailsRestText)).toBe(true);
   });
 
   it("escapes quotes and backslashes in notes as JSON string literals", () => {
@@ -423,12 +488,13 @@ describe("generated artifact", () => {
     const generated = generateMap({ snapshot: MINI_SNAPSHOT, capabilities: table });
 
     expectGeneratedMap(generated, "the escaped-note table");
-    expect(generated.detailsText).toContain(JSON.stringify(note));
-    expect(generated.detailsText).not.toContain(note);
+    const metaText = `${generated.detailsText}${generated.detailsRestText}`;
+    expect(metaText).toContain(JSON.stringify(note));
+    expect(metaText).not.toContain(note);
   });
 
   it("passes prettier --check at the repository settings", () => {
-    for (const file of [artifactPath, detailsPath]) {
+    for (const file of [artifactPath, detailsPath, detailsRestPath]) {
       const result = prettierCheck(file);
 
       expect(result.ok, result.output).toBe(true);
@@ -436,11 +502,13 @@ describe("generated artifact", () => {
   });
 
   it("type-checks under strict + verbatimModuleSyntax + exactOptionalPropertyTypes", () => {
-    // Both files are checked together: the main artifact re-exports the details
-    // record, so the pair only proves something when both are on disk.
-    const result = typecheck(artifactPath);
+    // The details pair is checked together: the details artifact imports the rest
+    // half, so the two only prove something when both are on disk.
+    for (const file of [artifactPath, detailsPath]) {
+      const result = typecheck(file);
 
-    expect(result.ok, result.output).toBe(true);
+      expect(result.ok, result.output).toBe(true);
+    }
   });
 });
 
@@ -586,9 +654,10 @@ describe("contract-map rules", () => {
 
     expect(generated.violations).toEqual([]);
     expectGeneratedMap(generated, "the pending-with-proposal table");
-    expect(generated.detailsText).toContain("pending: true");
-    expect(generated.detailsText).toContain('proposal: "P-02"');
-    expect(generated.detailsText).toContain('fallback: "agent.list"');
+    const metaText = `${generated.detailsText}${generated.detailsRestText}`;
+    expect(metaText).toContain("pending: true");
+    expect(metaText).toContain('proposal: "P-02"');
+    expect(metaText).toContain('fallback: "agent.list"');
   });
 });
 
@@ -622,7 +691,7 @@ describe("contract-cover closure", () => {
     expect(generated.violations[0].rule).toBe("contract-cover");
   });
 
-  it("closes the loop on the committed data (75 detailed capabilities)", () => {
+  it("closes the loop on the committed data (115 detailed capabilities)", () => {
     const fieldLevel = SNAPSHOT.commands.filter(
       /** @param {any} command */ (command) => command.fieldLevel === true,
     );
@@ -681,6 +750,7 @@ describe("checkMap against the artifact on disk", () => {
       capabilitiesPath: CAPABILITIES_PATH,
       generatedPath: artifactPath,
       generatedDetailsPath: detailsPath,
+      generatedDetailsRestPath: detailsRestPath,
     });
 
     expect(errorsOf(result.violations)).toEqual([]);
@@ -709,6 +779,7 @@ describe("checkMap against the artifact on disk", () => {
       capabilitiesPath: CAPABILITIES_PATH,
       generatedPath: editedPath,
       generatedDetailsPath: detailsPath,
+      generatedDetailsRestPath: detailsRestPath,
     });
 
     expect(result.ok).toBe(false);
@@ -741,6 +812,7 @@ describe("checkMap against the artifact on disk", () => {
       capabilitiesPath: CAPABILITIES_PATH,
       generatedPath: truncatedPath,
       generatedDetailsPath: detailsPath,
+      generatedDetailsRestPath: detailsRestPath,
     });
 
     expect(result.ok).toBe(false);
@@ -753,10 +825,26 @@ describe("checkMap against the artifact on disk", () => {
       capabilitiesPath: CAPABILITIES_PATH,
       generatedPath: path.join(tempDirectory, "nope.generated.ts"),
       generatedDetailsPath: detailsPath,
+      generatedDetailsRestPath: detailsRestPath,
     });
 
     expect(result.ok).toBe(false);
     expect(codesOf(result)).toContain("missing-artifact");
+  });
+
+  it("reds a missing details rest artifact while the first two are fresh", () => {
+    const result = checkMap({
+      snapshotPath: SNAPSHOT_PATH,
+      capabilitiesPath: CAPABILITIES_PATH,
+      generatedPath: artifactPath,
+      generatedDetailsPath: detailsPath,
+      generatedDetailsRestPath: path.join(tempDirectory, "nope-details-rest.ts"),
+    });
+
+    expect(result.ok).toBe(false);
+    const errors = errorsOf(result.violations);
+    expect(errors.map((entry) => entry.code)).toEqual(["missing-artifact"]);
+    expect(errors[0].message).toContain("generated details rest file does not exist");
   });
 
   it("throws when a truth source is unreadable (exit 2 territory)", () => {
@@ -776,6 +864,7 @@ describe("checkMap against the artifact on disk", () => {
       capabilitiesPath: CAPABILITIES_PATH,
       generatedPath: path.join(tempDirectory, "nope.generated.ts"),
       generatedDetailsPath: detailsPath,
+      generatedDetailsRestPath: detailsRestPath,
     });
 
     for (const entry of result.violations) {
