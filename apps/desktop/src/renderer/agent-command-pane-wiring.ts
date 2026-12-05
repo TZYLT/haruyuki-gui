@@ -31,9 +31,11 @@ import {
   type AgentCommandBridge,
 } from "./agent-command-transport-wiring.js";
 import { composePaneCommands, sectionOf } from "./conversation-command-composition.js";
+import { buildDreamCommandSection } from "./dream-commands.js";
 import { buildFeedbackCommandSection } from "./feedback-command.js";
 import { buildMaintenanceRecordsSection } from "./maintenance-records-commands.js";
 import { buildRecallCommandSection } from "./recall-commands.js";
+import { buildScheduleCommandSection } from "./schedule-commands.js";
 import { buildTopicCommandSection } from "./topic-commands.js";
 import { buildWindowMaintenanceCommandTransport } from "./workspace-maintenance-command-wiring.js";
 import type { MaintenanceCommandDeclaration } from "./workspace-maintenance-commands.js";
@@ -251,6 +253,32 @@ export function buildPaneCommandTransports(
     input.bridge === null || input.agentId === null || input.conversationId === null
       ? undefined
       : buildTopicCommandSection({
+          bridge: input.bridge,
+          binding: { agentId: input.agentId, conversationId: input.conversationId },
+          claim: input.claim,
+        }),
+    /**
+     * The dream words: `/dream status`, `run`, `on`, `off`, the note queue and the
+     * two queue mutations. They travel over the route the dream page already
+     * mounts, under this pane's claim, so the section needs the bridge and the
+     * confirmed pair rather than a home or a generation of its own.
+     */
+    input.bridge === null || input.agentId === null || input.conversationId === null
+      ? undefined
+      : buildDreamCommandSection({
+          bridge: input.bridge,
+          binding: { agentId: input.agentId, conversationId: input.conversationId },
+          claim: input.claim,
+        }),
+    /**
+     * The schedule words: the listing, one task, the create line, the four writes
+     * and the run history. They read and write through the route the schedule page
+     * mounts, so the section needs the same bridge, pair and claim the topic
+     * section does and no second listing of its own.
+     */
+    input.bridge === null || input.agentId === null || input.conversationId === null
+      ? undefined
+      : buildScheduleCommandSection({
           bridge: input.bridge,
           binding: { agentId: input.agentId, conversationId: input.conversationId },
           claim: input.claim,
