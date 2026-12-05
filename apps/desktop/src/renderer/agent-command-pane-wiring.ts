@@ -34,6 +34,7 @@ import { composePaneCommands, sectionOf } from "./conversation-command-compositi
 import { buildFeedbackCommandSection } from "./feedback-command.js";
 import { buildMaintenanceRecordsSection } from "./maintenance-records-commands.js";
 import { buildRecallCommandSection } from "./recall-commands.js";
+import { buildTopicCommandSection } from "./topic-commands.js";
 import { buildWindowMaintenanceCommandTransport } from "./workspace-maintenance-command-wiring.js";
 import type { MaintenanceCommandDeclaration } from "./workspace-maintenance-commands.js";
 import {
@@ -241,6 +242,19 @@ export function buildPaneCommandTransports(
      * gating it on `supported_commands` would hide a write the host can perform
      * behind an advertisement about the engine.
      */
+    /**
+     * The topic words: `/topic show` reads one marker's rebuilt span through the
+     * topic page's own route, and its `--out` form writes through the same export
+     * operation the page's control sends. The route re-checks the pane claim, so
+     * the section needs the claim and the confirmed binding, not the home.
+     */
+    input.bridge === null || input.agentId === null || input.conversationId === null
+      ? undefined
+      : buildTopicCommandSection({
+          bridge: input.bridge,
+          binding: { agentId: input.agentId, conversationId: input.conversationId },
+          claim: input.claim,
+        }),
     input.bridge === null ||
       input.agentId === null ||
       input.conversationId === null ||
