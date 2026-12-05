@@ -75,6 +75,26 @@
  * module does not check that the reader may open it, does not substitute the
  * panel's own conversation and does not navigate: opening is the host action's
  * decision, and this side only carries the three ids the engine reported.
+ *
+ * ## How a restricted set is searched
+ *
+ * The scope the host applied can name several agents. The engine still answers
+ * one scope per call, so a restricted search is one call per chosen agent, each
+ * with that agent's own runtime scope; the answers are merged, rows from the same
+ * conversation and message are kept once, and the merged reading carries which
+ * agents answered. A failure for one agent does not abort the others, but the
+ * reading states the loss; when no agent answered there is no reading at all.
+ * Every call re-checks the captured set first, and the committed re-check runs
+ * once more on the merged answer, so a home, activation or scope move anywhere in
+ * the run refuses the whole answer instead of drawing part of it as complete.
+ *
+ * ## Why the scope control is a request, not a state the page owns
+ *
+ * The page may list the agents a widening could cover, but it can neither see the
+ * engine home nor ask the reader to confirm a scope. Both belong to the host: the
+ * listing is read here and pinned to the connection in force, and the reader's
+ * selection is handed to the committed policy, which names every agent in its own
+ * confirmation and changes nothing when the reader declines.
  */
 
 import {
@@ -93,12 +113,15 @@ import type { CommandCall } from "@haruyuki/core";
 import type { TrustedBinding } from "./command-path.js";
 import type { SearchScopeAnswerContext } from "./search-scope-hits.js";
 import type { SearchScopeWiring } from "./search-scope-wiring.js";
+import { createSearchPageScopeControl, runRestrictedSearch } from "./search-page-scope.js";
+import type { SearchPageScopeAnswerMessage } from "./search-page-scope.js";
 import {
   createSearchPageForwarder,
   type SearchAllAgentsPolicyPort,
   type SearchPageAnswerMessage,
   type SearchPageQuery,
   type SearchPageQueryPort,
+  type SearchPageQuerySettled,
 } from "./search-page-messages.js";
 
 /* ------------------------------------------------------------------------- */
@@ -436,7 +459,7 @@ export function createSearchPageLink(deps: SearchPageLinkDeps): SearchPageLink {
   async function runSearch(
     action: ReturnType<typeof createMessageSearch>,
     request: SearchPageQuery,
-  ): Promise<MessageSearchSettled> {
+  ): Promise<SearchPageQuerySettled> {
     const binding = deps.binding();
 
     if (binding === null) {
@@ -450,6 +473,22 @@ export function createSearchPageLink(deps: SearchPageLinkDeps): SearchPageLink {
 
     if (deps.scope !== undefined && context === null) {
       return { ok: false, failure: { code: "invalid-scope", message: UNSCOPED_SEARCH_TEXT } };
+    }
+
+    // A restricted set names several agents, and the engine answers one runtime
+    // scope per call: the run is one call per agent, merged and re-checked. The
+    // committed gate decides whether the merged reading is still the scope's.
+    if (deps.scope !== undefined && context !== null && context.scope.kind === "restricted") {
+      const restricted = await runRestrictedSearch(request.query, {
+        search: (scoped) => action.search(scoped),
+        wiring: deps.scope,
+        binding,
+        context,
+      });
+
+      if (restricted.ok) settledContext = context;
+
+      return restricted;
     }
 
     // A widened search keeps the conversation as the scope every call carries
@@ -513,6 +552,37 @@ export function createSearchPageLink(deps: SearchPageLinkDeps): SearchPageLink {
       // go, and the failure is not one the search flow can act on.
     }
   }
+
+  /**
+   * Post one scope answer, with the same released-panel rule as a search answer.
+   *
+   * @param message the scope answer to post
+   */
+  function postScope(message: SearchPageScopeAnswerMessage): void {
+    if (closed) return;
+
+    try {
+      deps.post(message);
+    } catch {
+      // A disposed panel is a panel with no document: there is nowhere to retry.
+    }
+  }
+
+  // The restricted-set control. It answers only frames from its own family, and
+  // it is built even without a policy so that a request on a build that cannot
+  // widen is answered with a sentence instead of silence.
+  const scopeControl = createSearchPageScopeControl({
+    scope: deps.scope,
+    binding: deps.binding,
+    post: postScope,
+    onWidened: () => {
+      // Results on screen were produced under the previous set, so no row of
+      // them may be opened as part of the new one.
+      settledContext = null;
+      deps.log("SEARCH_SCOPE_WIDENED", {});
+    },
+    log: deps.log,
+  });
 
   /**
    * Explain an open that produced no navigation.
@@ -640,6 +710,10 @@ export function createSearchPageLink(deps: SearchPageLinkDeps): SearchPageLink {
   return {
     receive(raw: unknown): void {
       if (closed) return;
+
+      // A scope frame is the control's own question; it is answered there and
+      // never reaches the search forwarder, which would answer it as unreadable.
+      if (scopeControl.receive(raw)) return;
 
       const opened = readOpen(raw);
 

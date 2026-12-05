@@ -676,3 +676,57 @@ function sentMessage(h: Harness): string {
 
   return answer.message;
 }
+
+/* ------------------------------------------------------------------------- */
+/* The coverage a multi-agent reading states                                 */
+/* ------------------------------------------------------------------------- */
+
+describe("the coverage a multi-agent reading states", () => {
+  it("passes the coverage through to the page beside the rows", async () => {
+    const h = harness();
+    const coverage = {
+      requested: ["agent-a", "agent-b"],
+      answered: ["agent-a"],
+      failed: [{ agentId: "agent-b", message: "the engine refused the search" }],
+    };
+
+    h.deliver(request());
+    await tick();
+
+    h.resolve(
+      0,
+      settled({ ...readingOf([decodedHit()]), coverage } as unknown as MessageSearchReading),
+    );
+    await tick();
+
+    expect(h.sent[0]).toMatchObject({
+      kind: "search.page.result",
+      requestId: "search-1",
+      reading: {
+        hits: [{ agentId: "agent-a", conversationId: "conversation-1", messageId: "message-1" }],
+        coverage,
+      },
+    });
+  });
+
+  it("refuses a reading whose coverage cannot be read instead of hiding the loss", async () => {
+    const h = harness();
+
+    h.deliver(request());
+    await tick();
+
+    // The lost agent would otherwise disappear from a reading the page draws as
+    // complete, so an unreadable coverage refuses the whole answer.
+    h.resolve(
+      0,
+      settled({
+        ...readingOf([decodedHit()]),
+        coverage: { requested: "agent-a", answered: [], failed: [] },
+      } as unknown as MessageSearchReading),
+    );
+    await tick();
+
+    expect(h.sent[0]).toMatchObject({ kind: "search.page.failed", requestId: "search-1" });
+    expect(sentMessage(h)).toBe("The search answer could not be read.");
+  });
+});

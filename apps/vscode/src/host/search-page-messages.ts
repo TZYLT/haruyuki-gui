@@ -70,8 +70,13 @@
  */
 
 import { extractMessageSearchSnippet } from "@haruyuki/core";
-import type { MessageSearchSettled } from "@haruyuki/core";
-import type { SearchPageHit, SearchPageReading } from "@haruyuki/ui";
+import type { MessageSearchReading, MessageSearchSettled } from "@haruyuki/core";
+import type {
+  SearchPageCoverage,
+  SearchPageCoverageFailure,
+  SearchPageHit,
+  SearchPageReading,
+} from "@haruyuki/ui";
 
 /* ------------------------------------------------------------------------- */
 /* The messages this module speaks                                           */
@@ -149,8 +154,20 @@ export interface SearchPageQuery {
  * and hands its `search` here, so this module never decodes a payload. The port
  * is a boundary all the same: a sender that throws, or answers a shape that is
  * not the settled union, becomes a failure rather than an exception.
+ *
+ * A restricted scope makes the port send one query per agent and merge the
+ * answers, so the second arm is the shaper a multi-agent reading arrives in: the
+ * rows are the merged set and `coverage` says which agents answered. The page
+ * draws that coverage, so a partial answer is never presented as the whole one.
  */
-export type SearchPageQueryPort = (request: SearchPageQuery) => Promise<MessageSearchSettled>;
+export type SearchPageQuerySettled =
+  | MessageSearchSettled
+  | {
+      readonly ok: true;
+      readonly reading: MessageSearchReading & { readonly coverage: SearchPageCoverage };
+    };
+
+export type SearchPageQueryPort = (request: SearchPageQuery) => Promise<SearchPageQuerySettled>;
 
 /** The four collaborators every forwarder needs. */
 export interface SearchPageForwarderPorts {
@@ -314,6 +331,88 @@ function readRequest(raw: unknown): RequestRead | null {
 /* ------------------------------------------------------------------------- */
 
 /**
+ * Read one list of agent ids.
+ *
+ * @param value anything the answer carried
+ * @returns the non-blank ids, or `null` when the value is not a list of them
+ */
+function readIdList(value: unknown): readonly string[] | null {
+  if (!Array.isArray(value)) return null;
+
+  const ids: string[] = [];
+
+  for (const element of value) {
+    const id = readId(element);
+
+    if (id === null) return null;
+
+    ids.push(id);
+  }
+
+  return ids;
+}
+
+/**
+ * Read one agent a multi-agent search could not cover.
+ *
+ * @param value one element of a coverage's `failed` list
+ * @returns the failure, or `null` when it is not a readable one
+ */
+function readCoverageFailure(value: unknown): SearchPageCoverageFailure | null {
+  const record = readRecord(value);
+
+  if (record === null) return null;
+
+  const agentId = readId(record["agentId"]);
+  const message = record["message"];
+
+  if (agentId === null || typeof message !== "string" || message.trim() === "") return null;
+
+  return { agentId, message };
+}
+
+/** What one coverage field read produced. */
+type CoverageRead =
+  { readonly ok: true; readonly coverage: SearchPageCoverage | undefined } | { readonly ok: false };
+
+/**
+ * Read the coverage a multi-agent reading states.
+ *
+ * Absent coverage is a single-agent answer and stays absent. Coverage that is
+ * present but unreadable refuses the whole answer: dropping it would make a
+ * partial reading draw as a complete one, which is the failure this record
+ * exists to prevent.
+ *
+ * @param value the reading's `coverage` member, if it carried one
+ * @returns the coverage, its absence, or the refusal
+ */
+function readCoverage(value: unknown): CoverageRead {
+  if (value === undefined) return { ok: true, coverage: undefined };
+
+  const record = readRecord(value);
+
+  if (record === null) return { ok: false };
+
+  const requested = readIdList(record["requested"]);
+  const answered = readIdList(record["answered"]);
+  const rawFailed = record["failed"];
+
+  if (requested === null || answered === null || !Array.isArray(rawFailed)) return { ok: false };
+
+  const failed: SearchPageCoverageFailure[] = [];
+
+  for (const element of rawFailed) {
+    const failure = readCoverageFailure(element);
+
+    if (failure === null) return { ok: false };
+
+    failed.push(failure);
+  }
+
+  return { ok: true, coverage: { requested, answered, failed } };
+}
+
+/**
  * Whether every row of a reading can still be addressed and drawn.
  *
  * The port already decoded the engine's answer, so this step does not read the
@@ -332,8 +431,11 @@ function readReading(value: unknown): SearchPageReading | null {
   const rows = record["hits"];
   const hidden = readCount(record["hidden"]);
   const unattributed = readCount(record["unattributed"]);
+  const coverage = readCoverage(record["coverage"]);
 
-  if (!Array.isArray(rows) || hidden === null || unattributed === null) return null;
+  if (!Array.isArray(rows) || hidden === null || unattributed === null || !coverage.ok) {
+    return null;
+  }
 
   const hits: SearchPageHit[] = [];
   let dropped = 0;
@@ -354,7 +456,12 @@ function readReading(value: unknown): SearchPageReading | null {
     hits.push(read);
   }
 
-  return { hits, hidden, unattributed: unattributed + dropped };
+  return {
+    hits,
+    hidden,
+    unattributed: unattributed + dropped,
+    ...(coverage.coverage === undefined ? {} : { coverage: coverage.coverage }),
+  };
 }
 
 /**
