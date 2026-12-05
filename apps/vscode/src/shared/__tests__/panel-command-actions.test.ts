@@ -1,0 +1,135 @@
+/**
+ * The channel's action table: the whitelist, the owner lookup and the typed kind
+ * all come from one declaration.
+ *
+ * The cases pin two things. First, the table carries exactly the paths this
+ * transport carried before it was a table, so making it generated changed no
+ * behaviour. Second, each row's path is the one the owner that answers it
+ * declares for itself: the table and the dispatchers cannot drift apart without
+ * this file failing.
+ */
+
+import { describe, expect, it } from "vitest";
+
+import { AGENT_COMMAND_PATHS } from "../../host/agent-command-dispatch.js";
+import { MAINTENANCE_COMMAND_ACTION_PATHS } from "../../host/maintenance-command-dispatch.js";
+import {
+  PANEL_COMMAND_ACTIONS,
+  PANEL_COMMAND_ACTION_DECLARATIONS,
+  PANEL_COMMAND_CATALOG,
+  panelCommandKindOf,
+  panelCommandOwnerOf,
+  type PanelCommandAction,
+} from "../panel-command-actions.js";
+import { isPanelCommandPath } from "../panel-command-messages.js";
+
+/**
+ * The paths the hand-written list carried before it became a table.
+ *
+ * Kept here as the behavioural record, not as a second source: the assertions
+ * below compare the table against it once, and a row added later belongs in the
+ * table only.
+ */
+const PREVIOUS_WHITELIST = [
+  "new",
+  "resume",
+  "fork",
+  "btw",
+  "session rename",
+  "agent rename",
+  "agent list",
+  "agent pinned",
+  "agent describe",
+  "agent pin",
+  "agent unpin",
+  "agent profile",
+  "agent personality",
+  "agent system",
+  "agent toolset",
+  "agent subagents",
+  "compact.select-topic",
+  "doctor",
+  "reflect",
+  "recompile",
+  "session id",
+  "messages history",
+  "clear",
+] as const;
+
+/** Every declared row, flattened. */
+const ROWS: readonly PanelCommandAction[] = PANEL_COMMAND_ACTION_DECLARATIONS.flatMap(
+  (domain) => domain.actions,
+);
+
+/** @param owner the owner whose paths are wanted @returns the paths it answers */
+function pathsOf(owner: PanelCommandAction["owner"]): string[] {
+  return ROWS.filter((row) => row.owner === owner)
+    .map((row) => row.path)
+    .sort();
+}
+
+/** @param values the paths to sort @returns the same paths, sorted */
+function sorted(values: readonly string[]): string[] {
+  return [...values].sort();
+}
+
+describe("the panel command action table", () => {
+  it("carries exactly the paths the transport carried before", () => {
+    expect(sorted(PANEL_COMMAND_ACTIONS)).toEqual(sorted(PREVIOUS_WHITELIST));
+    expect(PANEL_COMMAND_ACTIONS).toHaveLength(PREVIOUS_WHITELIST.length);
+  });
+
+  it("answers the whitelist question from the same rows", () => {
+    for (const path of PANEL_COMMAND_ACTIONS) {
+      expect(isPanelCommandPath(path)).toBe(true);
+    }
+
+    expect(isPanelCommandPath("reload")).toBe(false);
+    expect(isPanelCommandPath("mod.my-command")).toBe(true);
+    expect(isPanelCommandPath("not a command")).toBe(false);
+  });
+
+  it("declares a typed kind for every row, and one owner", () => {
+    for (const group of PANEL_COMMAND_ACTION_DECLARATIONS) {
+      for (const row of group.actions) {
+        expect(["read", "write", "open-page"]).toContain(row.kind);
+        expect(PANEL_COMMAND_CATALOG.get(row.path)?.kind).toBe(row.kind);
+        expect(panelCommandKindOf(row.path)).toBe(row.kind);
+        expect(panelCommandOwnerOf(row.path)).toBe(row.owner);
+        expect(PANEL_COMMAND_CATALOG.pathOf(group.domain, row.action)).toBe(row.path);
+      }
+    }
+  });
+
+  it("keeps every agent row on the agent dispatcher's own path table", () => {
+    expect(pathsOf("agent")).toEqual(sorted(Object.values(AGENT_COMMAND_PATHS)));
+  });
+
+  it("keeps every maintenance row on the maintenance dispatcher's own path table", () => {
+    expect(pathsOf("maintenance")).toEqual(sorted(MAINTENANCE_COMMAND_ACTION_PATHS));
+  });
+
+  it("keeps every session row on the session verbs' path table", () => {
+    // The session module owns the `vscode` host API, so its table cannot be
+    // imported here. The five canonical paths are the shared tree's own words;
+    // a change to either side that forgot the other would still disagree with
+    // `PANEL_COMMAND_ACTIONS` above.
+    expect(pathsOf("session")).toEqual(sorted(["new", "resume", "session rename", "fork", "btw"]));
+  });
+
+  it("keeps every controller row on a path the controller answers itself", () => {
+    // The controller's paths are branches inside one `run`, not a table. These
+    // four are the ones it answers before it reaches the chain.
+    expect(pathsOf("controller")).toEqual(
+      sorted(["compact.select-topic", "session id", "messages history", "clear"]),
+    );
+  });
+
+  it("names no action path outside the declared kind vocabulary", () => {
+    expect(PANEL_COMMAND_CATALOG.byKind("read").length).toBeGreaterThan(0);
+    expect(PANEL_COMMAND_CATALOG.byKind("write").length).toBeGreaterThan(0);
+    expect(PANEL_COMMAND_CATALOG.byKind("open-page").map((action) => action.path)).toEqual([
+      "resume",
+    ]);
+  });
+});

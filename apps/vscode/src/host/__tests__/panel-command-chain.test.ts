@@ -1,11 +1,12 @@
 /**
- * The panel command channel's join order: agent, session, maintenance, unknown.
+ * The panel command channel: the owner the action table names, and nothing else.
  *
- * The three path owners are fakes here; what this file asserts is the order they
- * are asked in, that the later two are read at run time rather than when the
- * chain was assembled, and that a path none of them carries is refused with the
- * shared composer's own unknown sentence. The wiring each owner runs is tested
- * beside its own module; this is only about the chain.
+ * The path owners are fakes here; what this file asserts is that a run reaches
+ * exactly the owner its row declares, that the later owners are read at run time
+ * rather than when the chain was assembled, that a declared path whose owner was
+ * not built is refused with the shared composer's own unknown sentence, and that
+ * a domain can register an owner under its row's id. The wiring each owner runs
+ * is tested beside its own module; this is only about the chain.
  */
 
 import { describe, expect, it } from "vitest";
@@ -163,5 +164,59 @@ describe("createPanelCommandChain", () => {
       code: "COMMAND_UNKNOWN_CAPABILITY",
     });
     expect(calls).toEqual([]);
+  });
+
+  it("asks only the owner the action table names, not the first one that claims the path", async () => {
+    const calls: string[] = [];
+    const chain = createPanelCommandChain({
+      // A drifted owner that claims a path the table assigns elsewhere.
+      agent: ownerOf("agent", ["doctor"], calls),
+      session: () => ownerOf("session", ["doctor"], calls),
+      maintenance: () => ownerOf("maintenance", ["doctor"], calls),
+    });
+
+    const reply = await chain.run(SCOPE, "doctor", "");
+
+    expect(reply).toEqual({ ok: true, completion: "answered", data: { owner: "maintenance" } });
+    expect(calls).toEqual(["maintenance:doctor:agent-ada:conv-1:"]);
+  });
+
+  it("refuses a declared path whose owner this build did not build", async () => {
+    const calls: string[] = [];
+    const chain = createPanelCommandChain({
+      agent: ownerOf("agent", ["agent describe"], calls),
+      session: () => ownerOf("session", ["session rename"], calls),
+      maintenance: () => ownerOf("maintenance", ["doctor"], calls),
+    });
+
+    // `session id` belongs to the controller, which answers it beside this chain.
+    expect(chain.handles("session id")).toBe(false);
+    expect(await chain.run(SCOPE, "session id", "")).toMatchObject({
+      ok: false,
+      code: "COMMAND_UNKNOWN_CAPABILITY",
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it("reaches an owner a domain registered under the id its rows declare", async () => {
+    const calls: string[] = [];
+    const chain = createPanelCommandChain({
+      agent: ownerOf("agent", ["agent describe"], calls),
+      session: () => ownerOf("session", ["session rename"], calls),
+      owners: [
+        {
+          owner: "controller",
+          current: () => ownerOf("controller", ["session id"], calls),
+        },
+      ],
+    });
+
+    expect(chain.handles("session id")).toBe(true);
+    expect(await chain.run(SCOPE, "session id", "")).toEqual({
+      ok: true,
+      completion: "answered",
+      data: { owner: "controller" },
+    });
+    expect(calls).toEqual(["controller:session id:agent-ada:conv-1:"]);
   });
 });

@@ -10,7 +10,12 @@
  * are untrusted, so the set of actions this transport may carry is a closed list
  * rather than "whatever the dispatcher implements". It is also what the page
  * advertises through `supports`, so the menu and the host cannot disagree about
- * which paths a click can reach. Adding an action is one edit here.
+ * which paths a click can reach.
+ *
+ * The list itself is the table in `./panel-command-actions.js`: one row per
+ * action, carrying its typed name, its kind and the host channel that answers it.
+ * Adding an action is one row there; this module only enforces the result, and
+ * the chain reads the same rows to decide which channel is asked.
  *
  * Two nonces, because a reply can outlive the ask: the per-ask nonce settles
  * exactly one ask, and the binding nonce says which binding it belonged to, so a
@@ -19,6 +24,10 @@
  */
 
 import type { CommandReply } from "@haruyuki/core";
+
+import { PANEL_COMMAND_ACTIONS } from "./panel-command-actions.js";
+
+export { PANEL_COMMAND_ACTIONS } from "./panel-command-actions.js";
 
 /** Page to host: run one action of the shared command tree. */
 export const PANEL_COMMAND_RUN_KIND = "command.run";
@@ -32,47 +41,22 @@ export const PANEL_COMMAND_NONCE_LIMIT = 64;
 /** The longest argument string this family carries; the grammar is short. */
 export const PANEL_COMMAND_ARGS_LIMIT = 4096;
 
+/** The longest home token a trusted origin may name; a path, not a document. */
+export const PANEL_COMMAND_HOME_LIMIT = 1024;
+
 /**
- * The actions this transport may carry, by canonical tree path.
+ * The activation one ask was trusted under: which engine home, which child start.
  *
- * Canonical paths only, so a migrated spelling never reaches a dispatcher under
- * its old name. An action whose dispatcher is absent is refused by the host,
- * which is why the list may name one it cannot run: the refusal is a sentence the
- * page can show, not silence.
+ * The host states it, the page never does. A page cannot name an engine home it
+ * was not opened in, and a page's claim would be worth nothing anyway: the point
+ * of the stamp is that the host compares it with the activation it serves now.
  */
-export const PANEL_COMMAND_ACTIONS: readonly string[] = Object.freeze([
-  "new",
-  "resume",
-  "fork",
-  "btw",
-  "session rename",
-  "agent rename",
-  "agent list",
-  "agent pinned",
-  "agent describe",
-  "agent pin",
-  "agent unpin",
-  "agent profile",
-  "agent personality",
-  "agent system",
-  "agent toolset",
-  "agent subagents",
-  "compact.select-topic",
-  // Maintenance reads and the one write the maintenance family carries.
-  "doctor",
-  "reflect",
-  "recompile",
-  // Session and message readings. Both act on the binding the host verified and
-  // answer with what they read, so the channel is the destination.
-  "session id",
-  "messages history",
-  // `/clear` is a path this channel carries, not a path it advertises: the page
-  // answers `supports("clear")` from the host's backend proof, so listing it here
-  // only decides whether a run the page already allowed may cross. The host
-  // re-checks the proof before it acts, and refuses with the reason when it no
-  // longer holds.
-  "clear",
-]);
+export interface PanelCommandOrigin {
+  /** The canonical engine home the host served when it accepted the ask. */
+  readonly homeId: string;
+  /** Which start of that home's child answered, as the host counted it. */
+  readonly connectionGeneration: string;
+}
 
 /** The same list as a lookup, built once because a run checks it once. */
 const ACTION_PATHS: ReadonlySet<string> = new Set(PANEL_COMMAND_ACTIONS);
@@ -107,10 +91,20 @@ export function isPanelCommandPath(value: unknown): value is string {
   return id.length > 0 && id.length <= MOD_ACTION_ID_LIMIT && MOD_ACTION_ID.test(id);
 }
 
-/** The binding one command run is about; both halves are the host's own facts. */
+/**
+ * The binding one command run is about.
+ *
+ * A page names the pair, so the pair is a claim until the host resolves its own
+ * feed and compares. `origin` is the other direction on purpose: only the host
+ * fills it, with the engine home and child start it trusted, and a page never
+ * states one. A dispatcher that needs to file a run by home and generation reads
+ * it here instead of reaching for a second spelling of the same facts.
+ */
 export interface PanelCommandScope {
   readonly agentId: string;
   readonly conversationId: string;
+  /** The activation the host trusted, or absent when it cannot name one. */
+  readonly origin?: PanelCommandOrigin;
 }
 
 /** Page to host: one action run, named so its answer can be matched to it. */
@@ -136,6 +130,15 @@ export interface PanelCommandReplyMessage {
   /** The binding the ask belonged to, echoed unchanged. */
   readonly bindingNonce: string;
   readonly reply: CommandReply;
+  /**
+   * The activation the host trusted when it accepted the ask.
+   *
+   * Absent is the legacy single-home build, where an answer cannot name a home or
+   * a child start. The page files the answer under the binding it still holds; the
+   * stamp is what lets a host-side fence say which activation the answer belongs
+   * to instead of leaving the reader to compare engine words.
+   */
+  readonly origin?: PanelCommandOrigin;
 }
 
 /** One inbound run, or the reason it was refused on names this side can answer. */
@@ -238,7 +241,34 @@ export function readPanelCommandRun(raw: unknown): PanelCommandRunReading | null
 }
 
 /**
+ * Read the trusted origin one reply may carry.
+ *
+ * @param value whatever the host stated under `origin`
+ * @returns the activation, `null` when it stated none, `undefined` when it stated one this build cannot read
+ */
+function readOrigin(value: unknown): PanelCommandOrigin | null | undefined {
+  if (value === undefined) return null;
+
+  if (typeof value !== "object" || value === null) return undefined;
+
+  const record = value as Record<string, unknown>;
+  const homeId = boundedString(record["homeId"], PANEL_COMMAND_HOME_LIMIT);
+  const connectionGeneration = boundedString(
+    record["connectionGeneration"],
+    PANEL_COMMAND_NONCE_LIMIT,
+  );
+
+  if (homeId === null || connectionGeneration === null) return undefined;
+
+  return { homeId, connectionGeneration };
+}
+
+/**
  * Read one untrusted value as a reply to a run this page made.
+ *
+ * A reply that states an origin this build cannot read is dropped: the answer
+ * would be filed under an activation nobody could compare, which is worse than
+ * letting the caller's budget resolve it `unknown`.
  *
  * @param raw whatever the host posted
  * @returns the reply, or `null` when it is not one this page can settle
@@ -255,6 +285,10 @@ export function readPanelCommandReply(raw: unknown): PanelCommandReplyMessage | 
 
   if (nonce === null || bindingNonce === null) return null;
 
+  const origin = readOrigin(record["origin"]);
+
+  if (origin === undefined) return null;
+
   const reply = record["reply"];
 
   if (typeof reply !== "object" || reply === null) return null;
@@ -269,6 +303,7 @@ export function readPanelCommandReply(raw: unknown): PanelCommandReplyMessage | 
       nonce,
       bindingNonce,
       reply: answer as unknown as CommandReply,
+      ...(origin === null ? {} : { origin }),
     };
   }
 
@@ -279,6 +314,7 @@ export function readPanelCommandReply(raw: unknown): PanelCommandReplyMessage | 
     nonce,
     bindingNonce,
     reply: answer as unknown as CommandReply,
+    ...(origin === null ? {} : { origin }),
   };
 }
 
@@ -316,22 +352,31 @@ export function panelCommandRunMessage(
  * @param nonce the ask being answered
  * @param bindingNonce the binding that ask belonged to
  * @param reply what the action came to
+ * @param origin the activation the host trusted for this ask, when it can name one
  * @returns the message to post
  */
 export function panelCommandReplyMessage(
   nonce: string,
   bindingNonce: string,
   reply: CommandReply,
+  origin?: PanelCommandOrigin | null,
 ): PanelCommandReplyMessage {
-  return { kind: PANEL_COMMAND_REPLY_KIND, nonce, bindingNonce, reply };
+  return {
+    kind: PANEL_COMMAND_REPLY_KIND,
+    nonce,
+    bindingNonce,
+    reply,
+    ...(origin === undefined || origin === null ? {} : { origin }),
+  };
 }
 
 /**
  * The host-side dispatcher a panel's command family runs through.
  *
  * The controller injects it; the transport never guesses at one. It receives only
- * the facts the host itself vouched for -- the checked binding, and the path and
- * arguments the whitelist accepted.
+ * the facts the host itself vouched for -- the checked binding, the activation it
+ * belongs to when this build can name one, and the path and arguments the
+ * whitelist accepted.
  */
 export interface PanelCommandDispatch {
   /**

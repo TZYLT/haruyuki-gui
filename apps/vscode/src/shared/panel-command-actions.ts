@@ -1,0 +1,179 @@
+/**
+ * The one table a panel's command channel carries, and which host channel answers
+ * each row.
+ *
+ * Why the table lives here
+ *   The panel is a browser context, so the set of actions it may ask the host to
+ *   run is a closed list. That list used to be a hand-written array inside
+ *   `panel-command-messages.ts`, while the chain that dispatches it named its
+ *   owners in a second place and each owner spelled its own paths in a third.
+ *   Adding an action therefore meant editing three files that had to agree, and
+ *   the failure mode when they did not was a refusal nobody could explain. This
+ *   module is the one place: the whitelist, the owner lookup and the typed kind
+ *   are all read from the rows below.
+ *
+ * What a row says
+ *   A typed name (`domain` + `action`), the canonical path the channel carries,
+ *   the gate the action passes (`read`, `write` or `open-page`) and the host
+ *   channel that answers it. The typed shape and every check on it belong to the
+ *   shared page contract; this file only states this shell's rows.
+ *
+ * How a domain adds one
+ *   A new row, plus the domain's own dispatcher and its registration in the
+ *   chain. The whitelist, the kind table and the routing are derived from the row,
+ *   so nothing in `panel-command-messages.ts` or `panel-command-chain.ts` moves.
+ *
+ * Why the base set is declared here rather than read from the dispatchers
+ *   Two of the three dispatchers export their path table, but the controller's
+ *   paths are branches inside one `run`, not a table. Reading the whitelist from
+ *   the dispatchers would make the list as complete as the least factored owner;
+ *   declaring it once beside the message family keeps one readable answer to "may
+ *   this channel carry this path", and the test beside this file compares each
+ *   owner's rows against the dispatcher that answers them.
+ */
+
+import {
+  createDomainActionCatalog,
+  type DomainActionCatalog,
+  type DomainActionEntry,
+  type DomainActionKind,
+} from "@haruyuki/ui";
+
+/**
+ * Which host channel answers one action.
+ *
+ * - `agent`, `session` and `maintenance` are the three owners the command chain
+ *   joins;
+ * - `controller` is the shell's own pair of paths, answered beside the chain.
+ */
+export type PanelCommandOwner = "agent" | "session" | "maintenance" | "controller";
+
+/** One row of the channel's table. */
+export interface PanelCommandAction extends DomainActionEntry {
+  /** The host channel that answers this path. */
+  readonly owner: PanelCommandOwner;
+}
+
+/** One domain's rows: the id stated once, then the actions it contributes. */
+export interface PanelCommandDomain {
+  /** The domain id, the first half of every row's typed name. */
+  readonly domain: string;
+  /** The actions this domain contributes to the channel. */
+  readonly actions: readonly PanelCommandAction[];
+}
+
+/**
+ * Every action this channel may carry.
+ *
+ * Canonical paths only, so a migrated spelling never reaches a dispatcher under
+ * its old name. A row whose dispatcher is absent is still refused by the host,
+ * which is why the table may name one it cannot run yet: the refusal is a
+ * sentence the page can show, not silence.
+ */
+export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = Object.freeze([
+  {
+    domain: "agent",
+    actions: [
+      { action: "list", kind: "read", path: "agent list", owner: "agent" },
+      { action: "pinned", kind: "read", path: "agent pinned", owner: "agent" },
+      { action: "rename", kind: "write", path: "agent rename", owner: "agent" },
+      { action: "describe", kind: "write", path: "agent describe", owner: "agent" },
+      { action: "pin", kind: "write", path: "agent pin", owner: "agent" },
+      { action: "unpin", kind: "write", path: "agent unpin", owner: "agent" },
+      { action: "profile", kind: "write", path: "agent profile", owner: "agent" },
+      { action: "personality", kind: "write", path: "agent personality", owner: "agent" },
+      { action: "system", kind: "write", path: "agent system", owner: "agent" },
+      { action: "toolset", kind: "write", path: "agent toolset", owner: "agent" },
+      { action: "subagents", kind: "write", path: "agent subagents", owner: "agent" },
+    ],
+  },
+  {
+    // The session verbs: the four navigation and create paths plus the rename.
+    domain: "session",
+    actions: [
+      { action: "new", kind: "write", path: "new", owner: "session" },
+      {
+        action: "resume",
+        kind: "open-page",
+        path: "resume",
+        page: "conversation",
+        owner: "session",
+      },
+      { action: "rename", kind: "write", path: "session rename", owner: "session" },
+      { action: "fork", kind: "write", path: "fork", owner: "session" },
+      { action: "btw", kind: "write", path: "btw", owner: "session" },
+      { action: "id", kind: "read", path: "session id", owner: "controller" },
+    ],
+  },
+  {
+    domain: "messages",
+    actions: [
+      { action: "history", kind: "read", path: "messages history", owner: "controller" },
+      // `/clear` is carried but not advertised by this table: the page answers
+      // `supports("clear")` from the host's backend proof, and the host re-checks
+      // that proof before it acts. Listing it here only decides whether a run the
+      // page already allowed may cross.
+      { action: "clear", kind: "write", path: "clear", owner: "controller" },
+    ],
+  },
+  {
+    domain: "compact",
+    actions: [
+      { action: "select-topic", kind: "read", path: "compact.select-topic", owner: "controller" },
+    ],
+  },
+  {
+    domain: "maintenance",
+    actions: [
+      { action: "doctor", kind: "read", path: "doctor", owner: "maintenance" },
+      { action: "reflect", kind: "write", path: "reflect", owner: "maintenance" },
+      { action: "recompile", kind: "write", path: "recompile", owner: "maintenance" },
+    ],
+  },
+] as const satisfies readonly PanelCommandDomain[]);
+
+/**
+ * The same table as the shared typed catalogue.
+ *
+ * Built once at module load so a declaration mistake is a loud failure in the
+ * build's own test run rather than a silent "that command does nothing".
+ */
+export const PANEL_COMMAND_CATALOG: DomainActionCatalog = createDomainActionCatalog(
+  ...PANEL_COMMAND_ACTION_DECLARATIONS.map((domain) => ({
+    domain: domain.domain,
+    actions: domain.actions.map(({ owner: _owner, ...entry }) => entry),
+  })),
+);
+
+/**
+ * The paths this transport may carry, in table order.
+ *
+ * Derived rather than written twice: the whitelist and the table cannot disagree
+ * about which paths a click can reach.
+ */
+export const PANEL_COMMAND_ACTIONS: readonly string[] = Object.freeze(
+  PANEL_COMMAND_CATALOG.actions.map((action) => action.path),
+);
+
+/** The owner of every declared path, built once because a run asks once. */
+const OWNERS_BY_PATH: ReadonlyMap<string, PanelCommandOwner> = new Map(
+  PANEL_COMMAND_ACTION_DECLARATIONS.flatMap((domain) =>
+    domain.actions.map((action): [string, PanelCommandOwner] => [action.path, action.owner]),
+  ),
+);
+
+/**
+ * @param path a canonical path
+ * @returns the host channel that answers it, or `undefined` when no row declares it
+ */
+export function panelCommandOwnerOf(path: string): PanelCommandOwner | undefined {
+  return OWNERS_BY_PATH.get(path);
+}
+
+/**
+ * @param path a canonical path
+ * @returns the gate the action passes, or `undefined` when no row declares it
+ */
+export function panelCommandKindOf(path: string): DomainActionKind | undefined {
+  return PANEL_COMMAND_CATALOG.get(path)?.kind;
+}
