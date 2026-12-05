@@ -52,8 +52,10 @@ import {
   createRecallCommandDispatch,
   type RecallCommandDispatch,
 } from "./host/recall-command-dispatch.js";
+import { createPanelActionEditor } from "./host/panel-action-editor.js";
 import { createSearchCommand } from "./host/search-command.js";
 import { createStatusBar, type StatusBar } from "./host/status.js";
+import { createTopicCommandOwner } from "./host/topic-command-wiring.js";
 import { createWorkspaceFeature } from "./host/workspace-feature.js";
 import { createConversationTreeCommands } from "./host/workspace-conversation-tree-commands.js";
 import {
@@ -70,7 +72,6 @@ import {
 import { createWorkspaceFirstConversation } from "./host/workspace-first-conversation.js";
 import { COMMAND_OPEN_DREAM, COMMAND_OPEN_SEARCH, OUTPUT_CHANNEL_NAME } from "./shared/channels.js";
 import { PANEL_PAGE_DECLARATIONS } from "./shared/panel-pages.js";
-import { isNativeSettingKey } from "./shared/settings-panel.js";
 import { APP_VERSION } from "./shared/version.js";
 
 /**
@@ -348,72 +349,11 @@ function handlePanelAction(action: string): void {
 /**
  * The editor surfaces the controller's panel actions reach.
  *
- * Bound here rather than inside the controller because that module deliberately
- * imports no editor API: this is the one file that may, and a second binding
- * site would be a second composition root. Only the editor's own surfaces live
- * here -- the picker and the folder chooser -- since the log and the settings
- * page are reachable without a dialog.
+ * Truncated to a call because the object itself moved to a module of its own: this
+ * file is the window's composition root, and every dialog added here would be another
+ * line in the file every command also grows.
  */
-const panelActionEditor: ControllerEditor = {
-  async pickEngineDirectory(): Promise<string | undefined> {
-    const picked = await vscode.window.showOpenDialog({
-      canSelectFiles: false,
-      canSelectFolders: true,
-      canSelectMany: false,
-      // No `openLabel`: the editor's own label is already in the user's language,
-      // and a literal here would be the one English word in a translated dialog.
-      // The setting's description says which directory this is for.
-    });
-
-    return picked?.[0]?.fsPath;
-  },
-
-  openSettings(): void {
-    void vscode.commands.executeCommand("workbench.action.openSettings", "haruyuki.enginePath");
-  },
-
-  openNativeSetting(key): void {
-    // The closed union already limits this to the two static settings this page
-    // owns; the runtime check is the entry's own, because the command string is
-    // built here and must never accept an arbitrary key from a document.
-    if (!isNativeSettingKey(key)) return;
-
-    void vscode.commands.executeCommand("workbench.action.openSettings", `haruyuki.${key}`);
-  },
-
-  openFolder(): void {
-    // The editor's own command, so the folder opened is the one the workspace
-    // then reports and the run that follows reads it back from there.
-    void vscode.commands.executeCommand("vscode.openFolder");
-  },
-
-  async pickHomeDirectory(): Promise<string | undefined> {
-    const picked = await vscode.window.showOpenDialog({
-      canSelectFiles: false,
-      canSelectFolders: true,
-      canSelectMany: false,
-    });
-
-    return picked?.[0]?.fsPath;
-  },
-
-  async confirmHome(home: string): Promise<boolean> {
-    // A modal question, not a notification: the answer decides which sessions
-    // the next engine start will show, so dismissing it must not be possible by
-    // clicking elsewhere. The button text is the only affirmative answer.
-    const answer = await vscode.window.showWarningMessage(
-      `Use ${home} as the Haruyuki engine home?`,
-      {
-        modal: true,
-        detail:
-          "The engine will restart in this directory. Sessions and settings from the current home will no longer be shown until you switch back.",
-      },
-      "Use This Home",
-    );
-
-    return answer === "Use This Home";
-  },
-};
+const panelActionEditor: ControllerEditor = createPanelActionEditor();
 
 /**
  * Install the panel opener.
@@ -903,15 +843,15 @@ export function activate(context: vscode.ExtensionContext): void {
     source: controller.workspace,
     log: (code, fields) => log.event(code, fields),
   });
+  const topicCommand = createTopicCommandOwner({ source: controller.workspace });
 
-  // One channel, three owners, one registered domain, then the composer's own
-  // unknown refusal. The session and maintenance owners are readers, so a panel
-  // link created before activation finished still reaches what is built here.
+  // One channel, three named owners and the registered domains; the session and
+  // maintenance owners are readers, so a link built before activation still works.
   panelCommandDispatch = createPanelCommandChain({
     agent: agentCommandAssembly.dispatch,
     session: sessionPanelCommands,
     maintenance: maintenancePanelCommands,
-    owners: [{ owner: "recall", current: () => recallCommandDispatch }],
+    owners: [{ owner: "recall", current: () => recallCommandDispatch }, topicCommand],
   });
 
   const tree = createConversationTree({

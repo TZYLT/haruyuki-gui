@@ -46,9 +46,12 @@ import {
  *   joins;
  * - `controller` is the shell's own pair of paths, answered beside the chain;
  * - `recall` is a domain owner the activation registers, because its verbs read
- *   the live connection the same way the maintenance verbs do.
+ *   the live connection the same way the maintenance verbs do;
+ * - `topic` is the second such owner: its verbs rebuild one marker's span through
+ *   the shared topic action and write an export through the host's own flow.
  */
-export type PanelCommandOwner = "agent" | "session" | "maintenance" | "controller" | "recall";
+export type PanelCommandOwner =
+  "agent" | "session" | "maintenance" | "controller" | "recall" | "topic";
 
 /** One row of the channel's table. */
 export interface PanelCommandAction extends DomainActionEntry {
@@ -147,6 +150,17 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
       { action: "memory-on", kind: "write", path: "memory recall on", owner: "recall" },
       { action: "memory-off", kind: "write", path: "memory recall off", owner: "recall" },
       { action: "memory-build", kind: "write", path: "memory recall build", owner: "recall" },
+    ],
+  },
+  {
+    // The topic words this build runs. `show` is declared as a write because its
+    // `--out` form writes a file; the gate is the strongest effect an action can
+    // have, not a description of every branch. The hub row carries the prose a
+    // reader types after `/topic`, and its answer is the usage line.
+    domain: "topic",
+    actions: [
+      { action: "show", kind: "write", path: "topic show", owner: "topic" },
+      { action: "hub", kind: "read", path: "topic", owner: "topic" },
     ],
   },
 ] as const satisfies readonly PanelCommandDomain[]);
