@@ -13,7 +13,7 @@
  * not exercised: this case joins the two modules, not the editor around them.
  */
 
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
@@ -22,6 +22,7 @@ import type { CommandCall, CommandReply } from "@haruyuki/core";
 
 import { TopicPageContainer, type TopicPagePort } from "../../webview/topic-page-container.js";
 import { createTopicPageLink } from "../topic-page-link.js";
+import type { TopicPageSaveFile } from "../topic-page-export.js";
 
 /** The pair every case runs as, when the host has confirmed one. */
 const PAIR = { agentId: "agent-a", conversationId: "conv-1" };
@@ -84,10 +85,34 @@ function markAnswer(): unknown {
   };
 }
 
+/** One transcript answer: four messages, newest first. */
+function transcriptAnswer(): unknown {
+  return {
+    messages: [
+      {
+        id: "message-4",
+        message_type: "assistant_message",
+        content: [{ type: "text", text: "four" }],
+      },
+      { id: "message-3", message_type: "user_message", content: [{ type: "text", text: "three" }] },
+      {
+        id: "message-2",
+        message_type: "assistant_message",
+        content: [{ type: "text", text: "two" }],
+      },
+      { id: "message-1", message_type: "user_message", content: [{ type: "text", text: "one" }] },
+    ],
+    has_more: false,
+    next_before: null,
+  };
+}
+
 /** The joined harness: one document, one link and the recording command route. */
 interface Joint {
   readonly invoke: ReturnType<typeof vi.fn>;
   readonly calls: CommandCall[];
+  /** Every frame the link posted, in order, so an answer can be read back. */
+  readonly posted: Array<Record<string, unknown>>;
   readonly bind: (pair: typeof PAIR | null) => void;
   /** Fire the conversation feed's settlement, as the host would. */
   readonly settle: () => void;
@@ -101,10 +126,12 @@ interface Joint {
  */
 function join(
   reply: (call: CommandCall) => CommandReply,
+  saveFile?: TopicPageSaveFile,
 ): Joint & { readonly element: ReactElement } {
   let listener: ((message: unknown) => void) | null = null;
   let bindingListener: (() => void) | null = null;
   const calls: CommandCall[] = [];
+  const posted: Array<Record<string, unknown>> = [];
   let pair: typeof PAIR | null = PAIR;
 
   const invoke = vi.fn(async (call: CommandCall): Promise<CommandReply> => {
@@ -115,6 +142,7 @@ function join(
 
   const link = createTopicPageLink({
     post: (message) => {
+      posted.push(message as Record<string, unknown>);
       listener?.(message);
     },
     invoke,
@@ -126,6 +154,7 @@ function join(
         bindingListener = null;
       };
     },
+    ...(saveFile === undefined ? {} : { saveFile }),
     log: vi.fn(),
   });
 
@@ -145,6 +174,7 @@ function join(
   return {
     invoke,
     calls,
+    posted,
     bind(next): void {
       pair = next;
     },
@@ -210,6 +240,77 @@ describe("the topic page joined end to end", () => {
     });
 
     expect(screen.queryByText("The topic list has no confirmed conversation to read.")).toBeNull();
+  });
+
+  it("offers the export control when the link was handed a write, and writes through it", async () => {
+    const user = userEvent.setup();
+    const written: Array<{ path: string; text: string }> = [];
+    const confirmed: Array<{ path: string; bytes: number; overwritten: boolean }> = [];
+    const saveFile: TopicPageSaveFile = {
+      choose: async () => "C:\\tmp\\topic-1-intro.md",
+      exists: async () => false,
+      confirm: async (request) => {
+        confirmed.push(request);
+
+        return true;
+      },
+      write: async (path, text) => {
+        written.push({ path, text });
+
+        return Buffer.byteLength(text, "utf8");
+      },
+    };
+    // The list answer carries both arrays the decoder requires: `decodeTopicList`
+    // refuses a payload without `markers` and `blocks`, whichever mode asked for
+    // it. The mode is chosen from the decoded list, so the engine request carries
+    // no mode of its own.
+    const joint = join(
+      (call) => answered(call.capability === "message.list" ? transcriptAnswer() : listAnswer()),
+      saveFile,
+    );
+
+    render(joint.element);
+
+    await vi.waitFor(() => {
+      expect(screen.getByTestId("topic-block-row")).toBeDefined();
+    });
+
+    // The preview action lives on marker rows, so the pane is moved to that shape
+    // first; the host answers the new read with the same marker as a row.
+    await user.click(screen.getByTestId("topic-mode-context"));
+
+    await vi.waitFor(() => {
+      expect(screen.getByTestId("topic-marker-row")).toBeDefined();
+    });
+
+    await user.click(
+      within(screen.getByTestId("topic-marker-row")).getByRole("button", { name: "Preview #1" }),
+    );
+
+    await vi.waitFor(() => {
+      expect(screen.getByTestId("topic-show-preview")).toBeDefined();
+    });
+
+    // The host's answer carried `canExport: true`, so the panel offers the exit
+    // and the press reaches the write the link was handed.
+    expect(screen.getByTestId("topic-show-export")).toBeDefined();
+
+    await user.click(screen.getByTestId("topic-show-export"));
+
+    await vi.waitFor(() => {
+      expect(written).toHaveLength(1);
+    });
+
+    const shown = joint.posted.find((frame) => frame["kind"] === "topic.page.show.result");
+    const reading = shown?.["reading"] as Record<string, unknown> | undefined;
+    const completeText = reading?.["completeText"] as string;
+    const bytes = Buffer.byteLength(completeText, "utf8");
+
+    // The bytes written are the returned reading's own, and the confirmation named
+    // the same absolute target and count the receipt reports.
+    expect(confirmed).toEqual([{ path: "C:\\tmp\\topic-1-intro.md", bytes, overwritten: false }]);
+    expect(written).toEqual([{ path: "C:\\tmp\\topic-1-intro.md", text: completeText }]);
+    expect(screen.getByTestId("topic-show-preview")).toBeDefined();
   });
 
   it("writes a marker through both halves and draws the receipt", async () => {

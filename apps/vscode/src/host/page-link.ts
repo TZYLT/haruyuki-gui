@@ -66,6 +66,7 @@ import { createMemoryPageLink, type MemoryPageLink } from "./memory-page-link.js
 import { createDreamPageLink, type DreamPageLink } from "./dream-page-link.js";
 import { createSearchPageLink, type SearchPageLink } from "./search-page-link.js";
 import { createTopicPageLink, type TopicPageLink } from "./topic-page-link.js";
+import { createVscodeTopicSaveFile, type TopicPageSaveFile } from "./topic-page-export.js";
 import { isKind, readSendCallId, readSendRequest } from "./chat-messages.js";
 
 /** What the assembly hands over; none of it belongs to one page. */
@@ -149,6 +150,15 @@ export interface PageLinkDeps {
    * documents could press the same action at once.
    */
   readonly actionFence?: WorkspaceActionFence;
+  /**
+   * The file write the topic page's export uses.
+   *
+   * The editor owns the save dialog, the modal confirmation and the filesystem,
+   * so the topic link asks for a write through this port rather than reaching
+   * for them. Injected by the composition root so a test can observe an export
+   * without an editor; absent means this build uses the editor's own adapter.
+   */
+  readonly topicSaveFile?: TopicPageSaveFile;
   readonly writable?: () => boolean;
   readonly chat?: {
     send(
@@ -438,6 +448,7 @@ export function createPageLink(
           invoke: (call) => deps.core.invoke(call),
           binding: () => deps.conversation.identity,
           onBindingChange: (listener) => deps.conversation.subscribe(listener),
+          saveFile: deps.topicSaveFile ?? createVscodeTopicSaveFile(),
           log: pathLog,
         })
       : null;
