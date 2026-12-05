@@ -512,3 +512,58 @@ export type {
   TopicTranscriptPageRequest,
   TopicTranscriptRow,
 } from "./topic";
+
+/* ------------------------------------------------------------------------- */
+/* Schedule: the data plane a shell's scheduled-task route mounts            */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * The schedule action, its port and the readings it settles to.
+ *
+ * A shell composes {@link createScheduleActions} over its own command port and
+ * hands the functions to its route; the action owns the payload shapes and which
+ * refusals mean "no such task", so a shell never spells a wire id.
+ */
+export {
+  SCHEDULE_MODULE_NAME,
+  createScheduleActions,
+  resolveScheduleTaskRef,
+  scheduleShortId,
+} from "./schedule";
+export type {
+  ScheduleAction,
+  ScheduleActions,
+  ScheduleCommandPort,
+  ScheduleFailure,
+  ScheduleRefResolution,
+  ScheduleTaskView,
+  ScheduleTriggerReceipt,
+} from "./schedule";
+
+/* ------------------------------------------------------------------------- */
+/* Dream: the protocol a shell's dream route validates with                 */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * The dream protocol's bounds and validators.
+ *
+ * Dream's route composes its own requests over a sender, so this layer publishes
+ * the limits and the pure validators rather than an action: a value the route
+ * must refuse is refused here, once, instead of in every shell.
+ */
+export {
+  DREAM_BUDGET_UNSUPPORTED_SENTENCE,
+  DREAM_MAX_OVER_BUDGET_APPROVALS,
+  DREAM_MAX_SILENCE_MINUTES,
+  DREAM_NOTE_MAX_QUEUE,
+  DREAM_NOTE_MAX_TEXT_CHARS,
+  DREAM_QUEUE_FULL_SENTENCE,
+  DREAM_RUN_BUDGET_MAX_TOKENS,
+  DREAM_TRANSPORT_FAILED_SENTENCE,
+  dreamRuntimeOf,
+  validateDreamNoteText,
+  validateDreamRunBudget,
+  validateDreamSettingsPatch,
+} from "./dream";
+export { isUsableDreamId } from "./dream-protocol";
+export type { DreamLink, DreamResult, DreamScope, DreamSettingsPatch, DreamStatus } from "./dream";

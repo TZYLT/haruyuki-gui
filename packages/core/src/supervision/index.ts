@@ -23,3 +23,4 @@ export * from "./types";
 export * from "./marker";
 export * from "./evidence";
 export * from "./reclaim";
+export * from "./autostart";
