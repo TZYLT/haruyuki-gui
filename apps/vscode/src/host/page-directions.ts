@@ -36,6 +36,7 @@ import { createSchedulePageLink, type SchedulePageLink } from "./schedule-page-l
 import { openSearchHit } from "./search-hit-open.js";
 import type { SearchHitWiring } from "./search-hit-wiring.js";
 import type { SearchScopeWiring } from "./search-scope-wiring.js";
+import type { MemoryResetBackupHost } from "./memory-backup-store.js";
 import {
   createSearchPageLink,
   type SearchPageHitTriple,
@@ -66,6 +67,8 @@ export interface PageDirectionsDeps {
   readonly searchHits?: SearchHitWiring;
   /** The window's search-scope policy, when this build has one. */
   readonly searchScope?: SearchScopeWiring;
+  /** The memory page's reset backup location, when this build has one. */
+  readonly memoryResetBackup?: MemoryResetBackupHost;
   /** Diagnostic sink. */
   readonly log: PageDirectionLog;
 }
@@ -146,7 +149,14 @@ export function createPageDirections(deps: PageDirectionsDeps): PageDirections {
   // read memory nobody asked for. The memory link owns the read rules and the stamp.
   const memoryPage: MemoryPageLink | null =
     pageId === "memory"
-      ? createMemoryPageLink({ post, invoke, binding, onBindingChange, log })
+      ? createMemoryPageLink({
+          post,
+          invoke,
+          binding,
+          onBindingChange,
+          log,
+          ...(deps.memoryResetBackup === undefined ? {} : { backup: deps.memoryResetBackup }),
+        })
       : null;
 
   // The topic page's own direction: its request and answer frames, never the topic

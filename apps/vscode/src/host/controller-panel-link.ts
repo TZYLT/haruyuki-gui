@@ -51,6 +51,7 @@ import type { PanelLink, PanelLinkFactory } from "./panel.js";
 import type { PanelReloadSync } from "./reload-sync.js";
 import type { SearchHitWiring } from "./search-hit-wiring.js";
 import type { SearchScopeWiring } from "./search-scope-wiring.js";
+import type { MemoryResetBackupHost } from "./memory-backup-store.js";
 import { canonicalHomeKey } from "./settings-first-tier.js";
 import { createSettingsLink, type SettingsPanelDeps } from "./settings-panel.js";
 import type { PanelModCommandWiring } from "./panel-mod-command-wiring.js";
@@ -106,6 +107,8 @@ export interface ControllerPanelLinkOptions {
   readonly searchHits?: SearchHitWiring;
   /** The window's search-scope policy, when this build has one. */
   readonly searchScope?: SearchScopeWiring;
+  /** The memory page's reset backup location, when this build has one. */
+  readonly memoryResetBackup?: MemoryResetBackupHost;
   /** The settings page's deps, shared by the settings link and the settings family. */
   readonly settingsDeps: SettingsPanelDeps;
   /** The editor surfaces the settings page and the page's dialogs reach. */
@@ -197,6 +200,9 @@ export function createControllerPanelLink(options: ControllerPanelLinkOptions): 
         }),
         ...(options.searchHits === undefined ? {} : { searchHits: options.searchHits }),
         ...(options.searchScope === undefined ? {} : { searchScope: options.searchScope }),
+        ...(options.memoryResetBackup === undefined
+          ? {}
+          : { memoryResetBackup: options.memoryResetBackup }),
       },
       { announcementOf: bridgeAnnouncementOf, applyDisplayPrefsChange, actionOf },
       concrete as never,

@@ -60,6 +60,7 @@ import { instanceSlot } from "./page-posters.js";
 import { createPageDirections } from "./page-directions.js";
 import type { SearchHitWiring } from "./search-hit-wiring.js";
 import type { SearchScopeWiring } from "./search-scope-wiring.js";
+import type { MemoryResetBackupHost } from "./memory-backup-store.js";
 import type { ShellLog } from "./log.js";
 import type { DisplayPrefsPublished, StatusMessage } from "./panel-messages.js";
 import { createModelChannel } from "./model-channel.js";
@@ -174,6 +175,8 @@ export interface PageLinkDeps {
    * panel's own agent and a stated widening keeps its refusal.
    */
   readonly searchScope?: SearchScopeWiring;
+  /** The memory page's reset backup location, when this build has one. */
+  readonly memoryResetBackup?: MemoryResetBackupHost;
   readonly writable?: () => boolean;
   readonly chat?: {
     send(
@@ -433,6 +436,9 @@ export function createPageLink(
       ...(deps.topicSaveFile === undefined ? {} : { saveFile: deps.topicSaveFile }),
       ...(deps.searchHits === undefined ? {} : { searchHits: deps.searchHits }),
       ...(deps.searchScope === undefined ? {} : { searchScope: deps.searchScope }),
+      ...(deps.memoryResetBackup === undefined
+        ? {}
+        : { memoryResetBackup: deps.memoryResetBackup }),
     });
 
   // 7. The three actions two documents can press at once, and the summarizer's

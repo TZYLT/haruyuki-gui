@@ -19,6 +19,7 @@ import { createControllerPanelLink } from "./controller-panel-link.js";
 import { openSearchHit } from "./search-hit-open.js";
 import { createSearchHitWiring } from "./search-hit-wiring.js";
 import { createSearchScopeWiring } from "./search-scope-wiring.js";
+import { createMemoryResetBackupHost } from "./memory-backup-store.js";
 import { createPagePosters } from "./page-posters.js";
 import { createSettingsSession } from "./settings-origin.js";
 import { createControllerSettingsDeps } from "./controller-settings-deps.js";
@@ -538,6 +539,7 @@ export function createController(options: ControllerOptions): WorkspaceControlle
     notifySettings: () => settings.notify(),
     searchHits,
     searchScope,
+    memoryResetBackup: createMemoryResetBackupHost(options.storageRoot),
   });
 
   /** One status snapshot from the child, to both sinks. */
