@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 
 import { AGENT_COMMAND_PATHS } from "../../host/agent-command-dispatch.js";
 import { MAINTENANCE_COMMAND_ACTION_PATHS } from "../../host/maintenance-command-dispatch.js";
+import { RECALL_COMMAND_ACTION_PATHS } from "../../host/recall-command-dispatch.js";
 import {
   PANEL_COMMAND_ACTIONS,
   PANEL_COMMAND_ACTION_DECLARATIONS,
@@ -54,6 +55,14 @@ const PREVIOUS_WHITELIST = [
   "session id",
   "messages history",
   "clear",
+  "recall status",
+  "recall on",
+  "recall off",
+  "recall build",
+  "memory recall status",
+  "memory recall on",
+  "memory recall off",
+  "memory recall build",
 ] as const;
 
 /** Every declared row, flattened. */
@@ -107,6 +116,10 @@ describe("the panel command action table", () => {
 
   it("keeps every maintenance row on the maintenance dispatcher's own path table", () => {
     expect(pathsOf("maintenance")).toEqual(sorted(MAINTENANCE_COMMAND_ACTION_PATHS));
+  });
+
+  it("keeps every recall row on the recall dispatcher's own path table", () => {
+    expect(pathsOf("recall")).toEqual(sorted(RECALL_COMMAND_ACTION_PATHS));
   });
 
   it("keeps every session row on the session verbs' path table", () => {

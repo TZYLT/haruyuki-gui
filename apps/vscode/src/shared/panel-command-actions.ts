@@ -44,9 +44,11 @@ import {
  *
  * - `agent`, `session` and `maintenance` are the three owners the command chain
  *   joins;
- * - `controller` is the shell's own pair of paths, answered beside the chain.
+ * - `controller` is the shell's own pair of paths, answered beside the chain;
+ * - `recall` is a domain owner the activation registers, because its verbs read
+ *   the live connection the same way the maintenance verbs do.
  */
-export type PanelCommandOwner = "agent" | "session" | "maintenance" | "controller";
+export type PanelCommandOwner = "agent" | "session" | "maintenance" | "controller" | "recall";
 
 /** One row of the channel's table. */
 export interface PanelCommandAction extends DomainActionEntry {
@@ -128,6 +130,23 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
       { action: "doctor", kind: "read", path: "doctor", owner: "maintenance" },
       { action: "reflect", kind: "write", path: "reflect", owner: "maintenance" },
       { action: "recompile", kind: "write", path: "recompile", owner: "maintenance" },
+    ],
+  },
+  {
+    // The four recall words the engine backs. The tree declares them under the
+    // recall hub and mirrors them under the memory hub, and both spellings are
+    // rows here: a page may type either, and a row the table omits would be
+    // refused before any dispatcher saw it.
+    domain: "recall",
+    actions: [
+      { action: "status", kind: "read", path: "recall status", owner: "recall" },
+      { action: "on", kind: "write", path: "recall on", owner: "recall" },
+      { action: "off", kind: "write", path: "recall off", owner: "recall" },
+      { action: "build", kind: "write", path: "recall build", owner: "recall" },
+      { action: "memory-status", kind: "read", path: "memory recall status", owner: "recall" },
+      { action: "memory-on", kind: "write", path: "memory recall on", owner: "recall" },
+      { action: "memory-off", kind: "write", path: "memory recall off", owner: "recall" },
+      { action: "memory-build", kind: "write", path: "memory recall build", owner: "recall" },
     ],
   },
 ] as const satisfies readonly PanelCommandDomain[]);
