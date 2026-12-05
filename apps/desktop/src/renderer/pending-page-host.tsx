@@ -14,11 +14,25 @@
  *   for. `480` is the frame's main-area minimum, so the page cannot be laid out
  *   narrower than the area it is meant for; no second floor is invented for it.
  *
- * Why these bodies are the shared ones
- *   This shell has nothing to add to the page itself. The bodies arrive from the
- *   shared package already bound to the explicit not-wired ports this build can
- *   honour, and a desktop wrapper that replaced them would be a second place the
- *   promise could change. Placement is the only fact this file owns.
+ * Why three pages mount real containers and two do not
+ *   Search, memory and topics have a main-process route, a renderer transport and
+ *   a container that drives it, so their definitions point at the mounts in
+ *   `./domain-page-mounts.tsx`: a page that opened the shared not-wired body while
+ *   a working route sat behind it would be telling the reader the feature is
+ *   missing. Schedule and dream still have no host data layer, so their shared
+ *   bodies stay mounted with the explicit not-wired ports the shared catalogue
+ *   supplies. The status list this build reports follows the same split: three
+ *   pages are wired, two say they are not.
+ *
+ * Why the host facts are read here
+ *   A page definition is handed nothing but `PageProps`, and a domain page's
+ *   scope is the window's, not the tab's: which agent and conversation the reader
+ *   is looking at, the activation generation, and whether an engine is reachable.
+ *   This module is the composition root that reads those stores once per mount and
+ *   passes them into the mount, so the mount itself never reaches for a global.
+ *   The claim presented by the page is issued here, from the same verified pair,
+ *   for the same reason: a claim is a fact of the pane, and this table is where
+ *   this shell says what the pane is.
  *
  * The file name is historical: it used to hold the two placeholder pages. It now
  * holds the same placement rule for every domain page a host registers, so a new
@@ -26,17 +40,218 @@
  */
 
 import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+} from "react";
+
+import {
   dreamPage,
   memoryPage,
   schedulePage,
   searchPage,
   topicsPage,
+  useT,
   type DockPageDefinition,
+  type PageProps,
 } from "@haruyuki/ui";
+
+import { shellBridge } from "./boot.js";
+import {
+  MemoryDomainPageMount,
+  SearchDomainPageMount,
+  TopicsDomainPageMount,
+  type DomainPageBridgeSurface,
+  type DomainPageClaim,
+  type DomainPagePane,
+} from "./domain-page-mounts.js";
+import { claimPane, releasePane } from "./reload-command.js";
+import { engineReady } from "./runtime-wiring.js";
+import { useWorkspaceSelection } from "./workspace-selection.js";
+import { workspaceAgentLayoutFence } from "./stores.js";
+
+/* ------------------------------------------------------------------------- */
+/* The host facts one domain page instance draws for                         */
+/* ------------------------------------------------------------------------- */
+
+/** What the mount is handed: the bridge, the pane facts and the claim provider. */
+interface DesktopDomainHost {
+  readonly bridge: DomainPageBridgeSurface | null;
+  readonly pane: DomainPagePane;
+  readonly claimOf: () => DomainPageClaim | null;
+}
+
+/**
+ * The claim one page instance holds, or `null` while it holds none.
+ *
+ * The pair is the window's verified selection, never a value the page named. An
+ * engine restart revokes every claim the main process recorded without moving the
+ * pane, so the readiness flag is a dependency: a pane that kept a dead token
+ * would refuse work it could still do.
+ *
+ * A claim that answers after the instance moved on is released instead of
+ * becoming the current binding, which is the same race the conversation pane
+ * closes from the other side.
+ *
+ * @param options the instance, the pair, the generation and the readiness flag
+ * @returns the verified claim, or `null`
+ */
+function useDesktopDomainClaim(options: {
+  readonly instanceId: string;
+  readonly agentId: string | null;
+  readonly conversationId: string | null;
+  readonly generation: number;
+  readonly ready: boolean;
+}): DomainPageClaim | null {
+  const { agentId, conversationId, generation, instanceId, ready } = options;
+  const bridge = shellBridge ?? null;
+
+  const key =
+    ready && agentId !== null && conversationId !== null
+      ? JSON.stringify([instanceId, generation, agentId, conversationId])
+      : null;
+
+  const [verified, setVerified] = useState<{
+    readonly key: string;
+    readonly claim: DomainPageClaim;
+  } | null>(null);
+
+  useEffect(() => {
+    if (bridge === null || key === null || agentId === null || conversationId === null) {
+      return undefined;
+    }
+
+    let live = true;
+    let token: string | null = null;
+
+    void claimPane(bridge, {
+      // One claim per page instance, so two open pages do not fight over one
+      // record and a re-opened tab starts from a fresh bind.
+      tabId: `domain-${instanceId}`,
+      agentId,
+      conversationId,
+    }).then((outcome) => {
+      if (outcome.kind !== "claimed") return;
+
+      if (!live) {
+        releasePane(bridge, outcome.token);
+
+        return;
+      }
+
+      token = outcome.token;
+      setVerified({ key, claim: { token: outcome.token, agentId, conversationId } });
+    });
+
+    return () => {
+      live = false;
+
+      if (token !== null) releasePane(bridge, token);
+    };
+  }, [agentId, bridge, conversationId, instanceId, key]);
+
+  return verified !== null && verified.key === key ? verified.claim : null;
+}
+
+/**
+ * Read the window facts one domain page instance draws for.
+ *
+ * The workspace selection answers which agent and conversation the reader is
+ * looking at; the layout fence answers the activation generation a read belongs
+ * to; the engine store answers whether a link is up at all. A page with no
+ * verified claim is told the link is down and given its reason, so the container
+ * draws that fact instead of an empty surface.
+ *
+ * @param instanceId the page instance's identity
+ * @returns the bridge, the pane facts and the claim provider
+ */
+function useDesktopDomainHost(instanceId: string): DesktopDomainHost {
+  const t = useT();
+  const selection = useWorkspaceSelection();
+  const fence = workspaceAgentLayoutFence();
+  const ready = useSyncExternalStore(engineReady.subscribe, engineReady.get, engineReady.get);
+
+  const agentId = selection.agentId ?? fence.agentId;
+  const conversationId = selection.conversationId;
+
+  const claim = useDesktopDomainClaim({
+    instanceId,
+    agentId,
+    conversationId,
+    generation: fence.generation,
+    ready,
+  });
+
+  const pane = useMemo<DomainPagePane>(
+    () => ({
+      homeId: selection.home ?? fence.home,
+      agentId,
+      conversationId,
+      generation: fence.generation,
+      link:
+        claim === null
+          ? { status: "disconnected", reason: t("page.workspace.restore.connection") }
+          : { status: "connected" },
+    }),
+    [agentId, claim, conversationId, fence.generation, fence.home, selection.home, t],
+  );
+
+  const claimOf = useCallback(() => claim, [claim]);
+
+  return { bridge: shellBridge ?? null, pane, claimOf };
+}
+
+/* ------------------------------------------------------------------------- */
+/* The mounted pages                                                         */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * The desktop search page: the shared body over the message-search route.
+ *
+ * @param props the frame's page props
+ * @returns the mounted page
+ */
+function DesktopSearchPage(props: PageProps): ReactElement {
+  const host = useDesktopDomainHost(props.instanceId);
+
+  return <SearchDomainPageMount bridge={host.bridge} pane={host.pane} claimOf={host.claimOf} />;
+}
+
+/**
+ * The desktop memory page: the shared body over the memory route.
+ *
+ * @param props the frame's page props
+ * @returns the mounted page
+ */
+function DesktopMemoryPage(props: PageProps): ReactElement {
+  const host = useDesktopDomainHost(props.instanceId);
+
+  return <MemoryDomainPageMount bridge={host.bridge} pane={host.pane} claimOf={host.claimOf} />;
+}
+
+/**
+ * The desktop topics page: the shared body over the topic routes.
+ *
+ * @param props the frame's page props
+ * @returns the mounted page
+ */
+function DesktopTopicsPage(props: PageProps): ReactElement {
+  const host = useDesktopDomainHost(props.instanceId);
+
+  return <TopicsDomainPageMount bridge={host.bridge} pane={host.pane} claimOf={host.claimOf} />;
+}
+
+/* ------------------------------------------------------------------------- */
+/* The placement table                                                       */
+/* ------------------------------------------------------------------------- */
 
 /** One shared domain page, placed in the desktop's main area. */
 export const desktopSearchPage: DockPageDefinition = {
   ...searchPage,
+  component: DesktopSearchPage,
   zone: "main",
   minWidth: 480,
 };
@@ -51,6 +266,7 @@ export const desktopSchedulePage: DockPageDefinition = {
 /** The memory page, placed the same way for the same reason. */
 export const desktopMemoryPage: DockPageDefinition = {
   ...memoryPage,
+  component: DesktopMemoryPage,
   zone: "main",
   minWidth: 480,
 };
@@ -58,6 +274,7 @@ export const desktopMemoryPage: DockPageDefinition = {
 /** The topics page, placed the same way for the same reason. */
 export const desktopTopicsPage: DockPageDefinition = {
   ...topicsPage,
+  component: DesktopTopicsPage,
   zone: "main",
   minWidth: 480,
 };

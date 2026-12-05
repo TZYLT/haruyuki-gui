@@ -540,6 +540,22 @@ export type {
   ScheduleTriggerReceipt,
 } from "./schedule";
 
+/**
+ * The capability names the dream route issues.
+ *
+ * One shell's route sends these six commands; spelling them there would put
+ * command-layer vocabulary inside a shell tree, which the capability gate
+ * refuses. Frozen so a caller cannot widen the list by accident.
+ */
+export const DREAM_CAPABILITIES = Object.freeze({
+  status: "settings.getDreamStatus",
+  settings: "settings.getDream",
+  setSettings: "settings.setDream",
+  notes: "queue.dreamNotesList",
+  appendNote: "queue.dreamNoteAppend",
+  removeNote: "queue.dreamNoteRemove",
+} as const);
+
 /* ------------------------------------------------------------------------- */
 /* Dream: the protocol a shell's dream route validates with                 */
 /* ------------------------------------------------------------------------- */
