@@ -9,7 +9,7 @@
  * not contain a wire id literal. Nothing below names one.
  * Every row is projected from `@haruyuki/protocol`, whose generated artifact
  * (`contract/command-map.generated.ts`) is the frozen definition of the
- * 95-capability table and already carries `satisfies Record<CapabilityName, ...>`
+ * 116-capability table and already carries `satisfies Record<CapabilityName, ...>`
  * on both of its records. A capability name is what business code writes: names
  * are the stable spelling, wire ids are the engine's spelling, and they stop at
  * this boundary.
@@ -23,7 +23,7 @@
  *    enter the in-flight table at all. Entering it for a silent capability turns
  *    every send into a false TIMEOUT.
  * 2. `scopeCarrier` - how the wire expresses its scope. The scope label alone is
- *    not enough to send a command: 25 of the 27 scoped capabilities carry a
+ *    not enough to send a command: 39 of the 41 scoped capabilities carry a
  *    nested `runtime` object, while `conversation.switch` and `topic.index`
  *    express the same scope through top-level id fields. The top-level carrier
  *    has two shapes of its own (a conversation/agent pair and an agent-only id),
@@ -233,7 +233,7 @@ function compareNames(a: CapabilityName, b: CapabilityName): number {
  * Every capability name, sorted.
  *
  * Derived from the generated table rather than typed out: a hand-written list of
- * 95 entries would drift, and the drift would be invisible because the type
+ * 116 entries would drift, and the drift would be invisible because the type
  * system cannot count union members.
  */
 export const CAPABILITY_NAMES: readonly CapabilityName[] = Object.freeze(
@@ -296,9 +296,26 @@ export const SETTINGS_ROUTE_CAPABILITIES: ReadonlySet<CapabilityName> = new Set<
   "provider.listConnected",
   "settings.buildRecall",
   "settings.cancelRecall",
+  // The recall index and passive-recall rows are settings-surface capabilities:
+  // the index switch, its build, its profiles and its device reads, plus the
+  // scalar patch and the dry run. The settings route owns them for the same
+  // reason it owns the original five recall rows.
+  "settings.connectRecall",
+  "settings.deleteRecallProfile",
   "settings.disableRecall",
+  "settings.dreamRun",
   "settings.enableRecall",
+  "settings.getRecallConfig",
+  "settings.getRecallDevice",
+  "settings.getRecallSettings",
   "settings.getRecallStatus",
+  "settings.listRecallProfiles",
+  "settings.pinRecallProfile",
+  "settings.recallNow",
+  "settings.selectRecallProfile",
+  "settings.setRecallConfig",
+  "settings.setRecallSettings",
+  "settings.testRecallDevice",
   "toolset.update",
 ]);
 
@@ -447,7 +464,7 @@ export const CAPABILITIES: Readonly<Record<CapabilityName, CapabilityEntry>> = b
  * the host) and has to be validated before it is trusted.
  *
  * @param text candidate spelling
- * @returns `true` when `text` is one of the 95 capability names
+ * @returns `true` when `text` is one of the 116 capability names
  */
 export function isCapabilityName(text: string): text is CapabilityName {
   return CAPABILITY_NAME_SET.has(text);

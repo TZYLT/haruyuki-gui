@@ -5,7 +5,7 @@
  * This file documents the four families and their default ceilings, how a ceiling
  * is re-measured, and the `timeoutMs` override with its 10x cap. The rule it
  * implements: **one exhaustive `Record<CapabilityName, TimeoutFamily>` aligned
- * with all 95 capability rows**, because a family table spread across `if`/`else`
+ * with all 116 capability rows**, because a family table spread across `if`/`else`
  * branches always ends up missing a capability, and a missing capability is not
  * a compile error there.
  * Here it is: {@link CAPABILITY_TIMEOUT_FAMILY} is written with `satisfies`, so
@@ -262,14 +262,31 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
    * walk at 653 ms and a commit-bearing write at 1574 ms. All `fast` except
    * `memory.enable`, which creates and seeds the store on first use (git init
    * plus an initial commit) and has no sample.
+   *
+   * The lifecycle rows change state a runtime then depends on and have no
+   * sample, so they take `normal`: `memory.disable` flips the per-agent gate that
+   * memory runs and reflection read, `memory.sync` validates or creates the local
+   * repository, and `memory.reset` archives the tree to a verified backup before
+   * replacing it - the same class as `memory.enable`.
+   *
+   * The remote rows are small local git-config reads and writes (`fast`), except
+   * `memory.remotePush`, which leaves the machine and has no sample; the
+   * tie-break rule sends it to `normal`.
    */
   "memory.commitDiff": "fast",
   "memory.deleteFile": "fast",
+  "memory.disable": "normal",
   "memory.enable": "normal",
   "memory.fileAtRef": "fast",
   "memory.history": "fast",
   "memory.list": "fast",
   "memory.readFile": "fast",
+  "memory.remotePush": "normal",
+  "memory.remoteSet": "fast",
+  "memory.remoteStatus": "fast",
+  "memory.remoteUnset": "fast",
+  "memory.reset": "normal",
+  "memory.sync": "normal",
   "memory.writeFile": "fast",
 
   /* Messages ----------------------------------------------------------------
@@ -310,12 +327,14 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
    * `queue.remove` drops one parked item. `queue.resume` releases the parked
    * items, which lets turns start again, and `queue.stopMonitor` kills a running
    * background process - both belong to the runtime lifecycle, so `normal`.
-   * The three dream note rows are file work in the agent's own queue: an append
-   * adds one JSONL line, a remove rewrites the queue without that id, and a list
-   * reads it back. None of them starts or wakes a run, so all three are `fast`.
+   * The four dream note rows are file work in the agent's own queue: an append
+   * adds one JSONL line, a remove rewrites the queue without that id, a clear
+   * rewrites it once, and a list reads it back. None of them starts or wakes a
+   * run, so all four are `fast`.
    */
   "queue.dreamNoteAppend": "fast",
   "queue.dreamNoteRemove": "fast",
+  "queue.dreamNotesClear": "fast",
   "queue.dreamNotesList": "fast",
   "queue.remove": "fast",
   "queue.resume": "normal",
@@ -360,25 +379,54 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
    * `fast`; the build's stop is observed through a later status read, not
    * through this reply.
    *
-   * The three dream rows answer by reading or rewriting the engine's own dream
+   * The rest of the index family splits by what it touches. Reads of the
+   * resolved settings, the build-knob table, the recorded device block and the
+   * stored profile list are local file reads, and pinning or selecting a profile
+   * rewrites one settings/profile record without starting anything - `fast`,
+   * like `settings.setDream`. `settings.connectRecall` merges a new source into
+   * the settings a build then runs with, `settings.deleteRecallProfile` removes
+   * stored spaces from disk, and `settings.testRecallDevice` runs the bounded
+   * calibration pass - state changes with no sample, so `normal`.
+   *
+   * The passive-recall scalars are one global settings record: the read and the
+   * patch both stay `fast` for the same reason as the other settings rows. The
+   * dry run (`settings.recallNow`) performs one bounded local search and answers
+   * a snapshot; `fast` is the honest fallback until it is measured, with a noted
+   * risk if a caller overrides `timeout_ms` above the fast ceiling.
+   *
+   * The four dream rows answer by reading or rewriting the engine's own dream
    * files: a status read assembles the switch, the live run record and the last
    * run record; the settings read and the patch touch the resolved settings
-   * store. None of them starts a run - a dream run is started by the engine's
-   * own idle/scheduled signals, not by these rows - so all three are `fast`, like
-   * the reflection rows beside them.
+   * store. None of them starts a run, so all are `fast`, like the reflection rows
+   * beside them. `settings.dreamRun` does start one, but it answers as soon as
+   * the launcher returns (`started` plus the run id) instead of awaiting the run,
+   * so it is `normal` - starting a runtime, not running one to completion.
    */
   "settings.buildRecall": "normal",
   "settings.cancelRecall": "fast",
+  "settings.connectRecall": "normal",
+  "settings.deleteRecallProfile": "normal",
   "settings.disableRecall": "fast",
+  "settings.dreamRun": "normal",
   "settings.enableRecall": "normal",
   "settings.getDream": "fast",
   "settings.getDreamStatus": "fast",
   "settings.getExperiments": "fast",
+  "settings.getRecallConfig": "fast",
+  "settings.getRecallDevice": "fast",
+  "settings.getRecallSettings": "fast",
   "settings.getRecallStatus": "fast",
   "settings.getReflection": "fast",
+  "settings.listRecallProfiles": "fast",
+  "settings.pinRecallProfile": "fast",
+  "settings.recallNow": "fast",
+  "settings.selectRecallProfile": "fast",
   "settings.setDream": "fast",
   "settings.setExperiment": "fast",
+  "settings.setRecallConfig": "fast",
+  "settings.setRecallSettings": "fast",
   "settings.setReflection": "fast",
+  "settings.testRecallDevice": "normal",
 
   /* Slash commands ----------------------------------------------------------
    * The row that carries `dream` and `reflect` (see the header): a
