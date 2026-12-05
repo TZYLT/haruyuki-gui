@@ -51,7 +51,14 @@
  * axis -- the page surface's -- and never a second one.
  */
 
-import { useId, useState, type FormEvent, type KeyboardEvent, type ReactElement } from "react";
+import {
+  useEffect,
+  useId,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactElement,
+} from "react";
 
 import { Button, EmptyState, ErrorState, Input, Skeleton } from "../../components/index.js";
 import { PageSurface } from "../PageSurface.js";
@@ -59,6 +66,7 @@ import { SEARCH_MESSAGE_KEYS } from "./copy.js";
 import type { SearchTranslate } from "./copy.js";
 import { groupSearchHits } from "./grouping.js";
 import type {
+  SearchPageAgentChoices,
   SearchPageBodyProps,
   SearchPageHit,
   SearchPageReading,
@@ -105,6 +113,140 @@ function SearchNotes({
 }
 
 /**
+ * Say which agents a multi-agent search actually covered.
+ *
+ * A fan-out can be answered by some agents and refused by others. Drawing the
+ * rows without this note would present a partial answer as the whole one, so the
+ * agents that answered and the agents that did not are always both named when the
+ * reading carries coverage. The host's sentence for a failed agent is drawn
+ * verbatim, like every other failure in this family.
+ *
+ * @param props the reading and the translator
+ * @returns the coverage region, or `null` when the search covered no set
+ */
+function SearchCoverageNotes({
+  reading,
+  t,
+}: {
+  readonly reading: SearchPageReading;
+  readonly t: SearchTranslate;
+}): ReactElement | null {
+  const coverage = reading.coverage;
+
+  if (coverage === undefined) return null;
+
+  return (
+    <div className="hz-search__notes" data-testid="search-coverage">
+      {coverage.answered.length === 0 ? null : (
+        <p className="hz-search__note" role="status">
+          {t(SEARCH_MESSAGE_KEYS.coverageAnswered, { agents: coverage.answered.join(", ") })}
+        </p>
+      )}
+      {coverage.failed.map((failure) => (
+        <p key={failure.agentId} className="hz-search__note" role="status">
+          {t(SEARCH_MESSAGE_KEYS.coverageFailed, {
+            agentId: failure.agentId,
+            reason: failure.message,
+          })}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The restricted-set control: the agents a widening could cover, and the one
+ * explicit request that may change the applied scope.
+ *
+ * The body offers no way to widen by itself. Pressing apply hands the reader's
+ * whole selection to the host, which asks the reader to confirm a sentence
+ * naming every agent before anything changes; a cancel changes nothing. The
+ * checkboxes are a draft: they are seeded from the applied set when a listing
+ * arrives and dropped when a new listing is requested, so they never mix two
+ * listings.
+ *
+ * @param props the host's listing view, the translator and the two requests
+ * @returns the control, or `null` when this build cannot ask for a set
+ */
+function SearchScopeControl({
+  choices,
+  t,
+  onLoadAgents,
+  onChooseAgents,
+}: {
+  readonly choices: SearchPageAgentChoices;
+  readonly t: SearchTranslate;
+  readonly onLoadAgents: (() => void) | undefined;
+  readonly onChooseAgents: ((agentIds: readonly string[]) => void) | undefined;
+}): ReactElement {
+  const [draft, setDraft] = useState<readonly string[] | null>(null);
+
+  // A new listing is a new set of rows, so any draft from the previous one is
+  // dropped rather than carried over to agents it may never have named.
+  useEffect(() => {
+    if (choices.status !== "listed") setDraft(null);
+  }, [choices.status]);
+
+  const selected = draft ?? choices.selected;
+
+  /**
+   * Add or remove one agent from the draft selection.
+   *
+   * @param agentId the agent the reader toggled
+   */
+  const toggle = (agentId: string): void => {
+    setDraft(
+      selected.includes(agentId) ? selected.filter((id) => id !== agentId) : [...selected, agentId],
+    );
+  };
+
+  return (
+    <section className="hz-search__scope-control" aria-label={t(SEARCH_MESSAGE_KEYS.scopeTitle)}>
+      <h2 className="hz-search__subheading">{t(SEARCH_MESSAGE_KEYS.scopeTitle)}</h2>
+      {choices.status === "idle" && onLoadAgents !== undefined ? (
+        <Button onClick={onLoadAgents}>{t(SEARCH_MESSAGE_KEYS.scopeChoose)}</Button>
+      ) : null}
+      {choices.status === "loading" ? (
+        <p className="hz-search__status">{t(SEARCH_MESSAGE_KEYS.scopeLoading)}</p>
+      ) : null}
+      {choices.status === "listed" ? (
+        <>
+          <ul className="hz-search__agents">
+            {choices.agents.map((agent) => (
+              <li key={agent.id} className="hz-search__agent-choice">
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={selected.includes(agent.id)}
+                    onChange={() => {
+                      toggle(agent.id);
+                    }}
+                  />
+                  {agent.name} <span className="hz-search__note">{agent.id}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <Button
+            onClick={() => {
+              onChooseAgents?.(selected);
+            }}
+            {...(selected.length === 0 || onChooseAgents === undefined ? { disabled: true } : {})}
+          >
+            {t(SEARCH_MESSAGE_KEYS.scopeApply)}
+          </Button>
+        </>
+      ) : null}
+      {choices.message === null ? null : (
+        <p className="hz-search__note" role="status">
+          {choices.message}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
  * Activate one result row from the keyboard.
  *
  * Enter and Space are the two keys a reader presses on a focused row. Space has
@@ -137,11 +279,13 @@ function SearchResults({
   reading,
   t,
   allAgents,
+  restricted,
   onOpenHit,
 }: {
   readonly reading: SearchPageReading;
   readonly t: SearchTranslate;
   readonly allAgents: boolean;
+  readonly restricted: boolean;
   readonly onOpenHit: ((hit: SearchPageHit) => void) | undefined;
 }): ReactElement {
   if (reading.hits.length === 0) {
@@ -152,7 +296,9 @@ function SearchResults({
         description={
           allAgents
             ? t(SEARCH_MESSAGE_KEYS.emptyDescriptionAllAgents)
-            : t(SEARCH_MESSAGE_KEYS.emptyDescriptionAgent)
+            : restricted
+              ? t(SEARCH_MESSAGE_KEYS.emptyDescriptionAgents)
+              : t(SEARCH_MESSAGE_KEYS.emptyDescriptionAgent)
         }
       />
     );
@@ -238,12 +384,14 @@ function SearchStateBody({
   state,
   t,
   allAgents,
+  restricted,
   onRetry,
   onOpenHit,
 }: {
   readonly state: SearchPageState;
   readonly t: SearchTranslate;
   readonly allAgents: boolean;
+  readonly restricted: boolean;
   readonly onRetry: (() => void) | undefined;
   readonly onOpenHit: ((hit: SearchPageHit) => void) | undefined;
 }): ReactElement {
@@ -276,8 +424,10 @@ function SearchStateBody({
             reading={state.reading}
             t={t}
             allAgents={allAgents}
+            restricted={restricted}
             onOpenHit={onOpenHit}
           />
+          <SearchCoverageNotes reading={state.reading} t={t} />
           <SearchNotes reading={state.reading} t={t} />
         </>
       );
@@ -312,6 +462,9 @@ export function SearchPageBody({
   t,
   state,
   allAgents = false,
+  agentChoices,
+  onLoadAgents,
+  onChooseAgents,
   onSearch,
   onRetry,
   onOpenHit,
@@ -322,6 +475,31 @@ export function SearchPageBody({
   // The draft is the component's own, and nothing below ever clears it: a
   // failed search must keep the words the reader already typed.
   const [draft, setDraft] = useState("");
+
+  /**
+   * The agents the applied scope covers, when it is a chosen set rather than the
+   * panel's own single agent.
+   *
+   * Two sources, in order: the set the host confirmed for this document, and --
+   * on a document that has not been told yet -- the requested set a settled
+   * multi-agent reading states. Neither is inferred: an empty list means the
+   * default single-agent scope, which is what the existing sentence describes.
+   *
+   * @returns the covered agent ids, in the host's order
+   */
+  function restrictedAgents(): readonly string[] {
+    if (agentChoices !== undefined && agentChoices.selected.length > 0) {
+      return agentChoices.selected;
+    }
+
+    if (state.kind === "results" && state.reading.coverage !== undefined) {
+      return state.reading.coverage.requested;
+    }
+
+    return [];
+  }
+
+  const covered = restrictedAgents();
 
   /**
    * Submit the field through the injected action.
@@ -356,8 +534,20 @@ export function SearchPageBody({
       {/* The scope is stated in text, always. A widened search that only lived
           in a prop would be a search the reader cannot tell from a narrow one. */}
       <p className="hz-search__scope" data-all-agents={allAgents ? "true" : "false"}>
-        {allAgents ? t(SEARCH_MESSAGE_KEYS.scopeAllAgents) : t(SEARCH_MESSAGE_KEYS.scopeAgent)}
+        {allAgents
+          ? t(SEARCH_MESSAGE_KEYS.scopeAllAgents)
+          : covered.length > 0
+            ? t(SEARCH_MESSAGE_KEYS.scopeRestricted, { agents: covered.join(", ") })
+            : t(SEARCH_MESSAGE_KEYS.scopeAgent)}
       </p>
+      {agentChoices === undefined ? null : (
+        <SearchScopeControl
+          choices={agentChoices}
+          t={t}
+          onLoadAgents={onLoadAgents}
+          onChooseAgents={onChooseAgents}
+        />
+      )}
     </div>
   );
 
@@ -372,6 +562,7 @@ export function SearchPageBody({
           state={state}
           t={t}
           allAgents={allAgents}
+          restricted={covered.length > 0}
           onRetry={onRetry}
           onOpenHit={onOpenHit}
         />

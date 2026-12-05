@@ -202,6 +202,31 @@ export const SEARCH_CSS = `
   overflow-wrap: anywhere;
 }
 
+.hz-search__scope-control {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-width: var(--ui-space-0);
+}
+
+.hz-search__agents {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  margin: var(--ui-space-0);
+  padding: var(--ui-space-0);
+  list-style: none;
+  min-width: var(--ui-space-0);
+}
+
+.hz-search__agent-choice {
+  color: var(--ui-color-neutral-1);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+  overflow-wrap: anywhere;
+}
+
 .hz-search__notes {
   display: flex;
   flex-direction: column;

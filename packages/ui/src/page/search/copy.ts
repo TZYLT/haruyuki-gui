@@ -13,8 +13,9 @@
  *
  * The keys follow the catalogue's own grammar (a closed namespace, then two to
  * four lowerCamelCase segments) so the wiring change can copy them into `en` and
- * `zh-CN` without renaming. `page.search.title` already exists in both
- * catalogues; the rest are added when the page is registered.
+ * `zh-CN` without renaming. Every key below is declared in both catalogues; a
+ * host that mounts the body with its own translator is what makes the copy
+ * reachable.
  *
  * ## Why the key list is a value
  *
@@ -38,6 +39,20 @@ export const SEARCH_MESSAGE_KEYS = Object.freeze({
   scopeAgent: "page.search.scopeAgent",
   /** Scope sentence when the caller explicitly widened to every agent. */
   scopeAllAgents: "page.search.scopeAllAgents",
+  /** Scope sentence when a reader-confirmed restricted set is applied, `{agents}` named. */
+  scopeRestricted: "page.search.scopeRestricted",
+  /** Visible heading of the restricted-set control. */
+  scopeTitle: "page.search.scopeTitle",
+  /** Button that asks the host for the agents a widening could cover. */
+  scopeChoose: "page.search.scopeChoose",
+  /** Sentence shown while the host reads the agent listing. */
+  scopeLoading: "page.search.scopeLoading",
+  /** Button that asks the host to apply the selected agents. */
+  scopeApply: "page.search.scopeApply",
+  /** Sentence naming every agent a partial result actually covered, `{agents}`. */
+  coverageAnswered: "page.search.coverageAnswered",
+  /** Sentence for one agent a search could not read, `{agentId}` and `{reason}`. */
+  coverageFailed: "page.search.coverageFailed",
   /** Empty-state heading before the first search. */
   idleTitle: "page.search.idleTitle",
   /** One sentence saying how to start a search. */
@@ -61,6 +76,8 @@ export const SEARCH_MESSAGE_KEYS = Object.freeze({
   emptyTitle: "page.search.emptyTitle",
   /** Empty-state description when only this agent was searched. */
   emptyDescriptionAgent: "page.search.emptyDescriptionAgent",
+  /** Empty-state description when a chosen agent set was searched. */
+  emptyDescriptionAgents: "page.search.emptyDescriptionAgents",
   /** Empty-state description when every agent was searched. */
   emptyDescriptionAllAgents: "page.search.emptyDescriptionAllAgents",
   /** Sentence reporting the visibility-filtered count, `{count}` interpolated. */

@@ -188,7 +188,11 @@ export {
 export {
   SearchPageBody,
   type SearchMessageKey,
+  type SearchPageAgentChoices,
+  type SearchPageAgentOption,
   type SearchPageBodyProps,
+  type SearchPageCoverage,
+  type SearchPageCoverageFailure,
   type SearchPageFailure,
   type SearchPageFailureKind,
   type SearchPageHit,

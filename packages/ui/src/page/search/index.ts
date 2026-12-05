@@ -23,7 +23,11 @@ export {
   type SearchConversationGroup,
 } from "./grouping.js";
 export type {
+  SearchPageAgentChoices,
+  SearchPageAgentOption,
   SearchPageBodyProps,
+  SearchPageCoverage,
+  SearchPageCoverageFailure,
   SearchPageFailure,
   SearchPageFailureKind,
   SearchPageHit,

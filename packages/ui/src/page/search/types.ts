@@ -46,6 +46,32 @@ export interface SearchPageHit {
   readonly snippet: string;
 }
 
+/** One agent a multi-agent search could not read, and the host's account of why. */
+export interface SearchPageCoverageFailure {
+  /** The agent that did not answer, in the engine's own id. */
+  readonly agentId: string;
+  /** The host's sentence for that agent; drawn verbatim. */
+  readonly message: string;
+}
+
+/**
+ * Which agents a multi-agent search actually covered.
+ *
+ * A search that names several agents can be answered by some of them and refused
+ * by others. The reading still carries the rows that were produced, and this
+ * record travels beside them so the page can say which agents answered and which
+ * did not: presenting a partial reading as the whole answer is the one thing a
+ * fan-out must never do.
+ */
+export interface SearchPageCoverage {
+  /** Every agent the query was sent for, in the applied scope's order. */
+  readonly requested: readonly string[];
+  /** The agents whose search returned a reading, in request order. */
+  readonly answered: readonly string[];
+  /** The agents whose search failed, with the host's sentence for each. */
+  readonly failed: readonly SearchPageCoverageFailure[];
+}
+
 /** One successful search, in the shape the body draws. */
 export interface SearchPageReading {
   /** Hits that passed the host's visibility re-check, in the engine's order. */
@@ -59,6 +85,14 @@ export interface SearchPageReading {
    * silent subtraction is the same lie as a silent filter.
    */
   readonly unattributed: number;
+  /**
+   * Which agents actually answered, when the search covered more than one.
+   *
+   * Absent for a single-agent search: there is nothing to compare, and a
+   * coverage line naming one agent would repeat the scope sentence. Present
+   * whenever the host ran one query per agent and merged the answers.
+   */
+  readonly coverage?: SearchPageCoverage;
 }
 
 /** Why a search did not produce a reading. */
@@ -109,6 +143,46 @@ export interface SearchPageRequest {
   readonly allAgents: boolean;
 }
 
+/**
+ * One agent a restricted widening may cover.
+ *
+ * The rows come from the host's own listing of the engine home in force, never
+ * from anything the page saw earlier, so a selector can only offer agents this
+ * window was able to prove it may search.
+ */
+export interface SearchPageAgentOption {
+  /** The engine's id for the agent; the identity a chosen set names. */
+  readonly id: string;
+  /** The engine's display name, falling back to the id when it named none. */
+  readonly name: string;
+  /** The agent's own description, when the engine reported one. */
+  readonly description?: string;
+}
+
+/**
+ * The restricted-set control's view, as the host reported it.
+ *
+ * `status` is the whole state machine a reader meets: no list was asked for yet,
+ * the host is reading one, the list is on screen, or it cannot be produced. The
+ * host's sentences travel in `message` and are drawn verbatim, like every other
+ * failure in this family -- the page never invents a reason.
+ */
+export interface SearchPageAgentChoices {
+  /** Where the selector is in its own small lifecycle. */
+  readonly status: "idle" | "loading" | "listed" | "unavailable";
+  /** The host-verified agents a widening could cover; empty until `listed`. */
+  readonly agents: readonly SearchPageAgentOption[];
+  /**
+   * The restricted set currently applied, in the host's order.
+   *
+   * Empty when the applied scope is the single agent this panel was opened for:
+   * a chosen set is only ever what the host confirmed, never a page-side guess.
+   */
+  readonly selected: readonly string[];
+  /** The host's sentence for an unavailable list or a refused change. */
+  readonly message: string | null;
+}
+
 /** Props of the shared search body. */
 export interface SearchPageBodyProps {
   /** Injected translator. No sentence is typed into the component itself. */
@@ -123,6 +197,26 @@ export interface SearchPageBodyProps {
    * visible text, and passes the same value into every request.
    */
   readonly allAgents?: boolean;
+  /**
+   * The restricted-set control's state, when this host can widen to a set.
+   *
+   * Omitted means the build has no such control and the body draws exactly what
+   * it drew before this prop existed. The body lists only what it is handed:
+   * every agent shown here was verified by the host, and pressing apply only
+   * *requests* the set -- the host confirms it with the reader before anything
+   * changes.
+   */
+  readonly agentChoices?: SearchPageAgentChoices;
+  /** Ask the host for the agents a restricted widening could cover. */
+  readonly onLoadAgents?: () => void;
+  /**
+   * Ask the host to widen the applied scope to the named agents.
+   *
+   * The full selection is passed every time, so the host can name every agent in
+   * its confirmation. Nothing changes until the reader confirms there; a
+   * cancel is not a partial change.
+   */
+  readonly onChooseAgents?: (agentIds: readonly string[]) => void;
   /** Called when the reader submits a non-blank query. */
   readonly onSearch: (request: SearchPageRequest) => void;
   /** Retry the failed search, when the host can offer one. */
