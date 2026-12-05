@@ -67,6 +67,28 @@ export type MemoryEncoding = "utf8" | "base64";
 export const MEMORY_TRANSPORT_CHANNEL = "bridge:control.memory.run" as const;
 
 /** The operations this transport can ask for, in the route's vocabulary. */
+/**
+ * The store-lifecycle operations the same channel answers.
+ *
+ * `plan-reset` is a read; the write verbs are refused locally unless the caller
+ * confirmed them, exactly like a file write.
+ */
+export const MEMORY_LIFECYCLE_TRANSPORT_OPERATIONS = [
+  "enable",
+  "disable",
+  "sync",
+  "plan-reset",
+  "reset",
+  "remote-status",
+  "remote-set",
+  "remote-unset",
+  "remote-push",
+] as const;
+
+/** One lifecycle operation from {@link MEMORY_LIFECYCLE_TRANSPORT_OPERATIONS}. */
+export type MemoryLifecycleTransportOperation =
+  (typeof MEMORY_LIFECYCLE_TRANSPORT_OPERATIONS)[number];
+
 export const MEMORY_TRANSPORT_OPERATIONS = [
   "list",
   "read",
@@ -170,6 +192,14 @@ export const MEMORY_TRANSPORT_FAILURE_CODES = [
   "transport-failed",
   /** The pane moved while the operation was out; the answer is not delivered. */
   "stale",
+  /** This build has no store-lifecycle route mounted. */
+  "unsupported",
+  /** The host could not copy the store before a reset; nothing was reset. */
+  "backup-failed",
+  /** The pre-reset copy exists but could not be read back; nothing was reset. */
+  "backup-unreadable",
+  /** The store changed after the reset was confirmed; nothing was reset. */
+  "target-changed",
 ] as const;
 
 /** One code from {@link MEMORY_TRANSPORT_FAILURE_CODES}. */
@@ -220,7 +250,54 @@ export interface MemoryTransport {
   history(request?: MemoryHistoryTransportRequest): Promise<MemoryTransportReply<"history">>;
   /** Read one file at one revision. Never rejects for a foreseeable failure. */
   fileAtRef(request: MemoryFileAtRefTransportRequest): Promise<MemoryTransportReply<"file-at-ref">>;
+  /**
+   * Enable the agent's memory store.
+   *
+   * Optional: a transport mounted for the file tree alone leaves every lifecycle
+   * verb absent, and the page then draws no lifecycle section rather than a
+   * control that cannot work.
+   */
+  enable?: () => Promise<MemoryLifecycleTransportReply>;
+  /** Disable the agent's memory store; refused locally unless confirmed. */
+  disable?: (confirm: boolean) => Promise<MemoryLifecycleTransportReply>;
+  /** Validate or create the agent's memory repository. */
+  sync?: () => Promise<MemoryLifecycleTransportReply>;
+  /** Read what a reset would replace; changes nothing. */
+  planReset?: () => Promise<MemoryResetPlanTransportReply>;
+  /** Replace the store after a verified backup; refused locally unless confirmed. */
+  reset?: (
+    plan: Record<string, unknown>,
+    confirm: boolean,
+  ) => Promise<MemoryLifecycleTransportReply>;
+  /** Read the configured remote from the engine. */
+  remoteStatus?: () => Promise<MemoryLifecycleTransportReply>;
+  /** Store a remote URL; refused locally unless confirmed. */
+  remoteSet?: (url: string, confirm: boolean) => Promise<MemoryLifecycleTransportReply>;
+  /** Clear the stored remote; refused locally unless confirmed. */
+  remoteUnset?: (confirm: boolean) => Promise<MemoryLifecycleTransportReply>;
+  /** Push once to the configured remote; refused locally unless confirmed. */
+  remotePush?: (confirm: boolean) => Promise<MemoryLifecycleTransportReply>;
 }
+
+/**
+ * One lifecycle answer: the facts the engine reported, or a refusal.
+ *
+ * `outcome` is forwarded as an unread record; the renderer's lifecycle mapper
+ * decodes it into the page's own facts, so a shape this surface cannot prove is
+ * `unreadable-answer` rather than a guess.
+ */
+export type MemoryLifecycleTransportReply =
+  | {
+      readonly ok: true;
+      readonly operation: MemoryLifecycleTransportOperation;
+      readonly outcome: Record<string, unknown>;
+    }
+  | MemoryTransportFailure;
+
+/** One reset-plan answer, which changes nothing. */
+export type MemoryResetPlanTransportReply =
+  | { readonly ok: true; readonly operation: "plan-reset"; readonly plan: Record<string, unknown> }
+  | MemoryTransportFailure;
 
 /** @param value any value @returns whether it is a plain record */
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -316,6 +393,86 @@ export function createMemoryTransport(options: MemoryTransportOptions): MemoryTr
    * @param logCode the code to log when the answer is unreadable
    * @returns the reply, never a rejection
    */
+  /**
+   * Send one lifecycle payload and classify what came back.
+   *
+   * @param payload the request, claim included
+   * @param operation the lifecycle operation it asks for
+   * @param logCode the code to log when the answer is unreadable
+   * @returns the reply, never a rejection
+   */
+  async function sendLifecycle(
+    payload: Record<string, unknown>,
+    operation: MemoryLifecycleTransportOperation,
+    logCode: string,
+  ): Promise<MemoryLifecycleTransportReply> {
+    const bridge = options.bridge;
+
+    if (bridge === null) {
+      log("memory.bridge-missing");
+
+      return failure("transport-failed", UNREACHABLE_TEXT);
+    }
+
+    let raw: unknown;
+
+    try {
+      raw = await bridge.invoke(MEMORY_TRANSPORT_CHANNEL, payload);
+    } catch {
+      log("memory.invoke-rejected");
+
+      return failure("transport-failed", UNREACHABLE_TEXT);
+    }
+
+    return readLifecycleReply(raw, operation, log, logCode);
+  }
+
+  /**
+   * Send one reset-plan payload; the answer carries a plan, not an outcome.
+   *
+   * @param payload the request, claim included
+   * @returns the reply, never a rejection
+   */
+  async function sendPlan(
+    payload: Record<string, unknown>,
+  ): Promise<MemoryResetPlanTransportReply> {
+    const bridge = options.bridge;
+
+    if (bridge === null) {
+      log("memory.bridge-missing");
+
+      return failure("transport-failed", UNREACHABLE_TEXT);
+    }
+
+    let raw: unknown;
+
+    try {
+      raw = await bridge.invoke(MEMORY_TRANSPORT_CHANNEL, payload);
+    } catch {
+      log("memory.invoke-rejected");
+
+      return failure("transport-failed", UNREACHABLE_TEXT);
+    }
+
+    if (!isRecord(raw) || typeof raw["ok"] !== "boolean") {
+      log("memory.lifecycle.plan.unreadable-answer");
+
+      return failure("unreadable-answer", UNREADABLE_TEXT);
+    }
+
+    if (!raw["ok"]) {
+      return readFailure(raw) ?? failure("unreadable-answer", UNREADABLE_TEXT);
+    }
+
+    if (raw["operation"] !== "plan-reset" || !isRecord(raw["plan"])) {
+      log("memory.lifecycle.plan.unreadable-answer");
+
+      return failure("unreadable-answer", UNREADABLE_TEXT);
+    }
+
+    return { ok: true, operation: "plan-reset", plan: raw["plan"] };
+  }
+
   async function send<Operation extends MemoryOperation>(
     payload: Record<string, unknown>,
     operation: Operation,
@@ -449,5 +606,143 @@ export function createMemoryTransport(options: MemoryTransportOptions): MemoryTr
         "memory.file-at-ref.unreadable-answer",
       );
     },
+
+    async enable() {
+      return sendLifecycle(
+        { operation: "enable", claim: options.claim },
+        "enable",
+        "memory.lifecycle.enable.unreadable-answer",
+      );
+    },
+
+    async disable(confirm) {
+      if (confirm !== true) {
+        log("memory.lifecycle.disable.not-confirmed");
+
+        return failure("not-confirmed", NOT_CONFIRMED_TEXT);
+      }
+
+      return sendLifecycle(
+        { operation: "disable", claim: options.claim, confirm: true },
+        "disable",
+        "memory.lifecycle.disable.unreadable-answer",
+      );
+    },
+
+    async sync() {
+      return sendLifecycle(
+        { operation: "sync", claim: options.claim },
+        "sync",
+        "memory.lifecycle.sync.unreadable-answer",
+      );
+    },
+
+    async planReset() {
+      return sendPlan({ operation: "plan-reset", claim: options.claim });
+    },
+
+    async reset(plan, confirm) {
+      if (confirm !== true) {
+        log("memory.lifecycle.reset.not-confirmed");
+
+        return failure("not-confirmed", NOT_CONFIRMED_TEXT);
+      }
+
+      return sendLifecycle(
+        { operation: "reset", claim: options.claim, confirm: true, plan },
+        "reset",
+        "memory.lifecycle.reset.unreadable-answer",
+      );
+    },
+
+    async remoteStatus() {
+      return sendLifecycle(
+        { operation: "remote-status", claim: options.claim },
+        "remote-status",
+        "memory.lifecycle.remote-status.unreadable-answer",
+      );
+    },
+
+    async remoteSet(url, confirm) {
+      if (confirm !== true) {
+        log("memory.lifecycle.remote-set.not-confirmed");
+
+        return failure("not-confirmed", NOT_CONFIRMED_TEXT);
+      }
+
+      return sendLifecycle(
+        { operation: "remote-set", claim: options.claim, confirm: true, url },
+        "remote-set",
+        "memory.lifecycle.remote-set.unreadable-answer",
+      );
+    },
+
+    async remoteUnset(confirm) {
+      if (confirm !== true) {
+        log("memory.lifecycle.remote-unset.not-confirmed");
+
+        return failure("not-confirmed", NOT_CONFIRMED_TEXT);
+      }
+
+      return sendLifecycle(
+        { operation: "remote-unset", claim: options.claim, confirm: true },
+        "remote-unset",
+        "memory.lifecycle.remote-unset.unreadable-answer",
+      );
+    },
+
+    async remotePush(confirm) {
+      if (confirm !== true) {
+        log("memory.lifecycle.remote-push.not-confirmed");
+
+        return failure("not-confirmed", NOT_CONFIRMED_TEXT);
+      }
+
+      return sendLifecycle(
+        { operation: "remote-push", claim: options.claim, confirm: true },
+        "remote-push",
+        "memory.lifecycle.remote-push.unreadable-answer",
+      );
+    },
   };
+}
+
+/**
+ * Read one lifecycle answer.
+ *
+ * A lifecycle success carries the operation name and the facts it reported; a
+ * reply shaped like a file reading is not one of them, so it is unreadable rather
+ * than drawn as a store state.
+ *
+ * @param value what `invoke` returned
+ * @param operation the operation this call asked for
+ * @param log the diagnostic sink
+ * @param logCode the code to log when the answer is unreadable
+ * @returns the reply
+ */
+function readLifecycleReply(
+  value: unknown,
+  operation: MemoryLifecycleTransportOperation,
+  log: (code: string) => void,
+  logCode: string,
+): MemoryLifecycleTransportReply {
+  if (!isRecord(value) || typeof value["ok"] !== "boolean") {
+    log(logCode);
+
+    return failure("unreadable-answer", UNREADABLE_TEXT);
+  }
+
+  if (!value["ok"]) {
+    return readFailure(value) ?? failure("unreadable-answer", UNREADABLE_TEXT);
+  }
+
+  const outcome = value["outcome"];
+
+  if (value["operation"] !== operation || !isRecord(outcome)) {
+    log(logCode);
+
+    return failure("unreadable-answer", UNREADABLE_TEXT);
+  }
+
+  return { ok: true, operation, outcome };
 }

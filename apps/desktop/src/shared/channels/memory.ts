@@ -27,6 +27,28 @@
  * added on one side cannot be handed to the other silently.
  */
 
+/**
+ * The store-lifecycle operations the route answers beside the file tree.
+ *
+ * `plan-reset` is a read: it states what a reset would replace without creating
+ * anything. The write verbs beside it are confirmed by the page before they are
+ * sent, exactly like a file write.
+ */
+export const MEMORY_LIFECYCLE_OPERATIONS = [
+  "enable",
+  "disable",
+  "sync",
+  "plan-reset",
+  "reset",
+  "remote-status",
+  "remote-set",
+  "remote-unset",
+  "remote-push",
+] as const;
+
+/** One lifecycle operation from {@link MEMORY_LIFECYCLE_OPERATIONS}. */
+export type MemoryLifecycleOperation = (typeof MEMORY_LIFECYCLE_OPERATIONS)[number];
+
 /** The six operations the route answers, as the page spells them. */
 export const MEMORY_RUN_OPERATIONS = [
   "list",
@@ -35,6 +57,7 @@ export const MEMORY_RUN_OPERATIONS = [
   "delete",
   "history",
   "file-at-ref",
+  ...MEMORY_LIFECYCLE_OPERATIONS,
 ] as const;
 
 /** One operation from {@link MEMORY_RUN_OPERATIONS}. */
@@ -101,7 +124,16 @@ export type MemoryRunPayload =
       readonly operation: "file-at-ref";
       readonly path: string;
       readonly ref: string;
-    });
+    })
+  | (MemoryRunBase & { readonly operation: "enable" })
+  | (MemoryRunBase & { readonly operation: "disable" })
+  | (MemoryRunBase & { readonly operation: "sync" })
+  | (MemoryRunBase & { readonly operation: "plan-reset" })
+  | (MemoryRunBase & { readonly operation: "reset" })
+  | (MemoryRunBase & { readonly operation: "remote-status" })
+  | (MemoryRunBase & { readonly operation: "remote-set"; readonly url: string })
+  | (MemoryRunBase & { readonly operation: "remote-unset" })
+  | (MemoryRunBase & { readonly operation: "remote-push" });
 
 /* ------------------------------------------------------------------------- */
 /* What the page gets back                                                   */
@@ -161,6 +193,95 @@ export interface MemoryDeleteRunReceipt {
   readonly commitSha: string | null;
 }
 
+/* What a lifecycle request reported ------------------------------------- */
+
+/** A feature that stops working while the agent's memory store is off. */
+export interface MemoryLifecycleFeatureRunFact {
+  readonly feature: "reflection" | "memory_sync";
+  readonly reason: string;
+}
+
+/**
+ * The facts one settled lifecycle request reported.
+ *
+ * Each arm is what the engine answered, not what the page hoped: a disable says
+ * what was kept, a reset names both backup paths, a push reports its attempt
+ * separately from the request's own success.
+ */
+export type MemoryLifecycleRunOutcome =
+  | { readonly kind: "enabled"; readonly memoryDirectory: string | null }
+  | {
+      readonly kind: "disabled";
+      readonly memoryDirectory: string | null;
+      readonly filesKept: number;
+      readonly gitHistoryKept: boolean;
+      readonly commitsKept: number | null;
+      readonly unavailable: readonly MemoryLifecycleFeatureRunFact[];
+    }
+  | {
+      readonly kind: "synced";
+      readonly memoryDirectory: string | null;
+      readonly repoPresent: boolean;
+      readonly initialized: boolean;
+      readonly head: string | null;
+      readonly branch: string | null;
+      readonly dirtyFiles: number;
+      readonly commits: number;
+      readonly problems: readonly string[];
+    }
+  | {
+      readonly kind: "reset";
+      readonly memoryDirectory: string | null;
+      readonly backupPath: string | null;
+      readonly filesRemoved: number;
+      readonly initialized: boolean;
+      readonly engineBackupPath: string | null;
+      readonly filesCopied: number;
+    }
+  | {
+      readonly kind: "remote";
+      readonly configured: boolean;
+      readonly url: string | null;
+      readonly pushLog: string;
+      readonly repoPresent: boolean;
+    }
+  | { readonly kind: "remote-set"; readonly url: string | null }
+  | {
+      readonly kind: "remote-unset";
+      readonly cleared: boolean;
+      readonly previousUrl: string | null;
+    }
+  | {
+      readonly kind: "remote-push";
+      readonly ok: boolean;
+      readonly branch: string | null;
+      readonly url: string | null;
+      readonly output: string;
+    };
+
+/** One settled lifecycle request: the facts it reported. */
+export interface MemoryLifecycleRunSuccess {
+  readonly ok: true;
+  readonly operation: MemoryLifecycleOperation;
+  readonly outcome: MemoryLifecycleRunOutcome;
+}
+
+/** What a reset confirmation is decided from; read-only facts only. */
+export interface MemoryResetRunPlan {
+  readonly agentId: string;
+  readonly repoPresent: boolean;
+  readonly files: number | null;
+  readonly storeEnabled: boolean | null;
+  readonly backupRoot: string;
+}
+
+/** One plan answer, which changes nothing. */
+export interface MemoryResetPlanRunSuccess {
+  readonly ok: true;
+  readonly operation: "plan-reset";
+  readonly plan: MemoryResetRunPlan;
+}
+
 /** One successful answer, per operation. */
 export type MemoryRunSuccess =
   | { readonly ok: true; readonly operation: "list"; readonly reading: MemoryListRunReading }
@@ -206,6 +327,14 @@ export const MEMORY_RUN_FAILURE_CODES = [
   "transport-failed",
   /** The pane moved while the operation was out; the answer is not delivered. */
   "stale",
+  /** This build has no store-lifecycle route mounted. */
+  "unsupported",
+  /** The host could not copy the store before a reset; nothing was reset. */
+  "backup-failed",
+  /** The pre-reset copy exists but could not be read back; nothing was reset. */
+  "backup-unreadable",
+  /** The store changed after the reset was confirmed; nothing was reset. */
+  "target-changed",
 ] as const;
 
 /** One failure code from {@link MEMORY_RUN_FAILURE_CODES}. */
@@ -226,8 +355,15 @@ export interface MemoryRunFailureReply {
   readonly engineText: string | null;
 }
 
-/** One answer: the reading for the operation that was asked, or a refusal. */
-export type MemoryRunReply = MemoryRunSuccess | MemoryRunFailureReply;
+/**
+ * One answer: the reading for the operation that was asked, or a refusal.
+ *
+ * A lifecycle operation answers with its own facts; a `plan-reset` answers the
+ * plan a confirmation states. Neither is a file reading, which is why they are
+ * separate arms rather than optional members of one.
+ */
+export type MemoryRunReply =
+  MemoryRunSuccess | MemoryLifecycleRunSuccess | MemoryResetPlanRunSuccess | MemoryRunFailureReply;
 
 /** The runtime-declared memory route. */
 export const MEMORY_RUN_CHANNEL = "bridge:control.memory.run";

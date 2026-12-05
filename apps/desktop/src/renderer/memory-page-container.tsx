@@ -51,9 +51,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 
-import { MemoryPage, memoryScopeKeyOf } from "@haruyuki/ui";
+import { MemoryPage, memoryLifecycleFactsOf, memoryScopeKeyOf } from "@haruyuki/ui";
 import type {
   MemoryAck,
+  MemoryLifecycleFacts,
   MemoryLink,
   MemoryPageInjection,
   MemoryReadActions,
@@ -61,6 +62,7 @@ import type {
   MemoryTranslator,
   MemoryWriteActions,
 } from "@haruyuki/ui";
+import { memoryLifecycleActionsOf } from "./memory-lifecycle-actions.js";
 import {
   fileStateOf,
   hasReadings,
@@ -474,6 +476,39 @@ export function useMemoryPageController(options: MemoryPageContainerOptions): Me
     [saveFile, deleteFile],
   );
 
+  const lifecycle = useMemo(() => memoryLifecycleActionsOf(transport), [transport]);
+  const [lifecycleFacts, setLifecycleFacts] = useState<MemoryLifecycleFacts | null>(null);
+
+  /*
+   * One remote read per scope, so the section can state the configured remote
+   * before the reader asks. It is a read: nothing is written, and a refusal
+   * simply leaves the remote unstated rather than inventing one.
+   */
+  useEffect(() => {
+    const remoteStatus = lifecycle?.remoteStatus;
+
+    if (!readable || remoteStatus === undefined) {
+      setLifecycleFacts(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    void (async (): Promise<void> => {
+      try {
+        const settled = await remoteStatus();
+        if (cancelled) return;
+        setLifecycleFacts(settled.ok ? memoryLifecycleFactsOf(settled.outcome, null) : null);
+      } catch {
+        if (!cancelled) setLifecycleFacts(null);
+      }
+    })();
+
+    return (): void => {
+      cancelled = true;
+    };
+  }, [scopeKey, readable, lifecycle]);
+
   const link = useMemo<MemoryLink>(
     () =>
       pane.link.status === "disconnected"
@@ -501,8 +536,12 @@ export function useMemoryPageController(options: MemoryPageContainerOptions): Me
       t,
       actions,
       writes,
+      // The store-lifecycle verbs exist only when this build's route carries
+      // them; the page draws its section only then.
+      ...(lifecycle === undefined ? {} : { lifecycle }),
+      lifecycleFacts,
     }),
-    [scope, link, state, t, actions, writes],
+    [scope, link, state, t, actions, writes, lifecycle, lifecycleFacts],
   );
 
   return { injection, readFileAtRef };

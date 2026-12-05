@@ -60,6 +60,17 @@ import {
   type MemoryWriteRequest,
   type MemoryWriteSettled,
 } from "./memory-ipc-writes.js";
+import {
+  isMemoryLifecycleOperation,
+  lifecycleRequiresConfirmation,
+  runMemoryLifecycleOperation,
+  type MemoryLifecyclePorts,
+} from "./memory-lifecycle-ipc.js";
+import type {
+  MemoryLifecycleOperation,
+  MemoryLifecycleRunOutcome,
+  MemoryResetRunPlan,
+} from "../../shared/channels/memory.js";
 
 export type {
   MemoryActionOutcome,
@@ -105,14 +116,33 @@ const MAX_COMMIT_MESSAGE_CHARS = 4096;
 /** Control characters and the drive-letter colon: not part of a relative path. */
 const PATH_INVALID_PATTERN = /[\u0000-\u001f\u007f:]/;
 
-/** The six operations the route answers, as the page spells them. */
-export const MEMORY_OPERATIONS = [
+/** The six file operations the route answers, as the page spells them. */
+export const MEMORY_FILE_OPERATIONS = [
   "list",
   "read",
   "write",
   "delete",
   "history",
   "file-at-ref",
+] as const;
+
+/** The nine store-lifecycle operations the same route answers. */
+export const MEMORY_LIFECYCLE_OPERATIONS = [
+  "enable",
+  "disable",
+  "sync",
+  "plan-reset",
+  "reset",
+  "remote-status",
+  "remote-set",
+  "remote-unset",
+  "remote-push",
+] as const;
+
+/** Every operation the route answers. */
+export const MEMORY_OPERATIONS = [
+  ...MEMORY_FILE_OPERATIONS,
+  ...MEMORY_LIFECYCLE_OPERATIONS,
 ] as const;
 
 /** One operation from {@link MEMORY_OPERATIONS}. */
@@ -140,8 +170,18 @@ interface MemoryRequestBase {
   readonly confirmed: boolean;
 }
 
+/** One decoded lifecycle request: the operation and, when it needs one, its input. */
+export interface MemoryLifecycleIpcRequest extends MemoryRequestBase {
+  readonly operation: MemoryLifecycleOperation;
+  /** The URL a `remote-set` stores. */
+  readonly url?: string;
+  /** The plan a `reset` was confirmed with. */
+  readonly plan?: unknown;
+}
+
 /** One decoded request, per operation. */
-export type MemoryIpcRequest = MemoryRequestBase & (MemoryReadRequest | MemoryWriteRequest);
+export type MemoryIpcRequest =
+  (MemoryRequestBase & (MemoryReadRequest | MemoryWriteRequest)) | MemoryLifecycleIpcRequest;
 
 /* ------------------------------------------------------------------------- */
 /* What the page gets back                                                   */
@@ -179,6 +219,14 @@ export const MEMORY_FAILURE_CODES = [
   "transport-failed",
   /** The pane moved while the operation was out; the answer is not delivered. */
   "stale",
+  /** This build has no store-lifecycle route mounted. */
+  "unsupported",
+  /** The host could not copy the store before a reset; nothing was reset. */
+  "backup-failed",
+  /** The pre-reset copy exists but could not be read back; nothing was reset. */
+  "backup-unreadable",
+  /** The store changed after the reset was confirmed; nothing was reset. */
+  "target-changed",
 ] as const;
 
 /** One failure code from {@link MEMORY_FAILURE_CODES}. */
@@ -194,8 +242,27 @@ export interface MemoryFailureReply {
   readonly engineText: string | null;
 }
 
+/** One settled lifecycle request's facts. */
+export interface MemoryLifecycleIpcSuccess {
+  readonly ok: true;
+  readonly operation: MemoryLifecycleOperation;
+  readonly outcome: MemoryLifecycleRunOutcome;
+}
+
+/** One reset plan, which changes nothing. */
+export interface MemoryResetPlanIpcSuccess {
+  readonly ok: true;
+  readonly operation: "plan-reset";
+  readonly plan: MemoryResetRunPlan;
+}
+
 /** One answer: the reading for the operation that was asked, or a refusal. */
-export type MemoryIpcReply = MemoryReadReply | MemoryWriteReply | MemoryFailureReply;
+export type MemoryIpcReply =
+  | MemoryReadReply
+  | MemoryWriteReply
+  | MemoryLifecycleIpcSuccess
+  | MemoryResetPlanIpcSuccess
+  | MemoryFailureReply;
 
 /* ------------------------------------------------------------------------- */
 /* What the process supplies                                                 */
@@ -232,6 +299,12 @@ export interface MemoryIpcDeps {
   readonly ledger: MemorySenderLedger;
   /** The shared memory action, composed by the wiring over a naming sender. */
   readonly memory: MemoryActionPorts;
+  /**
+   * The store-lifecycle functions, composed by the wiring. Absent means this
+   * build mounts none of them, and every lifecycle operation is refused rather
+   * than answered with a reading that never existed.
+   */
+  readonly lifecycle?: MemoryLifecyclePorts;
   /** Diagnostic sink; never receives a path, a body or a claim. */
   readonly log?: (code: string, detail?: Record<string, unknown>) => void;
 }
@@ -308,6 +381,31 @@ function readConfirm(raw: Record<string, unknown>): boolean | null {
 }
 
 /**
+ * Decode one lifecycle payload.
+ *
+ * A `remote-set` needs its URL as text; a `reset` carries the plan it was shown
+ * as an untrusted value, which the lifecycle half re-reads before it reaches the
+ * backup flow. Every other verb is the base members alone.
+ *
+ * @param base the claim and the confirmation flag
+ * @param operation the decoded operation
+ * @param raw the payload
+ * @returns the request, or `null` when a required member is unreadable
+ */
+function readLifecycleRequest(
+  base: MemoryRequestBase,
+  operation: MemoryLifecycleOperation,
+  raw: Record<string, unknown>,
+): MemoryLifecycleIpcRequest | null {
+  if (operation === "remote-set") {
+    const url = raw["url"];
+    return typeof url === "string" ? { ...base, operation, url } : null;
+  }
+  if (operation === "reset") return { ...base, operation, plan: raw["plan"] };
+  return { ...base, operation };
+}
+
+/**
  * Decode one renderer payload into a memory request.
  *
  * Pure and total: any object is either a request or `null`. Unknown members are
@@ -334,6 +432,11 @@ export function readMemoryIpcRequest(raw: unknown): MemoryIpcRequest | null {
   if (confirmed === null) return null;
 
   const base = { claim, confirmed };
+
+  if (isMemoryLifecycleOperation(operation)) {
+    return readLifecycleRequest(base, operation, raw);
+  }
+
   const encoding = raw["encoding"];
 
   if (encoding !== undefined && !isMemoryEncoding(encoding)) return null;
@@ -574,6 +677,14 @@ function mapFailure(code: string, message: string): MemoryFailureReply {
       return refusal("unreadable-answer", message);
     case "transport-failed":
       return refusal("transport-failed", message);
+    case "backup-failed":
+      return refusal("backup-failed", "the backup before the reset could not be created", message);
+    case "backup-unreadable":
+      return refusal("backup-unreadable", "the backup could not be read back", message);
+    case "target-changed":
+      return refusal("target-changed", "the memory store changed after the confirmation");
+    case "unsupported":
+      return refusal("unsupported", message);
     case "TIMEOUT":
       return refusal("timeout", message);
     case "NOT_CONNECTED":
@@ -621,6 +732,21 @@ async function runOperation(
   binding: VerifiedPane,
 ): Promise<MemoryIpcReply> {
   try {
+    if (isLifecycleRequest(request)) {
+      if (deps.lifecycle === undefined) {
+        return refusal("unsupported", "this build mounts no memory store-lifecycle route");
+      }
+
+      const run = await runMemoryLifecycleOperation(
+        deps.lifecycle,
+        request.operation,
+        { url: request.url, plan: request.plan },
+        binding.agentId,
+      );
+
+      return lifecycleReply(run);
+    }
+
     switch (request.operation) {
       case "write":
       case "delete":
@@ -636,6 +762,52 @@ async function runOperation(
 /* ------------------------------------------------------------------------- */
 /* The route                                                                 */
 /* ------------------------------------------------------------------------- */
+
+/**
+ * Whether one decoded request addresses the store's lifecycle.
+ *
+ * @param request the decoded request
+ * @returns whether it is a lifecycle request
+ */
+function isLifecycleRequest(request: MemoryIpcRequest): request is MemoryLifecycleIpcRequest {
+  return isMemoryLifecycleOperation(request.operation);
+}
+
+/**
+ * Whether one request carries the confirmation its operation requires.
+ *
+ * A file write and a delete carry it, and so does every lifecycle verb that
+ * changes the store; reads, the reset preview and the ordinary file reads do not.
+ *
+ * @param request the decoded request
+ * @returns whether the request may run
+ */
+function confirmedOperation(request: MemoryIpcRequest): boolean {
+  if (isLifecycleRequest(request)) {
+    return lifecycleRequiresConfirmation(request.operation) ? request.confirmed : true;
+  }
+
+  return confirmedMutation(request);
+}
+
+/**
+ * Turn one lifecycle answer into the route's reply.
+ *
+ * @param run what the lifecycle half settled to
+ * @returns the reply
+ */
+function lifecycleReply(
+  run: Awaited<ReturnType<typeof runMemoryLifecycleOperation>>,
+): MemoryIpcReply {
+  switch (run.kind) {
+    case "outcome":
+      return { ok: true, operation: run.operation, outcome: run.outcome };
+    case "plan":
+      return { ok: true, operation: run.operation, plan: run.plan };
+    default:
+      return mapFailure(run.code, run.message);
+  }
+}
 
 const BAD_REQUEST_TEXT = "the request is not a memory operation with a readable claim";
 const NOT_CLAIMED_TEXT = "the request presents no current pane claim";
@@ -654,6 +826,8 @@ export type MemoryRoute = (event: unknown, raw?: unknown) => Promise<MemoryIpcRe
  * @returns the path, or `undefined` when the operation reads no file
  */
 function pathOf(request: MemoryIpcRequest): string | undefined {
+  if (isLifecycleRequest(request)) return undefined;
+
   switch (request.operation) {
     case "list":
       return undefined;
@@ -700,8 +874,9 @@ export function createMemoryRoute(deps: MemoryIpcDeps): MemoryRoute {
       return refusal("claim-mismatch", CLAIM_MISMATCH_TEXT);
     }
 
-    // A write or a delete is a mutation; it happens only when the page said so.
-    if (!confirmedMutation(request)) {
+    // A write, a delete or a store-lifecycle write is a mutation; it happens
+    // only when the page said so.
+    if (!confirmedOperation(request)) {
       log("memory.not-confirmed", { operation: request.operation });
 
       return refusal("not-confirmed", NOT_CONFIRMED_TEXT);

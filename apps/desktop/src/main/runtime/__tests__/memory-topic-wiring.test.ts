@@ -1,4 +1,11 @@
-import { describe, expect, expectTypeOf, it } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
+
+// The memory route now mounts the store-lifecycle verbs, whose backup root
+// comes from the application profile. No test here touches a file: the
+// composition is what is under test, so Electron answers with a fixed path.
+vi.mock("electron", () => ({
+  app: { getPath: (name: string) => `D:/user-data/${name}` },
+}));
 
 import { createMemoryActions, createTopicService, type CommandReply } from "@haruyuki/core";
 

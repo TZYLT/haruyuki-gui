@@ -89,6 +89,7 @@ import {
 
 import { registerAutostartWiring } from "./autostart-wiring.js";
 import type { MemoryClaimRegistry, MemoryIpcMain, MemorySenderLedger } from "./memory-ipc.js";
+import { createDesktopMemoryLifecyclePorts } from "./memory-lifecycle-wiring.js";
 import { registerMemoryIpc } from "./memory-ipc.js";
 import { registerDreamWiring } from "./dream-wiring.js";
 import { dispatchedSend } from "./mod-command-ipc.js";
@@ -189,6 +190,13 @@ export function registerMemoryTopicWiring(
       history: memory.history,
       fileAtRef: memory.fileAtRef,
     },
+    // The store-lifecycle verbs ride the same channel and the same verified
+    // claim; only the backup location comes from the application profile.
+    lifecycle: createDesktopMemoryLifecyclePorts({
+      memory: { list: memory.list },
+      send,
+      ...(options.log === undefined ? {} : { log: options.log }),
+    }),
     ...(options.log === undefined ? {} : { log: options.log }),
   });
 
