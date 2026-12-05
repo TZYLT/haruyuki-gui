@@ -31,6 +31,7 @@ import {
   type AgentCommandAssembly,
 } from "./host/agent-command-assembly.js";
 import type { AgentCommandConfirmation } from "./host/agent-command-dispatch.js";
+import { installVSCodeAutostart } from "./host/autostart-wiring.js";
 import { createController, type ControllerEditor } from "./host/controller.js";
 import { createConversationTree } from "./host/conversation-tree.js";
 import { registerDomainCommands } from "./host/domain-commands.js";
@@ -694,6 +695,8 @@ export function activate(context: vscode.ExtensionContext): void {
     conversationCommands: () => panelCommandDispatch,
     editor: panelActionEditor,
   });
+
+  installVSCodeAutostart({ context, controller, editor: vscode });
 
   const workspace = createWorkspaceFeature(context.extensionUri, controller, log);
   const installedOpener: PanelOpener = {

@@ -42,6 +42,7 @@ import {
   type AgentCreateRequest,
   type AgentRow,
   type AllowAllNoticeState,
+  type AutostartActions,
   type HiddenListResult,
   type HiddenReadResult,
   type MessageKey,
@@ -64,6 +65,7 @@ import {
 } from "@haruyuki/ui";
 
 import { webviewApi } from "./bridge.js";
+import { readAutostartReading } from "../shared/autostart.js";
 import {
   readSettingsPanelMessage,
   type SettingsActionName,
@@ -457,11 +459,33 @@ export function useSettingsBridge(): SettingsBridge {
       },
     };
 
+    // The per-home login item: one action name per verb, and the answer is
+    // validated here rather than cast. A host that reported a shape this page
+    // does not read becomes a rejection -- the section's failure arm -- instead of
+    // a switch drawn from `undefined` fields.
+    const autostart: AutostartActions = {
+      readAutostartState: async () => {
+        const reading = readAutostartReading(await call("readAutostartState", null));
+
+        if (reading === null) throw new Error(ACTION_FAILED);
+
+        return reading;
+      },
+      setAutostart: async (enabled) => {
+        const reading = readAutostartReading(await call("setAutostart", { enabled }));
+
+        if (reading === null) throw new Error(ACTION_FAILED);
+
+        return reading;
+      },
+    };
+
     return {
       main,
       secrets,
       experiments,
       compaction,
+      autostart,
       recall: {
         read: async (scope, generation) => {
           if (generation !== generationRef.current) {
@@ -555,6 +579,14 @@ export function useSettingsBridge(): SettingsBridge {
       ...(context?.compactionScope === undefined
         ? {}
         : { compactionScope: context.compactionScope }),
+      // Autostart is kept per engine home, so the home and the connection
+      // generation are the section's re-read identity: another home is another
+      // login item, and a reconnected child may have read a different machine
+      // state. The page treats the string as opaque.
+      autostartScope: JSON.stringify([
+        context?.compactionScope?.home ?? "",
+        context?.generation ?? 0,
+      ]),
     },
     openNativeSetting: (key) => {
       void call("openNativeSetting", { key }).catch(() => undefined);
