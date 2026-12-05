@@ -186,9 +186,10 @@ export const SETTINGS_ACTION_NAMES = [
   "readCompactionSettings",
   "writeCompactionSettings",
   /**
-   * The vector-index family. The names are on the wire so a document and a host
-   * can agree about them, and the host refuses them until a build supplies the
-   * verbs: an engine capability is not announced by a name alone.
+   * The vector-index family. The names are the page's own method names and
+   * travel to the core child, which owns the nine verbs and their read-back;
+   * the host forwards them like the other engine actions rather than answering
+   * them itself.
    */
   "embeddingReadConfig",
   "embeddingWriteConfig",

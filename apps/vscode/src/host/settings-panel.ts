@@ -44,7 +44,6 @@ import {
 import type { PanelLink } from "./panel.js";
 import type { ShellLog } from "./log.js";
 import {
-  isEmbeddingSettingsAction,
   isGenerationScopedSettingsAction,
   isNativeSettingKey,
   readSettingsPanelMessage,
@@ -660,15 +659,10 @@ export function createSettingsLink(
       return;
     }
 
-    // The vector-index family is on the wire so a document and a host can agree
-    // about it, but this build has no producer for those verbs yet. Refusing them
-    // by name is the honest answer: forwarding them would earn a generic child
-    // failure that reads like the engine's verdict.
-    if (isEmbeddingSettingsAction(action)) {
-      actionFailed(requestId, "The vector index settings are not available in this build.");
-      return;
-    }
-
+    // The vector-index family travels to the child like the other engine
+    // actions: the child owns the nine verbs and their read-back, and its own
+    // failure sentence is what the page draws. The generation fence above
+    // already refused a request stamped with another connection.
     if (!(await deps.settings.ready())) {
       actionFailed(requestId, "The engine is not ready.");
       return;

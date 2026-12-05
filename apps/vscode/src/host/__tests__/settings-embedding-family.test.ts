@@ -1,12 +1,11 @@
 /**
  * The vector-index family on the editor's settings wire.
  *
- * This build has no producer for the nine vector-index verbs: the engine side of
- * the editor lives in the child process, whose dispatch table is owned by another
- * change. What is wired here is the vocabulary and the fence, and this file pins
- * both -- a name on the wire that the host refuses honestly, rather than a
- * forwarded request that would come back as a generic child failure and read like
- * the engine's own verdict.
+ * The nine names are the page's own method names. The child process owns the
+ * verbs, so the host forwards them like the other engine actions: what this file
+ * pins is that no name is answered by the host itself, that the generation fence
+ * still refuses a request stamped with another connection, and that a build with
+ * no child port says so rather than drawing controls nothing can answer.
  */
 
 import { describe, expect, it, vi } from "vitest";
@@ -23,6 +22,10 @@ import {
   SETTINGS_ACTION_NAMES,
   type SettingsActionName,
 } from "../../shared/settings-panel.js";
+
+/** The pair and generation this document is bound to. */
+const SCOPE = { agentId: "agent-1", conversationId: "c1" } as const;
+const GENERATION = 2;
 
 /** A log that records nothing; these cases never inspect it. */
 const log = createShellLog({ channel: { appendLine: () => undefined, show: () => undefined } });
@@ -53,25 +56,25 @@ function panelDouble(): {
   };
 }
 
-/** A settings backend; its `request` must never carry a vector-index verb. */
+/** A settings backend carrying the pair this document draws. */
 function backend() {
   return {
-    request: vi.fn(() => true),
+    request: vi.fn((_payload: string) => true),
     onReply: vi.fn(() => () => undefined),
     ready: vi.fn(async () => true),
-    context: vi.fn(() => ({ scope: null, generation: 0 })),
+    context: vi.fn(() => ({ scope: SCOPE, generation: GENERATION })),
     openComposer: vi.fn(),
   };
 }
 
-/** The deps the link is built with. */
-function deps(settings: ReturnType<typeof backend>): SettingsPanelDeps {
+/** The deps the link is built with; `settings` omitted is a build with no child port. */
+function deps(settings: ReturnType<typeof backend> | undefined): SettingsPanelDeps {
   return {
     actions: {
       inspectHomes: async () => discovery(),
       selectHome: async (home) => ({ kind: "adopted", home }),
     },
-    settings,
+    ...(settings === undefined ? {} : { settings }),
     log,
   };
 }
@@ -85,6 +88,17 @@ async function until(done: () => boolean): Promise<void> {
       setTimeout(resolve, 1);
     });
   }
+}
+
+/** The one payload the host carried to the child, parsed back. */
+function forwarded(settings: ReturnType<typeof backend>): Record<string, unknown> {
+  expect(settings.request).toHaveBeenCalledTimes(1);
+
+  const payload = settings.request.mock.calls[0]?.[0];
+
+  if (payload === undefined) throw new Error("the host carried no payload");
+
+  return JSON.parse(payload) as Record<string, unknown>;
 }
 
 describe("the vector-index vocabulary", () => {
@@ -114,45 +128,88 @@ describe("the vector-index vocabulary", () => {
 });
 
 describe("the host's answer to a vector-index verb", () => {
-  it("refuses it by name and never forwards it to the child", async () => {
+  it("forwards it to the child with the pair and generation it was stamped with", async () => {
+    const settings = backend();
+    const panel = panelDouble();
+    const link = createSettingsLink(deps(settings), panel.concrete);
+    const params = { scope: SCOPE, generation: GENERATION };
+
+    link.receive({
+      kind: "settings.action",
+      requestId: "embedding-1",
+      action: "embeddingReadConfig" as SettingsActionName,
+      params,
+    });
+
+    await until(() => settings.request.mock.calls.length > 0);
+
+    // No host-authored refusal: the request reached the child under its own
+    // name and with the page's parameters unchanged.
+    expect(panel.posted.some((message) => message["kind"] === "settings.action.failed")).toBe(
+      false,
+    );
+    expect(forwarded(settings)).toMatchObject({
+      kind: "settings.action",
+      requestId: "embedding-1",
+      action: "embeddingReadConfig",
+      params,
+    });
+  });
+
+  it("forwards a write the same way, without rewriting its payload", async () => {
+    const settings = backend();
+    const panel = panelDouble();
+    const link = createSettingsLink(deps(settings), panel.concrete);
+    const params = { scope: SCOPE, generation: GENERATION, key: "weight", value: 0.25 };
+
+    link.receive({
+      kind: "settings.action",
+      requestId: "embedding-2",
+      action: "embeddingWriteConfig" as SettingsActionName,
+      params,
+    });
+
+    await until(() => settings.request.mock.calls.length > 0);
+
+    expect(forwarded(settings)).toMatchObject({ action: "embeddingWriteConfig", params });
+  });
+
+  it("still refuses a request stamped with a connection it no longer serves", async () => {
     const settings = backend();
     const panel = panelDouble();
     const link = createSettingsLink(deps(settings), panel.concrete);
 
     link.receive({
       kind: "settings.action",
-      requestId: "embedding-1",
-      action: "embeddingReadConfig" as SettingsActionName,
-      params: { scope: { agentId: "agent-1", conversationId: "c1" }, generation: 0 },
+      requestId: "embedding-3",
+      action: "embeddingListProfiles" as SettingsActionName,
+      params: { scope: SCOPE, generation: GENERATION - 1 },
     });
 
     await until(() => panel.posted.length > 0);
 
     const answer = panel.posted.find((message) => message["kind"] === "settings.action.failed");
 
-    expect(answer).toMatchObject({ requestId: "embedding-1" });
-    expect(answer?.["message"]).toContain("not available in this build");
+    expect(answer?.["message"]).toContain("older connection");
     expect(settings.request).not.toHaveBeenCalled();
   });
 
-  it("refuses it before the child is even asked whether it is ready", async () => {
-    const settings = backend();
+  it("answers the host's unavailable sentence when this build has no child port", async () => {
     const panel = panelDouble();
-    const link = createSettingsLink(deps(settings), panel.concrete);
+    const link = createSettingsLink(deps(undefined), panel.concrete);
 
     link.receive({
       kind: "settings.action",
-      requestId: "embedding-2",
-      action: "embeddingListProfiles" as SettingsActionName,
-      params: { scope: { agentId: "agent-1", conversationId: "c1" }, generation: 0 },
+      requestId: "embedding-4",
+      action: "embeddingReadDevice" as SettingsActionName,
+      params: { scope: SCOPE, generation: GENERATION },
     });
 
     await until(() => panel.posted.length > 0);
 
-    // `ready()` is not consulted: the answer does not depend on the engine's
-    // state, so waiting for a start that cannot change it would only delay it.
-    expect(settings.ready).not.toHaveBeenCalled();
-    expect(settings.request).not.toHaveBeenCalled();
+    const answer = panel.posted.find((message) => message["kind"] === "settings.action.failed");
+
+    expect(answer?.["message"]).toContain("Native home selection is not available");
   });
 
   it("still forwards an action outside the family", async () => {
