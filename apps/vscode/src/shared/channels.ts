@@ -44,6 +44,18 @@ export const COMMAND_OPEN_SETTINGS = "haruyuki.openSettings";
 export const COMMAND_OPEN_SEARCH = "haruyuki.openSearch";
 
 /**
+ * Command that opens the dream page at the conversation the window is on.
+ *
+ * Declared in `package.json` like the one above, and for the same reason: it is
+ * not a second spelling of {@link COMMAND_OPEN_PAGE}. The page command opens the
+ * page a caller names with whatever params the caller has; this one reads which
+ * Agent and conversation the window is on and refuses when it cannot confirm
+ * them, because a dream status and a note queue opened over an unconfirmed scope
+ * would belong to nobody in particular.
+ */
+export const COMMAND_OPEN_DREAM = "haruyuki.openDream";
+
+/**
  * Command that opens one page, or offers the page picker when it is given no id.
  *
  * Declared in `package.json` `contributes.commands`. The palette calls it with no

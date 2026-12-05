@@ -20,6 +20,7 @@
     "onCommand:haruyuki.newConversation",
     "onCommand:haruyuki.openPage",
     "onCommand:haruyuki.openSearch",
+    "onCommand:haruyuki.openDream",
     "onCommand:haruyuki.openSettings",
     "onCommand:haruyuki.reconnect",
     "onView:haruyuki.workspace",
@@ -43,6 +44,11 @@
       {
         "command": "haruyuki.openSearch",
         "title": "Search Conversations",
+        "category": "Haruyuki"
+      },
+      {
+        "command": "haruyuki.openDream",
+        "title": "Dream",
         "category": "Haruyuki"
       },
       {

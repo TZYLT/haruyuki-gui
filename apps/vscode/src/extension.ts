@@ -33,6 +33,7 @@ import {
 import type { AgentCommandConfirmation } from "./host/agent-command-dispatch.js";
 import { createController, type ControllerEditor } from "./host/controller.js";
 import { createConversationTree } from "./host/conversation-tree.js";
+import { createDreamCommand } from "./host/dream-command.js";
 import { createVSCodeEngineSettings } from "./host/engine-source.js";
 import { createVSCodeHomeSettings } from "./host/home-settings.js";
 import { createLifecycle, type Lifecycle, type LifecycleCoreHost } from "./host/lifecycle.js";
@@ -61,7 +62,7 @@ import {
   createWorkspaceCommands,
 } from "./host/workspace-commands.js";
 import { createWorkspaceFirstConversation } from "./host/workspace-first-conversation.js";
-import { COMMAND_OPEN_SEARCH, OUTPUT_CHANNEL_NAME } from "./shared/channels.js";
+import { COMMAND_OPEN_DREAM, COMMAND_OPEN_SEARCH, OUTPUT_CHANNEL_NAME } from "./shared/channels.js";
 import { PANEL_PAGE_DECLARATIONS } from "./shared/panel-pages.js";
 import { isNativeSettingKey } from "./shared/settings-panel.js";
 import { APP_VERSION } from "./shared/version.js";
@@ -774,19 +775,26 @@ export function activate(context: vscode.ExtensionContext): void {
     log,
   });
 
+  // The scope the page commands open at: the workspace scope's own answer, plus
+  // the three narrower facts that only name a refusal. One object, because two
+  // commands that each read the window themselves could disagree about it.
+  const pageEntryScope = {
+    focused: () => workspace.scopes.focused(),
+    connection: () => controller.workspace.connection(),
+    selectedAgent: () => workspace.scopes.current().agentId,
+    activeConversation: () => controller.panelHost().activeConversationScope?.() ?? null,
+  };
+  const openAtScope = (pageId: PageId, params: Readonly<Record<string, unknown>>) =>
+    controller.open(pageId, params);
+  const warnCommandRefused = (message: string) => void vscode.window.showWarningMessage(message);
+
   // The search command: the workspace scope's own answer, handed to the opener.
-  const openSearch = createSearchCommand(
-    {
-      focused: () => workspace.scopes.focused(),
-      connection: () => controller.workspace.connection(),
-      selectedAgent: () => workspace.scopes.current().agentId,
-      activeConversation: () => controller.panelHost().activeConversationScope?.() ?? null,
-    },
-    (pageId, params) => controller.open(pageId, params),
-    (message) => void vscode.window.showWarningMessage(message),
-    log,
-  );
+  const openSearch = createSearchCommand(pageEntryScope, openAtScope, warnCommandRefused, log);
   context.subscriptions.push(vscode.commands.registerCommand(COMMAND_OPEN_SEARCH, openSearch));
+
+  // The dream command: the same confirmed place, opened on the shared dream page.
+  const openDream = createDreamCommand(pageEntryScope, openAtScope, warnCommandRefused, log);
+  context.subscriptions.push(vscode.commands.registerCommand(COMMAND_OPEN_DREAM, openDream));
 
   // The session verbs reach every surface through this one object: the palette
   // entry above is the create seam, the tree's write verbs are the same actions
