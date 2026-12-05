@@ -17,6 +17,13 @@
  * drops an entry when the scope changes: an answer that outlived its scope is not
  * applied to the new one, exactly as a late file read is dropped.
  *
+ * ## What it does not send on its own
+ *
+ * Nothing. A panel opening reads its folder once, under its claim; the remote's
+ * state is read when the reader asks, and after a write settles. A read on every
+ * open would be a second engine round trip per claim, and the page's existing
+ * read contract is one.
+ *
  * ## What a shell without one operation gets
  *
  * The host answers the operations it mounts. This build's editor panel mounts
@@ -264,14 +271,15 @@ export function useMemoryLifecycleChannel(
     [log],
   );
 
-  // One remote read per scope, so the page can state the configured remote
-  // before the reader asks. A refusal leaves it unstated rather than invented.
+  // A scope change settles every request still out with a failure instead of
+  // leaving its promise hanging: the page must be able to draw an answer, and the
+  // answer is that the request is no longer about what is on screen. The late
+  // answer itself is then dropped by the scope check in the subscription.
   useEffect(() => {
-    // A scope change settles every request still out with a failure instead of
-    // leaving its promise hanging: the page must be able to draw an answer, and
-    // the answer is that the request is no longer about what is on screen. The
-    // late answer itself is then dropped by the scope check below.
-    for (const entry of pending.current.values()) {
+    const previous = pending.current;
+    pending.current = new Map();
+
+    for (const entry of previous.values()) {
       entry.resolve({
         ok: false,
         failure: {
@@ -280,40 +288,9 @@ export function useMemoryLifecycleChannel(
         },
       });
     }
-    pending.current.clear();
+
     setFacts(null);
-
-    if (scope === null) return;
-
-    void request("remote-status").then((settled) => {
-      if (scopeRef.current === null) return;
-      if (memoryScopeKeyOf(scopeRef.current) !== scopeKey) return;
-      setFacts(
-        settled.ok
-          ? {
-              memoryDirectory:
-                settled.outcome.kind === "enabled" || settled.outcome.kind === "disabled"
-                  ? settled.outcome.memoryDirectory
-                  : null,
-              filesKept: null,
-              gitHistoryKept: null,
-              commitsKept: null,
-              unavailable: [],
-              remote:
-                settled.outcome.kind === "remote"
-                  ? {
-                      configured: settled.outcome.configured,
-                      url: settled.outcome.url,
-                      pushLog: settled.outcome.pushLog,
-                      repoPresent: settled.outcome.repoPresent,
-                    }
-                  : null,
-              lastBackupPath: null,
-            }
-          : null,
-      );
-    });
-  }, [scopeKey, scope, request]);
+  }, [scopeKey]);
 
   // The host's answers, matched by request id and checked against the scope they
   // were read under.

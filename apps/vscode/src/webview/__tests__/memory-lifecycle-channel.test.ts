@@ -65,11 +65,25 @@ function answerOf(
 }
 
 describe("useMemoryLifecycleChannel", () => {
-  it("reads the remote once per scope and keeps the facts it answered", async () => {
+  it("posts nothing when the panel opens: one read per claim stays the contract", () => {
+    const { port, posted } = portOf();
+
+    renderHook(() => useMemoryLifecycleChannel({ port, scope: SCOPE_A, log: () => undefined }));
+
+    // The remote's state is read when the reader asks for it, not on every open:
+    // a second engine round trip per claim is not something the page may spend.
+    expect(posted).toEqual([]);
+  });
+
+  it("reads the remote when the reader asks, and keeps the facts it answered", async () => {
     const { port, posted, deliver } = portOf();
     const { result } = renderHook(() =>
       useMemoryLifecycleChannel({ port, scope: SCOPE_A, log: () => undefined }),
     );
+
+    await act(async () => {
+      void result.current.actions?.remoteStatus?.();
+    });
 
     expect(posted.map((message) => message["action"])).toEqual(["remote-status"]);
 
@@ -128,6 +142,10 @@ describe("useMemoryLifecycleChannel", () => {
         useMemoryLifecycleChannel({ port, scope, log: () => undefined }),
       { initialProps: { scope: SCOPE_A } },
     );
+
+    await act(async () => {
+      void result.current.actions?.enable?.();
+    });
 
     const firstRequest = String(posted[0]?.["requestId"]);
 

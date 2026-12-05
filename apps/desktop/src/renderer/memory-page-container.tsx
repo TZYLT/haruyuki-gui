@@ -51,10 +51,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 
-import { MemoryPage, memoryLifecycleFactsOf, memoryScopeKeyOf } from "@haruyuki/ui";
+import { MemoryPage, memoryScopeKeyOf } from "@haruyuki/ui";
 import type {
   MemoryAck,
-  MemoryLifecycleFacts,
   MemoryLink,
   MemoryPageInjection,
   MemoryReadActions,
@@ -476,38 +475,11 @@ export function useMemoryPageController(options: MemoryPageContainerOptions): Me
     [saveFile, deleteFile],
   );
 
+  // The lifecycle verbs are injected for the page to use; this container reads
+  // nothing on open. The page's contract is one folder read per claim, and the
+  // remote's state is read when the reader asks for it (or after a write settles),
+  // so opening the page adds no engine round trip.
   const lifecycle = useMemo(() => memoryLifecycleActionsOf(transport), [transport]);
-  const [lifecycleFacts, setLifecycleFacts] = useState<MemoryLifecycleFacts | null>(null);
-
-  /*
-   * One remote read per scope, so the section can state the configured remote
-   * before the reader asks. It is a read: nothing is written, and a refusal
-   * simply leaves the remote unstated rather than inventing one.
-   */
-  useEffect(() => {
-    const remoteStatus = lifecycle?.remoteStatus;
-
-    if (!readable || remoteStatus === undefined) {
-      setLifecycleFacts(null);
-      return;
-    }
-
-    let cancelled = false;
-
-    void (async (): Promise<void> => {
-      try {
-        const settled = await remoteStatus();
-        if (cancelled) return;
-        setLifecycleFacts(settled.ok ? memoryLifecycleFactsOf(settled.outcome, null) : null);
-      } catch {
-        if (!cancelled) setLifecycleFacts(null);
-      }
-    })();
-
-    return (): void => {
-      cancelled = true;
-    };
-  }, [scopeKey, readable, lifecycle]);
 
   const link = useMemo<MemoryLink>(
     () =>
@@ -539,9 +511,8 @@ export function useMemoryPageController(options: MemoryPageContainerOptions): Me
       // The store-lifecycle verbs exist only when this build's route carries
       // them; the page draws its section only then.
       ...(lifecycle === undefined ? {} : { lifecycle }),
-      lifecycleFacts,
     }),
-    [scope, link, state, t, actions, writes, lifecycle, lifecycleFacts],
+    [scope, link, state, t, actions, writes, lifecycle],
   );
 
   return { injection, readFileAtRef };
