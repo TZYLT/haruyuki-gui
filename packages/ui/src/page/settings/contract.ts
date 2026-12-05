@@ -75,6 +75,8 @@ import type { EmbeddingActions } from "./embedding-state.js";
 import type { EmbeddingCopyOverrides } from "./embedding-copy.js";
 import type { CompactionScope, CompactionSettingsActions } from "./compaction-settings-state.js";
 import type { ExperimentSettingsActions } from "./experiment-settings-state.js";
+import type { HooksActions, HooksLayerAccess } from "./hooks-state.js";
+import type { McpServersActions } from "./mcp-servers-state.js";
 import type { SecretSettingsActions } from "./secret-settings-state.js";
 
 /**
@@ -94,6 +96,23 @@ export interface SettingsPageActions {
   readonly secrets?: SecretSettingsActions;
   readonly experiments?: ExperimentSettingsActions;
   readonly compaction?: CompactionSettingsActions;
+  /**
+   * The per-agent MCP server verbs; omit when the host cannot reach them.
+   *
+   * Absent means the page draws no MCP route at all, and a route the host offers
+   * but has no agent for says so instead of drawing an empty server list. The
+   * section itself still renders an unavailable state when a host mounts it
+   * without verbs, because a section is also a component a host can place.
+   */
+  readonly mcpServers?: McpServersActions;
+  /**
+   * The per-layer hook configuration verbs; omit when the host cannot reach them.
+   *
+   * Hooks are configuration, never execution: the section reads a layer, edits
+   * it and saves it through the host's own confirmation. Absent means the page
+   * draws no hooks route at all.
+   */
+  readonly hooks?: HooksActions;
   /**
    * The per-home login-item verbs; omit when the host has no autostart seam.
    *
@@ -231,6 +250,15 @@ export interface SettingsPageInjection {
    * its Engine group.
    */
   readonly firstRunEngineHomeSection?: ReactNode;
+  /**
+   * The hooks layers the host grants, and the reason it withholds a write.
+   *
+   * A host that names nothing lets the page treat every layer as writable, which
+   * is the host's own call. A named layer with `readOnly: true` is still read; the
+   * section then draws the stored hooks and the host's reason and offers no save
+   * control. The page makes no access decision of its own: it passes this through.
+   */
+  readonly hooksLayers?: readonly HooksLayerAccess[];
 }
 
 /**

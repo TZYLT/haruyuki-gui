@@ -63,8 +63,11 @@ import { focusSettingsField, type SettingsFieldAnchorName } from "./settings-fie
 
 /** The routes one settings page can show, in navigation order. */
 const GROUPS = [
-  { id: "workspace", pages: ["providers", "engine", "agents", "experiments"] },
-  { id: "agent", pages: ["recall", "embedding", "records", "secrets", "compaction"] },
+  { id: "workspace", pages: ["providers", "engine", "agents", "experiments", "hooks"] },
+  {
+    id: "agent",
+    pages: ["recall", "embedding", "records", "secrets", "mcpServers", "compaction"],
+  },
   { id: "conversation", pages: ["execution"] },
 ] as const;
 
@@ -314,8 +317,10 @@ export function SettingsLayout({
     records: t("page.settings.desktop.records"),
     execution: t("page.settings.desktop.execution"),
     secrets: t("page.secrets.title"),
+    mcpServers: t("page.settings.mcp.title"),
     compaction: t("page.settings.compaction.title"),
     experiments: t("page.experiments.title"),
+    hooks: t("page.settings.hooks.title"),
   };
   const group = GROUPS.find(({ pages: routes }) => routes.some((page) => page === active))!.id;
   const subject = group === "agent" ? agent : group === "conversation" ? conversation : null;

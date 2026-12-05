@@ -88,6 +88,12 @@ export {
 export { SETTINGS_PAGE_STYLE_ELEMENT_ID, ensureSettingsPageStyles } from "./styles.js";
 export { AutostartSection, type AutostartSectionProps } from "./autostart-section.js";
 export {
+  MCP_SERVERS_SECTION_LAYER,
+  McpServersSection,
+  type McpServersSectionProps,
+} from "./mcp-servers-section.js";
+export { HOOKS_SECTION_LAYER, HooksSection, type HooksSectionProps } from "./hooks-section.js";
+export {
   EMBEDDING_SECTION_LAYER,
   EmbeddingSettingsSection,
   type EmbeddingSectionProps,
@@ -204,3 +210,33 @@ export type {
 } from "./compaction-settings-state.js";
 export type { ExperimentSettingsActions } from "./experiment-settings-state.js";
 export type { SecretSettingsActions } from "./secret-settings-state.js";
+export {
+  MCP_SERVERS_STATE_LAYER,
+  type McpRemoteServerRow,
+  type McpSecretDraft,
+  type McpServerDraft,
+  type McpServerRow,
+  type McpServersActions,
+  type McpServersSaveRequest,
+  type McpStdioServerRow,
+  type McpVisibleSecret,
+} from "./mcp-servers-state.js";
+export {
+  HOOKS_STATE_LAYER,
+  type HooksActions,
+  type HooksChangeSummary,
+  type HooksCommandItem,
+  type HooksConfirmRequest,
+  type HooksEditorDraft,
+  type HooksEntryDraft,
+  type HooksEventName,
+  type HooksHookDraft,
+  type HooksHookItem,
+  type HooksLayer,
+  type HooksLayerAccess,
+  type HooksLayerConfig,
+  type HooksPromptItem,
+  type HooksSaveRequest,
+  type HooksSimpleEntry,
+  type HooksToolEntry,
+} from "./hooks-state.js";

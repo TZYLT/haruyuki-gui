@@ -112,6 +112,8 @@ import { CompactionSettingsPanel } from "./compaction-settings-panel.js";
 import { settingsCopyFor } from "./copy.js";
 import { normalizeGeneration, type SettingsPageActions } from "./contract.js";
 import { ExperimentSettingsPanel } from "./experiment-settings-panel.js";
+import { HooksSection } from "./hooks-section.js";
+import { McpServersSection } from "./mcp-servers-section.js";
 import { useSettingsPageInjection } from "./provider.js";
 import { SecretSettingsPanel } from "./secret-settings-panel.js";
 import { isSettingsFieldAnchor, type SettingsFieldAnchorName } from "./settings-field-anchor.js";
@@ -472,6 +474,29 @@ export function SettingsPage({ params, visible = true }: SettingsPageInput = {})
               scopeKey={JSON.stringify([generation, scope?.agentId, scope?.conversationId])}
               actions={actions.experiments}
               copy={experimentCopy}
+            />
+          ),
+        }),
+    ...(actions.mcpServers === undefined
+      ? {}
+      : {
+          mcpServers:
+            scope === null ? null : (
+              <McpServersSection
+                key={JSON.stringify([generation, scope.agentId])}
+                agentId={scope.agentId}
+                actions={actions.mcpServers}
+              />
+            ),
+        }),
+    ...(actions.hooks === undefined
+      ? {}
+      : {
+          hooks: (
+            <HooksSection
+              key={`hooks-${generation}`}
+              actions={actions.hooks}
+              {...(injection.hooksLayers === undefined ? {} : { layers: injection.hooksLayers })}
             />
           ),
         }),
