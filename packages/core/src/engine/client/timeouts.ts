@@ -374,6 +374,9 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
    * first stream of a turn for the same reason `message.list` does, so `fast`
    * would be a budget the engine cannot keep on a long conversation.
    */
+  /* `topic.index` is the agent-wide read over the same derived index: one local
+   * keyset-paged lookup, so `normal` like `topic.list`. */
+  "topic.index": "normal",
   "topic.list": "normal",
   /* `topic.mark` appends one marker to the transcript and answers the new ids;
    * it writes a single row and reads the context size around it, so `normal`. */

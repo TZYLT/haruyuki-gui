@@ -614,6 +614,15 @@
       "notes": "wire update_toolset sets the toolset preference (auto, default, codex, letta, none) for one conversation runtime; the reply carries the concrete current_toolset and the preference that produced it"
     },
     {
+      "name": "topic.index",
+      "wire": "topic_index",
+      "since": "0.7.0",
+      "scope": "agent",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire topic_index reads the per-agent derived topic index (every marker the engine wrote for one agent, newest first) and answers topic_index_response with one cursor-paged page of entries plus total, has_more, next_cursor and the hidden_conversations and hidden_markers counts; it is agent-scoped because the index file itself is per agent, so hidden conversations are counted but never quoted, and topic_list remains the read for one conversation's blocks"
+    },
+    {
       "name": "topic.list",
       "wire": "topic_list",
       "since": "0.7.0",

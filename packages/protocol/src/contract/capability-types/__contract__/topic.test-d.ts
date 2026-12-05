@@ -57,7 +57,7 @@ type BlocksAlwaysPresent = Expect<Equal<TopicListOutput["blocks"], readonly Topi
 type SuccessBoolean = Expect<Equal<TopicListOutput["success"], boolean>>;
 
 /** The typed rows are keyed by the capability names the table registers. */
-type RowKeyed = Expect<Equal<keyof TopicIo, "topic.list" | "topic.mark">>;
+type RowKeyed = Expect<Equal<keyof TopicIo, "topic.index" | "topic.list" | "topic.mark">>;
 
 type RowShape = Expect<Equal<keyof TopicIo["topic.list"], "input" | "output">>;
 
