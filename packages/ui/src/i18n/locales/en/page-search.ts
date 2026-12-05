@@ -1,0 +1,37 @@
+/**
+ * The search page body.
+ *
+ * The sentences the shared search body draws, under the `page.search.` prefix.
+ * The distinctions the copy has to keep visible are the ones the body itself
+ * refuses to blur: the scope line says whether one agent or every agent was
+ * searched; the empty state is a successful search that matched nothing, not a
+ * failure; and a refusal the engine wrote is a different heading from a search
+ * that broke.
+ *
+ * `page.search.title` and `page.search.unavailable` live in `page-frame.ts`,
+ * which owns the page frame these keys arrived with.
+ *
+ * One part of the English catalogue; `en` in `../en.js` spreads it, and that
+ * catalogue is the type source for `MessageKey`.
+ */
+
+export const pageSearch = {
+  "page.search.label": "Search query",
+  "page.search.submit": "Search",
+  "page.search.scopeAgent": "Only this agent's conversations are searched.",
+  "page.search.scopeAllAgents": "Every agent's conversations are searched.",
+  "page.search.idleTitle": "Search conversations",
+  "page.search.idleDescription": "Type a query and press Enter to search this agent's messages.",
+  "page.search.searching": "Searching for {query}…",
+  "page.search.resultsLabel": "Search results",
+  "page.search.agentGroup": "Agent {agentId}",
+  "page.search.conversationGroup": "Conversation {conversationId}",
+  "page.search.emptyTitle": "No matches",
+  "page.search.emptyDescriptionAgent": "No message from this agent matched the query.",
+  "page.search.emptyDescriptionAllAgents": "No message from any agent matched the query.",
+  "page.search.hidden": "{count} results were hidden because this reader may not see them.",
+  "page.search.unattributed":
+    "{count} results could not be attributed to an agent and a conversation.",
+  "page.search.errorTitle": "The search failed",
+  "page.search.refusedTitle": "The engine refused the search",
+};

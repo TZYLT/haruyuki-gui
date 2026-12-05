@@ -23,6 +23,11 @@ import { pageConversation } from "./zh-CN/page-conversation.js";
 import { pageCompaction } from "./zh-CN/page-compaction.js";
 import { pageContext } from "./zh-CN/page-context.js";
 import { pageFrame } from "./zh-CN/page-frame.js";
+import { pageSearch } from "./zh-CN/page-search.js";
+import { pageSchedule } from "./zh-CN/page-schedule.js";
+import { pageMemory } from "./zh-CN/page-memory.js";
+import { pageTopic } from "./zh-CN/page-topic.js";
+import { pageDream } from "./zh-CN/page-dream.js";
 import { pageSettings } from "./zh-CN/page-settings.js";
 import { pageRecall } from "./zh-CN/page-recall.js";
 import { pageCommand } from "./zh-CN/page-command.js";
@@ -38,6 +43,11 @@ export const zhCN = {
   ...pageCompaction,
   ...pageContext,
   ...pageFrame,
+  ...pageSearch,
+  ...pageSchedule,
+  ...pageMemory,
+  ...pageTopic,
+  ...pageDream,
   ...pageSettings,
   ...pageRecall,
   ...pageCommand,

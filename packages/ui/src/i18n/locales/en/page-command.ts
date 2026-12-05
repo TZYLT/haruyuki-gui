@@ -93,6 +93,9 @@ export const pageCommand = {
   "page.command.messageAbort.desc": "Interrupt the active turn or pending approval",
   "page.command.messageList.label": "List messages",
   "page.command.messageList.desc": "Page through a conversation's messages",
+  "page.command.messageSearch.label": "Search messages",
+  "page.command.messageSearch.desc":
+    "Search a conversation's messages or every agent's, by text and date range",
   "page.command.messageSend.label": "Send message",
   "page.command.messageSend.desc": "Send messages or answer an approval request",
   "page.command.modelList.label": "List models",
@@ -151,6 +154,8 @@ export const pageCommand = {
   "page.command.topicList.label": "Read topics",
   "page.command.topicList.desc":
     "Read one conversation's topic markers and the blocks cut at their boundaries",
+  "page.command.topicMark.label": "Mark a topic",
+  "page.command.topicMark.desc": "Write a topic marker against the newest message",
   "page.command.usageAggregate.label": "Usage totals",
   "page.command.usageAggregate.desc": "Aggregate usage ledger rows",
   "page.command.usageChatgpt.label": "ChatGPT usage",

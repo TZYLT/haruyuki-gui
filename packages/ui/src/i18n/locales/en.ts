@@ -31,7 +31,13 @@
  * - `page-conversation` - `page.conversation`, `page.message`, `page.composer`
  * - `page-compaction` - `page.compaction`
  * - `page-context` - `page.context`
- * - `page-frame` - `page.frame`, `page.topbar`, `page.nav`, `page.tree`
+ * - `page-frame` - `page.frame`, `page.topbar`, `page.nav`, `page.tree`, and the
+ *   page-frame sentences of `page.search`, `page.schedule`, `page.memory`
+ * - `page-search` - the search body's `page.search` keys
+ * - `page-schedule` - the schedule body's `page.schedule` keys
+ * - `page-memory` - the memory body's `page.memory` keys
+ * - `page-topic` - `page.topic`
+ * - `page-dream` - `page.dream`
  * - `page-settings` - `page.settings`
  * - `page-recall` - `page.recall`, `page.hidden`
  * - `page-command` - `page.command`
@@ -50,6 +56,11 @@ import { pageConversation } from "./en/page-conversation.js";
 import { pageCompaction } from "./en/page-compaction.js";
 import { pageContext } from "./en/page-context.js";
 import { pageFrame } from "./en/page-frame.js";
+import { pageSearch } from "./en/page-search.js";
+import { pageSchedule } from "./en/page-schedule.js";
+import { pageMemory } from "./en/page-memory.js";
+import { pageTopic } from "./en/page-topic.js";
+import { pageDream } from "./en/page-dream.js";
 import { pageSettings } from "./en/page-settings.js";
 import { pageRecall } from "./en/page-recall.js";
 import { pageCommand } from "./en/page-command.js";
@@ -65,6 +76,11 @@ export const en = {
   ...pageCompaction,
   ...pageContext,
   ...pageFrame,
+  ...pageSearch,
+  ...pageSchedule,
+  ...pageMemory,
+  ...pageTopic,
+  ...pageDream,
   ...pageSettings,
   ...pageRecall,
   ...pageCommand,
