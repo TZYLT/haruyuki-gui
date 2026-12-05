@@ -25,6 +25,9 @@ import { openedIdentity } from "../panel-recovery-view.js";
 import { createPanelRestore } from "../panel-restore.js";
 import { createHost } from "./support/panel-host.js";
 
+/** The domain pages whose identity is the page alone, as the registry spells them. */
+const PAGE_ONLY_DOMAIN_PAGES = ["search", "schedule", "memory", "topics", "dream"] as const;
+
 describe("the identity an open confirms", () => {
   it("confirms a context page opened on the front conversation's pair", () => {
     // A context tab opened from a conversation carries the same confirmed home
@@ -82,10 +85,10 @@ describe("the identity an open confirms", () => {
   });
 
   it("confirms the page alone for the pages drawn from the build", () => {
-    // The search and scheduled-task pages have no engine home and no
-    // conversation, so their identity is the page and the instance that keeps
-    // the tab's place across a reload -- the shape the settings page saves.
-    for (const pageId of ["search", "schedule"] as const) {
+    // The domain pages have no engine home and no conversation, so their
+    // identity is the page and the instance that keeps the tab's place across a
+    // reload -- the shape the settings page saves.
+    for (const pageId of PAGE_ONLY_DOMAIN_PAGES) {
       expect(
         openedIdentity({
           pageId,
@@ -227,7 +230,7 @@ describe("the reload after the first open", () => {
   });
 
   it("writes the identity an open confirms and restores the same page from it", async () => {
-    for (const pageId of ["search", "schedule"] as const) {
+    for (const pageId of PAGE_ONLY_DOMAIN_PAGES) {
       editor.reset();
 
       const { host } = createHost();

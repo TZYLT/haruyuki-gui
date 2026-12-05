@@ -171,10 +171,16 @@ export function pageUnavailableReason(pageId: string): UnavailableReason | undef
  * The entries the workspace draws.
  *
  * The header row is the conversation; the context page, the settings page and the
- * two declared pages are drawable now. Search and scheduled tasks open the shared
- * statement page, which says what the feature is rather than inventing content;
- * memory is the one entry this build keeps without a body, so it carries the
- * reason object above instead of a sentence.
+ * search and scheduled-task rows are drawable now. Those two rows open the shared
+ * body for their feature, which states what this build cannot do rather than
+ * inventing content. Memory is drawn apart as the external action that opens the
+ * folder in the desktop shell, so it carries the reason object above instead of a
+ * sentence.
+ *
+ * The panel now declares five domain pages -- search, schedule, memory, topics and
+ * dream -- but only the rows above are in this table: a page whose entry command
+ * is not registered yet has no sidebar row, and its tab can still come back from a
+ * reload because restore reads the panel's registry rather than this table.
  */
 const WORKSPACE_PAGE_ENTRIES: readonly WorkspaceSidebarPageEntry[] = Object.freeze([
   {

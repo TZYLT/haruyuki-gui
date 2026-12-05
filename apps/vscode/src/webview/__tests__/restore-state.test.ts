@@ -258,10 +258,10 @@ describe("planning a saved identity", () => {
   });
 
   it("restores the pages whose identity is the page alone from the saved value", () => {
-    // The search and scheduled-task pages are drawn from the build, so their
-    // saved identity is applied on mount without waiting for the host: there is
-    // no home to compare and no binding to confirm.
-    for (const pageId of ["search", "schedule"] as const) {
+    // The domain pages are drawn from the build, so their saved identity is
+    // applied on mount without waiting for the host: there is no home to compare
+    // and no binding to confirm.
+    for (const pageId of ["search", "schedule", "memory", "topics", "dream"] as const) {
       const pageOnly = saved({ pageId, home: null, target: null, instanceId: "p-1" });
 
       expect(
@@ -322,7 +322,7 @@ describe("planning an identity the host delivered", () => {
   });
 
   it("applies the host's page-only identity, which names no home at all", () => {
-    for (const pageId of ["search", "schedule"] as const) {
+    for (const pageId of ["search", "schedule", "memory", "topics", "dream"] as const) {
       const state = decoded({ pageId, home: null, target: null, instanceId: "p-1" });
 
       expect(

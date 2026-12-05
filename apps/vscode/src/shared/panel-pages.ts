@@ -52,14 +52,15 @@ export const CONTEXT_PAGE_DECLARATION = {
 } as const satisfies PanelPageDeclaration;
 
 /**
- * The two pages this build declares before it can fill them.
+ * The domain pages this build declares.
  *
  * They are declared here rather than left out because the picker, the sidebar and
  * the page command have to agree that the ids are openable: each draws the shared
- * statement page, which repeats the catalogue sentence for the feature it cannot
- * run yet. Declaring an id whose body the registry does not mount is the mistake
- * the registry test next door catches, so the body and the declaration ship
- * together.
+ * body for its feature, mounted with the explicit failure its transport will
+ * replace, so a reader gets the catalogue's own "not wired in this build"
+ * sentence instead of a blank box. Declaring an id whose body the registry does
+ * not mount is the mistake the registry test next door catches, so the body and
+ * the declaration ship together.
  */
 export const SEARCH_PAGE_DECLARATION = {
   id: "search",
@@ -72,14 +73,32 @@ export const SCHEDULE_PAGE_DECLARATION = {
   titleKey: "page.schedule.title",
 } as const satisfies PanelPageDeclaration;
 
+/** The memory page, declared the same way for the same reason. */
+export const MEMORY_PAGE_DECLARATION = {
+  id: "memory",
+  titleKey: "page.memory.title",
+} as const satisfies PanelPageDeclaration;
+
+/** The topics page, declared the same way for the same reason. */
+export const TOPICS_PAGE_DECLARATION = {
+  id: "topics",
+  titleKey: "page.topic.title",
+} as const satisfies PanelPageDeclaration;
+
+/** The dream page, declared the same way for the same reason. */
+export const DREAM_PAGE_DECLARATION = {
+  id: "dream",
+  titleKey: "page.dream.title",
+} as const satisfies PanelPageDeclaration;
+
 /**
  * Every page the registry registers unconditionally, in the order a picker lists.
  *
  * The conversation comes first because it is the page the panel exists for; the
  * gallery is a reference sheet; the context page is a reading of one
  * conversation. Registration order and picker order are the same list on
- * purpose: one table, read by both sides. The two declared pages follow, because
- * their statement is about the build rather than about a conversation.
+ * purpose: one table, read by both sides. The domain pages follow, because their
+ * statement is about the build rather than about a conversation.
  */
 export const PANEL_PAGE_DECLARATIONS = Object.freeze([
   { id: "conversation", titleKey: "page.conversation.title" },
@@ -87,6 +106,9 @@ export const PANEL_PAGE_DECLARATIONS = Object.freeze([
   CONTEXT_PAGE_DECLARATION,
   SEARCH_PAGE_DECLARATION,
   SCHEDULE_PAGE_DECLARATION,
+  MEMORY_PAGE_DECLARATION,
+  TOPICS_PAGE_DECLARATION,
+  DREAM_PAGE_DECLARATION,
 ] as const satisfies readonly PanelPageDeclaration[]);
 
 /** One page id this table offers. */

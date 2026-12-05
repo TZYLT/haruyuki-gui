@@ -18,10 +18,13 @@
  * Why only these pages
  *
  *   A page is registered when this shell can name a body for it. The navigation
- *   rail, the file tree, the memory browser and the viewer are declared in the
- *   shared catalogue but have no body here yet; registering one would put an id
- *   in the panel's picker that draws nothing. Registering a page is therefore a
- *   statement about this build, not about the catalogue.
+ *   rail, the file tree and the viewer are declared in the shared catalogue but
+ *   have no body here yet; registering one would put an id in the panel's picker
+ *   that draws nothing. Registering a page is therefore a statement about this
+ *   build, not about the catalogue. The domain pages qualify because the shared
+ *   layer exports a definition for each of them: their bodies draw the catalogue's
+ *   "not wired in this build" statement until a transport exists, which is the
+ *   same honest page the desktop shell draws.
  *
  *   The order is not repeated here. {@link PANEL_PAGE_DECLARATIONS} is the one
  *   list the extension host reads too -- it labels the picker rows and titles the
@@ -47,10 +50,13 @@ import {
   contextPage,
   conversationPage,
   createPageRegistry,
+  dreamPage,
+  memoryPage,
   patternsPage,
   schedulePage,
   searchPage,
   settingsPage,
+  topicsPage,
   type PageDefinition,
   type PageRegistry,
 } from "@haruyuki/ui";
@@ -114,6 +120,9 @@ const PANEL_PAGE_DEFINITIONS: Readonly<Record<PanelPageId, PageDefinition>> = {
   context: contextPage,
   search: searchPage,
   schedule: schedulePage,
+  memory: memoryPage,
+  topics: topicsPage,
+  dream: dreamPage,
 };
 
 /** The pages every build draws, in declaration order. */

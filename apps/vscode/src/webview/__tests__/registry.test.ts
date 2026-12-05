@@ -8,42 +8,47 @@
  *
  * The set of pages is part of the behaviour, not an implementation detail. A page
  * registered here appears in whatever lists this build's pages; one that is
- * registered without a body would be an id that draws nothing.
+ * registered without a body would be an id that draws nothing. The declarations
+ * are the extension host's list and this map is the webview's, so a case below
+ * compares them instead of trusting that editing one side edited the other.
  */
 
 import { describe, expect, it } from "vitest";
 import {
   contextPage,
   conversationPage,
+  dreamPage,
+  memoryPage,
   PAGE_IDS,
   patternsPage,
   schedulePage,
   searchPage,
+  topicsPage,
   unknownPageDefinitions,
 } from "@haruyuki/ui";
 
+import { PAGE_ONLY_RESTORE_IDS } from "../../shared/panel-restore-state.js";
 import { PANEL_PAGE_DECLARATIONS } from "../../shared/panel-pages.js";
 import { PANEL_PAGES, createRegistry } from "../registry.js";
+
+/** The ids this build registers unconditionally, in registration order. */
+const DRAWABLE_IDS = [
+  "conversation",
+  "patterns",
+  "context",
+  "search",
+  "schedule",
+  "memory",
+  "topics",
+  "dream",
+] as const;
 
 describe("createRegistry", () => {
   it("registers the pages this panel can draw, in reading order", () => {
     const registry = createRegistry();
 
-    expect(registry.list().map((page) => page.id)).toEqual([
-      "conversation",
-      "patterns",
-      "context",
-      "search",
-      "schedule",
-      "settings",
-    ]);
-    expect(PANEL_PAGES.map((page) => page.id)).toEqual([
-      "conversation",
-      "patterns",
-      "context",
-      "search",
-      "schedule",
-    ]);
+    expect(registry.list().map((page) => page.id)).toEqual([...DRAWABLE_IDS, "settings"]);
+    expect(PANEL_PAGES.map((page) => page.id)).toEqual([...DRAWABLE_IDS]);
   });
 
   it("names the context page the way the shared catalogue does", () => {
@@ -62,15 +67,21 @@ describe("createRegistry", () => {
     // The declarations are what the extension host reads, and the definitions are
     // what the webview mounts. A key edited on one side only would title a tab
     // one way and label its picker row another, which no type can catch.
-    const definitions = new Map(
-      [conversationPage, patternsPage, contextPage, searchPage, schedulePage].map((page) => [
-        page.id,
-        page,
-      ]),
-    );
-
     for (const declaration of PANEL_PAGE_DECLARATIONS) {
-      expect(definitions.get(declaration.id)?.titleKey, declaration.id).toBe(declaration.titleKey);
+      const definition = PANEL_PAGES.find((page) => page.id === declaration.id);
+
+      expect(definition?.titleKey, declaration.id).toBe(declaration.titleKey);
+    }
+  });
+
+  it("registers every page a restore may bring back", () => {
+    // A whitelist entry the registry does not mount would restore a tab whose
+    // body is missing, which reads as a blank page rather than as a refusal. The
+    // two lists are therefore compared, not assumed to agree.
+    const registry = createRegistry();
+
+    for (const pageId of PAGE_ONLY_RESTORE_IDS) {
+      expect(registry.has(pageId), pageId).toBe(true);
     }
   });
 
@@ -79,29 +90,37 @@ describe("createRegistry", () => {
     const second = createRegistry();
 
     expect(second).toBe(first);
-    expect(second.list()).toHaveLength(6);
+    expect(second.list()).toHaveLength(9);
   });
 
   it("stays inside the frozen page catalogue", () => {
     expect(unknownPageDefinitions(createRegistry())).toEqual([]);
-    expect(PAGE_IDS).toContain("conversation");
-    expect(PAGE_IDS).toContain("patterns");
-    expect(PAGE_IDS).toContain("search");
-    expect(PAGE_IDS).toContain("schedule");
+
+    for (const page of PANEL_PAGE_DECLARATIONS) {
+      expect(PAGE_IDS, page.id).toContain(page.id);
+    }
   });
 
   it("does not offer a page body this build does not have", () => {
     // Registration is a statement about this build, not about the catalogue: a
-    // page with no body here would be an entry that draws the placeholder.
+    // page with no body here would be an entry that draws the placeholder. The
+    // ids below are catalogue ids this shell still has no body for, and an id
+    // outside the catalogue is never registered at all.
     const registry = createRegistry();
 
-    for (const id of ["nav", "tree", "memory", "viewer", "terminal"]) {
+    for (const id of ["nav", "tree", "viewer", "terminal", "not-a-page"]) {
       expect(registry.has(id), id).toBe(false);
     }
 
-    expect(registry.has("settings")).toBe(true);
-    expect(registry.has("search")).toBe(true);
-    expect(registry.has("schedule")).toBe(true);
+    for (const id of DRAWABLE_IDS) {
+      expect(registry.has(id), id).toBe(true);
+    }
+
+    expect(registry.get("memory")?.id).toBe(memoryPage.id);
+    expect(registry.get("topics")?.id).toBe(topicsPage.id);
+    expect(registry.get("dream")?.id).toBe(dreamPage.id);
+    expect(registry.get("search")?.id).toBe(searchPage.id);
+    expect(registry.get("schedule")?.id).toBe(schedulePage.id);
   });
 
   it("hands out a registry whose entries the caller cannot reorder", () => {
@@ -111,6 +130,6 @@ describe("createRegistry", () => {
 
     // A copy per call: the order the page picker reads is the registry's, not a
     // caller's array.
-    expect(createRegistry().list()).toHaveLength(6);
+    expect(createRegistry().list()).toHaveLength(9);
   });
 });

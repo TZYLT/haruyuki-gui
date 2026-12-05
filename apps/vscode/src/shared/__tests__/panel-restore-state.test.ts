@@ -35,10 +35,10 @@ describe("panel restore identity", () => {
   });
 
   it("restores the pages whose identity is the page alone", () => {
-    // The search and scheduled-task pages are drawn from the build itself: they
-    // have no engine home and no conversation to bind, so their identity is the
-    // page and its instance, exactly like the settings page's.
-    for (const pageId of ["search", "schedule"] as const) {
+    // The domain pages are drawn from the build itself: they have no engine home
+    // and no conversation to bind, so their identity is the page and its
+    // instance, exactly like the settings page's.
+    for (const pageId of ["search", "schedule", "memory", "topics", "dream"] as const) {
       const pageOnly = { ...panel, pageId, home: null, target: null };
 
       expect(decodePanelRestoreState(pageOnly)).toEqual(pageOnly);

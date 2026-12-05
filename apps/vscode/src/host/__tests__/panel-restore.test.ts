@@ -167,8 +167,8 @@ describe("the restore state this build reads", () => {
     });
   });
 
-  it("reads the search and scheduled-task pages as pages with no home and no binding", () => {
-    for (const pageId of ["search", "schedule"] as const) {
+  it("reads every page-only page as a panel with no home and no binding", () => {
+    for (const pageId of ["search", "schedule", "memory", "topics", "dream"] as const) {
       expect(
         decodePanelRestoreState({
           version: 1,
@@ -300,49 +300,53 @@ describe("the serializer", () => {
   });
 
   it("restores a page that carries only its own identity, without asking the engine", async () => {
-    const { host } = createHost(true);
     let homeReads = 0;
     let engineWaits = 0;
     let targetChecks = 0;
-    const restore = restoreFor(host, {
-      currentHome: async () => {
-        homeReads += 1;
 
-        return HOME;
-      },
-      engine: async () => {
-        engineWaits += 1;
+    for (const pageId of ["search", "schedule", "memory", "topics", "dream"] as const) {
+      const { host } = createHost(true);
+      const restore = restoreFor(host, {
+        currentHome: async () => {
+          homeReads += 1;
 
-        return { kind: "connected" };
-      },
-      verify: async () => {
-        targetChecks += 1;
+          return HOME;
+        },
+        engine: async () => {
+          engineWaits += 1;
 
-        return { kind: "ok" };
-      },
-    });
-    const panel = restoredPanel();
-    const saved = {
-      version: 1,
-      pageId: "search",
-      home: null,
-      target: null,
-      instanceId: "search-1",
-    };
+          return { kind: "connected" };
+        },
+        verify: async () => {
+          targetChecks += 1;
 
-    await restore.serializer.deserializeWebviewPanel(panel as never, saved);
+          return { kind: "ok" };
+        },
+      });
+      const panel = restoredPanel();
+      const saved = {
+        version: 1,
+        pageId,
+        home: null,
+        target: null,
+        instanceId: `${pageId}-1`,
+      };
 
-    // The page draws from the build, not from an engine: the persisted home is
-    // never read, no engine is awaited and no target is confirmed. The document
-    // is filled with the page, and told the same identity, so the next reload
-    // saves it again.
-    expect(panel.webview.html).toContain('data-page-id="search"');
-    expect(panel.disposed).toBe(false);
+      await restore.serializer.deserializeWebviewPanel(panel as never, saved);
+
+      // The page draws from the build, not from an engine: the persisted home is
+      // never read, no engine is awaited and no target is confirmed. The document
+      // is filled with the page, and told the same identity, so the next reload
+      // saves it again.
+      expect(panel.webview.html).toContain(`data-page-id="${pageId}"`);
+      expect(panel.disposed).toBe(false);
+      expect(refusals(panel)).toHaveLength(0);
+      expect(identities(panel)).toEqual([{ kind: "panel.restoreIdentity", state: saved }]);
+    }
+
     expect(homeReads).toBe(0);
     expect(engineWaits).toBe(0);
     expect(targetChecks).toBe(0);
-    expect(refusals(panel)).toHaveLength(0);
-    expect(identities(panel)).toEqual([{ kind: "panel.restoreIdentity", state: saved }]);
   });
 
   it("restores a scheduled-task panel in a window that serves another home", async () => {
@@ -369,25 +373,27 @@ describe("the serializer", () => {
     expect(identities(panel)).toHaveLength(1);
   });
 
-  it("fills the search skeleton of a state this build cannot read", async () => {
-    const { host } = createHost();
-    const restore = restoreFor(host);
-    const panel = restoredPanel();
+  it("fills the skeleton of every drawable page when the state cannot be read", async () => {
+    for (const pageId of ["search", "schedule", "memory", "topics", "dream"] as const) {
+      const { host } = createHost();
+      const restore = restoreFor(host);
+      const panel = restoredPanel();
 
-    await restore.serializer.deserializeWebviewPanel(panel as never, {
-      version: 99,
-      pageId: "search",
-      home: null,
-      target: null,
-      instanceId: "search-9",
-    });
+      await restore.serializer.deserializeWebviewPanel(panel as never, {
+        version: 99,
+        pageId,
+        home: null,
+        target: null,
+        instanceId: `${pageId}-9`,
+      });
 
-    // A state written by another build names a page this one can still draw, so
-    // the tab keeps a skeleton and is refused rather than left blank.
-    expect(panel.webview.html).toContain('data-page-id="search"');
-    expect(refusals(panel)).toEqual([
-      { kind: "panel.restoreRefused", reason: "unknown", actions: ["newConversation"] },
-    ]);
+      // A state written by another build names a page this one can still draw, so
+      // the tab keeps a skeleton and is refused rather than left blank.
+      expect(panel.webview.html, pageId).toContain(`data-page-id="${pageId}"`);
+      expect(refusals(panel), pageId).toEqual([
+        { kind: "panel.restoreRefused", reason: "unknown", actions: ["newConversation"] },
+      ]);
+    }
   });
 
   it("keeps a panel from another home, stating the refusal instead of an identity", async () => {

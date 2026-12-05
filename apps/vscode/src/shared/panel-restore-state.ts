@@ -6,11 +6,22 @@ export const PANEL_RESTORE_VERSION = 1;
  * A page here carries no engine home and no conversation, so its state is the
  * page id and the instance id that keeps the tab's identity across a reload. The
  * settings page never binds a conversation because it is about the shell rather
- * than about an agent's work; the search and scheduled-task pages are drawn from
- * the build itself and have no binding to save. Adding a page to this list
- * widens what a restore may draw, so it belongs next to the page's registration.
+ * than about an agent's work; the search, scheduled-task, memory, topics and
+ * dream pages are declared with no params reading yet, so there is no binding to
+ * save either: their definitions draw the build's own statement until a transport
+ * supplies a scope. Adding a page to this list widens what a restore may draw, so
+ * it belongs next to the page's registration. When one of these pages starts
+ * reading a conversation its identity moves to the conversation arm below, not to
+ * a second whitelist.
  */
-export const PAGE_ONLY_RESTORE_IDS = ["settings", "search", "schedule"] as const;
+export const PAGE_ONLY_RESTORE_IDS = [
+  "settings",
+  "search",
+  "schedule",
+  "memory",
+  "topics",
+  "dream",
+] as const;
 
 /** One page whose saved identity is the page itself. */
 export type PageOnlyRestorePageId = (typeof PAGE_ONLY_RESTORE_IDS)[number];

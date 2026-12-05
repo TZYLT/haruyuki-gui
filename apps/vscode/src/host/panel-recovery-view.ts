@@ -100,7 +100,7 @@ export interface PanelAdoptTarget {
   readonly params: Readonly<Record<string, unknown>>;
   /**
    * The engine home the panel belonged to when the editor kept it, or `null`
-   * when the page is not home-scoped (the settings page).
+   * when the page is not home-scoped (settings and the domain pages).
    */
   readonly home: string | null;
   /** The view's own id, so two restores of one scope stay separate instances. */
@@ -185,12 +185,11 @@ export interface PanelRecoveryDeps {
  *
  * Two shapes exist. A conversation or context page opened on an explicit pair
  * saves the home and the binding it was opened with, both known at the creation
- * site. A page whose identity is the page itself -- settings, search, the
- * scheduled tasks -- saves the page and its instance with no home and no
- * binding, because it is drawn from the build rather than from an agent's work.
- * A page opened without a pair follows the window, and nothing about its binding
- * is confirmed here -- claiming one would be exactly the guess the restore
- * contract exists to prevent.
+ * site. A page whose identity is the page itself -- settings and the domain pages
+ * -- saves the page and its instance with no home and no binding, because it is
+ * drawn from the build rather than from an agent's work. A page opened without a
+ * pair follows the window, and nothing about its binding is confirmed here --
+ * claiming one would be exactly the guess the restore contract exists to prevent.
  *
  * @param input the page, its params, its home, instance key and minted id
  * @returns the identity to tell the document, or `null` when none is confirmed
@@ -274,8 +273,8 @@ export function adoptRestoredPanel(
   // A home-scoped panel was opened on a pair that was in use, never on a pair
   // this host has to guess: without one, the document would be bound to whatever
   // the window serves now, which is exactly another conversation of the current
-  // agent. A page that is not home-scoped (the settings page) carries no binding
-  // and is adopted as it is.
+  // agent. A page that is not home-scoped (settings and the domain pages) carries
+  // no binding and is adopted as it is.
   if (
     typeof instanceId !== "string" ||
     instanceId === "" ||

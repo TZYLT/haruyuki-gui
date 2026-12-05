@@ -74,7 +74,16 @@ const NEW_CONVERSATION_ACTION: PanelRestoreAction = "newConversation";
  * and refused honestly. A page outside it has nothing to draw, and its tab is
  * left exactly as the editor made it.
  */
-const DRAWABLE_PAGES = ["conversation", "context", "settings", "search", "schedule"] as const;
+const DRAWABLE_PAGES = [
+  "conversation",
+  "context",
+  "settings",
+  "search",
+  "schedule",
+  "memory",
+  "topics",
+  "dream",
+] as const;
 
 /** One page id a restored document may be filled with. */
 type DrawablePage = (typeof DRAWABLE_PAGES)[number];
@@ -662,10 +671,10 @@ export function createPanelRestore(ports: PanelRestorePorts): PanelRestorer {
       return;
     }
 
-    // A page whose identity is the page alone -- settings, search, the scheduled
-    // tasks -- is not home-scoped and has no conversation binding: it takes over
-    // its own assembly directly, without waiting for an engine or a target this
-    // contract never gave it.
+    // A page whose identity is the page alone -- settings and the domain pages --
+    // is not home-scoped and has no conversation binding: it takes over its own
+    // assembly directly, without waiting for an engine or a target this contract
+    // never gave it.
     if (state.home === null) {
       confirm();
 
