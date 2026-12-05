@@ -544,6 +544,33 @@ export type {
 } from "./schedule";
 
 /**
+ * The `/schedule add` flag grammar: one source for the command surface and for a
+ * page that draws the same options.
+ *
+ * The flag table, the required groups and the value validators are exported as a
+ * unit because a consumer that parses a line needs the same vocabulary to explain
+ * a refusal; re-stating either half elsewhere is the drift this module exists to
+ * prevent. `parseScheduleAdd` is pure and takes the clock as an input, so a shell
+ * can validate a draft without writing anything.
+ */
+export {
+  isValidCronExpression,
+  isValidScheduleTimeZone,
+  parseScheduleAdd,
+  SCHEDULE_ADD_FLAG_NAMES,
+  SCHEDULE_ADD_REQUIRED_FLAGS,
+  SCHEDULE_ADD_VISIBILITY_FLAGS,
+} from "./schedule-syntax";
+export type {
+  ScheduleAddDraft,
+  ScheduleAddParseOptions,
+  ScheduleAddParseResult,
+  ScheduleAddSchedule,
+  ScheduleSyntaxError,
+  ScheduleSyntaxErrorCode,
+} from "./schedule-syntax";
+
+/**
  * The capability names the dream route issues.
  *
  * One shell's route sends these six commands; spelling them there would put
