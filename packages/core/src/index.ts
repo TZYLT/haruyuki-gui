@@ -141,6 +141,16 @@ export * from "./conversation/agent-command-actions.js";
 export * from "./conversation/agent-extension-actions.js";
 export * from "./conversation/mod-command-actions.js";
 export * from "./conversation/maintenance-command-actions.js";
+
+/**
+ * The engine's background processes, read as rows a surface can name.
+ *
+ * The session's device row keeps only a count (its payload is a settings dump
+ * that does not fit the row's byte ceiling), so this is the separate, larger,
+ * read-only projection: one row per running process, what stopping it would end,
+ * and the stop action that sends `queue.stopMonitor` back under the same scope.
+ */
+export * from "./maintenance/background-processes.js";
 export type { ModCatalog, ModCatalogSnapshot } from "./session/mod-commands.js";
 export type { SkillCatalogSnapshot } from "./session/skill-declarations.js";
 
