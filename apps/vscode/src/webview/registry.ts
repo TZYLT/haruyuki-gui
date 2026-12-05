@@ -61,6 +61,15 @@
  *   build's "wired to nothing" sentence. The id, title and single-instance rule
  *   again stay the shared definition's.
  *
+ * Why the topic page carries one too
+ *
+ *   The shared definition names the page and draws the body with no source; the
+ *   list it shows is a reading of one conversation, and this shell's panel is
+ *   the side that may ask for it. The wrapper supplies the panel's channel, so a
+ *   reader sees the conversation's topics rather than the catalogue's "no topic
+ *   source" statement, and the id, title and single-instance rule still come
+ *   from the shared definition.
+ *
  * Module scope is the right lifetime because a webview document is one panel
  * session: a reload gets a fresh module instance and a fresh registry, which is
  * the rule the panel's transport follows too. Nothing here outlives the panel.
@@ -86,6 +95,7 @@ import { SETTINGS_PAGE_AVAILABLE } from "../shared/settings-panel.js";
 import { withMemoryPageContainer } from "./memory-page-container.js";
 import { withSearchPageContainer } from "./search-page-container.js";
 import { withSettingsHome } from "./settings-page-host.js";
+import { withTopicPageContainer } from "./topic-page-container.js";
 
 /** Built on the first request; `null` until then so a failure is not cached. */
 let registry: PageRegistry | null = null;
@@ -143,7 +153,7 @@ const PANEL_PAGE_DEFINITIONS: Readonly<Record<PanelPageId, PageDefinition>> = {
   search: withSearchPageContainer(searchPage),
   schedule: schedulePage,
   memory: withMemoryPageContainer(memoryPage),
-  topics: topicsPage,
+  topics: withTopicPageContainer(topicsPage),
   dream: dreamPage,
 };
 

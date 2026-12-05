@@ -64,6 +64,7 @@ import type { PanelModelSync } from "./model-sync.js";
 import { reloadStateOf, type PanelReloadSync } from "./reload-sync.js";
 import { createMemoryPageLink, type MemoryPageLink } from "./memory-page-link.js";
 import { createSearchPageLink, type SearchPageLink } from "./search-page-link.js";
+import { createTopicPageLink, type TopicPageLink } from "./topic-page-link.js";
 import { isKind, readSendCallId, readSendRequest } from "./chat-messages.js";
 
 /** What the assembly hands over; none of it belongs to one page. */
@@ -415,6 +416,23 @@ export function createPageLink(
   const memoryPage: MemoryPageLink | null =
     pageId === "memory"
       ? createMemoryPageLink({
+          post,
+          invoke: (call) => deps.core.invoke(call),
+          binding: () => deps.conversation.identity,
+          onBindingChange: (listener) => deps.conversation.subscribe(listener),
+          log: pathLog,
+        })
+      : null;
+
+  // 6d. The topic page's own direction. Built only for that page: its messages
+  //     belong to a different document family than the topic channel above -- one
+  //     is a capability address, these are the page's own request and answer
+  //     frames -- and a conversation page handing one here would read a topic list
+  //     nobody asked for. This link supplies the panel channel, the trusted
+  //     binding, the settlement to follow and the command route.
+  const topicPage: TopicPageLink | null =
+    pageId === "topics"
+      ? createTopicPageLink({
           post,
           invoke: (call) => deps.core.invoke(call),
           binding: () => deps.conversation.identity,
@@ -816,6 +834,10 @@ export function createPageLink(
       // document hands this to `null` and nothing changes.
       memoryPage?.receive(raw);
 
+      // The topic page's list reads and marker writes. Only that page built the
+      // link, so every other document hands this to `null` and nothing changes.
+      topicPage?.receive(raw);
+
       // A page asks to compact a conversation: prepare, then commit or cancel.
       // The fence in front of the channel decides which document submits it.
       actions.receiveCompaction(raw);
@@ -888,6 +910,7 @@ export function createPageLink(
       contextLimitChannel.dispose();
       searchPage?.dispose();
       memoryPage?.dispose();
+      topicPage?.dispose();
       actions.compaction.dispose();
     },
   };

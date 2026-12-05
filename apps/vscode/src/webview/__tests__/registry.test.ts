@@ -119,6 +119,20 @@ describe("createRegistry", () => {
     expect(registered?.component).not.toBe(memoryPage.component);
   });
 
+  it("mounts the topics page through the panel's own container", () => {
+    // The shared definition draws the topic body with no source of its own, which
+    // is the honest page for a build that cannot read one. This panel can, so the
+    // registry must hand out the wrapper that asks the panel channel for the
+    // conversation's topics while keeping the shared id, title and
+    // single-instance rule.
+    const registered = createRegistry().get("topics");
+
+    expect(registered?.id).toBe(topicsPage.id);
+    expect(registered?.titleKey).toBe(topicsPage.titleKey);
+    expect(registered?.allowMultiple).toBe(topicsPage.allowMultiple);
+    expect(registered?.component).not.toBe(topicsPage.component);
+  });
+
   it("stays inside the frozen page catalogue", () => {
     expect(unknownPageDefinitions(createRegistry())).toEqual([]);
 

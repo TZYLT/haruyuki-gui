@@ -13,9 +13,8 @@
  * would prove the holder and nothing about where it sits.
  */
 
-import type { ConversationTarget } from "@haruyuki/core";
-import type { CommandReply } from "@haruyuki/core";
-import type { SendOutcome } from "@haruyuki/ui";
+import type { CommandCall, CommandReply, ConversationTarget } from "@haruyuki/core";
+import type { PageId, SendOutcome } from "@haruyuki/ui";
 import { describe, expect, it, vi } from "vitest";
 
 import type { ConversationFeed } from "../conversation-feed.js";
@@ -548,4 +547,307 @@ it("asks again for the usage reading when a new child reaches ready", () => {
   for (const listener of host.statusListeners) listener({ phase: "ready" });
 
   expect(sent.filter((payload) => payload.includes("readUsage"))).toHaveLength(1);
+});
+
+/* ------------------------------------------------------------------------- */
+/* The directions one page's link builds                                     */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * The topic list answer the shared data plane decodes.
+ *
+ * The fixture the topic page's joint suite answers with: one marker and one
+ * block, complete enough for the decoder to accept the answer. A thinner one
+ * would make the cases below pass because the read failed, not because the
+ * frame reached the topic direction.
+ *
+ * @returns one readable topic list answer
+ */
+function topicListAnswer(): unknown {
+  return {
+    success: true,
+    conversation_id: PAIR.conversationId,
+    context_message_count: 10,
+    markers: [
+      {
+        id: "marker-1",
+        title: "Intro",
+        created_by: "user",
+        created_at: "2026-01-01T00:00:00.000Z",
+        anchor_message_id: "message-1",
+        anchor_index: 1,
+      },
+    ],
+    blocks: [
+      {
+        index: 1,
+        title: "Intro",
+        marker_id: "marker-1",
+        created_by: "user",
+        anchor_message_id: null,
+        tagged_at: null,
+        absorbed_titles: [],
+        boundary_message_id: "boundary-1",
+        start_index: 1,
+        end_index: 2,
+        rewind_turns: 0,
+        start_marker_anchor_message_id: null,
+        message_count: 2,
+        tokens: 9,
+        starts_at: "2026-01-01T00:00:00.000Z",
+        sparse: false,
+        compaction: false,
+        summary: null,
+      },
+    ],
+  };
+}
+
+/** One topic document over the shared host, with what it was handed. */
+interface TopicDocument {
+  readonly link: PanelLink;
+  readonly posted: Array<Record<string, unknown>>;
+}
+
+/** The host a topic document sits in, with the fakes a case inspects. */
+interface TopicHost {
+  /** Every command the fake core was asked, in order. */
+  readonly calls: CommandCall[];
+  /** Every diagnostic code the link logged. */
+  readonly logEvents: string[];
+  /** The feed's listeners, in the order they subscribed. */
+  readonly watchers: Array<() => void>;
+  /** The listeners a direction released, so a case can say which one went. */
+  readonly released: Array<() => void>;
+  readonly invoke: ReturnType<typeof vi.fn>;
+  /**
+   * Open one page's link at one instance.
+   *
+   * The page id is the case's own, which is the only way to observe that a
+   * direction exists for one page and not another: the link decides from the id
+   * the panel was opened at.
+   *
+   * @param pageId the page the panel was opened at
+   * @param key this document's instance key
+   * @returns the link and the messages it posted
+   */
+  open(pageId: PageId, key: string): TopicDocument;
+}
+
+/**
+ * Build one host whose core answers commands through `reply`.
+ *
+ * @param reply what the fake core answers a command with
+ * @returns the host and the fakes a case asserts on
+ */
+function createTopicHost(reply: (call: CommandCall) => CommandReply): TopicHost {
+  const calls: CommandCall[] = [];
+  const logEvents: string[] = [];
+  const watchers: Array<() => void> = [];
+  const released: Array<() => void> = [];
+  const links = new Map<PageId, Map<string, PanelLink>>();
+
+  const invoke = vi.fn(async (call: CommandCall): Promise<CommandReply> => {
+    calls.push(call);
+
+    return reply(call);
+  });
+
+  const core = {
+    onFrame: () => () => undefined,
+    onStatus: () => () => undefined,
+    invoke,
+    sessionRequest: () => undefined,
+    announce: () => undefined,
+  } as unknown as CoreHost;
+
+  const feed = {
+    identity: PAIR,
+    settled: true,
+    resolve: async () => undefined,
+    adopt: () => undefined,
+    subscribe: (listener: () => void) => {
+      watchers.push(listener);
+
+      return () => {
+        const at = watchers.indexOf(listener);
+
+        if (at >= 0) {
+          watchers.splice(at, 1);
+          released.push(listener);
+        }
+      };
+    },
+    publish: () => undefined,
+  } as unknown as ConversationFeed;
+
+  const log = {
+    write: () => undefined,
+    event: (code: string) => {
+      logEvents.push(code);
+    },
+    failure: () => undefined,
+    show: () => undefined,
+    droppedLines: 0,
+  };
+
+  return {
+    calls,
+    logEvents,
+    watchers,
+    released,
+    invoke,
+    open(pageId: PageId, key: string): TopicDocument {
+      const posted: Array<Record<string, unknown>> = [];
+      const concrete = {
+        webview: {
+          postMessage(message: unknown): void {
+            posted.push(message as Record<string, unknown>);
+          },
+        },
+      } as unknown as Parameters<typeof createPageLink>[2];
+
+      createPageLink(
+        {
+          core,
+          conversation: feed,
+          prefs: { set: () => undefined },
+          log,
+          statusPosters: createPagePosters<StatusMessage>(),
+          prefsPosters: createPagePosters<DisplayPrefsPublished>(),
+          links,
+          publishDisplayPrefs: () => undefined,
+          lastStatus: () => null,
+          rememberStatus: () => undefined,
+          handleAction: () => undefined,
+        },
+        {
+          announcementOf: () => null,
+          applyDisplayPrefsChange: () => undefined,
+          actionOf: () => null,
+        },
+        concrete,
+        pageId,
+        key,
+      );
+
+      const link = links.get(pageId)?.get(key);
+
+      if (link === undefined) throw new Error("the link did not register itself");
+
+      return { link, posted };
+    },
+  };
+}
+
+/** One topic list read, as the panel posts it. */
+function topicListRequest(requestId: string): unknown {
+  return { kind: "topic.page.list", requestId, mode: "blocks" };
+}
+
+describe("the topic page's own direction", () => {
+  it("is built for the topics page and forwards its read to the child", async () => {
+    const host = createTopicHost(() => ({
+      ok: true,
+      completion: "answered",
+      data: topicListAnswer(),
+    }));
+
+    // Another page is the control: this frame belongs to the topic page, so a
+    // dream document's link must neither send it nor answer it.
+    const other = host.open("dream", "dream-1");
+
+    other.link.receive(topicListRequest("list-1"));
+
+    await flush();
+
+    expect(host.invoke).not.toHaveBeenCalled();
+    expect(other.posted.filter((message) => message["requestId"] === "list-1")).toHaveLength(0);
+
+    const topic = host.open("topics", "topics-1");
+
+    topic.link.receive(topicListRequest("list-2"));
+
+    await vi.waitFor(() => {
+      expect(topic.posted).toContainEqual(
+        expect.objectContaining({ kind: "topic.page.result", requestId: "list-2" }),
+      );
+    });
+
+    // The read reached the child with the pair the host confirmed, which is the
+    // only scope the page may name.
+    expect(host.calls[0]).toEqual({
+      capability: "topic.list",
+      body: { agent_id: PAIR.agentId, conversation_id: PAIR.conversationId },
+    });
+
+    // The settlement the direction follows speaks with the same pair, so a page
+    // that opened before the conversation settled is told about it.
+    for (const watcher of [...host.watchers]) watcher();
+
+    expect(topic.posted).toContainEqual({
+      kind: "topic.page.binding",
+      agentId: PAIR.agentId,
+      conversationId: PAIR.conversationId,
+    });
+  });
+
+  it("answers a failed read in the host's words, logs the code and stops on dispose", async () => {
+    const host = createTopicHost(() => ({
+      ok: false,
+      code: "REJECTED",
+      detail: "the engine refused the topic list",
+    }));
+    const topic = host.open("topics", "topics-1");
+
+    topic.link.receive(topicListRequest("list-1"));
+
+    await vi.waitFor(() => {
+      expect(topic.posted).toContainEqual({
+        kind: "topic.page.failed",
+        requestId: "list-1",
+        failure: { kind: "failed", message: "the engine refused the topic list" },
+      });
+    });
+
+    // The sentence goes to the page; the code goes to the log, which is the
+    // diagnostic sink the page link handed the direction.
+    expect(host.logEvents).toContain("TOPIC_PAGE_LIST_FAILED");
+    expect(host.invoke).toHaveBeenCalledTimes(1);
+
+    // Which subscription is the direction's own: firing it is what makes the
+    // link state the pair it follows. The page link's other directions subscribe
+    // to the same feed, so the case names the one that answers rather than
+    // counting them.
+    let bindingWatcher: (() => void) | null = null;
+
+    for (const watcher of [...host.watchers]) {
+      const before = topic.posted.filter(
+        (message) => message["kind"] === "topic.page.binding",
+      ).length;
+
+      watcher();
+
+      const after = topic.posted.filter(
+        (message) => message["kind"] === "topic.page.binding",
+      ).length;
+
+      if (after > before) bindingWatcher = watcher;
+    }
+
+    expect(bindingWatcher).not.toBeNull();
+
+    topic.link.dispose();
+
+    // The panel let go: the direction released the subscription it took, and it
+    // answers nothing that arrives afterwards.
+    expect(host.released).toContain(bindingWatcher);
+
+    topic.link.receive(topicListRequest("list-2"));
+
+    await flush();
+
+    expect(host.invoke).toHaveBeenCalledTimes(1);
+    expect(topic.posted.filter((message) => message["requestId"] === "list-2")).toHaveLength(0);
+  });
 });
