@@ -17,6 +17,7 @@ import { MAINTENANCE_COMMAND_CHANNEL } from "../channels/maintenance-command.js"
 import { MEMORY_RUN_CHANNEL } from "../channels/memory.js";
 import { MESSAGE_SEARCH_CHANNEL } from "../channels/message-search.js";
 import { MOD_COMMAND_RUN_CHANNEL } from "../channels/mod-command.js";
+import { SCHEDULE_RUN_CHANNEL } from "../channels/schedule.js";
 import { TOPIC_LIST_CHANNEL, TOPIC_MARK_CHANNEL, TOPIC_SHOW_CHANNEL } from "../channels/topic.js";
 
 /** An IPC fake that records calls, so the deny path can be shown to skip them. */
@@ -272,6 +273,10 @@ describe("allowlist", () => {
       TOPIC_LIST_CHANNEL,
       TOPIC_MARK_CHANNEL,
       TOPIC_SHOW_CHANNEL,
+      // The scheduled-task route: an operation and the pane claim that says
+      // whose tasks it touches. One channel for the family because every
+      // operation shares the claim and the reply's discriminator.
+      SCHEDULE_RUN_CHANNEL,
       // One pane's claim on the conversation it shows. Every pane in a window
       // arrives over the same sender, so this channel is what a request can name
       // its pane by; the main process answers a token rather than echoing the

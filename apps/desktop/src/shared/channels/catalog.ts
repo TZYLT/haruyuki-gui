@@ -25,6 +25,7 @@ import { MAINTENANCE_COMMAND_CHANNEL } from "./maintenance-command.js";
 import { MEMORY_RUN_CHANNEL } from "./memory.js";
 import { MESSAGE_SEARCH_CHANNEL } from "./message-search.js";
 import { MOD_COMMAND_RUN_CHANNEL } from "./mod-command.js";
+import { SCHEDULE_RUN_CHANNEL } from "./schedule.js";
 import { TOPIC_LIST_CHANNEL, TOPIC_MARK_CHANNEL, TOPIC_SHOW_CHANNEL } from "./topic.js";
 import { HOME_SETTINGS_CHANNELS, PREF_CHANNEL_NAMES, SETTINGS_CHANNELS } from "./settings.js";
 import { USAGE_CHANNELS } from "./usage.js";
@@ -168,6 +169,12 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   TOPIC_LIST_CHANNEL,
   TOPIC_MARK_CHANNEL,
   TOPIC_SHOW_CHANNEL,
+  // The scheduled-task route: an operation and the pane claim that says whose
+  // tasks it touches. One channel for the whole family because every operation
+  // shares the claim and the reply's discriminator; listed here because the
+  // preload refuses a name it cannot find, which is what a route that works in
+  // the main process and not from the page looks like.
+  SCHEDULE_RUN_CHANNEL,
   // The pane-binding claim. Listed for the same reason every other channel here
   // is: the preload refuses a name it cannot find, so a route that works in the
   // main process and not from the page is exactly the silent failure this list

@@ -78,6 +78,21 @@ export {
   type MemoryWriteRunReceipt,
 } from "./channels/memory.js";
 export {
+  SCHEDULE_RUN_CHANNEL,
+  SCHEDULE_RUN_FAILURE_CODES,
+  SCHEDULE_RUN_OPERATIONS,
+  type ScheduleDeleteAllRunPayload,
+  type ScheduleListRunPayload,
+  type ScheduleRunClaim,
+  type ScheduleRunFailureCode,
+  type ScheduleRunFailureReply,
+  type ScheduleRunOperation,
+  type ScheduleRunPayload,
+  type ScheduleRunReply,
+  type ScheduleTaskRunPayload,
+  type ScheduleWriteRunPayload,
+} from "./channels/schedule.js";
+export {
   TOPIC_CHANNELS,
   TOPIC_LIST_CHANNEL,
   TOPIC_MARK_CHANNEL,
