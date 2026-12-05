@@ -181,6 +181,8 @@ const COMMAND_DETAIL_ZH = {
   "topic list": "打开本会话定义的话题块",
   "topic search": "搜索这个 Agent 记录过的所有话题",
   "topic show": "读回单个话题，需要时给出完整文本",
+  "topic mark": "在本会话中标记一个话题边界",
+  "topic export": "把话题标记导出为文本",
 } as const satisfies Readonly<Record<string, string>>;
 
 /**
@@ -319,7 +321,53 @@ const COMMAND_DETAIL_EN: Readonly<Record<ConversationCommandCopyPath, string>> =
   "topic list": "Open the topic blocks this conversation defines",
   "topic search": "Search every topic this agent has recorded",
   "topic show": "Read one topic back, complete text on request",
+  "topic mark": "Mark a topic boundary in this conversation",
+  "topic export": "Export the topic markers as text",
 };
+
+/**
+ * The English sentence for every declared option flag, keyed by path and flag.
+ *
+ * The command tree declares which flags exist and how their values are read; this
+ * table only says what each one does. The key is `path flag`, so a flag that moves
+ * with its command moves the row with it, and a test compares the key set with
+ * the catalogue rather than with a second hand-written list.
+ */
+const COMMAND_OPTION_DETAIL_EN: Readonly<Record<string, string>> = {
+  "search --all-agents": "Search every agent, not only the current one",
+  "search --limit": "Show at most this many matches",
+  "search --from": "Only messages at or after this ISO 8601 date or instant",
+  "search --to": "Only messages at or before this ISO 8601 date or instant",
+  "search --mode": "Match messages with full-text, vector or hybrid search",
+  "topic list --all": "List every topic this agent has recorded",
+  "topic list --context": "List only this conversation's topic blocks",
+  "topic show --full": "Read the topic's complete text instead of an excerpt",
+  "topic show --out": "Write the topic text to this file path",
+  "topic mark --summary": "Store a short summary with the topic marker",
+  "topic export --full": "Export complete topic text instead of excerpts",
+  "topic export --out": "Write the export to this file path",
+};
+
+/** The option slots this module describes, as `path flag`, in declaration order. */
+export const COMMAND_OPTION_COPY_KEYS: readonly string[] = Object.freeze(
+  Object.keys(COMMAND_OPTION_DETAIL_EN),
+);
+
+/**
+ * The English sentence for one declared option flag, or `undefined` when this
+ * module does not describe it.
+ *
+ * There is no locale argument: a flag is typed as `--name` in both languages, so
+ * the one sentence that explains it belongs to the same spelling and is not
+ * translated twice.
+ *
+ * @param path canonical path the flag belongs to
+ * @param flag the flag spelling, leading dashes included
+ * @returns the sentence, or `undefined` for a slot outside the table
+ */
+export function commandOptionCopyOf(path: string, flag: string): string | undefined {
+  return COMMAND_OPTION_DETAIL_EN[`${path} ${flag}`];
+}
 
 /**
  * Every offered path this build cannot run yet, and the tree's reason code.
@@ -403,6 +451,8 @@ const COMMAND_BARRIERS: Readonly<
   "topic list": "not-wired",
   "topic search": "not-wired",
   "topic show": "not-wired",
+  "topic mark": "not-wired",
+  "topic export": "not-wired",
 };
 
 /**

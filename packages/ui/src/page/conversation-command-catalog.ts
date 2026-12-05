@@ -5,14 +5,16 @@
  *   The one place a command path is declared. Three consumers read it through the
  *   module beside it -- the candidate list, the help surface and the submit path --
  *   so the table is not copied into any of them and the three cannot disagree.
- *   Nothing here runs, writes or renders; it is a table plus the two small helpers
- *   that keep it a table.
+ *   Nothing here runs, writes or renders; it is a table plus the small helpers
+ *   that keep it a table and read its declarations.
  *
  * What a node states
  *   - its canonical word, and the one-line description help and the menu show;
  *   - its argument window: `usage` (the syntax hint), `options` (enumerated values
- *     and flags offered there) and `textArg` (the rest of the line is free text
- *     whose spelling the readers must not rewrite);
+ *     and flags offered there), `optionSpecs` (the typed reading of a flag's value:
+ *     a boolean, a whole number, an enumerated name, an ISO 8601 date or one text
+ *     token) and `textArg` (the rest of the line is free text whose spelling the
+ *     readers must not rewrite);
  *   - its children, in the order the menu presents them;
  *   - `defaultAction`: what a bare invocation means. `self` runs the node's own
  *     action (open a list, a page, a view), `help` renders the subcommand list,
@@ -51,6 +53,42 @@ export type ConversationCommandDefaultAction =
   | { readonly kind: "help" }
   | { readonly kind: "subcommand"; readonly path: string };
 
+/**
+ * How one declared flag reads the word after it.
+ *
+ * A `boolean` consumes nothing; every other kind consumes exactly one token and
+ * judges it here, so a malformed value is refused at the same edge that names
+ * the flag instead of being forwarded for an action to reinterpret.
+ */
+export type ConversationCommandOptionValue =
+  | { readonly kind: "boolean" }
+  | { readonly kind: "integer"; readonly minimum?: number; readonly maximum?: number }
+  | { readonly kind: "enum"; readonly values: readonly string[] }
+  | { readonly kind: "date" }
+  | { readonly kind: "text" };
+
+/**
+ * One flag a command node declares, with the typed value it consumes.
+ *
+ * This is the declaration both the menu and the action layer read; the node's
+ * plain `options` list is derived from these specs rather than written twice, so
+ * a flag cannot be offered by one reader and unknown to the other.
+ */
+export interface ConversationCommandOptionSpec {
+  /** The accepted spelling, leading dashes included. */
+  readonly flag: string;
+  /** What follows the flag, and how it is judged. */
+  readonly value: ConversationCommandOptionValue;
+}
+
+/** The positional window of a node that declares typed flags. */
+export interface ConversationCommandPositionalSpec {
+  /** Words that must be present before the path means anything. */
+  readonly required?: number;
+  /** Most non-flag words accepted; absent means the rest of the line is text. */
+  readonly maximum?: number;
+}
+
 /** One word of the command tree. */
 export interface ConversationCommandNode {
   /** The canonical word typed at this level, without a slash. */
@@ -63,6 +101,10 @@ export interface ConversationCommandNode {
   readonly usage?: string;
   /** Enumerated values and flags offered at the argument window. */
   readonly options?: readonly string[];
+  /** The typed reading of those flags; absent keeps `options` a plain word set. */
+  readonly optionSpecs?: readonly ConversationCommandOptionSpec[];
+  /** The positional window those specs are read against. */
+  readonly positionals?: ConversationCommandPositionalSpec;
   /** The rest of the line is free text, so no further word is completed. */
   readonly textArg?: boolean;
   /** The fixed words that may follow, in menu order. */
@@ -89,6 +131,11 @@ function command(
 /** Present roots in menu order, leaving ties where they were declared. */
 function sortRoots(nodes: readonly ConversationCommandNode[]): readonly ConversationCommandNode[] {
   return [...nodes].sort((left, right) => (left.order ?? 100) - (right.order ?? 100));
+}
+
+/** The flat word list a menu offers, derived from the typed declarations. */
+function optionFlags(specs: readonly ConversationCommandOptionSpec[]): readonly string[] {
+  return specs.map(({ flag }) => flag);
 }
 
 /** The tuning keys `/recall config` accepts, in the order the parser lists them. */
@@ -210,17 +257,72 @@ const SCHEDULE_CHILDREN: readonly ConversationCommandNode[] = [
   }),
 ];
 
+/**
+ * The flags `/search` accepts, in the order the menu offers them.
+ *
+ * The widening is a flag rather than a default: omitting it can never be read as
+ * "every agent". The page-size ceiling belongs to the action that clamps it, so
+ * this layer only refuses a value that is not a whole number of at least one.
+ */
+const SEARCH_OPTIONS: readonly ConversationCommandOptionSpec[] = [
+  { flag: "--all-agents", value: { kind: "boolean" } },
+  { flag: "--limit", value: { kind: "integer", minimum: 1 } },
+  { flag: "--from", value: { kind: "date" } },
+  { flag: "--to", value: { kind: "date" } },
+  { flag: "--mode", value: { kind: "enum", values: ["fts", "vector", "hybrid"] } },
+];
+
+/** The flags `/topic list` accepts. */
+const TOPIC_LIST_OPTIONS: readonly ConversationCommandOptionSpec[] = [
+  { flag: "--all", value: { kind: "boolean" } },
+  { flag: "--context", value: { kind: "boolean" } },
+];
+
+/** The flags `/topic show` accepts. */
+const TOPIC_SHOW_OPTIONS: readonly ConversationCommandOptionSpec[] = [
+  { flag: "--full", value: { kind: "boolean" } },
+  { flag: "--out", value: { kind: "text" } },
+];
+
+/** The flags `/topic mark` accepts. */
+const TOPIC_MARK_OPTIONS: readonly ConversationCommandOptionSpec[] = [
+  { flag: "--summary", value: { kind: "boolean" } },
+];
+
+/** The flags `/topic export` accepts. */
+const TOPIC_EXPORT_OPTIONS: readonly ConversationCommandOptionSpec[] = [
+  { flag: "--full", value: { kind: "boolean" } },
+  { flag: "--out", value: { kind: "text" } },
+];
+
 /** The words below `/topic`. A bare first word is a title, not a subcommand. */
 const TOPIC_CHILDREN: readonly ConversationCommandNode[] = [
   command("list", "Open the topic blocks this conversation defines", {
     usage: "[--all|--context]",
-    options: ["--all", "--context"],
+    options: optionFlags(TOPIC_LIST_OPTIONS),
+    optionSpecs: TOPIC_LIST_OPTIONS,
+    positionals: { maximum: 0 },
   }),
   command("search", "Search every topic this agent has recorded", { usage: "<kw>", textArg: true }),
   command("show", "Read one topic back, complete text on request", {
     usage: "<#n|title> [--full] [--out <path>]",
-    options: ["--full", "--out"],
+    options: optionFlags(TOPIC_SHOW_OPTIONS),
+    optionSpecs: TOPIC_SHOW_OPTIONS,
     textArg: true,
+    positionals: { required: 1 },
+  }),
+  command("mark", "Mark a topic boundary in this conversation", {
+    usage: "<title> [--summary]",
+    options: optionFlags(TOPIC_MARK_OPTIONS),
+    optionSpecs: TOPIC_MARK_OPTIONS,
+    textArg: true,
+    positionals: { required: 1 },
+  }),
+  command("export", "Export the topic markers as text", {
+    usage: "[--full] [--out <path>]",
+    options: optionFlags(TOPIC_EXPORT_OPTIONS),
+    optionSpecs: TOPIC_EXPORT_OPTIONS,
+    positionals: { maximum: 0 },
   }),
 ];
 
@@ -402,7 +504,10 @@ export const CONVERSATION_COMMAND_TREE: readonly ConversationCommandNode[] = sor
   }),
   command("search", "Search messages across every agent", {
     order: 15.1,
-    usage: "[query]",
+    usage:
+      "[query] [--all-agents] [--limit <n>] [--from <iso>] [--to <iso>] [--mode <fts|vector|hybrid>]",
+    options: optionFlags(SEARCH_OPTIONS),
+    optionSpecs: SEARCH_OPTIONS,
     textArg: true,
     barrier: "not-wired",
   }),
@@ -514,6 +619,246 @@ export const CONVERSATION_COMMAND_TREE: readonly ConversationCommandNode[] = sor
     children: TOPIC_CHILDREN,
   }),
 ]);
+
+/* ------------------------------------------------------------------------- */
+/* Reading a declared argument window                                        */
+/* ------------------------------------------------------------------------- */
+
+/** Why a declared argument window refused a line. */
+export type ConversationCommandArgumentError =
+  | { readonly kind: "unknown-option"; readonly option: string }
+  | { readonly kind: "missing-value"; readonly option: string }
+  | {
+      readonly kind: "invalid-value";
+      readonly option: string;
+      readonly value: string;
+      /** The declared expectation, such as `--mode <fts|vector|hybrid>`. */
+      readonly expected: string;
+    }
+  | { readonly kind: "duplicate-option"; readonly option: string }
+  | { readonly kind: "missing-argument"; readonly expected: string }
+  | { readonly kind: "unexpected-argument"; readonly argument: string };
+
+/**
+ * What a declared argument window made of one line.
+ *
+ * `not-declared` is not an error: most nodes state only a word set, and the
+ * submit path already judges their window. It tells a caller that this reader has
+ * nothing to add for that path. A boolean flag contributes `true`; an integer
+ * contributes a number; every other kind contributes the token as typed.
+ */
+export type ConversationCommandArguments =
+  | {
+      readonly kind: "parsed";
+      readonly positionals: readonly string[];
+      readonly options: Readonly<Record<string, string | number | true>>;
+    }
+  | { readonly kind: "error"; readonly error: ConversationCommandArgumentError }
+  | { readonly kind: "not-declared" };
+
+/** The canonical node a path names, or `undefined` when the table has no such path. */
+function nodeAtPath(path: string): ConversationCommandNode | undefined {
+  let nodes: readonly ConversationCommandNode[] = CONVERSATION_COMMAND_TREE;
+  let found: ConversationCommandNode | undefined;
+
+  for (const segment of path.split(" ")) {
+    found = nodes.find((node) => node.segment === segment);
+    if (found === undefined) return undefined;
+    nodes = found.children ?? [];
+  }
+
+  return found;
+}
+
+/**
+ * The typed flags a canonical path declares, in menu order.
+ *
+ * Exported so the action layer parses with the same declaration the menu and the
+ * help surface read, instead of keeping a second flag table that can disagree
+ * about a spelling or a value kind.
+ *
+ * @param path canonical path without the leading slash
+ * @returns the specs, or `undefined` when the path declares only plain words
+ */
+export function conversationCommandOptionSpecs(
+  path: string,
+): readonly ConversationCommandOptionSpec[] | undefined {
+  return nodeAtPath(path)?.optionSpecs;
+}
+
+/** The expectation a refusal prints for one flag. */
+function expectedValue(spec: ConversationCommandOptionSpec): string {
+  switch (spec.value.kind) {
+    case "boolean":
+      return spec.flag;
+    case "integer":
+      return `${spec.flag} <n>`;
+    case "enum":
+      return `${spec.flag} <${spec.value.values.join("|")}>`;
+    case "date":
+      return `${spec.flag} <iso-date>`;
+    case "text":
+      return `${spec.flag} <value>`;
+  }
+}
+
+/** The longest date or instant spelling this reader forwards. */
+const MAX_DATE_CHARS = 64;
+
+/** The ISO 8601 shapes a date bound may take: a calendar date, optionally timed. */
+const ISO_DATE =
+  /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+/**
+ * Whether a spelling is an ISO 8601 calendar date or instant this runtime reads.
+ *
+ * The shape check keeps `Date.parse` from accepting loose spellings such as
+ * `2024` or `next week`, and the calendar check keeps a rolled-over date such as
+ * `2026-02-30` from becoming a different day silently. The value is returned as
+ * typed; converting it is the action's decision.
+ */
+function isIsoDate(raw: string): boolean {
+  if (raw.length > MAX_DATE_CHARS || !ISO_DATE.test(raw)) return false;
+  if (!Number.isFinite(Date.parse(raw))) return false;
+
+  const [year, month, day] = raw
+    .slice(0, 10)
+    .split("-")
+    .map((part) => Number.parseInt(part, 10));
+  if (year === undefined || month === undefined || day === undefined) return false;
+
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+
+  return (
+    calendar.getUTCFullYear() === year &&
+    calendar.getUTCMonth() === month - 1 &&
+    calendar.getUTCDate() === day
+  );
+}
+
+/** Read one flag's value, or `undefined` when it does not satisfy the declaration. */
+function readOptionValue(
+  spec: ConversationCommandOptionSpec,
+  raw: string,
+): string | number | undefined {
+  switch (spec.value.kind) {
+    case "boolean":
+      return raw;
+    case "integer": {
+      if (!/^-?\d+$/.test(raw)) return undefined;
+      const parsed = Number.parseInt(raw, 10);
+      if (!Number.isSafeInteger(parsed)) return undefined;
+      if (spec.value.minimum !== undefined && parsed < spec.value.minimum) return undefined;
+      if (spec.value.maximum !== undefined && parsed > spec.value.maximum) return undefined;
+      return parsed;
+    }
+    case "enum":
+      return spec.value.values.includes(raw) ? raw : undefined;
+    case "date":
+      return isIsoDate(raw) ? raw : undefined;
+    case "text":
+      return raw;
+  }
+}
+
+/**
+ * Read one argument list against a path's typed declaration.
+ *
+ * The grammar is the one the declaration states: a declared flag is recognised
+ * until a bare `--` ends the option region, and after that every token is text,
+ * so a query or a title can carry a literal flag-shaped word. A word that starts
+ * with `--` and is not declared is a refusal rather than text, because a menu
+ * that offered the flag would otherwise be a menu whose typo becomes content.
+ * Flags may follow the positionals; repeating one is refused, matching the
+ * submit path's own window.
+ *
+ * @param path canonical path without the leading slash
+ * @param args the tokens after that path, exactly as split by the reader
+ * @returns the parsed values, the first refusal, or `not-declared`
+ */
+export function readConversationCommandArguments(
+  path: string,
+  args: readonly string[],
+): ConversationCommandArguments {
+  const node = nodeAtPath(path);
+  const specs = node?.optionSpecs;
+
+  if (node === undefined || specs === undefined) return { kind: "not-declared" };
+
+  const options: Record<string, string | number | true> = {};
+  const positionals: string[] = [];
+  const seen = new Set<string>();
+  const maximum = node.positionals?.maximum ?? (node.textArg === true ? undefined : 0);
+
+  let positionalOnly = false;
+  let index = 0;
+
+  while (index < args.length) {
+    const token = args[index];
+    if (token === undefined) break;
+    index += 1;
+
+    if (!positionalOnly && token === "--") {
+      positionalOnly = true;
+      continue;
+    }
+
+    if (!positionalOnly && token.startsWith("--")) {
+      const spec = specs.find(({ flag }) => flag === token);
+
+      if (spec === undefined) {
+        return { kind: "error", error: { kind: "unknown-option", option: token } };
+      }
+
+      if (seen.has(token)) {
+        return { kind: "error", error: { kind: "duplicate-option", option: token } };
+      }
+      seen.add(token);
+
+      if (spec.value.kind === "boolean") {
+        options[token] = true;
+        continue;
+      }
+
+      const raw = args[index];
+      if (raw === undefined || raw.startsWith("--")) {
+        return { kind: "error", error: { kind: "missing-value", option: token } };
+      }
+      index += 1;
+
+      const value = readOptionValue(spec, raw);
+      if (value === undefined) {
+        return {
+          kind: "error",
+          error: {
+            kind: "invalid-value",
+            option: token,
+            value: raw,
+            expected: expectedValue(spec),
+          },
+        };
+      }
+      options[token] = value;
+      continue;
+    }
+
+    if (maximum !== undefined && positionals.length >= maximum) {
+      return { kind: "error", error: { kind: "unexpected-argument", argument: token } };
+    }
+    positionals.push(token);
+  }
+
+  const required = node.positionals?.required ?? 0;
+
+  if (positionals.length < required) {
+    return {
+      kind: "error",
+      error: { kind: "missing-argument", expected: node.usage ?? "<argument>" },
+    };
+  }
+
+  return { kind: "parsed", positionals, options };
+}
 
 /**
  * Retired spellings that still run, and the canonical path each one names.
