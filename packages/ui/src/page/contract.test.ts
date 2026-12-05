@@ -29,9 +29,9 @@ describe("page catalogue", () => {
   it("appends later pages without renaming an id a saved document may carry", () => {
     // The list is append-only for the same reason the frame's type table is: a
     // document written by this build is read by the next one, and a renamed or
-    // reordered id would resolve to a different page there. The two entries at
-    // the end are the pages declared before their features landed; the eleven
-    // before them are the ids earlier builds already wrote.
+    // reordered id would resolve to a different page there. The entries after
+    // `topics` are the pages added after the original eleven were written; the
+    // eleven before them are the ids earlier builds already wrote.
     expect(PAGE_IDS).toEqual([
       "nav",
       "conversation",
@@ -46,6 +46,7 @@ describe("page catalogue", () => {
       "topics",
       "search",
       "schedule",
+      "dream",
     ]);
   });
 

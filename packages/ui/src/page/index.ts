@@ -156,12 +156,15 @@ export {
 } from "./drafts/index.js";
 export {
   conversationPage,
+  dreamPage,
+  memoryPage,
   navPage,
   patternsPage,
   registerSamplePages,
   SAMPLE_PAGES,
   schedulePage,
   searchPage,
+  topicsPage,
   treePage,
 } from "./pages/index.js";
 export {

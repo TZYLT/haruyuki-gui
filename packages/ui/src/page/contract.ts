@@ -30,6 +30,7 @@ export const PAGE_IDS = Object.freeze([
   "topics",
   "search",
   "schedule",
+  "dream",
 ] as const);
 
 /** One page id. */

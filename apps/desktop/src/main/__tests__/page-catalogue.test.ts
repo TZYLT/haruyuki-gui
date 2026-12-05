@@ -91,7 +91,7 @@ describe("page catalogue", () => {
   it("appends the later pages to both copies without dropping an earlier id", () => {
     // The list is append-only because a document is read back by the next build:
     // renaming or removing an id would make a saved tab resolve differently. The
-    // eleven ids before the additions are the ones earlier builds already wrote.
+    // thirteen ids before the additions are the ones earlier builds already wrote.
     const renderer = idsIn(
       path.join(import.meta.dirname, PAGE_CATALOGUE),
       "export const PAGE_IDS",
@@ -113,6 +113,7 @@ describe("page catalogue", () => {
       "topics",
       "search",
       "schedule",
+      "dream",
     ]);
     expect(main).toEqual(renderer);
   });

@@ -1,14 +1,22 @@
 /**
- * The sample pages and the one call that registers them.
+ * The sample pages, the domain pages, and the one call that registers samples.
  *
  * The samples prove the shared contract end to end: two pages that must not be
  * open twice, one that may be, and one that only renders. A sample declares
  * `PageDefinition` and nothing else, so the host's placement table -- not the
  * page -- decides whether a sample is a rail, the main area or something else.
  *
+ * The domain pages are the real bodies for search, schedule, memory, topics and
+ * dream. They declare no placement either; what makes them different from the
+ * samples is only that a host registers them, and that their ports are bound to
+ * the explicit not-wired failure in `domain-pages.tsx` until a transport exists.
+ *
  * `registerSamplePages` exists so a host bootstrap or a test does not have to
  * know which files to import, and so the set the default layout names and the
- * set this module registers cannot drift apart.
+ * set this module registers cannot drift apart. The domain pages are exported
+ * one by one rather than through a second registrar: a shell owns which of them
+ * it can place, and a registrar here would register pages whose host has not
+ * decided anything about them.
  */
 
 import type { PageRegistry } from "../types.js";
@@ -46,7 +54,7 @@ export function registerSamplePages(registry: PageRegistry): void {
 }
 
 export { conversationPage } from "./conversation.js";
+export { dreamPage, memoryPage, schedulePage, searchPage, topicsPage } from "./domain-pages.js";
 export { navPage } from "./nav.js";
 export { patternsPage } from "./patterns.js";
-export { schedulePage, searchPage } from "./pending-pages.js";
 export { treePage } from "./tree.js";

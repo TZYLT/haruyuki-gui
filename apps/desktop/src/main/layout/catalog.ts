@@ -37,6 +37,7 @@ export const PAGE_IDS: ReadonlySet<string> = new Set([
   "topics",
   "search",
   "schedule",
+  "dream",
 ]);
 
 /**
