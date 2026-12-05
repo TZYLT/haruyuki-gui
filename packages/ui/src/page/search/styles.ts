@@ -1,0 +1,251 @@
+/**
+ * Styles for the shared search body.
+ *
+ * Same mechanism as the rest of the page layer: one stylesheet emitted as a
+ * string and injected once behind a fixed id, because the package ships
+ * TypeScript source and cannot depend on a CSS loader. Every colour, size and
+ * space names an existing `--ui-*` slot, and no reference carries a fallback.
+ *
+ * ## The one scroll axis
+ *
+ * The body is mounted in a `PageSurface` with `scroll="surface"`, so the
+ * surface's own body is the only element allowed to scroll. Nothing in this
+ * sheet declares `overflow`, which is load-bearing twice over: a results list
+ * with its own `overflow-y` would be a second scrollbar inside the first, and
+ * an `overflow-x` would appear as soon as a long snippet or a narrow window
+ * made a row wider than the column. Long text wraps instead — `overflow-wrap:
+ * anywhere` on every field a reader reads — and the flexible rows all carry
+ * `min-width: var(--ui-space-0)`, because a flex item refuses to shrink below
+ * its content width without it.
+ *
+ * ## Why the results region is the only focusable box
+ *
+ * A keyboard user reaches the results with Tab and hears their accessible name
+ * from the injected catalogue. The row list is not a control: no per-row tab
+ * stop and no roving tabindex, because a search result opens nothing in this
+ * component. The focus ring on the region is what makes the stop visible.
+ *
+ * The classes are prefixed `hz-search` so the page layer cannot collide with
+ * the component layer's `ui-` namespace.
+ */
+
+import { installTokens } from "../../tokens/index.js";
+
+/** Marks the style element these rules live in, so injection stays idempotent. */
+export const SEARCH_STYLE_ELEMENT_ID = "haruyuki-ui-page-search";
+
+/**
+ * The search body's rules.
+ *
+ * Every flexible box repeats `min-width: var(--ui-space-0)`: without it a long
+ * unbroken snippet, agent id or timestamp keeps its intrinsic width, and the
+ * narrow-window failure is a horizontal scrollbar on one of those boxes rather
+ * than on the page.
+ */
+export const SEARCH_CSS = `
+.hz-search {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+  box-sizing: border-box;
+  min-width: var(--ui-space-0);
+  max-width: 100%;
+  padding: var(--ui-space-4) var(--ui-space-6);
+  color: var(--ui-color-neutral-1);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-3);
+  line-height: var(--ui-font-lineHeight-2);
+}
+
+.hz-search__toolbar {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-width: var(--ui-space-0);
+}
+
+.hz-search__form {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--ui-space-3);
+  min-width: var(--ui-space-0);
+}
+
+.hz-search__field {
+  display: flex;
+  flex: 1 1 var(--ui-space-12);
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-width: var(--ui-space-0);
+}
+
+.hz-search__label {
+  color: var(--ui-color-neutral-2);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+}
+
+.hz-search__scope {
+  flex: 1 1 100%;
+  margin: var(--ui-space-0);
+  color: var(--ui-color-neutral-2);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+  overflow-wrap: anywhere;
+}
+
+/* A widened scope is a warning, not an error: the search is still a search,
+   but the reader must be able to see that it now covers every agent. */
+.hz-search__scope[data-all-agents="true"] {
+  color: var(--ui-color-warning-1);
+}
+
+.hz-search__status {
+  margin: var(--ui-space-0);
+  color: var(--ui-color-neutral-2);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+  overflow-wrap: anywhere;
+}
+
+.hz-search__results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+  box-sizing: border-box;
+  min-width: var(--ui-space-0);
+  border-radius: var(--ui-radius-2);
+}
+
+.hz-search__results:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: 2px;
+}
+
+.hz-search__agent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  min-width: var(--ui-space-0);
+}
+
+.hz-search__conversation {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-width: var(--ui-space-0);
+}
+
+.hz-search__heading,
+.hz-search__subheading {
+  margin: var(--ui-space-0);
+  color: var(--ui-color-neutral-2);
+  font-family: var(--ui-font-family-body);
+  font-weight: var(--ui-font-weight-3);
+  line-height: var(--ui-font-lineHeight-2);
+  overflow-wrap: anywhere;
+}
+
+.hz-search__heading {
+  font-size: var(--ui-font-size-2);
+}
+
+.hz-search__subheading {
+  font-size: var(--ui-font-size-1);
+}
+
+.hz-search__hits {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+  margin: var(--ui-space-0);
+  padding: var(--ui-space-0);
+  list-style: none;
+  min-width: var(--ui-space-0);
+}
+
+.hz-search__hit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  box-sizing: border-box;
+  min-width: var(--ui-space-0);
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-2);
+  background-color: var(--ui-color-surface-2);
+}
+
+.hz-search__snippet {
+  margin: var(--ui-space-0);
+  color: var(--ui-color-neutral-1);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-3);
+  line-height: var(--ui-font-lineHeight-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.hz-search__time {
+  color: var(--ui-color-neutral-2);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-1);
+  line-height: var(--ui-font-lineHeight-2);
+  overflow-wrap: anywhere;
+}
+
+.hz-search__notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  min-width: var(--ui-space-0);
+}
+
+.hz-search__note {
+  margin: var(--ui-space-0);
+  color: var(--ui-color-neutral-2);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+  overflow-wrap: anywhere;
+}
+`;
+
+/**
+ * Install the token sheet and the search sheet, once each.
+ *
+ * Called from the body's render. Repeating the call is one `getElementById`
+ * after the first, which is cheaper than requiring every host to remember a
+ * setup call -- and a host that forgot it would draw an unstyled body.
+ *
+ * @param doc target document, defaults to the ambient one
+ * @returns the style element holding the search rules
+ */
+export function ensureSearchStyles(doc?: Document): HTMLStyleElement {
+  const target = doc ?? globalThis.document;
+
+  if (target === undefined) {
+    throw new Error("ensureSearchStyles needs a Document; none was passed and none is ambient");
+  }
+
+  installTokens(target);
+
+  const existing = target.getElementById(SEARCH_STYLE_ELEMENT_ID);
+
+  if (existing !== null) {
+    return existing as HTMLStyleElement;
+  }
+
+  const style = target.createElement("style");
+  style.id = SEARCH_STYLE_ELEMENT_ID;
+  style.textContent = SEARCH_CSS;
+  target.head.appendChild(style);
+
+  return style;
+}

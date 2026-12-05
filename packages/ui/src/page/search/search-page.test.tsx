@@ -1,0 +1,377 @@
+/**
+ * Search body tests.
+ *
+ * The component draws five states and owns exactly three behaviours: it submits
+ * on Enter, it keeps the typed query when a search fails, and it reports the
+ * results it was handed without inventing any. The tests below pin those, plus
+ * the two contract points a screenshot cannot show: widening is visible text
+ * and only happens when the caller asked for it, and filtered results are
+ * counted in their own sentence rather than disappearing.
+ */
+
+// @vitest-environment jsdom
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import type { SearchTranslate } from "./copy.js";
+import { SearchPageBody } from "./search-page.js";
+import { fakeTranslate, hit } from "./test-fixtures.js";
+import type {
+  SearchPageBodyProps,
+  SearchPageFailure,
+  SearchPageReading,
+  SearchPageState,
+} from "./types.js";
+
+/**
+ * Render the body with the shared fake catalogue.
+ *
+ * @param state the state to draw
+ * @param props the props this case overrides
+ * @returns what `render` returns
+ */
+function draw(state: SearchPageState, props: Partial<SearchPageBodyProps> = {}) {
+  return render(<SearchPageBody t={fakeTranslate} state={state} onSearch={vi.fn()} {...props} />);
+}
+
+/** A reading with the given hits and no losses. */
+function reading(hits: SearchPageReading["hits"]): SearchPageReading {
+  return { hits, hidden: 0, unattributed: 0 };
+}
+
+describe("initial state", () => {
+  it("says how to start and draws no result region", () => {
+    draw({ kind: "idle" });
+
+    expect(screen.getByText("Nothing searched yet")).toBeDefined();
+    expect(screen.getByText("Type a word and press Enter")).toBeDefined();
+    expect(screen.queryByTestId("search-results")).toBeNull();
+  });
+
+  it("labels the field, the button and the page title through injected copy", () => {
+    draw({ kind: "idle" });
+
+    expect(screen.getByRole("searchbox", { name: "Search messages" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "Search" })).toBeDefined();
+    expect(screen.getByRole("heading", { level: 1, name: "Search" })).toBeDefined();
+  });
+
+  it("mounts inside a surface that owns the scroll", () => {
+    const { container } = draw({ kind: "idle" });
+    const surface = container.querySelector<HTMLElement>(".hz-surface");
+
+    expect(surface?.getAttribute("data-scroll")).toBe("surface");
+  });
+});
+
+describe("loading state", () => {
+  it("names the query and announces the wait once", () => {
+    draw({ kind: "loading", query: "needle" });
+
+    expect(screen.getByText("Searching for needle")).toBeDefined();
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getByRole("searchbox", { name: "Search messages" })).toBeDefined();
+  });
+
+  it("marks the body busy without hiding the form", () => {
+    const { container } = draw({ kind: "loading", query: "needle" });
+    const body = container.querySelector<HTMLElement>(".hz-search");
+
+    expect(body?.dataset["state"]).toBe("loading");
+    expect(body?.getAttribute("aria-busy")).toBe("true");
+  });
+});
+
+describe("results state", () => {
+  it("groups by agent and conversation and shows each snippet and time", () => {
+    draw({
+      kind: "results",
+      reading: reading([
+        hit({
+          agentId: "agent-a",
+          conversationId: "conversation-1",
+          messageId: "message-1",
+          snippet: "one matching passage",
+          createdAt: "2026-01-01T00:00:00Z",
+        }),
+        hit({
+          agentId: "agent-a",
+          conversationId: "conversation-1",
+          messageId: "message-2",
+          snippet: "another matching passage",
+          createdAt: "2026-01-02T00:00:00Z",
+        }),
+        hit({
+          agentId: "agent-a",
+          conversationId: "conversation-2",
+          messageId: "message-3",
+          snippet: "a third passage",
+          createdAt: "2026-01-03T00:00:00Z",
+        }),
+        hit({
+          agentId: "agent-b",
+          conversationId: "conversation-3",
+          messageId: "message-4",
+          snippet: "a fourth passage",
+          createdAt: "2026-01-04T00:00:00Z",
+        }),
+      ]),
+    });
+
+    const results = screen.getByTestId("search-results");
+
+    expect(
+      Array.from(results.querySelectorAll(".hz-search__heading")).map(
+        (heading) => heading.textContent,
+      ),
+    ).toEqual(["Agent agent-a", "Agent agent-b"]);
+    expect(
+      Array.from(results.querySelectorAll(".hz-search__subheading")).map(
+        (heading) => heading.textContent,
+      ),
+    ).toEqual([
+      "Conversation conversation-1",
+      "Conversation conversation-2",
+      "Conversation conversation-3",
+    ]);
+    expect(within(results).getAllByRole("listitem")).toHaveLength(4);
+    expect(within(results).getByText("one matching passage")).toBeDefined();
+    expect(within(results).getByText("2026-01-04T00:00:00Z")).toBeDefined();
+    expect(results.querySelectorAll("[data-message-id]")).toHaveLength(4);
+  });
+
+  it("keeps the engine's order inside one conversation", () => {
+    draw({
+      kind: "results",
+      reading: reading([
+        hit({ messageId: "rank-1", snippet: "first" }),
+        hit({ messageId: "rank-2", snippet: "second" }),
+        hit({ messageId: "rank-3", snippet: "third" }),
+      ]),
+    });
+
+    const results = screen.getByTestId("search-results");
+
+    expect(
+      Array.from(results.querySelectorAll(".hz-search__snippet")).map(
+        (snippet) => snippet.textContent,
+      ),
+    ).toEqual(["first", "second", "third"]);
+  });
+
+  it("makes the results region the one added Tab stop", () => {
+    draw({ kind: "results", reading: reading([hit()]) });
+
+    const results = screen.getByRole("region", { name: "Search results" });
+
+    expect(results.getAttribute("tabindex")).toBe("0");
+    results.focus();
+    expect(document.activeElement).toBe(results);
+  });
+
+  it("draws only the hits the visibility re-check passed", () => {
+    draw({
+      kind: "results",
+      reading: { hits: [hit({ messageId: "visible" })], hidden: 2, unattributed: 1 },
+    });
+
+    const results = screen.getByTestId("search-results");
+
+    expect(within(results).getAllByRole("listitem")).toHaveLength(1);
+    // The filtered result is never silently re-added to the list.
+    expect(within(results).queryByText("2 hidden by the visibility check")).toBeNull();
+    expect(screen.getByText("2 hidden by the visibility check")).toBeDefined();
+    expect(screen.getByText("1 could not be attributed")).toBeDefined();
+  });
+
+  it("prints no loss sentence when nothing was filtered", () => {
+    draw({ kind: "results", reading: reading([hit()]) });
+
+    expect(screen.queryByTestId("search-notes")).toBeNull();
+  });
+});
+
+describe("empty state", () => {
+  it("says a successful search matched nothing", () => {
+    draw({ kind: "results", reading: reading([]) });
+
+    expect(screen.getByText("No matches")).toBeDefined();
+    expect(screen.getByText("No message this agent wrote contains that word")).toBeDefined();
+    expect(screen.queryByTestId("search-results")).toBeNull();
+  });
+
+  it("uses the widened description when the caller widened the scope", () => {
+    draw({ kind: "results", reading: reading([]) }, { allAgents: true });
+
+    expect(screen.getByText("No message any agent wrote contains that word")).toBeDefined();
+  });
+
+  it("still reports filtered counts beside an empty result", () => {
+    draw({ kind: "results", reading: { hits: [], hidden: 3, unattributed: 0 } });
+
+    expect(screen.getByText("No matches")).toBeDefined();
+    expect(screen.getByText("3 hidden by the visibility check")).toBeDefined();
+  });
+});
+
+describe("failed state", () => {
+  it("relays the engine's own sentence under a translated heading", () => {
+    const failure: SearchPageFailure = {
+      kind: "error",
+      message: "the engine closed the channel",
+    };
+
+    draw({ kind: "failed", failure });
+
+    expect(screen.getByRole("alert")).toBeDefined();
+    expect(screen.getByText("The search failed")).toBeDefined();
+    expect(screen.getByText("the engine closed the channel")).toBeDefined();
+  });
+
+  it("distinguishes a refusal from a transport error", () => {
+    draw({
+      kind: "failed",
+      failure: { kind: "refused", message: "invalid_scope: message.search requires an agent" },
+    });
+
+    expect(screen.getByText("The search was refused")).toBeDefined();
+    expect(screen.getByText("invalid_scope: message.search requires an agent")).toBeDefined();
+  });
+
+  it("offers retry only when the host provides one", async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    const { rerender } = draw({
+      kind: "failed",
+      failure: { kind: "error", message: "timed out" },
+    });
+
+    expect(screen.queryAllByRole("button", { name: "Try again" })).toHaveLength(0);
+
+    rerender(
+      <SearchPageBody
+        t={fakeTranslate}
+        state={{ kind: "failed", failure: { kind: "error", message: "timed out" } }}
+        onSearch={vi.fn()}
+        onRetry={onRetry}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the typed query when the search fails", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+    const { rerender } = draw({ kind: "idle" }, { onSearch });
+    const field = screen.getByRole("searchbox", { name: "Search messages" });
+
+    await user.type(field, "keep me");
+    await user.keyboard("{Enter}");
+
+    expect(onSearch).toHaveBeenCalledWith({ query: "keep me", allAgents: false });
+
+    rerender(
+      <SearchPageBody
+        t={fakeTranslate}
+        state={{ kind: "failed", failure: { kind: "error", message: "timed out" } }}
+        onSearch={onSearch}
+      />,
+    );
+
+    expect(screen.getByRole("searchbox", { name: "Search messages" })).toHaveProperty(
+      "value",
+      "keep me",
+    );
+  });
+});
+
+describe("submitting", () => {
+  it("submits on Enter with the query exactly as typed", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+
+    draw({ kind: "idle" }, { onSearch });
+    await user.type(screen.getByRole("searchbox", { name: "Search messages" }), "  needle  ");
+    await user.keyboard("{Enter}");
+
+    expect(onSearch).toHaveBeenCalledWith({ query: "  needle  ", allAgents: false });
+  });
+
+  it("submits from the button", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+
+    draw({ kind: "idle" }, { onSearch });
+    await user.type(screen.getByRole("searchbox", { name: "Search messages" }), "needle");
+    await user.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(onSearch).toHaveBeenCalledWith({ query: "needle", allAgents: false });
+  });
+
+  it("does not spend a request on a blank query", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+
+    draw({ kind: "idle" }, { onSearch });
+    await user.type(screen.getByRole("searchbox", { name: "Search messages" }), "   ");
+    await user.keyboard("{Enter}");
+
+    expect(onSearch).not.toHaveBeenCalled();
+  });
+});
+
+describe("all-agents widening", () => {
+  it("starts on this agent only and says so", () => {
+    draw({ kind: "idle" });
+
+    expect(screen.getByText("This agent only")).toBeDefined();
+    expect(screen.queryByText("All agents")).toBeNull();
+  });
+
+  it("marks an explicit widening in visible text", () => {
+    draw({ kind: "idle" }, { allAgents: true });
+
+    const scope = screen.getByText("All agents");
+
+    expect(scope.getAttribute("data-all-agents")).toBe("true");
+    expect(screen.queryByText("This agent only")).toBeNull();
+  });
+
+  it("sends the widening only when the caller asked for it", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn();
+    const { rerender } = draw({ kind: "idle" }, { onSearch });
+
+    await user.type(screen.getByRole("searchbox", { name: "Search messages" }), "one");
+    await user.keyboard("{Enter}");
+
+    expect(onSearch).toHaveBeenLastCalledWith({ query: "one", allAgents: false });
+
+    rerender(
+      <SearchPageBody t={fakeTranslate} state={{ kind: "idle" }} allAgents onSearch={onSearch} />,
+    );
+    const widenedField = screen.getByRole("searchbox", { name: "Search messages" });
+
+    await user.clear(widenedField);
+    await user.type(widenedField, "two");
+    await user.keyboard("{Enter}");
+
+    expect(onSearch).toHaveBeenLastCalledWith({ query: "two", allAgents: true });
+  });
+});
+
+describe("copy injection", () => {
+  it("renders every sentence through the injected translator", () => {
+    const upper: SearchTranslate = ((key, values) =>
+      fakeTranslate(key, values).toUpperCase()) as SearchTranslate;
+
+    render(<SearchPageBody t={upper} state={{ kind: "idle" }} onSearch={vi.fn()} />);
+
+    expect(screen.getByRole("heading", { level: 1, name: "SEARCH" })).toBeDefined();
+    expect(screen.getByRole("button", { name: "SEARCH" })).toBeDefined();
+    expect(screen.getByText("NOTHING SEARCHED YET")).toBeDefined();
+  });
+});
