@@ -62,6 +62,7 @@ import type { DisplayPrefsPublished, StatusMessage } from "./panel-messages.js";
 import { createModelChannel } from "./model-channel.js";
 import type { PanelModelSync } from "./model-sync.js";
 import { reloadStateOf, type PanelReloadSync } from "./reload-sync.js";
+import { createMemoryPageLink, type MemoryPageLink } from "./memory-page-link.js";
 import { createSearchPageLink, type SearchPageLink } from "./search-page-link.js";
 import { isKind, readSendCallId, readSendRequest } from "./chat-messages.js";
 
@@ -402,6 +403,22 @@ export function createPageLink(
           post,
           invoke: (call) => deps.core.invoke(call),
           binding: () => deps.conversation.identity,
+          log: pathLog,
+        })
+      : null;
+
+  // 6c. The memory page's own direction. Built only for that page: its messages
+  //     belong to a different document family than every channel above, and a
+  //     conversation page handing one here would read memory nobody asked for.
+  //     This link supplies the panel channel, the trusted binding and the
+  //     command route; the memory link owns the read rules and the scope stamp.
+  const memoryPage: MemoryPageLink | null =
+    pageId === "memory"
+      ? createMemoryPageLink({
+          post,
+          invoke: (call) => deps.core.invoke(call),
+          binding: () => deps.conversation.identity,
+          onBindingChange: (listener) => deps.conversation.subscribe(listener),
           log: pathLog,
         })
       : null;
@@ -766,6 +783,11 @@ export function createPageLink(
         // is what keeps the first frame from arriving behind the binding it
         // cannot be read without.
         skills.bind();
+
+        // The scope this page reads under, said again for the same reason: a
+        // document that reloaded never heard the first statement, and the
+        // conversation the host confirms can settle after the panel was built.
+        memoryPage?.publishBinding();
       }
 
       // The one message here that changes a file this host owns: the reader
@@ -789,6 +811,10 @@ export function createPageLink(
       // The search page's requests and opens. Only that page built the link, so
       // every other document hands this to `null` and nothing changes.
       searchPage?.receive(raw);
+
+      // The memory page's reads. Only that page built the link, so every other
+      // document hands this to `null` and nothing changes.
+      memoryPage?.receive(raw);
 
       // A page asks to compact a conversation: prepare, then commit or cancel.
       // The fence in front of the channel decides which document submits it.
@@ -861,6 +887,7 @@ export function createPageLink(
       contextPendingChannel.dispose();
       contextLimitChannel.dispose();
       searchPage?.dispose();
+      memoryPage?.dispose();
       actions.compaction.dispose();
     },
   };
@@ -878,6 +905,12 @@ export function createPageLink(
   const settled = deps.lastStatus();
 
   if (settled !== null) deps.statusPosters.post(settled);
+
+  // The same statement for a panel whose document is already listening: a
+  // restored panel builds its link after the document has announced itself, so
+  // the announcement inside `receive` has already happened and would never be
+  // repeated.
+  memoryPage?.publishBinding();
 
   return handle;
 }

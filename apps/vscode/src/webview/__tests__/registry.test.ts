@@ -105,6 +105,20 @@ describe("createRegistry", () => {
     expect(registered?.component).not.toBe(searchPage.component);
   });
 
+  it("mounts the memory page through the panel's own container", () => {
+    // The shared definition draws the memory body with a disconnected link and
+    // no verbs, which is the honest page for a build that cannot read a folder.
+    // This panel can, so the registry must hand out the wrapper that supplies the
+    // host's scope and the three reads while keeping the shared id, title and
+    // single-instance rule.
+    const registered = createRegistry().get("memory");
+
+    expect(registered?.id).toBe(memoryPage.id);
+    expect(registered?.titleKey).toBe(memoryPage.titleKey);
+    expect(registered?.allowMultiple).toBe(memoryPage.allowMultiple);
+    expect(registered?.component).not.toBe(memoryPage.component);
+  });
+
   it("stays inside the frozen page catalogue", () => {
     expect(unknownPageDefinitions(createRegistry())).toEqual([]);
 

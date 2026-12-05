@@ -51,6 +51,16 @@
  *   title and instance rule still come from the shared definition, exactly as
  *   the settings page's wrapper keeps them.
  *
+ * Why the memory page carries one too
+ *
+ *   Memory has the same gap for the same reason: the shared body draws a folder,
+ *   a reader and a history from an injection it is handed, and the definition
+ *   this build ships mounts it with a disconnected link and no verbs. The
+ *   wrapper supplies the panel's channel, the scope the host states and the
+ *   three reads, so a reader reaches the engine's memory folder instead of the
+ *   build's "wired to nothing" sentence. The id, title and single-instance rule
+ *   again stay the shared definition's.
+ *
  * Module scope is the right lifetime because a webview document is one panel
  * session: a reload gets a fresh module instance and a fresh registry, which is
  * the rule the panel's transport follows too. Nothing here outlives the panel.
@@ -73,6 +83,7 @@ import {
 
 import { PANEL_PAGE_DECLARATIONS, type PanelPageId } from "../shared/panel-pages.js";
 import { SETTINGS_PAGE_AVAILABLE } from "../shared/settings-panel.js";
+import { withMemoryPageContainer } from "./memory-page-container.js";
 import { withSearchPageContainer } from "./search-page-container.js";
 import { withSettingsHome } from "./settings-page-host.js";
 
@@ -131,7 +142,7 @@ const PANEL_PAGE_DEFINITIONS: Readonly<Record<PanelPageId, PageDefinition>> = {
   context: contextPage,
   search: withSearchPageContainer(searchPage),
   schedule: schedulePage,
-  memory: memoryPage,
+  memory: withMemoryPageContainer(memoryPage),
   topics: topicsPage,
   dream: dreamPage,
 };
