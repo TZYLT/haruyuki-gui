@@ -13,6 +13,7 @@ import {
 import type { PaneBindingRegistry, SenderLedger } from "./conversation.js";
 import { publishedDraftHome } from "./draft-home-runtime.js";
 import { createMaintenanceCommandAssembly } from "./maintenance-command-assembly.js";
+import { registerMaintenanceRecordsWiring } from "./maintenance-records-wiring.js";
 import { registerModCommandIpc } from "./mod-command-ipc.js";
 import type { SettingsActions } from "./settings-actions.js";
 import { currentSettingsGeneration } from "./settings-actions-ipc.js";
@@ -23,7 +24,7 @@ interface ConversationCommandRouteOptions {
   readonly ledger: SenderLedger;
   readonly command: CommandLifecycle;
   readonly store: SessionStore;
-  readonly settings: Pick<SettingsActions, "writeToolset">;
+  readonly settings: Pick<SettingsActions, "writeToolset" | "changes">;
   readonly catalog: () => ModCatalog | null;
   readonly commandsOf: (agentId: string) => readonly string[] | null;
   readonly preferences: AgentPreferenceStore | undefined;
@@ -44,6 +45,18 @@ export function registerConversationCommandRoutes(
     catalog: options.catalog,
     send: (request) => command.send(request),
     engine: command.engineFacts,
+  });
+
+  // The maintenance records route: the pane's background processes, the stop that
+  // list enables, and the native question a stop needs before it is sent. It
+  // reads the same merged-change hub the settings surface reads, so a forced
+  // replay is observed in one order by both.
+  const stopRecords = registerMaintenanceRecordsWiring({
+    ...routes,
+    invoke: (call) => command.invoke(call),
+    changes: options.settings.changes,
+    live: connection,
+    dialog,
   });
 
   const maintenance = createMaintenanceCommandAssembly({
@@ -118,6 +131,7 @@ export function registerConversationCommandRoutes(
     stopAsk();
     agent?.dispose();
     maintenance.dispose();
+    stopRecords();
     stopMods();
   };
 }

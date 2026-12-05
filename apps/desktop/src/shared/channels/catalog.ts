@@ -24,6 +24,7 @@ import { DIAGNOSTICS_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS } from "./diagnostics.j
 import { DREAM_RUN_CHANNEL } from "./dream.js";
 import { DROPPED_FILES_CHANNEL, FRAME_CHANNEL_NAMES } from "./frame.js";
 import { MAINTENANCE_COMMAND_CHANNEL } from "./maintenance-command.js";
+import { MAINTENANCE_RECORDS_CHANNEL } from "./maintenance-records.js";
 import { MEMORY_RUN_CHANNEL } from "./memory.js";
 import { MESSAGE_SEARCH_CHANNEL } from "./message-search.js";
 import { MOD_COMMAND_RUN_CHANNEL } from "./mod-command.js";
@@ -153,6 +154,10 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // The maintenance command route: a closed verb list and the reader's argument
   // text in, one shared outcome out.
   MAINTENANCE_COMMAND_CHANNEL,
+  // The maintenance records route: the pane's own background processes and the
+  // stop the list enables. Listed here for the reason every name is: the preload
+  // refuses a name it cannot find.
+  MAINTENANCE_RECORDS_CHANNEL,
   // One search over the pane's own scope: query and claim in, a reading or a
   // classified refusal out. Listed here because the preload refuses a name it
   // cannot find, which is what a route that works in the main process and not

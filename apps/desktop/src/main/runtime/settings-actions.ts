@@ -131,6 +131,15 @@ type ExperimentVerbSet = NonNullable<SettingsPageActions["experiments"]>;
 
 /** The nine page verbs plus the host-only handoff and context read. */
 export interface SettingsActions {
+  /**
+   * The merged-change stream every scoped read observes.
+   *
+   * Handed out rather than kept private because this process forwards frames
+   * through one hub: another route that has to wait on a device replay must read
+   * the same order, and a second subscription would be a second order of the same
+   * frames.
+   */
+  readonly changes: SettingsActionDeps["changes"];
   readonly context: () => SettingsContext;
   readonly readProviders: () => Promise<Settled<readonly ProviderRow[]>>;
   readonly connectProvider: (
@@ -610,6 +619,8 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
   });
 
   return {
+    changes: deps.changes,
+
     context() {
       return { scope: deps.currentScope(), generation: deps.generation() };
     },

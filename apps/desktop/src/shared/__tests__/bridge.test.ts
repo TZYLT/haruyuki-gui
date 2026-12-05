@@ -263,6 +263,11 @@ describe("allowlist", () => {
       // The maintenance command route: a closed verb list and the reader's
       // argument text in, one shared outcome out.
       MAINTENANCE_COMMAND_CHANNEL,
+      // The maintenance records route: the pane's own background processes and the
+      // stop the list enables, answered with that binding's reading or a
+      // classified refusal. Listed here because this assertion is where a channel
+      // addition is declared.
+      "bridge:control.maintenance.records",
       // One search over the pane's own scope, with the claim that makes the
       // scope the pane's rather than the payload's.
       MESSAGE_SEARCH_CHANNEL,
