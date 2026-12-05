@@ -40,8 +40,11 @@ exists for it yet.
 - **VS Code workspace.** Switch agents from the Haruyuki activity-bar view and
   manage their conversations in a native tree. Open a conversation in another
   editor group to read it beside the original. Window reload restores the
-  conversation tabs, and the focused view edits the shared draft. Search,
-  scheduling, and the memory-folder entry explain their availability in place.
+  conversation tabs, and the focused view edits the shared draft. Search and
+  Schedule open their own pages, which state that conversation search and
+  scheduled tasks are not available in this version, and those page tabs come
+  back in their groups after a window reload. The memory-folder entry explains
+  its availability in place.
 - **Desktop workspace.** Choose an agent in the top bar, then open its history
   or create a conversation in the sidebar. Use the sidebar handles to show or
   hide the sidebars. Drag cards by their titles to place them or use their move
@@ -189,6 +192,18 @@ exists for it yet.
   changed in one place instead of two drawings kept in step by hand.
 
 ### Fixed
+
+- Commands typed in a pinned conversation act on that conversation. Rename,
+  fork, branch-and-ask and `/resume` use the pinned pane's own agent even while
+  the window shows another agent, instead of refusing or resolving against the
+  window's list.
+- Loading an agent profile switches the window to the agent the profile names,
+  and says so when the window does not move.
+- Free text that contains flag-shaped words, such as `--force` in a sentence, is
+  no longer rejected as an unknown flag; declared options are still validated.
+- A settings page opened from a conversation keeps answering for that
+  conversation after a window reload or when the reader switches between open
+  conversations, instead of falling back to the window's own conversation.
 
 - A Mod command that only prints output leaves the conversation idle after
   completion. The VS Code conversation tree and concurrent-work count reflect
