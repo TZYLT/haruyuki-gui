@@ -17,6 +17,7 @@ import {
   UPDATE_CHECK_CHANNEL,
 } from "./about.js";
 import { AGENT_COMMAND_ASK_CHANNEL, AGENT_COMMAND_CHANNEL } from "./agent-command.js";
+import { AUTOSTART_RUN_CHANNEL } from "./autostart.js";
 import { CONVERSATION_CHANNEL_NAMES, CONVERSATION_HISTORY_CHANNEL } from "./conversation.js";
 import { CONTEXT_PENDING_CHANNEL } from "./context-pending.js";
 import { DIAGNOSTICS_CHANNEL_NAMES, DIAGNOSTICS_CHANNELS } from "./diagnostics.js";
@@ -182,6 +183,11 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // preload refuses a name it cannot find, which is what a route that works in
   // the main process and not from the page looks like.
   SCHEDULE_RUN_CHANNEL,
+  // The settings page's per-home login item: one read, and one write that
+  // answers with the state the machine holds afterwards. Listed here because the
+  // preload refuses a name it cannot find, which is what a route that works in
+  // the main process and not from the page looks like.
+  AUTOSTART_RUN_CHANNEL,
   // The pane-binding claim. Listed for the same reason every other channel here
   // is: the preload refuses a name it cannot find, so a route that works in the
   // main process and not from the page is exactly the silent failure this list

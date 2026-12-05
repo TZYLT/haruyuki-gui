@@ -13,6 +13,7 @@ import {
   validateChannelName,
 } from "../bridge.js";
 import { AGENT_COMMAND_ASK_CHANNEL, AGENT_COMMAND_CHANNEL } from "../channels/agent-command.js";
+import { AUTOSTART_RUN_CHANNEL } from "../channels/autostart.js";
 import { DREAM_RUN_CHANNEL } from "../channels/dream.js";
 import { MAINTENANCE_COMMAND_CHANNEL } from "../channels/maintenance-command.js";
 import { MEMORY_RUN_CHANNEL } from "../channels/memory.js";
@@ -282,6 +283,10 @@ describe("allowlist", () => {
       // whose tasks it touches. One channel for the family because every
       // operation shares the claim and the reply's discriminator.
       SCHEDULE_RUN_CHANNEL,
+      // The settings page's per-home login item: one read, and one write that
+      // answers with the state the machine holds afterwards. Listed here for the
+      // same reason every name is: the preload refuses a name it cannot find.
+      AUTOSTART_RUN_CHANNEL,
       // One pane's claim on the conversation it shows. Every pane in a window
       // arrives over the same sender, so this channel is what a request can name
       // its pane by; the main process answers a token rather than echoing the

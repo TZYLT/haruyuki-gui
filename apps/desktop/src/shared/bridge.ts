@@ -108,6 +108,19 @@ export {
   type ScheduleWriteRunPayload,
 } from "./channels/schedule.js";
 export {
+  AUTOSTART_RUN_CHANNEL,
+  AUTOSTART_RUN_FAILURE_CODES,
+  AUTOSTART_RUN_OPERATIONS,
+  type AutostartReadRunRequest,
+  type AutostartReading,
+  type AutostartRunFailureCode,
+  type AutostartRunFailureReply,
+  type AutostartRunOperation,
+  type AutostartRunReply,
+  type AutostartRunRequest,
+  type AutostartSetRunRequest,
+} from "./channels/autostart.js";
+export {
   TOPIC_CHANNELS,
   TOPIC_LIST_CHANNEL,
   TOPIC_MARK_CHANNEL,

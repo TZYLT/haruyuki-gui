@@ -31,6 +31,13 @@
  *   its line budget, so that route is mounted here for the same reason dream is:
  *   one call site, one disposer, and no room taken from `main/services.ts`.
  *
+ * Why autostart rides this composition
+ *   The settings page's login-item route needs none of the four facts above, but
+ *   it has the same mounting problem: its composition lives in
+ *   `autostart-wiring.ts` and `main/services.ts` has no line left to name one
+ *   more registrar. It is mounted here so the route keeps one call site and one
+ *   disposer beside the others; it never touches the command client.
+ *
  * Why the capability name comes from core
  *   The topic write has no request builder in the data plane yet: the engine's
  *   mark command is addressed by the shell, so the one place allowed to spell a
@@ -76,6 +83,7 @@ import {
   type TopicMarkSent,
 } from "@haruyuki/core";
 
+import { registerAutostartWiring } from "./autostart-wiring.js";
 import type { MemoryClaimRegistry, MemoryIpcMain, MemorySenderLedger } from "./memory-ipc.js";
 import { registerMemoryIpc } from "./memory-ipc.js";
 import { registerDreamWiring } from "./dream-wiring.js";
@@ -217,6 +225,11 @@ export function registerMemoryTopicWiring(
   // line left to name a second registrar.
   const closeSchedule = registerScheduleWiring(ipc, command, bindings, ledger, options);
 
+  // The settings page's login-item route is composed in `autostart-wiring.ts`;
+  // this line only mounts it, for the same reason the schedule route is mounted
+  // here rather than from the composition root.
+  const closeAutostart = registerAutostartWiring(ipc, options);
+
   let disposed = false;
 
   return () => {
@@ -225,6 +238,7 @@ export function registerMemoryTopicWiring(
     disposed = true;
     // Reverse registration order: the last route mounted is the first removed,
     // so no handler is torn down before one registered after it.
+    closeAutostart();
     closeSchedule();
     closeDream();
     closeShow();

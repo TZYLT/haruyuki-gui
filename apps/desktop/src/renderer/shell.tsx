@@ -16,6 +16,7 @@ import type { LayoutDoc, LayoutSaveAck, LayoutState } from "@haruyuki/protocol";
 import { LocaleProvider } from "@haruyuki/ui";
 
 import { BRIDGE_CHANNEL_NAMES, type SettingsScope } from "../shared/bridge.js";
+import { createAutostartTransport } from "./autostart-transport.js";
 import { boot, shellBridge } from "./boot.js";
 import { CommandSample } from "./CommandSample.js";
 import type { ConversationIdentity } from "./conversation-feed-host.js";
@@ -132,6 +133,21 @@ export function Shell(): ReactElement {
     [layoutWriter],
   );
 
+  // The settings page's autostart verbs, built over the one bridge this window
+  // received. The transport owns the channel payload and the reply
+  // classification; the page owns the drawing. A shell mounted without a bridge
+  // (a bare test window) passes nothing, and the page then draws no autostart
+  // block at all -- an entry point that could do nothing is not an entry point.
+  const [autostart] = useState(() => {
+    const bridge = shellBridge;
+
+    if (bridge === undefined) return undefined;
+
+    return createAutostartTransport({
+      invoke: (channel, payload) => bridge.invoke(channel, payload),
+    });
+  });
+
   // The pair the window is bound to: the status channel's answer once one has
   // arrived, the boot URL's before that. It is the same resolution the feed and
   // the scoped hosts use, so a tab stamped from it shows the conversation its
@@ -233,6 +249,7 @@ export function Shell(): ReactElement {
                 locale={locale}
                 scope={conversation ?? null}
                 onOpenConversation={(pair) => setStartRequest(startRequestFor(pair, conversation))}
+                {...(autostart === undefined ? {} : { autostart })}
               >
                 <WorkspaceWindow
                   doc={doc}

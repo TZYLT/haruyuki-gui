@@ -16,6 +16,7 @@ import {
 } from "../../../shared/channels/topic.js";
 import { DREAM_RUN_CHANNEL } from "../../../shared/channels/dream.js";
 import { SCHEDULE_RUN_CHANNEL } from "../../../shared/channels/schedule.js";
+import { AUTOSTART_RUN_CHANNEL } from "../../../shared/channels/autostart.js";
 import {
   ABOUT_INFO_CHANNEL,
   ABOUT_OPEN_CHANNEL,
@@ -153,6 +154,9 @@ describe("bridge channel names", () => {
         // owns the task. Item writes name only a task id, so the route reads the
         // task back before it writes.
         SCHEDULE_RUN_CHANNEL,
+        // The settings page's per-home login item: one read, and one write that
+        // answers with the state the machine holds afterwards.
+        AUTOSTART_RUN_CHANNEL,
         // One pane's claim on the conversation it shows. The main process verifies
         // the pair and answers a token, so the renderer never restates a target
         // that the shell would have to take on trust.
