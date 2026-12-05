@@ -85,7 +85,25 @@ function unavailableCompaction(reason: string): CompactionPhase {
 
 /** A reply from the host for the conversation that initiated the command. */
 export type ReloadCommandResult =
-  | { readonly kind: "completed"; readonly output: string | null; readonly reference?: "mods" }
+  | {
+      readonly kind: "completed";
+      readonly output: string | null;
+      readonly reference?: "mods";
+      /**
+       * One follow-up the receipt offers, when the host has one the reader can
+       * take without retyping the command.
+       *
+       * The page draws exactly one button for it and never interprets it: the
+       * label is the host's own words (English machine text, like the receipt
+       * beside it) and `run` is a host verb that touches nothing this page owns.
+       * A receipt without this member is drawn exactly as it was before, which is
+       * why it is optional: a host that has no follow-up says nothing.
+       */
+      readonly action?: {
+        readonly label: string;
+        readonly run: () => void;
+      };
+    }
   | { readonly kind: "refused"; readonly reason: string | null }
   | { readonly kind: "unknown" };
 

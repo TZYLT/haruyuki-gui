@@ -117,6 +117,14 @@ export function ConversationCommandFeedback({ live }: { live: ConversationLive }
               {t("page.composer.slashModsDocs")}
             </a>
           ) : null}
+          {/* The one follow-up a completed receipt may offer. The host supplies
+              both the words and the verb, and a receipt without one draws nothing
+              here -- this page never invents a follow-up for a command. */}
+          {commandState?.kind === "completed" && commandState.action !== undefined ? (
+            <Button size="sm" onClick={commandState.action.run}>
+              {commandState.action.label}
+            </Button>
+          ) : null}
         </div>
       )}
       {edit.open ? (
