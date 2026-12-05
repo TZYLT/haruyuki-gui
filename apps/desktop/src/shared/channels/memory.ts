@@ -113,6 +113,8 @@ export interface MemoryListRunReading {
   readonly total: number;
   /** `null` when the answer did not state it. */
   readonly memfsEnabled: boolean | null;
+  /** `null` when the answer did not state it. */
+  readonly memfsInitialized: boolean | null;
   /** The read holds less than the tree; the action marked it, not the route. */
   readonly truncated: boolean;
   /** The tree answered with nothing and nothing was cut. */

@@ -48,6 +48,7 @@ const LIST_VALUE = {
   entries: [{ path: "notes/one.md", kind: "markdown" }],
   total: 1,
   memfsEnabled: true,
+  memfsInitialized: true,
   truncated: false,
   empty: false,
 } as const;
@@ -57,6 +58,7 @@ const EMPTY_LIST_VALUE = {
   entries: [],
   total: 0,
   memfsEnabled: false,
+  memfsInitialized: false,
   truncated: false,
   empty: true,
 } as const;
@@ -398,6 +400,55 @@ describe("the memory route", () => {
       ok: true,
       operation: "list",
       reading: EMPTY_LIST_VALUE,
+    });
+  });
+
+  it("forwards both memory-store flags and the history truncation, keeping an unstated flag null", async () => {
+    const uninitialized = harnessOf({
+      outcome: answered({ ...LIST_VALUE, memfsInitialized: false }),
+    });
+
+    await expect(uninitialized.send(payload())).resolves.toEqual({
+      ok: true,
+      operation: "list",
+      reading: { ...LIST_VALUE, memfsInitialized: false },
+    });
+
+    // An action that leaves the initialization flag out still yields an
+    // explicit `null`; this route does not infer it from emptiness.
+    const unstated = harnessOf({
+      outcome: answered({
+        entries: [],
+        total: 0,
+        memfsEnabled: null,
+        truncated: false,
+        empty: true,
+      }),
+    });
+
+    await expect(unstated.send(payload())).resolves.toEqual({
+      ok: true,
+      operation: "list",
+      reading: {
+        entries: [],
+        total: 0,
+        memfsEnabled: null,
+        memfsInitialized: null,
+        truncated: false,
+        empty: true,
+      },
+    });
+
+    const cut = harnessOf({
+      outcome: answered({ ...HISTORY_VALUE, truncated: true }),
+    });
+
+    await expect(
+      cut.send(operationPayload("history", { file_path: "notes/one.md" })),
+    ).resolves.toEqual({
+      ok: true,
+      operation: "history",
+      reading: { ...HISTORY_VALUE, truncated: true },
     });
   });
 

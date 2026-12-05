@@ -30,6 +30,7 @@ import {
   memoryFailureKindOf,
   memoryFailureOf,
   memoryFileContentOf,
+  memoryHistoryReadingOf,
   memoryListReadingOf,
   memoryScopeOf,
 } from "../memory-page-state.js";
@@ -86,6 +87,7 @@ function listOf(
     entries,
     total: entries.length,
     memfsEnabled: true,
+    memfsInitialized: null,
     truncated: false,
     empty: entries.length === 0,
     ...overrides,
@@ -113,10 +115,15 @@ function fileOf(
  *
  * @param filePath the file the commits belong to
  * @param commits the decoded commits
+ * @param truncated whether the engine cut the history short
  * @returns the reading
  */
-function historyOf(filePath: string, commits: readonly unknown[] = []): Record<string, unknown> {
-  return { filePath, commits, truncated: false, empty: commits.length === 0 };
+function historyOf(
+  filePath: string,
+  commits: readonly unknown[] = [],
+  truncated = false,
+): Record<string, unknown> {
+  return { filePath, commits, truncated, empty: commits.length === 0 };
 }
 
 /**
@@ -360,6 +367,30 @@ describe("the memory container's listing", () => {
     expect(screen.getByText(T("page.memory.memfsOffTitle"))).toBeTruthy();
   });
 
+  it("says the memory store is not initialized when the list reports it", async () => {
+    const wire = fakeTransport({
+      list: async () => answer("list", listOf([], { memfsEnabled: true, memfsInitialized: false })),
+    });
+
+    draw(wire.transport);
+
+    await screen.findByTestId("memory-list-empty");
+    expect(screen.getByText(T("page.memory.memfsUninitializedTitle"))).toBeTruthy();
+    expect(screen.queryByText(T("page.memory.emptyTitle"))).toBeNull();
+  });
+
+  it("draws an empty folder as empty when the store is initialized", async () => {
+    const wire = fakeTransport({
+      list: async () => answer("list", listOf([], { memfsEnabled: true, memfsInitialized: true })),
+    });
+
+    draw(wire.transport);
+
+    await screen.findByTestId("memory-list-empty");
+    expect(screen.getByText(T("page.memory.emptyTitle"))).toBeTruthy();
+    expect(screen.queryByText(T("page.memory.memfsUninitializedTitle"))).toBeNull();
+  });
+
   it("marks a truncated list as partial and keeps the engine's total", async () => {
     const wire = fakeTransport({
       list: async () =>
@@ -430,15 +461,20 @@ describe("the memory container's listing", () => {
     ).toBe(true);
   });
 
-  it("reports memfsInitialized as not reported because the route does not forward it", () => {
-    const reading = memoryListReadingOf({
-      entries: [entryOf("notes/a.md")],
-      total: 1,
+  it("decodes memfsInitialized's three states, keeping an unreported flag null", () => {
+    const stated = {
+      entries: [],
+      total: 0,
       truncated: false,
       memfsEnabled: true,
-    });
+    };
 
-    expect(reading?.memfsInitialized).toBeNull();
+    expect(memoryListReadingOf({ ...stated, memfsInitialized: false })?.memfsInitialized).toBe(
+      false,
+    );
+    expect(memoryListReadingOf({ ...stated, memfsInitialized: true })?.memfsInitialized).toBe(true);
+    // A flag the route did not report is not inferred from the empty entries.
+    expect(memoryListReadingOf(stated)?.memfsInitialized).toBeNull();
   });
 });
 
@@ -598,6 +634,42 @@ describe("the memory container's file read", () => {
     await screen.findByTestId("memory-history-list");
     expect(screen.getByText(sha.slice(0, 8))).toBeTruthy();
     expect(screen.getByText("remember the milk")).toBeTruthy();
+  });
+
+  it("carries the route's history truncation into the page injection", async () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const wire = fakeTransport({
+      list: async () => answer("list", listOf([entryOf("notes/today.md")])),
+      read: async () => answer("read", fileOf("notes/today.md", "text")),
+      history: async () =>
+        answer("history", historyOf("notes/today.md", [commitOf(sha, "one")], true)),
+    });
+    const hook = renderHook<MemoryPageController, unknown>(() =>
+      useMemoryPageController({ transport: wire.transport, pane: paneOf(), t: T }),
+    );
+
+    await waitFor(() => expect(wire.list).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      hook.result.current.injection.actions?.openFile?.("notes/today.md");
+    });
+
+    await waitFor(() => expect(hook.result.current.injection.readings.history.kind).toBe("ready"));
+
+    const history = hook.result.current.injection.readings.history;
+
+    expect(history.kind === "ready" ? history.truncated : null).toBe(true);
+    expect(wire.history).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not invent a history truncation the route did not state", () => {
+    expect(
+      memoryHistoryReadingOf(historyOf("notes/today.md", [commitOf("a".repeat(40), "one")])),
+    ).toMatchObject({ truncated: false });
+
+    expect(
+      memoryHistoryReadingOf({ filePath: "notes/today.md", commits: [], empty: true }),
+    ).toBeNull();
   });
 
   it("draws a file with no commits as an empty history, not a failure", async () => {

@@ -76,6 +76,7 @@ import {
   memoryUnreadableFailure,
   memoryWriteAckOf,
   type MemoryFileAtRefResult,
+  type MemoryHistoryStateWithTruncation,
   type MemoryPageState,
   type MemoryPaneFacts,
 } from "./memory-page-state.js";
@@ -98,6 +99,20 @@ export interface MemoryPageContainerOptions {
 }
 
 /**
+ * The shared page injection plus the history truncation marker this host keeps.
+ *
+ * The marker is the route's own `truncated` flag, not a count of the commits
+ * drawn. It is stated as a separate type because the shared page's
+ * `MemoryHistoryState` does not declare the member yet, and the value is still
+ * a `MemoryPageInjection` by shape, so the page body accepts it unchanged.
+ */
+export type MemoryPageInjectionWithHistory = Omit<MemoryPageInjection, "readings"> & {
+  readonly readings: Omit<MemoryPageInjection["readings"], "history"> & {
+    readonly history: MemoryHistoryStateWithTruncation;
+  };
+};
+
+/**
  * The page's injection plus the read the page has no surface for.
  *
  * A ref read is not drawn by the memory body: it exists for a host's compare
@@ -105,8 +120,8 @@ export interface MemoryPageContainerOptions {
  * a second transport, and so the six transport operations live in one module.
  */
 export interface MemoryPageController {
-  /** Everything the page body needs. */
-  readonly injection: MemoryPageInjection;
+  /** Everything the page body needs, plus the history truncation marker. */
+  readonly injection: MemoryPageInjectionWithHistory;
   /** Read one file at one revision; never rejects for a foreseeable failure. */
   readonly readFileAtRef: (request: {
     readonly path: string;
@@ -482,14 +497,20 @@ export function useMemoryPageController(options: MemoryPageContainerOptions): Me
     [pane.link.status, pane.link.status === "disconnected" ? pane.link.reason : null],
   );
 
-  const injection = useMemo<MemoryPageInjection>(
+  const injection = useMemo<MemoryPageInjectionWithHistory>(
     () => ({
       scope,
       link,
       readings: {
         scope: state.scope,
+        // The list reading carries the route's forwarded `memfsEnabled` and
+        // `memfsInitialized` flags, so the page can tell an empty folder from a
+        // store that is off or not initialized.
         list: state.list,
         file: state.file,
+        // The history state carries the route's forwarded `truncated` marker
+        // beside the commits; it travels with the reading rather than being
+        // inferred from the commit count.
         history: state.history,
       },
       t,

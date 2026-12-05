@@ -73,6 +73,8 @@ export interface MemoryListReadingView {
   readonly total: number;
   /** `null` when the answer did not state it. */
   readonly memfsEnabled: boolean | null;
+  /** `null` when the answer did not state it. */
+  readonly memfsInitialized: boolean | null;
   /** The read holds less than the tree; the action marked it, not this route. */
   readonly truncated: boolean;
   /** The tree answered with nothing and nothing was cut. */
@@ -193,13 +195,17 @@ function readListReading(value: unknown): MemoryListReadingView | null {
   const truncated = boolOf(value["truncated"]);
   const empty = boolOf(value["empty"]);
   const memfsEnabled = value["memfsEnabled"];
+  const memfsInitialized = value["memfsInitialized"];
 
   if (
     !Array.isArray(entries) ||
     total === null ||
     truncated === null ||
     empty === null ||
-    (memfsEnabled !== null && memfsEnabled !== undefined && typeof memfsEnabled !== "boolean")
+    (memfsEnabled !== null && memfsEnabled !== undefined && typeof memfsEnabled !== "boolean") ||
+    (memfsInitialized !== null &&
+      memfsInitialized !== undefined &&
+      typeof memfsInitialized !== "boolean")
   ) {
     return null;
   }
@@ -208,6 +214,7 @@ function readListReading(value: unknown): MemoryListReadingView | null {
     entries,
     total,
     memfsEnabled: typeof memfsEnabled === "boolean" ? memfsEnabled : null,
+    memfsInitialized: typeof memfsInitialized === "boolean" ? memfsInitialized : null,
     truncated,
     empty,
   };

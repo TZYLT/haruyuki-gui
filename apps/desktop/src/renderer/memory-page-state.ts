@@ -27,7 +27,7 @@
  * the page can name the reason instead of showing an empty folder.
  */
 
-import { memoryFileStateOf, memoryHistoryStateOf, memoryListStateOf } from "@haruyuki/ui";
+import { memoryFileStateOf, memoryListStateOf } from "@haruyuki/ui";
 import type {
   MemoryAck,
   MemoryCommit,
@@ -37,7 +37,6 @@ import type {
   MemoryFileEntry,
   MemoryFileResult,
   MemoryFileState,
-  MemoryHistoryResult,
   MemoryHistoryState,
   MemoryLink,
   MemoryListReading,
@@ -283,11 +282,19 @@ export function memoryListReadingOf(reading: unknown): MemoryListReading | null 
   const total = reading["total"];
   const truncated = reading["truncated"];
   const memfsEnabled = reading["memfsEnabled"];
+  const memfsInitialized = reading["memfsInitialized"];
 
   if (!Array.isArray(rawEntries)) return null;
   if (typeof total !== "number" || !Number.isFinite(total) || total < 0) return null;
   if (typeof truncated !== "boolean") return null;
   if (memfsEnabled !== null && typeof memfsEnabled !== "boolean") return null;
+  if (
+    memfsInitialized !== undefined &&
+    memfsInitialized !== null &&
+    typeof memfsInitialized !== "boolean"
+  ) {
+    return null;
+  }
 
   const entries: MemoryFileEntry[] = [];
   let dropped = false;
@@ -310,10 +317,10 @@ export function memoryListReadingOf(reading: unknown): MemoryListReading | null 
     done,
     total,
     memfsEnabled,
-    // The route forwards one list output's `memfsEnabled` and not
-    // `memfsInitialized`, so the page is told "not reported" rather than an
-    // inference from an empty folder.
-    memfsInitialized: null,
+    // The route forwards both flags a list output reported. A flag the engine
+    // left unstated stays `null`; an empty folder is never taken as proof that
+    // the memory store is uninitialized.
+    memfsInitialized: typeof memfsInitialized === "boolean" ? memfsInitialized : null,
   };
 }
 
@@ -351,27 +358,32 @@ export function memoryFileContentOf(reading: unknown): MemoryFileContent | null 
 }
 
 /**
- * Read one history answer's commits.
+ * Read one history answer's commits and its truncation flag.
  *
- * The page's history state has no truncation member, so the route's
- * `truncated` flag cannot be drawn; this container does not invent a row for
- * it. Every commit is decoded strictly: a malformed one fails the whole
- * history read instead of being dropped, because a silently shortened history
- * reads as a complete one.
+ * Every commit is decoded strictly: a malformed one fails the whole history
+ * read instead of being dropped, because a silently shortened history reads as
+ * a complete one. The route's `truncated` flag is kept as well: it is the
+ * engine's own statement that older commits exist, and a missing flag makes the
+ * answer unreadable rather than "complete", so this surface never guesses.
  *
  * @param reading the route's history reading
- * @returns the file path and its commits, or `null` when the answer is not one
+ * @returns the file path, its commits and the route's truncation flag, or
+ *   `null` when the answer is not one
  */
-export function memoryHistoryReadingOf(
-  reading: unknown,
-): { readonly filePath: string; readonly commits: readonly MemoryCommit[] } | null {
+export function memoryHistoryReadingOf(reading: unknown): {
+  readonly filePath: string;
+  readonly commits: readonly MemoryCommit[];
+  readonly truncated: boolean;
+} | null {
   if (!isRecord(reading)) return null;
 
   const filePath = reading["filePath"];
   const rawCommits = reading["commits"];
+  const truncated = reading["truncated"];
 
   if (typeof filePath !== "string" || filePath === "") return null;
   if (!Array.isArray(rawCommits)) return null;
+  if (typeof truncated !== "boolean") return null;
 
   const commits: MemoryCommit[] = [];
 
@@ -391,7 +403,7 @@ export function memoryHistoryReadingOf(
     commits.push({ sha, message, timestamp, authorName });
   }
 
-  return { filePath, commits };
+  return { filePath, commits, truncated };
 }
 
 /** One file read at a revision, as this container exposes it to a host. */
@@ -439,6 +451,26 @@ export type MemoryFileAtRefResult =
 /* ------------------------------------------------------------------------- */
 
 /**
+ * The page's history state plus the route's truncation fact.
+ *
+ * The shared page's `MemoryHistoryState` has no member for `truncated`, so this
+ * host keeps the flag on its own side of the injection boundary: every arm is
+ * still a `MemoryHistoryState` by shape, and the container hands the flag
+ * through so a body that learns to draw "older commits exist" can read it
+ * without this module changing again. `empty` carries it too: a read the
+ * engine cut short can return no commit while older commits still exist.
+ */
+export type MemoryHistoryStateWithTruncation =
+  | Exclude<MemoryHistoryState, { readonly kind: "ready" } | { readonly kind: "empty" }>
+  | { readonly kind: "empty"; readonly path: string; readonly truncated: boolean }
+  | {
+      readonly kind: "ready";
+      readonly path: string;
+      readonly commits: readonly MemoryCommit[];
+      readonly truncated: boolean;
+    };
+
+/**
  * The three readings and the selection they belong to, stamped with their scope.
  *
  * `scope` is the scope the readings were produced for, not necessarily the
@@ -449,7 +481,7 @@ export interface MemoryPageState {
   readonly scope: MemoryScope;
   readonly list: MemoryListState;
   readonly file: MemoryFileState;
-  readonly history: MemoryHistoryState;
+  readonly history: MemoryHistoryStateWithTruncation;
   readonly selectedPath: string | null;
 }
 
@@ -530,7 +562,14 @@ export function fileStateOf(path: string, reply: MemoryTransportReply<"read">): 
 }
 
 /**
- * Turn one history reply into the page's state.
+ * Turn one history reply into the page's state, keeping the route's truncation
+ * flag.
+ *
+ * The shared page decides the idle/loading/error/empty/ready arms; this host
+ * only carries the extra `truncated` member the page's type does not declare
+ * yet. A reply that is not readable still fails as a whole, exactly as it did
+ * before, because a history that was shortened without saying so reads as
+ * complete.
  *
  * @param path the path the history belongs to
  * @param reply the transport's answer
@@ -539,16 +578,14 @@ export function fileStateOf(path: string, reply: MemoryTransportReply<"read">): 
 export function historyStateOf(
   path: string,
   reply: MemoryTransportReply<"history">,
-): MemoryHistoryState {
-  const result: MemoryHistoryResult = reply.ok
-    ? ((): MemoryHistoryResult => {
-        const reading = memoryHistoryReadingOf(reply.reading);
+): MemoryHistoryStateWithTruncation {
+  if (!reply.ok) return { kind: "error", failure: memoryFailureOf(reply) };
 
-        return reading === null
-          ? { ok: false, failure: memoryUnreadableFailure() }
-          : { ok: true, commits: reading.commits };
-      })()
-    : { ok: false, failure: memoryFailureOf(reply) };
+  const reading = memoryHistoryReadingOf(reply.reading);
 
-  return memoryHistoryStateOf(path, result);
+  if (reading === null) return { kind: "error", failure: memoryUnreadableFailure() };
+
+  return reading.commits.length === 0
+    ? { kind: "empty", path, truncated: reading.truncated }
+    : { kind: "ready", path, commits: reading.commits, truncated: reading.truncated };
 }
