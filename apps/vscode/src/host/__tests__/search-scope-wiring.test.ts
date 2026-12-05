@@ -287,4 +287,60 @@ describe("the wiring", () => {
     expect(opened).toMatchObject({ status: "refused" });
     expect(open).not.toHaveBeenCalled();
   });
+
+  it("offers the agents its home listed, pinned to the connection that read them", async () => {
+    const { wiring, runtime } = wiringOf();
+
+    const listing = await wiring.visibleAgents();
+
+    expect(listing).toEqual({
+      ok: true,
+      home: HOME,
+      generation: 3,
+      agents: [
+        { id: "agent-a", name: "Alpha" },
+        { id: "agent-b", name: "Beta" },
+      ],
+    });
+    expect(runtime.calls).toEqual([{ capability: "agent.list", body: {} }]);
+  });
+
+  it("refuses a listing read across a connection move instead of filtering it", async () => {
+    let generation = 3;
+    const wiring = createSearchScopeWiring({
+      source: {
+        connection: () => ({ home: HOME, generation, phase: "ready" }),
+        invoke: async () => {
+          // The child restarts while the listing is in flight.
+          generation += 1;
+
+          return answered({ agents: [{ id: "agent-a", name: "Alpha" }] });
+        },
+      },
+      binding: () => ({ agentId: "agent-a", conversationId: "conversation-default" }),
+      permissions: { isAllAgentsReadable: () => true },
+      confirm: async () => true,
+      open: async () => ({ status: "opened" }),
+    });
+
+    const listing = await wiring.visibleAgents();
+
+    expect(listing).toMatchObject({ ok: false, reason: "stale" });
+    expect(listing.ok ? listing.agents : []).toHaveLength(0);
+  });
+
+  it("refuses an unreadable listing rather than offering an empty home", async () => {
+    const wiring = createSearchScopeWiring({
+      source: {
+        connection: () => ({ home: HOME, generation: 3, phase: "ready" }),
+        invoke: async () => answered({ agents: [{ name: "no id at all" }] }),
+      },
+      binding: () => ({ agentId: "agent-a", conversationId: "conversation-default" }),
+      permissions: { isAllAgentsReadable: () => true },
+      confirm: async () => true,
+      open: async () => ({ status: "opened" }),
+    });
+
+    expect(await wiring.visibleAgents()).toMatchObject({ ok: false, reason: "malformed" });
+  });
 });

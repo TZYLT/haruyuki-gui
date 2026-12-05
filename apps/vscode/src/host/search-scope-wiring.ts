@@ -36,7 +36,13 @@ import {
   type SearchScopePolicy,
   type SearchScopePolicyOptions,
 } from "./search-scope.js";
-import { createHostAgentLister, type SearchScopeAgentSource } from "./search-scope-agents.js";
+import {
+  createHostAgentLister,
+  type HostAgent,
+  type HostAgentListing,
+  type HostAgentListingFailure,
+  type SearchScopeAgentSource,
+} from "./search-scope-agents.js";
 import {
   filterSearchScopeReading,
   openScopedSearchHit,
@@ -77,10 +83,46 @@ export interface SearchScopeWiringOptions {
   readonly log?: SearchScopePolicyOptions["log"];
 }
 
+/**
+ * The agents a widening selector may offer, with the connection they were read
+ * from.
+ *
+ * The home and activation travel with the rows on purpose: a selector draws a
+ * set of agents and a later confirmation names them, so the list a reader picks
+ * from must be provably about the engine this window is serving. `ok: false`
+ * carries the failure's own reason and detail, never an empty list standing in
+ * for a read that did not happen.
+ */
+export type VisibleAgentListing =
+  | {
+      readonly ok: true;
+      /** The engine home the rows were read from. */
+      readonly home: string;
+      /** The child activation that home was serving at the time. */
+      readonly generation: number;
+      /** Every agent that home listed, in the listing's own order. */
+      readonly agents: readonly HostAgent[];
+    }
+  | {
+      readonly ok: false;
+      readonly reason: HostAgentListingFailure;
+      /** The host's own account; never empty. */
+      readonly detail: string;
+    };
+
 /** What one wiring offers the search page link and the opener. */
 export interface SearchScopeWiring {
   /** The scope policy, for the surface that asks to widen. */
   readonly policy: SearchScopePolicy;
+  /**
+   * Read the agents the current home lists, verified against the connection in
+   * force.
+   *
+   * Unlike the policy's own check, this answers the rows *and* the connection
+   * they belong to, so a selector can refuse a list that no longer describes the
+   * engine it is drawing. A read whose home or activation moved is `stale`.
+   */
+  readonly visibleAgents: () => Promise<VisibleAgentListing>;
   /** The boolean port the page link's all-agents question reads. */
   readonly allowsAllAgents: () => boolean;
   /**
@@ -200,9 +242,64 @@ export function createSearchScopeWiring(options: SearchScopeWiringOptions): Sear
     };
   }
 
+  /** The one listing read both the policy and the selector use. */
+  const listAgents = createHostAgentLister({ source: options.source, log });
+
+  /**
+   * Read the listing and pin it to the connection it was read from.
+   *
+   * The lister already re-checks the connection around the engine call. This
+   * adds the one thing a selector needs and a scope decision does not: the home
+   * and activation the rows are about, read around the same call, so a later
+   * question ("is this list still the engine on screen?") can be answered by
+   * comparing two values instead of trusting an ordering.
+   *
+   * @returns the verified listing, or why no list can be offered
+   */
+  async function visibleAgents(): Promise<VisibleAgentListing> {
+    const before = connectionOf(options.source);
+
+    if (before === null) {
+      return {
+        ok: false,
+        reason: "home-unknown",
+        detail: "this window cannot name the engine home that lists its agents",
+      };
+    }
+
+    let listing: HostAgentListing;
+
+    try {
+      listing = await listAgents();
+    } catch (error) {
+      return {
+        ok: false,
+        reason: "request-failed",
+        detail:
+          error instanceof Error && error.message !== "" ? error.message : "the listing threw",
+      };
+    }
+
+    const after = connectionOf(options.source);
+
+    if (after === null || after.home !== before.home || after.generation !== before.generation) {
+      log("SEARCH_SCOPE_AGENTS_STALE", { step: "visible" });
+
+      return {
+        ok: false,
+        reason: "stale",
+        detail: "the engine home or connection changed while the agents were read",
+      };
+    }
+
+    if (!listing.ok) return listing;
+
+    return { ok: true, home: after.home, generation: after.generation, agents: listing.agents };
+  }
+
   const policy = createSearchScopePolicy({
     binding: readBinding,
-    listAgents: createHostAgentLister({ source: options.source, log }),
+    listAgents,
     permissions: options.permissions,
     confirm: options.confirm,
     log,
@@ -225,6 +322,7 @@ export function createSearchScopeWiring(options: SearchScopeWiringOptions): Sear
 
   return {
     policy,
+    visibleAgents,
     allowsAllAgents: () => policy.allowsAllAgents(),
     capture: () => {
       // The scope is read through the policy, which reads the binding and the
