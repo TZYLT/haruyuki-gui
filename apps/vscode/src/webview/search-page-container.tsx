@@ -76,6 +76,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 
 import { SearchPageBody, useT, type PageDefinition, type PageProps } from "@haruyuki/ui";
 import type {
+  SearchPageAgentChoices,
+  SearchPageAgentOption,
+  SearchPageCoverage,
+  SearchPageCoverageFailure,
   SearchPageHit,
   SearchPageReading,
   SearchPageRequest,
@@ -132,7 +136,26 @@ export interface SearchPageOpenMessage {
 }
 
 /** Every message this document posts, as one closed union. */
-export type SearchPageOutboundMessage = SearchPageRequestMessage | SearchPageOpenMessage;
+export interface SearchPageScopeListMessage {
+  readonly kind: "search.page.scope.list";
+  /** This document's id for the read, so its answer can be matched. */
+  readonly requestId: string;
+}
+
+/** Webview to host: apply a chosen agent set to this document's search scope. */
+export interface SearchPageScopeChooseMessage {
+  readonly kind: "search.page.scope.choose";
+  /** This document's id for the request, so its answer can be matched. */
+  readonly requestId: string;
+  /** The agents the reader selected; the host re-lists and confirms them. */
+  readonly agentIds: readonly string[];
+}
+
+export type SearchPageOutboundMessage =
+  | SearchPageRequestMessage
+  | SearchPageOpenMessage
+  | SearchPageScopeListMessage
+  | SearchPageScopeChooseMessage;
 
 /** Host to webview: a finished search, already narrowed and text-extracted. */
 export interface SearchPageResultMessage {
@@ -153,6 +176,38 @@ export interface SearchPageFailedMessage {
 
 /** Every answer this document accepts, as one closed union. */
 export type SearchPageAnswerMessage = SearchPageResultMessage | SearchPageFailedMessage;
+
+/** Host to webview: the agents a restricted widening may cover. */
+export interface SearchPageScopeListedMessage {
+  readonly kind: "search.page.scope.listed";
+  readonly requestId: string;
+  /** Every agent the host verified for the home in force. */
+  readonly agents: readonly SearchPageAgentOption[];
+  /** The restricted set applied now, empty for the panel's own single agent. */
+  readonly selected: readonly string[];
+}
+
+/** Host to webview: what one request to change the applied scope did. */
+export interface SearchPageScopeChosenMessage {
+  readonly kind: "search.page.scope.chosen";
+  readonly requestId: string;
+  readonly status: "widened" | "unchanged" | "refused";
+  readonly selected: readonly string[];
+  /** The host's own sentence for a refusal, or `null`. */
+  readonly message: string | null;
+}
+
+/** Host to webview: the agent list cannot be offered, and the host says why. */
+export interface SearchPageScopeFailedMessage {
+  readonly kind: "search.page.scope.failed";
+  readonly requestId: string;
+  /** The host's own sentence; never empty. */
+  readonly message: string;
+}
+
+/** Every answer from the restricted-set control, as one closed union. */
+export type SearchPageScopeAnswerMessage =
+  SearchPageScopeListedMessage | SearchPageScopeChosenMessage | SearchPageScopeFailedMessage;
 
 /* ------------------------------------------------------------------------- */
 /* The channel                                                               */
@@ -266,6 +321,61 @@ function readHit(value: unknown): SearchPageHit | null {
 }
 
 /**
+ * Read one agent a multi-agent search could not cover.
+ *
+ * @param value one element of a coverage's `failed` list
+ * @returns the failure, or `null` when it is not a readable one
+ */
+function readCoverageFailure(value: unknown): SearchPageCoverageFailure | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const record = value as Record<string, unknown>;
+  const agentId = readText(record["agentId"]);
+  const message = readText(record["message"]);
+
+  return agentId === null || message === null ? null : { agentId, message };
+}
+
+/** What one coverage field read produced. */
+type CoverageRead =
+  { readonly ok: true; readonly coverage: SearchPageCoverage | undefined } | { readonly ok: false };
+
+/**
+ * Read the coverage a multi-agent reading states.
+ *
+ * Absent coverage is a single-agent answer and stays absent. Coverage that is
+ * present but unreadable refuses the whole reading: dropping it would draw a
+ * partial result as a complete one.
+ *
+ * @param value the reading's `coverage` member, if it carried one
+ * @returns the coverage, its absence, or the refusal
+ */
+function readCoverage(value: unknown): CoverageRead {
+  if (value === undefined) return { ok: true, coverage: undefined };
+
+  if (typeof value !== "object" || value === null) return { ok: false };
+
+  const record = value as Record<string, unknown>;
+  const requested = readIdList(record["requested"]);
+  const answered = readIdList(record["answered"]);
+  const rows = record["failed"];
+
+  if (requested === null || answered === null || !Array.isArray(rows)) return { ok: false };
+
+  const failed: SearchPageCoverageFailure[] = [];
+
+  for (const row of rows) {
+    const failure = readCoverageFailure(row);
+
+    if (failure === null) return { ok: false };
+
+    failed.push(failure);
+  }
+
+  return { ok: true, coverage: { requested, answered, failed } };
+}
+
+/**
  * Read one value as the post-recheck reading the body draws.
  *
  * @param value anything a frame carried
@@ -278,8 +388,11 @@ function readReading(value: unknown): SearchPageReading | null {
   const rows = record["hits"];
   const hidden = readCount(record["hidden"]);
   const unattributed = readCount(record["unattributed"]);
+  const coverage = readCoverage(record["coverage"]);
 
-  if (!Array.isArray(rows) || hidden === null || unattributed === null) return null;
+  if (!Array.isArray(rows) || hidden === null || unattributed === null || !coverage.ok) {
+    return null;
+  }
 
   const hits: SearchPageHit[] = [];
 
@@ -291,7 +404,12 @@ function readReading(value: unknown): SearchPageReading | null {
     hits.push(hit);
   }
 
-  return { hits, hidden, unattributed };
+  return {
+    hits,
+    hidden,
+    unattributed,
+    ...(coverage.coverage === undefined ? {} : { coverage: coverage.coverage }),
+  };
 }
 
 /**
@@ -346,6 +464,113 @@ export function readSearchPageAnswer(raw: unknown): SearchPageAnswerMessage | nu
   return null;
 }
 
+/**
+ * Read one list of agent ids.
+ *
+ * @param value anything a frame carried
+ * @returns the non-blank ids, or `null` when the value is not a list of them
+ */
+function readIdList(value: unknown): readonly string[] | null {
+  if (!Array.isArray(value)) return null;
+
+  const ids: string[] = [];
+
+  for (const element of value) {
+    const id = readText(element);
+
+    if (id === null) return null;
+
+    ids.push(id);
+  }
+
+  return ids;
+}
+
+/**
+ * Read one agent a widening may cover.
+ *
+ * @param value one element of a listing
+ * @returns the agent, or `null` when the frame did not carry a usable one
+ */
+function readAgentOption(value: unknown): SearchPageAgentOption | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const record = value as Record<string, unknown>;
+  const id = readText(record["id"]);
+  const name = readText(record["name"]);
+  const description = record["description"];
+
+  if (id === null || name === null) return null;
+  if (description !== undefined && typeof description !== "string") return null;
+
+  return {
+    id,
+    name,
+    ...(typeof description === "string" ? { description } : {}),
+  };
+}
+
+/**
+ * Narrow one window message to a restricted-set answer this page may apply.
+ *
+ * The two answer kinds carry different states -- a listing or an outcome -- so
+ * the kind is checked first and each arm validates exactly what it draws. A
+ * malformed answer is dropped like any other unreadable frame: the page keeps
+ * what it had rather than inventing a scope.
+ *
+ * @param raw whatever reached the listener, unvalidated
+ * @returns the scope answer, or `null` when this message is not one
+ */
+export function readSearchPageScopeAnswer(raw: unknown): SearchPageScopeAnswerMessage | null {
+  if (typeof raw !== "object" || raw === null) return null;
+
+  const record = raw as Record<string, unknown>;
+  const requestId = readText(record["requestId"]);
+
+  if (requestId === null) return null;
+
+  const kind = record["kind"];
+
+  if (kind === "search.page.scope.listed") {
+    const rows = record["agents"];
+    const selected = readIdList(record["selected"]);
+
+    if (!Array.isArray(rows) || selected === null) return null;
+
+    const agents: SearchPageAgentOption[] = [];
+
+    for (const row of rows) {
+      const agent = readAgentOption(row);
+
+      if (agent === null) return null;
+
+      agents.push(agent);
+    }
+
+    return { kind, requestId, agents, selected };
+  }
+
+  if (kind === "search.page.scope.chosen") {
+    const status = record["status"];
+    const selected = readIdList(record["selected"]);
+    const message = record["message"];
+
+    if (status !== "widened" && status !== "unchanged" && status !== "refused") return null;
+    if (selected === null) return null;
+    if (message !== null && typeof message !== "string") return null;
+
+    return { kind, requestId, status, selected, message: message as string | null };
+  }
+
+  if (kind === "search.page.scope.failed") {
+    const message = readText(record["message"]);
+
+    return message === null ? null : { kind, requestId, message };
+  }
+
+  return null;
+}
+
 /* ------------------------------------------------------------------------- */
 /* Building the request                                                      */
 /* ------------------------------------------------------------------------- */
@@ -384,6 +609,9 @@ const SEARCH_REQUEST_ID_PREFIX = "search";
 
 /** The prefix every open id this document mints begins with. */
 const SEARCH_OPEN_ID_PREFIX = "open";
+
+/** The prefix every scope request id this document mints begins with. */
+const SEARCH_SCOPE_ID_PREFIX = "scope";
 
 /** What the page holds between one answer and the next. */
 interface SearchPageView {
@@ -450,6 +678,23 @@ export function SearchPageContainer({
   /** The sequence the next open id is taken from; page-local is enough. */
   const openSequence = useRef(0);
 
+  /** The restricted-set control's view; it starts with no list asked for. */
+  const [choices, setChoices] = useState<SearchPageAgentChoices>({
+    status: "idle",
+    agents: [],
+    selected: [],
+    message: null,
+  });
+
+  /** The listing request this page is waiting for, so a stale answer is dropped. */
+  const listed = useRef<string | null>(null);
+
+  /** The scope request this page is waiting for, so a stale answer is dropped. */
+  const chosen = useRef<string | null>(null);
+
+  /** The sequence the next scope request id is taken from; page-local is enough. */
+  const scopeSequence = useRef(0);
+
   /**
    * Post one search and wait for its answer.
    *
@@ -502,9 +747,104 @@ export function SearchPageContainer({
     [channel],
   );
 
+  /**
+   * Ask the host for the agents a restricted widening could cover.
+   *
+   * The list is the host's, and the answer is the only place it can come from:
+   * this document cannot see an engine home and must not invent an agent.
+   */
+  const loadAgents = useCallback((): void => {
+    scopeSequence.current += 1;
+
+    const requestId = `${SEARCH_SCOPE_ID_PREFIX}-${String(scopeSequence.current)}`;
+
+    listed.current = requestId;
+
+    setChoices((current) => ({ ...current, status: "loading", message: null }));
+
+    channel.post({ kind: "search.page.scope.list", requestId });
+  }, [channel]);
+
+  /**
+   * Ask the host to widen to the reader's selection.
+   *
+   * The whole selection travels; the host is the side that reads the engine's
+   * listing again and asks the reader to confirm a sentence naming every agent.
+   * Nothing changes here until the host answers that it did.
+   *
+   * @param agentIds the agents the reader checked
+   */
+  const chooseAgents = useCallback(
+    (agentIds: readonly string[]): void => {
+      scopeSequence.current += 1;
+
+      const requestId = `${SEARCH_SCOPE_ID_PREFIX}-${String(scopeSequence.current)}`;
+
+      chosen.current = requestId;
+
+      channel.post({ kind: "search.page.scope.choose", requestId, agentIds });
+    },
+    [channel],
+  );
+
   useEffect(
     () =>
       channel.subscribe((raw: unknown): void => {
+        const scopeAnswer = readSearchPageScopeAnswer(raw);
+
+        if (scopeAnswer !== null) {
+          if (scopeAnswer.requestId === listed.current) {
+            listed.current = null;
+
+            if (scopeAnswer.kind === "search.page.scope.listed") {
+              setChoices({
+                status: "listed",
+                agents: scopeAnswer.agents,
+                selected: scopeAnswer.selected,
+                message: null,
+              });
+            } else if (scopeAnswer.kind === "search.page.scope.failed") {
+              setChoices((current) => ({
+                ...current,
+                status: "unavailable",
+                message: scopeAnswer.message,
+              }));
+            }
+
+            return;
+          }
+
+          if (scopeAnswer.requestId !== chosen.current) return;
+
+          chosen.current = null;
+
+          if (scopeAnswer.kind === "search.page.scope.chosen") {
+            if (scopeAnswer.status === "widened") {
+              // The rows on screen were produced under the set that was just
+              // replaced, so they are cleared rather than redrawn as if current.
+              asked.current = null;
+              opened.current = null;
+              setView({ state: { kind: "idle" }, retry: null });
+              setChoices((current) => ({
+                ...current,
+                selected: scopeAnswer.selected,
+                message: null,
+              }));
+            } else if (scopeAnswer.status === "refused") {
+              setChoices((current) => ({ ...current, message: scopeAnswer.message }));
+            }
+            // `unchanged` is a cancel: nothing on screen moves.
+
+            return;
+          }
+
+          if (scopeAnswer.kind === "search.page.scope.failed") {
+            setChoices((current) => ({ ...current, message: scopeAnswer.message }));
+          }
+
+          return;
+        }
+
         const answer = readSearchPageAnswer(raw);
 
         if (answer === null) return;
@@ -580,6 +920,9 @@ export function SearchPageContainer({
       t={t}
       state={view.state}
       allAgents={allAgents}
+      agentChoices={choices}
+      onLoadAgents={loadAgents}
+      onChooseAgents={chooseAgents}
       onSearch={onSearch}
       // Spread rather than pass `undefined`: `exactOptionalPropertyTypes`
       // distinguishes "no retry" from "a retry whose value is undefined".

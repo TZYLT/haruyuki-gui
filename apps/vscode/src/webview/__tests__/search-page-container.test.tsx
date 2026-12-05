@@ -460,6 +460,145 @@ describe("widening the search", () => {
   });
 });
 
+describe("the restricted agent set", () => {
+  it("posts no request until the reader asks for the agent list", async () => {
+    const user = userEvent.setup();
+    const channel = recordingPort();
+
+    render(<SearchPageContainer t={t} port={channel.port} />);
+
+    expect(channel.posted).toHaveLength(0);
+
+    await user.click(screen.getByRole("button", { name: t("page.search.scopeChoose") }));
+
+    expect(channel.posted).toHaveLength(1);
+    expect(channel.posted[0]).toMatchObject({ kind: "search.page.scope.list" });
+    expect(screen.getByText(t("page.search.scopeLoading"))).toBeDefined();
+  });
+
+  it("draws the agents the host verified and applies the reader's whole selection", async () => {
+    const user = userEvent.setup();
+    const channel = recordingPort();
+
+    render(<SearchPageContainer t={t} port={channel.port} />);
+
+    await user.click(screen.getByRole("button", { name: t("page.search.scopeChoose") }));
+
+    act(() => {
+      channel.deliver({
+        kind: "search.page.scope.listed",
+        requestId: channel.posted[0]?.requestId ?? "",
+        agents: [
+          { id: "agent-a", name: "Alpha" },
+          { id: "agent-b", name: "Beta" },
+        ],
+        selected: [],
+      });
+    });
+
+    await user.click(screen.getByRole("checkbox", { name: "Alpha agent-a" }));
+    await user.click(screen.getByRole("checkbox", { name: "Beta agent-b" }));
+    await user.click(screen.getByRole("button", { name: t("page.search.scopeApply") }));
+
+    expect(channel.posted[channel.posted.length - 1]).toMatchObject({
+      kind: "search.page.scope.choose",
+      agentIds: ["agent-a", "agent-b"],
+    });
+  });
+
+  it("changes the scope only after the host confirms, and clears the old reading", async () => {
+    const user = userEvent.setup();
+    const channel = recordingPort();
+
+    render(<SearchPageContainer t={t} port={channel.port} />);
+
+    await submit(user, "needle");
+
+    act(() => {
+      channel.deliver({
+        kind: "search.page.result",
+        requestId: channel.posted[0]?.requestId ?? "",
+        reading: reading([hit("the needle in the haystack")]),
+      });
+    });
+
+    await user.click(screen.getByRole("button", { name: t("page.search.scopeChoose") }));
+
+    act(() => {
+      channel.deliver({
+        kind: "search.page.scope.listed",
+        requestId: channel.posted[channel.posted.length - 1]?.requestId ?? "",
+        agents: [
+          { id: "agent-a", name: "Alpha" },
+          { id: "agent-b", name: "Beta" },
+        ],
+        selected: [],
+      });
+    });
+
+    await user.click(screen.getByRole("checkbox", { name: "Alpha agent-a" }));
+    await user.click(screen.getByRole("checkbox", { name: "Beta agent-b" }));
+    await user.click(screen.getByRole("button", { name: t("page.search.scopeApply") }));
+
+    // The reader's apply is a request: until the host answers that it widened,
+    // the page still states the old scope and keeps the old rows.
+    expect(screen.getByText(t("page.search.scopeAgent"))).toBeDefined();
+    expect(screen.getByText("the needle in the haystack")).toBeDefined();
+
+    act(() => {
+      channel.deliver({
+        kind: "search.page.scope.chosen",
+        requestId: channel.posted[channel.posted.length - 1]?.requestId ?? "",
+        status: "widened",
+        selected: ["agent-a", "agent-b"],
+        message: null,
+      });
+    });
+
+    expect(
+      screen.getByText(t("page.search.scopeRestricted", { agents: "agent-a, agent-b" })),
+    ).toBeDefined();
+    // The rows on screen belonged to the replaced set, so the page is idle again.
+    expect(screen.queryByText("the needle in the haystack")).toBeNull();
+  });
+
+  it("draws the coverage a partial reading states", async () => {
+    const user = userEvent.setup();
+    const channel = recordingPort();
+
+    render(<SearchPageContainer t={t} port={channel.port} />);
+
+    await submit(user, "needle");
+
+    act(() => {
+      channel.deliver({
+        kind: "search.page.result",
+        requestId: channel.posted[0]?.requestId ?? "",
+        reading: {
+          ...(reading([hit("the needle in the haystack")]) as Record<string, unknown>),
+          coverage: {
+            requested: ["agent-a", "agent-b"],
+            answered: ["agent-a"],
+            failed: [{ agentId: "agent-b", message: "the engine refused the search" }],
+          },
+        },
+      });
+    });
+
+    expect(
+      screen.getByText(t("page.search.coverageAnswered", { agents: "agent-a" })),
+    ).toBeDefined();
+    expect(
+      screen.getByText(
+        t("page.search.coverageFailed", {
+          agentId: "agent-b",
+          reason: "the engine refused the search",
+        }),
+      ),
+    ).toBeDefined();
+  });
+});
+
 describe("opening a result", () => {
   it("posts one open with the row's triple untouched when Enter activates it", async () => {
     const user = userEvent.setup();
