@@ -170,17 +170,9 @@ describe("conversation rename", () => {
     expect(test.reads).toEqual([]);
   });
 
-  it("refuses a target the window no longer shows", async () => {
-    const foreign = harness({ agent: "agent-beta" });
-
-    await expect(foreign.io.rename(TARGET, "Release notes")).resolves.toEqual({
-      status: "refused",
-      agentId: "agent-alpha",
-      code: "foreign-target",
-      reason: null,
-    });
-    expect(foreign.updates).toEqual([]);
-
+  it("refuses a write the window cannot route, and a malformed pair", async () => {
+    // A window with no workspace refuses before the runtime is asked, whoever bound
+    // the pane: there is nothing on screen to route a target from.
     const noAgent = harness({ agent: null });
 
     await expect(noAgent.io.rename(TARGET, "Release notes")).resolves.toEqual({
@@ -796,5 +788,121 @@ describe("conversation branch and ask", () => {
     });
     expect(noAgent.forks).toEqual([]);
     expect(noBridge.forks).toEqual([]);
+  });
+});
+
+/**
+ * The write verbs on a pane pinned to another agent than the window shows.
+ *
+ * A pinned pane draws a conversation the window's rail does not follow, and the
+ * pair a slash command hands these verbs is that pane's own host-confirmed
+ * binding. The binding is therefore the target; the window's agent is only a
+ * witness for a pane that follows the window, and that comparison belongs to the
+ * command ports that hold the binding, not to a second rule here. The pins below
+ * are the normal entry: rename, fork and btw each act on the pinned pair and read
+ * it back, the window's agent is never written, and an answer that outlives the
+ * window's generation is still dropped.
+ */
+describe("a pane pinned to another agent than the window shows", () => {
+  /** The agent the window's rail shows while the pinned pane shows another. */
+  const WINDOW_AGENT = "agent-window";
+
+  /** The listing that proves the child a fork answer names. */
+  const CHILD_LISTED = () =>
+    Promise.resolve(page([{ conversationId: "child-1", title: "Branch" }]));
+
+  it("renames the pinned conversation and reads the new title back", async () => {
+    const test = harness({
+      agent: WINDOW_AGENT,
+      read: () =>
+        Promise.resolve(page([{ conversationId: "conversation-1", title: "Release notes" }])),
+    });
+
+    await expect(test.io.rename(TARGET, "Release notes")).resolves.toEqual({
+      status: "renamed",
+      target: TARGET,
+      title: "Release notes",
+    });
+    expect(test.updates).toEqual([
+      { agentId: "agent-alpha", conversationId: "conversation-1", title: "Release notes" },
+    ]);
+    expect(test.reads).toEqual([{ agentId: "agent-alpha", after: null }]);
+  });
+
+  it("forks the pinned conversation and proves the child under its agent", async () => {
+    const test = harness({ agent: WINDOW_AGENT, read: CHILD_LISTED });
+
+    await expect(test.io.fork(TARGET)).resolves.toEqual({
+      status: "forked",
+      parent: TARGET,
+      branch: { agentId: "agent-alpha", conversationId: "child-1" },
+      title: "Branch",
+    });
+    expect(test.forks).toEqual([{ agentId: "agent-alpha", conversationId: "conversation-1" }]);
+    expect(test.reads).toEqual([{ agentId: "agent-alpha", after: null }]);
+  });
+
+  it("branches and asks inside the pinned agent", async () => {
+    const test = harness({ agent: WINDOW_AGENT, read: CHILD_LISTED });
+
+    await expect(test.io.btw(TARGET, "why?")).resolves.toEqual({
+      status: "sent",
+      parent: TARGET,
+      branch: { agentId: "agent-alpha", conversationId: "child-1" },
+      title: "Branch",
+    });
+    expect(test.forks).toEqual([{ agentId: "agent-alpha", conversationId: "conversation-1" }]);
+    expect(test.sends).toEqual([
+      { agentId: "agent-alpha", conversationId: "child-1", text: "why?" },
+    ]);
+  });
+
+  it("keeps the pinned target while the window shows a third agent", async () => {
+    const test = harness({
+      agent: WINDOW_AGENT,
+      read: () =>
+        Promise.resolve(page([{ conversationId: "conversation-1", title: "Release notes" }])),
+    });
+
+    test.state.agent = "agent-third";
+
+    await expect(test.io.rename(TARGET, "Release notes")).resolves.toEqual({
+      status: "renamed",
+      target: TARGET,
+      title: "Release notes",
+    });
+    expect(test.reads).toEqual([{ agentId: "agent-alpha", after: null }]);
+  });
+
+  it("never names the window's agent in a pinned write", async () => {
+    const test = harness({ agent: WINDOW_AGENT, read: CHILD_LISTED });
+
+    await test.io.rename(TARGET, "Release notes");
+    await test.io.fork(TARGET);
+    await test.io.btw(TARGET, "why?");
+
+    const named = [...test.updates, ...test.forks, ...test.sends].map((request) => request.agentId);
+
+    // rename, fork, the branch's fork, and the question that follows it.
+    expect(named).toEqual([TARGET.agentId, TARGET.agentId, TARGET.agentId, TARGET.agentId]);
+  });
+
+  it("drops a pinned answer whose window generation moved while it travelled", async () => {
+    const receipt = deferred();
+    const test = harness({ agent: WINDOW_AGENT, update: () => receipt.promise });
+
+    const request = test.io.rename(TARGET, "Release notes");
+    await Promise.resolve();
+
+    test.state.generation += 1;
+    receipt.resolve(answered());
+
+    await expect(request).resolves.toEqual({
+      status: "unknown",
+      agentId: "agent-alpha",
+      code: "target-changed",
+      reason: null,
+    });
+    expect(test.reads).toEqual([]);
   });
 });

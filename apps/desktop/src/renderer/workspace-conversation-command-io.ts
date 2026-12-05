@@ -32,12 +32,18 @@
  *   recovered from instead of repeated.
  *
  * What an entry must bring
- *   The pair is trusted as the caller read it. This module re-checks that owner
- *   against the window's current agent and takes the generation before every
- *   request, so an answer that arrives after the window moved is never applied to
- *   the new target. Home fencing, and the pane claim a write route may require,
- *   stay in the main process; this seam is token-free so one adapter can attach a
- *   token without the shared logic knowing about it.
+ *   The pair is trusted as the caller read it, because the caller is a pane's
+ *   command port and the pair is that pane's host-confirmed binding: a pinned pane
+ *   acts on the conversation it draws, not on the workspace the window's rail
+ *   happens to show. The window's agent is a witness only for a pane that follows
+ *   the window, and that comparison stays with the ports that hold the binding
+ *   (`portsForPane` in the session command transport), so this module never grows a
+ *   second answer for the same pair. What it does keep is the generation taken
+ *   before every request: an answer that arrives after the window's target moved is
+ *   not applied to the new target, and a window with no workspace at all refuses
+ *   the write before the runtime is asked. Home fencing, and the pane claim a write
+ *   route may require, stay in the main process; this seam is token-free so one
+ *   adapter can attach a token without the shared logic knowing about it.
  *
  * What is deliberately absent
  *   No wire vocabulary and no capability call: the four functions a caller
@@ -81,7 +87,6 @@ export type WorkspaceWriteRefusalCode =
   | "unavailable"
   | "in-flight"
   | "bad-target"
-  | "foreign-target"
   | "bad-title"
   | "default-conversation"
   | "write-refused";
@@ -228,7 +233,14 @@ export interface WorkspaceConversationCommandIoOptions {
   readonly readConversations: (request: ConversationListRequest) => Promise<unknown>;
   /** Send one message into the named pair; an explicit target is required. */
   readonly sendMessage: (request: WorkspaceConversationSendRequest) => Promise<unknown>;
-  /** The agent the window shows now, or `null` when it shows none. */
+  /**
+   * The agent the window shows now, or `null` when it shows none.
+   *
+   * Read only to refuse a write while the window has no workspace at all. The pair
+   * a verb receives is the target, because the caller is the pane's command port
+   * and the pair is the pane's host-confirmed binding; a window that names another
+   * agent describes a workspace this pane does not follow, not a moved target.
+   */
   readonly currentAgentId: () => string | null;
   /**
    * A counter that moves when the window's target does.
@@ -418,12 +430,17 @@ export function createWorkspaceConversationCommandIo(
   }
 
   /**
-   * Check one target against the live window.
+   * Read one target and the generation it is made under.
    *
-   * The pair is trusted as read, not re-listed: the listing read that follows a
-   * write is what proves the record, and asking twice would be two reads for one
-   * answer. What this checks is the ownership the caller may have outlived: the
-   * agent the window shows and the generation the request is made under.
+   * The pair is the target. Its caller is the pane's command port, and the pair it
+   * hands in is that pane's host-confirmed binding: whether the window's agent is a
+   * witness for this pane is already decided where the binding is held, so comparing
+   * the two here would be a second target rule that answers differently for exactly
+   * the pinned panes this pair describes. The pair is not re-listed either -- the
+   * listing read after a write is what proves the record, and asking twice would be
+   * two reads for one answer. What remains here is the pair's shape, the one fact the
+   * window still owns (whether it has a workspace at all), and the epoch a late
+   * answer is judged against.
    *
    * @param value the caller's target
    * @returns the pair with its epoch, or why it cannot be written
@@ -435,16 +452,8 @@ export function createWorkspaceConversationCommandIo(
       return { kind: "refused", refusal: refused(null, "bad-target", null) };
     }
 
-    const agentId = currentAgent();
-
-    if (agentId === null) {
+    if (currentAgent() === null) {
       return { kind: "refused", refusal: refused(pair.agentId, "no-agent", null) };
-    }
-
-    if (pair.agentId !== agentId) {
-      log("CONVERSATION_WRITE_FOREIGN_TARGET", { agentId: pair.agentId });
-
-      return { kind: "refused", refusal: refused(pair.agentId, "foreign-target", null) };
     }
 
     return { kind: "ok", pair, epoch: options.generation(), key: keyOf(pair) };
