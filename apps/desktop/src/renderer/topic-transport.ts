@@ -1,9 +1,10 @@
 /**
- * The renderer's calls into the topic route: the three list shapes and the one
- * write, with the pane claim that decides whose topics they are.
+ * The renderer's calls into the topic routes: the three list shapes, the one
+ * write, and one marker's rebuilt text, with the pane claim that decides whose
+ * topics they are.
  *
  * Why this is a module rather than a call site
- *   A page draws a mode switch and a mark form; the main process owns
+ *   A page draws a mode switch, a mark form and a preview; the main process owns
  *   attribution. What sits between them is one bridge call whose channel name,
  *   payload spelling and reply classification must not be re-derived per page: a
  *   second `invoke` with a slightly different payload is the silent route failure
@@ -17,11 +18,17 @@
  *   transport; this module never re-reads a claim it was not given.
  *
  * Why the payload is spelled the way the route decodes it
- *   `mode`, `maxConversations`, `title`, `summary` and `claim` are the members
- *   `main/runtime/topic-ipc.ts` reads. Restating them in another spelling here
- *   would be a second contract; this module sends the payload the decoder accepts,
- *   so a drift is a compile error at the call site instead of a refused request
- *   from the page.
+ *   `mode`, `maxConversations`, `title`, `summary`, `conversationId`, `selector`
+ *   and `claim` are the members the main-process routes read. Restating them in
+ *   another spelling here would be a second contract; this module sends the
+ *   payload the decoders accept, so a drift is a compile error at the call site
+ *   instead of a refused request from the page.
+ *
+ * Why the selector is forwarded and never parsed
+ *   `#3`, `3` and a title substring are the data plane's vocabulary, not the
+ *   transport's. Whether the selector addresses a marker, a title or nothing is
+ *   the route's question, and its refusal is the sentence a reader corrects the
+ *   selector from.
  *
  * Why the agent-wide shape is never defaulted
  *   `all` is the one widening the page offers, and it travels only when the
@@ -56,7 +63,7 @@ export const TOPIC_TRANSPORT_MODES = ["blocks", "context", "all"] as const;
 export type TopicListMode = (typeof TOPIC_TRANSPORT_MODES)[number];
 
 /**
- * The two channels this module invokes.
+ * The three channels this module invokes.
  *
  * Each string must equal the constant the main-process route declares, because
  * the preload allowlist compares exact strings. The wiring that makes the route
@@ -67,6 +74,7 @@ export type TopicListMode = (typeof TOPIC_TRANSPORT_MODES)[number];
 export const TOPIC_TRANSPORT_CHANNELS = {
   list: "bridge:control.topic.list",
   mark: "bridge:control.topic.mark",
+  show: "bridge:control.topic.show",
 } as const;
 
 /** One list request as the caller states it; the transport adds the claim. */
@@ -83,6 +91,14 @@ export interface TopicMarkTransportRequest {
   readonly title: string;
   /** Optional summary; the shared action bounds it and omits an empty one. */
   readonly summary?: string;
+}
+
+/** One preview request as the caller states it; the transport adds the claim. */
+export interface TopicShowTransportRequest {
+  /** The conversation the selector is addressed against, as the pane sees it. */
+  readonly conversationId: string;
+  /** `#n`, `n`, or a title substring; the route forwards it to the data plane. */
+  readonly selector: string;
 }
 
 /**
@@ -137,6 +153,10 @@ export type TopicListTransportReply =
 export type TopicMarkTransportReply =
   { readonly ok: true; readonly receipt: Record<string, unknown> } | TopicTransportFailure;
 
+/** One preview answer: the reading, or a classified failure. */
+export type TopicShowTransportReply =
+  { readonly ok: true; readonly reading: Record<string, unknown> } | TopicTransportFailure;
+
 /** What the transport needs; the bridge is `null` when the preload did not load. */
 export interface TopicTransportOptions {
   readonly bridge: TopicBridgeSurface | null;
@@ -152,6 +172,8 @@ export interface TopicTransport {
   list(request: TopicListTransportRequest): Promise<TopicListTransportReply>;
   /** Write one marker. Never rejects for a foreseeable failure. */
   mark(request: TopicMarkTransportRequest): Promise<TopicMarkTransportReply>;
+  /** Rebuild one marker's text. Never rejects for a foreseeable failure. */
+  show(request: TopicShowTransportRequest): Promise<TopicShowTransportReply>;
 }
 
 /** @param value any value @returns whether it is a plain record */
@@ -229,6 +251,29 @@ function readMarkReply(value: unknown): TopicMarkTransportReply | null {
     const receipt = value["receipt"];
 
     return isRecord(receipt) ? { ok: true, receipt } : null;
+  }
+
+  return readFailure(value);
+}
+
+/**
+ * Read one preview answer.
+ *
+ * The reading is forwarded untouched for the same reason a list reading is: its
+ * target record, its rebuilt text and its byte counts belong to the data plane,
+ * and the route has already proved it is a preview. Only the reply's shape is
+ * checked here.
+ *
+ * @param value what `invoke` returned
+ * @returns the reply, or `null` when unreadable
+ */
+function readShowReply(value: unknown): TopicShowTransportReply | null {
+  if (!isRecord(value) || typeof value["ok"] !== "boolean") return null;
+
+  if (value["ok"]) {
+    const reading = value["reading"];
+
+    return isRecord(reading) ? { ok: true, reading } : null;
   }
 
   return readFailure(value);
@@ -323,6 +368,28 @@ export function createTopicTransport(options: TopicTransportOptions): TopicTrans
 
       if (reply === null) {
         log("topic.mark.unreadable-answer");
+
+        return failure("unreadable-answer", UNREADABLE_TEXT);
+      }
+
+      return reply;
+    },
+
+    async show(request) {
+      const payload = {
+        conversationId: request.conversationId,
+        selector: request.selector,
+        claim: options.claim,
+      };
+
+      const carried = await carry(TOPIC_TRANSPORT_CHANNELS.show, payload);
+
+      if (carried.kind === "failed") return carried.reply;
+
+      const reply = readShowReply(carried.value);
+
+      if (reply === null) {
+        log("topic.show.unreadable-answer");
 
         return failure("unreadable-answer", UNREADABLE_TEXT);
       }

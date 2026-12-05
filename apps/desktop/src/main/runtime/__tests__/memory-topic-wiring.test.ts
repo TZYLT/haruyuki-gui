@@ -11,8 +11,10 @@ import {
   TOPIC_LIST_CHANNEL,
   TOPIC_MARK_CHANNEL,
   TOPIC_RUN_FAILURE_CODES,
+  TOPIC_SHOW_CHANNEL,
   type TopicListRunReply,
   type TopicMarkRunReply,
+  type TopicShowRunReply,
 } from "../../../shared/channels/topic.js";
 import { MEMORY_FAILURE_CODES, MEMORY_IPC_CHANNEL, type MemoryIpcReply } from "../memory-ipc.js";
 import { registerMemoryTopicWiring } from "../memory-topic-wiring.js";
@@ -23,6 +25,7 @@ import {
   type TopicListIpcReply,
   type TopicMarkIpcReply,
 } from "../topic-ipc.js";
+import { TOPIC_SHOW_IPC_CHANNEL, type TopicShowIpcReply } from "../topic-show-ipc.js";
 
 /** One command call the wiring's sender made, in the shape the tests assert. */
 interface RecordedCall {
@@ -85,14 +88,14 @@ function answered(data: unknown): CommandReply {
 }
 
 describe("registerMemoryTopicWiring", () => {
-  it("registers the three channels the preload allowlist carries", () => {
+  it("registers the four channels the preload allowlist carries", () => {
     const { ipc, handlers } = createFakeIpc();
     const { command } = createCommand(() => answered({}));
 
     const dispose = registerMemoryTopicWiring(ipc, command, createBindings(BINDING), LEDGER);
 
     expect([...handlers.keys()].sort()).toEqual(
-      [MEMORY_RUN_CHANNEL, TOPIC_LIST_CHANNEL, TOPIC_MARK_CHANNEL].sort(),
+      [MEMORY_RUN_CHANNEL, TOPIC_LIST_CHANNEL, TOPIC_MARK_CHANNEL, TOPIC_SHOW_CHANNEL].sort(),
     );
 
     dispose();
@@ -128,7 +131,14 @@ describe("registerMemoryTopicWiring", () => {
     expect(reply).toEqual({
       ok: true,
       operation: "list",
-      reading: { entries: [], total: 0, memfsEnabled: null, truncated: false, empty: true },
+      reading: {
+        entries: [],
+        total: 0,
+        memfsEnabled: null,
+        memfsInitialized: null,
+        truncated: false,
+        empty: true,
+      },
     });
   });
 
@@ -286,6 +296,46 @@ describe("registerMemoryTopicWiring", () => {
     expect(calls).toEqual([]);
     expect(reply).toMatchObject({ ok: false, code: "unavailable" });
   });
+
+  it("answers a preview request with the not-wired sentence while no title index is hosted", async () => {
+    const { ipc, handlers } = createFakeIpc();
+    const { command, calls } = createCommand(() => answered({}));
+
+    registerMemoryTopicWiring(ipc, command, createBindings(BINDING), LEDGER);
+
+    const handler = handlers.get(TOPIC_SHOW_CHANNEL);
+    const reply = await handler?.(
+      { sender: {} },
+      { conversationId: "conv-a", selector: "the decision", claim: CLAIM },
+    );
+
+    // The preview reads a title index this build does not host. The refusal names
+    // the gap instead of answering an empty marker, and nothing is sent.
+    expect(calls).toEqual([]);
+    expect(reply).toEqual({
+      ok: false,
+      code: "unavailable",
+      detail: "the topic title index is not wired in this build",
+      engineText: null,
+    });
+  });
+
+  it("refuses a preview that names a conversation its claim was not issued for", async () => {
+    const { ipc, handlers } = createFakeIpc();
+    const { command, calls } = createCommand(() => answered({}));
+
+    registerMemoryTopicWiring(ipc, command, createBindings(BINDING), LEDGER);
+
+    const handler = handlers.get(TOPIC_SHOW_CHANNEL);
+    const reply = await handler?.(
+      { sender: {} },
+      { conversationId: "conv-elsewhere", selector: "#2", claim: CLAIM },
+    );
+
+    // The route reads the pair from the verified claim, never from the payload.
+    expect(calls).toEqual([]);
+    expect(reply).toMatchObject({ ok: false, code: "claim-mismatch" });
+  });
 });
 
 describe("memory and topic channel declarations", () => {
@@ -293,6 +343,7 @@ describe("memory and topic channel declarations", () => {
     expect(MEMORY_RUN_CHANNEL).toBe(MEMORY_IPC_CHANNEL);
     expect(TOPIC_LIST_CHANNEL).toBe(TOPIC_LIST_IPC_CHANNEL);
     expect(TOPIC_MARK_CHANNEL).toBe(TOPIC_MARK_IPC_CHANNEL);
+    expect(TOPIC_SHOW_CHANNEL).toBe(TOPIC_SHOW_IPC_CHANNEL);
   });
 
   it("carries the routes' failure vocabulary", () => {
@@ -304,6 +355,7 @@ describe("memory and topic channel declarations", () => {
     expectTypeOf<MemoryRunReply>().toEqualTypeOf<MemoryIpcReply>();
     expectTypeOf<TopicListRunReply>().toEqualTypeOf<TopicListIpcReply>();
     expectTypeOf<TopicMarkRunReply>().toEqualTypeOf<TopicMarkIpcReply>();
+    expectTypeOf<TopicShowRunReply>().toEqualTypeOf<TopicShowIpcReply>();
   });
 });
 

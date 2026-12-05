@@ -286,7 +286,7 @@ function harnessOf(
   const list = vi.fn(listAnswer);
   const mark = vi.fn(markAnswer);
 
-  return { transport: { list, mark }, list, mark };
+  return { transport: { list, mark, show: vi.fn() }, list, mark };
 }
 
 /** The optional facts one case injects; every other one keeps its default. */
@@ -721,11 +721,13 @@ describe("useTopicPageContainer", () => {
 
       return answer ?? new Promise<TopicListTransportReply>(() => undefined);
     });
-    const { result, rerender } = renderContainer({ transport: { list, mark: vi.fn() } });
+    const { result, rerender } = renderContainer({
+      transport: { list, mark: vi.fn(), show: vi.fn() },
+    });
 
     expect(list).toHaveBeenCalledTimes(1);
 
-    rerender(optionsOf({ transport: { list, mark: vi.fn() }, scope: OTHER_SCOPE }));
+    rerender(optionsOf({ transport: { list, mark: vi.fn(), show: vi.fn() }, scope: OTHER_SCOPE }));
 
     expect(list).toHaveBeenCalledTimes(2);
     expect(result.current.list).toEqual({ kind: "loading" });

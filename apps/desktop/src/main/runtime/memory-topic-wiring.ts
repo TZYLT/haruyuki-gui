@@ -2,20 +2,20 @@
  * The desktop's composition of the shared memory and topic data planes.
  *
  * Why this module exists
- *   `registerMemoryIpc` and `registerTopicIpc` own attribution: each re-resolves
- *   the pane claim, builds the action request from the verified pair, and
- *   classifies the answer. What neither owns is the command client, and a
- *   capability literal written in a shell file is the wiring smell the capability
- *   gate refuses. This module is the seam between the two: it composes the shared
- *   actions over one sender and registers both routes, so `main/services.ts` names
- *   one function and stays inside its size budget.
+ *   `registerMemoryIpc`, `registerTopicIpc` and `registerTopicShowIpc` own
+ *   attribution: each re-resolves the pane claim, builds the action request from
+ *   the verified pair, and classifies the answer. What none of them owns is the
+ *   command client, and a capability literal written in a shell file is the wiring
+ *   smell the capability gate refuses. This module is the seam between the two: it
+ *   composes the shared actions over one sender and registers the three routes, so
+ *   `main/services.ts` names one function and stays inside its size budget.
  *
  * Why one sender
- *   Both routes answer command capabilities through the same command lifecycle, so
- *   one {@link dispatchedSend} over the lifecycle's invoker serves them. The
- *   sender reports the command layer's failure codes in the engine client's
- *   vocabulary; the shared actions classify those, and the routes forward the
- *   classification. Nothing here inspects a reply's text.
+ *   All three routes answer command capabilities through the same command
+ *   lifecycle, so one {@link dispatchedSend} over the lifecycle's invoker serves
+ *   them. The sender reports the command layer's failure codes in the engine
+ *   client's vocabulary; the shared actions classify those, and the routes forward
+ *   the classification. Nothing here inspects a reply's text.
  *
  * Why the capability name comes from core
  *   The topic write has no request builder in the data plane yet: the engine's
@@ -24,16 +24,18 @@
  *   appears below.
  *
  * What the topic service is not given
- *   The desktop route mounts the three list shapes and the one write. The
- *   agent-wide list is a fan-out over a host conversation enumerator, and the show
- *   and export paths read a paginated transcript and an agent title index; this
+ *   The desktop routes mount the three list shapes, the one write and the one
+ *   preview. The agent-wide list is a fan-out over a host conversation enumerator,
+ *   and the preview reads a paginated transcript and an agent title index; this
  *   build hosts none of those three readers, and inventing one here would put a
  *   second scope rule in a shell. The service is therefore composed with explicit
  *   refusals: the `all` shape answers `unavailable` with the sentence below rather
  *   than an empty list that would read as "this agent has no topics", and the two
- *   readers the route never calls answer the same way if a future surface does.
- *   The closed client code set has no "not wired" member, so `UNKNOWN_COMMAND`
- *   carries the fact and the sentence names it.
+ *   readers the preview route calls answer the same way, so a preview reports the
+ *   gap instead of an empty marker. The closed client code set has no "not wired"
+ *   member, so `UNKNOWN_COMMAND` carries the fact and the sentence names it. The
+ *   complete preview text is returned to the renderer, which decides whether it
+ *   has a save callback; this module writes no file.
  *
  * What a failure keeps
  *   The routes classify a failed command answer through the shared actions, and
@@ -64,6 +66,7 @@ import { registerMemoryIpc } from "./memory-ipc.js";
 import { dispatchedSend } from "./mod-command-ipc.js";
 import type { TopicClaimRegistry, TopicIpcMain, TopicSenderLedger } from "./topic-ipc.js";
 import { registerTopicIpc } from "./topic-ipc.js";
+import { registerTopicShowIpc } from "./topic-show-ipc.js";
 
 /** The optional diagnostic sink; absent means silent. */
 export interface MemoryTopicWiringOptions {
@@ -119,7 +122,7 @@ function markPortOf(send: MemoryPorts["send"]): (body: TopicMarkBody) => Promise
 }
 
 /**
- * Compose the shared actions and register the two renderer routes.
+ * Compose the shared actions and register the three renderer routes.
  *
  * The four required facts are positional rather than one object so the
  * composition root can name them in one line beside its other registrars; the
@@ -131,7 +134,7 @@ function markPortOf(send: MemoryPorts["send"]): (body: TopicMarkBody) => Promise
  * @param bindings the pane claims this process has verified
  * @param ledger the sender identity and document generation a claim is re-read through
  * @param options the diagnostic sink
- * @returns the two channels' disposer; a second call removes nothing
+ * @returns the three channels' disposer; a second call removes nothing
  */
 export function registerMemoryTopicWiring(
   ipc: MemoryIpcMain & TopicIpcMain,
@@ -174,12 +177,25 @@ export function registerMemoryTopicWiring(
     ...(options.log === undefined ? {} : { log: options.log }),
   });
 
+  // The preview route is mounted beside the list and the write because it is the
+  // same service and the same claim. It is a route of its own because its answer
+  // is a rebuilt marker rather than the list the selector was resolved from; the
+  // service's two preview readers are the explicit refusals above.
+  const closeShow = registerTopicShowIpc({
+    ipc,
+    bindings,
+    ledger,
+    topic: { show: topic.show },
+    ...(options.log === undefined ? {} : { log: options.log }),
+  });
+
   let disposed = false;
 
   return () => {
     if (disposed) return;
 
     disposed = true;
+    closeShow();
     closeTopic();
     closeMemory();
   };

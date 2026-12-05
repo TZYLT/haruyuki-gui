@@ -1,15 +1,15 @@
 /**
  * The renderer's topic transport.
  *
- * Four facts are pinned at the two calls a page's host makes: the channel and
+ * Four facts are pinned at the three calls a page's host makes: the channel and
  * payload each call sends (the caller's request untouched, the pane's claim
- * added, no mode invented); the route's reading or receipt passed back
+ * added, no mode invented); the route's reading, preview or receipt passed back
  * unchanged; the route's classified refusals passed back with the engine's own
  * sentence; and the two failures that only exist on this side of the bridge -- a
  * bridge that cannot carry the call and an answer that cannot be read -- resolved
  * as values rather than exceptions. The bridge is a fake, so no Electron and no
  * preload are involved, and the channel names and failure table are compared
- * with the main-process route's own declarations so the two cannot drift.
+ * with the main-process routes' own declarations so the two cannot drift.
  */
 
 import { describe, expect, it, vi } from "vitest";
@@ -19,6 +19,7 @@ import {
   TOPIC_LIST_IPC_CHANNEL,
   TOPIC_MARK_IPC_CHANNEL,
 } from "../../main/runtime/topic-ipc.js";
+import { TOPIC_SHOW_IPC_CHANNEL } from "../../main/runtime/topic-show-ipc.js";
 import {
   createTopicTransport,
   TOPIC_TRANSPORT_CHANNELS,
@@ -26,6 +27,7 @@ import {
   type TopicListTransportReply,
   type TopicMarkTransportReply,
   type TopicPaneClaim,
+  type TopicShowTransportReply,
 } from "../topic-transport.js";
 
 /** What the fake bridge resolves; the transport validates it like any answer. */
@@ -48,6 +50,19 @@ const READING = {
 
 /** One write receipt, as the main process forwards it. */
 const RECEIPT = { markerId: "marker-1", conversationId: "conv-1" };
+
+/** One preview reading, as the main process forwards it. */
+const PREVIEW = {
+  target: { markerNumber: 2, conversationId: "conv-1", markerId: "marker-1" },
+  text: "the marker text",
+  completeText: "the marker text, in full",
+  bytes: 16,
+  budgetBytes: 8000,
+  completeBytes: 21,
+  messageCount: 3,
+  shownMessageCount: 2,
+  truncated: false,
+};
 
 /** @param reply the answer the fake bridge resolves @returns the fake + the transport */
 function harnessOf(reply: ReplyFixture | Error = { ok: true, reading: READING }) {
@@ -77,6 +92,7 @@ describe("createTopicTransport", () => {
   it("pins its channels and failure table to the main route's own declarations", () => {
     expect(TOPIC_TRANSPORT_CHANNELS.list).toBe(TOPIC_LIST_IPC_CHANNEL);
     expect(TOPIC_TRANSPORT_CHANNELS.mark).toBe(TOPIC_MARK_IPC_CHANNEL);
+    expect(TOPIC_TRANSPORT_CHANNELS.show).toBe(TOPIC_SHOW_IPC_CHANNEL);
     expect(TOPIC_TRANSPORT_FAILURE_CODES).toEqual(TOPIC_IPC_FAILURE_CODES);
   });
 
@@ -143,12 +159,36 @@ describe("createTopicTransport", () => {
     expect(second.invoke.mock.calls[0]?.[1]).not.toHaveProperty("summary");
   });
 
+  it("invokes the show channel with the conversation, selector and pane claim", async () => {
+    const { invoke, transport } = harnessOf({ ok: true, reading: PREVIEW });
+
+    await transport.show({ conversationId: "conv-1", selector: "#2" });
+
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith(TOPIC_TRANSPORT_CHANNELS.show, {
+      conversationId: "conv-1",
+      selector: "#2",
+      claim: CLAIM,
+    });
+  });
+
   it("passes a reading back unchanged", async () => {
     const { transport } = harnessOf();
 
     const reply: TopicListTransportReply = await transport.list({ mode: "blocks" });
 
     expect(reply).toEqual({ ok: true, reading: READING });
+  });
+
+  it("passes a preview back unchanged", async () => {
+    const { transport } = harnessOf({ ok: true, reading: PREVIEW });
+
+    const reply: TopicShowTransportReply = await transport.show({
+      conversationId: "conv-1",
+      selector: "the decision",
+    });
+
+    expect(reply).toEqual({ ok: true, reading: PREVIEW });
   });
 
   it("passes a receipt back unchanged", async () => {
@@ -164,6 +204,17 @@ describe("createTopicTransport", () => {
 
     const reply = await transport.list({ mode: "blocks" });
 
+    expect(reply).toEqual({ ok: false, ...refusal });
+  });
+
+  it.each(REFUSALS)("passes the $code preview refusal through unchanged", async (refusal) => {
+    const { transport } = harnessOf({ ok: false, ...refusal });
+
+    const reply = await transport.show({ conversationId: "conv-1", selector: "#2" });
+
+    // A `stale` answer is the route's late-answer refusal: the transport hands it
+    // on rather than waiting for a newer preview, and the page never treats it as
+    // a reading it may draw.
     expect(reply).toEqual({ ok: false, ...refusal });
   });
 
@@ -229,5 +280,21 @@ describe("createTopicTransport", () => {
     const reply = await transport.list({ mode: "blocks" });
 
     expect(reply.ok ? null : reply.code).toBe("unreadable-answer");
+  });
+
+  it("classifies an answer without its preview reading as unreadable-answer", async () => {
+    const { transport } = harnessOf({ ok: true });
+
+    const reply = await transport.show({ conversationId: "conv-1", selector: "#2" });
+
+    expect(reply.ok ? null : reply.code).toBe("unreadable-answer");
+  });
+
+  it("classifies a missing preload bridge on the show channel as transport-failed", async () => {
+    const transport = createTopicTransport({ bridge: null, claim: CLAIM });
+
+    const reply = await transport.show({ conversationId: "conv-1", selector: "#2" });
+
+    expect(reply.ok ? null : reply.code).toBe("transport-failed");
   });
 });

@@ -25,7 +25,7 @@ import { MAINTENANCE_COMMAND_CHANNEL } from "./maintenance-command.js";
 import { MEMORY_RUN_CHANNEL } from "./memory.js";
 import { MESSAGE_SEARCH_CHANNEL } from "./message-search.js";
 import { MOD_COMMAND_RUN_CHANNEL } from "./mod-command.js";
-import { TOPIC_LIST_CHANNEL, TOPIC_MARK_CHANNEL } from "./topic.js";
+import { TOPIC_LIST_CHANNEL, TOPIC_MARK_CHANNEL, TOPIC_SHOW_CHANNEL } from "./topic.js";
 import { HOME_SETTINGS_CHANNELS, PREF_CHANNEL_NAMES, SETTINGS_CHANNELS } from "./settings.js";
 import { USAGE_CHANNELS } from "./usage.js";
 
@@ -161,11 +161,13 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // refuses a name it cannot find, which is what a route that works in the main
   // process and not from the page looks like.
   MEMORY_RUN_CHANNEL,
-  // The topic page's pair: the three list shapes and the one write. Two channels
-  // rather than one because a reading and a receipt are different answers, and a
-  // page that asked for a list must not be handed the other.
+  // The topic page's three routes: the three list shapes, the one write, and one
+  // marker's rebuilt text. Three channels rather than one because a reading, a
+  // receipt and a preview are different answers, and a page that asked for a list
+  // must not be handed either of the other two.
   TOPIC_LIST_CHANNEL,
   TOPIC_MARK_CHANNEL,
+  TOPIC_SHOW_CHANNEL,
   // The pane-binding claim. Listed for the same reason every other channel here
   // is: the preload refuses a name it cannot find, so a route that works in the
   // main process and not from the page is exactly the silent failure this list

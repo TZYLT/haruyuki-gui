@@ -83,6 +83,7 @@ export {
   TOPIC_MARK_CHANNEL,
   TOPIC_RUN_FAILURE_CODES,
   TOPIC_RUN_LIST_MODES,
+  TOPIC_SHOW_CHANNEL,
   type TopicListRunPayload,
   type TopicListRunReply,
   type TopicMarkRunPayload,
@@ -91,6 +92,8 @@ export {
   type TopicRunFailureCode,
   type TopicRunFailureReply,
   type TopicRunListMode,
+  type TopicShowRunPayload,
+  type TopicShowRunReply,
 } from "./channels/topic.js";
 export {
   ABOUT_INFO_CHANNEL,
