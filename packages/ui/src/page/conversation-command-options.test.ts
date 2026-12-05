@@ -242,22 +242,8 @@ describe("the /topic flag windows", () => {
     });
   });
 
-  it("reads the export flags and refuses a positional it does not take", () => {
-    expect(
-      parsed(
-        readConversationCommandArguments("topic export", ["--full", "--out", "/tmp/topics.txt"]),
-      ),
-    ).toEqual({
-      kind: "parsed",
-      positionals: [],
-      options: { "--full": true, "--out": "/tmp/topics.txt" },
-    });
-
+  it("refuses a positional the list window does not take", () => {
     expect(errorOf(readConversationCommandArguments("topic list", ["extra"]))).toEqual({
-      kind: "unexpected-argument",
-      argument: "extra",
-    });
-    expect(errorOf(readConversationCommandArguments("topic export", ["extra"]))).toEqual({
       kind: "unexpected-argument",
       argument: "extra",
     });
@@ -278,12 +264,12 @@ describe("the /topic flag windows", () => {
     });
   });
 
-  it("refuses an undeclared flag and an unreadable enum on the topic windows", () => {
+  it("refuses an undeclared flag and a flag whose value is missing", () => {
     expect(errorOf(readConversationCommandArguments("topic list", ["--bogus"]))).toEqual({
       kind: "unknown-option",
       option: "--bogus",
     });
-    expect(errorOf(readConversationCommandArguments("topic export", ["--out"]))).toEqual({
+    expect(errorOf(readConversationCommandArguments("topic show", ["--out"]))).toEqual({
       kind: "missing-value",
       option: "--out",
     });
@@ -305,7 +291,6 @@ describe("the declaration is the single source", () => {
       "topic list",
       "topic show",
       "topic mark",
-      "topic export",
     ]);
   });
 
@@ -327,18 +312,13 @@ describe("the declaration is the single source", () => {
     }
   });
 
-  it("resolves the new topic subcommands as paths, with the parent's reason", () => {
+  it("resolves the topic words that stay barred as their own paths", () => {
     expect(readConversationCommand("/topic mark Release notes", NOTHING)).toEqual({
       kind: "unavailable",
       path: "topic mark",
       reason: "not-wired",
     });
-    expect(readConversationCommand("/topic export --full", NOTHING)).toEqual({
-      kind: "unavailable",
-      path: "topic export",
-      reason: "not-wired",
-    });
-    expect(offered("topic")).toEqual(expect.arrayContaining(["mark", "export"]));
+    expect(offered("topic")).toEqual(expect.arrayContaining(["mark", "list", "show"]));
   });
 
   it("leaves the tree's free-text rule for flag-shaped prose untouched", () => {

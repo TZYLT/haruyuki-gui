@@ -305,21 +305,25 @@ const TOPIC_MARK_OPTIONS: readonly ConversationCommandOptionSpec[] = [
   { flag: "--summary", value: { kind: "boolean" } },
 ];
 
-/** The flags `/topic export` accepts. */
-const TOPIC_EXPORT_OPTIONS: readonly ConversationCommandOptionSpec[] = [
-  { flag: "--full", value: { kind: "boolean" } },
-  { flag: "--out", value: { kind: "text" } },
-];
-
-/** The words below `/topic`. A bare first word is a title, not a subcommand. */
+/**
+ * The words below `/topic`. A bare first word is a title, not a subcommand.
+ * `show` is the one word this build runs; the export form is its `--out` flag
+ * rather than a second word. The rest keep their own reason, because the hub is
+ * offered and a reader asking what the family does gets each child's reason.
+ */
 const TOPIC_CHILDREN: readonly ConversationCommandNode[] = [
   command("list", "Open the topic blocks this conversation defines", {
     usage: "[--all|--context]",
     options: optionFlags(TOPIC_LIST_OPTIONS),
     optionSpecs: TOPIC_LIST_OPTIONS,
     positionals: { maximum: 0 },
+    barrier: "not-wired",
   }),
-  command("search", "Search every topic this agent has recorded", { usage: "<kw>", textArg: true }),
+  command("search", "Search every topic this agent has recorded", {
+    usage: "<kw>",
+    textArg: true,
+    barrier: "not-wired",
+  }),
   command("show", "Read one topic back, complete text on request", {
     usage: "<#n|title> [--full] [--out <path>]",
     options: optionFlags(TOPIC_SHOW_OPTIONS),
@@ -333,12 +337,7 @@ const TOPIC_CHILDREN: readonly ConversationCommandNode[] = [
     optionSpecs: TOPIC_MARK_OPTIONS,
     textArg: true,
     positionals: { required: 1 },
-  }),
-  command("export", "Export the topic markers as text", {
-    usage: "[--full] [--out <path>]",
-    options: optionFlags(TOPIC_EXPORT_OPTIONS),
-    optionSpecs: TOPIC_EXPORT_OPTIONS,
-    positionals: { maximum: 0 },
+    barrier: "not-wired",
   }),
 ];
 
@@ -658,7 +657,6 @@ export const CONVERSATION_COMMAND_TREE: readonly ConversationCommandNode[] = sor
     usage: "<title> [summary]",
     textArg: true,
     defaultAction: { kind: "help" },
-    barrier: "not-wired",
     children: TOPIC_CHILDREN,
   }),
 ]);

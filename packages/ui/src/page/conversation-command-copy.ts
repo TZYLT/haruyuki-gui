@@ -181,7 +181,6 @@ const COMMAND_DETAIL_ZH = {
   "topic search": "搜索这个 Agent 记录过的所有话题",
   "topic show": "读回单个话题，需要时给出完整文本",
   "topic mark": "在本会话中标记一个话题边界",
-  "topic export": "把话题标记导出为文本",
 } as const satisfies Readonly<Record<string, string>>;
 
 /**
@@ -320,7 +319,6 @@ const COMMAND_DETAIL_EN: Readonly<Record<ConversationCommandCopyPath, string>> =
   "topic search": "Search every topic this agent has recorded",
   "topic show": "Read one topic back, complete text on request",
   "topic mark": "Mark a topic boundary in this conversation",
-  "topic export": "Export the topic markers as text",
 };
 
 /**
@@ -342,8 +340,6 @@ const COMMAND_OPTION_DETAIL_EN: Readonly<Record<string, string>> = {
   "topic show --full": "Read the topic's complete text instead of an excerpt",
   "topic show --out": "Write the topic text to this file path",
   "topic mark --summary": "Store a short summary with the topic marker",
-  "topic export --full": "Export complete topic text instead of excerpts",
-  "topic export --out": "Write the export to this file path",
 };
 
 /** The option slots this module describes, as `path flag`, in declaration order. */
@@ -429,12 +425,9 @@ const COMMAND_BARRIERS: Readonly<
   "dream note": "not-wired",
   "dream note remove": "not-wired",
   "dream notes": "not-wired",
-  topic: "not-wired",
   "topic list": "not-wired",
   "topic search": "not-wired",
-  "topic show": "not-wired",
   "topic mark": "not-wired",
-  "topic export": "not-wired",
 };
 
 /**

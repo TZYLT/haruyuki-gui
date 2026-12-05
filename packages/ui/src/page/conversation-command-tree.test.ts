@@ -384,19 +384,19 @@ describe("the draft reading", () => {
     });
   });
 
-  it("answers a barred family before judging the arguments it was given", () => {
-    // The topic and schedule families are not wired in this build, so their own
-    // reason is answered first; the shape of the title and its flags cannot turn
-    // the line into a malformed command.
-    expect(readConversationCommand("/topic show --release notes --full", NOTHING)).toEqual({
+  it("answers a barred word before judging the arguments it was given", () => {
+    // The schedule family and the topic words this build cannot run are barred,
+    // so their own reason is answered first; the shape of the title and its flags
+    // cannot turn the line into a malformed command.
+    expect(readConversationCommand("/topic mark --release notes", NOTHING)).toEqual({
       kind: "unavailable",
-      path: "topic show",
+      path: "topic mark",
       reason: COMMAND_UNAVAILABLE_REASONS.notWired,
     });
 
-    expect(readConversationCommand("/topic show --full --out /tmp/topic.txt", NOTHING)).toEqual({
+    expect(readConversationCommand("/topic list --all", NOTHING)).toEqual({
       kind: "unavailable",
-      path: "topic show",
+      path: "topic list",
       reason: COMMAND_UNAVAILABLE_REASONS.notWired,
     });
 
@@ -914,9 +914,18 @@ describe("the help surface", () => {
     // The memory hub and the recall hub are offered, because each has words this
     // build can run. What cannot run is stated per word, so a reader can see which
     // child of a partly wired family is reachable and which is not.
-    for (const path of ["search", "schedule", "dream", "topic"]) {
+    for (const path of ["search", "schedule", "dream"]) {
       expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
     }
+
+    // The topic hub is offered because one of its words runs; the words this
+    // build cannot run keep their own reason rather than inheriting one.
+    for (const path of ["topic list", "topic search", "topic mark"]) {
+      expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
+    }
+
+    expect(rows.get("topic")?.unavailableReason).toBeUndefined();
+    expect(rows.get("topic show")?.unavailableReason).toBeUndefined();
 
     expect(rows.get("memory")?.unavailableReason).toBeUndefined();
     expect(rows.get("recall")?.unavailableReason).toBeUndefined();
