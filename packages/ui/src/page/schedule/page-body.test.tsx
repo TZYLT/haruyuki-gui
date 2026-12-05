@@ -350,10 +350,21 @@ describe("the schedule page body", () => {
 
     await user.click(await screen.findByRole("button", { name: "Run now: morning brief" }));
 
-    expect(await screen.findByText(/Result unknown/)).toBeDefined();
+    // One status line, and the run-records entry belongs to it.
+    expect(screen.getAllByText(/Result unknown/)).toHaveLength(1);
+    const status = screen.getByRole("status");
+    const runLog = screen.getByRole("button", { name: "Run records: morning brief" });
+    expect(status.parentElement?.contains(runLog)).toBe(true);
+    expect(
+      screen.queryByText(
+        "The last attempt's result is unknown; check the run records before running it again.",
+      ),
+    ).toBeNull();
+
     const trigger = screen.getByRole("button", { name: "Run now: morning brief" });
     expect(trigger).toHaveProperty("disabled", true);
     expect(trigger.getAttribute("title")).toContain("check the run records");
+    expect(trigger.getAttribute("aria-describedby")).toBe(status.id);
 
     await user.click(screen.getByRole("button", { name: "Run records: morning brief" }));
     expect(openRunLog).toHaveBeenCalledWith("task-1");

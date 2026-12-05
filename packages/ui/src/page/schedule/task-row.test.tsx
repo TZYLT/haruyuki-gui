@@ -158,20 +158,35 @@ describe("the schedule task row", () => {
     expect(screen.queryByText(/Result unknown/)).toBeNull();
   });
 
-  it("shows an unknown result, blocks a second trigger and offers the run log", async () => {
+  it("draws one unknown-result status line beside the run log and blocks a second trigger", async () => {
     const user = userEvent.setup();
     const spies = renderRow({ outcome: { state: "unknown", cause: "TIMEOUT" } });
 
-    expect(screen.getByText(/Result unknown/)).toBeDefined();
+    // One status line, not three paraphrases of the same fact: the hint is part
+    // of that line and the blocked sentence is a hover-only title.
+    expect(screen.getAllByText(/Result unknown/)).toHaveLength(1);
     expect(screen.getByText(/a second trigger is a second run/)).toBeDefined();
+    expect(
+      screen.queryByText(
+        "The last attempt's result is unknown; check the run records before running it again.",
+      ),
+    ).toBeNull();
     expect(screen.queryByText("Run started.")).toBeNull();
 
+    const status = screen.getByRole("status");
     const trigger = screen.getByRole("button", { name: "Run now: morning brief" });
     expect(trigger).toHaveProperty("disabled", true);
     expect(trigger.getAttribute("title")).toContain("check the run records");
+    // The disabled trigger points at the one status line, not at a second note.
+    expect(trigger.getAttribute("aria-describedby")).toBe(status.id);
 
     const runLog = screen.getByRole("button", { name: "Run records: morning brief" });
     expect(runLog).toHaveProperty("disabled", false);
+    // The run-records entry is the status line's own sibling, not a control in
+    // the action row a reader has to associate with the sentence by inference.
+    expect(status.parentElement?.classList.contains("hz-schedule__outcome")).toBe(true);
+    expect(status.parentElement?.contains(runLog)).toBe(true);
+
     await user.click(runLog);
     expect(spies.onRunLog).toHaveBeenCalledTimes(1);
     expect(spies.onTrigger).not.toHaveBeenCalled();
@@ -184,6 +199,7 @@ describe("the schedule task row", () => {
     const runLog = screen.getByRole("button", { name: "Run records: morning brief" });
     expect(runLog).toHaveProperty("disabled", true);
     expect(runLog.getAttribute("title")).toBe("Run records is not available in this build.");
+    expect(screen.getByText("Run records is not available in this build.")).toBeDefined();
   });
 
   it("reads its copy through the injected translator", () => {

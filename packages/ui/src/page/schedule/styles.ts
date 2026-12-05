@@ -125,6 +125,16 @@ export const SCHEDULE_CSS = `
   gap: var(--ui-space-2);
 }
 
+/* One unknown-result status line with its run-records entry beside it. The line
+   wraps before the entry, so a narrow window stacks them instead of squeezing
+   the sentence into a column. */
+.hz-schedule__outcome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
 .hz-schedule__notes {
   display: flex;
   flex-direction: column;

@@ -12,8 +12,9 @@
  *    only from the engine's read-time projection; when the page holds no
  *    derivation it says "Next run unknown" instead of showing the previous value
  *    or a plausible time. A trigger shows "Run started" only for a confirmed
- *    answer, and shows the result-unknown sentence plus the run-log entry
- *    otherwise.
+ *    answer, and otherwise draws one result-unknown status line with the run-log
+ *    entry beside it: the trigger stays disabled, and the one line — not three
+ *    paraphrases of it — is what points at the run records.
  *
  * The row holds no state of its own: the write in flight, the trigger outcome and
  * the action wiring all arrive as props, so the page's state machine stays in one
@@ -125,6 +126,9 @@ export function ScheduleTaskRow({
   onRunLog,
 }: ScheduleTaskRowProps): ReactElement {
   const noteId = useId();
+  // The single status line an unknown run draws; the disabled trigger points at
+  // it instead of repeating its own sentence in the notes region.
+  const unknownId = useId();
 
   const triggerWired = actions.trigger !== undefined;
   const pauseWired = actions.pause !== undefined;
@@ -158,11 +162,22 @@ export function ScheduleTaskRow({
   const deleteReason = deleteWired ? busySentence : notWired("page.schedule.action.delete");
   const runLogReason = runLogWired ? null : notWired("page.schedule.action.runLog");
 
+  // An unknown result is one status line. The trigger is disabled and its title
+  // repeats that fact on hover, but the notes region does not draw a second
+  // paraphrase of it: the status line is what a reader reads.
+  const statusOwnsTriggerReason = blocked && triggerWired;
+
   // The reasons are drawn once in an element every disabled control points at, so
   // the explanation is reachable without a hover and without repeating it per
   // button. A control this row does not draw (the run-log entry before a result is
-  // unknown) contributes no reason.
-  const reasons = [triggerReason, pauseReason, resumeReason, deleteReason];
+  // unknown) contributes no reason, and the trigger's own reason gives way to the
+  // status line while an unknown result is on screen.
+  const reasons = [
+    statusOwnsTriggerReason ? null : triggerReason,
+    pauseReason,
+    resumeReason,
+    deleteReason,
+  ];
   const notes = [...new Set(blocked ? [...reasons, runLogReason] : reasons)].filter(
     (reason): reason is string => reason !== null,
   );
@@ -236,7 +251,9 @@ export function ScheduleTaskRow({
           loading={busy === "trigger"}
           disabled={triggerReason !== null}
           title={triggerReason ?? undefined}
-          aria-describedby={triggerReason === null ? undefined : noteId}
+          aria-describedby={
+            triggerReason === null ? undefined : statusOwnsTriggerReason ? unknownId : noteId
+          }
           aria-label={named(t, "page.schedule.action.trigger", task.name)}
           onClick={() => {
             onTrigger(task);
@@ -293,8 +310,30 @@ export function ScheduleTaskRow({
         >
           {t("page.schedule.action.delete")}
         </Button>
+      </div>
 
-        {blocked ? (
+      {outcome === null ? null : outcome.state === "started" ? (
+        <p className="hz-schedule__note" role="status">
+          {t("page.schedule.trigger.started")}
+          {outcome.runId === null
+            ? null
+            : ` ${t("page.schedule.trigger.runId", { id: outcome.runId })}`}
+        </p>
+      ) : (
+        // One status line, and the run-records entry immediately beside it. The
+        // hint sentence is part of that line rather than a paragraph of its own:
+        // three consecutive paraphrases of "we do not know" is noise a reader has
+        // to parse, and the control that settles it belongs next to the sentence
+        // that says it is unsettled.
+        <div className="hz-schedule__outcome">
+          <p
+            className="hz-schedule__note"
+            id={unknownId}
+            role="status"
+            title={outcome.cause ?? undefined}
+          >
+            {t("page.schedule.trigger.unknown")} {t("page.schedule.trigger.unknownHint")}
+          </p>
           <Button
             variant="ghost"
             size="sm"
@@ -309,23 +348,7 @@ export function ScheduleTaskRow({
           >
             {t("page.schedule.action.runLog")}
           </Button>
-        ) : null}
-      </div>
-
-      {outcome === null ? null : outcome.state === "started" ? (
-        <p className="hz-schedule__note" role="status">
-          {t("page.schedule.trigger.started")}
-          {outcome.runId === null
-            ? null
-            : ` ${t("page.schedule.trigger.runId", { id: outcome.runId })}`}
-        </p>
-      ) : (
-        <>
-          <p className="hz-schedule__note" role="status" title={outcome.cause ?? undefined}>
-            {t("page.schedule.trigger.unknown")}
-          </p>
-          <p className="hz-schedule__note">{t("page.schedule.trigger.unknownHint")}</p>
-        </>
+        </div>
       )}
 
       {notes.length === 0 ? null : (

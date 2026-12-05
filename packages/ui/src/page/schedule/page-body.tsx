@@ -23,8 +23,9 @@
  * engine answers (only that task's write controls wait), a second press while the
  * first is in flight never becomes a second run, and the page claims "started"
  * only for the answer the host marked as confirmed. Every other answer is drawn
- * as "result unknown" with the run-log entry, because a repeated trigger is a
- * second run and a timeout cannot tell the reader which happened.
+ * as one "result unknown" status line with the run-log entry beside it, because a
+ * repeated trigger is a second run and a timeout cannot tell the reader which
+ * happened.
  *
  * ## Reads do not reject
  *
@@ -428,10 +429,11 @@ export function SchedulePageBody({
       setOutcomes((previous) => ({ ...previous, [task.id]: outcome }));
 
       if (outcome.state === "unknown") {
-        // Deliberately no page banner and no read-back: the row carries the
-        // unknown outcome and its hint, a get cannot say whether the run started,
-        // and only the run log settles it. The row keeps the outcome, so the
-        // trigger stays disabled until the page is mounted again.
+        // Deliberately no page banner and no read-back: the row draws one
+        // result-unknown status line with the run-records entry beside it, a get
+        // cannot say whether the run started, and only the run log settles it. The
+        // row keeps the outcome, so the trigger stays disabled until the page is
+        // mounted again.
         return;
       }
 
