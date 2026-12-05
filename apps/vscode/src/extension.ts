@@ -45,6 +45,7 @@ import {
 } from "./host/maintenance-command-wiring.js";
 import { createPanelCommandChain } from "./host/panel-command-chain.js";
 import { createPanelHost, type PanelLinkFactory, type PanelTitles } from "./host/panel.js";
+import { createSearchCommand } from "./host/search-command.js";
 import { createStatusBar, type StatusBar } from "./host/status.js";
 import { createWorkspaceFeature } from "./host/workspace-feature.js";
 import { createConversationTreeCommands } from "./host/workspace-conversation-tree-commands.js";
@@ -60,7 +61,7 @@ import {
   createWorkspaceCommands,
 } from "./host/workspace-commands.js";
 import { createWorkspaceFirstConversation } from "./host/workspace-first-conversation.js";
-import { OUTPUT_CHANNEL_NAME } from "./shared/channels.js";
+import { COMMAND_OPEN_SEARCH, OUTPUT_CHANNEL_NAME } from "./shared/channels.js";
 import { PANEL_PAGE_DECLARATIONS } from "./shared/panel-pages.js";
 import { isNativeSettingKey } from "./shared/settings-panel.js";
 import { APP_VERSION } from "./shared/version.js";
@@ -772,6 +773,20 @@ export function activate(context: vscode.ExtensionContext): void {
     unavailable: workspace.showUnavailable,
     log,
   });
+
+  // The search command: the workspace scope's own answer, handed to the opener.
+  const openSearch = createSearchCommand(
+    {
+      focused: () => workspace.scopes.focused(),
+      connection: () => controller.workspace.connection(),
+      selectedAgent: () => workspace.scopes.current().agentId,
+      activeConversation: () => controller.panelHost().activeConversationScope?.() ?? null,
+    },
+    (pageId, params) => controller.open(pageId, params),
+    (message) => void vscode.window.showWarningMessage(message),
+    log,
+  );
+  context.subscriptions.push(vscode.commands.registerCommand(COMMAND_OPEN_SEARCH, openSearch));
 
   // The session verbs reach every surface through this one object: the palette
   // entry above is the create seam, the tree's write verbs are the same actions

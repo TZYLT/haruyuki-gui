@@ -19,6 +19,7 @@
     "onCommand:haruyuki.openConversation",
     "onCommand:haruyuki.newConversation",
     "onCommand:haruyuki.openPage",
+    "onCommand:haruyuki.openSearch",
     "onCommand:haruyuki.openSettings",
     "onCommand:haruyuki.reconnect",
     "onView:haruyuki.workspace",
@@ -38,6 +39,11 @@
       {
         "command": "haruyuki.openPage",
         "title": "Open Haruyuki Page"
+      },
+      {
+        "command": "haruyuki.openSearch",
+        "title": "Search Conversations",
+        "category": "Haruyuki"
       },
       {
         "command": "haruyuki.openSettings",

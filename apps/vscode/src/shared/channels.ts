@@ -33,6 +33,17 @@ export const COMMAND_OPEN_PANEL_BESIDE = "haruyuki.openPanelBeside";
 export const COMMAND_OPEN_SETTINGS = "haruyuki.openSettings";
 
 /**
+ * Command that opens the search page at the conversation the window is on.
+ *
+ * Declared in `package.json` like the ones above. It is not a second spelling of
+ * {@link COMMAND_OPEN_PAGE}: that one opens a page the caller names and carries
+ * whatever params the caller has, while this one reads which Agent and
+ * conversation the window is on and refuses when it cannot confirm them. A row
+ * that already knows its scope keeps pointing at the page command.
+ */
+export const COMMAND_OPEN_SEARCH = "haruyuki.openSearch";
+
+/**
  * Command that opens one page, or offers the page picker when it is given no id.
  *
  * Declared in `package.json` `contributes.commands`. The palette calls it with no
