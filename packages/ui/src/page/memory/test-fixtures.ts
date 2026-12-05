@@ -110,7 +110,7 @@ export function memoryReadingsFixture(overrides: Partial<MemoryReadings> = {}): 
     scope,
     list: { kind: "ready", reading: memoryListFixture() },
     file: { kind: "ready", file: memoryFileFixture() },
-    history: { kind: "empty", path: "notes/today.md" },
+    history: { kind: "empty", path: "notes/today.md", truncated: false },
     ...overrides,
   };
 }

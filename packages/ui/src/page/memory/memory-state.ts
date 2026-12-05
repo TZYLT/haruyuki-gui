@@ -248,9 +248,19 @@ export function memoryFileStateOf(path: string, result: MemoryFileResult): Memor
   return { kind: "ready", file: result.file };
 }
 
-/** The answer to one file history read. */
+/**
+ * The answer to one file history read.
+ *
+ * `truncated` is the host's statement that the engine had older commits than
+ * the ones returned, so the empty and ready arms both carry it and the page
+ * never derives completeness from the commit count alone.
+ */
 export type MemoryHistoryResult =
-  | { readonly ok: true; readonly commits: readonly MemoryCommit[] }
+  | {
+      readonly ok: true;
+      readonly commits: readonly MemoryCommit[];
+      readonly truncated: boolean;
+    }
   | { readonly ok: false; readonly failure: MemoryFailure };
 
 /**
@@ -269,8 +279,8 @@ export function memoryHistoryStateOf(
   }
 
   return result.commits.length === 0
-    ? { kind: "empty", path }
-    : { kind: "ready", path, commits: result.commits };
+    ? { kind: "empty", path, truncated: result.truncated }
+    : { kind: "ready", path, commits: result.commits, truncated: result.truncated };
 }
 
 /**

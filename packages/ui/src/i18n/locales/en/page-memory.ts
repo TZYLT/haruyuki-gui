@@ -81,6 +81,9 @@ export const pageMemory = {
   "page.memory.historyLoading": "Reading the file history…",
   "page.memory.historyEmpty": "No commit touches this file yet.",
   "page.memory.historyFailed": "The file history could not be read.",
+  "page.memory.historyTruncatedTitle": "Only part of the file history is shown",
+  "page.memory.historyTruncatedBody":
+    "The engine reported older commits than the ones returned, so this history is incomplete. The older commits are not shown here.",
   "page.memory.commitBy": "by",
   "page.memory.clearedHomeTitle": "The home changed",
   "page.memory.clearedAgentTitle": "The agent changed",

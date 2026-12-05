@@ -69,6 +69,9 @@ export const pageMemory = {
   "page.memory.historyLoading": "正在读取文件历史…",
   "page.memory.historyEmpty": "尚无提交涉及该文件。",
   "page.memory.historyFailed": "无法读取文件历史。",
+  "page.memory.historyTruncatedTitle": "仅显示部分文件历史",
+  "page.memory.historyTruncatedBody":
+    "引擎报告存在比本次返回更早的提交，因此此历史不完整。此处未显示更早的提交。",
   "page.memory.commitBy": "提交者",
   "page.memory.clearedHomeTitle": "home 已变更",
   "page.memory.clearedAgentTitle": "agent 已变更",

@@ -451,26 +451,6 @@ export type MemoryFileAtRefResult =
 /* ------------------------------------------------------------------------- */
 
 /**
- * The page's history state plus the route's truncation fact.
- *
- * The shared page's `MemoryHistoryState` has no member for `truncated`, so this
- * host keeps the flag on its own side of the injection boundary: every arm is
- * still a `MemoryHistoryState` by shape, and the container hands the flag
- * through so a body that learns to draw "older commits exist" can read it
- * without this module changing again. `empty` carries it too: a read the
- * engine cut short can return no commit while older commits still exist.
- */
-export type MemoryHistoryStateWithTruncation =
-  | Exclude<MemoryHistoryState, { readonly kind: "ready" } | { readonly kind: "empty" }>
-  | { readonly kind: "empty"; readonly path: string; readonly truncated: boolean }
-  | {
-      readonly kind: "ready";
-      readonly path: string;
-      readonly commits: readonly MemoryCommit[];
-      readonly truncated: boolean;
-    };
-
-/**
  * The three readings and the selection they belong to, stamped with their scope.
  *
  * `scope` is the scope the readings were produced for, not necessarily the
@@ -481,7 +461,7 @@ export interface MemoryPageState {
   readonly scope: MemoryScope;
   readonly list: MemoryListState;
   readonly file: MemoryFileState;
-  readonly history: MemoryHistoryStateWithTruncation;
+  readonly history: MemoryHistoryState;
   readonly selectedPath: string | null;
 }
 
@@ -565,11 +545,11 @@ export function fileStateOf(path: string, reply: MemoryTransportReply<"read">): 
  * Turn one history reply into the page's state, keeping the route's truncation
  * flag.
  *
- * The shared page decides the idle/loading/error/empty/ready arms; this host
- * only carries the extra `truncated` member the page's type does not declare
- * yet. A reply that is not readable still fails as a whole, exactly as it did
- * before, because a history that was shortened without saying so reads as
- * complete.
+ * The shared page decides the idle/loading/error/empty/ready arms and now
+ * declares `truncated` on both answered arms, so this mapping simply forwards
+ * the flag the route stated. A reply that is not readable still fails as a
+ * whole, exactly as it did before, because a history that was shortened
+ * without saying so reads as complete.
  *
  * @param path the path the history belongs to
  * @param reply the transport's answer
@@ -578,7 +558,7 @@ export function fileStateOf(path: string, reply: MemoryTransportReply<"read">): 
 export function historyStateOf(
   path: string,
   reply: MemoryTransportReply<"history">,
-): MemoryHistoryStateWithTruncation {
+): MemoryHistoryState {
   if (!reply.ok) return { kind: "error", failure: memoryFailureOf(reply) };
 
   const reading = memoryHistoryReadingOf(reply.reading);

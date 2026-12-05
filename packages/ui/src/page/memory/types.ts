@@ -199,13 +199,24 @@ export interface MemoryCommit {
  * `idle` means the host did not ask for a history: the section is then not
  * drawn at all, so a page with no history action promises nothing. `empty` is a
  * history that was read and has no commits, which is a different sentence.
+ *
+ * `ready` and `empty` carry `truncated` because the engine's history answer
+ * states whether it stopped before the oldest commit: an incomplete history
+ * must not read as a complete one, and only an answer that reported the flag
+ * can back the notice the page draws. A failed read has no answer to state it,
+ * and a read still in flight has not reported one yet.
  */
 export type MemoryHistoryState =
   | { readonly kind: "idle" }
   | { readonly kind: "loading"; readonly path: string }
-  | { readonly kind: "empty"; readonly path: string }
+  | { readonly kind: "empty"; readonly path: string; readonly truncated: boolean }
   | { readonly kind: "error"; readonly failure: MemoryFailure }
-  | { readonly kind: "ready"; readonly path: string; readonly commits: readonly MemoryCommit[] };
+  | {
+      readonly kind: "ready";
+      readonly path: string;
+      readonly commits: readonly MemoryCommit[];
+      readonly truncated: boolean;
+    };
 
 /** The three readings a host delivers, stamped with the scope they belong to. */
 export interface MemoryReadings {

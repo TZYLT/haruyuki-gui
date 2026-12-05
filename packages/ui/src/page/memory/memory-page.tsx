@@ -30,7 +30,10 @@
  * so, and only then is the text marked incomplete. Comparing the file's byte
  * size with the content length would be a guess -- bytes are not characters,
  * and a cap is the host's decision -- so a file read in full never carries a
- * warning it cannot support.
+ * warning it cannot support. The history section draws its notice the same way:
+ * only the `truncated` flag an answered read reported produces the sentence, so
+ * a history drawn from an answer that stated nothing is never marked as cut
+ * short.
  *
  * ## One scroll axis
  *
@@ -568,6 +571,11 @@ function fileBody(
 /**
  * Draw the file's commit history.
  *
+ * When the answered read states that the engine had older commits than the ones
+ * returned, the section leads with a notice; `loading` and `error` have no
+ * answered read to state that, so they never draw it. The commit rows
+ * themselves are drawn unchanged.
+ *
  * @param state the history state; `idle` is never passed because the section is
  *   not drawn at all when the host injected no history verb
  * @param actions the injected read verbs, or `undefined`
@@ -579,6 +587,8 @@ function historySection(
   actions: MemoryReadActions | undefined,
   t: MemoryTranslator,
 ): ReactElement {
+  const truncated = state.kind === "ready" || state.kind === "empty" ? state.truncated : false;
+
   return (
     <section
       className="hz-memory__history"
@@ -586,6 +596,15 @@ function historySection(
       data-testid="memory-history"
     >
       <h3 className="hz-memory__section-title">{t("page.memory.historyTitle")}</h3>
+      {truncated ? (
+        <Alert
+          tone="warning"
+          title={t("page.memory.historyTruncatedTitle")}
+          data-testid="memory-history-truncated"
+        >
+          <p className="hz-memory__engine-text">{t("page.memory.historyTruncatedBody")}</p>
+        </Alert>
+      ) : null}
       {state.kind === "loading" ? (
         <div data-testid="memory-history-loading">
           <Skeleton count={2} />

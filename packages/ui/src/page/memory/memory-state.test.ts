@@ -212,20 +212,46 @@ describe("memory result builders", () => {
   });
 
   it("distinguishes a history with no commits from one that failed", () => {
-    expect(memoryHistoryStateOf("notes/today.md", { ok: true, commits: [] })).toEqual({
+    expect(
+      memoryHistoryStateOf("notes/today.md", { ok: true, commits: [], truncated: false }),
+    ).toEqual({
       kind: "empty",
       path: "notes/today.md",
+      truncated: false,
     });
     expect(
-      memoryHistoryStateOf("notes/today.md", { ok: true, commits: [memoryCommitFixture()] }),
+      memoryHistoryStateOf("notes/today.md", {
+        ok: true,
+        commits: [memoryCommitFixture()],
+        truncated: false,
+      }),
     ).toEqual({
       kind: "ready",
       path: "notes/today.md",
       commits: [memoryCommitFixture()],
+      truncated: false,
     });
     expect(
       memoryHistoryStateOf("notes/today.md", { ok: false, failure: failure("engine", "nope") }),
     ).toEqual({ kind: "error", failure: { kind: "engine", message: "nope" } });
+  });
+
+  it("carries the answer's own truncation statement into both drawable arms", () => {
+    expect(
+      memoryHistoryStateOf("notes/today.md", { ok: true, commits: [], truncated: true }),
+    ).toEqual({ kind: "empty", path: "notes/today.md", truncated: true });
+    expect(
+      memoryHistoryStateOf("notes/today.md", {
+        ok: true,
+        commits: [memoryCommitFixture()],
+        truncated: true,
+      }),
+    ).toEqual({
+      kind: "ready",
+      path: "notes/today.md",
+      commits: [memoryCommitFixture()],
+      truncated: true,
+    });
   });
 });
 

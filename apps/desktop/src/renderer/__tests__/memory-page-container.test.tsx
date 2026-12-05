@@ -662,6 +662,27 @@ describe("the memory container's file read", () => {
     expect(wire.history).toHaveBeenCalledTimes(1);
   });
 
+  it("draws the history notice the route's truncation reaches", async () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const wire = fakeTransport({
+      list: async () => answer("list", listOf([entryOf("notes/today.md")])),
+      read: async () => answer("read", fileOf("notes/today.md", "text")),
+      history: async () =>
+        answer("history", historyOf("notes/today.md", [commitOf(sha, "one")], true)),
+    });
+
+    draw(wire.transport);
+
+    await userEvent.click(await screen.findByTestId("memory-file-row"));
+
+    const notice = await screen.findByTestId("memory-history-truncated");
+
+    expect(notice.textContent).toContain(T("page.memory.historyTruncatedTitle"));
+    expect(notice.textContent).toContain(T("page.memory.historyTruncatedBody"));
+    // The rows the notice describes are drawn unchanged beside it.
+    expect(screen.getByTestId("memory-history-list").textContent).toContain(sha.slice(0, 8));
+  });
+
   it("does not invent a history truncation the route did not state", () => {
     expect(
       memoryHistoryReadingOf(historyOf("notes/today.md", [commitOf("a".repeat(40), "one")])),

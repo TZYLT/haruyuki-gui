@@ -240,7 +240,7 @@ describe("memory page", () => {
       memoryInjectionFixture({
         readings: memoryReadingsFixture({
           file: { kind: "missing", path: "notes/gone.md" },
-          history: { kind: "empty", path: "notes/gone.md" },
+          history: { kind: "empty", path: "notes/gone.md", truncated: false },
         }),
       }),
     );
@@ -285,6 +285,7 @@ describe("memory page", () => {
             kind: "ready",
             path: "notes/today.md",
             commits: [memoryCommitFixture()],
+            truncated: false,
           },
         }),
       }),
@@ -293,6 +294,74 @@ describe("memory page", () => {
     expect(screen.getByTestId("memory-file-content").textContent).toContain("A note kept");
     expect(screen.getByTestId("memory-history-list").textContent).toContain("01234567");
     expect(screen.getByTestId("memory-history-list").textContent).toContain("agent-a");
+  });
+
+  it("marks a file history the engine cut short before its oldest commit", () => {
+    draw(
+      memoryInjectionFixture({
+        readings: memoryReadingsFixture({
+          history: {
+            kind: "ready",
+            path: "notes/today.md",
+            commits: [memoryCommitFixture()],
+            truncated: true,
+          },
+        }),
+      }),
+    );
+
+    const notice = screen.getByTestId("memory-history-truncated");
+
+    expect(notice.textContent).toContain("Only part of the file history is shown");
+    expect(notice.textContent).toContain("older commits");
+    // The rows the notice describes are still drawn, unchanged.
+    expect(screen.getByTestId("memory-history-list").textContent).toContain("01234567");
+  });
+
+  it("marks a truncated history that returned no commit at all", () => {
+    draw(
+      memoryInjectionFixture({
+        readings: memoryReadingsFixture({
+          history: { kind: "empty", path: "notes/today.md", truncated: true },
+        }),
+      }),
+    );
+
+    expect(screen.getByTestId("memory-history-truncated")).toBeTruthy();
+    expect(screen.getByTestId("memory-history-empty")).toBeTruthy();
+  });
+
+  it("draws no history notice when the answered read reported no truncation", () => {
+    draw(memoryInjectionFixture());
+
+    expect(screen.getByTestId("memory-history-empty")).toBeTruthy();
+    expect(screen.queryByTestId("memory-history-truncated")).toBeNull();
+  });
+
+  it("draws no history notice while the read is in flight or failed", () => {
+    const loading = draw(
+      memoryInjectionFixture({
+        readings: memoryReadingsFixture({
+          history: { kind: "loading", path: "notes/today.md" },
+        }),
+      }),
+    );
+
+    expect(screen.getByTestId("memory-history-loading")).toBeTruthy();
+    expect(screen.queryByTestId("memory-history-truncated")).toBeNull();
+
+    loading.unmount();
+
+    draw(
+      memoryInjectionFixture({
+        readings: memoryReadingsFixture({
+          history: { kind: "error", failure: { kind: "transport", message: "" } },
+        }),
+      }),
+    );
+
+    expect(screen.getByTestId("memory-history-error")).toBeTruthy();
+    expect(screen.queryByTestId("memory-history-truncated")).toBeNull();
   });
 
   it("marks a read the host capped before the end of the file", () => {
