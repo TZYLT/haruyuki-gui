@@ -35,6 +35,47 @@ const CLAIM = {
 /** The event a renderer's invoke delivers; only its sender is read. */
 const EVENT = { sender: { id: 7 } };
 
+/** One task record as the wire answers it, complete enough for the decoder. */
+const WIRE_TASK = {
+  id: "task-1",
+  agent_id: PANE.agentId,
+  conversation_id: PANE.conversationId,
+  name: "morning check",
+  description: "",
+  cron: "0 9 * * *",
+  timezone: "UTC",
+  recurring: true,
+  prompt: "check",
+  status: "active",
+  created_at: "2026-01-01T00:00:00.000Z",
+  expires_at: null,
+  last_fired_at: null,
+  fire_count: 0,
+  cancel_reason: null,
+  jitter_offset_ms: 0,
+  last_run_at: null,
+  last_run_outcome: null,
+  last_run_reason: null,
+  last_run_error: null,
+  last_missed_at: null,
+  missed_count: 0,
+  failed_count: 0,
+  scheduled_for: null,
+  fired_at: null,
+  missed_at: null,
+  next_run_at: null,
+};
+
+/** One run-log page as the wire answers it. */
+const WIRE_RUN_PAGE = {
+  entries: [],
+  total: 0,
+  offset: 0,
+  limit: 20,
+  hasMore: false,
+  nextOffset: null,
+};
+
 /** A fake `ipcMain` recording the handlers it was given. */
 function ipcOf(): {
   ipc: ScheduleIpcMain;
@@ -114,6 +155,43 @@ describe("registerScheduleWiring", () => {
     expect(reply).toEqual({ ok: true, operation: "list", reading: { tasks: [] } });
     expect(harness.calls).toEqual([
       { capability: "schedule.list", body: { agent_id: PANE.agentId } },
+    ]);
+  });
+
+  it("reads a run history as schedule.runs after the ownership read", async () => {
+    const { ipc, handlers } = ipcOf();
+    const calls: CommandCall[] = [];
+    const invoke = vi.fn(async (call: CommandCall) => {
+      calls.push(call);
+
+      return call.capability === "schedule.get"
+        ? answered({ found: true, task: WIRE_TASK })
+        : answered({ success: true, page: WIRE_RUN_PAGE });
+    });
+
+    registerScheduleWiring(
+      ipc,
+      { invoke },
+      { resolve: () => PANE },
+      { keyOf: () => "sender-1", generationOf: () => 1 },
+    );
+
+    const handler = handlers.get(SCHEDULE_RUN_IPC_CHANNEL);
+
+    if (handler === undefined) throw new Error("the schedule channel was not registered");
+
+    const reply = (await handler(EVENT, {
+      operation: "runs",
+      claim: CLAIM,
+      taskId: "task-1",
+      limit: 20,
+      offset: 0,
+    })) as ScheduleIpcReply;
+
+    expect(reply).toEqual({ ok: true, operation: "runs", reading: WIRE_RUN_PAGE });
+    expect(calls).toEqual([
+      { capability: "schedule.get", body: { task_id: "task-1" } },
+      { capability: "schedule.runs", body: { task_id: "task-1", limit: 20, offset: 0 } },
     ]);
   });
 

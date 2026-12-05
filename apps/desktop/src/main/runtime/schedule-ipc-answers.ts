@@ -1,6 +1,6 @@
 /**
- * The scheduled-task route's operations: the action port, the two payload
- * decoders, the ownership pre-read, and one runner per operation.
+ * The scheduled-task route's operations: the action port, the payload decoders,
+ * the ownership pre-read, and one runner per operation.
  *
  * Kept apart from the route module so the route itself stays a thin piece of
  * wiring -- channel, claim verification, late-answer re-checking -- while the
@@ -8,16 +8,22 @@
  * its classifiers live in `schedule-ipc-failures.ts`; the request decoder and
  * the claim verification stay with the route.
  *
+ * A create arrives as a typed `/schedule add` line and is parsed here by the
+ * engine client's one flag grammar, then added through the same action a
+ * structured add uses. That is why a refusal can name the flag and the missing
+ * groups without anything reaching the engine: the grammar runs before the write.
+ *
  * ## Why ownership is read before an item-addressed write
  *
  * None of the `cron_*` wires carries a runtime scope object. Only `cron_add`,
  * `cron_list` and `cron_delete_all` name an agent at all; the remaining
  * operations address a task by id and let the engine resolve its owner. The
  * runners below therefore read the task through the same verified claim before
- * a trigger, pause, resume, update or delete leaves, and refuse one the verified
- * agent does not own. Delete is the asymmetry: its receipt carries `found`, not
- * a task, so an absent task is answered `found: false` without a send, which is
- * the only way a guessed id cannot remove another agent's task.
+ * a trigger, pause, resume, update, delete or run-history read leaves, and
+ * refuse one the verified agent does not own. Delete is the asymmetry: its
+ * receipt carries `found`, not a task, so an absent task is answered
+ * `found: false` without a send, which is the only way a guessed id cannot
+ * remove another agent's task.
  *
  * ## What a trigger is not
  *
@@ -27,7 +33,8 @@
  * forwarded untouched; no run id is ever invented here, and nothing retries.
  */
 
-import type { ScheduleActions, ScheduleTaskView } from "@haruyuki/core";
+import type { ScheduleAddDraft, ScheduleActions, ScheduleTaskView } from "@haruyuki/core";
+import { parseScheduleAdd } from "@haruyuki/core";
 
 import {
   CLAIM_MISMATCH_TEXT,
@@ -70,8 +77,10 @@ function textOf(value: unknown, max: number): string | null {
 export const SCHEDULE_OPERATIONS = [
   "list",
   "get",
+  "runs",
   "add",
   "update",
+  "create",
   "trigger",
   "pause",
   "resume",
@@ -106,11 +115,16 @@ export type ScheduleIpcRequest = ScheduleRequestBase &
         readonly operation: "get" | "trigger" | "pause" | "resume" | "delete";
         readonly taskId: string;
       }
-    | { readonly operation: "deleteAll" }
     | {
-        readonly operation: "add" | "update";
-        readonly body: Readonly<Record<string, unknown>>;
+        readonly operation: "runs";
+        readonly taskId: string;
+        readonly limit?: number;
+        readonly offset?: number;
+        readonly runId?: string;
       }
+    | { readonly operation: "deleteAll" }
+    | { readonly operation: "add" | "update"; readonly body: Readonly<Record<string, unknown>> }
+    | { readonly operation: "create"; readonly line: string }
   );
 
 /** The pair a presented claim verified to. */
@@ -142,7 +156,7 @@ export interface ScheduleDeleteAllReading {
 /**
  * The action port this route drives.
  *
- * The eight reads and writes are the shared schedule action's own functions,
+ * The nine reads and writes are the shared schedule action's own functions,
  * taken by their signatures so a drift between the data plane and this route is
  * a type error at the composition site. `deleteAll` has no action in the shared
  * module yet; the wiring issues it against the same verified agent and returns
@@ -151,6 +165,7 @@ export interface ScheduleDeleteAllReading {
 export interface ScheduleActionPorts {
   readonly list: ScheduleActions["list"];
   readonly get: ScheduleActions["get"];
+  readonly runs: ScheduleActions["runs"];
   readonly add: ScheduleActions["add"];
   readonly update: ScheduleActions["update"];
   readonly trigger: ScheduleActions["trigger"];
@@ -558,6 +573,41 @@ async function runGet(
   return { ok: true, operation: "get", reading: { task: outcome.value } };
 }
 
+/**
+ * The run-history route: one page of the run log of a task the verified agent
+ * owns.
+ *
+ * The log names the agent and conversation of every entry, so the ownership
+ * pre-read is what stops a guessed id from reading another agent's runs. The
+ * page is forwarded as the data plane decoded it, paging fields included: a
+ * surface that drew a page without `hasMore` would silently claim the log ended.
+ */
+async function runRuns(
+  schedule: ScheduleActionPorts,
+  request: Extract<ScheduleIpcRequest, { readonly operation: "runs" }>,
+  binding: ScheduleBinding,
+): Promise<ScheduleIpcReply> {
+  const owner = await readOwnedTask(schedule, binding, request.taskId);
+
+  if (owner.kind === "failed") return owner.reply;
+  if (owner.kind === "absent") return refusal("not-found", NOT_FOUND_TEXT);
+  if (owner.kind === "foreign") return refusal("claim-mismatch", FOREIGN_TASK_TEXT);
+
+  const outcome = await schedule.runs({
+    taskId: request.taskId,
+    ...(request.limit === undefined ? {} : { limit: request.limit }),
+    ...(request.offset === undefined ? {} : { offset: request.offset }),
+    ...(request.runId === undefined ? {} : { runId: request.runId }),
+  });
+
+  if (!outcome.ok) return mapFailure(outcome.error);
+  if (!isRecord(outcome.value)) {
+    return refusal("unreadable-answer", "the schedule answer is not a run-history page");
+  }
+
+  return { ok: true, operation: "runs", reading: outcome.value };
+}
+
 /** The create route: the verified agent, never the body's own agent id. */
 async function runAdd(
   schedule: ScheduleActionPorts,
@@ -684,6 +734,97 @@ async function runResume(
 }
 
 /**
+ * Map one parsed add line onto the input the shared action accepts.
+ *
+ * The draft already carries every value the grammar validated; this only restates
+ * it in the action's spelling. A command task has no turn prompt of its own, so
+ * its `prompt` stays empty and its body travels as `payload`, which is the split
+ * the wire documents. Nothing here resolves a task by name: a create's answer is
+ * the engine's own receipt, never a lookup.
+ *
+ * @param draft the parsed, validated draft
+ * @param agentId the verified claim's agent
+ * @returns the create input
+ */
+function addInputOfDraft(draft: ScheduleAddDraft, agentId: string): ScheduleAddActionInput {
+  const scheduledFor = draft.schedule.kind === "at" ? draft.schedule.scheduledFor : undefined;
+  const command = draft.type === "command";
+
+  return {
+    agentId,
+    name: draft.name,
+    description: draft.description,
+    cron: draft.schedule.cron,
+    recurring: draft.recurring,
+    prompt: command ? "" : draft.text,
+    type: draft.type,
+    ...(command ? { payload: draft.text } : {}),
+    target: draft.target,
+    permission: draft.permission,
+    catchUp: draft.catchUp,
+    ...(draft.timeoutMinutes === null ? {} : { timeoutMinutes: draft.timeoutMinutes }),
+    ...(draft.waitMinutes === null ? {} : { waitMinutes: draft.waitMinutes }),
+    ...(draft.timezone === null ? {} : { timezone: draft.timezone }),
+    ...(scheduledFor === undefined ? {} : { scheduledFor }),
+  };
+}
+
+/**
+ * The create route: one typed `add` line, validated before anything is written.
+ *
+ * The line is parsed by the engine client's one flag grammar -- the same table the
+ * command surface uses -- so a missing required group, an unknown flag, an
+ * unparseable cron, a bad `--at` form or an unknown IANA zone is refused here and
+ * the engine never sees a write. A refusal is an `invalid` reading, not a failure:
+ * the page keeps the reader's draft and draws the issues. Only a complete draft
+ * becomes an add, and the answer is the engine's receipt exactly as a direct add
+ * would answer it.
+ *
+ * @param schedule the action port
+ * @param line the typed flag line, as the reader wrote it
+ * @param binding the verified claim
+ * @returns the create reading, or the action's refusal
+ */
+async function runCreate(
+  schedule: ScheduleActionPorts,
+  line: string,
+  binding: ScheduleBinding,
+): Promise<ScheduleIpcReply> {
+  const parsed = parseScheduleAdd(line, { now: new Date() });
+
+  if (parsed.kind === "error") {
+    return {
+      ok: true,
+      operation: "create",
+      reading: { state: "invalid", issues: [parsed.error] },
+    };
+  }
+
+  const outcome = await schedule.add(addInputOfDraft(parsed.draft, binding.agentId));
+
+  if (!outcome.ok) return mapFailure(outcome.error);
+
+  const reading = receiptReading(outcome.value);
+
+  if (reading === null) {
+    return refusal("unreadable-answer", "the schedule answer is not a write receipt");
+  }
+  if (outcome.value.task !== null && outcome.value.task.agentId !== binding.agentId) {
+    return refusal("claim-mismatch", FOREIGN_TASK_TEXT);
+  }
+
+  return {
+    ok: true,
+    operation: "create",
+    reading: {
+      state: "created",
+      receipt: reading,
+      name: outcome.value.task === null ? null : outcome.value.task.name,
+    },
+  };
+}
+
+/**
  * The trigger route: ownership is proved before the run is asked for.
  *
  * The receipt is forwarded untouched. A `started` state means the engine
@@ -779,8 +920,12 @@ export async function runOperation(
         return await runList(schedule, request, binding);
       case "get":
         return await runGet(schedule, request.taskId, binding);
+      case "runs":
+        return await runRuns(schedule, request, binding);
       case "add":
         return await runAdd(schedule, request.body, binding);
+      case "create":
+        return await runCreate(schedule, request.line, binding);
       case "update":
         return await runUpdate(schedule, request.body, binding);
       case "trigger":

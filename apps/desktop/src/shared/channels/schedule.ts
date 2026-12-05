@@ -9,8 +9,9 @@
  * settled. A channel per verb would let a page ask on one name and be answered
  * on another, and the allowlist can only guard a name the page cannot reach;
  * one name with a closed operation list keeps that decision in one place. The
- * omissions are the separation: `list` and `get` read, the rest write, and the
- * route refuses a write whose claim does not verify before anything is sent.
+ * omissions are the separation: `list`, `get` and `runs` read, the rest write,
+ * and the route refuses a write whose claim does not verify before anything is
+ * sent.
  *
  * ## Why the operation list is closed here
  *
@@ -32,11 +33,11 @@
  * ## Why the reading is opaque
  *
  * The reply is the main-process route's own record: a `tasks` array, a `task`
- * record, a write or trigger receipt, or a delete's `found`. Decoding those
- * belongs to the data plane in the Node package and to the page's mapping
- * layer, neither of which the renderer may value-import through this file. A
- * surface that needs a field type-imports it from `@haruyuki/ui` or its page's
- * mapping module instead of re-deriving it here.
+ * record, a run-history page, a write or trigger receipt, or a delete's `found`.
+ * Decoding those belongs to the data plane in the Node package and to the page's
+ * mapping layer, neither of which the renderer may value-import through this
+ * file. A surface that needs a field type-imports it from `@haruyuki/ui` or its
+ * page's mapping module instead of re-deriving it here.
  *
  * ## Why the failure codes are restated
  *
@@ -51,6 +52,18 @@
 export const SCHEDULE_RUN_CHANNEL = "bridge:control.schedule.run" as const;
 
 /**
+ * One complete `/schedule add` line, drawn as the create form's example.
+ *
+ * It lives beside the channel rather than in the page so it can be pinned to the
+ * engine client's own grammar by a test that can value-import both: a flag renamed
+ * in the grammar then fails that test instead of leaving a sample line the form
+ * recommends and the parser refuses. The page draws it; it is never parsed by the
+ * page.
+ */
+export const SCHEDULE_CREATE_EXAMPLE =
+  '--cron "0 9 * * 1-5" --prompt "Summarize yesterday\'s changes" --target new --visible --permission standard --no-catch-up --name "weekday brief" --description "Every weekday morning" --tz Asia/Shanghai --timeout 30 --wait 0' as const;
+
+/**
  * The operations the route answers, in the route's own spelling.
  *
  * `deleteAll` is part of the family even though the page never draws it: the
@@ -59,8 +72,10 @@ export const SCHEDULE_RUN_CHANNEL = "bridge:control.schedule.run" as const;
 export const SCHEDULE_RUN_OPERATIONS = [
   "list",
   "get",
+  "runs",
   "add",
   "update",
+  "create",
   "trigger",
   "pause",
   "resume",
@@ -97,6 +112,27 @@ export interface ScheduleTaskRunPayload {
   readonly claim: ScheduleRunClaim;
 }
 
+/**
+ * One run-history request, as the route decodes it.
+ *
+ * The page size stays inside the engine's own `1..200` range; the route refuses a
+ * value outside it rather than letting the engine clamp a request the reader did
+ * not make. `runId` narrows the page to one correlated run, which is how a
+ * trigger's `unknown` outcome can be settled without guessing.
+ */
+export interface ScheduleRunsRunPayload {
+  readonly operation: "runs";
+  /** The task whose run log is read; the route verifies its owner first. */
+  readonly taskId: string;
+  /** Page size, `1..200`; absent means the data plane's own default. */
+  readonly limit?: number;
+  /** Zero-based entry offset. */
+  readonly offset?: number;
+  /** Keep only the entries of one run. */
+  readonly runId?: string;
+  readonly claim: ScheduleRunClaim;
+}
+
 /** The clear-an-agent request, as the route decodes it. */
 export interface ScheduleDeleteAllRunPayload {
   readonly operation: "deleteAll";
@@ -117,12 +153,31 @@ export interface ScheduleWriteRunPayload {
   readonly claim: ScheduleRunClaim;
 }
 
+/**
+ * One create request, as the page types it.
+ *
+ * The line is the text an `/schedule add` command carries, flags included. It is
+ * forwarded as written and parsed in the main process by the engine client's one
+ * flag grammar, so the page cannot invent a flag and the route cannot drift from
+ * the command surface. A line the grammar refuses is answered as a structured
+ * refusal with the engine never seeing a write; see `ScheduleRunReply`'s
+ * `invalid` create reading.
+ */
+export interface ScheduleCreateRunPayload {
+  readonly operation: "create";
+  /** The typed add line: flags only, values quoted as needed. */
+  readonly line: string;
+  readonly claim: ScheduleRunClaim;
+}
+
 /** One request the route accepts. */
 export type ScheduleRunPayload =
   | ScheduleListRunPayload
   | ScheduleTaskRunPayload
+  | ScheduleRunsRunPayload
   | ScheduleDeleteAllRunPayload
-  | ScheduleWriteRunPayload;
+  | ScheduleWriteRunPayload
+  | ScheduleCreateRunPayload;
 
 /** The failure codes this route answers with. */
 export const SCHEDULE_RUN_FAILURE_CODES = [

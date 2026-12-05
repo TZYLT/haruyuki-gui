@@ -12,6 +12,8 @@
 
 import { describe, expect, it } from "vitest";
 
+import { parseScheduleAdd } from "@haruyuki/core";
+
 import {
   CHANNEL_ALLOWLIST,
   SCHEDULE_RUN_CHANNEL,
@@ -22,6 +24,11 @@ import {
   type ScheduleListRunPayload,
   type ScheduleTaskRunPayload,
 } from "../bridge.js";
+import {
+  SCHEDULE_CREATE_EXAMPLE,
+  type ScheduleCreateRunPayload,
+  type ScheduleRunsRunPayload,
+} from "../channels/schedule.js";
 import {
   SCHEDULE_IPC_FAILURE_CODES,
   SCHEDULE_RUN_IPC_CHANNEL,
@@ -92,5 +99,55 @@ describe("the shared payload", () => {
   it("refuses a payload that names no claim or an unknown operation", () => {
     expect(readScheduleIpcRequest({ operation: "list" })).toBeNull();
     expect(readScheduleIpcRequest({ operation: "clear", claim: CLAIM })).toBeNull();
+  });
+
+  it("decodes a run-history request and keeps its paging members", () => {
+    const request: ScheduleRunsRunPayload = {
+      operation: "runs",
+      taskId: "task-1",
+      limit: 20,
+      offset: 40,
+      claim: { ...CLAIM },
+    };
+
+    expect(readScheduleIpcRequest(request)).toEqual({
+      operation: "runs",
+      taskId: "task-1",
+      limit: 20,
+      offset: 40,
+      claim: CLAIM,
+    });
+
+    // A page size outside the engine's range is refused here, not clamped later.
+    expect(readScheduleIpcRequest({ ...request, limit: 0 })).toBeNull();
+    expect(readScheduleIpcRequest({ ...request, offset: -1 })).toBeNull();
+  });
+
+  it("decodes a create request as the typed line, never as a body", () => {
+    const request: ScheduleCreateRunPayload = {
+      operation: "create",
+      line: '--cron "0 9 * * *" --prompt "hi" --target new --visible',
+      claim: { ...CLAIM },
+    };
+
+    expect(readScheduleIpcRequest(request)).toEqual({
+      operation: "create",
+      line: '--cron "0 9 * * *" --prompt "hi" --target new --visible',
+      claim: CLAIM,
+    });
+
+    expect(readScheduleIpcRequest({ ...request, line: "   " })).toBeNull();
+  });
+});
+
+describe("the create example", () => {
+  it("is a line the engine client's own grammar parses", () => {
+    const parsed = parseScheduleAdd(SCHEDULE_CREATE_EXAMPLE, {
+      now: new Date("2026-01-01T00:00:00.000Z"),
+    });
+
+    // A sample the form recommends and the parser refuses would be a trap; this
+    // assertion is what keeps the two in one place.
+    expect(parsed.kind).toBe("parsed");
   });
 });

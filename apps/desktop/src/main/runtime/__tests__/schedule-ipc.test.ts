@@ -82,6 +82,38 @@ const TRIGGER_UNKNOWN: ScheduleTriggerReceipt = {
   guidance: "read-run-log",
 };
 
+/** One page of a task's run history, as the data plane decodes it. */
+const RUN_PAGE = {
+  entries: [
+    {
+      ts: 1_766_000_000_000,
+      jobId: "job-1",
+      action: "finished",
+      status: "error",
+      outcome: "failed",
+      runOutcome: "failed",
+      reason: "runtime_unavailable",
+      error: "the runtime was not available",
+      summary: null,
+      agentId: PANE.agentId,
+      conversationId: PANE.conversationId,
+      runId: "run-1",
+      host: "long-lived",
+      durationMs: 1200,
+      runAtMs: null,
+      queueItemId: null,
+      scheduledFor: null,
+      firedAt: null,
+      missedCount: null,
+    },
+  ],
+  total: 1,
+  offset: 0,
+  limit: 20,
+  hasMore: false,
+  nextOffset: null,
+} as const;
+
 /** A send that answers a value. */
 function value<Value>(value: Value): { ok: true; value: Value } {
   return { ok: true, value };
@@ -103,6 +135,7 @@ function actionOf(
   return {
     list: vi.fn(async () => value([TASK])),
     get: vi.fn(async () => value(TASK)),
+    runs: vi.fn(async () => value(RUN_PAGE)),
     add: vi.fn(async () => value(WRITE_RECEIPT)),
     update: vi.fn(async () => value(WRITE_RECEIPT)),
     trigger: vi.fn(async () => value(TRIGGER_UNKNOWN)),
@@ -159,6 +192,13 @@ function refusedWith(reply: ScheduleIpcReply, code: string): boolean {
   return reply.ok === false && reply.code === code;
 }
 
+/** @param reply the answer @returns its reading, or a thrown assertion */
+function readingOf(reply: ScheduleIpcReply): Readonly<Record<string, unknown>> {
+  if (reply.ok !== true) throw new Error("the route refused instead of answering a reading");
+
+  return reply.reading;
+}
+
 describe("the schedule route's request decoder", () => {
   it("decodes the operations the channel declares", () => {
     for (const operation of SCHEDULE_OPERATIONS) {
@@ -169,10 +209,12 @@ describe("the schedule route's request decoder", () => {
         operation === "trigger" ||
         operation === "pause" ||
         operation === "resume" ||
-        operation === "delete"
+        operation === "delete" ||
+        operation === "runs"
           ? { taskId: "task-1" }
           : {}),
         ...(operation === "add" || operation === "update" ? { body: {} } : {}),
+        ...(operation === "create" ? { line: '--cron "0 9 * * *" --prompt hi' } : {}),
       };
 
       expect(readScheduleIpcRequest(raw)).toMatchObject({ operation });
@@ -272,6 +314,43 @@ describe("the schedule route's reads", () => {
     await expect(
       route(EVENT, { operation: "get", claim: CLAIM, taskId: "task-1" }),
     ).resolves.toMatchObject({ ok: false, code: "claim-mismatch" });
+  });
+
+  it("reads a task's run history only after proving its owner", async () => {
+    const schedule = actionOf();
+    const { route } = harnessOf(schedule);
+
+    await expect(
+      route(EVENT, { operation: "runs", claim: CLAIM, taskId: "task-1", limit: 20, offset: 0 }),
+    ).resolves.toEqual({ ok: true, operation: "runs", reading: RUN_PAGE });
+    expect(schedule.get).toHaveBeenCalledWith("task-1");
+    expect(schedule.runs).toHaveBeenCalledWith({ taskId: "task-1", limit: 20, offset: 0 });
+  });
+
+  it("refuses the run history of a task another agent owns, without reading it", async () => {
+    const schedule = actionOf({
+      get: vi.fn(async () => value({ ...TASK, agentId: "agent-b" })),
+    });
+
+    const { route } = harnessOf(schedule);
+
+    await expect(
+      route(EVENT, { operation: "runs", claim: CLAIM, taskId: "task-1" }),
+    ).resolves.toMatchObject({ ok: false, code: "claim-mismatch" });
+    expect(schedule.runs).not.toHaveBeenCalled();
+  });
+
+  it("answers not-found for the run history of a task that is gone", async () => {
+    const schedule = actionOf({
+      get: vi.fn(async () => failed("not-found", "the engine reported no task with that id")),
+    });
+
+    const { route } = harnessOf(schedule);
+
+    await expect(
+      route(EVENT, { operation: "runs", claim: CLAIM, taskId: "task-1" }),
+    ).resolves.toMatchObject({ ok: false, code: "not-found" });
+    expect(schedule.runs).not.toHaveBeenCalled();
   });
 
   it("classifies a timeout and a dropped link apart", async () => {
@@ -430,6 +509,127 @@ describe("the schedule route's trigger", () => {
 
     await expect(
       route(EVENT, { operation: "trigger", claim: CLAIM, taskId: "task-1" }),
+    ).resolves.toMatchObject({ ok: false, code: "refused" });
+  });
+});
+
+describe("the schedule route's create line", () => {
+  /** A complete line covering every required group of the grammar. */
+  const COMPLETE =
+    '--cron "0 9 * * 1-5" --prompt "summarize" --target new --visible --permission standard --no-catch-up --name "weekday brief" --description "every weekday" --tz Asia/Shanghai --timeout 30 --wait 0';
+
+  it("refuses an incomplete line before the engine sees a write", async () => {
+    const schedule = actionOf();
+    const { route } = harnessOf(schedule);
+
+    const reply = await route(EVENT, {
+      operation: "create",
+      claim: CLAIM,
+      line: '--cron "0 9 * * *" --prompt "summarize"',
+    });
+    const reading = readingOf(reply);
+
+    expect(reply).toMatchObject({ ok: true, operation: "create" });
+    expect(reading["state"]).toBe("invalid");
+    expect(Array.isArray(reading["issues"])).toBe(true);
+    // The one rule: an invalid line never becomes an add.
+    expect(schedule.add).not.toHaveBeenCalled();
+  });
+
+  it("refuses an unknown time zone and an unknown enum before the engine sees a write", async () => {
+    const schedule = actionOf();
+    const { route } = harnessOf(schedule);
+
+    const badZone = await route(EVENT, {
+      operation: "create",
+      claim: CLAIM,
+      line: `${COMPLETE} --tz Mars/Olympus`,
+    });
+    const badPermission = await route(EVENT, {
+      operation: "create",
+      claim: CLAIM,
+      line: COMPLETE.replace("--permission standard", "--permission root"),
+    });
+
+    expect(readingOf(badZone)["state"]).toBe("invalid");
+    expect(readingOf(badPermission)["state"]).toBe("invalid");
+    expect(schedule.add).not.toHaveBeenCalled();
+  });
+
+  it("creates a complete line under the verified agent and forwards the receipt", async () => {
+    const schedule = actionOf();
+    const { route } = harnessOf(schedule);
+
+    const reply = await route(EVENT, { operation: "create", claim: CLAIM, line: COMPLETE });
+
+    expect(reply).toEqual({
+      ok: true,
+      operation: "create",
+      reading: { state: "created", receipt: WRITE_RECEIPT, name: TASK.name },
+    });
+    expect(schedule.add).toHaveBeenCalledWith({
+      agentId: PANE.agentId,
+      name: "weekday brief",
+      description: "every weekday",
+      cron: "0 9 * * 1-5",
+      recurring: true,
+      prompt: "summarize",
+      type: "prompt",
+      target: { kind: "new", hidden: false },
+      permission: "standard",
+      catchUp: false,
+      timezone: "Asia/Shanghai",
+      timeoutMinutes: 30,
+      waitMinutes: 0,
+    });
+  });
+
+  it("maps a command line to the payload, with no prompt of its own", async () => {
+    const schedule = actionOf();
+    const { route } = harnessOf(schedule);
+
+    await route(EVENT, {
+      operation: "create",
+      claim: CLAIM,
+      line: '--every 2h --command "npm run brief" --target existing:conv-1 --permission acceptEdits --catch-up --name "commands"',
+    });
+
+    expect(schedule.add).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentId: PANE.agentId,
+        type: "command",
+        prompt: "",
+        payload: "npm run brief",
+        target: { kind: "existing", conversationId: "conv-1" },
+        catchUp: true,
+        recurring: true,
+        name: "commands",
+      }),
+    );
+  });
+
+  it("answers a receipt without the task without claiming which task was made", async () => {
+    const schedule = actionOf({
+      add: vi.fn(async () => value({ ...WRITE_RECEIPT, task: null })),
+    });
+    const { route } = harnessOf(schedule);
+
+    const reading = readingOf(
+      await route(EVENT, { operation: "create", claim: CLAIM, line: COMPLETE }),
+    );
+
+    expect(reading["state"]).toBe("created");
+    expect(reading["name"]).toBeNull();
+  });
+
+  it("keeps an engine refusal a failure", async () => {
+    const schedule = actionOf({
+      add: vi.fn(async () => failed("refused", "the engine refused the schedule command")),
+    });
+    const { route } = harnessOf(schedule);
+
+    await expect(
+      route(EVENT, { operation: "create", claim: CLAIM, line: COMPLETE }),
     ).resolves.toMatchObject({ ok: false, code: "refused" });
   });
 });

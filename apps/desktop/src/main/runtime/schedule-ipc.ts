@@ -97,6 +97,15 @@ export const SCHEDULE_RUN_IPC_CHANNEL = "bridge:control.schedule.run" as const;
 /** Longest agent id, conversation id, claim token or task id this route accepts. */
 const MAX_ID_CHARS = 512;
 
+/**
+ * Longest typed create line this route accepts.
+ *
+ * A line carries a prompt or a command plus its flags, and the create body caps
+ * free text at 8192 characters; this ceiling leaves room for the flag text around
+ * it and still bounds what one renderer can ask the process to parse.
+ */
+const MAX_LINE_CHARS = 16384;
+
 /* ------------------------------------------------------------------------- */
 /* What the process supplies                                                 */
 /* ------------------------------------------------------------------------- */
@@ -185,6 +194,32 @@ function isOperation(value: unknown): value is ScheduleOperation {
 }
 
 /**
+ * Read one run-history page size: the engine accepts `1..200`.
+ *
+ * @param value the payload's `limit` member
+ * @returns the size, `undefined` when absent, or `null` when unusable
+ */
+function pageLimitOf(value: unknown): number | null | undefined {
+  if (value === undefined) return undefined;
+
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= 200
+    ? value
+    : null;
+}
+
+/**
+ * Read one run-history page offset: a non-negative integer.
+ *
+ * @param value the payload's `offset` member
+ * @returns the offset, `undefined` when absent, or `null` when unusable
+ */
+function pageOffsetOf(value: unknown): number | null | undefined {
+  if (value === undefined) return undefined;
+
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+/**
  * Decode one renderer payload into a schedule request.
  *
  * Pure and total: any object is either a request or `null`. Unknown members are
@@ -233,8 +268,35 @@ export function readScheduleIpcRequest(raw: unknown): ScheduleIpcRequest | null 
 
       return { ...base, operation, taskId };
     }
+    case "runs": {
+      const taskId = textOf(raw["taskId"], MAX_ID_CHARS);
+
+      if (taskId === null) return null;
+
+      const limit = pageLimitOf(raw["limit"]);
+      const offset = pageOffsetOf(raw["offset"]);
+      const runId = raw["runId"] === undefined ? undefined : textOf(raw["runId"], MAX_ID_CHARS);
+
+      if (limit === null || offset === null || runId === null) return null;
+
+      return {
+        ...base,
+        operation: "runs",
+        taskId,
+        ...(limit === undefined ? {} : { limit }),
+        ...(offset === undefined ? {} : { offset }),
+        ...(runId === undefined ? {} : { runId }),
+      };
+    }
     case "deleteAll":
       return { ...base, operation: "deleteAll" };
+    case "create": {
+      const line = textOf(raw["line"], MAX_LINE_CHARS);
+
+      if (line === null) return null;
+
+      return { ...base, operation: "create", line };
+    }
     case "add":
     case "update": {
       const body = raw["body"];

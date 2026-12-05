@@ -308,6 +308,7 @@ export function registerScheduleWiring(
     schedule: {
       list: actions.list,
       get: actions.get,
+      runs: actions.runs,
       add: actions.add,
       update: actions.update,
       trigger: actions.trigger,
@@ -324,6 +325,7 @@ export function registerScheduleWiring(
 export const SCHEDULE_WIRED_ACTIONS = [
   "list",
   "get",
+  "runs",
   "add",
   "update",
   "trigger",
