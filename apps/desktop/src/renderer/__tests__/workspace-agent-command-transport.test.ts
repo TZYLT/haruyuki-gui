@@ -341,6 +341,78 @@ describe("runAgentCommand: agent target verbs", () => {
   });
 });
 
+describe("runAgentCommand: the engine's own refusal text", () => {
+  /** @param extra the fields a wire refusal may carry @returns one refusal answer */
+  function refusalWith(extra: Readonly<Record<string, unknown>>): unknown {
+    return {
+      ok: false,
+      code: "REFUSED",
+      detail: "the route refused the request",
+      sent: false,
+      ...extra,
+    };
+  }
+
+  it("shows the engine's sentence instead of this side's detail", async () => {
+    const harness = harnessOf();
+    harness.answer(() => refusalWith({ engineText: "profile 'Work' names no agent of this home" }));
+
+    await expect(runAgentCommand("agent list", "", BINDING, harness.ports)).resolves.toEqual({
+      kind: "refused",
+      reason: "profile 'Work' names no agent of this home",
+    });
+  });
+
+  it("falls back to the detail when the engine gave no sentence", async () => {
+    const harness = harnessOf();
+    harness.answer(() => refusalWith({}));
+
+    await expect(runAgentCommand("agent list", "", BINDING, harness.ports)).resolves.toEqual({
+      kind: "refused",
+      reason: "the route refused the request",
+    });
+  });
+
+  it("falls back to the detail for a blank engine sentence", async () => {
+    const harness = harnessOf();
+    harness.answer(() => refusalWith({ engineText: "   " }));
+
+    await expect(runAgentCommand("agent list", "", BINDING, harness.ports)).resolves.toEqual({
+      kind: "refused",
+      reason: "the route refused the request",
+    });
+  });
+
+  it("keeps the refusal when the engine sentence is not a string", async () => {
+    const harness = harnessOf();
+    harness.answer(() => refusalWith({ engineText: { text: "no" } }));
+
+    await expect(runAgentCommand("agent list", "", BINDING, harness.ports)).resolves.toEqual({
+      kind: "refused",
+      reason: "the route refused the request",
+    });
+  });
+
+  it("carries the engine's sentence on a write refusal too", async () => {
+    const harness = harnessOf();
+    harness.answer(() => refusalWith({ engineText: "another agent already uses that name" }));
+
+    await expect(runAgentCommand("agent rename", "Ada", BINDING, harness.ports)).resolves.toEqual({
+      kind: "refused",
+      reason: "another agent already uses that name",
+    });
+  });
+
+  it("still treats a failure with no sentence as an answer nobody can read", async () => {
+    const harness = harnessOf();
+    harness.answer(() => ({ ok: false, code: "REFUSED" }));
+
+    await expect(runAgentCommand("agent list", "", BINDING, harness.ports)).resolves.toEqual({
+      kind: "unknown",
+    });
+  });
+});
+
 describe("runAgentCommand: saved profiles", () => {
   it("answers a bare profile command with its usage line", async () => {
     const harness = harnessOf();

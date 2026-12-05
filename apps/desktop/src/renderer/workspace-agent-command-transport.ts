@@ -152,6 +152,14 @@ export interface AgentReplyFailure {
   readonly code: string;
   /** English text for a log or a receipt; never translated here. */
   readonly detail: string;
+  /**
+   * The engine's own sentence, when the answer carried one.
+   *
+   * It is written for the reader and is what a receipt shows; `detail` is this
+   * side's diagnostic line and only the fallback. A blank sentence is treated as
+   * absent rather than shown.
+   */
+  readonly engineText?: string;
   /** Whether anything was handed to a port before this failure. */
   readonly sent: boolean;
 }
@@ -434,7 +442,8 @@ function locatedAgentOf(value: unknown): AgentRecord | null {
  *
  * The route answers in the shared result shape, so `ok` decides the arm and
  * nothing is guessed: an unreadable payload is `null`, which every caller reports
- * as "nobody answered".
+ * as "nobody answered". The engine's own sentence travels alongside the code when
+ * the reply carries one, so a receipt need not hide it behind `detail`.
  *
  * @param value the untrusted reply
  * @returns the narrowed reply, or `null` when it is not one
@@ -458,7 +467,15 @@ function replyOf(value: unknown): AgentReply | null {
     return null;
   }
 
-  return { ok: false, code, detail, sent: sent === true };
+  const engineText = textOf(value["engineText"]);
+
+  return {
+    ok: false,
+    code,
+    detail,
+    ...(engineText === null ? {} : { engineText }),
+    sent: sent === true,
+  };
 }
 
 /** @param binding the confirmed binding @returns the target the route takes, or `null` */
@@ -533,9 +550,15 @@ async function ask(request: AgentCommandWireBody, ports: AgentCommandPorts): Pro
   return reply === null ? { kind: "unknown" } : { kind: "answered", reply };
 }
 
-/** Map one refusal reply to the page's arm. */
+/**
+ * Map one refusal reply to the page's arm.
+ *
+ * The engine's own words come first: they are written for the reader, and the
+ * receipt is the only place they reach one. `detail` is this side's diagnostic
+ * sentence and is shown only when the reply carried no engine sentence.
+ */
 function refusedFrom(reply: AgentReplyFailure): ReloadCommandResult {
-  return { kind: "refused", reason: textOf(reply.detail) };
+  return { kind: "refused", reason: textOf(reply.engineText) ?? textOf(reply.detail) };
 }
 
 /**
