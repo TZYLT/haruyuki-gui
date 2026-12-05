@@ -41,6 +41,7 @@ import { ConversationTransportHost } from "./conversation-transport-host.js";
 import { useSessionCommandPorts } from "./workspace-session-command-transport.js";
 import { boot, shellBridge } from "./boot.js";
 import { reportDiagnostic } from "./diagnostics.js";
+import { registerMaintenanceRecordsNavigation } from "./maintenance-records-navigation-sink.js";
 import { engineReady } from "./runtime-wiring.js";
 import type { createLiveFeedStore } from "./live-feed-store.js";
 import { QueueCountHost } from "./queue-count-host.js";
@@ -314,6 +315,31 @@ function ConversationFeedBoundary({
   const focusToolset = useCallback(() => {
     frameHost.openPage("settings", { section: "execution", field: "toolset" });
   }, [frameHost]);
+
+  /**
+   * The maintenance section's navigation: `/maintenance sessions` opens the
+   * settings page at its read-only record list.
+   *
+   * A registration rather than a prop because the section is built by the command
+   * slot, which does not receive the frame host. It is read when the command is
+   * pressed, so a re-render of this boundary cannot leave a stale action behind;
+   * the request token is what makes a second entry move the reader rather than
+   * counting as the same landing drawn again.
+   */
+  const recordsRequest = useRef(0);
+
+  useEffect(
+    () =>
+      registerMaintenanceRecordsNavigation(() => {
+        const id = frameHost.openPage("settings", {
+          section: "records",
+          request: JSON.stringify([instanceId, ++recordsRequest.current]),
+        });
+
+        return typeof id === "string" && id !== "";
+      }),
+    [frameHost, instanceId],
+  );
 
   // The window's subagent reading, projected as the agent section's reader. The
   // store follows the conversation this pane shows, so a command reads the same

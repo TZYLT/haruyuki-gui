@@ -31,6 +31,7 @@ import {
   type AgentCommandBridge,
 } from "./agent-command-transport-wiring.js";
 import { composePaneCommands, sectionOf } from "./conversation-command-composition.js";
+import { buildMaintenanceRecordsSection } from "./maintenance-records-commands.js";
 import { buildWindowMaintenanceCommandTransport } from "./workspace-maintenance-command-wiring.js";
 import type { MaintenanceCommandDeclaration } from "./workspace-maintenance-commands.js";
 import {
@@ -191,5 +192,29 @@ export function buildPaneCommandTransports(
     sectionOf(session),
     sectionOf(agent),
     sectionOf(maintenance),
+    /**
+     * The maintenance surfaces: the pane's background processes and the settings
+     * page's read-only hidden records. They need the bridge, the confirmed
+     * binding and the pane's claim, and nothing the runtime advertises: a list of
+     * running processes is a device fact rather than a remote command, so gating
+     * it on `supported_commands` would hide a real reading behind an unrelated
+     * advertisement.
+     */
+    input.bridge === null ||
+      input.agentId === null ||
+      input.conversationId === null ||
+      input.home === null ||
+      input.generation === null
+      ? undefined
+      : buildMaintenanceRecordsSection({
+          bridge: input.bridge,
+          binding: {
+            agentId: input.agentId,
+            conversationId: input.conversationId,
+            home: input.home,
+            generation: input.generation,
+          },
+          claim: input.claim,
+        }),
   );
 }
