@@ -2,8 +2,8 @@
  * Command extraction tests for the pinned engine union.
  *
  * The locked facts are asserted against the real read-only engine mirror at
- * `_research/haruyuki` (v0.7.0 @ 1edf5e8c): `WsProtocolCommand` has 132 members,
- * recursive union expansion yields 141 wire commands, `cron_*` accounts for ten
+ * `_research/haruyuki` (v0.7.0 @ e70acad6): `WsProtocolCommand` has 133 members,
+ * recursive union expansion yields 142 wire commands, `cron_*` accounts for ten
  * of them and `file_ops` is bidirectional. A missing mirror skips those suites
  * instead of failing: the mirror is not committed and a clean clone must stay
  * green.
@@ -66,14 +66,14 @@ beforeAll(() => {
 });
 
 describeWithEngine("extract-commands.mjs: union counts on the pinned engine source", () => {
-  it("reads 132 union members and expands them to 141 wire commands", () => {
-    expect(extracted.counts.unionMembers).toBe(132);
-    expect(extracted.counts.wireCommands).toBe(141);
-    expect(extracted.commands).toHaveLength(141);
+  it("reads 133 union members and expands them to 142 wire commands", () => {
+    expect(extracted.counts.unionMembers).toBe(133);
+    expect(extracted.counts.wireCommands).toBe(142);
+    expect(extracted.commands).toHaveLength(142);
     expect(extracted.union).toEqual({
       name: COMMAND_UNION,
       file: PROTOCOL_V2,
-      line: 2493,
+      line: 2495,
     });
     expect(extracted.health).toEqual({ degraded: false, coarse: [], unparsed: [] });
   });
@@ -99,7 +99,7 @@ describeWithEngine("extract-commands.mjs: union counts on the pinned engine sour
       (/** @type {object} */ command) => command.wire === "file_ops",
     );
 
-    expect(new Set(wires).size).toBe(141);
+    expect(new Set(wires).size).toBe(142);
     expect(fileOps).toHaveLength(1);
     expect(fileOps[0].type).toBe("FileOpsCommand");
     expect(fileOps[0].direction).toEqual([C2S, S2C]);
@@ -126,7 +126,7 @@ describeWithEngine("extract-commands.mjs: union counts on the pinned engine sour
     );
 
     expect(agentList).toBeDefined();
-    expect(agentList.home).toBe("src/types/protocol_v2.ts:1646");
+    expect(agentList.home).toBe("src/types/protocol_v2.ts:1648");
     expect(agentList.type).toBe("AgentListCommand");
     expect(agentList.direction).toEqual([C2S]);
     expect(agentList.health).toBe("ok");
@@ -165,7 +165,7 @@ describeWithEngine("extract-commands.mjs: record shape", () => {
     }
   });
 
-  it("keeps every one of the 131 records well formed", () => {
+  it("keeps every one of the 132 records well formed", () => {
     for (const command of extracted.commands) {
       expect(typeof command.wire).toBe("string");
       expect(command.wire.length).toBeGreaterThan(0);

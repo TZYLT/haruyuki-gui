@@ -5,9 +5,9 @@
  * Two kinds of suite live here:
  *
  *   - engine-bound suites read the real read-only engine mirror at
- *     `_research/haruyuki` (v0.7.0 @ 1edf5e8c), because the union member counts
- *     are locked facts, not fixture choices: `WsProtocolCommand` has 132 members
- *     and `WsProtocolMessage` has 134.
+ *     `_research/haruyuki` (v0.7.0 @ e70acad6), because the union member counts
+ *     are locked facts, not fixture choices: `WsProtocolCommand` has 133 members
+ *     and `WsProtocolMessage` has 145.
  *   - synthetic suites only use strings, the committed
  *     `fixtures/contract/mini-engine` tree or a temp copy of it.
  *
@@ -120,22 +120,22 @@ describeWithEngine("scan.mjs: union indexing on the pinned engine source", () =>
     expect(files.filter((file) => /\.(test|spec)\.ts$/.test(file))).toEqual([]);
   });
 
-  it("reads 132 members from WsProtocolCommand", () => {
+  it("reads 133 members from WsProtocolCommand", () => {
     const union = index.resolveUnion(COMMAND_UNION, PROTOCOL_V2);
 
     expect(union.ok, JSON.stringify(union)).toBe(true);
-    expect(union.members).toHaveLength(132);
+    expect(union.members).toHaveLength(133);
 
     const unresolved = union.members.filter((/** @type {object} */ member) => !member.ok);
 
     expect(unresolved, JSON.stringify(unresolved)).toHaveLength(0);
   });
 
-  it("reads 144 members from WsProtocolMessage", () => {
+  it("reads 145 members from WsProtocolMessage", () => {
     const union = index.resolveUnion(MESSAGE_UNION, PROTOCOL_V2);
 
     expect(union.ok, JSON.stringify(union)).toBe(true);
-    expect(union.members).toHaveLength(144);
+    expect(union.members).toHaveLength(145);
 
     const refs = union.members.map((/** @type {object} */ member) => member.ref);
 
@@ -167,7 +167,7 @@ describeWithEngine("scan.mjs: resolving one type reference", () => {
     expect(result.ok, JSON.stringify(result)).toBe(true);
     expect(result.how).toBe("local");
     expect(result.entry.file).toBe(PROTOCOL_V2);
-    expect(result.entry.line).toBe(1646);
+    expect(result.entry.line).toBe(1648);
     expect(result.entry.typeLiteral).toBe("agent_list");
     expect(result.entry.fields.length).toBeGreaterThan(0);
     expect(result.entry.fields.map((/** @type {object} */ field) => field.name)).toContain(
