@@ -88,6 +88,42 @@ describe("useRecallIndex", () => {
     expect(read).toHaveBeenCalledWith(currentScope, 0);
   });
 
+  it("does not poll a running build; the refresh control is the only update path", async () => {
+    const read = vi.fn(
+      async () =>
+        ({
+          ok: true,
+          status: status({
+            build: build({
+              phase: "running",
+              processedChunks: 4,
+              totalChunks: 10,
+              progress: 0.4,
+              etaMs: 1200,
+            }),
+          }),
+        }) as RecallReadResult,
+    );
+    render(harness({ currentScope: scope(), currentActions: actions({ read }) }));
+
+    expect(await screen.findByTestId("recall-build-percent")).toBeTruthy();
+
+    // Give any hidden interval more than one tick to fire. A polling surface
+    // would call `read` again here; this one asks only when the reader does.
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 40);
+      });
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(screen.getByTestId("recall-refresh"));
+
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it("re-reads after enabling and draws the confirmed state, not the request's word", async () => {
     const read = vi
       .fn<(current: RecallScope) => Promise<RecallReadResult>>()

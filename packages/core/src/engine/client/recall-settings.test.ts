@@ -29,7 +29,6 @@ import {
   RECALL_NO_RUNTIME_PORT,
   RECALL_SCOPE_ID_MAX_LENGTH,
   createRecallSettingsActions,
-  recallCountEvidenceOf,
 } from "./recall-settings.js";
 import type {
   RecallCommandPort,
@@ -981,20 +980,5 @@ describe("replies as the production frame reader delivers them", () => {
     expect(failure.reason).toBe("command-failed");
     expect(failure.clientCode).toBe("REJECTED");
     expect(failure.message).toContain("the settings store is read-only");
-  });
-});
-
-/* ------------------------------------------------------------------------- */
-/* Count evidence                                                            */
-/* ------------------------------------------------------------------------- */
-
-describe("recallCountEvidenceOf", () => {
-  it("distinguishes an empty scope, no progress, partial and full counts", () => {
-    expect(recallCountEvidenceOf(0, 0)).toBe("no-units");
-    expect(recallCountEvidenceOf(0, 10)).toBe("none-processed");
-    expect(recallCountEvidenceOf(4, 10)).toBe("partial");
-    expect(recallCountEvidenceOf(10, 10)).toBe("all-counted");
-    expect(recallCountEvidenceOf(12, 10)).toBe("over-counted");
-    expect(recallCountEvidenceOf(1, 0)).toBe("over-counted");
   });
 });

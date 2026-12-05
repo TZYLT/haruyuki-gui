@@ -175,6 +175,84 @@ describe("the core settings action host", () => {
     });
   });
 
+  it("passes the engine's progress, eta, calibration, device and egress into the page view", async () => {
+    const test = harness(async (call) =>
+      call.capability === "settings.getRecallStatus"
+        ? answered({
+            status: {
+              enabled: true,
+              ready: true,
+              settings: {
+                enabled: true,
+                backend: "endpoint",
+                model: "mock-embedding-v1",
+                endpoint: {
+                  kind: "openai",
+                  base_url: "https://example.invalid/v1",
+                  model: "mock-embedding-v1",
+                  dimensions: 8,
+                },
+                weight: 0.5,
+                candidate_depth: 20,
+                chunk_target: 200,
+                chunk_max: 256,
+                chunk_overlap: 20,
+                max_chunks_per_message: 64,
+                threads: 8,
+                gpu: "index-only",
+                quantization: "float32",
+                keep_spaces: 2,
+              },
+              space: null,
+              calibration: {
+                fingerprint: "cpu:fixture",
+                measured_at: "2026-11-29T05:40:00.000Z",
+                query_latency_p50_ms: 12,
+                query_latency_p90_ms: 30,
+                batch_throughput_per_s: 240,
+                gpu_role: "auto",
+                threads: 8,
+                quantization: "float32",
+                gpu_reason: "probe unavailable",
+              },
+              build: {
+                build_id: "build-1",
+                mode: "full",
+                state: "running",
+                started_at: "2026-11-29T05:47:30.000Z",
+                updated_at: "2026-11-29T05:47:35.000Z",
+                progress: 0.25,
+                processed_chunks: 2,
+                total_chunks: 8,
+                eta_ms: 900,
+              },
+              egress: true,
+              failure: null,
+            },
+          })
+        : answered({}),
+    );
+
+    test.handle("recallRead", { ...SCOPE, generation: GENERATION });
+    await until(() => test.replies.length === 1);
+
+    expect(test.replies[0]).toMatchObject({
+      value: {
+        ok: true,
+        status: {
+          egress: true,
+          calibration: {
+            fingerprint: "cpu:fixture",
+            queryLatencyP50Ms: 12,
+            gpuReason: "probe unavailable",
+          },
+          device: { gpu: "index-only", threads: 8, quantization: "float32" },
+          build: { phase: "running", progress: 0.25, etaMs: 900 },
+        },
+      },
+    });
+  });
+
   it("passes an explicit personality and handle to the preset create", async () => {
     const test = harness(async () => answered({ agent_id: "agent-new", name: "New" }));
 

@@ -40,6 +40,7 @@ import type {
   CommandResult,
   HiddenTranscriptActions,
   ProviderSettingsActions,
+  RecallIndexStatus,
   RecallSettingsActions,
   SessionSettingsActions,
 } from "@haruyuki/core";
@@ -59,6 +60,7 @@ import type {
   RecallBuildPhase,
   RecallReadResult,
   RecallScope,
+  RecallStatusView,
   SessionCwdWriteRequest,
   SessionModeWriteRequest,
   SessionReading,
@@ -427,54 +429,17 @@ function recallPhaseOf(state: string): RecallBuildPhase {
 }
 
 /** Map one shared recall status onto the panel's view. */
-function recallStatusOf(status: {
-  readonly enabled: boolean;
-  readonly ready: boolean;
-  readonly backend: string;
-  readonly model: string;
-  readonly space: {
-    readonly model: string;
-    readonly dimensions: number;
-    readonly chunks: number;
-    readonly conversations: number;
-    readonly memoryFiles: number | null;
-    readonly coverage: number;
-    readonly builtAt: string | null;
-  } | null;
-  readonly build: {
-    readonly state: string;
-    readonly processedChunks: number;
-    readonly totalChunks: number;
-    readonly error: string | null;
-  } | null;
-  readonly failure: string | null;
-}): {
-  readonly enabled: boolean;
-  readonly ready: boolean;
-  readonly backend: string;
-  readonly model: string;
-  readonly space: {
-    readonly model: string;
-    readonly dimensions: number | null;
-    readonly chunks: number | null;
-    readonly conversations: number | null;
-    readonly memoryFiles: number | null;
-    readonly coverage: number | null;
-    readonly builtAt: string | null;
-  } | null;
-  readonly build: {
-    readonly phase: RecallBuildPhase;
-    readonly processedChunks: number;
-    readonly totalChunks: number;
-    readonly failure: string | null;
-  } | null;
-  readonly failure: string | null;
-} {
+function recallStatusOf(status: RecallIndexStatus): RecallStatusView {
   return {
     enabled: status.enabled,
     ready: status.ready,
     backend: status.backend,
     model: status.model,
+    egress: status.egress,
+    // The reference is kept whole: the panel draws each member's "Not reported"
+    // itself, so a member the engine omitted is never turned into a zero here.
+    calibration: status.calibration,
+    device: status.device,
     space:
       status.space === null
         ? null
@@ -494,6 +459,8 @@ function recallStatusOf(status: {
             phase: recallPhaseOf(status.build.state),
             processedChunks: status.build.processedChunks,
             totalChunks: status.build.totalChunks,
+            progress: status.build.progress,
+            etaMs: status.build.etaMs,
             failure: status.build.error,
           },
     failure: status.failure,

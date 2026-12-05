@@ -42,11 +42,11 @@ import {
   type CommandReply,
   type ModelSummary,
   type ProviderSummary,
-  type RecallIndexStatus,
   type SessionSettingsChanges,
   type SessionSettingsReading,
   type UsageAggregateContact,
 } from "@haruyuki/core";
+import { recallAck, recallFailure, recallRead } from "./settings-recall-evidence.js";
 import { createAdvancedSettingsRunner } from "./settings-advanced-actions.js";
 import type { CommandCall } from "@haruyuki/core";
 import type {
@@ -60,12 +60,6 @@ import type {
   HiddenReadResult,
   ModelEntry,
   ProviderRow,
-  RecallAck,
-  RecallBuildView,
-  RecallFailure,
-  RecallReadResult,
-  RecallSpaceView,
-  RecallStatusView,
   SessionCwdWriteRequest,
   SessionReadRequest,
   SessionReading,
@@ -231,107 +225,6 @@ function sessionReading(reading: SessionSettingsReading): SessionReading {
     toolsets: reading.toolsets,
     toolsetPreference: reading.toolsetPreference,
   };
-}
-
-/** Map a recall status into the page's view. */
-function recallStatus(status: RecallIndexStatus): RecallStatusView {
-  const space: RecallSpaceView | null =
-    status.space === null
-      ? null
-      : {
-          model: status.space.model,
-          dimensions: status.space.dimensions,
-          chunks: status.space.chunks,
-          conversations: status.space.conversations,
-          memoryFiles: status.space.memoryFiles,
-          coverage: status.space.coverage,
-          builtAt: status.space.builtAt,
-        };
-
-  const build: RecallBuildView | null =
-    status.build === null
-      ? null
-      : {
-          phase:
-            status.build.state === "running" || status.build.state === "cancelling"
-              ? "running"
-              : status.build.state === "cancelled"
-                ? "cancelled"
-                : status.build.state === "failed"
-                  ? "failed"
-                  : "completed",
-          processedChunks: status.build.processedChunks,
-          totalChunks: status.build.totalChunks,
-          failure: status.build.error,
-        };
-
-  return {
-    enabled: status.enabled,
-    ready: status.ready,
-    backend: status.backend,
-    model: status.model,
-    space,
-    build,
-    failure: status.failure,
-  };
-}
-
-/** One recall failure in the page's shape. */
-function recallFailure(code: string, message: string): RecallFailure {
-  return { code, message };
-}
-
-/** Map a recall read. */
-function recallRead(
-  result:
-    | { readonly ok: true; readonly value: RecallIndexStatus }
-    | { readonly ok: false; readonly error: { readonly message: string; readonly reason: string } },
-): RecallReadResult {
-  return result.ok
-    ? { ok: true, status: recallStatus(result.value) }
-    : { ok: false, error: recallFailure(result.error.reason, result.error.message) };
-}
-
-/** Map a recall acknowledgement. */
-function recallAck(
-  result:
-    | {
-        readonly ok: true;
-        readonly value: {
-          readonly buildStarted?: boolean | null;
-          readonly started?: boolean;
-          readonly cancelled?: boolean;
-          readonly reason?: string | null;
-        };
-      }
-    | { readonly ok: false; readonly error: { readonly message: string; readonly reason: string } },
-  kind: "enable" | "build" | "cancel",
-): RecallAck {
-  if (!result.ok) {
-    return { ok: false, error: recallFailure(result.error.reason, result.error.message) };
-  }
-
-  const value = result.value;
-
-  if (kind === "enable") {
-    return {
-      ok: true,
-      ...(value.buildStarted === null || value.buildStarted === undefined
-        ? {}
-        : { started: value.buildStarted }),
-      ...(value.reason === null || value.reason === undefined ? {} : { reason: value.reason }),
-    };
-  }
-
-  if (kind === "build") {
-    return {
-      ok: true,
-      ...(value.started === undefined ? {} : { started: value.started }),
-      ...(value.reason === null || value.reason === undefined ? {} : { reason: value.reason }),
-    };
-  }
-
-  return { ok: true };
 }
 
 /** Map one hidden conversation row. */

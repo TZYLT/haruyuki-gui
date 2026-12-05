@@ -75,6 +75,9 @@ function statusOf(overrides: Partial<RecallStatusView> = {}): RecallStatusView {
     ready: true,
     backend: "builtin",
     model: "bge-small-zh-v1.5",
+    egress: false,
+    calibration: null,
+    device: null,
     space: {
       model: "bge-small-zh-v1.5",
       dimensions: 384,
@@ -93,14 +96,28 @@ function statusOf(overrides: Partial<RecallStatusView> = {}): RecallStatusView {
 /** The status read of an index with a build in a non-terminal phase. */
 function runningStatus(): RecallStatusView {
   return statusOf({
-    build: { phase: "running", processedChunks: 3, totalChunks: 10, failure: null },
+    build: {
+      phase: "running",
+      processedChunks: 3,
+      totalChunks: 10,
+      progress: 0.3,
+      etaMs: 7000,
+      failure: null,
+    },
   });
 }
 
 /** The status read of a finished build. */
 function finishedStatus(): RecallStatusView {
   return statusOf({
-    build: { phase: "completed", processedChunks: 10, totalChunks: 10, failure: null },
+    build: {
+      phase: "completed",
+      processedChunks: 10,
+      totalChunks: 10,
+      progress: 1,
+      etaMs: null,
+      failure: null,
+    },
   });
 }
 

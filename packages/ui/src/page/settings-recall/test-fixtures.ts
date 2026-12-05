@@ -12,6 +12,8 @@ import type {
   HiddenConversationRecord,
   HiddenConversationSummary,
   RecallBuildView,
+  RecallCalibrationView,
+  RecallDeviceView,
   RecallScope,
   RecallSpaceView,
   RecallStatusView,
@@ -53,7 +55,46 @@ export function space(overrides: Partial<RecallSpaceView> = {}): RecallSpaceView
  * @returns the build
  */
 export function build(overrides: Partial<RecallBuildView> = {}): RecallBuildView {
-  return { phase: "completed", processedChunks: 10, totalChunks: 10, failure: null, ...overrides };
+  return {
+    phase: "completed",
+    processedChunks: 10,
+    totalChunks: 10,
+    progress: 1,
+    etaMs: null,
+    failure: null,
+    ...overrides,
+  };
+}
+
+/**
+ * One calibration pass.
+ *
+ * @param overrides fields to replace
+ * @returns the calibration view
+ */
+export function calibration(overrides: Partial<RecallCalibrationView> = {}): RecallCalibrationView {
+  return {
+    fingerprint: "cpu:fixture",
+    measuredAt: "2026-11-29T05:40:00.000Z",
+    queryLatencyP50Ms: 12,
+    queryLatencyP90Ms: 30,
+    batchThroughputPerS: 240,
+    gpuRole: "auto",
+    threads: 8,
+    quantization: "int8",
+    gpuReason: null,
+    ...overrides,
+  };
+}
+
+/**
+ * One configured device block.
+ *
+ * @param overrides fields to replace
+ * @returns the device view
+ */
+export function device(overrides: Partial<RecallDeviceView> = {}): RecallDeviceView {
+  return { gpu: "auto", threads: 8, quantization: "int8", ...overrides };
 }
 
 /**
@@ -68,6 +109,9 @@ export function status(overrides: Partial<RecallStatusView> = {}): RecallStatusV
     ready: true,
     backend: "builtin",
     model: "bge-small-zh-v1.5",
+    egress: false,
+    calibration: calibration(),
+    device: device(),
     space: space(),
     build: build(),
     failure: null,

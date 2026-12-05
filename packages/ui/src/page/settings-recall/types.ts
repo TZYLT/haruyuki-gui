@@ -49,8 +49,48 @@ export interface RecallBuildView {
   readonly processedChunks: number;
   /** Chunks the engine reported in scope when the snapshot was taken. */
   readonly totalChunks: number;
+  /**
+   * The engine's own `0..1` progress, or `null` when it did not report one.
+   * Distinct from the two counts: a page that derived it from them would be
+   * answering a question the engine already answered.
+   */
+  readonly progress: number | null;
+  /** The engine's wall-clock estimate in ms, or `null` until it has a rate. */
+  readonly etaMs: number | null;
   /** The engine's own failure sentence, for a failed phase. Passed through. */
   readonly failure: string | null;
+}
+
+/** The calibration pass the last build recorded. */
+export interface RecallCalibrationView {
+  /** Hardware/runtime fingerprint. */
+  readonly fingerprint: string | null;
+  /** ISO timestamp the calibration measured at. */
+  readonly measuredAt: string | null;
+  /** Query latency p50 in ms. */
+  readonly queryLatencyP50Ms: number | null;
+  /** Query latency p90 in ms. */
+  readonly queryLatencyP90Ms: number | null;
+  /** Batch throughput per second. */
+  readonly batchThroughputPerS: number | null;
+  /** The measured acceleration role. */
+  readonly gpuRole: string | null;
+  /** The measured thread count. */
+  readonly threads: number | null;
+  /** The measured storage precision. */
+  readonly quantization: string | null;
+  /** Why a probed GPU was not used, as the engine worded it. */
+  readonly gpuReason: string | null;
+}
+
+/** The device settings the engine resolved. */
+export interface RecallDeviceView {
+  /** The configured acceleration role, or `null` when not reported. */
+  readonly gpu: string | null;
+  /** The configured thread count, or `null` when not reported. */
+  readonly threads: number | null;
+  /** The configured storage precision, or `null` when not reported. */
+  readonly quantization: string | null;
 }
 
 /** The index space one agent has on disk, if any. */
@@ -81,6 +121,12 @@ export interface RecallStatusView {
   readonly backend: string;
   /** The configured model id. */
   readonly model: string;
+  /** Whether query text can leave this machine (endpoint on a non-loopback URL). */
+  readonly egress: boolean;
+  /** The last recorded calibration pass, or `null` when none was reported. */
+  readonly calibration: RecallCalibrationView | null;
+  /** The configured device facts, or `null` when the host could not obtain them. */
+  readonly device: RecallDeviceView | null;
   /** The space, or `null` when this agent has none. */
   readonly space: RecallSpaceView | null;
   /** The current or last build, or `null` when none ran for this agent. */

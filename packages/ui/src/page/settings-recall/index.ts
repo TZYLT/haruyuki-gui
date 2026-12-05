@@ -69,6 +69,8 @@ export type {
   RecallActions,
   RecallBuildPhase,
   RecallBuildView,
+  RecallCalibrationView,
+  RecallDeviceView,
   RecallFailure,
   RecallReadResult,
   RecallScope,

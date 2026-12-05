@@ -16,7 +16,7 @@ import { describe, expect, it, vi } from "vitest";
 import { RecallIndexPanel } from "./recall-index-panel.js";
 import type { RecallIndexController } from "./use-recall-index.js";
 import type { RecallNotice } from "./index-state.js";
-import { build, scope, space, status } from "./test-fixtures.js";
+import { build, calibration, device, scope, space, status } from "./test-fixtures.js";
 
 /**
  * Build a controller with spies.
@@ -243,5 +243,123 @@ describe("recall index panel", () => {
     draw({}, { "page.recall.title": "Indexus" });
 
     expect(screen.getByRole("heading", { name: "Indexus" })).toBeTruthy();
+  });
+});
+
+describe("recall evidence the engine reported", () => {
+  it("draws the engine's progress and ETA while a build runs, and refreshes only on request", async () => {
+    const { control } = draw({
+      read: {
+        kind: "ready",
+        status: status({
+          build: build({
+            phase: "running",
+            processedChunks: 4,
+            totalChunks: 10,
+            progress: 0.4,
+            etaMs: 1200,
+          }),
+        }),
+      },
+    });
+
+    expect(screen.getByTestId("recall-build-percent").textContent).toBe("40%");
+    expect(screen.getByTestId("recall-build-eta").textContent).toContain("1 s");
+    // The panel promises no polling: the sentence names the read the numbers
+    // came from and the control is the only update path.
+    expect(screen.getByTestId("recall-build-refresh-hint").textContent).toContain("does not poll");
+
+    await userEvent.click(screen.getByTestId("recall-refresh"));
+
+    expect(control.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws the calibration pass member by member", () => {
+    draw({
+      read: {
+        kind: "ready",
+        status: status({
+          calibration: calibration({
+            fingerprint: "cpu:fixture",
+            queryLatencyP50Ms: 12,
+            batchThroughputPerS: 240,
+            gpuReason: "no device",
+          }),
+        }),
+      },
+    });
+
+    const block = screen.getByTestId("recall-calibration");
+
+    expect(block.textContent).toContain("cpu:fixture");
+    expect(block.textContent).toContain("12 ms");
+    expect(block.textContent).toContain("240/s");
+    expect(block.textContent).toContain("no device");
+  });
+
+  it("says the engine reported no calibration instead of drawing empty measurements", () => {
+    draw({ read: { kind: "ready", status: status({ calibration: null }) } });
+
+    expect(screen.getByTestId("recall-calibration-none").textContent).toContain(
+      "reports no calibration pass",
+    );
+    expect(screen.queryByTestId("recall-calibration")).toBeNull();
+    expect(screen.queryByTestId("recall-device")).not.toBeNull();
+  });
+
+  it("draws a calibration member the engine omitted as not reported, never as zero", () => {
+    draw({
+      read: {
+        kind: "ready",
+        status: status({
+          calibration: calibration({
+            queryLatencyP50Ms: null,
+            queryLatencyP90Ms: null,
+            batchThroughputPerS: null,
+            threads: null,
+            gpuRole: null,
+            gpuReason: null,
+          }),
+        }),
+      },
+    });
+
+    const block = screen.getByTestId("recall-calibration");
+
+    expect(block.textContent).toContain("Not reported");
+    expect(block.textContent).not.toContain("0 ms");
+    expect(block.textContent).not.toContain("0/s");
+  });
+
+  it("draws the configured device and marks an omitted member as not reported", () => {
+    draw({
+      read: {
+        kind: "ready",
+        status: status({ device: device({ gpu: "off", threads: null, quantization: "float32" }) }),
+      },
+    });
+
+    const block = screen.getByTestId("recall-device");
+
+    expect(block.textContent).toContain("off");
+    expect(block.textContent).toContain("float32");
+    expect(block.textContent).toContain("Not reported");
+  });
+
+  it("draws egress as the engine's configured fact, both ways", () => {
+    const { view } = draw({ read: { kind: "ready", status: status({ egress: true }) } });
+
+    expect(screen.getByTestId("recall-egress").getAttribute("data-egress")).toBe("leaves");
+    expect(screen.getByTestId("recall-egress").textContent).toContain("leaves this machine");
+
+    view.rerender(
+      <RecallIndexPanel
+        scope={scope()}
+        controller={controller({ read: { kind: "ready", status: status({ egress: false }) } })}
+      />,
+    );
+
+    expect(screen.getByTestId("recall-egress").getAttribute("data-egress")).toBe("stays");
+    expect(screen.getByTestId("recall-egress").textContent).toContain("stays on this machine");
   });
 });

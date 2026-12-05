@@ -23,7 +23,31 @@
 import type { CapabilityInput } from "@haruyuki/protocol";
 
 import type { EngineClientErrorCode } from "./errors.js";
+import {
+  asRecord,
+  decodeCalibration,
+  decodeDevice,
+  readAmount,
+  readCount,
+  readRatio,
+  readQuantization,
+  readText,
+} from "./recall-evidence.js";
+import type {
+  RecallDecodeProblem,
+  RecallDecoded,
+  RecallIndexCalibration,
+  RecallIndexDevice,
+} from "./recall-evidence.js";
 import type { Channel, CommandRequest, CommandResult, RuntimeScope } from "./types.js";
+
+export type {
+  RecallDecodeProblem,
+  RecallDecoded,
+  RecallGpuRole,
+  RecallIndexCalibration,
+  RecallIndexDevice,
+} from "./recall-evidence.js";
 
 /* Constants ---------------------------------------------------------------- */
 
@@ -161,6 +185,10 @@ export interface RecallIndexStatus {
   readonly model: string;
   /** Endpoint backend on a non-loopback URL: query text leaves the machine. */
   readonly egress: boolean;
+  /** The last recorded calibration pass, or `null` when none was reported. */
+  readonly calibration: RecallIndexCalibration | null;
+  /** The configured device facts, with `null` for any the reply omitted. */
+  readonly device: RecallIndexDevice;
   /**
    * The space this agent has, or `null`.
    *
@@ -295,26 +323,6 @@ export interface RecallSettingsActions {
 
 /* Payload decoding --------------------------------------------------------- */
 
-/** Why a payload could not be decoded. */
-export type RecallDecodeProblem = "payload" | "status" | "space" | "build";
-
-/** A decode either produced a value or names the part it could not read. */
-export type RecallDecoded<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly problem: RecallDecodeProblem };
-
-/** Narrow an unknown to a plain record without trusting its prototype. */
-function asRecord(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
-/** A non-empty string, or `null`. */
-function readText(value: unknown): string | null {
-  return typeof value === "string" && value.trim() !== "" ? value : null;
-}
-
 /** Longest endpoint model id accepted from the endpoint block; longer falls back. */
 const ENDPOINT_MODEL_MAX_LENGTH = 256;
 
@@ -340,23 +348,6 @@ function readEndpointModel(value: unknown): string | null {
   }
 
   return /[\u0000-\u001F\u007F]/.test(model) ? null : model;
-}
-
-/** A finite, non-negative integer count, or `null`. */
-function readCount(value: unknown): number | null {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
-}
-
-/** A finite, non-negative amount (milliseconds, bytes), or `null`. */
-function readAmount(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
-}
-
-/** A finite ratio in `0..1`, or `null`. */
-function readRatio(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1
-    ? value
-    : null;
 }
 
 /**
@@ -399,11 +390,6 @@ function readBuildState(value: unknown): RecallBuildState | null {
     default:
       return null;
   }
-}
-
-/** Read one quantization, or `null` when it is not a declared value. */
-function readQuantization(value: unknown): "float32" | "int8" | null {
-  return value === "float32" || value === "int8" ? value : null;
 }
 
 /** Read one build mode, or `null` when it is not a declared value. */
@@ -563,6 +549,11 @@ export function decodeRecallStatus(data: unknown): RecallDecoded<RecallIndexStat
     return build;
   }
 
+  const calibration = decodeCalibration(status["calibration"]);
+  if (!calibration.ok) {
+    return calibration;
+  }
+
   // For an endpoint the top-level `model` is the builtin default; its own model
   // lives in the endpoint block, so only that field is read here. Builtin and a
   // malformed endpoint model keep the configured field.
@@ -576,6 +567,8 @@ export function decodeRecallStatus(data: unknown): RecallDecoded<RecallIndexStat
       backend,
       model: endpointModel ?? model,
       egress,
+      calibration: calibration.value,
+      device: decodeDevice(settings),
       space: space.value,
       build: build.value,
       failure,

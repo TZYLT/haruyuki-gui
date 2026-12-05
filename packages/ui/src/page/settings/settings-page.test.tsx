@@ -173,7 +173,15 @@ function mainActions(overrides: Partial<SettingsMainActions> = {}): SettingsMain
 }
 
 function buildView(overrides: Partial<RecallBuildView> = {}): RecallBuildView {
-  return { phase: "completed", processedChunks: 10, totalChunks: 10, failure: null, ...overrides };
+  return {
+    phase: "completed",
+    processedChunks: 10,
+    totalChunks: 10,
+    progress: 1,
+    etaMs: null,
+    failure: null,
+    ...overrides,
+  };
 }
 
 function status(overrides: Partial<RecallStatusView> = {}): RecallStatusView {
@@ -182,6 +190,9 @@ function status(overrides: Partial<RecallStatusView> = {}): RecallStatusView {
     ready: true,
     backend: "builtin",
     model: "mock-embedding-v1",
+    egress: false,
+    calibration: null,
+    device: null,
     space: null,
     build: buildView(),
     failure: null,

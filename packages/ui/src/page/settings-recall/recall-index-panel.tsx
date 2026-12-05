@@ -46,7 +46,14 @@ import {
 import { resolveRecallCopy, type RecallCopy, type RecallCopyOverrides } from "./copy.js";
 import type { RecallBusy, RecallNotice } from "./index-state.js";
 import type { RecallIndexController } from "./use-recall-index.js";
-import type { RecallBuildPhase, RecallBuildView, RecallScope, RecallSpaceView } from "./types.js";
+import type {
+  RecallBuildPhase,
+  RecallBuildView,
+  RecallCalibrationView,
+  RecallDeviceView,
+  RecallScope,
+  RecallSpaceView,
+} from "./types.js";
 import { ensureSettingsRecallStyles } from "./styles.js";
 
 /** Props of {@link RecallIndexPanel}. */
@@ -188,6 +195,181 @@ function coverageText(coverage: number | null, copy: RecallCopy): string {
 }
 
 /**
+ * Draw the engine's own fractional progress as a percentage.
+ *
+ * The fraction is the engine's field, not a derivation from the two counts, so
+ * the page never recomputes it.
+ *
+ * @param progress the fraction in `0..1`, or `null`
+ * @param copy the resolved copy map
+ * @returns the text to draw
+ */
+function progressText(progress: number | null, copy: RecallCopy): string {
+  return progress === null ? copy["page.recall.unknownValue"] : `${Math.round(progress * 100)}%`;
+}
+
+/**
+ * Draw a wall-clock estimate.
+ *
+ * @param etaMs milliseconds, or `null` before the runner has a rate
+ * @param copy the resolved copy map
+ * @returns the text to draw
+ */
+function etaText(etaMs: number | null, copy: RecallCopy): string {
+  if (etaMs === null) {
+    return copy["page.recall.unknownValue"];
+  }
+  if (etaMs < 1000) {
+    return `${Math.round(etaMs)} ms`;
+  }
+  if (etaMs < 60_000) {
+    return `${Math.round(etaMs / 1000)} s`;
+  }
+  return `${Math.round(etaMs / 60_000)} min`;
+}
+
+/**
+ * Draw one measured latency as milliseconds.
+ *
+ * @param value milliseconds, or `null`
+ * @param copy the resolved copy map
+ * @returns the text to draw
+ */
+function latencyText(value: number | null, copy: RecallCopy): string {
+  return value === null ? copy["page.recall.unknownValue"] : `${Math.round(value)} ms`;
+}
+
+/**
+ * Draw one throughput figure per second.
+ *
+ * @param value operations per second, or `null`
+ * @param copy the resolved copy map
+ * @returns the text to draw
+ */
+function throughputText(value: number | null, copy: RecallCopy): string {
+  return value === null ? copy["page.recall.unknownValue"] : `${Math.round(value)}/s`;
+}
+
+/** One definition-list row. */
+function field(term: string, value: string): ReactElement {
+  return (
+    <div className="hz-recall-panel__field">
+      <dt className="hz-recall-panel__field-term">{term}</dt>
+      <dd className="hz-recall-panel__field-value">{value}</dd>
+    </div>
+  );
+}
+
+/**
+ * Draw the calibration block the engine reported.
+ *
+ * A reported `null` is not a zero: the section says the engine reported no
+ * calibration pass instead of drawing empty measurements, and every absent
+ * member inside a reported pass draws the module's "Not reported".
+ *
+ * @param calibration the decoded block, or `null`
+ * @param copy the resolved copy map
+ * @returns the section
+ */
+function calibrationSection(
+  titleId: string,
+  calibration: RecallCalibrationView | null,
+  copy: RecallCopy,
+): ReactElement {
+  return (
+    <section className="hz-recall-panel__section" aria-labelledby={titleId}>
+      <h4 id={titleId} className="hz-recall-panel__section-title">
+        {copy["page.recall.calibrationTitle"]}
+      </h4>
+      {calibration === null ? (
+        <p className="hz-recall-panel__reported" data-testid="recall-calibration-none">
+          {copy["page.recall.calibrationNone"]}
+        </p>
+      ) : (
+        <dl className="hz-recall-panel__grid" data-testid="recall-calibration">
+          {field(copy["page.recall.calibrationFingerprint"], scalar(calibration.fingerprint, copy))}
+          {field(copy["page.recall.calibrationMeasuredAt"], scalar(calibration.measuredAt, copy))}
+          {field(
+            copy["page.recall.calibrationLatencyP50"],
+            latencyText(calibration.queryLatencyP50Ms, copy),
+          )}
+          {field(
+            copy["page.recall.calibrationLatencyP90"],
+            latencyText(calibration.queryLatencyP90Ms, copy),
+          )}
+          {field(
+            copy["page.recall.calibrationThroughput"],
+            throughputText(calibration.batchThroughputPerS, copy),
+          )}
+          {field(copy["page.recall.deviceGpu"], scalar(calibration.gpuRole, copy))}
+          {field(copy["page.recall.deviceThreads"], scalar(calibration.threads, copy))}
+          {field(copy["page.recall.deviceQuantization"], scalar(calibration.quantization, copy))}
+          {field(copy["page.recall.calibrationGpuReason"], scalar(calibration.gpuReason, copy))}
+        </dl>
+      )}
+    </section>
+  );
+}
+
+/**
+ * Draw the configured device block.
+ *
+ * The contract has no top-level device object; these are the resolved
+ * `settings.gpu`, `settings.threads` and `settings.quantization` the status
+ * carries. An omitted member is drawn as "Not reported", never as a zero.
+ *
+ * @param device the decoded device facts, or `null`
+ * @param copy the resolved copy map
+ * @returns the section
+ */
+function deviceSection(
+  titleId: string,
+  device: RecallDeviceView | null,
+  copy: RecallCopy,
+): ReactElement {
+  return (
+    <section className="hz-recall-panel__section" aria-labelledby={titleId}>
+      <h4 id={titleId} className="hz-recall-panel__section-title">
+        {copy["page.recall.deviceTitle"]}
+      </h4>
+      <dl className="hz-recall-panel__grid" data-testid="recall-device">
+        {field(copy["page.recall.deviceGpu"], scalar(device?.gpu ?? null, copy))}
+        {field(copy["page.recall.deviceThreads"], scalar(device?.threads ?? null, copy))}
+        {field(copy["page.recall.deviceQuantization"], scalar(device?.quantization ?? null, copy))}
+      </dl>
+    </section>
+  );
+}
+
+/**
+ * Draw the egress statement.
+ *
+ * This is the engine's configured fact -- an endpoint backend on a non-loopback
+ * URL -- so it is drawn as one plain sentence rather than a warning: in the
+ * local-endpoint configuration it is simply false.
+ *
+ * @param egress whether query text can leave the machine
+ * @param copy the resolved copy map
+ * @returns the section
+ */
+function egressSection(titleId: string, egress: boolean, copy: RecallCopy): ReactElement {
+  return (
+    <section className="hz-recall-panel__section" aria-labelledby={titleId}>
+      <h4 id={titleId} className="hz-recall-panel__section-title">
+        {copy["page.recall.egressTitle"]}
+      </h4>
+      <p
+        className="hz-recall-panel__reported"
+        data-testid="recall-egress"
+        data-egress={egress ? "leaves" : "stays"}
+      >
+        {egress ? copy["page.recall.egressLeaves"] : copy["page.recall.egressStays"]}
+      </p>
+    </section>
+  );
+}
+
+/**
  * Draw the index-space fields.
  *
  * @param space the reported space
@@ -281,7 +463,18 @@ function buildSection(
             <span>
               {build.processedChunks} / {build.totalChunks}
             </span>
+            <span data-testid="recall-build-percent">{progressText(build.progress, copy)}</span>
           </p>
+          {running ? (
+            <p className="hz-recall-panel__reported" data-testid="recall-build-eta">
+              {copy["page.recall.buildEta"]}: {etaText(build.etaMs, copy)}
+            </p>
+          ) : null}
+          {running ? (
+            <p className="hz-recall-panel__reported" data-testid="recall-build-refresh-hint">
+              {copy["page.recall.buildRefreshHint"]}
+            </p>
+          ) : null}
           {build.failure === null ? null : (
             <p className="hz-recall-panel__failure" data-testid="recall-build-failure">
               {copy["page.recall.buildEngineFailure"]}: {build.failure}
@@ -375,6 +568,9 @@ export function RecallIndexPanel({
   const titleId = useId();
   const spaceId = useId();
   const buildId = useId();
+  const calibrationId = useId();
+  const deviceId = useId();
+  const egressId = useId();
   const read = controller.read;
 
   return (
@@ -505,6 +701,12 @@ export function RecallIndexPanel({
             controller,
             copy,
           )}
+
+          {calibrationSection(calibrationId, read.status.calibration, copy)}
+
+          {deviceSection(deviceId, read.status.device, copy)}
+
+          {egressSection(egressId, read.status.egress, copy)}
         </div>
       )}
     </section>
