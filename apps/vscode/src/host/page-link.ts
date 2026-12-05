@@ -63,6 +63,7 @@ import { createModelChannel } from "./model-channel.js";
 import type { PanelModelSync } from "./model-sync.js";
 import { reloadStateOf, type PanelReloadSync } from "./reload-sync.js";
 import { createMemoryPageLink, type MemoryPageLink } from "./memory-page-link.js";
+import { createDreamPageLink, type DreamPageLink } from "./dream-page-link.js";
 import { createSearchPageLink, type SearchPageLink } from "./search-page-link.js";
 import { createTopicPageLink, type TopicPageLink } from "./topic-page-link.js";
 import { isKind, readSendCallId, readSendRequest } from "./chat-messages.js";
@@ -441,6 +442,22 @@ export function createPageLink(
         })
       : null;
 
+  // 6e. The dream page's own direction. Built only for that page for the same
+  //     reason: its frames are the page's own family, and a conversation page
+  //     handing one here would read or write a dream state nobody asked for. This
+  //     link supplies the panel channel, the trusted binding, the settlement to
+  //     follow and the command route.
+  const dreamPage: DreamPageLink | null =
+    pageId === "dream"
+      ? createDreamPageLink({
+          post,
+          invoke: (call) => deps.core.invoke(call),
+          binding: () => deps.conversation.identity,
+          onBindingChange: (listener) => deps.conversation.subscribe(listener),
+          log: pathLog,
+        })
+      : null;
+
   // 7. The three actions two documents can press at once, and the summarizer's
   //    channel in front of which the fence sits. Its own channel rather than the
   //    command path because the three steps share a handle: `prepare` mints it and
@@ -806,6 +823,7 @@ export function createPageLink(
         // document that reloaded never heard the first statement, and the
         // conversation the host confirms can settle after the panel was built.
         memoryPage?.publishBinding();
+        dreamPage?.publishBinding();
       }
 
       // The one message here that changes a file this host owns: the reader
@@ -837,6 +855,10 @@ export function createPageLink(
       // The topic page's list reads and marker writes. Only that page built the
       // link, so every other document hands this to `null` and nothing changes.
       topicPage?.receive(raw);
+
+      // The dream page's reads and writes. Only that page built the link, so
+      // every other document hands this to `null` and nothing changes.
+      dreamPage?.receive(raw);
 
       // A page asks to compact a conversation: prepare, then commit or cancel.
       // The fence in front of the channel decides which document submits it.
@@ -911,6 +933,7 @@ export function createPageLink(
       searchPage?.dispose();
       memoryPage?.dispose();
       topicPage?.dispose();
+      dreamPage?.dispose();
       actions.compaction.dispose();
     },
   };
@@ -934,6 +957,7 @@ export function createPageLink(
   // the announcement inside `receive` has already happened and would never be
   // repeated.
   memoryPage?.publishBinding();
+  dreamPage?.publishBinding();
 
   return handle;
 }

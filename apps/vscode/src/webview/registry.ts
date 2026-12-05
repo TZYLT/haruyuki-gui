@@ -70,6 +70,14 @@
  *   source" statement, and the id, title and single-instance rule still come
  *   from the shared definition.
  *
+ * Why the dream page carries one too
+ *
+ *   Dream has the same gap: the shared body draws a status, a settings reading
+ *   and a note queue from verbs it is handed, and the shared definition mounts
+ *   it with none. The wrapper supplies the panel's channel and the pair the host
+ *   confirmed, so a reader reaches the engine's dream state instead of a column
+ *   of unknowns, and no request leaves the document before that pair is stated.
+ *
  * Module scope is the right lifetime because a webview document is one panel
  * session: a reload gets a fresh module instance and a fresh registry, which is
  * the rule the panel's transport follows too. Nothing here outlives the panel.
@@ -92,6 +100,7 @@ import {
 
 import { PANEL_PAGE_DECLARATIONS, type PanelPageId } from "../shared/panel-pages.js";
 import { SETTINGS_PAGE_AVAILABLE } from "../shared/settings-panel.js";
+import { withDreamPageContainer } from "./dream-page-container.js";
 import { withMemoryPageContainer } from "./memory-page-container.js";
 import { withSearchPageContainer } from "./search-page-container.js";
 import { withSettingsHome } from "./settings-page-host.js";
@@ -154,7 +163,7 @@ const PANEL_PAGE_DEFINITIONS: Readonly<Record<PanelPageId, PageDefinition>> = {
   schedule: schedulePage,
   memory: withMemoryPageContainer(memoryPage),
   topics: withTopicPageContainer(topicsPage),
-  dream: dreamPage,
+  dream: withDreamPageContainer(dreamPage),
 };
 
 /** The pages every build draws, in declaration order. */
