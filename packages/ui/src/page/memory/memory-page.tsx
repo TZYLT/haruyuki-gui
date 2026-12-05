@@ -122,6 +122,24 @@ const NOT_COMMITTED: Readonly<Record<MemoryWriteKind, MemoryCopyKey>> = {
 };
 
 /**
+ * The retry prop for an error block, carried only when a verb exists.
+ *
+ * Written as a spread rather than `onRetry={retry}` because the shells compile
+ * this package with different settings: one of them turns on
+ * `exactOptionalPropertyTypes`, where passing an explicit `undefined` for an
+ * optional prop is a type error even though the prop is absent at runtime. The
+ * spread says the same thing under both settings -- no verb, no property -- and
+ * it keeps a host with no re-read from being handed a button that would do
+ * nothing.
+ *
+ * @param retry the injected verb, or `undefined` when the host has none
+ * @returns an object carrying the prop only when the verb exists
+ */
+function retryProp(retry: (() => void) | undefined): { readonly onRetry?: () => void } {
+  return retry === undefined ? {} : { onRetry: retry };
+}
+
+/**
  * Draw the block that explains a lost link.
  *
  * @param reason the host's or engine's own sentence, or `null`
@@ -339,7 +357,7 @@ function listSection(
         <ErrorState
           title={memoryFailureTitle(state.failure, "page.memory.loadFailed", t)}
           detail={memoryFailureDetail(state.failure, t)}
-          onRetry={actions?.reloadList}
+          {...retryProp(actions?.reloadList)}
           data-testid="memory-list-error"
         />
       ) : (
@@ -579,7 +597,7 @@ function historySection(
         <ErrorState
           title={memoryFailureTitle(state.failure, "page.memory.historyFailed", t)}
           detail={memoryFailureDetail(state.failure, t)}
-          onRetry={actions?.reloadHistory}
+          {...retryProp(actions?.reloadHistory)}
           data-testid="memory-history-error"
         />
       ) : state.kind === "empty" ? (
@@ -659,7 +677,7 @@ function readerSection(
         <ErrorState
           title={memoryFailureTitle(file.failure, "page.memory.fileFailed", t)}
           detail={memoryFailureDetail(file.failure, t)}
-          onRetry={actions?.reloadFile}
+          {...retryProp(actions?.reloadFile)}
           data-testid="memory-file-error"
         />
       ) : (

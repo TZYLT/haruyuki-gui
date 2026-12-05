@@ -225,7 +225,16 @@ function SearchStateBody({
           ? t(SEARCH_MESSAGE_KEYS.refusedTitle)
           : t(SEARCH_MESSAGE_KEYS.errorTitle);
 
-      return <ErrorState title={title} detail={state.failure.message} onRetry={onRetry} />;
+      return (
+        <ErrorState
+          title={title}
+          detail={state.failure.message}
+          // Spread rather than pass `undefined`: `exactOptionalPropertyTypes`
+          // distinguishes "no retry" from "a retry whose value is undefined",
+          // and only the caller having a handler may add the property.
+          {...(onRetry === undefined ? {} : { onRetry })}
+        />
+      );
     }
   }
 }
