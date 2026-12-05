@@ -27,6 +27,8 @@ export { SCHEDULE_CSS, SCHEDULE_STYLE_ELEMENT_ID, ensureScheduleStyles } from ".
 
 export type {
   SchedulePageActions,
+  SchedulePageCreateAnswer,
+  SchedulePageCreateIssue,
   SchedulePageDeleteReceipt,
   SchedulePageFailure,
   SchedulePageFailureCode,
@@ -37,6 +39,10 @@ export type {
   SchedulePageReadInput,
   SchedulePageReadback,
   SchedulePageResult,
+  SchedulePageRunEntry,
+  SchedulePageRunOutcome,
+  SchedulePageRunPage,
+  SchedulePageRunQuery,
   SchedulePageStatus,
   SchedulePageTarget,
   SchedulePageTask,

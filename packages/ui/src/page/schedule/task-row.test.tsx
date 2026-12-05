@@ -115,7 +115,7 @@ describe("the schedule task row", () => {
 
     expect(screen.getByText("Conversation conversation-7")).toBeDefined();
     expect(screen.getByText("Paused after repeated failures")).toBeDefined();
-    expect(screen.getByText("No next run")).toBeDefined();
+    expect(screen.getByText("No next run while paused")).toBeDefined();
     expect(screen.getByRole("button", { name: "Resume: morning brief" })).toBeDefined();
     expect(screen.queryByRole("button", { name: "Pause: morning brief" })).toBeNull();
   });
@@ -224,5 +224,82 @@ describe("the schedule task row", () => {
     );
 
     expect(screen.getByRole("button", { name: "Fortsetzen: morning brief" })).toBeDefined();
+  });
+
+  it("names the read behind the next run, and draws its own read-back source", () => {
+    const { rerender } = render(
+      <ul>
+        <ScheduleTaskRow
+          task={makeTask()}
+          t={createSchedulePageTranslate()}
+          actions={makeActions()}
+          busy={null}
+          outcome={null}
+          onTrigger={() => undefined}
+          onPause={() => undefined}
+          onResume={() => undefined}
+          onDelete={() => undefined}
+          onRunLog={() => undefined}
+        />
+      </ul>,
+    );
+
+    expect(screen.getByText("from the task list")).toBeDefined();
+
+    rerender(
+      <ul>
+        <ScheduleTaskRow
+          task={makeTask({
+            nextRun: { state: "derived", at: "2026-01-02T01:00:00.000Z", readVia: "get" },
+          })}
+          t={createSchedulePageTranslate()}
+          actions={makeActions()}
+          busy={null}
+          outcome={null}
+          onTrigger={() => undefined}
+          onPause={() => undefined}
+          onResume={() => undefined}
+          onDelete={() => undefined}
+          onRunLog={() => undefined}
+        />
+      </ul>,
+    );
+
+    expect(screen.getByText("from the task read")).toBeDefined();
+  });
+
+  it("says a paused task has no next run because it is paused", () => {
+    renderRow({
+      task: makeTask({
+        status: "paused",
+        pausedReason: "manual",
+        nextRun: { state: "derived", at: null, readVia: "list" },
+      }),
+    });
+
+    expect(screen.getByText("No next run while paused")).toBeDefined();
+    expect(screen.queryByText("No next run")).toBeNull();
+  });
+
+  it("offers the run records before any trigger when the page can read them", async () => {
+    const user = userEvent.setup();
+    const runs = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        entries: [],
+        total: 0,
+        offset: 0,
+        limit: 20,
+        hasMore: false,
+        nextOffset: null,
+      },
+    }));
+    const actions: SchedulePageActions = { ...makeActions(), openRunLog: undefined, runs };
+    const spies = renderRow({ actions });
+
+    await user.click(screen.getByRole("button", { name: "Run records: morning brief" }));
+
+    expect(spies.onRunLog).toHaveBeenCalledWith(expect.objectContaining({ id: "task-1" }));
+    expect(runs).not.toHaveBeenCalled();
   });
 });

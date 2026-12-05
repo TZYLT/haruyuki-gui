@@ -24,6 +24,8 @@
  * that reads like deliberate copy.
  */
 
+import type { SchedulePageFailureCode } from "./types.js";
+
 /** Values a message may interpolate. */
 export type SchedulePageValues = Record<string, string | number>;
 
@@ -50,6 +52,7 @@ export type SchedulePageKey =
   | "page.schedule.note.busy"
   | "page.schedule.row.nextRun"
   | "page.schedule.row.nextRunNone"
+  | "page.schedule.row.nextRunPaused"
   | "page.schedule.row.nextRunUnknown"
   | "page.schedule.row.expression"
   | "page.schedule.row.timezone"
@@ -90,10 +93,62 @@ export type SchedulePageKey =
   | "page.schedule.delete.done"
   | "page.schedule.delete.gone"
   | "page.schedule.pause.done"
-  | "page.schedule.resume.done";
+  | "page.schedule.resume.done"
+  | "page.schedule.action.create"
+  | "page.schedule.action.close"
+  | "page.schedule.nextRunSource.list"
+  | "page.schedule.nextRunSource.get"
+  | "page.schedule.create.title"
+  | "page.schedule.create.body"
+  | "page.schedule.create.label"
+  | "page.schedule.create.hint"
+  | "page.schedule.create.example"
+  | "page.schedule.create.submit"
+  | "page.schedule.create.issues"
+  | "page.schedule.create.missing"
+  | "page.schedule.create.flag"
+  | "page.schedule.create.done"
+  | "page.schedule.create.unconfirmed"
+  | "page.schedule.runs.title"
+  | "page.schedule.runs.loading"
+  | "page.schedule.runs.empty"
+  | "page.schedule.runs.timeHint"
+  | "page.schedule.runs.total"
+  | "page.schedule.runs.range"
+  | "page.schedule.runs.newer"
+  | "page.schedule.runs.older"
+  | "page.schedule.runs.outcomeUnknown"
+  | "page.schedule.outcome.success"
+  | "page.schedule.outcome.failed"
+  | "page.schedule.outcome.skipped"
+  | "page.schedule.outcome.timeout"
+  | "page.schedule.outcome.cancelled"
+  | "page.schedule.runStatus.ok"
+  | "page.schedule.runStatus.error"
+  | "page.schedule.runStatus.skipped"
+  | "page.schedule.runs.duration"
+  | "page.schedule.runs.paused"
+  | "page.schedule.runs.notWired";
 
 /** The translate function a host injects. */
 export type SchedulePageTranslate = (key: SchedulePageKey, values?: SchedulePageValues) => string;
+
+/**
+ * The sentence that names each failure branch.
+ *
+ * Shared by the page and its run-history panel so a failure reads the same
+ * wherever it is drawn, and so a branch added to the union is a type error here
+ * rather than a silent fallback to another branch's sentence.
+ */
+export const SCHEDULE_FAILURE_KEYS = {
+  "invalid-input": "page.schedule.failure.invalid",
+  "not-found": "page.schedule.failure.notFound",
+  refused: "page.schedule.failure.refused",
+  unsupported: "page.schedule.failure.unsupported",
+  unavailable: "page.schedule.failure.unavailable",
+  timeout: "page.schedule.failure.timeout",
+  "malformed-reply": "page.schedule.failure.malformed",
+} as const satisfies Record<SchedulePageFailureCode, SchedulePageKey>;
 
 /**
  * The English default for every key.
@@ -124,6 +179,7 @@ export const SCHEDULE_PAGE_COPY = {
   "page.schedule.note.busy": "Waiting for the engine to answer.",
   "page.schedule.row.nextRun": "Next run: {when}",
   "page.schedule.row.nextRunNone": "No next run",
+  "page.schedule.row.nextRunPaused": "No next run while paused",
   "page.schedule.row.nextRunUnknown": "Next run unknown",
   "page.schedule.row.expression": "Schedule expression: {expression}",
   "page.schedule.row.timezone": "Time zone: {zone}",
@@ -166,6 +222,45 @@ export const SCHEDULE_PAGE_COPY = {
   "page.schedule.delete.gone": "{name} was already gone.",
   "page.schedule.pause.done": "Paused {name}.",
   "page.schedule.resume.done": "Resumed {name}.",
+  "page.schedule.action.create": "New task",
+  "page.schedule.action.close": "Close",
+  "page.schedule.nextRunSource.list": "from the task list",
+  "page.schedule.nextRunSource.get": "from the task read",
+  "page.schedule.create.title": "New scheduled task",
+  "page.schedule.create.body":
+    "Type the flags of the add command, the same ones the schedule command accepts.",
+  "page.schedule.create.label": "Add flags",
+  "page.schedule.create.hint":
+    "The line is validated before anything is written; a line the grammar refuses is never sent.",
+  "page.schedule.create.example": "One complete line: {line}",
+  "page.schedule.create.submit": "Create the task",
+  "page.schedule.create.issues": "The line was not sent; the wording below is the grammar's own.",
+  "page.schedule.create.missing": "Still needed: {flags}",
+  "page.schedule.create.flag": "About {flag}.",
+  "page.schedule.create.done": "Created {name}.",
+  "page.schedule.create.unconfirmed":
+    "Created, but the engine did not hand back which task; the list was re-read and no task was guessed by name.",
+  "page.schedule.runs.title": "Run records: {name}",
+  "page.schedule.runs.loading": "Reading the run records…",
+  "page.schedule.runs.empty": "No run has been recorded for this task yet.",
+  "page.schedule.runs.timeHint": "Times are ISO 8601 in UTC, as the engine recorded them.",
+  "page.schedule.runs.total": "{total} run(s) recorded.",
+  "page.schedule.runs.range": "Showing {from}–{to} of {total}.",
+  "page.schedule.runs.newer": "Newer runs",
+  "page.schedule.runs.older": "Older runs",
+  "page.schedule.runs.outcomeUnknown": "Outcome unknown",
+  "page.schedule.outcome.success": "Succeeded",
+  "page.schedule.outcome.failed": "Failed",
+  "page.schedule.outcome.skipped": "Skipped",
+  "page.schedule.outcome.timeout": "Timed out",
+  "page.schedule.outcome.cancelled": "Cancelled",
+  "page.schedule.runStatus.ok": "Finished",
+  "page.schedule.runStatus.error": "Error",
+  "page.schedule.runStatus.skipped": "Skipped",
+  "page.schedule.runs.duration": "Took {ms} ms.",
+  "page.schedule.runs.paused":
+    "The engine paused this task after repeated failures; the records below are its runs.",
+  "page.schedule.runs.notWired": "Run records are not available in this build.",
 } as const satisfies Record<SchedulePageKey, string>;
 
 /**

@@ -118,6 +118,14 @@ export const SCHEDULE_CSS = `
   overflow-wrap: anywhere;
 }
 
+/* The read that answered "when does it run next". Drawn after the instant and
+   quieter than it: the time is the answer, the source is the provenance. */
+.hz-schedule__nextRunSource {
+  font-size: var(--ui-font-size-1);
+  color: var(--ui-color-neutral-3);
+  overflow-wrap: anywhere;
+}
+
 .hz-schedule__actions {
   display: flex;
   flex-wrap: wrap;
@@ -157,6 +165,102 @@ export const SCHEDULE_CSS = `
 .hz-schedule__notice {
   margin: var(--ui-space-0);
   overflow-wrap: anywhere;
+}
+
+/* Run history: one entry per record, each a wrapping column so a long engine
+   sentence wraps instead of widening the dialog. */
+.hz-schedule__runs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-3);
+}
+
+.hz-schedule__runsMeta {
+  font-size: var(--ui-font-size-2);
+  color: var(--ui-color-neutral-2);
+}
+
+.hz-schedule__runsList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  margin: var(--ui-space-0);
+  padding: var(--ui-space-0);
+  list-style: none;
+}
+
+.hz-schedule__run {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  box-sizing: border-box;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-2);
+  background: var(--ui-color-surface-2);
+}
+
+.hz-schedule__runHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ui-space-2);
+}
+
+.hz-schedule__runTime {
+  font-family: var(--ui-font-family-code);
+  font-size: var(--ui-font-size-2);
+  overflow-wrap: anywhere;
+}
+
+.hz-schedule__runId {
+  font-size: var(--ui-font-size-1);
+  color: var(--ui-color-neutral-3);
+  overflow-wrap: anywhere;
+}
+
+.hz-schedule__runReason {
+  font-size: var(--ui-font-size-2);
+}
+
+/* The create line is a textarea, not an input: an add line carries quoted text
+   that can be long, and one row would hide most of it. */
+.hz-schedule__create {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+}
+
+.hz-schedule__createLabel {
+  font-size: var(--ui-font-size-2);
+  font-weight: var(--ui-font-weight-2);
+}
+
+.hz-schedule__createLine {
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-color-neutral-3);
+  border-radius: var(--ui-radius-2);
+  background: var(--ui-color-surface-2);
+  color: var(--ui-color-neutral-1);
+  font-family: var(--ui-font-family-code);
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+  overflow-wrap: anywhere;
+  resize: vertical;
+}
+
+.hz-schedule__createLine[aria-invalid="true"] {
+  border-color: var(--ui-color-danger-1);
+}
+
+.hz-schedule__issues {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  margin: var(--ui-space-0);
+  padding-inline-start: var(--ui-space-4);
 }
 `;
 

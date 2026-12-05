@@ -432,4 +432,110 @@ describe("the schedule page body", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Zeitplan" })).toBeDefined();
     expect(screen.getByText("Keine geplanten Aufgaben")).toBeDefined();
   });
+
+  it("disables the create control when the host wired no create", async () => {
+    renderPage({ list: listOf([makeTask()]) });
+
+    const button = await screen.findByRole("button", { name: "New task" });
+    expect(button).toHaveProperty("disabled", true);
+    expect(button.getAttribute("title")).toContain("New task is not available in this build.");
+  });
+
+  it("creates from a host-validated line and re-reads the list", async () => {
+    const user = userEvent.setup();
+    const list = vi.fn(listOf([makeTask()]));
+    const create = vi.fn(async () => ({
+      state: "created" as const,
+      receipt: writeReceipt(),
+      name: "weekday brief",
+    }));
+    renderPage({ list, create });
+
+    await user.click(await screen.findByRole("button", { name: "New task" }));
+    await user.type(screen.getByLabelText("Add flags"), '--cron "0 9 * * *"');
+    await user.click(screen.getByRole("button", { name: "Create the task" }));
+
+    expect(await screen.findByText("Created weekday brief.")).toBeDefined();
+    expect(create).toHaveBeenCalledWith('--cron "0 9 * * *"');
+    // The row the reader sees next is the engine's answer, not a page-made copy.
+    await waitFor(() => {
+      expect(list).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.queryByRole("heading", { name: "New scheduled task" })).toBeNull();
+  });
+
+  it("says the engine did not hand back which task instead of guessing one by name", async () => {
+    const user = userEvent.setup();
+    const list = vi.fn(listOf([makeTask()]));
+    const create = vi.fn(async () => ({
+      state: "created" as const,
+      receipt: writeReceipt(),
+      name: null,
+    }));
+    renderPage({ list, create });
+
+    await user.click(await screen.findByRole("button", { name: "New task" }));
+    await user.type(screen.getByLabelText("Add flags"), "--cron x");
+    await user.click(screen.getByRole("button", { name: "Create the task" }));
+
+    expect(
+      await screen.findByText(
+        "Created, but the engine did not hand back which task; the list was re-read and no task was guessed by name.",
+      ),
+    ).toBeDefined();
+    await waitFor(() => {
+      expect(list).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("opens its own run history when the host wired a runs read", async () => {
+    const user = userEvent.setup();
+    const runs = vi.fn(async () => ({
+      ok: true as const,
+      value: {
+        entries: [
+          {
+            ts: 1_766_000_000_000,
+            status: "error" as const,
+            outcome: null,
+            runOutcome: "failed" as const,
+            reason: "runtime_unavailable",
+            error: "the runtime was not available",
+            summary: null,
+            runId: "run-1",
+            durationMs: null,
+            host: null,
+          },
+        ],
+        total: 1,
+        offset: 0,
+        limit: 20,
+        hasMore: false,
+        nextOffset: null,
+      },
+    }));
+    renderPage({ list: listOf([makeTask()]), runs });
+
+    await user.click(await screen.findByRole("button", { name: "Run records: morning brief" }));
+
+    expect(await screen.findByText("Run records: morning brief")).toBeDefined();
+    expect(await screen.findByText("the runtime was not available")).toBeDefined();
+    expect(runs).toHaveBeenCalledWith("task-1", { limit: 20, offset: 0 });
+  });
+
+  it("names the read that answered the next run", async () => {
+    renderPage({ list: listOf([makeTask()]) });
+
+    expect(await screen.findByText("from the task list")).toBeDefined();
+    expect(screen.getByText("Next run: 2026-01-02T01:00:00.000Z")).toBeDefined();
+  });
+
+  it("draws no next-run source when the page holds no derivation", async () => {
+    renderPage({
+      list: listOf([makeTask({ nextRun: { state: "not-in-receipt" } })]),
+    });
+
+    expect(await screen.findByText("Next run unknown")).toBeDefined();
+    expect(screen.queryByText("from the task list")).toBeNull();
+  });
 });

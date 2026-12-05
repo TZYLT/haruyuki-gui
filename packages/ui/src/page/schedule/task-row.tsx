@@ -11,10 +11,11 @@
  * 2. **A state the page cannot support is never claimed.** The next run is drawn
  *    only from the engine's read-time projection; when the page holds no
  *    derivation it says "Next run unknown" instead of showing the previous value
- *    or a plausible time. A trigger shows "Run started" only for a confirmed
- *    answer, and otherwise draws one result-unknown status line with the run-log
- *    entry beside it: the trigger stays disabled, and the one line — not three
- *    paraphrases of it — is what points at the run records.
+ *    or a plausible time, and the read that answered it (a list or a get) is named
+ *    beside it. A trigger shows "Run started" only for a confirmed answer, and
+ *    otherwise draws one result-unknown status line with the run-log entry beside
+ *    it: the trigger stays disabled, and the one line — not three paraphrases of
+ *    it — is what points at the run records.
  *
  * The row holds no state of its own: the write in flight, the trigger outcome and
  * the action wiring all arrive as props, so the page's state machine stays in one
@@ -134,7 +135,9 @@ export function ScheduleTaskRow({
   const pauseWired = actions.pause !== undefined;
   const resumeWired = actions.resume !== undefined;
   const deleteWired = actions.delete !== undefined;
-  const runLogWired = actions.openRunLog !== undefined;
+  // The page settles an unknown trigger with its own run-history read when the
+  // host wired one; otherwise the host's run-records entry is the way there.
+  const runLogWired = actions.runs !== undefined || actions.openRunLog !== undefined;
 
   const blocked = outcome !== null && outcome.state === "unknown";
   const canPause = task.status === "active" || task.status === "missed";
@@ -204,12 +207,24 @@ export function ScheduleTaskRow({
   // than the last value the engine reported. The instant is drawn exactly as the
   // engine reported it (ISO 8601): formatting it into a local clock would pick a
   // timezone the page was never told and quietly turn a moment into an opinion.
+  // The read behind the value is named too: "when does it run next" is answered by
+  // a list or a get, and a reader who wants to check the engine can tell which.
   const nextRunText =
     task.nextRun.state === "not-in-receipt"
       ? t("page.schedule.row.nextRunUnknown")
       : task.nextRun.at === null
-        ? t("page.schedule.row.nextRunNone")
+        ? task.status === "paused"
+          ? t("page.schedule.row.nextRunPaused")
+          : t("page.schedule.row.nextRunNone")
         : t("page.schedule.row.nextRun", { when: task.nextRun.at });
+  const nextRunSource =
+    task.nextRun.state === "not-in-receipt"
+      ? null
+      : t(
+          task.nextRun.readVia === "list"
+            ? "page.schedule.nextRunSource.list"
+            : "page.schedule.nextRunSource.get",
+        );
 
   return (
     <li
@@ -242,6 +257,9 @@ export function ScheduleTaskRow({
         <Tag text={permissionText} />
         <span>{targetText}</span>
         <span className="hz-schedule__nextRun">{nextRunText}</span>
+        {nextRunSource === null ? null : (
+          <span className="hz-schedule__nextRunSource">{nextRunSource}</span>
+        )}
       </div>
 
       <div className="hz-schedule__actions">
@@ -310,6 +328,20 @@ export function ScheduleTaskRow({
         >
           {t("page.schedule.action.delete")}
         </Button>
+
+        {runLogWired && !blocked ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            iconLeft="file"
+            aria-label={named(t, "page.schedule.action.runLog", task.name)}
+            onClick={() => {
+              onRunLog(task);
+            }}
+          >
+            {t("page.schedule.action.runLog")}
+          </Button>
+        ) : null}
       </div>
 
       {outcome === null ? null : outcome.state === "started" ? (

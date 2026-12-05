@@ -162,6 +162,95 @@ export type SchedulePageTriggerOutcome =
 /** The write the page currently has in flight for one task. */
 export type SchedulePageOperation = "trigger" | "pause" | "resume" | "delete";
 
+/* Run history -------------------------------------------------------------- */
+
+/** The terminal outcome the engine records beside a legacy run outcome. */
+export type SchedulePageRunOutcome = "success" | "failed" | "skipped" | "timeout" | "cancelled";
+
+/**
+ * One run-log entry, as far as the page draws it.
+ *
+ * `status` is the engine's finish classification, `outcome` its older enum and
+ * `runOutcome` the authoritative terminal outcome; any of the three may be
+ * absent on an older entry, which the page draws as "outcome unknown" rather
+ * than assuming the run succeeded. `reason` and `error` are the engine's own
+ * sentences and are shown verbatim.
+ */
+export interface SchedulePageRunEntry {
+  /** Epoch milliseconds of the terminal record. */
+  readonly ts: number;
+  readonly status: "ok" | "error" | "skipped" | null;
+  readonly outcome: "queued" | "missed" | "failed" | "skipped" | null;
+  readonly runOutcome: SchedulePageRunOutcome | null;
+  readonly reason: string | null;
+  readonly error: string | null;
+  readonly summary: string | null;
+  /** The engine's correlated run id, when the record carries one. */
+  readonly runId: string | null;
+  readonly durationMs: number | null;
+  /** Which host ran it, when the entry says. */
+  readonly host: "long-lived" | "short-lived" | null;
+}
+
+/**
+ * One page of a task's run history.
+ *
+ * The paging fields are the engine's own: a page drawn without `hasMore` would
+ * claim the log ended, so the page draws "older runs" from `nextOffset` only.
+ */
+export interface SchedulePageRunPage {
+  readonly entries: readonly SchedulePageRunEntry[];
+  readonly total: number;
+  readonly offset: number;
+  readonly limit: number;
+  readonly hasMore: boolean;
+  readonly nextOffset: number | null;
+}
+
+/** Which page of a run history to read. Both members are optional. */
+export interface SchedulePageRunQuery {
+  /** Page size, `1..200`; absent means the engine's own default. */
+  readonly limit?: number;
+  /** Zero-based entry offset. */
+  readonly offset?: number;
+}
+
+/* Create ------------------------------------------------------------------- */
+
+/**
+ * One refusal of a typed create line.
+ *
+ * The grammar in the engine client reports what was wrong, which flag and which
+ * required groups are still missing, and the page draws that verbatim: the flags
+ * are the engine's vocabulary, and a page that restated them would be a second
+ * grammar. `code` is a branch key, `message` an English fallback.
+ */
+export interface SchedulePageCreateIssue {
+  readonly code: string;
+  readonly message: string;
+  /** The offending flag spelling, when the refusal names one. */
+  readonly flag: string | null;
+  /** The required groups still missing; empty unless the refusal is about them. */
+  readonly missing: readonly string[];
+}
+
+/**
+ * What submitting one typed create line produced.
+ *
+ * `invalid` is not a failure: the line was never sent, so the page keeps the
+ * reader's draft and draws the issues. `created` carries the write receipt so the
+ * page can follow its read-back pointer rather than guessing the new task's id.
+ */
+export type SchedulePageCreateAnswer =
+  | {
+      readonly state: "created";
+      readonly receipt: SchedulePageWriteReceipt;
+      /** The name the engine stored, when the receipt carried the task. */
+      readonly name: string | null;
+    }
+  | { readonly state: "invalid"; readonly issues: readonly SchedulePageCreateIssue[] }
+  | { readonly state: "failed"; readonly failure: SchedulePageFailure };
+
 /* Actions a host injects -------------------------------------------------- */
 
 /** Which tasks to read; both filters are optional. */
@@ -199,6 +288,25 @@ export interface SchedulePageActions {
   readonly resume?: (taskId: string) => Promise<SchedulePageResult<SchedulePageWriteReceipt>>;
   /** Delete one task. */
   readonly delete?: (taskId: string) => Promise<SchedulePageResult<SchedulePageDeleteReceipt>>;
+  /**
+   * Read one page of a task's run history.
+   *
+   * Absent means this shell has no run-log read; the page then draws its
+   * run-records entry only when the host wired `openRunLog`, instead of a panel
+   * that would show an empty log as if the task never ran.
+   */
+  readonly runs?: (
+    taskId: string,
+    query?: SchedulePageRunQuery,
+  ) => Promise<SchedulePageResult<SchedulePageRunPage>>;
+  /**
+   * Create one task from a typed `/schedule add` line.
+   *
+   * The line is parsed and validated by the engine client's one flag grammar on
+   * the host side, before anything is written; the page never re-states the flag
+   * set. Absent means this shell has no create surface.
+   */
+  readonly create?: (line: string) => Promise<SchedulePageCreateAnswer>;
   /** Show the run records for one task; settles an `unknown` trigger. */
   readonly openRunLog?: (taskId: string) => void;
 }

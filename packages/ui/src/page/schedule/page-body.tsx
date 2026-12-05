@@ -27,6 +27,15 @@
  * repeated trigger is a second run and a timeout cannot tell the reader which
  * happened.
  *
+ * ## Create and run history are reads of the same port
+ *
+ * The create form hands the host one typed `/schedule add` line and draws what
+ * the host's grammar answers; the page never parses a flag and a refused line
+ * never clears the draft. The run-history panel reads the engine's own log, which
+ * is the only read that settles an ambiguous trigger. Both ports are optional: a
+ * shell that wired neither draws the control disabled with its reason instead of
+ * a control that fails when pressed.
+ *
  * ## Reads do not reject
  *
  * Every injected action answers with a result union and may still throw; a throw
@@ -40,13 +49,16 @@ import { Alert, Button, Dialog, EmptyState, ErrorState, Skeleton } from "../../c
 import type { AlertTone } from "../../components/index.js";
 import { PageSurface } from "../PageSurface.js";
 import { createSchedulePageTranslate } from "./copy.js";
-import type { SchedulePageKey, SchedulePageTranslate } from "./copy.js";
+import { SCHEDULE_FAILURE_KEYS } from "./copy.js";
+import type { SchedulePageTranslate } from "./copy.js";
+import { ScheduleCreateForm } from "./create-form.js";
+import { ScheduleRunHistoryPanel } from "./run-history.js";
 import { ensureScheduleStyles } from "./styles.js";
 import { ScheduleTaskRow } from "./task-row.js";
 import type {
   SchedulePageActions,
+  SchedulePageCreateAnswer,
   SchedulePageFailure,
-  SchedulePageFailureCode,
   SchedulePageOperation,
   SchedulePageReadInput,
   SchedulePageResult,
@@ -57,17 +69,6 @@ import type {
 
 /** The default translator, so a host that has not wired a catalogue still renders. */
 const DEFAULT_TRANSLATE = createSchedulePageTranslate();
-
-/** The sentence that names each failure branch. */
-const FAILURE_KEYS: Record<SchedulePageFailureCode, SchedulePageKey> = {
-  "invalid-input": "page.schedule.failure.invalid",
-  "not-found": "page.schedule.failure.notFound",
-  refused: "page.schedule.failure.refused",
-  unsupported: "page.schedule.failure.unsupported",
-  unavailable: "page.schedule.failure.unavailable",
-  timeout: "page.schedule.failure.timeout",
-  "malformed-reply": "page.schedule.failure.malformed",
-};
 
 /** What an injected action that threw is reported as: it was never delivered. */
 const THREW: SchedulePageFailure = {
@@ -115,6 +116,13 @@ export interface SchedulePageBodyProps {
    * background wants.
    */
   readonly autoLoad?: boolean;
+  /**
+   * One complete `/schedule add` line to show as the create form's example.
+   *
+   * Supplied by the host so the sample is the host's grammar and not a second
+   * copy of the flag set inside the page; absent means no example is drawn.
+   */
+  readonly createExample?: string;
 }
 
 /**
@@ -160,7 +168,7 @@ async function settle<T>(
 function failureNotice(failure: SchedulePageFailure, t: SchedulePageTranslate): Notice {
   return {
     tone: "danger",
-    text: t(FAILURE_KEYS[failure.code]),
+    text: t(SCHEDULE_FAILURE_KEYS[failure.code]),
     detail: failure.engineText ?? failure.message,
   };
 }
@@ -236,6 +244,7 @@ export function SchedulePageBody({
   t = DEFAULT_TRANSLATE,
   scope,
   autoLoad = true,
+  createExample,
 }: SchedulePageBodyProps): ReactElement {
   ensureScheduleStyles();
 
@@ -248,6 +257,8 @@ export function SchedulePageBody({
   );
   const [notice, setNotice] = useState<Notice | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [historyId, setHistoryId] = useState<string | null>(null);
 
   /**
    * The tasks with a write in flight.
@@ -531,13 +542,70 @@ export function SchedulePageBody({
   };
 
   /**
-   * Open the run records for one task, when the host wired that entry.
+   * Open the run records for one task.
    *
-   * @param task the row whose run is unknown
+   * A host that wired its own run-records entry gets that entry: it may be a
+   * whole page, and replacing it with this panel would be the page deciding
+   * after the fact. Without one, the page draws the runs it can read itself --
+   * which is what settles an `unknown` trigger with the engine's own entries. A
+   * host that wired neither draws the control disabled with the reason.
+   *
+   * @param task the row whose runs are asked for
    */
   const openRunLog = (task: SchedulePageTask): void => {
-    actions.openRunLog?.(task.id);
+    if (actions.openRunLog !== undefined) {
+      actions.openRunLog(task.id);
+      return;
+    }
+
+    if (actions.runs !== undefined) {
+      setHistoryId(task.id);
+    }
   };
+
+  /**
+   * Draw the create form's success and re-read the list.
+   *
+   * A receipt that carried the task proves which one was created; a receipt
+   * without one does not, and the page says so instead of looking the task up by
+   * name -- two tasks may share a name, and picking one of them would be a guess.
+   * Either way the list is re-read, so the row the reader sees next is the
+   * engine's answer rather than a copy this page assembled.
+   *
+   * @param answer the create answer the host confirmed
+   */
+  const created = (
+    answer: Extract<SchedulePageCreateAnswer, { readonly state: "created" }>,
+  ): void => {
+    setCreating(false);
+
+    const name = answer.name;
+
+    setNotice(
+      name === null
+        ? {
+            tone: "warning",
+            text: t("page.schedule.create.unconfirmed"),
+            detail: answer.receipt.warning,
+          }
+        : {
+            tone: "success",
+            text: t("page.schedule.create.done", { name }),
+            detail: answer.receipt.warning,
+          },
+    );
+
+    if (answer.receipt.task !== null) {
+      adoptTask(answer.receipt.task);
+    }
+
+    void load();
+  };
+
+  const historyTask =
+    read.state === "ready" && historyId !== null
+      ? (read.tasks.find((task) => task.id === historyId) ?? null)
+      : null;
 
   const confirming =
     read.state === "ready" && confirmId !== null
@@ -608,6 +676,22 @@ export function SchedulePageBody({
       scroll="surface"
       toolbar={
         <div className="hz-schedule__toolbar">
+          <Button
+            variant="secondary"
+            size="sm"
+            iconLeft="add"
+            disabled={actions.create === undefined}
+            title={
+              actions.create === undefined
+                ? t("page.schedule.note.notWired", { action: t("page.schedule.action.create") })
+                : undefined
+            }
+            onClick={() => {
+              setCreating(true);
+            }}
+          >
+            {t("page.schedule.action.create")}
+          </Button>
           <Button
             variant="secondary"
             size="sm"
@@ -726,6 +810,29 @@ export function SchedulePageBody({
         >
           <p className="hz-schedule__notice">{t("page.schedule.delete.body")}</p>
         </Dialog>
+
+        {creating && actions.create !== undefined ? (
+          <ScheduleCreateForm
+            t={t}
+            create={actions.create}
+            onCreated={created}
+            onCancel={() => {
+              setCreating(false);
+            }}
+            {...(createExample === undefined ? {} : { example: createExample })}
+          />
+        ) : null}
+
+        {historyTask !== null && actions.runs !== undefined ? (
+          <ScheduleRunHistoryPanel
+            task={historyTask}
+            t={t}
+            runs={actions.runs}
+            onClose={() => {
+              setHistoryId(null);
+            }}
+          />
+        ) : null}
       </div>
     </PageSurface>
   );
