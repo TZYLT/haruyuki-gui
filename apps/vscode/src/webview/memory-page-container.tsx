@@ -93,6 +93,7 @@ import {
 } from "@haruyuki/ui";
 
 import { webviewApi } from "./bridge.js";
+import { useMemoryLifecycleChannel } from "./memory-lifecycle-channel.js";
 
 /* ------------------------------------------------------------------------- */
 /* The messages this document speaks                                         */
@@ -598,6 +599,24 @@ export function MemoryPageContainer({ t, port }: MemoryPageContainerProps): Reac
 
   const [view, setView] = useState<MemoryPageView>(INITIAL_VIEW);
 
+  // The store-lifecycle verbs ride the same panel channel under their own message
+  // kind. A scope this panel has not been told yet has no store to act on, so the
+  // channel is handed `null` and the page draws no lifecycle section.
+  const lifecyclePort = useMemo(
+    () => ({
+      post: (message: unknown): void => {
+        channel.post(message as MemoryPageRequestMessage);
+      },
+      subscribe: (listener: (message: unknown) => void): (() => void) =>
+        channel.subscribe(listener),
+    }),
+    [channel],
+  );
+  const lifecycle = useMemoryLifecycleChannel({
+    port: lifecyclePort,
+    scope: view.scope,
+  });
+
   /** The view the async paths read, so a callback sees the committed state. */
   const viewRef = useRef(view);
 
@@ -940,6 +959,12 @@ export function MemoryPageContainer({ t, port }: MemoryPageContainerProps): Reac
     readings: view.readings,
     t,
     actions,
+    // The store-lifecycle verbs exist only once the host stated a scope; the
+    // page draws its section only then. This build's panel mounts every verb
+    // except a reset, which needs a host-owned backup directory it is not
+    // handed — so no reset control is drawn rather than a disabled one.
+    ...(lifecycle.actions === undefined ? {} : { lifecycle: lifecycle.actions }),
+    lifecycleFacts: lifecycle.facts,
   };
 
   return <MemoryPage injection={injection} />;

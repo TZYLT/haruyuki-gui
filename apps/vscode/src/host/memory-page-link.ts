@@ -90,6 +90,7 @@ import type {
 } from "@haruyuki/ui";
 
 import type { TrustedBinding } from "./command-path.js";
+import { answerMemoryLifecycleRequest } from "./memory-lifecycle-link.js";
 
 /* ------------------------------------------------------------------------- */
 /* What the document posts                                                   */
@@ -797,6 +798,22 @@ export function createMemoryPageLink(deps: MemoryPageLinkDeps): MemoryPageLink {
   return {
     receive(raw: unknown): void {
       if (closed) return;
+
+      // The store-lifecycle direction owns its own message kind. It is asked
+      // first so a lifecycle message is never read as a file request; a message
+      // it does not own is answered `false` and falls through unchanged.
+      if (
+        answerMemoryLifecycleRequest(raw, {
+          post: (message) => {
+            post(message as MemoryPageAnswer | MemoryPageBindingMessage);
+          },
+          binding: deps.binding,
+          sendFor: (binding) => createSender(deps.invoke, binding),
+          log: deps.log,
+        })
+      ) {
+        return;
+      }
 
       const request = readRequest(raw);
 
