@@ -81,6 +81,7 @@ const editor = {
 };
 
 vi.mock("../host/maintenance-command-wiring.js", { spy: true });
+vi.mock("../host/panel-command-chain.js", { spy: true });
 
 vi.mock("vscode", () => {
   class TreeItem {
@@ -274,6 +275,7 @@ vi.mock("vscode", () => {
 
 import * as extension from "../extension.js";
 import { createMaintenanceCommandWiring } from "../host/maintenance-command-wiring.js";
+import { createPanelCommandChain } from "../host/panel-command-chain.js";
 import { workspacePageEntries } from "../host/workspace-commands.js";
 
 /** A `context` as far as the extension reads it. */
@@ -486,6 +488,31 @@ describe("extension entry: activation", () => {
     // their own owners instead of being answered twice.
     expect(maintenance?.handles("agent describe")).toBe(false);
     expect(maintenance?.handles("session rename")).toBe(false);
+  });
+
+  it("registers the dream and schedule owners in the panel command chain", () => {
+    extension.activate(context() as never);
+
+    // The action table carries a row for every dream and schedule word, and each
+    // row names its owner. A build that declared the rows but registered no owner
+    // would answer every one of them with the composer's unknown refusal, so the
+    // chain is asked the two paths a reader would type first.
+    const chain = vi.mocked(createPanelCommandChain).mock.results.at(-1)?.value;
+
+    expect(chain?.handles("dream status")).toBe(true);
+    expect(chain?.handles("schedule list")).toBe(true);
+
+    const deps = vi.mocked(createPanelCommandChain).mock.calls.at(-1)?.[0];
+    const owners = deps?.owners ?? [];
+    const dream = owners.find((entry) => entry.owner === "dream")?.current();
+    const schedule = owners.find((entry) => entry.owner === "schedule")?.current();
+
+    // Each reader answers with its own dispatcher, so the words this chain routes
+    // are the ones that owner carries -- and neither domain answers the other's.
+    expect(dream?.handles("dream status")).toBe(true);
+    expect(dream?.handles("schedule list")).toBe(false);
+    expect(schedule?.handles("schedule list")).toBe(true);
+    expect(schedule?.handles("dream status")).toBe(false);
   });
 
   it("registers the two record paths and the two native acts", () => {

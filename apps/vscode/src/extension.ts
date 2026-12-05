@@ -35,6 +35,7 @@ import { installVSCodeAutostart } from "./host/autostart-wiring.js";
 import { createController, type ControllerEditor } from "./host/controller.js";
 import { createConversationTree } from "./host/conversation-tree.js";
 import { registerDomainCommands } from "./host/domain-commands.js";
+import { createDreamCommandOwner } from "./host/dream-command-dispatch.js";
 import { createDreamCommand } from "./host/dream-command.js";
 import { createVSCodeEngineSettings } from "./host/engine-source.js";
 import { createFeedbackCommandOwner } from "./host/feedback-command-owner.js";
@@ -49,6 +50,7 @@ import {
   type MaintenanceCommandWiring,
 } from "./host/maintenance-command-wiring.js";
 import { createRecordsEntry, type RecordsEntry } from "./host/maintenance-records-entry.js";
+import { createMaintenanceRefresh } from "./host/maintenance-refresh.js";
 import { createPanelCommandChain } from "./host/panel-command-chain.js";
 import { createPanelHost, type PanelLinkFactory, type PanelTitles } from "./host/panel.js";
 import {
@@ -56,6 +58,7 @@ import {
   type RecallCommandDispatch,
 } from "./host/recall-command-dispatch.js";
 import { createPanelActionEditor } from "./host/panel-action-editor.js";
+import { createScheduleCommandOwner } from "./host/schedule-command-dispatch.js";
 import { createSearchCommand } from "./host/search-command.js";
 import { createStatusBar, type StatusBar } from "./host/status.js";
 import { createTopicCommandOwner } from "./host/topic-command-wiring.js";
@@ -633,13 +636,16 @@ export function activate(context: vscode.ExtensionContext): void {
   shellLog = log;
   log.event("EXTENSION_ACTIVATED", { appVersion: APP_VERSION });
 
+  // The diagnostic sink every wiring's log half receives; the handle is not a call.
+  const report = (code: string, fields?: Record<string, unknown>) => log.event(code, fields);
+
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   const status = createStatusBar({
     item,
     // The editor's own language, not the panel's: the item is drawn in the
     // editor's chrome, so it has to speak what the rest of that chrome speaks.
     locale: vscode.env.language,
-    log: (code, fields) => log.event(code, fields),
+    log: report,
   });
 
   statusBar = status;
@@ -683,7 +689,7 @@ export function activate(context: vscode.ExtensionContext): void {
         // The tab and the picker row name one page the same way; the sentences
         // are the shared catalogue's, not literals in this file.
         titles: panelTitles(vscode.env.language),
-        log: (code, fields) => log.event(code, fields),
+        log: report,
         createLink: link,
       }),
     // The child and its token directory reach `deactivate` through the one seam
@@ -733,7 +739,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const firstConversation = createWorkspaceFirstConversation({
     selection: workspace.scopes.selection,
     runtime: controller.workspace,
-    log: (code, fields) => log.event(code, fields),
+    log: report,
   });
   const commands = createWorkspaceCommands({
     locale: vscode.env.language,
@@ -828,7 +834,7 @@ export function activate(context: vscode.ExtensionContext): void {
     scopes: workspace.scopes,
     commands,
     locale: vscode.env.language,
-    log: (code, fields) => log.event(code, fields),
+    log: report,
   });
   sessionPanelDispatch = createSessionPanelDispatch(sessionDispatcher, controller.workspace);
 
@@ -862,7 +868,7 @@ export function activate(context: vscode.ExtensionContext): void {
         log.failure("AGENT_COMMAND_REFRESH_FAILED", error);
       });
     },
-    log: (code, fields) => log.event(code, fields),
+    log: report,
   });
 
   // The maintenance verbs are the third path owner. They read the same live
@@ -880,23 +886,13 @@ export function activate(context: vscode.ExtensionContext): void {
     confirm: confirmMaintenanceRecompile,
     confirmStop: confirmMaintenanceStop,
     openRecords: (agentId, conversationId) => settingsRecordsEntry.open(agentId, conversationId),
-    // Doctor's answer is the injected turn the conversation feed already draws;
-    // re-reading the shell's own lists is how a surface holding them sees a row
-    // that moved. It never fabricates a message.
-    refresh: () => {
-      void workspace.scopes.selection.refresh().catch((error: unknown) => {
-        log.failure("MAINTENANCE_COMMAND_REFRESH_FAILED", error);
-      });
-      void workspace.scopes.navigation.refresh().catch((error: unknown) => {
-        log.failure("MAINTENANCE_COMMAND_REFRESH_FAILED", error);
-      });
-    },
-    log: (code, fields) => log.event(code, fields),
+    refresh: createMaintenanceRefresh({ scopes: workspace.scopes, log }),
+    log: report,
   });
 
   recallCommandDispatch = createRecallCommandDispatch({
     source: controller.workspace,
-    log: (code, fields) => log.event(code, fields),
+    log: report,
   });
   const topicCommand = createTopicCommandOwner({ source: controller.workspace });
 
@@ -910,6 +906,8 @@ export function activate(context: vscode.ExtensionContext): void {
       { owner: "recall", current: () => recallCommandDispatch },
       topicCommand,
       createFeedbackCommandOwner({ source: controller.workspace, context, log }),
+      createDreamCommandOwner({ source: controller.workspace, log: report }),
+      createScheduleCommandOwner({ source: controller.workspace, log: report }),
     ],
   });
 
@@ -922,7 +920,7 @@ export function activate(context: vscode.ExtensionContext): void {
     onConnectionChanged: controller.workspace.onConnectionChanged,
     searchReasonKey: PAGE_UNAVAILABLE_REASONS.search.reasonKey,
     live: workspace.live,
-    log: (code, fields) => log.event(code, fields),
+    log: report,
   });
   const treeCommands = createConversationTreeCommands({
     tree,
@@ -933,7 +931,7 @@ export function activate(context: vscode.ExtensionContext): void {
     onConversationUnavailable: (scope, detail) => {
       controller.panelHost().invalidateConversation?.(scope, detail);
     },
-    log: (code, fields) => log.event(code, fields),
+    log: report,
   });
   context.subscriptions.push(
     channel,
