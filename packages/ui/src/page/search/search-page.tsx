@@ -36,15 +36,17 @@
  * those rows and prints the filtered and unattributed counts beside them, so a
  * result the host hid does not become a result that never existed.
  *
- * ## Keyboard and focus
+ * ## Keyboard, pointer and focus
  *
  * The field has a real `<label>`; Enter submits the form; a failed search never
  * clears what was typed, so the reader can correct the query instead of retyping
  * it. The results region is always a Tab stop, named by the injected catalogue.
- * When the host injects an opener, each result row is a second kind of Tab stop:
- * Enter or Space on a focused row hands its hit -- triple untouched -- to that
- * opener. Without an opener there are no per-row stops and no open hint, because
- * a row that offers an action nothing can perform is a lie told in focus order.
+ * When the host injects an opener, each result row is a second kind of Tab stop
+ * and answers a pointer press with the same activation: Enter or Space on a
+ * focused row, and one click on the row, hand its hit -- triple untouched -- to
+ * that opener. Without an opener there are no per-row stops, no click handler
+ * and no open hint, because a row that offers an action nothing can perform is a
+ * lie told in focus order.
  * Text wraps instead of scrolling sideways, so a narrow window has one scroll
  * axis -- the page surface's -- and never a second one.
  */
@@ -195,6 +197,13 @@ function SearchResults({
                       ? {}
                       : {
                           tabIndex: 0,
+                          // A pointer press is the same activation as Enter: one
+                          // call to the same opener, no second focus side effect
+                          // (the row is already focusable and the browser focuses
+                          // it as part of the click).
+                          onClick: () => {
+                            onOpenHit(hit);
+                          },
                           onKeyDown: (event: KeyboardEvent<HTMLLIElement>) =>
                             activateHitOnKey(event, hit, onOpenHit),
                         })}
