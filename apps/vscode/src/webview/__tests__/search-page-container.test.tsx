@@ -18,6 +18,8 @@
  *   unauthorized widening is clamped before it leaves the page;
  * - a failure offers the body's retry, which repeats the same query under a new
  *   id;
+ * - activating a row posts one open with its triple untouched, and the host's
+ *   failed answer is drawn under the id the open named;
  * - the definition the panel registers mounts the container on the panel's own
  *   channel, which is the path every real document takes.
  *
@@ -38,8 +40,8 @@ import {
   SearchPageContainer,
   searchPageRequestMessage,
   withSearchPageContainer,
+  type SearchPageOutboundMessage,
   type SearchPagePort,
-  type SearchPageRequestMessage,
 } from "../search-page-container.js";
 
 /** The translator every case asserts through, so copy is read from the catalogue. */
@@ -49,7 +51,7 @@ const t = createTranslator("en");
 interface RecordingPort {
   readonly port: SearchPagePort;
   /** Every message this document posted, in order. */
-  readonly posted: SearchPageRequestMessage[];
+  readonly posted: SearchPageOutboundMessage[];
   /** Deliver one host message into the document. */
   deliver(message: unknown): void;
 }
@@ -60,13 +62,13 @@ interface RecordingPort {
  * @returns the channel and the two halves a case uses
  */
 function recordingPort(): RecordingPort {
-  const posted: SearchPageRequestMessage[] = [];
+  const posted: SearchPageOutboundMessage[] = [];
   let listener: ((message: unknown) => void) | null = null;
 
   return {
     posted,
     port: {
-      post(message: SearchPageRequestMessage): void {
+      post(message: SearchPageOutboundMessage): void {
         posted.push(message);
       },
       subscribe(next: (message: unknown) => void): () => void {
@@ -108,6 +110,35 @@ function hit(snippet: string, messageId = "msg-1"): unknown {
 async function submit(user: ReturnType<typeof userEvent.setup>, query: string): Promise<void> {
   await user.type(screen.getByRole("searchbox", { name: t("page.search.label") }), query);
   await user.click(screen.getByRole("button", { name: t("page.search.submit") }));
+}
+
+/**
+ * Draw one result and activate its row with Enter, as a reader does.
+ *
+ * @param user the user session driving the page
+ * @param channel the channel the page posts through
+ * @returns the id the open was posted under
+ */
+async function openFirstResult(
+  user: ReturnType<typeof userEvent.setup>,
+  channel: RecordingPort,
+): Promise<string> {
+  await submit(user, "needle");
+
+  act(() => {
+    channel.deliver({
+      kind: "search.page.result",
+      requestId: channel.posted[0]?.requestId ?? "",
+      reading: reading([hit("the needle in the haystack")]),
+    });
+  });
+
+  const row = screen.getByText("the needle in the haystack").closest("li");
+
+  row?.focus();
+  await user.keyboard("{Enter}");
+
+  return channel.posted[1]?.requestId ?? "";
 }
 
 afterEach(() => {
@@ -393,7 +424,7 @@ describe("widening the search", () => {
     expect(document.querySelector('[data-all-agents="false"]')).not.toBeNull();
 
     await submit(user, "needle");
-    expect(narrow.posted[0]?.allAgents).toBe(false);
+    expect(narrow.posted[0]).toMatchObject({ kind: "search.page.request", allAgents: false });
 
     first.unmount();
 
@@ -406,7 +437,7 @@ describe("widening the search", () => {
     expect(document.querySelector('[data-all-agents="true"]')).not.toBeNull();
 
     await submit(user, "needle");
-    expect(wide.posted[0]?.allAgents).toBe(true);
+    expect(wide.posted[0]).toMatchObject({ kind: "search.page.request", allAgents: true });
   });
 
   it("clamps a widening this document was not authorized for", () => {
@@ -426,6 +457,106 @@ describe("widening the search", () => {
     expect(
       searchPageRequestMessage("request-1", { query: "needle", allAgents: false }, true).allAgents,
     ).toBe(false);
+  });
+});
+
+describe("opening a result", () => {
+  it("posts one open with the row's triple untouched when Enter activates it", async () => {
+    const user = userEvent.setup();
+    const channel = recordingPort();
+
+    render(<SearchPageContainer t={t} port={channel.port} />);
+
+    const openId = await openFirstResult(user, channel);
+
+    // The row is drawn as a control only because a channel can carry the open.
+    expect(screen.getByText(t("page.search.openHint"))).toBeDefined();
+    expect(channel.posted).toHaveLength(2);
+    expect(channel.posted[1]).toEqual({
+      kind: "search.page.open",
+      requestId: expect.any(String),
+      agentId: "agent-a",
+      conversationId: "conv-1",
+      messageId: "msg-1",
+    });
+    expect(openId).not.toBe("");
+  });
+
+  it("draws the host's failed open under the id the open named", async () => {
+    const user = userEvent.setup();
+    const channel = recordingPort();
+    const sentence = "This build cannot open a search result yet.";
+
+    render(<SearchPageContainer t={t} port={channel.port} />);
+
+    const openId = await openFirstResult(user, channel);
+
+    act(() => {
+      channel.deliver({
+        kind: "search.page.failed",
+        requestId: openId,
+        reason: "error",
+        message: sentence,
+      });
+    });
+
+    expect(screen.getByText(t("page.search.errorTitle"))).toBeDefined();
+    expect(screen.getByText(sentence)).toBeDefined();
+    expect(screen.queryByText("the needle in the haystack")).toBeNull();
+    // Retrying a search would not reopen the row, so no retry is offered.
+    expect(screen.queryByRole("button", { name: t("page.error.retry") })).toBeNull();
+  });
+
+  it("leaves the page alone when a failure names no request id", async () => {
+    const user = userEvent.setup();
+    const channel = recordingPort();
+
+    render(<SearchPageContainer t={t} port={channel.port} />);
+
+    await openFirstResult(user, channel);
+
+    act(() => {
+      // The host logs an open it cannot answer instead of inventing an id; a
+      // page that matched it anyway would have to guess which click failed.
+      channel.deliver({
+        kind: "search.page.failed",
+        reason: "error",
+        message: "This build cannot open a search result yet.",
+      });
+    });
+
+    expect(screen.getByText("the needle in the haystack")).toBeDefined();
+    expect(screen.queryByText(t("page.search.errorTitle"))).toBeNull();
+  });
+
+  it("offers no open when the page has no host to send it to", async () => {
+    const user = userEvent.setup();
+
+    // No port and no editor handle: the panel's own channel posts into nothing,
+    // so a row that announced an open would be a control that does nothing.
+    render(<SearchPageContainer t={t} />);
+    await submit(user, "needle");
+
+    act(() => {
+      globalThis.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            kind: "search.page.result",
+            // The first page-local request id; this case has no channel to
+            // record the value from.
+            requestId: "search-1",
+            reading: reading([hit("the needle in the haystack")]),
+          },
+        }),
+      );
+    });
+
+    expect(screen.getByText("the needle in the haystack")).toBeDefined();
+    expect(screen.queryByText(t("page.search.openHint"))).toBeNull();
+
+    const row = screen.getByText("the needle in the haystack").closest("li");
+
+    expect(row?.getAttribute("tabindex")).toBeNull();
   });
 });
 

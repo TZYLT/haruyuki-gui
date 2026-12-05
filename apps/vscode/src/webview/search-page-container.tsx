@@ -7,9 +7,9 @@
  * and owns no transport: it hands a query to whoever mounted it and draws the
  * state it is given. This module is that owner inside a panel document. It holds
  * the state machine -- idle, waiting for one answer, results, failed -- posts one
- * request per search, and turns the host's answer into the state the body draws.
- * Retrying is the same request again under a new id, so the page's failed arm can
- * offer the one control it draws.
+ * request per search and one open per activated row, and turns the host's answer
+ * into the state the body draws. Retrying is the same request again under a new
+ * id, so the page's failed arm can offer the one control it draws.
  *
  * ## What it refuses to own
  *
@@ -40,6 +40,18 @@
  * the answer's reason is kept as four values even though the body has two
  * headings: the distinction survives in the sentence, and a comment here is the
  * only place allowed to say so.
+ *
+ * ## Opening a result is the same channel's second question
+ *
+ * A row the body draws a focus stop for is a control, so activating one posts
+ * `search.page.open` with the row's triple untouched and a page-local id. That
+ * id is what makes the host's failure drawable: the host answers a failed open
+ * in the failed arm this page already owns, under the id the open named, and a
+ * receipt whose id this page is not waiting on is dropped like a late search
+ * answer. An open is offered only while a host handle exists -- a supplied
+ * channel counts, the panel's own channel counts once the editor installed its
+ * handle -- because a plain browser has nowhere to send one, and the body draws
+ * no hint for a control that can do nothing.
  *
  * ## Widening is stated, never inferred
  *
@@ -97,6 +109,31 @@ export interface SearchPageRequestMessage {
   readonly allAgents: boolean;
 }
 
+/**
+ * Webview to host: open one result the reader activated.
+ *
+ * The triple is the row's own identifiers, forwarded untouched so the host can
+ * place the message exactly as the engine reported it. The request id is
+ * optional on the wire because an open is an action and not a reading: a host
+ * that can honour it answers nothing, and the host this page talks to logs an
+ * open that names no id. This document always sends one, because that id is how
+ * a failed open reaches the failed arm below.
+ */
+export interface SearchPageOpenMessage {
+  readonly kind: "search.page.open";
+  /** This document's id for the open, so a failure can be matched. */
+  readonly requestId?: string;
+  /** The agent the row's message belongs to. */
+  readonly agentId: string;
+  /** The conversation inside that agent. */
+  readonly conversationId: string;
+  /** The message the row showed. */
+  readonly messageId: string;
+}
+
+/** Every message this document posts, as one closed union. */
+export type SearchPageOutboundMessage = SearchPageRequestMessage | SearchPageOpenMessage;
+
 /** Host to webview: a finished search, already narrowed and text-extracted. */
 export interface SearchPageResultMessage {
   readonly kind: "search.page.result";
@@ -123,8 +160,8 @@ export type SearchPageAnswerMessage = SearchPageResultMessage | SearchPageFailed
 
 /** The panel channel this page needs: one send, one subscription. */
 export interface SearchPagePort {
-  /** Hand one request to the extension host. */
-  post(message: SearchPageRequestMessage): void;
+  /** Hand one search request or one open to the extension host. */
+  post(message: SearchPageOutboundMessage): void;
   /**
    * Listen for answers.
    *
@@ -148,7 +185,7 @@ export interface SearchPagePort {
  */
 export function createWebviewSearchPagePort(): SearchPagePort {
   return {
-    post(message: SearchPageRequestMessage): void {
+    post(message: SearchPageOutboundMessage): void {
       webviewApi()?.postMessage(message);
     },
     subscribe(listener: (message: unknown) => void): () => void {
@@ -345,6 +382,9 @@ export function searchPageRequestMessage(
 /** The prefix every request id this document mints begins with. */
 const SEARCH_REQUEST_ID_PREFIX = "search";
 
+/** The prefix every open id this document mints begins with. */
+const SEARCH_OPEN_ID_PREFIX = "open";
+
 /** What the page holds between one answer and the next. */
 interface SearchPageView {
   /** The state the body draws. */
@@ -367,17 +407,10 @@ export interface SearchPageContainerProps {
    * The channel to use, when a document or a test supplies its own.
    *
    * Omitted means the panel's own channel, which is what every real mount uses.
+   * A supplied channel is also what makes the page offer its rows as controls:
+   * an open posted into a channel that goes nowhere would be a dead control.
    */
   readonly port?: SearchPagePort;
-  /**
-   * Open the conversation one result belongs to.
-   *
-   * Omitted means this document has nowhere to send an open: the body then
-   * draws no per-row focus stop and no open hint. The hit arrives with its
-   * triple untouched, so whatever answers it navigates by the identifiers the
-   * engine reported.
-   */
-  readonly onOpenHit?: (hit: SearchPageHit) => void;
 }
 
 /**
@@ -390,17 +423,32 @@ export function SearchPageContainer({
   t,
   allAgents = false,
   port,
-  onOpenHit,
 }: SearchPageContainerProps): ReactElement {
   const channel = useMemo<SearchPagePort>(() => port ?? createWebviewSearchPagePort(), [port]);
+
+  /**
+   * Whether this document has a host to answer an open.
+   *
+   * A supplied channel is a host by definition. The panel's own channel is one
+   * only once the editor installed its handle; in a plain browser it posts into
+   * nothing, and a row that announces an action nothing can perform is worse
+   * than a row that announces nothing.
+   */
+  const canOpen = useMemo<boolean>(() => port !== undefined || webviewApi() !== null, [port]);
 
   const [view, setView] = useState<SearchPageView>({ state: { kind: "idle" }, retry: null });
 
   /** The request the page is waiting for, so a stale answer can be dropped. */
   const asked = useRef<string | null>(null);
 
+  /** The open the page is waiting on, so a stale receipt can be dropped. */
+  const opened = useRef<string | null>(null);
+
   /** The sequence the next request id is taken from; page-local is enough. */
   const sequence = useRef(0);
+
+  /** The sequence the next open id is taken from; page-local is enough. */
+  const openSequence = useRef(0);
 
   /**
    * Post one search and wait for its answer.
@@ -416,11 +464,42 @@ export function SearchPageContainer({
 
       asked.current = requestId;
 
+      // A pending open belongs to the results the reader has just left behind,
+      // so a receipt for it must not paint over the wait for this query.
+      opened.current = null;
+
       setView({ state: { kind: "loading", query }, retry: { query, allAgents: widen } });
 
       channel.post(searchPageRequestMessage(requestId, { query, allAgents: widen }, allAgents));
     },
     [allAgents, channel],
+  );
+
+  /**
+   * Ask the host to open one result row.
+   *
+   * The row's triple travels untouched and in the engine's own identifiers; the
+   * id names this click so the host's failure can reach the failed arm below.
+   *
+   * @param hit the row the reader activated
+   */
+  const open = useCallback(
+    (hit: SearchPageHit): void => {
+      openSequence.current += 1;
+
+      const requestId = `${SEARCH_OPEN_ID_PREFIX}-${String(openSequence.current)}`;
+
+      opened.current = requestId;
+
+      channel.post({
+        kind: "search.page.open",
+        requestId,
+        agentId: hit.agentId,
+        conversationId: hit.conversationId,
+        messageId: hit.messageId,
+      });
+    },
+    [channel],
   );
 
   useEffect(
@@ -429,30 +508,50 @@ export function SearchPageContainer({
         const answer = readSearchPageAnswer(raw);
 
         if (answer === null) return;
-        if (answer.requestId !== asked.current) return;
 
-        // The answer is being applied, so a second copy of it is not news either.
-        asked.current = null;
+        if (answer.requestId === asked.current) {
+          // The answer is being applied, so a second copy of it is not news either.
+          asked.current = null;
 
-        if (answer.kind === "search.page.result") {
-          setView({ state: { kind: "results", reading: answer.reading }, retry: null });
+          if (answer.kind === "search.page.result") {
+            setView({ state: { kind: "results", reading: answer.reading }, retry: null });
+
+            return;
+          }
+
+          setView((current) => ({
+            state: {
+              kind: "failed",
+              failure: {
+                // Only an engine-written refusal gets the refusal heading; a
+                // timeout and a closed channel are the other heading, told apart
+                // by the host's sentence the page prints below it.
+                kind: answer.reason === "refused" ? "refused" : "error",
+                message: answer.message,
+              },
+            },
+            retry: current.retry,
+          }));
 
           return;
         }
 
-        setView((current) => ({
+        // An open produces an answer only when it failed, and that answer names
+        // the open's id. A failure for any other id is not news about the click
+        // on screen, so it is dropped like a late search answer.
+        if (answer.kind !== "search.page.failed" || answer.requestId !== opened.current) return;
+
+        opened.current = null;
+
+        setView({
           state: {
             kind: "failed",
-            failure: {
-              // Only an engine-written refusal gets the refusal heading; a
-              // timeout and a closed channel are the other heading, told apart
-              // by the host's sentence the page prints below it.
-              kind: answer.reason === "refused" ? "refused" : "error",
-              message: answer.message,
-            },
+            failure: { kind: "error", message: answer.message },
           },
-          retry: current.retry,
-        }));
+          // Retrying the search would not reopen the row, so this failure has
+          // no retry to offer.
+          retry: null,
+        });
       }),
     [channel],
   );
@@ -485,7 +584,7 @@ export function SearchPageContainer({
       // Spread rather than pass `undefined`: `exactOptionalPropertyTypes`
       // distinguishes "no retry" from "a retry whose value is undefined".
       {...(onRetry === undefined ? {} : { onRetry })}
-      {...(onOpenHit === undefined ? {} : { onOpenHit })}
+      {...(canOpen ? { onOpenHit: open } : {})}
     />
   );
 }
