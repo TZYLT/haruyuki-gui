@@ -366,23 +366,36 @@ describe("extension entry: activation", () => {
     );
   });
 
-  it("localises every unavailable workspace entry and keeps its reason distinct", () => {
+  it("offers the two declared pages as entries a reader can open", () => {
+    for (const id of ["search", "schedule"] as const) {
+      const entry = workspacePageEntries().find((candidate) => candidate.id === id);
+
+      expect(entry?.availability.status, id).toBe("available");
+
+      if (entry === undefined || !("command" in entry)) {
+        throw new Error(`the ${id} entry is not openable in this build`);
+      }
+
+      // A click runs the page command by id, like a context row does: the entry
+      // itself is not a second opener, it is a name for the one the palette uses.
+      expect(entry.command).toEqual({ command: "haruyuki.openPage", arguments: [id] });
+    }
+  });
+
+  it("localises the workspace entry this build keeps without a body", () => {
     const t = createTranslator("zh-cn");
-    const expected = [
-      [t("page.search.title"), t("page.search.unavailable")],
-      [t("page.schedule.title"), t("page.schedule.unavailable")],
-      [t("page.memory.title"), t("page.memory.unavailable")],
-    ];
-    const unavailable = workspacePageEntries().filter(
-      (entry) => entry.availability.status === "unavailable",
-    );
-    expect(
-      unavailable.map((entry) => {
-        if (entry.availability.status !== "unavailable") return [];
-        return [t(entry.titleKey as MessageKey), t(entry.availability.reasonKey as MessageKey)];
-      }),
-    ).toEqual(expected);
-    expect(new Set(expected.map(([, reason]) => reason)).size).toBe(3);
+    const memory = workspacePageEntries().find((entry) => entry.id === "memory");
+
+    expect(memory?.availability.status).toBe("unavailable");
+
+    if (memory === undefined || memory.availability.status !== "unavailable") {
+      throw new Error("the memory entry must stay the one this build cannot open");
+    }
+
+    // The reason stays distinct rather than reusing another entry's sentence: a
+    // reader told "the wrong feature is missing" goes looking in the wrong place.
+    expect(t(memory.titleKey as MessageKey)).toBe(t("page.memory.title"));
+    expect(t(memory.availability.reasonKey as MessageKey)).toBe(t("page.memory.unavailable"));
   });
 
   it("opens a page a document asked for, at the place its params name", async () => {

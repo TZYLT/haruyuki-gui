@@ -68,7 +68,11 @@ import {
   COMMAND_OPEN_SETTINGS,
   COMMAND_RECONNECT,
 } from "../shared/channels.js";
-import { CONTEXT_PAGE_DECLARATION } from "../shared/panel-pages.js";
+import {
+  CONTEXT_PAGE_DECLARATION,
+  SCHEDULE_PAGE_DECLARATION,
+  SEARCH_PAGE_DECLARATION,
+} from "../shared/panel-pages.js";
 import { APP_VERSION } from "../shared/version.js";
 import type {
   WorkspaceSidebarEntryAvailability,
@@ -100,10 +104,12 @@ type AvailableSidebarPageEntry = Extract<
 /**
  * The reasons the entries this build cannot draw carry.
  *
- * One object per feature, built once: the sidebar row, the page command's
- * refusal and the search offer past the conversation-row limit all read the same
- * `search` entry, so the sentence is translated from one catalogue key and no
- * surface can invent a second wording.
+ * One object per feature, built once. Search and scheduled tasks now open as
+ * statement pages, so their sidebar rows no longer carry a reason; the sentences
+ * are still what the conversation listing's search offer reads past its row
+ * limit, and what the page command refuses a memory row with. One object per
+ * feature is what stops two surfaces printing two sentences for one missing
+ * capability.
  */
 export const PAGE_UNAVAILABLE_REASONS = Object.freeze({
   search: Object.freeze({
@@ -164,10 +170,11 @@ export function pageUnavailableReason(pageId: string): UnavailableReason | undef
 /**
  * The entries the workspace draws.
  *
- * The header row is the conversation; the context page and the settings page are
- * drawable now. Search, scheduled tasks and memory are kept as entries so the
- * reader learns they are missing rather than not finding them at all, and every
- * one of them carries the reason object above instead of a sentence.
+ * The header row is the conversation; the context page, the settings page and the
+ * two declared pages are drawable now. Search and scheduled tasks open the shared
+ * statement page, which says what the feature is rather than inventing content;
+ * memory is the one entry this build keeps without a body, so it carries the
+ * reason object above instead of a sentence.
  */
 const WORKSPACE_PAGE_ENTRIES: readonly WorkspaceSidebarPageEntry[] = Object.freeze([
   {
@@ -186,22 +193,16 @@ const WORKSPACE_PAGE_ENTRIES: readonly WorkspaceSidebarPageEntry[] = Object.free
   },
   {
     id: "search",
-    titleKey: "page.search.title",
-    availability: {
-      status: "unavailable",
-      reasonKey: PAGE_UNAVAILABLE_REASONS.search.reasonKey,
-      reasonCode: PAGE_UNAVAILABLE_REASONS.search.code,
-    },
+    titleKey: SEARCH_PAGE_DECLARATION.titleKey,
+    availability: { status: "available" },
+    command: { command: COMMAND_OPEN_PAGE, arguments: [SEARCH_PAGE_DECLARATION.id] },
     kind: "page",
   },
   {
     id: "schedule",
-    titleKey: "page.schedule.title",
-    availability: {
-      status: "unavailable",
-      reasonKey: PAGE_UNAVAILABLE_REASONS.schedule.reasonKey,
-      reasonCode: PAGE_UNAVAILABLE_REASONS.schedule.code,
-    },
+    titleKey: SCHEDULE_PAGE_DECLARATION.titleKey,
+    availability: { status: "available" },
+    command: { command: COMMAND_OPEN_PAGE, arguments: [SCHEDULE_PAGE_DECLARATION.id] },
     kind: "page",
   },
   {

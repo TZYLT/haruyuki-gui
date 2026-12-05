@@ -48,6 +48,8 @@ import {
   conversationPage,
   createPageRegistry,
   patternsPage,
+  schedulePage,
+  searchPage,
   settingsPage,
   type PageDefinition,
   type PageRegistry,
@@ -110,6 +112,8 @@ const PANEL_PAGE_DEFINITIONS: Readonly<Record<PanelPageId, PageDefinition>> = {
   conversation: conversationPage,
   patterns: patternsPage,
   context: contextPage,
+  search: searchPage,
+  schedule: schedulePage,
 };
 
 /** The pages every build draws, in declaration order. */

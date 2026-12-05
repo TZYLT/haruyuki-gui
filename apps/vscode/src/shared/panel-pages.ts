@@ -52,17 +52,41 @@ export const CONTEXT_PAGE_DECLARATION = {
 } as const satisfies PanelPageDeclaration;
 
 /**
+ * The two pages this build declares before it can fill them.
+ *
+ * They are declared here rather than left out because the picker, the sidebar and
+ * the page command have to agree that the ids are openable: each draws the shared
+ * statement page, which repeats the catalogue sentence for the feature it cannot
+ * run yet. Declaring an id whose body the registry does not mount is the mistake
+ * the registry test next door catches, so the body and the declaration ship
+ * together.
+ */
+export const SEARCH_PAGE_DECLARATION = {
+  id: "search",
+  titleKey: "page.search.title",
+} as const satisfies PanelPageDeclaration;
+
+/** The schedule page, declared the same way for the same reason. */
+export const SCHEDULE_PAGE_DECLARATION = {
+  id: "schedule",
+  titleKey: "page.schedule.title",
+} as const satisfies PanelPageDeclaration;
+
+/**
  * Every page the registry registers unconditionally, in the order a picker lists.
  *
  * The conversation comes first because it is the page the panel exists for; the
  * gallery is a reference sheet; the context page is a reading of one
  * conversation. Registration order and picker order are the same list on
- * purpose: one table, read by both sides.
+ * purpose: one table, read by both sides. The two declared pages follow, because
+ * their statement is about the build rather than about a conversation.
  */
 export const PANEL_PAGE_DECLARATIONS = Object.freeze([
   { id: "conversation", titleKey: "page.conversation.title" },
   { id: "patterns", titleKey: "page.patterns.title" },
   CONTEXT_PAGE_DECLARATION,
+  SEARCH_PAGE_DECLARATION,
+  SCHEDULE_PAGE_DECLARATION,
 ] as const satisfies readonly PanelPageDeclaration[]);
 
 /** One page id this table offers. */

@@ -105,6 +105,11 @@ describe("the page command", () => {
 
     expect(rows.map((row) => row.pageId)).toEqual(PANEL_PAGE_DECLARATIONS.map((page) => page.id));
     expect(rows.map((row) => row.label)).toContain(t("page.context.title"));
+    // The two declared pages are offered by the default table too: their bodies
+    // are mounted with the registry, so a row here opens a page that draws a
+    // statement rather than the unknown-page placeholder.
+    expect(rows.map((row) => row.label)).toContain(t("page.search.title"));
+    expect(rows.map((row) => row.label)).toContain(t("page.schedule.title"));
     // The picker is named in the catalogue's own vocabulary rather than by a
     // literal that would be the one English word in a translated editor.
     expect(options?.title).toBe(t("page.frame.tray.label"));
@@ -152,6 +157,21 @@ describe("the page command", () => {
     expect(open).not.toHaveBeenCalled();
     expect(editor.picks).toHaveLength(0);
     expect(log.events.map(([code]) => code)).toContain("OPEN_PAGE_REFUSED");
+  });
+
+  it("opens each declared page by id, without drawing the picker", async () => {
+    for (const pageId of ["search", "schedule"] as const) {
+      editor.reset();
+
+      const open = vi.fn();
+
+      createOpenPageCommand({ locale: "en", open });
+
+      await invoke(pageId);
+
+      expect(editor.picks, pageId).toHaveLength(0);
+      expect(open, pageId).toHaveBeenCalledWith(pageId, {});
+    }
   });
 
   it("opens a page a document asked for, at the place its params name", async () => {

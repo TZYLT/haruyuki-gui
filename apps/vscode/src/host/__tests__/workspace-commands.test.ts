@@ -355,6 +355,23 @@ describe("the workspace command surface", () => {
     }
   });
 
+  it("opens the search and schedule rows as the pages this build draws", () => {
+    for (const id of ["search", "schedule"] as const) {
+      const entry = workspacePageEntries().find((candidate) => candidate.id === id);
+
+      expect(entry?.availability.status, id).toBe("available");
+
+      if (entry === undefined || !("command" in entry)) {
+        throw new Error(`the ${id} row is not openable in this build`);
+      }
+
+      // The row runs the same command the palette and a document's request use,
+      // and it names the page by id: a row that ran a different command would be
+      // a second way to open one page, which is what this table exists to stop.
+      expect(entry.command).toEqual({ command: COMMAND_OPEN_PAGE, arguments: [id] });
+    }
+  });
+
   it("lists only the drawable entries in the picker and opens the one picked", async () => {
     harness();
 
@@ -364,7 +381,13 @@ describe("the workspace command surface", () => {
 
     const rows = editor.picks[0]?.items as { pageId?: string }[] | undefined;
 
-    expect(rows?.map((row) => row.pageId)).toEqual(["conversation", "context", "settings"]);
+    expect(rows?.map((row) => row.pageId)).toEqual([
+      "conversation",
+      "context",
+      "search",
+      "schedule",
+      "settings",
+    ]);
     expect(editor.panels).toHaveLength(1);
     expect(htmlOf()).toContain('data-page-id="context"');
   });
@@ -405,10 +428,13 @@ describe("the workspace command surface", () => {
   it("refuses an unavailable entry with its reason and opens nothing", async () => {
     const { reasons } = harness();
 
-    await press(COMMAND_OPEN_PAGE, "search");
+    // Memory is the one entry this build keeps without a body: the search and
+    // schedule rows now open their statement pages, so the refusal path is pinned
+    // on the row that still has one.
+    await press(COMMAND_OPEN_PAGE, "memory");
 
     expect(editor.panels).toHaveLength(0);
-    expect(reasons).toEqual([PAGE_UNAVAILABLE_REASONS.search]);
+    expect(reasons).toEqual([PAGE_UNAVAILABLE_REASONS.memory]);
   });
 
   it("refuses an argument that names no offered page", async () => {

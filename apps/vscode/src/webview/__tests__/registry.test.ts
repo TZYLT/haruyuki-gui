@@ -17,6 +17,8 @@ import {
   conversationPage,
   PAGE_IDS,
   patternsPage,
+  schedulePage,
+  searchPage,
   unknownPageDefinitions,
 } from "@haruyuki/ui";
 
@@ -31,9 +33,17 @@ describe("createRegistry", () => {
       "conversation",
       "patterns",
       "context",
+      "search",
+      "schedule",
       "settings",
     ]);
-    expect(PANEL_PAGES.map((page) => page.id)).toEqual(["conversation", "patterns", "context"]);
+    expect(PANEL_PAGES.map((page) => page.id)).toEqual([
+      "conversation",
+      "patterns",
+      "context",
+      "search",
+      "schedule",
+    ]);
   });
 
   it("names the context page the way the shared catalogue does", () => {
@@ -53,7 +63,10 @@ describe("createRegistry", () => {
     // what the webview mounts. A key edited on one side only would title a tab
     // one way and label its picker row another, which no type can catch.
     const definitions = new Map(
-      [conversationPage, patternsPage, contextPage].map((page) => [page.id, page]),
+      [conversationPage, patternsPage, contextPage, searchPage, schedulePage].map((page) => [
+        page.id,
+        page,
+      ]),
     );
 
     for (const declaration of PANEL_PAGE_DECLARATIONS) {
@@ -66,13 +79,15 @@ describe("createRegistry", () => {
     const second = createRegistry();
 
     expect(second).toBe(first);
-    expect(second.list()).toHaveLength(4);
+    expect(second.list()).toHaveLength(6);
   });
 
   it("stays inside the frozen page catalogue", () => {
     expect(unknownPageDefinitions(createRegistry())).toEqual([]);
     expect(PAGE_IDS).toContain("conversation");
     expect(PAGE_IDS).toContain("patterns");
+    expect(PAGE_IDS).toContain("search");
+    expect(PAGE_IDS).toContain("schedule");
   });
 
   it("does not offer a page body this build does not have", () => {
@@ -85,6 +100,8 @@ describe("createRegistry", () => {
     }
 
     expect(registry.has("settings")).toBe(true);
+    expect(registry.has("search")).toBe(true);
+    expect(registry.has("schedule")).toBe(true);
   });
 
   it("hands out a registry whose entries the caller cannot reorder", () => {
@@ -94,6 +111,6 @@ describe("createRegistry", () => {
 
     // A copy per call: the order the page picker reads is the registry's, not a
     // caller's array.
-    expect(createRegistry().list()).toHaveLength(4);
+    expect(createRegistry().list()).toHaveLength(6);
   });
 });

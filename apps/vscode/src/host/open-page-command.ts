@@ -13,7 +13,7 @@
  *   The picker, the argument reader and the sidebar have to agree on which entries
  *   this shell offers, and the workspace shell offers one the shared panel
  *   declarations deliberately leave out: settings, which has a command of its own.
- *   It also keeps three entries it cannot draw yet, each carrying the reason it
+ *   It also keeps the entries it cannot draw yet, each carrying the reason it
  *   cannot. The command therefore takes the table it offers, while the default
  *   stays the shared declarations -- a build that knows nothing about the
  *   workspace keeps exactly the list and the refusals it had.
