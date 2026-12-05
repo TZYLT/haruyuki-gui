@@ -12,6 +12,7 @@ import { createDockPageRegistry, navPage, patternsPage, treePage } from "@haruyu
 
 import { desktopContextPage } from "./context-page-host.js";
 import { desktopConversationPage } from "./conversation-page-host.js";
+import { desktopSchedulePage, desktopSearchPage } from "./pending-page-host.js";
 import { settingsPage } from "./settings-page-host.js";
 
 /** The dock registry is fixed for the app's lifetime; samples stand in for real pages. */
@@ -32,3 +33,10 @@ frameRegistry.register(settingsPage);
 // through the boundary in `context-page-host.tsx`. Registering it is what puts it
 // in the page picker and lets any control open it by id.
 frameRegistry.register(desktopContextPage);
+// The two pages this build declares before it can fill them. Registering one is
+// the whole entry point: the picker lists every registered main page, and a control
+// opens an id the registry resolves. A page left unregistered would be a row that
+// draws the unknown-page placeholder, so the body and the registration ship
+// together.
+frameRegistry.register(desktopSearchPage);
+frameRegistry.register(desktopSchedulePage);

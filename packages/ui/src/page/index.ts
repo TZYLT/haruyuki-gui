@@ -88,6 +88,17 @@ export type {
 export { conversationCommandScopeKey } from "./pages/conversation-command-run.js";
 export type { ConversationCommandScope } from "./pages/conversation-command-run.js";
 export {
+  createDomainActionCatalog,
+  DOMAIN_ACTION_KINDS,
+  readDomainAction,
+  type DomainAction,
+  type DomainActionCatalog,
+  type DomainActionEntry,
+  type DomainActionGroup,
+  type DomainActionKind,
+  type DomainActionReading,
+} from "./pages/domain-actions.js";
+export {
   DRAFT_WRITE_DELAY_MS,
   useConversationLive,
   type ConversationLive,
@@ -149,6 +160,8 @@ export {
   patternsPage,
   registerSamplePages,
   SAMPLE_PAGES,
+  schedulePage,
+  searchPage,
   treePage,
 } from "./pages/index.js";
 export {

@@ -26,6 +26,29 @@ describe("page catalogue", () => {
     expect(new Set(PAGE_IDS).size).toBe(PAGE_IDS.length);
   });
 
+  it("appends later pages without renaming an id a saved document may carry", () => {
+    // The list is append-only for the same reason the frame's type table is: a
+    // document written by this build is read by the next one, and a renamed or
+    // reordered id would resolve to a different page there. The two entries at
+    // the end are the pages declared before their features landed; the eleven
+    // before them are the ids earlier builds already wrote.
+    expect(PAGE_IDS).toEqual([
+      "nav",
+      "conversation",
+      "patterns",
+      "memory",
+      "tree",
+      "viewer",
+      "context",
+      "concurrency",
+      "terminal",
+      "settings",
+      "topics",
+      "search",
+      "schedule",
+    ]);
+  });
+
   it("reports an id outside the catalogue", () => {
     const registry = createPageRegistry();
 

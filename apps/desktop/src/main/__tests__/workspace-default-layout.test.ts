@@ -44,6 +44,7 @@ import {
 import { DEFAULT_LAYOUT as FIRST_PAINT_LAYOUT } from "../../renderer/default-layout.js";
 import { DEFAULT_LAYOUT as MAIN_DEFAULT_LAYOUT, PAGE_IDS } from "../layout/catalog.js";
 import {
+  createLegacyLayoutDoc,
   DUPLICATE_TAB_ID_LAYOUT,
   MIXED_LAYOUT,
   PRESERVED_LAYOUT,
@@ -260,6 +261,44 @@ describe("a document an older build wrote", () => {
     // user's own; only the bare navigation tab is a sample here.
     expect(result.real.map((tab) => tab.tabId)).toEqual(["conversation"]);
     expect(result.samples.map((tab) => tab.tabId)).toEqual(["nav"]);
+  });
+
+  it("restores a tab that names a page this build declared after the first write", () => {
+    // A restart hands the store the document as text, so the round-trip below is
+    // the read path rather than a convenience. The tab ids and the active tab are
+    // the reader's choice: both have to come back under the ids they were saved
+    // with, which is the whole reason the page ids are append-only.
+    const document = createLegacyLayoutDoc({
+      root: {
+        type: "panel",
+        id: WORKSPACE_MAIN_PANEL_ID,
+        tabs: [
+          { tabId: "search-1", pageId: "search" },
+          { tabId: "schedule-1", pageId: "schedule" },
+        ],
+        activeTabId: "schedule-1",
+      },
+    });
+    const stored: unknown = JSON.parse(JSON.stringify(document));
+    const validation = validateLayoutDoc(stored, PAGE_IDS);
+
+    expect(validation.ok).toBe(true);
+
+    if (!validation.ok) throw new Error(`the saved layout was refused: ${validation.code}`);
+
+    expect(validation.unknownPageIds).toEqual([]);
+    expect(tabsIn(validation.doc.root).map((tab) => [tab.tabId, tab.pageId])).toEqual([
+      ["search-1", "search"],
+      ["schedule-1", "schedule"],
+    ]);
+    expect(validation.doc.root).toMatchObject({ activeTabId: "schedule-1" });
+
+    const classified = classifyLayoutTabs(validation.doc, PAGE_IDS);
+
+    expect(classified.real.map((tab) => tab.pageId)).toEqual(["search", "schedule"]);
+    expect(classified.samples).toEqual([]);
+    expect(classified.unknownPageIds).toEqual([]);
+    expect(classified.duplicateTabIds).toEqual([]);
   });
 
   it("tells an untouched sample tab from a page the user opened", () => {

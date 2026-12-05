@@ -48,4 +48,5 @@ export function registerSamplePages(registry: PageRegistry): void {
 export { conversationPage } from "./conversation.js";
 export { navPage } from "./nav.js";
 export { patternsPage } from "./patterns.js";
+export { schedulePage, searchPage } from "./pending-pages.js";
 export { treePage } from "./tree.js";
