@@ -40,20 +40,28 @@
  *
  * The field has a real `<label>`; Enter submits the form; a failed search never
  * clears what was typed, so the reader can correct the query instead of retyping
- * it. The results region is the one extra Tab stop, named by the injected
- * catalogue, and it is the only focusable box this component adds. Text wraps
- * instead of scrolling sideways, so a narrow window has one scroll axis — the
- * page surface's — and never a second one.
+ * it. The results region is always a Tab stop, named by the injected catalogue.
+ * When the host injects an opener, each result row is a second kind of Tab stop:
+ * Enter or Space on a focused row hands its hit -- triple untouched -- to that
+ * opener. Without an opener there are no per-row stops and no open hint, because
+ * a row that offers an action nothing can perform is a lie told in focus order.
+ * Text wraps instead of scrolling sideways, so a narrow window has one scroll
+ * axis -- the page surface's -- and never a second one.
  */
 
-import { useId, useState, type FormEvent, type ReactElement } from "react";
+import { useId, useState, type FormEvent, type KeyboardEvent, type ReactElement } from "react";
 
 import { Button, EmptyState, ErrorState, Input, Skeleton } from "../../components/index.js";
 import { PageSurface } from "../PageSurface.js";
 import { SEARCH_MESSAGE_KEYS } from "./copy.js";
 import type { SearchTranslate } from "./copy.js";
 import { groupSearchHits } from "./grouping.js";
-import type { SearchPageBodyProps, SearchPageReading, SearchPageState } from "./types.js";
+import type {
+  SearchPageBodyProps,
+  SearchPageHit,
+  SearchPageReading,
+  SearchPageState,
+} from "./types.js";
 import { ensureSearchStyles } from "./styles.js";
 
 /**
@@ -95,19 +103,44 @@ function SearchNotes({
 }
 
 /**
+ * Activate one result row from the keyboard.
+ *
+ * Enter and Space are the two keys a reader presses on a focused row. Space has
+ * a default action -- scrolling the surface -- so both keys are consumed before
+ * the hit is handed on: without that, one keypress would scroll the page and
+ * open a conversation at once.
+ *
+ * @param event the row's keydown event
+ * @param hit the row's hit, passed through untouched
+ * @param onOpenHit the host's opener
+ */
+function activateHitOnKey(
+  event: KeyboardEvent<HTMLLIElement>,
+  hit: SearchPageHit,
+  onOpenHit: (hit: SearchPageHit) => void,
+): void {
+  if (event.key !== "Enter" && event.key !== " ") return;
+
+  event.preventDefault();
+  onOpenHit(hit);
+}
+
+/**
  * Draw one result set: the groups, or the empty state, plus the loss notes.
  *
- * @param props the reading and the translator
+ * @param props the reading, the translator, the scope and the optional opener
  * @returns the result body
  */
 function SearchResults({
   reading,
   t,
   allAgents,
+  onOpenHit,
 }: {
   readonly reading: SearchPageReading;
   readonly t: SearchTranslate;
   readonly allAgents: boolean;
+  readonly onOpenHit: ((hit: SearchPageHit) => void) | undefined;
 }): ReactElement {
   if (reading.hits.length === 0) {
     return (
@@ -128,9 +161,9 @@ function SearchResults({
   return (
     <section
       className="hz-search__results"
-      // The region is the one added Tab stop: a keyboard user reaches the
-      // results without walking every snippet, because the rows are not
-      // controls.
+      // The region is always a Tab stop: a keyboard user reaches the results
+      // without walking every snippet, and it stays the only stop when the host
+      // has no opener to give.
       tabIndex={0}
       role="region"
       aria-label={t(SEARCH_MESSAGE_KEYS.resultsLabel)}
@@ -154,6 +187,17 @@ function SearchResults({
                     key={hit.messageId}
                     className="hz-search__hit"
                     data-message-id={hit.messageId}
+                    // A row is a Tab stop only while an opener exists. The
+                    // spread keeps `exactOptionalPropertyTypes` honest: an
+                    // absent opener adds no key handler at all rather than a
+                    // handler whose value is `undefined`.
+                    {...(onOpenHit === undefined
+                      ? {}
+                      : {
+                          tabIndex: 0,
+                          onKeyDown: (event: KeyboardEvent<HTMLLIElement>) =>
+                            activateHitOnKey(event, hit, onOpenHit),
+                        })}
                   >
                     <p className="hz-search__snippet">{hit.snippet}</p>
                     {/* The engine's own string: no locale parsing here, so the
@@ -161,6 +205,9 @@ function SearchResults({
                     <time className="hz-search__time" dateTime={hit.createdAt}>
                       {hit.createdAt}
                     </time>
+                    {onOpenHit === undefined ? null : (
+                      <span className="hz-search__open">{t(SEARCH_MESSAGE_KEYS.openHint)}</span>
+                    )}
                   </li>
                 ))}
               </ol>
@@ -175,7 +222,7 @@ function SearchResults({
 /**
  * Draw the state the page is in.
  *
- * @param props the state, the translator and the optional retry
+ * @param props the state, the translator, the optional retry and opener
  * @returns the body for that state
  */
 function SearchStateBody({
@@ -183,11 +230,13 @@ function SearchStateBody({
   t,
   allAgents,
   onRetry,
+  onOpenHit,
 }: {
   readonly state: SearchPageState;
   readonly t: SearchTranslate;
   readonly allAgents: boolean;
   readonly onRetry: (() => void) | undefined;
+  readonly onOpenHit: ((hit: SearchPageHit) => void) | undefined;
 }): ReactElement {
   switch (state.kind) {
     case "idle":
@@ -214,7 +263,12 @@ function SearchStateBody({
     case "results":
       return (
         <>
-          <SearchResults reading={state.reading} t={t} allAgents={allAgents} />
+          <SearchResults
+            reading={state.reading}
+            t={t}
+            allAgents={allAgents}
+            onOpenHit={onOpenHit}
+          />
           <SearchNotes reading={state.reading} t={t} />
         </>
       );
@@ -251,6 +305,7 @@ export function SearchPageBody({
   allAgents = false,
   onSearch,
   onRetry,
+  onOpenHit,
 }: SearchPageBodyProps): ReactElement {
   ensureSearchStyles();
 
@@ -304,7 +359,13 @@ export function SearchPageBody({
         data-state={state.kind}
         aria-busy={state.kind === "loading" ? true : undefined}
       >
-        <SearchStateBody state={state} t={t} allAgents={allAgents} onRetry={onRetry} />
+        <SearchStateBody
+          state={state}
+          t={t}
+          allAgents={allAgents}
+          onRetry={onRetry}
+          onOpenHit={onOpenHit}
+        />
       </div>
     </PageSurface>
   );

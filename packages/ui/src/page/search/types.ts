@@ -127,4 +127,14 @@ export interface SearchPageBodyProps {
   readonly onSearch: (request: SearchPageRequest) => void;
   /** Retry the failed search, when the host can offer one. */
   readonly onRetry?: () => void;
+  /**
+   * Open the conversation one result belongs to, when the host can.
+   *
+   * The hit is passed through with its triple untouched, so the host receives
+   * exactly the identifiers the engine reported. Omitted means this build has
+   * nowhere to send an open: the body then keeps the results region as its only
+   * focusable box and draws no open hint, because a row that announces an action
+   * nothing can perform is worse than a row that announces nothing.
+   */
+  readonly onOpenHit?: (hit: SearchPageHit) => void;
 }

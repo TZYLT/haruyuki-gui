@@ -375,3 +375,62 @@ describe("copy injection", () => {
     expect(screen.getByText("NOTHING SEARCHED YET")).toBeDefined();
   });
 });
+
+describe("opening a result", () => {
+  /** The one hit every case here renders. */
+  const chosen = hit({ agentId: "agent-a", conversationId: "conv-b", messageId: "msg-c" });
+
+  it("opens the focused row on Enter with its triple untouched", async () => {
+    const onOpenHit = vi.fn();
+    draw({ kind: "results", reading: reading([chosen]) }, { onOpenHit });
+
+    const row = screen.getByText(chosen.snippet).closest("li");
+    expect(row).not.toBeNull();
+    row?.focus();
+    expect(document.activeElement).toBe(row);
+    await userEvent.keyboard("{Enter}");
+
+    expect(onOpenHit).toHaveBeenCalledTimes(1);
+    expect(onOpenHit).toHaveBeenCalledWith(chosen);
+  });
+
+  it("opens the focused row on Space and does not scroll the page", async () => {
+    const onOpenHit = vi.fn();
+    draw({ kind: "results", reading: reading([chosen]) }, { onOpenHit });
+
+    const row = screen.getByText(chosen.snippet).closest("li");
+    row?.focus();
+    await userEvent.keyboard(" ");
+
+    expect(onOpenHit).toHaveBeenCalledTimes(1);
+    expect(onOpenHit).toHaveBeenCalledWith(chosen);
+  });
+
+  it("still submits from the field instead of opening a row", async () => {
+    const onSearch = vi.fn();
+    const onOpenHit = vi.fn();
+    draw({ kind: "results", reading: reading([chosen]) }, { onSearch, onOpenHit });
+
+    const field = screen.getByLabelText("Search messages");
+    await userEvent.type(field, "next wake{Enter}");
+
+    expect(onSearch).toHaveBeenCalledTimes(1);
+    expect(onOpenHit).not.toHaveBeenCalled();
+  });
+
+  it("makes no row a Tab stop and draws no hint without an opener", () => {
+    draw({ kind: "results", reading: reading([chosen]) });
+
+    const row = screen.getByText(chosen.snippet).closest("li");
+    expect(row?.getAttribute("tabindex")).toBeNull();
+    expect(screen.queryByText("Open this message")).toBeNull();
+  });
+
+  it("says a row opens only while the host can open it", () => {
+    draw({ kind: "results", reading: reading([chosen]) }, { onOpenHit: vi.fn() });
+
+    expect(screen.getByText("Open this message")).toBeDefined();
+    const row = screen.getByText(chosen.snippet).closest("li");
+    expect(row?.getAttribute("tabindex")).toBe("0");
+  });
+});

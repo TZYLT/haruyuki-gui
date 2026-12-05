@@ -46,6 +46,13 @@ export const SEARCH_MESSAGE_KEYS = Object.freeze({
   searching: "page.search.searching",
   /** Accessible name of the focusable results region. */
   resultsLabel: "page.search.resultsLabel",
+  /**
+   * Visible hint on a row the reader can open.
+   *
+   * The row draws it beside the snippet so the reader knows the row answers
+   * Enter; a row without an opener draws no hint at all.
+   */
+  openHint: "page.search.openHint",
   /** Group heading naming one agent, `{agentId}` interpolated. */
   agentGroup: "page.search.agentGroup",
   /** Group heading naming one conversation, `{conversationId}` interpolated. */

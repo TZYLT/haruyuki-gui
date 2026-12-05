@@ -21,6 +21,7 @@ export const pageSearch = {
   "page.search.idleDescription": "输入关键词并按回车，搜索当前 agent 的消息。",
   "page.search.searching": "正在搜索 {query}…",
   "page.search.resultsLabel": "搜索结果",
+  "page.search.openHint": "按 Enter 打开这条消息",
   "page.search.agentGroup": "Agent {agentId}",
   "page.search.conversationGroup": "会话 {conversationId}",
   "page.search.emptyTitle": "没有匹配结果",

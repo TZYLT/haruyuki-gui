@@ -27,6 +27,7 @@ export const SEARCH_TEST_COPY: Readonly<Record<SearchMessageKey, string>> = {
   "page.search.idleDescription": "Type a word and press Enter",
   "page.search.searching": "Searching for {query}",
   "page.search.resultsLabel": "Search results",
+  "page.search.openHint": "Open this message",
   "page.search.agentGroup": "Agent {agentId}",
   "page.search.conversationGroup": "Conversation {conversationId}",
   "page.search.emptyTitle": "No matches",

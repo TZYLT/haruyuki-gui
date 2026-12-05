@@ -26,7 +26,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { MessageSearchSnippet } from "@haruyuki/core";
 
-import type { SearchMessageKey, SearchTranslate } from "@haruyuki/ui";
+import type { SearchMessageKey, SearchPageHit, SearchTranslate } from "@haruyuki/ui";
 import type {
   MessageSearchClaim,
   MessageSearchReply,
@@ -64,6 +64,7 @@ const SEARCH_COPY: Readonly<Record<SearchMessageKey, string>> = {
   "page.search.idleDescription": "Type a word and press Enter",
   "page.search.searching": "Searching for {query}",
   "page.search.resultsLabel": "Search results",
+  "page.search.openHint": "Open this message",
   "page.search.agentGroup": "Agent {agentId}",
   "page.search.conversationGroup": "Conversation {conversationId}",
   "page.search.emptyTitle": "No matches",
@@ -203,6 +204,7 @@ interface HarnessOptions {
   readonly reply?: ReplySource;
   readonly claim?: MessageSearchClaim | null;
   readonly allAgents?: boolean;
+  readonly onOpenHit?: (hit: SearchPageHit) => void;
 }
 
 /**
@@ -225,6 +227,7 @@ function harnessOf(options: HarnessOptions = {}) {
     snippetOf,
     copy: CONTAINER_COPY,
     ...(options.allAgents === undefined ? {} : { allAgents: options.allAgents }),
+    ...(options.onOpenHit === undefined ? {} : { onOpenHit: options.onOpenHit }),
   };
 
   return { search, claimOf, controllerOptions };
@@ -559,5 +562,32 @@ describe("SearchPageContainer", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
 
     expect(await screen.findByText("a matching passage")).toBeDefined();
+  });
+
+  it("opens the focused row with the triple the transport answered", async () => {
+    const opened: SearchPageHit[] = [];
+    draw({ reply: MIXED_REPLY, onOpenHit: (hit) => opened.push(hit) });
+
+    await submit("needle");
+    const row = (await screen.findByText("a matching passage")).closest("li");
+    row?.focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toMatchObject({
+      agentId: "agent-a",
+      conversationId: "conversation-1",
+      messageId: "message-1",
+    });
+  });
+
+  it("draws no row focus stop when the pane has nowhere to open a hit", async () => {
+    draw({ reply: MIXED_REPLY });
+
+    await submit("needle");
+    const row = (await screen.findByText("a matching passage")).closest("li");
+
+    expect(row?.getAttribute("tabindex")).toBeNull();
+    expect(screen.queryByText("Open this message")).toBeNull();
   });
 });

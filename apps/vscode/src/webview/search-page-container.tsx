@@ -369,6 +369,15 @@ export interface SearchPageContainerProps {
    * Omitted means the panel's own channel, which is what every real mount uses.
    */
   readonly port?: SearchPagePort;
+  /**
+   * Open the conversation one result belongs to.
+   *
+   * Omitted means this document has nowhere to send an open: the body then
+   * draws no per-row focus stop and no open hint. The hit arrives with its
+   * triple untouched, so whatever answers it navigates by the identifiers the
+   * engine reported.
+   */
+  readonly onOpenHit?: (hit: SearchPageHit) => void;
 }
 
 /**
@@ -381,6 +390,7 @@ export function SearchPageContainer({
   t,
   allAgents = false,
   port,
+  onOpenHit,
 }: SearchPageContainerProps): ReactElement {
   const channel = useMemo<SearchPagePort>(() => port ?? createWebviewSearchPagePort(), [port]);
 
@@ -475,6 +485,7 @@ export function SearchPageContainer({
       // Spread rather than pass `undefined`: `exactOptionalPropertyTypes`
       // distinguishes "no retry" from "a retry whose value is undefined".
       {...(onRetry === undefined ? {} : { onRetry })}
+      {...(onOpenHit === undefined ? {} : { onOpenHit })}
     />
   );
 }

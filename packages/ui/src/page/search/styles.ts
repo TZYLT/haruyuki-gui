@@ -18,12 +18,14 @@
  * `min-width: var(--ui-space-0)`, because a flex item refuses to shrink below
  * its content width without it.
  *
- * ## Why the results region is the only focusable box
+ * ## Why the results region and, with an opener, the rows are focusable
  *
  * A keyboard user reaches the results with Tab and hears their accessible name
- * from the injected catalogue. The row list is not a control: no per-row tab
- * stop and no roving tabindex, because a search result opens nothing in this
- * component. The focus ring on the region is what makes the stop visible.
+ * from the injected catalogue. The region is always a stop. A row is a stop only
+ * while the host injects an opener: a focused row then answers Enter and Space,
+ * and the open hint beside the snippet is what tells the reader so. Without an
+ * opener there is no per-row tab stop and no hint, because a focus stop that
+ * cannot do anything is a trap the reader has to Tab out of.
  *
  * The classes are prefixed `hz-search` so the page layer cannot collide with
  * the component layer's `ui-` namespace.

@@ -340,6 +340,15 @@ export interface SearchPageControllerOptions {
   readonly allAgents?: boolean;
   /** The sentences this module needs from the host's catalogue. */
   readonly copy: SearchPageContainerCopy;
+  /**
+   * Open the conversation one result belongs to.
+   *
+   * Omitted means this pane has nowhere to open a hit: the body then draws no
+   * per-row focus stop and no open hint. The hit arrives with its triple
+   * untouched, so the host navigates with exactly the identifiers the engine
+   * reported rather than a scope this layer rebuilt.
+   */
+  readonly onOpenHit?: (hit: SearchPageHit) => void;
 }
 
 /** The state and actions a host mounts the shared body with. */
@@ -504,6 +513,7 @@ export function SearchPageContainer(props: SearchPageContainerProps): ReactEleme
     allAgents: props.allAgents === true,
     onSearch: controller.search,
     ...(controller.retry === undefined ? {} : { onRetry: controller.retry }),
+    ...(props.onOpenHit === undefined ? {} : { onOpenHit: props.onOpenHit }),
   };
 
   return <SearchPageBody {...body} />;

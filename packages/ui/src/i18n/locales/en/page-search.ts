@@ -24,6 +24,7 @@ export const pageSearch = {
   "page.search.idleDescription": "Type a query and press Enter to search this agent's messages.",
   "page.search.searching": "Searching for {query}…",
   "page.search.resultsLabel": "Search results",
+  "page.search.openHint": "Press Enter to open this message",
   "page.search.agentGroup": "Agent {agentId}",
   "page.search.conversationGroup": "Conversation {conversationId}",
   "page.search.emptyTitle": "No matches",
