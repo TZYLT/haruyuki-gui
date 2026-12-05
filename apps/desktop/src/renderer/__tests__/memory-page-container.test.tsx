@@ -18,10 +18,8 @@ import { act, render, renderHook, screen, waitFor } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import {
-  createMemoryTranslator,
-  type MemoryTranslator,
-} from "../../../../../packages/ui/src/page/memory/index.js";
+import { createMemoryTranslator } from "@haruyuki/ui";
+import type { MemoryTranslator } from "@haruyuki/ui";
 import {
   MemoryPageContainer,
   useMemoryPageController,

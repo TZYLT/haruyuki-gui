@@ -52,28 +52,24 @@
  * same rule. A widening the host refused is not silently narrowed either: the
  * host answers it as a refusal and its own sentence reaches the page.
  *
- * ## Why one import reaches into the renderer package
+ * ## Where the body comes from
  *
- * `@haruyuki/ui` publishes the page definitions but not this body: there is no
- * package subpath for it today. The container therefore imports the body and its
- * state types from the renderer package's source, the same way the desktop
- * shell's containers do. The wiring that mounts this container swaps that one
- * import for the package entry once the renderer package publishes the search
- * surface; keeping it in one place makes that a one-line change.
+ * The body and its state types come from the `@haruyuki/ui` page entry, the same
+ * place the definitions and the rest of the shell's vocabulary come from. A deep
+ * path into the renderer package's source would break the moment that directory
+ * moves and would couple this panel to a file layout rather than to a contract.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 
-import { useT, type PageDefinition, type PageProps } from "@haruyuki/ui";
-
-import {
-  SearchPageBody,
-  type SearchPageHit,
-  type SearchPageReading,
-  type SearchPageRequest,
-  type SearchPageState,
-  type SearchTranslate,
-} from "../../../../packages/ui/src/page/search/index.js";
+import { SearchPageBody, useT, type PageDefinition, type PageProps } from "@haruyuki/ui";
+import type {
+  SearchPageHit,
+  SearchPageReading,
+  SearchPageRequest,
+  SearchPageState,
+  SearchTranslate,
+} from "@haruyuki/ui";
 
 import { webviewApi } from "./bridge.js";
 

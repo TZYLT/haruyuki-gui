@@ -26,10 +26,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { MessageSearchSnippet } from "@haruyuki/core";
 
-import type {
-  SearchMessageKey,
-  SearchTranslate,
-} from "../../../../../packages/ui/src/page/search/index.js";
+import type { SearchMessageKey, SearchTranslate } from "@haruyuki/ui";
 import type {
   MessageSearchClaim,
   MessageSearchReply,

@@ -67,31 +67,29 @@
  * link, a refused widening -- is `error` with the route's sentence, because that
  * sentence is the only thing that still says which of those happened.
  *
- * ## The one import outside this package
+ * ## Where the body comes from
  *
- * The desktop package reaches the shared body and its state types through a
- * source-relative import because `@haruyuki/ui` publishes the page definition but
- * not this body: there is no subpath for it today. The wiring that mounts this
- * container replaces this one import with the package entry once the renderer
- * package publishes the search surface; keeping it in one place makes that a
- * one-line change.
+ * The shared body and the vocabulary its props are written in come from the
+ * `@haruyuki/ui` page entry, not from a source-relative path into the renderer
+ * package. A shell that mounts this page therefore depends on what the package
+ * publishes rather than on where the page's directory happens to sit.
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 
 import type { MessageSearchSnippet, MessageSearchSnippetReason } from "@haruyuki/core";
 
-import {
-  SearchPageBody,
-  type SearchPageBodyProps,
-  type SearchPageFailure,
-  type SearchPageFailureKind,
-  type SearchPageHit,
-  type SearchPageReading,
-  type SearchPageRequest,
-  type SearchPageState,
-  type SearchTranslate,
-} from "../../../../packages/ui/src/page/search/index.js";
+import { SearchPageBody } from "@haruyuki/ui";
+import type {
+  SearchPageBodyProps,
+  SearchPageFailure,
+  SearchPageFailureKind,
+  SearchPageHit,
+  SearchPageReading,
+  SearchPageRequest,
+  SearchPageState,
+  SearchTranslate,
+} from "@haruyuki/ui";
 import type {
   MessageSearchClaim,
   MessageSearchFailureCode,

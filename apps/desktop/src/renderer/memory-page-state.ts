@@ -27,26 +27,24 @@
  * the page can name the reason instead of showing an empty folder.
  */
 
-import {
-  memoryFileStateOf,
-  memoryHistoryStateOf,
-  memoryListStateOf,
-  type MemoryAck,
-  type MemoryCommit,
-  type MemoryFailure,
-  type MemoryFailureKind,
-  type MemoryFileContent,
-  type MemoryFileEntry,
-  type MemoryFileResult,
-  type MemoryFileState,
-  type MemoryHistoryResult,
-  type MemoryHistoryState,
-  type MemoryLink,
-  type MemoryListReading,
-  type MemoryListResult,
-  type MemoryListState,
-  type MemoryScope,
-} from "../../../../packages/ui/src/page/memory/index.js";
+import { memoryFileStateOf, memoryHistoryStateOf, memoryListStateOf } from "@haruyuki/ui";
+import type {
+  MemoryAck,
+  MemoryCommit,
+  MemoryFailure,
+  MemoryFailureKind,
+  MemoryFileContent,
+  MemoryFileEntry,
+  MemoryFileResult,
+  MemoryFileState,
+  MemoryHistoryResult,
+  MemoryHistoryState,
+  MemoryLink,
+  MemoryListReading,
+  MemoryListResult,
+  MemoryListState,
+  MemoryScope,
+} from "@haruyuki/ui";
 import type { MemoryTransportReply } from "./memory-transport.js";
 
 /* ------------------------------------------------------------------------- */

@@ -41,29 +41,26 @@
  * read, a reload or a render can reach. A test pins that nothing is sent before
  * the second click.
  *
- * ## The one import outside this package
+ * ## Where the body comes from
  *
- * The desktop package reaches the shared body and its injection through a
- * source-relative import because `@haruyuki/ui` publishes the page definitions
- * but not the page bodies: the package entry exports `memoryPage`, and there is
- * no subpath for the body. The wiring that mounts this container replaces this
- * one import with the package entry once the renderer package publishes the
- * memory surface; keeping it in one place makes that a one-line change.
+ * The shared body and its injection come from the `@haruyuki/ui` page entry, not
+ * from a source-relative path into the renderer package. A shell that mounts this
+ * page therefore depends on what the package publishes rather than on where the
+ * page's directory happens to sit.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 
-import {
-  MemoryPage,
-  memoryScopeKeyOf,
-  type MemoryAck,
-  type MemoryLink,
-  type MemoryPageInjection,
-  type MemoryReadActions,
-  type MemoryScope,
-  type MemoryTranslator,
-  type MemoryWriteActions,
-} from "../../../../packages/ui/src/page/memory/index.js";
+import { MemoryPage, memoryScopeKeyOf } from "@haruyuki/ui";
+import type {
+  MemoryAck,
+  MemoryLink,
+  MemoryPageInjection,
+  MemoryReadActions,
+  MemoryScope,
+  MemoryTranslator,
+  MemoryWriteActions,
+} from "@haruyuki/ui";
 import {
   fileStateOf,
   hasReadings,
