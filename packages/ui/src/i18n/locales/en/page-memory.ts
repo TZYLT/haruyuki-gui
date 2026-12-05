@@ -8,9 +8,9 @@
  * was cleared because the home, the agent or the connection changed says which
  * of the three happened.
  *
- * `page.memory.title` and `page.memory.unavailable` live in `page-frame.ts`,
- * which owns the page frame those keys arrived with; the VS Code sentence stays
- * there, and `page.memory.notWired` is the shell-neutral "not wired" sentence.
+ * `page.memory.title` lives in `page-frame.ts`, which owns the page frame the
+ * key arrived with, and `page.memory.notWired` is the shell-neutral "not wired"
+ * sentence.
  *
  * One part of the English catalogue; `en` in `../en.js` spreads it, and that
  * catalogue is the type source for `MessageKey`.

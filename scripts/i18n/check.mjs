@@ -20,6 +20,14 @@
  *                     unused key rots silently and the next translator copies it.
  *                     "Component" includes the main process: the Help menu and the
  *                     diagnostics wiring resolve catalogue keys with `t()` there.
+ *                     A page that draws its copy through an injected translator
+ *                     can keep the keys in one table instead of a `t("...")`
+ *                     literal; the tables named in KEY_TABLE_SOURCES are read, so
+ *                     their keys count as references and a key that table names
+ *                     but the catalogue lacks is still a violation. A page
+ *                     definition names its tab title in a typed field and a
+ *                     sidebar row names a refusal in one; the files and field
+ *                     names in STRUCTURED_KEY_FIELDS are read the same way.
  *   I7 duplicate      a key is declared once per catalogue. The catalogue is
  *                     assembled from one module per surface by spreading them into
  *                     its entry module, so two parts declaring the same key would
@@ -32,10 +40,14 @@
  * translation key set is exactly the kind of thing worth checking while the code
  * is half-finished. Reading also lets the gate run before any build exists.
  *
- * The reader understands the literal object shape the catalogues use, and it
- * reads a locale's entry module together with the parts that module spreads.
- * That is a real constraint, and I1's "no keys found" error is what makes it
- * safe: a shapes change makes the gate fail loudly instead of reporting an
+ * The table reader parses its file with the TypeScript parser (`ts.createSourceFile`,
+ * the same text-only parse the other gates in `scripts/` use), so a brace inside a
+ * message or a comment cannot end a table early. The registration lists and the
+ * extraction they drive live in `key-tables.mjs`, so this file stays about the
+ * rules. The catalogue reader understands the literal object shape the catalogues
+ * use, and it reads a locale's entry module together with the parts that module
+ * spreads. That is a real constraint, and I1's "no keys found" error is what makes
+ * it safe: a shapes change makes the gate fail loudly instead of reporting an
  * empty, passing set.
  *
  * Exit codes follow scripts/lib/gate-cli.mjs: 0 clean, 1 violations, 2 broken.
@@ -45,8 +57,11 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 import { TYPE, parse } from "@formatjs/icu-messageformat-parser";
+import ts from "typescript";
 
 import { runGate } from "../lib/gate-cli.mjs";
+import { KEY_PATTERN } from "./key-syntax.mjs";
+import { registeredFieldKeys, registeredTableKeys } from "./key-tables.mjs";
 
 /** Where the catalogues live, repo-relative. */
 const LOCALES_DIR = "packages/ui/src/i18n/locales";
@@ -104,9 +119,6 @@ const COMPONENT_DIRS = [
 const REFERENCE_LOCALE = "en";
 const OTHER_LOCALES = ["zh-CN"];
 
-/** Frozen key format: a namespace, then two to four lowerCamelCase segments. */
-const KEY_PATTERN = /^[a-z][a-zA-Z0-9]*\.[a-z][a-zA-Z0-9]*(\.[a-z][a-zA-Z0-9]*){0,2}$/;
-
 /** Frozen namespace set. */
 const NAMESPACES = new Set(["common", "component", "page", "error", "a11y"]);
 
@@ -117,7 +129,6 @@ const NAMESPACES = new Set(["common", "component", "page", "error", "a11y"]);
  * instead of silently turning five live keys into five "unused" reports.
  */
 const SHELL_ERROR_TABLE = "apps/desktop/src/shared/shell-error.ts";
-const WORKSPACE_PAGE_TABLE = "apps/vscode/src/host/workspace-commands.ts";
 
 /**
  * Files that build catalogue keys from a table instead of calling `t()` with a
@@ -602,15 +613,6 @@ function collectViolations(args) {
         if (key === undefined) continue;
         if (!referenced.has(key)) referenced.set(key, source.file);
       }
-      if (source.file === WORKSPACE_PAGE_TABLE) {
-        // The command table shares its labels and refusal reasons with the host views.
-        for (const match of source.text.matchAll(
-          /\b(?:titleKey|reasonKey):\s*["'](page\.[a-zA-Z0-9.]+)["']/g,
-        )) {
-          const key = match[1];
-          if (key !== undefined && !referenced.has(key)) referenced.set(key, source.file);
-        }
-      }
     }
 
     // The command surface builds its keys from a table
@@ -644,6 +646,44 @@ function collectViolations(args) {
         if (key === undefined) continue;
         if (!referenced.has(key)) referenced.set(key, SHELL_ERROR_TABLE);
       }
+    }
+
+    // The pages that draw their copy through an injected translator keep the
+    // keys in a declared table, so no `t("...")` literal exists for the scan
+    // above. The registered tables supply those references; see
+    // KEY_TABLE_SOURCES for why the list is explicit and what a typo inside a
+    // table still has to do (it is reported, because the catalogue lookup below
+    // does not distinguish a typo from an invented key).
+    const tables = registeredTableKeys(args.root);
+
+    for (const missing of tables.stale) {
+      violations.push({
+        file: missing.file,
+        rule: "I6",
+        message: `the registered key table ${missing.table} is missing; the reference list is stale`,
+      });
+    }
+
+    for (const [key, file] of tables.references) {
+      if (!referenced.has(key)) referenced.set(key, file);
+    }
+
+    // The typed structural fields (`titleKey`, `reasonKey`, ...) name a key
+    // without a call or a table around it, so the scan above cannot see them.
+    // STRUCTURED_KEY_FIELDS registers the files and field names; a misspelled
+    // value is checked by the catalogue lookup below like every other reference.
+    const fields = registeredFieldKeys(args.root);
+
+    for (const missing of fields.stale) {
+      violations.push({
+        file: missing.file,
+        rule: "I6",
+        message: `the registered field ${missing.field} is missing from ${missing.file}; the reference list is stale`,
+      });
+    }
+
+    for (const [key, file] of fields.references) {
+      if (!referenced.has(key)) referenced.set(key, file);
     }
 
     for (const [key, file] of referenced) {

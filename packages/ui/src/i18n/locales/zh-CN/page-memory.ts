@@ -5,9 +5,8 @@
  * 读取被拒绝不等于文件夹为空；文件被截断不等于文件完整；引擎接受了写入但未报告
  * 提交，不等于已提交；因 home、agent 或连接变化而清空的作用域，会说明是哪一种。
  *
- * `page.memory.title` 与 `page.memory.unavailable` 在 `page-frame.ts` 中，属于
- * 随页面框架引入的键；那条 VS Code 专用措辞保持不变，`page.memory.notWired`
- * 是与壳无关的「未接线」句。
+ * `page.memory.title` 在 `page-frame.ts` 中，属于随页面框架引入的键；
+ * `page.memory.notWired` 是与壳无关的「未接线」句。
  *
  * 中文目录的一部分；各分片在 `../zh-CN.js` 中汇总，键集与英文目录逐一对应。
  */

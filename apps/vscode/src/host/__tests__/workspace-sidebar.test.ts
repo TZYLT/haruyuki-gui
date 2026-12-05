@@ -85,7 +85,6 @@ const SENTENCES: Readonly<Record<string, string>> = {
   "page.dream.title": "Dream",
   "page.search.unavailable": "Search is not available in this build.",
   "page.schedule.unavailable": "Scheduling is not available in this build.",
-  "page.memory.unavailable": "The memory folder opens in the desktop shell.",
   "page.permission.readOnly": "This build cannot change the permission tier here.",
   "page.permission.noConnection":
     "The engine is not connected, so permissions cannot be shown or changed here.",

@@ -549,7 +549,6 @@ const SENTENCES: Readonly<Record<string, string>> = {
   "page.memory.title": "Memory folder",
   "page.search.unavailable": "Search is not available in this build.",
   "page.schedule.unavailable": "Scheduling is not available in this build.",
-  "page.memory.unavailable": "The memory folder opens in the desktop shell.",
 };
 
 /** The command layer's rows, in the shape the command module publishes. */
@@ -593,11 +592,8 @@ const ENTRIES: readonly WorkspaceSidebarPageEntry[] = [
   {
     id: "memory",
     titleKey: "page.memory.title",
-    availability: {
-      status: "unavailable",
-      reasonKey: "page.memory.unavailable",
-      reasonCode: "PAGE_MEMORY_UNAVAILABLE",
-    },
+    availability: { status: "available" },
+    command: { command: "haruyuki.openPage", arguments: ["memory"] },
   },
 ];
 

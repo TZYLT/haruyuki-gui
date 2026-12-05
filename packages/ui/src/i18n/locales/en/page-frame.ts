@@ -63,7 +63,6 @@ export const pageFrame = {
   "page.schedule.title": "Schedule",
   "page.schedule.unavailable": "Scheduled tasks are not available in this version.",
   "page.memory.title": "Memory folder",
-  "page.memory.unavailable": "The memory folder cannot be opened from VS Code in this version.",
   "page.conversation.homeChanged":
     "The engine home changed. Choose a conversation from the current home.",
   "page.conversation.homeUnconfirmed":

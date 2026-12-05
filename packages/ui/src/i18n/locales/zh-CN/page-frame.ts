@@ -61,7 +61,6 @@ export const pageFrame = {
   "page.schedule.title": "排程",
   "page.schedule.unavailable": "当前版本暂不支持排程任务。",
   "page.memory.title": "记忆文件夹",
-  "page.memory.unavailable": "当前版本暂不能在 VS Code 中打开记忆文件夹。",
   "page.conversation.homeChanged": "引擎目录已切换，请从当前目录选择会话。",
   "page.conversation.homeUnconfirmed": "无法确认引擎目录，请重连后再试。",
   "page.workspace.startTitle": "开始对话",
