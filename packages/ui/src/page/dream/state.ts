@@ -45,6 +45,7 @@
 import {
   DREAM_NOTE_MAX_CHARS,
   DREAM_NOTE_QUEUE_LIMIT,
+  DREAM_RUN_BUDGET_MAX_TOKENS,
   type DreamFailureView,
   type DreamNoteView,
   type DreamOutcome,
@@ -69,7 +70,7 @@ export interface DreamSettingsDraft {
 
 /** Why the page refused a draft before sending it. */
 export type DreamDraftRefusal =
-  "budget-not-positive" | "note-empty" | "note-too-long" | "queue-full";
+  "budget-not-positive" | "budget-too-large" | "note-empty" | "note-too-long" | "queue-full";
 
 /** What the settings area has to say about the last save. */
 export type DreamSettingsNotice =
@@ -82,6 +83,7 @@ export type DreamSettingsNotice =
 export type DreamNoteNotice =
   | { readonly kind: "added" }
   | { readonly kind: "already-gone" }
+  | { readonly kind: "cleared"; readonly removed: number }
   | { readonly kind: "refused"; readonly reason: DreamDraftRefusal }
   | {
       readonly kind: "failed";
@@ -90,7 +92,7 @@ export type DreamNoteNotice =
        * drawn, so the notice has to carry the answer itself; inferring it from
        * the queue state would report a failed removal as a failed append.
        */
-      readonly action: "add" | "remove";
+      readonly action: "add" | "remove" | "clear";
       readonly failure: DreamFailureView;
     };
 
@@ -104,6 +106,7 @@ export type DreamRunView =
       readonly readBackFailures: readonly DreamFailureView[];
     }
   | { readonly kind: "refused"; readonly reason: string }
+  | { readonly kind: "invalid"; readonly reason: DreamDraftRefusal }
   | { readonly kind: "failed"; readonly failure: DreamFailureView };
 
 /** Everything the page draws. */
@@ -122,9 +125,13 @@ export interface DreamPageState {
   readonly noteText: string;
   /** A note append is in flight. */
   readonly addingNote: boolean;
+  /** A whole-queue clear is in flight. */
+  readonly clearingNotes: boolean;
   /** The id of the note being removed, when one is. */
   readonly noteBusyId: string | null;
   readonly noteNotice: DreamNoteNotice | null;
+  /** The manual-run budget field as typed; blank asks for the engine's default. */
+  readonly runBudgetText: string;
   readonly run: DreamRunView;
 }
 
@@ -140,7 +147,8 @@ export type DreamEffect =
       readonly queuedNotes: number | null;
     }
   | { readonly kind: "remove-note"; readonly noteId: string }
-  | { readonly kind: "run-now" };
+  | { readonly kind: "clear-notes" }
+  | { readonly kind: "run-now"; readonly budgetTokens: number | null };
 
 /** A transition's answer: the next state and the requests it implies. */
 export interface DreamTransition {
@@ -199,8 +207,10 @@ export function initialDreamPageState(): DreamPageState {
     settingsNotice: null,
     noteText: "",
     addingNote: false,
+    clearingNotes: false,
     noteBusyId: null,
     noteNotice: null,
+    runBudgetText: "",
     run: { kind: "idle" },
   };
 }
@@ -369,6 +379,36 @@ export function parseDreamBudgetDraft(text: string): number | null {
   if (!Number.isSafeInteger(value) || value <= 0) return null;
 
   return value;
+}
+
+/**
+ * Parse the manual-run budget field.
+ *
+ * The field is a one-run override, so a blank field is not a refusal: it means
+ * "let the engine use the agent's per-run budget" and travels as `null`. Anything
+ * typed must be a positive whole number within the ceiling the data surface also
+ * enforces; a larger number is refused here rather than clamped or sent to be
+ * refused by the engine, because a reader who typed 250,000 tokens must not be
+ * shown a run that used 100,000.
+ *
+ * @param text the field as typed
+ * @returns the override (or `null` for the engine default), or why it cannot travel
+ */
+export function parseDreamRunBudgetDraft(
+  text: string,
+):
+  | { readonly ok: true; readonly tokens: number | null }
+  | { readonly ok: false; readonly reason: "budget-not-positive" | "budget-too-large" } {
+  const trimmed = text.trim();
+
+  if (trimmed === "") return { ok: true, tokens: null };
+
+  const value = parseDreamBudgetDraft(trimmed);
+
+  if (value === null) return { ok: false, reason: "budget-not-positive" };
+  if (value > DREAM_RUN_BUDGET_MAX_TOKENS) return { ok: false, reason: "budget-too-large" };
+
+  return { ok: true, tokens: value };
 }
 
 /**
@@ -625,6 +665,83 @@ export function settleDreamRemoveNote(
 }
 
 /* ------------------------------------------------------------------------- */
+/* The whole queue                                                            */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * Whether the queue offers anything for a whole-queue clear to remove.
+ *
+ * A clear control over an empty queue would be a press that changes nothing, and
+ * one over an unread queue would be a press whose target nobody knows. Both are
+ * hidden; a host that supplies no clear verb is hidden by the component itself.
+ *
+ * @param state the current state
+ * @returns whether the control has a measured, non-empty queue to act on
+ */
+export function dreamCanClearNotes(state: DreamPageState): boolean {
+  if (state.notes.kind !== "ready" || state.clearingNotes) return false;
+
+  return state.notes.value.length > 0;
+}
+
+/**
+ * Start one atomic clear of the whole queue.
+ *
+ * Clearing is one operation, not a loop of removals: the engine rewrites the
+ * queue once, so a reader never sees a half-empty list and two writers cannot
+ * interleave. The transition only marks the request; it never empties the drawn
+ * queue itself, because a local empty list before the engine answered would be a
+ * claim the page cannot prove.
+ *
+ * @param state the current state
+ * @returns the clearing state and the one request, or the unchanged state
+ */
+export function beginDreamClearNotes(state: DreamPageState): DreamTransition {
+  if (!dreamCanClearNotes(state)) return transition(state);
+
+  return transition({ ...state, clearingNotes: true, noteNotice: null }, [{ kind: "clear-notes" }]);
+}
+
+/**
+ * Settle one whole-queue clear.
+ *
+ * The receipt's count says what the atomic operation removed; it is not the list
+ * the page draws. A successful clear asks for a fresh queue read, and only a read
+ * that answers an empty queue paints an empty queue. A refused or failed clear is
+ * reported as what the engine said and asks for the same read, so the queue on
+ * screen stays the queue the engine reports rather than the one the page hoped
+ * for.
+ *
+ * @param state the current state
+ * @param outcome what the host's clear verb answered
+ * @returns the settled state and the queue re-read
+ */
+export function settleDreamClearNotes(
+  state: DreamPageState,
+  outcome: DreamOutcome<{ readonly cleared: number }>,
+): DreamTransition {
+  if (!outcome.ok) {
+    return transition(
+      {
+        ...state,
+        clearingNotes: false,
+        noteNotice: { kind: "failed", action: "clear", failure: outcome.failure },
+      },
+      [{ kind: "read-notes" }],
+    );
+  }
+
+  return transition(
+    {
+      ...state,
+      clearingNotes: false,
+      noteNotice: { kind: "cleared", removed: outcome.value.cleared },
+    },
+    [{ kind: "read-notes" }],
+  );
+}
+
+/* ------------------------------------------------------------------------- */
 /* Run                                                                       */
 /* ------------------------------------------------------------------------- */
 
@@ -656,15 +773,45 @@ export function dreamRunBlockedReason(
 }
 
 /**
+ * Edit the manual-run budget field.
+ *
+ * A local refusal is cleared as soon as the reader edits the value it refused,
+ * so an old "nothing was sent" sentence is not drawn beside a number it was not
+ * about. A started, refused or failed answer stays: it is news about a request
+ * that really left, and typing in another field does not undo it.
+ */
+export function editDreamRunBudgetText(state: DreamPageState, text: string): DreamPageState {
+  return {
+    ...state,
+    runBudgetText: text,
+    run: state.run.kind === "invalid" ? { kind: "idle" } : state.run,
+  };
+}
+
+/**
  * Start one manual run.
  *
+ * A blank budget asks the engine for the agent's per-run budget; a typed one is
+ * parsed and checked here, and an invalid or over-ceiling value is refused with
+ * a reason and no request. The engine re-validates either way, but a page that
+ * sent a number it had already rejected would be lying about what the reader
+ * asked for.
+ *
  * @param state the current state
- * @returns the pending state and the one request, or the unchanged state
+ * @returns the pending state and the one request, or a refusal
  */
 export function beginDreamRun(state: DreamPageState): DreamTransition {
   if (dreamRunBlockedReason(state, true) !== null) return transition(state);
 
-  return transition({ ...state, run: { kind: "pending" } }, [{ kind: "run-now" }]);
+  const budget = parseDreamRunBudgetDraft(state.runBudgetText);
+
+  if (!budget.ok) {
+    return transition({ ...state, run: { kind: "invalid", reason: budget.reason } });
+  }
+
+  return transition({ ...state, run: { kind: "pending" } }, [
+    { kind: "run-now", budgetTokens: budget.tokens },
+  ]);
 }
 
 /** The sentence a refused failure carries, preferring the engine's own words. */

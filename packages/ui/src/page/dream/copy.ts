@@ -77,10 +77,16 @@ export type DreamCopyKey =
   | "notes.emptyBody"
   | "notes.added"
   | "notes.alreadyGone"
+  | "notes.clear"
+  | "notes.clearing"
+  | "notes.cleared"
+  | "notes.clearFailed"
   | "notes.addFailed"
   | "notes.removeFailed"
   | "notes.unavailable"
   | "run.heading"
+  | "run.budget"
+  | "run.budgetHint"
   | "run.start"
   | "run.running"
   | "run.inProgress"
@@ -92,6 +98,7 @@ export type DreamCopyKey =
   | "run.outcomeNote"
   | "run.unavailable"
   | "validation.budget"
+  | "validation.budgetTooLarge"
   | "validation.noteEmpty"
   | "validation.noteTooLong"
   | "validation.queueFull"
@@ -157,11 +164,18 @@ export const DREAM_DEFAULT_COPY: Readonly<Record<DreamCopyKey, string>> = Object
   "notes.emptyBody": "The next dream run reads this queue.",
   "notes.added": "Note queued.",
   "notes.alreadyGone": "The queue no longer held that note; the list was read again.",
+  "notes.clear": "Clear notes",
+  "notes.clearing": "Clearing…",
+  "notes.cleared": "Cleared {count} note(s); the queue was read again.",
+  "notes.clearFailed": "The notes could not be cleared.",
   "notes.addFailed": "The note could not be queued.",
   "notes.removeFailed": "The note could not be removed.",
   "notes.unavailable": "This host does not provide dream notes.",
 
   "run.heading": "Manual run",
+  "run.budget": "Budget for this run (tokens, optional)",
+  "run.budgetHint":
+    "Leave blank to use the agent's per-run budget. The budget a run reports is read from the engine.",
   "run.start": "Run now",
   "run.running": "Running…",
   "run.inProgress": "A run is already in progress.",
@@ -175,6 +189,7 @@ export const DREAM_DEFAULT_COPY: Readonly<Record<DreamCopyKey, string>> = Object
   "run.unavailable": "This host does not provide a manual dream run.",
 
   "validation.budget": "The budget must be a whole number of tokens above zero; nothing was sent.",
+  "validation.budgetTooLarge": "A dream run may use at most {limit} tokens; nothing was sent.",
   "validation.noteEmpty": "Write something to remember before adding a note.",
   "validation.noteTooLong":
     "A note may be at most {limit} characters; it was not saved or shortened.",

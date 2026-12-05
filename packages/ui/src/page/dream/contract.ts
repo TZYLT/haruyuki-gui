@@ -4,7 +4,7 @@
  * ## Why the page takes an injection instead of reaching for a transport
  *
  * Dream is the engine's background run over an agent's own memory. The data
- * surface that validates and decodes its seven local requests lives in
+ * surface that validates and decodes its local requests lives in
  * `@haruyuki/core`; the transport, the scope and the connection belong to the
  * shell that mounted the page. Neither shell may give the renderer a socket, and
  * a page that minted request ids would have to know wire vocabulary this package
@@ -71,6 +71,17 @@ export const DREAM_NOTE_MAX_CHARS = 2_000;
 
 /** How many notes one agent may queue before an append is refused. */
 export const DREAM_NOTE_QUEUE_LIMIT = 50;
+
+/**
+ * The largest one-run token budget the page will offer.
+ *
+ * Mirrors the data surface's own ceiling, exactly the way the note limits above
+ * mirror the queue's rules: the host checks the same bound again before it sends,
+ * and the engine is the authority, but a field that accepts a number the engine
+ * refuses would send the reader to a round trip to learn a rule this page can
+ * state. A budget above this is refused before anything is sent, never clamped.
+ */
+export const DREAM_RUN_BUDGET_MAX_TOKENS = 100_000;
 
 /* ------------------------------------------------------------------------- */
 /* Readings                                                                  */
@@ -231,10 +242,10 @@ export type DreamRunReceipt =
  *
  * The three reads are required: a page that cannot read its subject would be a
  * column of unknowns with no way out, and the initial load is the page's whole
- * job. The four writes are optional, because a host that can read a status but
- * cannot run or write is a real state (a read-only panel, a tests-only host), and
- * a control that cannot honour its action must be drawn as unavailable rather
- * than as a button that fails on press.
+ * job. The writes are optional, because a host that can read a status but cannot
+ * run or write is a real state (a read-only panel, a tests-only host), and a
+ * control that cannot honour its action must be absent or drawn as unavailable
+ * rather than as a button that fails on press.
  */
 export interface DreamPageActions {
   /** Read the agent's status. */
@@ -270,8 +281,24 @@ export interface DreamPageActions {
    * gone.
    */
   readonly removeNote?: (noteId: string) => Promise<DreamOutcome<{ readonly deleted: boolean }>>;
-  /** Start one manual run and read back what it changed. */
-  readonly runNow?: () => Promise<DreamOutcome<DreamRunReceipt>>;
+  /**
+   * Start one manual run, optionally bounded to `budgetTokens`.
+   *
+   * `null` asks for the engine's own per-run budget; a number is a one-run
+   * override. The answer is a receipt plus whatever follow-up reading the host
+   * could obtain, and a declined launch is refused rather than reported as a
+   * started run.
+   */
+  readonly runNow?: (budgetTokens: number | null) => Promise<DreamOutcome<DreamRunReceipt>>;
+  /**
+   * Empty the whole note queue in one operation.
+   *
+   * The answer carries how many notes the atomic clear removed, and the host has
+   * already re-read the queue before answering it; the page re-reads once more
+   * because the list it draws is the queue, not the receipt. A `0` count is a
+   * successful "the queue was already empty", never a failure.
+   */
+  readonly clearNotes?: () => Promise<DreamOutcome<{ readonly cleared: number }>>;
 }
 
 /**

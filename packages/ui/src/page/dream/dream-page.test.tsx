@@ -100,6 +100,7 @@ function harness(overrides: Partial<DreamPageActions> = {}): DreamPageActions {
     writeSettings: vi.fn(async () => ok(SETTINGS)),
     addNote: vi.fn(async () => ok(NOTE)),
     removeNote: vi.fn(async () => ok({ deleted: true })),
+    clearNotes: vi.fn(async () => ok({ cleared: 0 })),
     runNow: vi.fn(async () =>
       ok({
         started: true as const,
@@ -432,6 +433,160 @@ describe("manual run", () => {
     ).toBeTruthy();
     expect(screen.queryByText("The engine declined this run; no run started.")).toBeNull();
     expect(screen.queryByText("The run started.")).toBeNull();
+  });
+});
+
+describe("clearing the whole queue", () => {
+  it("paints the empty queue only after the queue is read again", async () => {
+    const user = userEvent.setup();
+    const settlement = deferred<DreamOutcome<{ readonly cleared: number }>>();
+    let reads = 0;
+    const actions = harness({
+      readNotes: vi.fn(async () => {
+        reads += 1;
+        return ok(reads === 1 ? [NOTE] : []);
+      }),
+      clearNotes: vi.fn(() => settlement.promise),
+    });
+    await mount(actions);
+
+    await screen.findByText("Remember the migration test.");
+    await user.click(screen.getByTestId("dream-notes-clear"));
+
+    expect(actions.clearNotes).toHaveBeenCalledTimes(1);
+    // In flight: the drawn queue is still the last one read.
+    expect(screen.getByText("Remember the migration test.")).toBeTruthy();
+    expect(screen.getByTestId("dream-notes-clear").textContent).toBe("Clearing…");
+
+    await act(async () => {
+      settlement.resolve(ok({ cleared: 1 }));
+      await new Promise((settle) => setTimeout(settle, 0));
+    });
+
+    // The receipt's count is a sentence; only the fresh read paints the queue.
+    expect(actions.readNotes).toHaveBeenCalledTimes(2);
+    expect(await screen.findByText("No notes queued")).toBeTruthy();
+    expect(screen.getByText("Cleared 1 note(s); the queue was read again.")).toBeTruthy();
+  });
+
+  it("keeps the queue the engine reports when the clear is refused", async () => {
+    const user = userEvent.setup();
+    const actions = harness({
+      readNotes: vi.fn(async () => ok([NOTE])),
+      clearNotes: vi.fn(async () => failed("engine", "the queue rewrite failed")),
+    });
+    await mount(actions);
+
+    await screen.findByText("Remember the migration test.");
+    await user.click(screen.getByTestId("dream-notes-clear"));
+
+    expect(await screen.findByText("The notes could not be cleared.")).toBeTruthy();
+    expect(screen.getByText("the queue rewrite failed")).toBeTruthy();
+    // Nothing was painted empty; the queue still holds the only note.
+    expect(screen.getByText("Remember the migration test.")).toBeTruthy();
+    expect(actions.readNotes).toHaveBeenCalledTimes(2);
+  });
+
+  it("draws no clear button when the host provides no clear verb", async () => {
+    await mount(harness({ readNotes: async () => ok([NOTE]), clearNotes: undefined }));
+
+    await screen.findByText("Remember the migration test.");
+
+    expect(screen.queryByTestId("dream-notes-clear")).toBeNull();
+  });
+});
+
+describe("the manual run's budget", () => {
+  it("refuses a budget that is not a positive whole number and sends nothing", async () => {
+    const user = userEvent.setup();
+    const actions = harness();
+    await mount(actions);
+
+    const budget = await screen.findByLabelText("Budget for this run (tokens, optional)");
+    fireEvent.change(budget, { target: { value: "0" } });
+    await user.click(screen.getByTestId("dream-run-now"));
+
+    expect(actions.runNow).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText(
+        "The budget must be a whole number of tokens above zero; nothing was sent.",
+      ),
+    ).toBeTruthy();
+    expect((budget as HTMLInputElement).value).toBe("0");
+  });
+
+  it("refuses a budget above the ceiling instead of clamping it", async () => {
+    const user = userEvent.setup();
+    const actions = harness();
+    await mount(actions);
+
+    const budget = await screen.findByLabelText("Budget for this run (tokens, optional)");
+    fireEvent.change(budget, { target: { value: "100001" } });
+    await user.click(screen.getByTestId("dream-run-now"));
+
+    expect(actions.runNow).not.toHaveBeenCalled();
+    expect(
+      await screen.findByText("A dream run may use at most 100000 tokens; nothing was sent."),
+    ).toBeTruthy();
+    expect((budget as HTMLInputElement).value).toBe("100001");
+  });
+
+  it("sends the typed budget and a blank field as the engine's default", async () => {
+    const user = userEvent.setup();
+    const actions = harness();
+    await mount(actions);
+
+    const budget = await screen.findByLabelText("Budget for this run (tokens, optional)");
+    fireEvent.change(budget, { target: { value: "40000" } });
+    await user.click(screen.getByTestId("dream-run-now"));
+
+    expect(actions.runNow).toHaveBeenCalledWith(40_000);
+
+    fireEvent.change(budget, { target: { value: "   " } });
+    await user.click(screen.getByTestId("dream-run-now"));
+
+    expect(actions.runNow).toHaveBeenLastCalledWith(null);
+  });
+
+  it("draws the budget the engine reports, never the number that was typed", async () => {
+    const user = userEvent.setup();
+    const running: DreamStatusView = {
+      ...STATUS,
+      running: {
+        runId: "run-1",
+        startedAt: 1_700_000_000_000,
+        spentTokens: 10,
+        budgetTokens: 5_000,
+        tier: null,
+      },
+    };
+    const actions = harness({
+      runNow: vi.fn(async () =>
+        ok({
+          started: true as const,
+          runId: "run-1",
+          status: running,
+          notes: [] as readonly DreamNoteView[],
+          readBackFailures: [] as readonly DreamFailureView[],
+        }),
+      ),
+    });
+    await mount(actions);
+
+    const budget = await screen.findByLabelText("Budget for this run (tokens, optional)");
+    fireEvent.change(budget, { target: { value: "40000" } });
+    await user.click(screen.getByTestId("dream-run-now"));
+
+    expect(await screen.findByText("10 / 5000")).toBeTruthy();
+    expect(screen.queryByText("10 / 40000")).toBeNull();
+  });
+
+  it("draws no run control at all when the host provides no run verb", async () => {
+    await mount(harness({ runNow: undefined }));
+
+    expect(screen.queryByTestId("dream-run-now")).toBeNull();
+    expect(screen.queryByTestId("dream-run-budget")).toBeNull();
+    expect(screen.getByText("This host does not provide a manual dream run.")).toBeTruthy();
   });
 });
 

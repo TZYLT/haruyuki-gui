@@ -65,10 +65,17 @@ export const pageDream = {
   "page.dream.notes.emptyBody": "The next dream run reads this queue.",
   "page.dream.notes.added": "Note queued.",
   "page.dream.notes.alreadyGone": "The queue no longer held that note; the list was read again.",
+  "page.dream.notes.clear": "Clear notes",
+  "page.dream.notes.clearing": "Clearing…",
+  "page.dream.notes.cleared": "Cleared {count} note(s); the queue was read again.",
+  "page.dream.notes.clearFailed": "The notes could not be cleared.",
   "page.dream.notes.addFailed": "The note could not be queued.",
   "page.dream.notes.removeFailed": "The note could not be removed.",
   "page.dream.notes.unavailable": "This host does not provide dream notes.",
   "page.dream.run.heading": "Manual run",
+  "page.dream.run.budget": "Budget for this run (tokens, optional)",
+  "page.dream.run.budgetHint":
+    "Leave blank to use the agent's per-run budget. The budget a run reports is read from the engine.",
   "page.dream.run.start": "Run now",
   "page.dream.run.running": "Running…",
   "page.dream.run.inProgress": "A run is already in progress.",
@@ -83,6 +90,8 @@ export const pageDream = {
   "page.dream.run.unavailable": "This host does not provide a manual dream run.",
   "page.dream.validation.budget":
     "The budget must be a whole number of tokens above zero; nothing was sent.",
+  "page.dream.validation.budgetTooLarge":
+    "A dream run may use at most {limit} tokens; nothing was sent.",
   "page.dream.validation.noteEmpty": "Write something to remember before adding a note.",
   "page.dream.validation.noteTooLong":
     "A note may be at most {limit} characters; it was not saved or shortened.",

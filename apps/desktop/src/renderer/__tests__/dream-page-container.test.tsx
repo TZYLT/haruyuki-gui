@@ -356,7 +356,10 @@ describe("the container", () => {
     expect(await screen.findByText("No notes queued")).toBeDefined();
     expect(await screen.findByText("The next dream run reads this queue.")).toBeDefined();
     expect(await screen.findByText("This host does not provide a manual dream run.")).toBeDefined();
-    expect((screen.getByTestId("dream-run-now") as HTMLButtonElement).disabled).toBe(true);
+    // A host with no run verb draws no control at all: a disabled button would
+    // still promise an action this pane cannot perform.
+    expect(screen.queryByTestId("dream-run-now")).toBeNull();
+    expect(screen.queryByTestId("dream-run-budget")).toBeNull();
   });
 
   it("re-reads the settings after a save and draws the read-back value, not the receipt", async () => {

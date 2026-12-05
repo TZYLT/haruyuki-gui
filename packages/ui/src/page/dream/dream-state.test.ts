@@ -25,18 +25,23 @@ import type {
 } from "./contract.js";
 import {
   beginDreamAddNote,
+  beginDreamClearNotes,
   beginDreamRemoveNote,
   beginDreamRun,
   beginDreamSettingsSave,
   checkDreamNoteDraft,
   dreamBeginLoad,
+  dreamCanClearNotes,
   dreamDraftFromSettings,
   dreamRunBlockedReason,
   editDreamBudgetText,
   editDreamNoteText,
+  editDreamRunBudgetText,
   initialDreamPageState,
   parseDreamBudgetDraft,
+  parseDreamRunBudgetDraft,
   settleDreamAddNote,
+  settleDreamClearNotes,
   settleDreamRemoveNote,
   settleDreamRun,
   settleDreamSettingsWrite,
@@ -435,11 +440,114 @@ describe("manual run", () => {
     expect(beginDreamRun(live).effects).toEqual([]);
 
     expect(dreamRunBlockedReason(initialDreamPageState(), false)).toBe("unavailable");
-    expect(beginDreamRun(initialDreamPageState()).effects).toEqual([{ kind: "run-now" }]);
+    expect(beginDreamRun(initialDreamPageState()).effects).toEqual([
+      { kind: "run-now", budgetTokens: null },
+    ]);
     expect(beginDreamRun(initialDreamPageState()).state.run).toEqual({ kind: "pending" });
 
     const pending = beginDreamRun(loadedState()).state;
     expect(dreamRunBlockedReason(pending, true)).toBe("pending");
     expect(beginDreamRun(pending).effects).toEqual([]);
+  });
+});
+
+describe("the manual run's budget", () => {
+  it("treats a blank field as the engine's own budget", () => {
+    expect(parseDreamRunBudgetDraft("")).toEqual({ ok: true, tokens: null });
+    expect(parseDreamRunBudgetDraft("   ")).toEqual({ ok: true, tokens: null });
+
+    const next = beginDreamRun(loadedState());
+
+    expect(next.effects).toEqual([{ kind: "run-now", budgetTokens: null }]);
+  });
+
+  it("sends the typed budget as a one-run override", () => {
+    const state = editDreamRunBudgetText(loadedState(), "40000");
+    const next = beginDreamRun(state);
+
+    expect(next.state.run).toEqual({ kind: "pending" });
+    expect(next.effects).toEqual([{ kind: "run-now", budgetTokens: 40_000 }]);
+  });
+
+  it.each(["0", "-1", "1.5", "abc"])("refuses %j before sending anything", (text) => {
+    const state = editDreamRunBudgetText(loadedState(), text);
+    const next = beginDreamRun(state);
+
+    expect(next.state.run).toEqual({ kind: "invalid", reason: "budget-not-positive" });
+    expect(next.effects).toEqual([]);
+  });
+
+  it("refuses a budget above the ceiling instead of clamping it", () => {
+    const state = editDreamRunBudgetText(loadedState(), "100001");
+    const next = beginDreamRun(state);
+
+    expect(next.state.run).toEqual({ kind: "invalid", reason: "budget-too-large" });
+    // Nothing was sent, and the field still holds the number the reader typed.
+    expect(next.effects).toEqual([]);
+    expect(next.state.runBudgetText).toBe("100001");
+  });
+
+  it("keeps the reader's number when the local refusal is edited away", () => {
+    const refused = beginDreamRun(editDreamRunBudgetText(loadedState(), "0")).state;
+    const edited = editDreamRunBudgetText(refused, "100");
+
+    expect(edited.run).toEqual({ kind: "idle" });
+    expect(edited.runBudgetText).toBe("100");
+  });
+});
+
+describe("clearing the whole queue", () => {
+  it("is offered only for a measured, non-empty queue", () => {
+    expect(dreamCanClearNotes(loadedState())).toBe(true);
+
+    const empty = settleNotesRead(loadedState(), { ok: true, value: [] }).state;
+    expect(dreamCanClearNotes(empty)).toBe(false);
+
+    const unread = initialDreamPageState();
+    expect(dreamCanClearNotes(unread)).toBe(false);
+  });
+
+  it("marks the clear in flight without emptying the drawn queue", () => {
+    const next = beginDreamClearNotes(loadedState());
+
+    expect(next.state.clearingNotes).toBe(true);
+    expect(next.state.notes).toEqual({ kind: "ready", value: [NOTE] });
+    expect(next.effects).toEqual([{ kind: "clear-notes" }]);
+
+    // A second press while the first is out is not a second clear.
+    expect(beginDreamClearNotes(next.state).effects).toEqual([]);
+  });
+
+  it("asks for the queue again after the clear and draws only what that read proves", () => {
+    const cleared = settleDreamClearNotes(beginDreamClearNotes(loadedState()).state, {
+      ok: true,
+      value: { cleared: 1 },
+    });
+
+    expect(cleared.state.clearingNotes).toBe(false);
+    expect(cleared.state.noteNotice).toEqual({ kind: "cleared", removed: 1 });
+    expect(cleared.state.notes).toEqual({ kind: "ready", value: [NOTE] });
+    expect(cleared.effects).toEqual([{ kind: "read-notes" }]);
+
+    // Only the confirming read can paint the empty queue.
+    const emptied = settleNotesRead(cleared.state, { ok: true, value: [] });
+    expect(emptied.state.notes).toEqual({ kind: "ready", value: [] });
+  });
+
+  it("keeps the queue it has and re-reads it when the clear is refused", () => {
+    const refused = settleDreamClearNotes(beginDreamClearNotes(loadedState()).state, {
+      ok: false,
+      failure: failure("refused", "the queue rewrite failed"),
+    });
+
+    expect(refused.state.clearingNotes).toBe(false);
+    expect(refused.state.noteNotice).toEqual({
+      kind: "failed",
+      action: "clear",
+      failure: failure("refused", "the queue rewrite failed"),
+    });
+    // The drawn queue is untouched until the engine's state is read again.
+    expect(refused.state.notes).toEqual({ kind: "ready", value: [NOTE] });
+    expect(refused.effects).toEqual([{ kind: "read-notes" }]);
   });
 });
