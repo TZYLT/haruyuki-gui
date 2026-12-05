@@ -24,6 +24,7 @@ import {
   createSearchPageLink,
   type SearchPageHitTriple,
   type SearchPageLink,
+  type SearchPageOpenResult,
 } from "../search-page-link.js";
 
 /** The pair every case runs as, when the host has confirmed one. */
@@ -95,7 +96,9 @@ function harness(
   options: {
     readonly reply?: (call: CommandCall) => CommandReply;
     readonly allowsAllAgents?: () => boolean;
-    readonly openHit?: (hit: SearchPageHitTriple) => void | Promise<void>;
+    readonly openHit?: (
+      hit: SearchPageHitTriple,
+    ) => SearchPageOpenResult | Promise<SearchPageOpenResult>;
   } = {},
 ): Harness {
   const posted: Record<string, unknown>[] = [];
@@ -242,7 +245,7 @@ describe("the search page's engine port", () => {
 
 describe("opening one search result", () => {
   it("hands the engine's triple to the host action untouched", async () => {
-    const openHit = vi.fn();
+    const openHit = vi.fn((): SearchPageOpenResult => ({ status: "opened" }));
     const test = harness({ openHit });
 
     test.link.receive(open());
@@ -256,6 +259,50 @@ describe("opening one search result", () => {
       conversationId: PAIR.conversationId,
       messageId: "message-1",
     });
+    expect(test.posted).toHaveLength(0);
+  });
+
+  it("draws the host's own sentence when the open refused the triple", async () => {
+    const message =
+      "The result names agent agent-a, conversation default, message message-1. " +
+      "This engine home does not list that agent, so nothing was opened.";
+    const test = harness({ openHit: () => ({ status: "refused", message }) });
+
+    test.link.receive(open());
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(test.posted[0]).toEqual({
+      kind: "search.page.failed",
+      requestId: "search-1",
+      reason: "error",
+      message,
+    });
+  });
+
+  it("says nothing when the reader cancelled the open", async () => {
+    const test = harness({ openHit: () => ({ status: "cancelled" }) });
+
+    test.link.receive(open());
+
+    await vi.waitFor(() => {
+      expect(test.log).toHaveBeenCalledWith("SEARCH_OPEN_CANCELLED", {});
+    });
+
+    expect(test.posted).toHaveLength(0);
+  });
+
+  it("says nothing when the answer arrived after the binding moved", async () => {
+    const test = harness({ openHit: () => ({ status: "stale" }) });
+
+    test.link.receive(open());
+
+    await vi.waitFor(() => {
+      expect(test.log).toHaveBeenCalledWith("SEARCH_OPEN_STALE", {});
+    });
+
     expect(test.posted).toHaveLength(0);
   });
 

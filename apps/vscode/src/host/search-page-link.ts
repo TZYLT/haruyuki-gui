@@ -60,6 +60,17 @@
  * one to answer and is logged only: inventing an id would answer an ask the page
  * never made.
  *
+ * ## What an opener's answer means
+ *
+ * An opener that supplied one answers with what happened. `opened`, `cancelled`
+ * and `stale` are silent: the first leaves the results where they are because the
+ * reader was moved, and the other two moved nothing, so a failure banner would
+ * describe an attempt the reader already ended. A refusal is the one arm the page
+ * can draw, and it carries the host's own sentence -- the host is the side that
+ * knows which id failed to prove -- so the page prints it verbatim like every
+ * other failure in this family. An opener that throws, or rejects, is answered
+ * with this module's own sentence because there is no better one to print.
+ *
  * The triple is handed over untouched and in the engine's own identifiers. This
  * module does not check that the reader may open it, does not substitute the
  * panel's own conversation and does not navigate: opening is the host action's
@@ -109,6 +120,21 @@ export interface SearchPageHitTriple {
 }
 
 /**
+ * What one open did, as the search page needs to hear it.
+ *
+ * Only a refusal is a message for the page: an open that happened, and one the
+ * reader cancelled, both leave the results on screen exactly as they were. The
+ * refusal carries the host's own sentence because the host is the side that knows
+ * which id failed to prove -- the page draws it verbatim like every other failure
+ * in this family.
+ */
+export type SearchPageOpenResult =
+  | { readonly status: "opened" }
+  | { readonly status: "cancelled" }
+  | { readonly status: "stale" }
+  | { readonly status: "refused"; readonly message: string };
+
+/**
  * The host action that opens one search result.
  *
  * This build passes none: the shell has no route that lands a tab on one
@@ -117,7 +143,9 @@ export interface SearchPageHitTriple {
  * route does not have to reopen this module, and so the absence is a stated
  * answer rather than a dropped message.
  */
-export type SearchPageOpenPort = (hit: SearchPageHitTriple) => void | Promise<void>;
+export type SearchPageOpenPort = (
+  hit: SearchPageHitTriple,
+) => SearchPageOpenResult | Promise<SearchPageOpenResult>;
 
 /** What one search page link is built from. */
 export interface SearchPageLinkDeps {
@@ -450,6 +478,33 @@ export function createSearchPageLink(deps: SearchPageLinkDeps): SearchPageLink {
   }
 
   /**
+   * Report what the host action answered.
+   *
+   * A refusal is the only arm the page can draw: an open that happened leaves the
+   * results on screen, and a cancelled or stale open moved nothing either. Both of
+   * the silent arms are logged, because a row that produced no navigation still has
+   * to be explainable from the log after the sentence is gone.
+   *
+   * @param requestId the id the open named, when it named one
+   * @param result what the opener answered
+   */
+  function settleOpen(requestId: string | null, result: SearchPageOpenResult): void {
+    switch (result.status) {
+      case "cancelled":
+        deps.log("SEARCH_OPEN_CANCELLED", {});
+        return;
+      case "stale":
+        deps.log("SEARCH_OPEN_STALE", {});
+        return;
+      case "refused":
+        answerOpenFailure(requestId, result.message);
+        return;
+      default:
+        return;
+    }
+  }
+
+  /**
    * Handle one open a document posted.
    *
    * @param read the open as it was read from the frame
@@ -474,10 +529,22 @@ export function createSearchPageLink(deps: SearchPageLinkDeps): SearchPageLink {
       // as a synchronous throw, and neither may leave the row waiting.
       const answer = opener(read.hit);
 
-      void Promise.resolve(answer).catch(() => {
-        deps.log("SEARCH_OPEN_FAILED", {});
-        answerOpenFailure(read.requestId, OPEN_FAILED_TEXT);
-      });
+      void Promise.resolve(answer)
+        .then(
+          (result) => {
+            settleOpen(read.requestId, result);
+          },
+          () => {
+            deps.log("SEARCH_OPEN_FAILED", {});
+            answerOpenFailure(read.requestId, OPEN_FAILED_TEXT);
+          },
+        )
+        // A result this side cannot read is the same failure as an opener that
+        // threw: the row is waiting, and only a failure sentence releases it.
+        .catch(() => {
+          deps.log("SEARCH_OPEN_UNREADABLE_ANSWER", {});
+          answerOpenFailure(read.requestId, OPEN_FAILED_TEXT);
+        });
     } catch {
       deps.log("SEARCH_OPEN_FAILED", {});
       answerOpenFailure(read.requestId, OPEN_FAILED_TEXT);
