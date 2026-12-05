@@ -26,11 +26,19 @@
  *
  * ## What a shell without one operation gets
  *
- * The host answers the operations it mounts. This build's editor panel mounts
- * every lifecycle verb except a reset, because a reset needs a host-owned backup
- * directory the panel is not handed. The verbs object therefore carries no
- * `reset`, and the shared page draws no reset control — no disabled button
- * pretending the operation exists.
+ * The host answers the operations it mounts, and announces which optional ones
+ * exist. The seven fixed verbs are always carried; the reset verbs are carried
+ * only after the host's capability statement says it has a backup location, so a
+ * shell that cannot reset this store draws no reset control — no disabled button
+ * pretending the operation exists. The announcement is repeated whenever the
+ * document announces itself, the same way the binding statement is.
+ *
+ * ## What a reset plan is
+ *
+ * A confirmed reset is decided from a plan the host read without touching the
+ * store. The plan travels back under the `reset-plan` outcome of the `plan-reset`
+ * request, and the confirmed reset sends that plan back so the host can
+ * re-validate the store against it. This module relays both; it composes neither.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -38,9 +46,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   MemoryLifecycleActions,
   MemoryLifecycleFailure,
+  MemoryLifecycleFailureCode,
   MemoryLifecycleFacts,
   MemoryLifecycleOutcome,
   MemoryLifecycleResult,
+  MemoryResetPlanResult,
+  MemoryResetPlanView,
   MemoryScope,
 } from "@haruyuki/ui";
 import { memoryScopeKeyOf } from "@haruyuki/ui";
@@ -54,11 +65,16 @@ export interface MemoryLifecyclePort {
 /** The message kind the host answers. */
 export const MEMORY_LIFECYCLE_MESSAGE_KIND = "memory.page.lifecycle";
 
-/** The verbs this channel carries. A reset is deliberately absent. */
+/** The message kind the host announces its optional verbs under. */
+export const MEMORY_LIFECYCLE_CAPABILITIES_KIND = "memory.page.lifecycle.capabilities";
+
+/** The verbs this channel can carry; the reset pair needs the host's statement. */
 export const MEMORY_LIFECYCLE_CHANNEL_ACTIONS = [
   "enable",
   "disable",
   "sync",
+  "plan-reset",
+  "reset",
   "remote-status",
   "remote-set",
   "remote-unset",
@@ -85,9 +101,13 @@ export interface MemoryLifecycleChannel {
   readonly facts: MemoryLifecycleFacts | null;
 }
 
+/** The outcome an answer can carry: a settled verb's facts, or a reset plan. */
+type ChannelOutcome =
+  MemoryLifecycleOutcome | { readonly kind: "reset-plan"; readonly plan: MemoryResetPlanView };
+
 /** The value a pending request settles to. */
 type Settled =
-  | { readonly ok: true; readonly outcome: MemoryLifecycleOutcome }
+  | { readonly ok: true; readonly outcome: ChannelOutcome }
   | { readonly ok: false; readonly failure: MemoryLifecycleFailure };
 
 /** One request this document is waiting on. */
@@ -96,13 +116,60 @@ interface Pending {
   readonly scopeKey: string;
 }
 
+/** The sentence a request the page could not read is drawn with. */
+const UNREADABLE_ANSWER_TEXT = "The memory store answer could not be read.";
+
 /** @param value any value @returns whether it is a plain record */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Read the remote facts the host forwards. */
-function readOutcome(raw: unknown): MemoryLifecycleOutcome | null {
+/** @param value any value @returns a string or `null` */
+function textOrNull(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+/** Read one failure code the host forwarded, or the generic refusal. */
+function failureCodeOf(value: unknown): MemoryLifecycleFailureCode {
+  switch (value) {
+    case "invalid-request":
+    case "refused":
+    case "permission-denied":
+    case "unsupported":
+    case "transport":
+    case "backup-failed":
+    case "backup-unreadable":
+    case "target-changed":
+    case "unknown":
+      return value;
+    default:
+      return "refused";
+  }
+}
+
+/** Read the plan a host's `reset-plan` outcome carries. */
+function readResetPlan(raw: unknown): MemoryResetPlanView | null {
+  if (!isRecord(raw)) return null;
+
+  const agentId = raw["agentId"];
+  const backupRoot = raw["backupRoot"];
+  const repoPresent = raw["repoPresent"];
+  const files = raw["files"];
+  const storeEnabled = raw["storeEnabled"];
+
+  if (typeof agentId !== "string" || agentId === "") return null;
+  if (typeof backupRoot !== "string" || backupRoot === "") return null;
+  if (typeof repoPresent !== "boolean") return null;
+  if (files !== null && (typeof files !== "number" || !Number.isSafeInteger(files) || files < 0)) {
+    return null;
+  }
+  if (storeEnabled !== null && typeof storeEnabled !== "boolean") return null;
+
+  return { agentId, repoPresent, files, storeEnabled, backupRoot };
+}
+
+/** Read the outcome facts the host forwards. */
+function readOutcome(raw: unknown): ChannelOutcome | null {
   if (!isRecord(raw)) return null;
   const kind = raw["kind"];
 
@@ -162,6 +229,33 @@ function readOutcome(raw: unknown): MemoryLifecycleOutcome | null {
         problems: problems.filter((item): item is string => typeof item === "string"),
       };
     }
+    case "reset-plan": {
+      const plan = readResetPlan(raw["plan"]);
+      return plan === null ? null : { kind: "reset-plan", plan };
+    }
+    case "reset": {
+      const backupPath = raw["backupPath"];
+      const filesRemoved = raw["filesRemoved"];
+      const initialized = raw["initialized"];
+      const filesCopied = raw["filesCopied"];
+      if (backupPath !== null && typeof backupPath !== "string") return null;
+      if (
+        typeof filesRemoved !== "number" ||
+        typeof initialized !== "boolean" ||
+        typeof filesCopied !== "number"
+      ) {
+        return null;
+      }
+      return {
+        kind: "reset",
+        memoryDirectory: textOrNull(raw["memoryDirectory"]),
+        backupPath,
+        filesRemoved,
+        initialized,
+        engineBackupPath: textOrNull(raw["engineBackupPath"]),
+        filesCopied,
+      };
+    }
     case "remote": {
       const configured = raw["configured"];
       const repoPresent = raw["repoPresent"];
@@ -201,11 +295,6 @@ function readOutcome(raw: unknown): MemoryLifecycleOutcome | null {
   }
 }
 
-/** @param value any value @returns a string or `null` */
-function textOrNull(value: unknown): string | null {
-  return typeof value === "string" ? value : null;
-}
-
 /**
  * Drive the panel's lifecycle requests over the page's channel.
  *
@@ -217,6 +306,7 @@ export function useMemoryLifecycleChannel(
 ): MemoryLifecycleChannel {
   const { port, scope } = options;
   const [facts, setFacts] = useState<MemoryLifecycleFacts | null>(null);
+  const [resetAvailable, setResetAvailable] = useState(false);
   const pending = useRef(new Map<string, Pending>());
   const sequence = useRef(0);
   const scopeRef = useRef<MemoryScope | null>(scope);
@@ -238,7 +328,10 @@ export function useMemoryLifecycleChannel(
 
   /** Send one request and settle with the host's answer, or a transport failure. */
   const request = useCallback(
-    (action: MemoryLifecycleChannelAction, url?: string): Promise<Settled> => {
+    (
+      action: MemoryLifecycleChannelAction,
+      payload?: { readonly url?: string; readonly plan?: MemoryResetPlanView },
+    ): Promise<Settled> => {
       const current = scopeRef.current;
 
       if (current === null) {
@@ -264,7 +357,8 @@ export function useMemoryLifecycleChannel(
           kind: MEMORY_LIFECYCLE_MESSAGE_KIND,
           requestId,
           action,
-          ...(url === undefined ? {} : { url }),
+          ...(payload?.url === undefined ? {} : { url: payload.url }),
+          ...(payload?.plan === undefined ? {} : { plan: payload.plan }),
         });
       });
     },
@@ -293,10 +387,19 @@ export function useMemoryLifecycleChannel(
   }, [scopeKey]);
 
   // The host's answers, matched by request id and checked against the scope they
-  // were read under.
+  // were read under. The capability statement is not tied to a request: it says
+  // what this build mounts, so it is kept as its own state.
   useEffect(() => {
     return portRef.current.subscribe((message) => {
       if (!isRecord(message)) return;
+
+      if (message["kind"] === MEMORY_LIFECYCLE_CAPABILITIES_KIND) {
+        const available = message["reset"];
+        if (typeof available === "boolean") setResetAvailable(available);
+
+        return;
+      }
+
       const requestId = message["requestId"];
       if (typeof requestId !== "string") return;
       const entry = pending.current.get(requestId);
@@ -319,7 +422,7 @@ export function useMemoryLifecycleChannel(
         entry.resolve({
           ok: false,
           failure: {
-            code: "refused",
+            code: failureCodeOf(isRecord(failure) ? failure["code"] : undefined),
             message:
               isRecord(failure) && typeof failure["message"] === "string"
                 ? failure["message"]
@@ -333,7 +436,7 @@ export function useMemoryLifecycleChannel(
       if (message["kind"] !== MEMORY_LIFECYCLE_MESSAGE_KIND) {
         entry.resolve({
           ok: false,
-          failure: { code: "unknown", message: "The memory store answer could not be read." },
+          failure: { code: "unknown", message: UNREADABLE_ANSWER_TEXT },
         });
 
         return;
@@ -345,14 +448,18 @@ export function useMemoryLifecycleChannel(
         log("memory.lifecycle.unreadable-answer");
         entry.resolve({
           ok: false,
-          failure: { code: "unknown", message: "The memory store answer could not be read." },
+          failure: { code: "unknown", message: UNREADABLE_ANSWER_TEXT },
         });
 
         return;
       }
 
       entry.resolve({ ok: true, outcome });
-      setFacts((previous) => factsAfter(outcome, previous));
+
+      // A plan is about a confirmation, not about the store's drawn facts.
+      if (outcome.kind !== "reset-plan") {
+        setFacts((previous) => factsAfter(outcome, previous));
+      }
     });
     // The channel is read through the ref: the subscription is for this
     // document's lifetime, and an inline channel object changes identity on every
@@ -362,29 +469,56 @@ export function useMemoryLifecycleChannel(
   const actions = useMemo<MemoryLifecycleActions | undefined>(() => {
     if (scope === null) return undefined;
 
-    return {
+    type MutableActions = {
+      -readonly [K in keyof MemoryLifecycleActions]: MemoryLifecycleActions[K];
+    };
+
+    const verbs: MutableActions = {
       enable: async (): Promise<MemoryLifecycleResult> => toResult(await request("enable")),
       disable: async (): Promise<MemoryLifecycleResult> => toResult(await request("disable")),
       sync: async (): Promise<MemoryLifecycleResult> => toResult(await request("sync")),
       remoteStatus: async (): Promise<MemoryLifecycleResult> =>
         toResult(await request("remote-status")),
       remoteSet: async (url: string): Promise<MemoryLifecycleResult> =>
-        toResult(await request("remote-set", url)),
+        toResult(await request("remote-set", { url })),
       remoteUnset: async (): Promise<MemoryLifecycleResult> =>
         toResult(await request("remote-unset")),
       remotePush: async (): Promise<MemoryLifecycleResult> =>
         toResult(await request("remote-push")),
     };
-  }, [request, scope]);
+
+    // Only a host that announced a backup location gets the reset pair, so the
+    // page draws no control for an operation this build cannot perform.
+    if (resetAvailable) {
+      verbs.planReset = async (): Promise<MemoryResetPlanResult> =>
+        toPlan(await request("plan-reset"));
+      verbs.reset = async (plan: MemoryResetPlanView): Promise<MemoryLifecycleResult> =>
+        toResult(await request("reset", { plan }));
+    }
+
+    return verbs;
+  }, [request, resetAvailable, scope]);
 
   return { actions, facts };
 }
 
 /** Turn one settled request into the page's result arm. */
 function toResult(settled: Settled): MemoryLifecycleResult {
-  return settled.ok
-    ? { ok: true, outcome: settled.outcome }
-    : { ok: false, failure: settled.failure };
+  if (!settled.ok) return { ok: false, failure: settled.failure };
+
+  return settled.outcome.kind === "reset-plan"
+    ? { ok: false, failure: { code: "unknown", message: UNREADABLE_ANSWER_TEXT } }
+    : { ok: true, outcome: settled.outcome };
+}
+
+/** Turn one settled plan request into the page's plan result arm. */
+function toPlan(settled: Settled): MemoryResetPlanResult {
+  if (!settled.ok) return { ok: false, failure: settled.failure };
+  if (settled.outcome.kind !== "reset-plan") {
+    return { ok: false, failure: { code: "unknown", message: UNREADABLE_ANSWER_TEXT } };
+  }
+
+  return { ok: true, plan: settled.outcome.plan };
 }
 
 /** Merge one settled outcome into the facts the page draws. */
@@ -416,6 +550,12 @@ function factsAfter(
       };
     case "synced":
       return { ...base, memoryDirectory: outcome.memoryDirectory };
+    case "reset":
+      return {
+        ...base,
+        memoryDirectory: outcome.memoryDirectory,
+        lastBackupPath: outcome.backupPath,
+      };
     case "remote":
       return {
         ...base,
@@ -456,7 +596,5 @@ function factsAfter(
           repoPresent: base.remote?.repoPresent ?? true,
         },
       };
-    default:
-      return base;
   }
 }

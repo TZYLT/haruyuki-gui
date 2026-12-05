@@ -38,6 +38,10 @@ import {
 
 import { resetWebviewApi } from "../bridge.js";
 import {
+  MEMORY_LIFECYCLE_CAPABILITIES_KIND,
+  MEMORY_LIFECYCLE_MESSAGE_KIND,
+} from "../memory-lifecycle-channel.js";
+import {
   MemoryPageContainer,
   readMemoryPageMessage,
   withMemoryPageContainer,
@@ -67,7 +71,7 @@ interface RecordingPort {
  */
 function recordingPort(): RecordingPort {
   const posted: MemoryPageRequestMessage[] = [];
-  let listener: ((message: unknown) => void) | null = null;
+  const listeners = new Set<(message: unknown) => void>();
 
   return {
     posted,
@@ -76,15 +80,17 @@ function recordingPort(): RecordingPort {
         posted.push(message);
       },
       subscribe(next: (message: unknown) => void): () => void {
-        listener = next;
+        listeners.add(next);
 
         return () => {
-          listener = null;
+          listeners.delete(next);
         };
       },
     },
     deliver(message: unknown): void {
-      listener?.(message);
+      // The container's own read subscription and the lifecycle channel's share
+      // the document's channel: every listener hears each host message.
+      for (const listener of [...listeners]) listener(message);
     },
   };
 }
@@ -479,5 +485,149 @@ describe("the registered page", () => {
     });
 
     expect(screen.getByTestId("memory-file-row").getAttribute("data-path")).toBe("notes.md");
+  });
+});
+
+/** One posted lifecycle request, which the recording port keeps beside reads. */
+function lifecyclePost(
+  channel: RecordingPort,
+  action: string,
+): Record<string, unknown> | undefined {
+  return channel.posted.find(
+    (message) => (message as unknown as Record<string, unknown>)["action"] === action,
+  ) as Record<string, unknown> | undefined;
+}
+
+describe("the reset control the host mounts", () => {
+  /** The plan a host reads for the reset confirmation. */
+  const PLAN = {
+    agentId: "agent-a",
+    repoPresent: true,
+    files: 2,
+    storeEnabled: true,
+    backupRoot: "C:/storage/memory-backups",
+  };
+
+  /** One plan answer for the request the document posted. */
+  function planAnswer(requestId: string): unknown {
+    return {
+      kind: MEMORY_LIFECYCLE_MESSAGE_KIND,
+      requestId,
+      scope: SCOPE,
+      action: "plan-reset",
+      outcome: { kind: "reset-plan", plan: PLAN },
+    };
+  }
+
+  /** One reset answer. */
+  function resetAnswer(requestId: string): unknown {
+    return {
+      kind: MEMORY_LIFECYCLE_MESSAGE_KIND,
+      requestId,
+      scope: SCOPE,
+      action: "reset",
+      outcome: {
+        kind: "reset",
+        memoryDirectory: "C:/home/agent-a/memory",
+        backupPath: "C:/storage/memory-backups/agent-a/20261205T214456123",
+        filesRemoved: 2,
+        initialized: true,
+        engineBackupPath: null,
+        filesCopied: 2,
+      },
+    };
+  }
+
+  /** Render the container with a scope, a listing and the optional verbs. */
+  function mount(reset: boolean): RecordingPort {
+    const channel = recordingPort();
+
+    render(<MemoryPageContainer t={t} port={channel.port} />);
+
+    act(() => {
+      channel.deliver({ kind: "memory.page.binding", scope: SCOPE });
+    });
+
+    act(() => {
+      channel.deliver(listAnswer("list-1", ["notes.md"]));
+    });
+
+    act(() => {
+      channel.deliver({ kind: MEMORY_LIFECYCLE_CAPABILITIES_KIND, reset });
+    });
+
+    return channel;
+  }
+
+  it("draws no reset when the host announced none", () => {
+    mount(false);
+
+    expect(screen.queryByTestId("memory-lifecycle-reset")).toBeNull();
+  });
+
+  it("names the agent, the impact and the backup strategy before it confirms", async () => {
+    const user = userEvent.setup();
+    const channel = mount(true);
+
+    await user.click(screen.getByTestId("memory-lifecycle-reset"));
+
+    const planRequest = lifecyclePost(channel, "plan-reset");
+
+    expect(planRequest).toBeDefined();
+
+    await act(async () => {
+      channel.deliver(planAnswer(String(planRequest?.["requestId"])));
+    });
+
+    const confirm = screen.getByTestId("memory-lifecycle-confirm-reset");
+    const plan = screen.getByTestId("memory-lifecycle-plan");
+
+    // The agent, what it replaces and where the copy goes are the host's facts.
+    expect(plan.textContent).toContain("agent-a");
+    expect(plan.textContent).toContain("C:/storage/memory-backups");
+    expect(confirm.textContent).toContain("agent's memory store");
+    expect(confirm.textContent).toContain("backup location");
+  });
+
+  it("sends nothing when the confirmation is cancelled", async () => {
+    const user = userEvent.setup();
+    const channel = mount(true);
+
+    await user.click(screen.getByTestId("memory-lifecycle-reset"));
+
+    await act(async () => {
+      channel.deliver(planAnswer(String(lifecyclePost(channel, "plan-reset")?.["requestId"])));
+    });
+
+    await user.click(screen.getByTestId("memory-lifecycle-confirm-keep"));
+
+    // Cancelling is the reader changing their mind, not a request.
+    expect(lifecyclePost(channel, "reset")).toBeUndefined();
+    expect(screen.queryByTestId("memory-lifecycle-confirm-reset")).toBeNull();
+  });
+
+  it("sends the confirmed plan once the reader confirms", async () => {
+    const user = userEvent.setup();
+    const channel = mount(true);
+
+    await user.click(screen.getByTestId("memory-lifecycle-reset"));
+
+    await act(async () => {
+      channel.deliver(planAnswer(String(lifecyclePost(channel, "plan-reset")?.["requestId"])));
+    });
+
+    await user.click(screen.getByTestId("memory-lifecycle-confirm-action"));
+
+    const resetRequest = lifecyclePost(channel, "reset");
+
+    expect(resetRequest).toMatchObject({ kind: MEMORY_LIFECYCLE_MESSAGE_KIND, plan: PLAN });
+
+    await act(async () => {
+      channel.deliver(resetAnswer(String(resetRequest?.["requestId"])));
+    });
+
+    expect(screen.getByTestId("memory-lifecycle-backup-path").textContent).toContain(
+      "C:/storage/memory-backups/agent-a/20261205T214456123",
+    );
   });
 });
