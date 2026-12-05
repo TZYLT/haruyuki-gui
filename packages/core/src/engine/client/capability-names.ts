@@ -25,9 +25,12 @@
  * 2. `scopeCarrier` - how the wire expresses its scope. The scope label alone is
  *    not enough to send a command: 19 of the 21 scoped capabilities carry a
  *    nested `runtime` object, while `conversation.switch` and `topic.index`
- *    express the same scope through top-level id fields. A sender that attaches a
- *    runtime object to either wire sends a field the engine does not read, and a
- *    capability therefore cannot be sent on `scope !== "none"` alone.
+ *    express the same scope through top-level id fields. The top-level carrier
+ *    has two shapes of its own (a conversation/agent pair and an agent-only id),
+ *    so the sender also has to know which of the two it is writing. A sender that
+ *    attaches a runtime object to either wire, or the pair to the agent-only
+ *    wire, sends a field the engine does not read, and a capability therefore
+ *    cannot be sent on `scope !== "none"` alone.
  * 3. A single import site. Every other module under `client/` reads this table
  *    from here, so the client cannot grow a second, drifting copy.
  *
@@ -68,10 +71,27 @@ export type CompletionMode = "response" | "silent" | "untracked" | "duplex";
  *              nested object. `conversation.switch` and `topic.index` do this:
  *              starting a runtime cannot be addressed *by* the runtime it is
  *              about to create, and the agent-wide index takes its `agent_id`
- *              flat, so both send their scope directly.
+ *              flat, so both send their scope directly. Which ids travel is the
+ *              separate question answered by {@link TopLevelScopeShape}.
  * - `none`     the command is not scoped; there is nothing to attach.
  */
 export type ScopeCarrier = "runtime" | "top-level" | "none";
+
+/**
+ * The shape a top-level scope carrier writes its scope in.
+ *
+ * Both put the scope on the frame as flat ids instead of a nested `runtime`
+ * object, but they do not carry the same fields, and the difference is a wire
+ * fact rather than a style choice:
+ *
+ * - `pair`  the capability writes `conversation_id` and `agent_id` when one is
+ *           known. `conversation.switch` starts the conversation it names, so
+ *           both ids belong on the frame and its wire declares both.
+ * - `agent` the capability writes `agent_id` alone. `topic.index` is
+ *           agent-scoped and its wire has no `conversation_id` slot, so writing
+ *           one puts a field on the frame the engine does not read.
+ */
+export type TopLevelScopeShape = "pair" | "agent";
 
 /** One row of the table: everything `client/` may ask about a capability. */
 export interface CapabilityEntry {
@@ -137,16 +157,32 @@ const UNTRACKED_NAMES: readonly CapabilityName[] = [
 ];
 
 /**
- * The scoped capabilities that express their scope with top-level id fields.
+ * The top-level carriers that write the conversation/agent pair.
  *
  * `conversation.switch` starts or switches a conversation runtime. It cannot
  * carry `runtime: { conversation_id }`, because the runtime is what the command
- * creates; it takes the ids at the top level instead. `topic.index` reads one
- * agent's derived index and takes its `agent_id` flat, with no nested runtime
- * object on the wire. `capabilities.json` still files both under their semantic
- * scope, which is correct: the *semantics* are scoped, only the encoding differs.
+ * creates; it takes the ids at the top level instead.
  */
-const TOP_LEVEL_SCOPE_NAMES: readonly CapabilityName[] = ["conversation.switch", "topic.index"];
+const TOP_LEVEL_PAIR_NAMES: readonly CapabilityName[] = ["conversation.switch"];
+
+/**
+ * The top-level carriers that write `agent_id` only.
+ *
+ * `topic.index` reads one agent's derived index and takes its `agent_id` flat,
+ * with no nested runtime object and no conversation id on the wire.
+ */
+const TOP_LEVEL_AGENT_NAMES: readonly CapabilityName[] = ["topic.index"];
+
+/**
+ * The scoped capabilities that express their scope with top-level id fields.
+ *
+ * `capabilities.json` still files both under their semantic scope, which is
+ * correct: the *semantics* are scoped, only the encoding differs.
+ */
+const TOP_LEVEL_SCOPE_NAMES: readonly CapabilityName[] = [
+  ...TOP_LEVEL_PAIR_NAMES,
+  ...TOP_LEVEL_AGENT_NAMES,
+];
 
 /**
  * Capabilities whose wire declares `request_id` as optional.
@@ -169,6 +205,8 @@ const OPTIONAL_REQUEST_ID_NAMES: readonly CapabilityName[] = [
 
 const SILENT_REQUEST_SET: ReadonlySet<CapabilityName> = new Set(SILENT_REQUEST_NAMES);
 const UNTRACKED_SET: ReadonlySet<CapabilityName> = new Set(UNTRACKED_NAMES);
+const TOP_LEVEL_PAIR_SET: ReadonlySet<CapabilityName> = new Set(TOP_LEVEL_PAIR_NAMES);
+const TOP_LEVEL_AGENT_SET: ReadonlySet<CapabilityName> = new Set(TOP_LEVEL_AGENT_NAMES);
 const TOP_LEVEL_SCOPE_SET: ReadonlySet<CapabilityName> = new Set(TOP_LEVEL_SCOPE_NAMES);
 const OPTIONAL_REQUEST_ID_SET: ReadonlySet<CapabilityName> = new Set(OPTIONAL_REQUEST_ID_NAMES);
 
@@ -293,8 +331,8 @@ function completionModeFor(name: CapabilityName, shape: CapabilityShape): Comple
  * Decide how one capability expresses its scope.
  *
  * Order matters: an unscoped command has no scope to express whatever its wire
- * happens to contain, and the one top-level exception is checked before the
- * default. Naming the exception explicitly (rather than probing the wire) keeps
+ * happens to contain, and the top-level exceptions are checked before the
+ * default. Naming the exceptions explicitly (rather than probing the wire) keeps
  * the table honest about the contract: the fact comes from the snapshot, and the
  * companion test re-derives it from there.
  *
@@ -477,6 +515,27 @@ export function needsScope(name: CapabilityName): boolean {
  */
 export function scopeCarrierOf(name: CapabilityName): ScopeCarrier {
   return CAPABILITIES[name].scopeCarrier;
+}
+
+/**
+ * The shape a top-level carrier writes its scope in.
+ *
+ * `undefined` for every capability that does not use the top-level carrier, so a
+ * caller asks this only after {@link scopeCarrierOf} answered `"top-level"`. The
+ * companion test proves the two answers agree for every row, so "top-level with
+ * no shape" cannot hide a misclassification.
+ *
+ * @param name capability name
+ * @returns `"pair"`, `"agent"`, or `undefined` for a non-top-level capability
+ */
+export function topLevelScopeShapeOf(name: CapabilityName): TopLevelScopeShape | undefined {
+  if (TOP_LEVEL_PAIR_SET.has(name)) {
+    return "pair";
+  }
+  if (TOP_LEVEL_AGENT_SET.has(name)) {
+    return "agent";
+  }
+  return undefined;
 }
 
 /**

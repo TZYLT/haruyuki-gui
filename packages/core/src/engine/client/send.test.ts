@@ -44,6 +44,7 @@ import {
   findCapability,
   hasOptionalRequestId,
   scopeCarrierOf,
+  topLevelScopeShapeOf,
   tracksInFlight,
   tracksInFlightWith,
   wireIdOf,
@@ -598,21 +599,60 @@ describe("scope travels in the carrier its wire uses (trap 4)", () => {
     }
   });
 
-  it("uses top-level ids for the one top-level-carrier capability", () => {
-    // Red when: a `runtime` container is attached here. This is the capability
-    // that starts a runtime, so it cannot be addressed *by* one; its wire has
-    // `agent_id` / `conversation_id` at the top level and no `runtime` field.
-    const carriers = CAPABILITY_NAMES.filter((name) => scopeCarrierOf(name) === "top-level");
-    expect(carriers).toHaveLength(1);
+  it("writes the pair shape at the top level for the conversation switch", () => {
+    // Red when: a `runtime` container is attached here, or the second id of the
+    // pair is dropped. This is the capability that starts a runtime, so it cannot
+    // be addressed *by* one; its wire declares `agent_id` / `conversation_id` at
+    // the top level and no `runtime` field.
+    const carriers = CAPABILITY_NAMES.filter((name) => topLevelScopeShapeOf(name) === "pair");
+    expect(carriers).toEqual(["conversation.switch"]);
 
     for (const name of carriers) {
       const frame = parseFrame(frameOf(requestFor(name), "minted-1"));
 
       expect(declares(name, "runtime")).toBe(false);
+      expect(declares(name, "conversation_id")).toBe(true);
       expect(frame).not.toHaveProperty("runtime");
       expect(frame["agent_id"]).toBe("agent-1");
       expect(frame["conversation_id"]).toBe("conversation-1");
     }
+  });
+
+  it("writes only the agent id for the agent-only top-level shape", () => {
+    // Red when: every top-level carrier writes the pair. The topic index is
+    // agent-scoped and its wire has no `conversation_id` slot, so sending one
+    // puts a field on the frame the engine does not read.
+    const carriers = CAPABILITY_NAMES.filter((name) => topLevelScopeShapeOf(name) === "agent");
+    expect(carriers).toEqual(["topic.index"]);
+
+    for (const name of carriers) {
+      const frame = parseFrame(frameOf(requestFor(name), "minted-1"));
+
+      expect(declares(name, "agent_id")).toBe(true);
+      expect(declares(name, "conversation_id")).toBe(false);
+      expect(frame).not.toHaveProperty("runtime");
+      expect(frame).not.toHaveProperty("conversation_id");
+      expect(frame["agent_id"]).toBe("agent-1");
+    }
+  });
+
+  it("omits a null agent id for the agent-only shape instead of sending null", () => {
+    // Red when: the agent id is written without a type check. The agent-only
+    // wire declares a bare `agent_id` with no null in it, so a null would be a
+    // value the wire does not define; absence carries the same meaning honestly.
+    // The conversation id must stay off the frame even though the scope carries
+    // one, because this wire has no slot for it.
+    const frame = parseFrame(
+      frameOf(
+        requestFor("topic.index", {
+          runtime: { agent_id: null, conversation_id: "conversation-1" },
+        }),
+        "minted-1",
+      ),
+    );
+
+    expect(frame).not.toHaveProperty("agent_id");
+    expect(frame).not.toHaveProperty("conversation_id");
   });
 
   it("omits a null agent id at the top level instead of sending null", () => {
@@ -661,7 +701,9 @@ describe("scope travels in the carrier its wire uses (trap 4)", () => {
 
   it("writes scope for exactly the capabilities that need it", () => {
     // Red when: a scope is attached to an unscoped command (a field its wire does
-    // not declare) or omitted for a scoped one (a frame addressing no runtime).
+    // not declare), omitted for a scoped one (a frame addressing no runtime), or
+    // written in the wrong top-level shape (the pair's second id on the
+    // agent-only wire).
     for (const name of CAPABILITY_NAMES) {
       const frame = parseFrame(frameOf(requestFor(name), "minted-1"));
       const carrier = scopeCarrierOf(name);
@@ -670,6 +712,12 @@ describe("scope travels in the carrier its wire uses (trap 4)", () => {
         carrier === "runtime",
       );
       expect("agent_id" in frame, `${name} top-level agent id`).toBe(carrier === "top-level");
+      expect("conversation_id" in frame, `${name} top-level conversation id`).toBe(
+        topLevelScopeShapeOf(name) === "pair",
+      );
+      expect(topLevelScopeShapeOf(name) !== undefined, `${name} names a top-level shape`).toBe(
+        carrier === "top-level",
+      );
     }
   });
 

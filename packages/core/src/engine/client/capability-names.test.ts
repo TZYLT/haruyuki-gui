@@ -36,6 +36,7 @@ import {
   scopeCarrierOf,
   scopeOf,
   shapeOf,
+  topLevelScopeShapeOf,
   tracksInFlight,
   tracksInFlightWith,
   wireIdOf,
@@ -798,10 +799,8 @@ describe("scope attachment", () => {
   });
 
   it("splits the 21 scoped capabilities into 19 runtime carriers and 2 top-level", () => {
-    // The scope label and the encoding are different facts. 19 scoped wires carry
-    // a nested `runtime` object; `conversation.switch` and `topic.index` express
-    // the same scope with top-level ids, because the switch creates the runtime it
-    // would otherwise name and the index takes its agent id flat.
+    // The scope label and the encoding are different facts: 19 scoped wires carry
+    // a nested `runtime` object; the switch and the index write top-level ids.
     const byCarrier: Record<ScopeCarrier, number> = { runtime: 0, "top-level": 0, none: 0 };
     for (const name of CAPABILITY_NAMES) {
       byCarrier[scopeCarrierOf(name)] += 1;
@@ -812,10 +811,9 @@ describe("scope attachment", () => {
   it("agrees with the snapshot about which wires carry a runtime field", () => {
     const scoped = DERIVED.filter((row) => row.scope !== "none");
 
-    // The snapshot is the evidence for the carrier split: every scoped row whose
-    // wire has a `runtime` field must be a runtime carrier, and a row without one
-    // must be a top-level carrier. This is the assertion that would have caught
-    // the earlier "scope !== none means runtime field" mistake.
+    // The snapshot is the evidence for the split: a scoped row with a `runtime`
+    // field is a runtime carrier, and one without is a top-level carrier. This is
+    // the assertion that catches "scope !== none means runtime field".
     for (const row of scoped) {
       const name = row.name as CapabilityName;
       if (row.runtimeField) {
@@ -836,6 +834,7 @@ describe("scope attachment", () => {
   it("names conversation.switch and topic.index as the top-level carriers", () => {
     const topLevel = CAPABILITY_NAMES.filter((name) => scopeCarrierOf(name) === "top-level");
     expect(topLevel).toEqual(["conversation.switch", "topic.index"]);
+    expect(topLevel.map((name) => topLevelScopeShapeOf(name))).toEqual(["pair", "agent"]);
 
     // Scoped by semantics, but encoded at the top level: both facts must hold.
     for (const name of ["conversation.switch", "topic.index"] as const) {
@@ -854,6 +853,7 @@ describe("scope attachment", () => {
     const agent = runtimeCarriers.filter((name) => scopeOf(name) === "agent");
     expect(conversation).toHaveLength(8);
     expect(agent).toHaveLength(11);
+    expect(runtimeCarriers.some((name) => topLevelScopeShapeOf(name) !== undefined)).toBe(false);
 
     // The nested object's shape follows the scope, so the table has to expose it.
     expect([...conversation].sort()).toEqual(
@@ -868,8 +868,7 @@ describe("scope attachment", () => {
         "toolset.update",
       ].sort(),
     );
-    // `topic.index` is a top-level carrier, so the runtime-object agent rows are
-    // the 11 other agent-scoped capabilities.
+    // `topic.index` is a top-level carrier, so the runtime agent rows are the 11 others.
     expect([...agent].sort()).toEqual(
       [...AGENT_SCOPED.filter((name) => name !== "topic.index")].sort(),
     );
@@ -880,6 +879,7 @@ describe("scope attachment", () => {
       expect(scopeCarrierOf(name), `${name} is unscoped`).toBe("none");
       expect(needsScope(name), `${name} must not require a scope`).toBe(false);
       expect(attachesRuntimeObject(name), `${name} must not attach a runtime`).toBe(false);
+      expect(topLevelScopeShapeOf(name), `${name} has no top-level shape`).toBeUndefined();
     }
   });
 });

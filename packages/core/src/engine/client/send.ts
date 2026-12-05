@@ -39,11 +39,13 @@
  *    wire has none either. Forwarding a caller's id to the last six would put a
  *    field on the wire that the engine does not read - the same defect class as
  *    speaking a field name it does not know.
- * 4. **Scope has two carriers.** Thirteen scoped capabilities
- *    carry a nested `runtime` object; `conversation.switch` carries
- *    `agent_id` / `conversation_id` at the top level and has no `runtime`
- *    container at all. "Scoped means a runtime object" is true 13 times out of 14
- *    and sends that one command a field its wire does not define.
+ * 4. **Scope has two carriers, and the top-level carrier has two shapes.**
+ *    Nineteen scoped capabilities carry a nested `runtime` object.
+ *    `conversation.switch` writes the `agent_id` / `conversation_id` pair at the
+ *    top level, and `topic.index` writes `agent_id` alone. "Scoped means a
+ *    runtime object" is true 19 times out of 21, and "top-level means both ids"
+ *    is false for the index: sending it `conversation_id` is a field its wire
+ *    does not declare.
  *
  * One deliberate non-fact: the outbound frame carries **no** `event_seq`,
  * `emitted_at` or `idempotency_key`. Those are among the envelope fields the
@@ -64,6 +66,7 @@ import {
   findCapability,
   hasOptionalRequestId,
   scopeCarrierOf,
+  topLevelScopeShapeOf,
   tracksInFlightWith,
   wireIdOf,
 } from "./capability-names";
@@ -90,10 +93,13 @@ const ENVELOPE_OWNED_KEYS = [
 ] as const;
 
 /**
- * The two names the `top-level` scope carrier uses.
+ * The two ids the top-level scope carrier may write.
  *
  * Named as a pair because the reservation and the writing must agree: reserving
- * one and writing the other would let a body set the field that goes out.
+ * one and writing the other would let a body set the field that goes out. The
+ * reservation covers both ids for both shapes on purpose - the pair shape writes
+ * them, and the agent-only shape's wire has no `conversation_id` slot, so a body
+ * that sets one there would be inventing a field the engine does not read.
  */
 const TOP_LEVEL_SCOPE_KEYS = ["agent_id", "conversation_id"] as const;
 
@@ -109,10 +115,10 @@ const TOP_LEVEL_SCOPE_KEYS = ["agent_id", "conversation_id"] as const;
 const BASE_RESERVED_SET: ReadonlySet<string> = new Set([...ENVELOPE_OWNED_KEYS, "runtime"]);
 
 /**
- * The top-level carrier additionally owns the two ids it writes.
+ * The top-level carrier additionally owns the two ids it may write.
  *
- * Only `conversation.switch` uses this set. Every other capability either has no
- * scope or carries it in `runtime`, and many of them take `agent_id` or
+ * Only the two top-level carriers use this set. Every other capability either
+ * has no scope or carries it in `runtime`, and many of them take `agent_id` or
  * `conversation_id` as ordinary body fields - `agent.delete` and
  * `conversation.get` are two - so reserving those names globally would break
  * correct callers.
@@ -466,10 +472,12 @@ function nonEmptyId(value: string | undefined): string | undefined {
  * - `runtime`: a nested object holding exactly the two ids. It is rebuilt rather
  *   than spread so a caller's extra keys cannot ride along - the envelope is the
  *   send path's, and `acting_user_id` is not part of our scope type.
- * - `top-level`: `conversation_id` always, `agent_id` only when it is a string.
- *   `RuntimeScope.agent_id` is nullable, and `conversation.switch` declares a
- *   bare `agent_id?: string` with no null in it: a `null` there would be a value
- *   the wire does not define, so absence carries the same meaning honestly.
+ * - `top-level`: the ids the capability's shape writes. The pair shape writes
+ *   `conversation_id` and `agent_id` when one is a string; the agent-only shape
+ *   writes `agent_id` only and never `conversation_id`, whose field its wire does
+ *   not declare. `RuntimeScope.agent_id` is nullable, and both wires declare a
+ *   bare `agent_id` with no null in it: a `null` there would be a value the wire
+ *   does not define, so absence carries the same meaning honestly.
  *
  * @param frame the frame being built
  * @param runtime the caller's scope, if any
@@ -502,8 +510,16 @@ function attachScope(
     return;
   }
 
-  if (runtime.agent_id !== null) {
+  if (typeof runtime.agent_id === "string") {
     frame.agent_id = runtime.agent_id;
   }
+
+  // The agent-only shape stops here: its wire has no `conversation_id` slot, so
+  // writing the pair's second id would put a field on the frame the engine does
+  // not read. The shape comes from the capability table, never from the scope.
+  if (topLevelScopeShapeOf(name) === "agent") {
+    return;
+  }
+
   frame.conversation_id = runtime.conversation_id;
 }
