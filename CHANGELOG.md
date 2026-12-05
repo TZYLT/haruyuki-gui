@@ -40,11 +40,10 @@ exists for it yet.
 - **VS Code workspace.** Switch agents from the Haruyuki activity-bar view and
   manage their conversations in a native tree. Open a conversation in another
   editor group to read it beside the original. Window reload restores the
-  conversation tabs, and the focused view edits the shared draft. Search and
-  Schedule open their own pages, which state that conversation search and
-  scheduled tasks are not available in this version, and those page tabs come
-  back in their groups after a window reload. The memory-folder entry explains
-  its availability in place.
+  conversation tabs, and the focused view edits the shared draft. Search, Schedule, Memory, Topics
+  and Dream open their own pages, which mount the shared page bodies and state
+  that their data is not connected yet, and those page tabs come back in their
+  groups after a window reload.
 - **Desktop workspace.** Choose an agent in the top bar, then open its history
   or create a conversation in the sidebar. Use the sidebar handles to show or
   hide the sidebars. Drag cards by their titles to place them or use their move
