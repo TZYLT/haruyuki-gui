@@ -66,6 +66,7 @@ import {
 
 import { webviewApi } from "./bridge.js";
 import { readAutostartReading } from "../shared/autostart.js";
+import { embeddingActionsOf } from "./settings-embedding-actions.js";
 import {
   readSettingsPanelMessage,
   type SettingsActionName,
@@ -486,6 +487,10 @@ export function useSettingsBridge(): SettingsBridge {
       experiments,
       compaction,
       autostart,
+      // The vector-index group: the child owns the nine verbs and their
+      // read-back, so this half only carries the page's request with the
+      // connection it was drawn under.
+      embedding: embeddingActionsOf(call, () => generationRef.current),
       recall: {
         read: async (scope, generation) => {
           if (generation !== generationRef.current) {
