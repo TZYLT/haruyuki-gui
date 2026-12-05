@@ -4,7 +4,7 @@
  *
  * ## `next_run_at` is a read-time value, never persisted
  *
- * The engine projects `next_run_at` while answering `cron_list` and `cron_get`,
+ * The engine projects `next_run_at` while answering the `schedule.list` and `schedule.get` capabilities,
  * from its registered signal sources. It is not written to the schedule file, so
  * it cannot go stale after an edit and is recomputed on the next read. Two rules
  * follow and are encoded in the types below:

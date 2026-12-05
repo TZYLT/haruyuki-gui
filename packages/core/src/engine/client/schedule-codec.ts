@@ -8,7 +8,7 @@
  *
  * ## `next_run_at` is a read-time value, never persisted
  *
- * The engine projects `next_run_at` while answering `cron_list` and `cron_get`,
+ * The engine projects `next_run_at` while answering the `schedule.list` and `schedule.get` capabilities,
  * from its registered signal sources. It is not written to the schedule file, so
  * it cannot go stale after an edit and is recomputed on the next read.
  * {@link ScheduleNextRun} therefore has a `derived` arm for those two reads and a
@@ -50,7 +50,7 @@ export type ScheduleTargetBody =
 /**
  * When the scheduler next wants a task's attention.
  *
- * `derived` is a value read from `cron_list` or `cron_get`; `at: null` means the
+ * `derived` is a value read from `schedule.list` or `schedule.get`; `at: null` means the
  * task has no wake (not active, or a type no signal source owns), not "now".
  * `not-in-receipt` means a write cannot answer it: read the task back.
  */

@@ -28,6 +28,8 @@
 
 import { describe, expect, it, vi } from "vitest";
 
+import { wireIdOf } from "./capability-names.js";
+
 import {
   MESSAGE_SEARCH_DEFAULT_LIMIT,
   MESSAGE_SEARCH_DEFAULT_MODE,
@@ -433,7 +435,7 @@ describe("decodeMessageSearchResponse", () => {
   });
 
   it("reads the documented scope refusal as its own code", () => {
-    const refusal = "invalid_scope: message_search requires runtime.agent_id, or all_agents: true";
+    const refusal = `invalid_scope: ${wireIdOf("message.search")} requires runtime.agent_id, or all_agents: true`;
 
     expect(decodeMessageSearchResponse(refusalOf(refusal))).toEqual({
       kind: "refused",
@@ -528,7 +530,7 @@ describe("createMessageSearch", () => {
   });
 
   it("maps the engine's scope refusal to its own failure code", async () => {
-    const refusal = "invalid_scope: message_search requires runtime.agent_id, or all_agents: true";
+    const refusal = `invalid_scope: ${wireIdOf("message.search")} requires runtime.agent_id, or all_agents: true`;
     const { action, send } = actionWith({ ok: true, response: refusalOf(refusal) });
 
     await expect(action.search(REQUEST)).resolves.toEqual({

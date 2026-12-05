@@ -133,6 +133,11 @@ const MESSAGE_WIRES: readonly string[] = (() => {
  * @returns the reply wire, or `undefined` when nothing answers the command
  */
 function derivedReplyFor(wire: string): string | undefined {
+  // The exact default wins before the prefix heuristic: the memory-sync reply
+  // also starts with `sync_`, and a heuristic that took the first prefix match
+  // would read that as the reply to `conversation.sync`.
+  const exact = `${wire}_response`;
+  if (MESSAGE_WIRES.includes(exact)) return exact;
   return MESSAGE_WIRES.find((message) => message.startsWith(`${wire}_`));
 }
 
@@ -573,12 +578,12 @@ describe("the acknowledgement frame name (trap 1)", () => {
 /* ------------------------------------------------------------------------- */
 
 describe("scope travels in the carrier its wire uses (trap 4)", () => {
-  it("uses a nested runtime object for the eighteen runtime-carrier capabilities", () => {
+  it("uses a nested runtime object for the nineteen runtime-carrier capabilities", () => {
     // Red when: the scope is written at the top level for these. Their wires
     // declare `runtime` and not `agent_id`, so the ids would arrive in fields the
     // engine does not read.
     const carriers = CAPABILITY_NAMES.filter((name) => scopeCarrierOf(name) === "runtime");
-    expect(carriers).toHaveLength(18);
+    expect(carriers).toHaveLength(19);
 
     for (const name of carriers) {
       const frame = parseFrame(frameOf(requestFor(name), "minted-1"));

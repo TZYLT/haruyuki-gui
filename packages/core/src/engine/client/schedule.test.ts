@@ -4,7 +4,7 @@
  *
  * The cases pin these rules, one group each:
  *
- * - **A read may project a next run; a receipt may not.** `cron_list`/`cron_get`
+ * - **A read may project a next run; a receipt may not.** `schedule.list`/`schedule.get`
  *   decorate a task with `next_run_at`; an add/pause/resume/trigger receipt that
  *   happened to carry one must still decode as `not-in-receipt`, and every write
  *   names the read that answers it.

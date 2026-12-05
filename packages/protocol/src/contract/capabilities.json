@@ -380,6 +380,15 @@
       "notes": "wire conversation_messages_list pages the messages of one conversation; named under the message domain because it lists messages and turns, not conversation metadata"
     },
     {
+      "name": "message.search",
+      "wire": "message_search",
+      "since": "0.7.0",
+      "scope": "conversation",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire message_search runs a full-text search over the conversations of one runtime scope; the scope comes only from the runtime object, because a top-level agent_id would let a client widen the search silently, and all_agents:true is the one explicit widening while conversation_id only narrows the result; a request that names neither an agent nor that flag is refused"
+    },
+    {
       "name": "message.send",
       "wire": "input",
       "since": "0.6.0",
@@ -612,6 +621,15 @@
       "shape": "request-response",
       "detail": true,
       "notes": "wire topic_list reads one conversation's topic markers and the topic blocks cut at their boundaries; agent_id is optional for a listed conversation and required in effect for the implicit default one"
+    },
+    {
+      "name": "topic.mark",
+      "wire": "topic_mark",
+      "since": "0.7.0",
+      "scope": "none",
+      "shape": "request-response",
+      "detail": true,
+      "notes": "wire topic_mark writes one topic marker at the end of a conversation's current context and answers the new marker id together with turns_since_previous; it only writes, so the blocks are read again with topic_list rather than returned here, and a refusal carries null ids because nothing was written"
     },
     {
       "name": "usage.aggregate",

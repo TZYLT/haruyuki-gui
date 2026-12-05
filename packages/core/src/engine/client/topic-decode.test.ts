@@ -17,6 +17,8 @@ import { describe, expect, it } from "vitest";
 import { decodeTopicList, decodeTopicMark } from "./topic.js";
 import {
   CONVERSATION,
+  TOPIC_LIST_REPLY,
+  TOPIC_MARK_REPLY,
   blockPayload,
   listReply,
   markReply,
@@ -71,7 +73,7 @@ describe("decoding the topic list", () => {
 
   it("keeps the engine's refusal sentence instead of reading it as broken", () => {
     const decoded = decodeTopicList({
-      type: "topic_list_response",
+      type: TOPIC_LIST_REPLY,
       success: false,
       conversation_id: CONVERSATION,
       markers: [],
@@ -124,7 +126,7 @@ describe("decoding the mark receipt", () => {
 
   it("keeps a hidden-conversation write refusal as a refusal", () => {
     const decoded = decodeTopicMark({
-      type: "topic_mark_response",
+      type: TOPIC_MARK_REPLY,
       success: false,
       conversation_id: CONVERSATION,
       marker_id: null,

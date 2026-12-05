@@ -56,11 +56,41 @@ export type MessageSendOutput = {
   readonly disposition?: "started" | "queued";
 };
 
+/** The three search modes the engine's inbound guard accepts. */
+export type MessageSearchMode = "fts" | "vector" | "hybrid";
+
+/**
+ * What `message.search` accepts.
+ *
+ * The runtime object is not part of this body: the scope is attached by the
+ * sender, and the wire deliberately has no top-level `agent_id` so a client
+ * cannot widen the search silently. `all_agents` is that widening and only the
+ * literal `true` asks for it; `conversation_id` narrows rather than widens.
+ */
+export interface MessageSearchInput {
+  readonly query: string;
+  readonly search_mode?: MessageSearchMode;
+  readonly limit?: number;
+  readonly conversation_id?: string;
+  readonly start_date?: string;
+  readonly end_date?: string;
+  readonly all_agents?: boolean;
+}
+
+export interface MessageSearchOutput {
+  /** Whole messages, in the engine's own order; the wire does not project them. */
+  readonly results: readonly Message[];
+}
+
 export interface MessageIo {
   readonly "message.abort": {
     readonly input: MessageAbortInput;
     readonly output: MessageAbortOutput;
   };
   readonly "message.list": { readonly input: MessageListInput; readonly output: MessageListOutput };
+  readonly "message.search": {
+    readonly input: MessageSearchInput;
+    readonly output: MessageSearchOutput;
+  };
   readonly "message.send": { readonly input: MessageSendInput; readonly output: MessageSendOutput };
 }

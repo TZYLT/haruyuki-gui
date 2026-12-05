@@ -5,13 +5,13 @@
  * every assertion here compares it with an independent source rather than with
  * itself:
  *
- * - `capabilities.json` is the authored truth source (76 rows: name, wire, since,
+ * - `capabilities.json` is the authored truth source (78 rows: name, wire, since,
  *   scope, shape, notes). Counts, spellings and every field are compared against
  *   it row by row, in both directions, so neither a missing row nor an extra one
  *   can pass.
  * - `snapshot.json` is the extracted wire evidence (`commands[].fields[]` shows
  *   whether a request id exists, `messages[]` shows whether any reply exists).
- *   The completion classes - the 68/2/5/1 split that decides whether a send may
+ *   The completion classes - the 70/2/5/1 split that decides whether a send may
  *   enter the in-flight table - are recomputed from it and compared with the
  *   module, because `capabilities.json` does not state that fact at all.
  * - The `CapabilityName` union is checked at compile time as well as at runtime:
@@ -68,25 +68,23 @@ const SOURCE_URL = new URL("./capability-names.ts", import.meta.url);
 const CLIENT_DIR = fileURLToPath(new URL(".", import.meta.url));
 
 /** Contract counts; a change here is a contract event. */
-const EXPECTED_TOTAL = 76;
+const EXPECTED_TOTAL = 78;
 
 /**
  * Shape counts, covering every member of `CapabilityShape`.
  *
  * `raw` is counted as zero on purpose rather than left out: the union member
- * exists in the generated artifact, so a capability that started using it would
- * otherwise pass unnoticed. A totals-equal-76 check with an explicit zero for the
- * unused member is the version that can fail.
+ * exists in the generated artifact, so an unused one would pass unnoticed.
  */
 const EXPECTED_SHAPES: Readonly<Record<CapabilityShape, number>> = {
-  "request-response": 66,
+  "request-response": 68,
   "one-way": 9,
   bidirectional: 1,
   raw: 0,
 };
 const EXPECTED_SCOPES: Readonly<Record<CapabilityScope, number>> = {
-  none: 57,
-  conversation: 8,
+  none: 58,
+  conversation: 9,
   agent: 11,
 };
 /** The 9 one-way capabilities, in contract order. */
@@ -101,12 +99,13 @@ const ONE_WAY_NAMES: readonly CapabilityName[] = [
   "terminal.resize",
   "terminal.spawn",
 ];
-/** The 8 conversation-scoped capabilities. */
+/** The 9 conversation-scoped capabilities. */
 const CONVERSATION_SCOPED: readonly CapabilityName[] = [
   "conversation.switch",
   "conversation.sync",
   "device.setState",
   "message.abort",
+  "message.search",
   "message.send",
   "model.update",
   "queue.resume",
@@ -174,7 +173,7 @@ function requireRecord(value: unknown, key: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-/** The 76 authored capability rows. */
+/** The 78 authored capability rows. */
 function readContractCapabilities(): readonly ContractCapability[] {
   const root = requireRecord(readJson(CAPABILITIES_URL), "capabilities");
   const rows = root["capabilities"];
@@ -354,13 +353,13 @@ type UnionToTuple<U, Acc extends unknown[] = []> = [U] extends [never]
 type CapabilityNameCount = UnionToTuple<CapabilityName>["length"];
 
 /**
- * Compile-time proof that the union has exactly 76 members.
+ * Compile-time proof that the union has exactly 78 members.
  *
  * A runtime comparison cannot see a union that lost a member while the generated
  * records kept the key, so the count is checked in the type system too, and
  * `Equal` (not `extends`) rejects both a short and an over-wide union.
  */
-type UnionHas76Members = Expect<Equal<CapabilityNameCount, 76>>;
+type UnionHas78Members = Expect<Equal<CapabilityNameCount, 78>>;
 
 /** The union must be the protocol's union, not a re-typed copy of it. */
 type UnionMatchesProtocol = Expect<Equal<CapabilityName, ProtocolCapabilityName>>;
@@ -429,7 +428,7 @@ function findWireLeaks(source: string): string[] {
 /* tests                                                              */
 
 describe("capability table completeness", () => {
-  it("exports exactly 76 capability names", () => {
+  it("exports exactly 78 capability names", () => {
     expect(CAPABILITY_NAMES).toHaveLength(EXPECTED_TOTAL);
     expect(new Set(CAPABILITY_NAMES).size).toBe(EXPECTED_TOTAL);
     expect(Object.keys(CAPABILITIES)).toHaveLength(EXPECTED_TOTAL);
@@ -483,7 +482,7 @@ describe("capability table completeness", () => {
 });
 
 describe("capability table against the contract snapshot", () => {
-  it("reads all 76 contract rows", () => {
+  it("reads all 78 contract rows", () => {
     expect(CONTRACT).toHaveLength(EXPECTED_TOTAL);
   });
 
@@ -522,7 +521,7 @@ describe("capability table against the contract snapshot", () => {
 });
 
 describe("capability groups", () => {
-  it("counts 58 request-response, 9 one-way and 1 bidirectional", () => {
+  it("counts 68 request-response, 9 one-way and 1 bidirectional", () => {
     const counted: Record<CapabilityShape, number> = {
       "request-response": 0,
       "one-way": 0,
@@ -544,7 +543,7 @@ describe("capability groups", () => {
     expect([...oneWay].sort()).toEqual([...ONE_WAY_NAMES].sort());
   });
 
-  it("counts 55 unscoped, 8 conversation-scoped and 11 agent-scoped", () => {
+  it("counts 58 unscoped, 9 conversation-scoped and 11 agent-scoped", () => {
     const counted: Record<CapabilityScope, number> = { none: 0, conversation: 0, agent: 0 };
     for (const name of CAPABILITY_NAMES) {
       counted[scopeOf(name)] += 1;
@@ -555,7 +554,7 @@ describe("capability groups", () => {
     expect(total).toBe(EXPECTED_TOTAL);
 
     const conversation = CAPABILITY_NAMES.filter((name) => scopeOf(name) === "conversation");
-    expect(conversation).toHaveLength(8);
+    expect(conversation).toHaveLength(9);
     expect([...conversation].sort()).toEqual([...CONVERSATION_SCOPED].sort());
 
     const agent = CAPABILITY_NAMES.filter((name) => scopeOf(name) === "agent");
@@ -570,7 +569,7 @@ describe("capability groups", () => {
 });
 
 describe("completion classes derived from the wire snapshot", () => {
-  it("splits the 76 capabilities 68 / 2 / 5 / 1", () => {
+  it("splits the 78 capabilities 70 / 2 / 5 / 1", () => {
     const counted: Record<CompletionMode, number> = {
       response: 0,
       silent: 0,
@@ -580,7 +579,7 @@ describe("completion classes derived from the wire snapshot", () => {
     for (const row of DERIVED) {
       counted[row.completion] += 1;
     }
-    expect(counted).toEqual({ response: 68, silent: 2, untracked: 5, duplex: 1 });
+    expect(counted).toEqual({ response: 70, silent: 2, untracked: 5, duplex: 1 });
   });
 
   it("agrees with the module's completion for every capability", () => {
@@ -591,10 +590,10 @@ describe("completion classes derived from the wire snapshot", () => {
     }
   });
 
-  it("tracks exactly the 68 request/response capabilities in flight", () => {
+  it("tracks exactly the 70 request/response capabilities in flight", () => {
     const tracked = CAPABILITY_NAMES.filter((name) => tracksInFlight(name));
     const expected = DERIVED.filter((row) => row.completion === "response").map((row) => row.name);
-    expect(tracked).toHaveLength(68);
+    expect(tracked).toHaveLength(70);
     expect([...tracked].sort()).toEqual([...expected].sort());
   });
 
@@ -669,10 +668,10 @@ describe("reply wire registration", () => {
   /** Every capability that answers, per the snapshot evidence. */
   const ANSWERING = DERIVED.filter((row) => row.reply);
 
-  it("registers a reply frame for all 68 answering capabilities", () => {
+  it("registers a reply frame for all 70 answering capabilities", () => {
     // The registration is derived, so the proof is that every derived name lands
     // on a frame the snapshot actually contains - including the one exception.
-    expect(ANSWERING).toHaveLength(68);
+    expect(ANSWERING).toHaveLength(70);
     for (const row of ANSWERING) {
       const reply = replyWireOf(row.name as CapabilityName);
       expect(reply, `${row.name} should have a reply wire`).toBeDefined();
@@ -778,7 +777,7 @@ describe("optional request ids", () => {
     const tracked = CAPABILITY_NAMES.filter((candidate) => tracksInFlight(candidate));
     const optional = tracked.filter((candidate) => hasOptionalRequestId(candidate));
     expect(optional).toHaveLength(5);
-    expect(tracked.length - optional.length).toBe(63);
+    expect(tracked.length - optional.length).toBe(65);
 
     for (const name of CAPABILITY_NAMES) {
       const owed = tracksInFlightWith(name, true);
@@ -795,11 +794,11 @@ describe("optional request ids", () => {
 });
 
 describe("scope attachment", () => {
-  it("requires scope information for all 19 scoped capabilities and no others", () => {
+  it("requires scope information for all 20 scoped capabilities and no others", () => {
     const required = CAPABILITY_NAMES.filter((name) => needsScope(name));
     const expected = CAPABILITY_NAMES.filter((name) => scopeOf(name) !== "none");
 
-    expect(required).toHaveLength(19);
+    expect(required).toHaveLength(20);
     expect([...required].sort()).toEqual([...expected].sort());
 
     for (const name of CAPABILITY_NAMES) {
@@ -807,15 +806,15 @@ describe("scope attachment", () => {
     }
   });
 
-  it("splits the 19 scoped capabilities into 18 runtime carriers and 1 top-level", () => {
-    // The scope label and the encoding are different facts. 18 scoped wires carry
+  it("splits the 20 scoped capabilities into 19 runtime carriers and 1 top-level", () => {
+    // The scope label and the encoding are different facts. 19 scoped wires carry
     // a nested `runtime` object; `conversation.switch` expresses the same scope
     // with top-level ids, because it creates the runtime it would otherwise name.
     const byCarrier: Record<ScopeCarrier, number> = { runtime: 0, "top-level": 0, none: 0 };
     for (const name of CAPABILITY_NAMES) {
       byCarrier[scopeCarrierOf(name)] += 1;
     }
-    expect(byCarrier).toEqual({ runtime: 18, "top-level": 1, none: 57 });
+    expect(byCarrier).toEqual({ runtime: 19, "top-level": 1, none: 58 });
   });
 
   it("agrees with the snapshot about which wires carry a runtime field", () => {
@@ -839,7 +838,7 @@ describe("scope attachment", () => {
     }
 
     const withField = scoped.filter((row) => row.runtimeField).map((row) => row.name);
-    expect(withField).toHaveLength(18);
+    expect(withField).toHaveLength(19);
   });
 
   it("names conversation.switch as the sole top-level carrier", () => {
@@ -857,7 +856,7 @@ describe("scope attachment", () => {
 
     const conversation = runtimeCarriers.filter((name) => scopeOf(name) === "conversation");
     const agent = runtimeCarriers.filter((name) => scopeOf(name) === "agent");
-    expect(conversation).toHaveLength(7);
+    expect(conversation).toHaveLength(8);
     expect(agent).toHaveLength(11);
 
     // The nested object's shape follows the scope, so the table has to expose it.
@@ -866,6 +865,7 @@ describe("scope attachment", () => {
         "conversation.sync",
         "device.setState",
         "message.abort",
+        "message.search",
         "message.send",
         "model.update",
         "queue.resume",
@@ -875,7 +875,7 @@ describe("scope attachment", () => {
     expect([...agent].sort()).toEqual([...AGENT_SCOPED].sort());
   });
 
-  it("leaves the unscoped 54 without any scope carrier", () => {
+  it("leaves the unscoped 58 without any scope carrier", () => {
     for (const name of CAPABILITY_NAMES.filter((name) => scopeOf(name) === "none")) {
       expect(scopeCarrierOf(name), `${name} is unscoped`).toBe("none");
       expect(needsScope(name), `${name} must not require a scope`).toBe(false);

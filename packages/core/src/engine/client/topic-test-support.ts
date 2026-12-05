@@ -10,6 +10,7 @@
  * `*-test-support` so no consumer imports it, and no test is registered here.
  */
 
+import { wireIdOf } from "./capability-names.js";
 import type { EngineClientError } from "./errors.js";
 import type { CommandRequest, CommandResult } from "./types.js";
 import type {
@@ -30,6 +31,17 @@ export const AGENT = "agent-a";
 export const CONVERSATION = "local-conv-1";
 
 /**
+ * The two reply frame types these fixtures imitate.
+ *
+ * Derived from the capability table instead of typed out: a wire id belongs to
+ * the generated contract, and a literal here is the drift the containment scan
+ * exists to prevent. The values are computed, which is also why the fixtures no
+ * longer look like frame envelopes to the frame gate.
+ */
+export const TOPIC_LIST_REPLY = `${wireIdOf("topic.list")}_response`;
+export const TOPIC_MARK_REPLY = `${wireIdOf("topic.mark")}_response`;
+
+/**
  * One list reply, in the shape the engine sends it.
  *
  * The overrides are applied with `Object.assign` rather than a spread inside the
@@ -40,7 +52,7 @@ export const CONVERSATION = "local-conv-1";
 export function listReply(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return Object.assign(
     {
-      type: "topic_list_response",
+      type: TOPIC_LIST_REPLY,
       request_id: "r1",
       success: true,
       conversation_id: CONVERSATION,
@@ -94,7 +106,7 @@ export function blockPayload(overrides: Record<string, unknown> = {}): Record<st
 export function markReply(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return Object.assign(
     {
-      type: "topic_mark_response",
+      type: TOPIC_MARK_REPLY,
       request_id: "r2",
       success: true,
       conversation_id: CONVERSATION,

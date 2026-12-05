@@ -275,6 +275,11 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
    */
   "message.abort": "fast",
   "message.list": "fast",
+  /* `message.search` scans the conversation store of one agent scope instead of
+   * paging one known conversation, and the caller owns the result limit rather
+   * than the amount of text the engine reads - `normal`, like the other reads
+   * whose cost follows the store rather than a page. */
+  "message.search": "normal",
   "message.send": "fast",
 
   /* Model -------------------------------------------------------------------
@@ -370,6 +375,9 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
    * would be a budget the engine cannot keep on a long conversation.
    */
   "topic.list": "normal",
+  /* `topic.mark` appends one marker to the transcript and answers the new ids;
+   * it writes a single row and reads the context size around it, so `normal`. */
+  "topic.mark": "normal",
 
   /* Usage -------------------------------------------------------------------
    * `usage.aggregate` reads ledger totals and per-run buckets over an open range

@@ -97,6 +97,27 @@ export interface TopicListOutput {
   readonly error?: string;
 }
 
+/** What `topic.mark` accepts; `agent_id` is needed only for the implicit default. */
+export interface TopicMarkInput {
+  readonly conversation_id: string;
+  readonly agent_id?: string;
+  readonly title: string;
+  readonly summary?: string;
+}
+
+/** The receipt; every key is present, and a refusal carries null ids. */
+export interface TopicMarkOutput {
+  readonly success: boolean;
+  readonly conversation_id: string;
+  readonly marker_id: string | null;
+  readonly anchor_message_id: string | null;
+  readonly context_message_count: number;
+  /** `null` for the first marker of a conversation. */
+  readonly turns_since_previous: number | null;
+  readonly error?: string;
+}
+
 export interface TopicIo {
   readonly "topic.list": { readonly input: TopicListInput; readonly output: TopicListOutput };
+  readonly "topic.mark": { readonly input: TopicMarkInput; readonly output: TopicMarkOutput };
 }

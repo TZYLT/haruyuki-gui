@@ -49,7 +49,7 @@ const MESSAGE_SEARCH_MAX_TYPE_CHARS = 64;
 
 /**
  * The token the engine puts in front of a refusal that names no searchable
- * scope, as in `invalid_scope: message_search requires runtime.agent_id, ...`.
+ * scope, as in `invalid_scope: message.search requires runtime.agent_id, ...`.
  *
  * It is a documented machine-readable prefix on this one command, not prose:
  * the handler writes it so a client can tell "you sent an unscoped request"
