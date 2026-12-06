@@ -203,10 +203,12 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
     ],
   },
   {
-    // The four recall words the engine backs. The tree declares them under the
-    // recall hub and mirrors them under the memory hub, and both spellings are
-    // rows here: a page may type either, and a row the table omits would be
-    // refused before any dispatcher saw it.
+    // The four lexical recall words the engine backs, plus the vector index's own
+    // family. The vector words ride the same owner because the panel has one
+    // recall slot and the dispatcher delegates a path to the half that carries
+    // it. The tree declares each word under the recall hub and mirrors it under
+    // the memory hub, and both spellings are rows here: a page may type either,
+    // and a row the table omits would be refused before any dispatcher saw it.
     domain: "recall",
     actions: [
       { action: "status", kind: "read", path: "recall status", owner: "recall" },
@@ -221,6 +223,96 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
       { action: "memory-build", kind: "write", path: "memory recall build", owner: "recall" },
       { action: "memory-config", kind: "read", path: "memory recall config", owner: "recall" },
       { action: "memory-now", kind: "read", path: "memory recall now", owner: "recall" },
+      // The vector index's status is a read; everything else it offers can
+      // change stored state (the switch, a build, a config value, a connection
+      // patch, a selection, a pin, a device measurement), so the gate is
+      // `write`, which is the strongest effect any of them has.
+      {
+        action: "embedding-status",
+        kind: "read",
+        path: "recall embedding status",
+        owner: "recall",
+      },
+      { action: "embedding-on", kind: "write", path: "recall embedding on", owner: "recall" },
+      { action: "embedding-off", kind: "write", path: "recall embedding off", owner: "recall" },
+      {
+        action: "embedding-build",
+        kind: "write",
+        path: "recall embedding build",
+        owner: "recall",
+      },
+      {
+        action: "embedding-connect",
+        kind: "write",
+        path: "recall embedding connect",
+        owner: "recall",
+      },
+      {
+        action: "embedding-model",
+        kind: "write",
+        path: "recall embedding model",
+        owner: "recall",
+      },
+      {
+        action: "embedding-config",
+        kind: "write",
+        path: "recall embedding config",
+        owner: "recall",
+      },
+      {
+        action: "embedding-device",
+        kind: "write",
+        path: "recall embedding device",
+        owner: "recall",
+      },
+      {
+        action: "memory-embedding-status",
+        kind: "read",
+        path: "memory recall embedding status",
+        owner: "recall",
+      },
+      {
+        action: "memory-embedding-on",
+        kind: "write",
+        path: "memory recall embedding on",
+        owner: "recall",
+      },
+      {
+        action: "memory-embedding-off",
+        kind: "write",
+        path: "memory recall embedding off",
+        owner: "recall",
+      },
+      {
+        action: "memory-embedding-build",
+        kind: "write",
+        path: "memory recall embedding build",
+        owner: "recall",
+      },
+      {
+        action: "memory-embedding-connect",
+        kind: "write",
+        path: "memory recall embedding connect",
+        owner: "recall",
+      },
+      {
+        action: "memory-embedding-model",
+        kind: "write",
+        path: "memory recall embedding model",
+        owner: "recall",
+      },
+      {
+        action: "memory-embedding-config",
+        kind: "write",
+        path: "memory recall embedding config",
+        owner: "recall",
+      },
+      {
+        action: "memory-embedding-device",
+        kind: "write",
+        path: "memory recall embedding device",
+        owner: "recall",
+      },
     ],
   },
   {

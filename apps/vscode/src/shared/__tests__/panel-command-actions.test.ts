@@ -104,6 +104,31 @@ const PREVIOUS_WHITELIST = [
  */
 const ADDED_WHITELIST = ["config mcp", "config hooks"] as const;
 
+/**
+ * The vector-index words the panel's recall owner carries.
+ *
+ * Both spellings, because the tree mirrors the recall family under the memory
+ * hub; the owner delegates each of them to the vector-index dispatcher.
+ */
+const EMBEDDING_WHITELIST = [
+  "recall embedding status",
+  "recall embedding on",
+  "recall embedding off",
+  "recall embedding build",
+  "recall embedding connect",
+  "recall embedding model",
+  "recall embedding config",
+  "recall embedding device",
+  "memory recall embedding status",
+  "memory recall embedding on",
+  "memory recall embedding off",
+  "memory recall embedding build",
+  "memory recall embedding connect",
+  "memory recall embedding model",
+  "memory recall embedding config",
+  "memory recall embedding device",
+] as const;
+
 /** Every declared row, flattened. */
 const ROWS: readonly PanelCommandAction[] = PANEL_COMMAND_ACTION_DECLARATIONS.flatMap(
   (domain) => domain.actions,
@@ -123,7 +148,7 @@ function sorted(values: readonly string[]): string[] {
 
 describe("the panel command action table", () => {
   it("carries exactly the paths the transport carried before, plus the added rows", () => {
-    const expected = [...PREVIOUS_WHITELIST, ...ADDED_WHITELIST];
+    const expected = [...PREVIOUS_WHITELIST, ...ADDED_WHITELIST, ...EMBEDDING_WHITELIST];
 
     expect(sorted(PANEL_COMMAND_ACTIONS)).toEqual(sorted(expected));
     expect(PANEL_COMMAND_ACTIONS).toHaveLength(expected.length);

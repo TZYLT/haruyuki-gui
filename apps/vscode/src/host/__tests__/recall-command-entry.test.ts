@@ -218,11 +218,46 @@ describe("a recall ask through the panel channel", () => {
   it("refuses a recall path the whitelist does not carry", async () => {
     const { chain, invocations } = chainOf([]);
 
-    // The vector index's own words are not recalled by this dispatcher and the
-    // panel's declaration table does not list them, so the whitelist refuses them
-    // before any dispatcher runs.
+    // A word outside the panel's declaration table never reaches a dispatcher:
+    // the hub's own help path is a tree spelling rather than a command, and a
+    // destructive word this build does not declare is refused for the same
+    // reason.
     expect(await displayOf(chain, "recall embedding", "build")).toBeNull();
-    expect(await displayOf(chain, "recall embedding status")).toBeNull();
+    expect(await displayOf(chain, "recall embedding reset")).toBeNull();
+    expect(await displayOf(chain, "search")).toBeNull();
     expect(invocations).toHaveLength(0);
+  });
+
+  it("carries a vector-index word through the panel channel to its own dispatcher", async () => {
+    const { chain, invocations } = chainOf([
+      {
+        ok: true,
+        completion: "answered",
+        data: {
+          success: true,
+          status: {
+            enabled: true,
+            ready: false,
+            egress: false,
+            failure: null,
+            settings: {
+              backend: "builtin",
+              model: "mock-embedding-v1",
+              gpu: "auto",
+              threads: 0,
+              quantization: "int8",
+            },
+            space: null,
+            calibration: null,
+            build: null,
+          },
+        },
+      },
+    ]);
+
+    const display = await displayOf(chain, "memory recall embedding status");
+
+    expect(display).toMatchObject({ kind: "completed" });
+    expect(invocations[0]?.call.capability).toBe("settings.getRecallStatus");
   });
 });

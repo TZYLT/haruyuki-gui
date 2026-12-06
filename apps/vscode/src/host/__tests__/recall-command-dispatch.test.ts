@@ -43,6 +43,7 @@ import {
 } from "../recall-command-dispatch.js";
 import type { AgentCommandSource } from "../agent-command-owner.js";
 import type { PanelCommandScope } from "../../shared/panel-command-messages.js";
+import { EMBEDDING_COMMAND_PATHS } from "../recall-command-embedding.js";
 
 const HOME = "dh-0123456789abcdef";
 const GENERATION = 3;
@@ -104,8 +105,8 @@ function lexicalReply(overrides: Record<string, unknown> = {}): CommandReply {
 }
 
 /** The answer to the vector index's config read. */
-function vectorReply(): CommandReply {
-  return answered({ success: true, settings: vectorSettings(), keys: [] });
+function vectorReply(overrides: Record<string, unknown> = {}): CommandReply {
+  return answered({ success: true, settings: vectorSettings(overrides), keys: [] });
 }
 
 /** The answer to `settings.recallNow`. */
@@ -216,11 +217,12 @@ describe("the recall command table", () => {
 
   it("keeps the panel's own path list to the words its table carries", () => {
     // The panel refuses a path its table omits, so this list is exactly what the
-    // table declares today: the lexical words are declared here and become
-    // reachable when the table lists them, not before.
+    // table declares today: the lexical words and the vector index's family, both
+    // under the two hubs the tree mirrors.
     expect(RECALL_COMMAND_ACTION_PATHS).toEqual([
       ...Object.values(RECALL_COMMAND_PATHS),
       ...Object.values(RECALL_LEXICAL_PATHS),
+      ...Object.values(EMBEDDING_COMMAND_PATHS),
     ]);
     expect(Object.values(RECALL_LEXICAL_PATHS)).toEqual([
       "recall config",
@@ -375,7 +377,8 @@ describe("the config word", () => {
     for (const key of RECALL_CONFIG_KEYS) expect(output).toContain(key);
     expect(output).toMatch(/weight\s+0\.5 \(vector index off\)/u);
     expect(output).toMatch(/depth\s+20/u);
-    expect(output).toContain("vector-owned");
+    expect(output).toContain("belong to the vector index");
+    expect(output).toContain("written through its connect patch");
   });
 
   it("prints one key on request", async () => {
@@ -386,14 +389,14 @@ describe("the config word", () => {
     expect(output).toContain(`recall config limit for ${SCOPE_TEXT}: 3`);
   });
 
-  it("prints the vector-owned keys read-only and says so", async () => {
+  it("prints the vector-owned keys and names the route that writes them", async () => {
     const { dispatch } = dispatchOf([lexicalReply(), vectorReply()]);
 
     const output = outputOf(await dispatch.run(SCOPE, "recall config", "weight"));
 
     expect(output).toContain(`recall config weight for ${SCOPE_TEXT}: 0.5`);
     expect(output).toContain("vector index");
-    expect(output).toContain("does not accept it");
+    expect(output).toContain("written through the vector connect patch");
   });
 
   it("writes one of the eight lexical keys and prints the readback", async () => {
@@ -431,18 +434,55 @@ describe("the config word", () => {
     });
   });
 
-  it("refuses a vector-owned write without sending, and names the owner", async () => {
-    for (const word of ["weight 0.5", "depth 50"]) {
-      const { dispatch, sent } = dispatchOf([]);
+  it("writes weight through the vector connect patch and prints the read-back", async () => {
+    const { dispatch, sent } = dispatchOf([
+      answered({
+        success: true,
+        settings: vectorSettings({ weight: 0.8 }),
+        space_id: "space-1",
+        requires_rebuild: false,
+      }),
+      vectorReply({ weight: 0.8 }),
+    ]);
 
+    const output = outputOf(await dispatch.run(SCOPE, "recall config", "weight 0.5"));
+
+    expect(capabilitiesOf(sent)).toEqual(["settings.connectRecall", "settings.getRecallConfig"]);
+    expect(sent[0]?.call.body).toEqual({ patch: { weight: 0.5 } });
+    // The engine kept 0.8: the receipt prints the read-back, never the request.
+    expect(output).toContain("read the vector weight back as 0.8");
+    expect(output).toContain("the requested weight was 0.5");
+    expect(output).toContain("belong to the vector index");
+  });
+
+  it("writes depth through the vector connect patch and prints the read-back", async () => {
+    const { dispatch, sent } = dispatchOf([
+      answered({
+        success: true,
+        settings: vectorSettings({ candidate_depth: 50 }),
+        space_id: null,
+        requires_rebuild: false,
+      }),
+      vectorReply({ candidate_depth: 50 }),
+    ]);
+
+    const output = outputOf(await dispatch.run(SCOPE, "recall config", "depth 50"));
+
+    expect(sent[0]?.call.body).toEqual({ patch: { candidate_depth: 50 } });
+    expect(output).toContain("read the candidate depth back as 50");
+    expect(output).not.toContain("the requested depth was");
+  });
+
+  it("refuses an out-of-range vector value without sending", async () => {
+    const { dispatch, sent } = dispatchOf([]);
+
+    for (const word of ["weight 1.4", "weight -0.1", "depth 0", "depth many"]) {
       const reply = await dispatch.run(SCOPE, "recall config", word);
 
-      expect(reply.ok).toBe(false);
-      if (reply.ok) continue;
-      expect(reply.detail).toContain("vector index");
-      expect(reply.detail).toContain("the lexical settings write does not accept it");
-      expect(sent).toHaveLength(0);
+      expect(reply.ok, word).toBe(false);
     }
+
+    expect(sent).toHaveLength(0);
   });
 
   it("refuses an unreadable value without sending", async () => {
