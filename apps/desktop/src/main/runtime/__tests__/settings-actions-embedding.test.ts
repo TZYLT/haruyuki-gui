@@ -14,9 +14,12 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-import type { EmbeddingSettingsActions, RecallIndexCalibration } from "@haruyuki/core";
+import type { EmbeddingSpaceResetReading, RecallIndexCalibration } from "@haruyuki/core";
 
-import { createEmbeddingSettingsVerbs } from "../settings-actions-embedding.js";
+import {
+  createEmbeddingSettingsVerbs,
+  type EmbeddingSharedActions,
+} from "../settings-actions-embedding.js";
 
 const SCOPE = { agentId: "agent-1", conversationId: "default" } as const;
 
@@ -78,8 +81,27 @@ function calibration(): RecallIndexCalibration {
   };
 }
 
+/** One reset reading, in the shared decoder's spelling. */
+function resetReading(
+  overrides: Partial<EmbeddingSpaceResetReading> = {},
+): EmbeddingSpaceResetReading {
+  return {
+    matched: [{ spaceId: "space-a", model: "mock-embedding-v1" }],
+    removedSpaces: 0,
+    failedSpaces: 0,
+    failedSpaceIds: [],
+    nothingDeleted: true,
+    remainingSpaces: 1,
+    currentSpaceExists: true,
+    requiresRebuild: false,
+    requiresConfirmation: true,
+    preview: "1 stored space would be removed.",
+    ...overrides,
+  };
+}
+
 /** The shared actions, with every verb a spy over one default answer. */
-function sharedActions(): EmbeddingSettingsActions & {
+function sharedActions(): EmbeddingSharedActions & {
   readonly readConfig: ReturnType<typeof vi.fn>;
   readonly writeConfig: ReturnType<typeof vi.fn>;
   readonly connect: ReturnType<typeof vi.fn>;
@@ -141,17 +163,19 @@ function sharedActions(): EmbeddingSettingsActions & {
       },
     })),
     pinProfile: vi.fn(async () => ({ ok: true as const, value: [profile()] })),
-  } as unknown as EmbeddingSettingsActions & {
+    resetSpace: vi.fn(async () => ({ ok: true as const, value: resetReading() })),
+  } as unknown as EmbeddingSharedActions & {
     readonly readConfig: ReturnType<typeof vi.fn>;
     readonly writeConfig: ReturnType<typeof vi.fn>;
     readonly connect: ReturnType<typeof vi.fn>;
     readonly selectProfile: ReturnType<typeof vi.fn>;
+    readonly resetSpace: ReturnType<typeof vi.fn>;
   };
 }
 
 /** The verbs over one shared action set and one live pair. */
 function verbs(
-  actions: EmbeddingSettingsActions = sharedActions(),
+  actions: EmbeddingSharedActions = sharedActions(),
   serving = 3,
   current: { readonly agentId: string; readonly conversationId: string } | null = SCOPE,
 ) {
@@ -362,6 +386,83 @@ describe("the write read-back", () => {
     expect(await verbs(actions).selectProfile(SCOPE, { index: 1 }, 3)).toMatchObject({
       ok: true,
       value: { reason: "the space predates the profile metadata" },
+    });
+  });
+});
+
+describe("the reset", () => {
+  it("refuses another pair before the shared reset runs", async () => {
+    const actions = sharedActions();
+    const answer = await verbs(actions).resetSpace(
+      { agentId: "agent-2", conversationId: "default" },
+      { target: "current" },
+      3,
+    );
+
+    expect(answer).toEqual({
+      ok: false,
+      kind: "failed",
+      error: { code: "invalid-scope", message: "another session is shown" },
+    });
+    expect(actions.resetSpace).not.toHaveBeenCalled();
+  });
+
+  it("forwards the confirmed ids exactly and projects the reading", async () => {
+    const actions = sharedActions();
+    const answer = await verbs(actions).resetSpace(
+      SCOPE,
+      { target: "all", confirm: true, expectedSpaces: ["space-b", "space-a"] },
+      3,
+    );
+
+    expect(actions.resetSpace).toHaveBeenCalledWith(SCOPE, {
+      target: "all",
+      confirm: true,
+      expectedSpaces: ["space-b", "space-a"],
+    });
+    expect(answer).toEqual({
+      ok: true,
+      value: {
+        matched: [{ spaceId: "space-a", model: "mock-embedding-v1" }],
+        removedSpaces: 0,
+        failedSpaces: 0,
+        failedSpaceIds: [],
+        nothingDeleted: true,
+        remainingSpaces: 1,
+        currentSpaceExists: true,
+        requiresRebuild: false,
+        requiresConfirmation: true,
+        preview: "1 stored space would be removed.",
+      },
+    });
+  });
+
+  it("keeps the changed-target ids in their own arm", async () => {
+    const base = sharedActions();
+    const actions: EmbeddingSharedActions = {
+      ...base,
+      resetSpace: vi.fn(async () => ({
+        ok: false as const,
+        kind: "target-changed" as const,
+        expectedSpaces: ["space-a"],
+        currentSpaces: ["space-a", "space-b"],
+        message: "the target changed",
+        engineText: "embedding_space_reset_target_changed",
+      })),
+    };
+
+    const answer = await verbs(actions).resetSpace(
+      SCOPE,
+      { target: "all", confirm: true, expectedSpaces: ["space-a"] },
+      3,
+    );
+
+    expect(answer).toEqual({
+      ok: false,
+      kind: "target-changed",
+      expectedSpaces: ["space-a"],
+      currentSpaces: ["space-a", "space-b"],
+      message: "the target changed",
     });
   });
 });

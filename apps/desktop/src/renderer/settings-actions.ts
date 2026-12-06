@@ -26,6 +26,10 @@ import type {
   EmbeddingDeviceView,
   EmbeddingProfileView,
   EmbeddingRead,
+  EmbeddingResetConfirmRequestView,
+  EmbeddingResetRead,
+  EmbeddingResetReadingView,
+  EmbeddingResetRequestView,
   EmbeddingSelectReadingView,
   EmbeddingTestReadingView,
   HiddenListResult,
@@ -85,6 +89,11 @@ function embeddingFailure<T>(detail: string): T {
   return { ok: false, error: { code: "transport", message: detail } } as T;
 }
 
+/** The failure a rejected reset transport produces, in the reset's own arms. */
+function embeddingResetFailure<T>(detail: string): T {
+  return { ok: false, kind: "failed", error: { code: "transport", message: detail } } as T;
+}
+
 /** The failure a rejected passive-recall transport produces. */
 function passiveRecallFailure<T>(detail: string): T {
   return { ok: false, error: { code: "transport", message: detail } } as T;
@@ -102,6 +111,55 @@ function embeddingCall<T>(
   body: unknown,
 ): Promise<EmbeddingRead<T>> {
   return fallibleCall<EmbeddingRead<T>>(bridge, action, body, embeddingFailure);
+}
+
+/** The window's modal, or a decline when there is no window to raise one in. */
+function windowConfirm(message: string): boolean {
+  if (typeof window === "undefined") return false;
+
+  try {
+    return window.confirm(message);
+  } catch {
+    return false;
+  }
+}
+
+/** Which target a reset names, in the confirmation's words. */
+function resetTargetWords(request: EmbeddingResetConfirmRequestView): string {
+  switch (request.target) {
+    case "current":
+      return "the space the current settings address";
+    case "model":
+      return `every space that recorded ${request.model ?? "an unnamed model"}`;
+    case "all":
+      return "every space stored for this agent";
+  }
+}
+
+/**
+ * The question the window's modal asks before a destructive reset.
+ *
+ * The matched set travels from the page as it was drawn, so the question names
+ * the same spaces the table showed; this adapter only formats it and never
+ * decides which spaces are in it.
+ *
+ * @param scope the pair the reset belongs to
+ * @param request what the page confirmed
+ * @returns the modal's message
+ */
+export function resetConfirmMessage(
+  scope: { readonly agentId: string },
+  request: EmbeddingResetConfirmRequestView,
+): string {
+  const ids = request.matched.map((fact) => fact.spaceId);
+  const listed = ids.length === 0 ? "no stored space" : ids.join(", ");
+
+  return [
+    `Delete ${String(ids.length)} stored vector space${ids.length === 1 ? "" : "s"} for ${scope.agentId}?`,
+    `Target: ${resetTargetWords(request)}.`,
+    `The engine matched: ${listed}.`,
+    "The engine refuses the whole call if that set changed since the preview, and deletes nothing in that case.",
+  ].join("\n\n");
 }
 
 /** One settled transport failure, in the page's own shape. */
@@ -428,6 +486,31 @@ export function createDesktopSettingsActions(
         generation,
         ...request,
       }),
+    resetSpace: (scope, request, generation) =>
+      fallibleCall<EmbeddingResetRead>(
+        bridge,
+        "embeddingResetSpace",
+        {
+          scope,
+          generation,
+          target: request.target,
+          ...(request.model === undefined ? {} : { model: request.model }),
+          ...(request.confirm === undefined ? {} : { confirm: request.confirm }),
+          // The confirmed set travels exactly as the page captured it. Rebuilding
+          // it here would be a second answer to which spaces the reader accepted.
+          ...(request.expectedSpaces === undefined
+            ? {}
+            : { expectedSpaces: [...request.expectedSpaces] }),
+        },
+        embeddingResetFailure,
+      ),
+    confirmResetSpace: (scope, request) => {
+      try {
+        return Promise.resolve(windowConfirm(resetConfirmMessage(scope, request)));
+      } catch {
+        return Promise.resolve(false);
+      }
+    },
   };
 
   // The passive-recall verbs. The main process owns the engine call and the

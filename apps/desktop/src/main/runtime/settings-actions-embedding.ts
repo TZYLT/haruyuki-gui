@@ -23,6 +23,10 @@
 import type {
   EmbeddingConnectPatch,
   EmbeddingSettingsActions,
+  EmbeddingSpaceResetActions,
+  EmbeddingSpaceResetAnswer,
+  EmbeddingSpaceResetReading,
+  EmbeddingSpaceResetRequest,
   RecallIndexCalibration,
 } from "@haruyuki/core";
 import type {
@@ -38,6 +42,9 @@ import type {
   EmbeddingProfileTargetView,
   EmbeddingProfileView,
   EmbeddingRead,
+  EmbeddingResetRead,
+  EmbeddingResetReadingView,
+  EmbeddingResetRequestView,
   EmbeddingScope,
   EmbeddingSelectReadingView,
   EmbeddingTestReadingView,
@@ -103,12 +110,34 @@ export interface EmbeddingVerbSet {
     generation: number,
     verified?: SettingsScope,
   ) => Promise<EmbeddingRead<readonly EmbeddingProfileView[]>>;
+  /**
+   * Preview or confirm one vector-space reset.
+   *
+   * The page supplies the ids the preview returned, and this verb forwards them
+   * unchanged: the set the reader confirmed is not recomputed here.
+   */
+  readonly resetSpace: (
+    scope: EmbeddingScope,
+    request: EmbeddingResetRequestView,
+    generation: number,
+    verified?: SettingsScope,
+  ) => Promise<EmbeddingResetRead>;
 }
+
+/**
+ * The shared actions one agent's verbs need: the nine settings verbs and the
+ * reset pair.
+ *
+ * The reset lives in its own module because it answers with a changed-target arm;
+ * a shell composes the two objects once and this type keeps the composition
+ * honest.
+ */
+export type EmbeddingSharedActions = EmbeddingSettingsActions & EmbeddingSpaceResetActions;
 
 /** What the helper needs from the process that owns it. */
 export interface EmbeddingVerbDeps {
   /** The shared actions, already bound to one agent per call. */
-  readonly actionsFor: (agentId: string) => EmbeddingSettingsActions;
+  readonly actionsFor: (agentId: string) => EmbeddingSharedActions;
   /** The connection generation this process is serving. */
   readonly generation: () => number;
   /** The pair this window currently shows, or `null` before one is bound. */
@@ -125,7 +154,24 @@ function failureOf<T>(error: {
   readonly reason: string;
   readonly message: string;
 }): EmbeddingRead<T> {
-  return { ok: false, error: { code: error.reason, message: error.message } };
+  return { ok: false, error: failureValue(error) };
+}
+
+/** The page's failure value for one shared failure. */
+function failureValue(error: { readonly reason: string; readonly message: string }): {
+  readonly code: string;
+  readonly message: string;
+} {
+  return { code: error.reason, message: error.message };
+}
+
+/** The refused reset value for a pair or connection this window no longer shows. */
+function staleReset(): EmbeddingResetRead {
+  return {
+    ok: false,
+    kind: "failed",
+    error: { code: "invalid-scope", message: "another session is shown" },
+  };
 }
 
 /** Project one config view; every member is already the page's spelling. */
@@ -311,6 +357,56 @@ function deleteReadingOf(reading: {
   };
 }
 
+/** Project one reset reading. */
+function resetReadingOf(reading: EmbeddingSpaceResetReading): EmbeddingResetReadingView {
+  return {
+    matched: reading.matched.map((fact) => ({ spaceId: fact.spaceId, model: fact.model })),
+    removedSpaces: reading.removedSpaces,
+    failedSpaces: reading.failedSpaces,
+    failedSpaceIds: [...reading.failedSpaceIds],
+    nothingDeleted: reading.nothingDeleted,
+    remainingSpaces: reading.remainingSpaces,
+    currentSpaceExists: reading.currentSpaceExists,
+    requiresRebuild: reading.requiresRebuild,
+    requiresConfirmation: reading.requiresConfirmation,
+    preview: reading.preview,
+  };
+}
+
+/**
+ * Project one reset answer.
+ *
+ * The changed-target arm keeps both id sets; collapsing it into the failure arm
+ * would drop the facts the page needs to offer "preview again".
+ */
+function resetAnswerOf(answer: EmbeddingSpaceResetAnswer): EmbeddingResetRead {
+  if (answer.ok) return { ok: true, value: resetReadingOf(answer.value) };
+
+  if (answer.kind === "target-changed") {
+    return {
+      ok: false,
+      kind: "target-changed",
+      expectedSpaces: [...answer.expectedSpaces],
+      currentSpaces: [...answer.currentSpaces],
+      message: answer.message,
+    };
+  }
+
+  return { ok: false, kind: "failed", error: failureValue(answer.error) };
+}
+
+/** One reset request, read field by field; an absent field is left out. */
+function resetRequestOf(request: EmbeddingResetRequestView): EmbeddingSpaceResetRequest {
+  return {
+    target: request.target,
+    ...(request.model === undefined ? {} : { model: request.model }),
+    ...(request.confirm === undefined ? {} : { confirm: request.confirm }),
+    ...(request.expectedSpaces === undefined
+      ? {}
+      : { expectedSpaces: [...request.expectedSpaces] }),
+  };
+}
+
 /**
  * Build the page's vector-index group over one connection.
  *
@@ -340,7 +436,7 @@ export function createEmbeddingSettingsVerbs(deps: EmbeddingVerbDeps): Embedding
   const allow = (scope: EmbeddingScope, generation: number, verified?: SettingsScope): boolean =>
     scopeIsCurrent(scope, verified) && generationIsCurrent(generation);
 
-  const actionsOf = (scope: EmbeddingScope): EmbeddingSettingsActions =>
+  const actionsOf = (scope: EmbeddingScope): EmbeddingSharedActions =>
     deps.actionsFor(scope.agentId);
 
   return {
@@ -433,6 +529,14 @@ export function createEmbeddingSettingsVerbs(deps: EmbeddingVerbDeps): Embedding
       return answer.ok
         ? { ok: true, value: answer.value.map(profileViewOf) }
         : failureOf(answer.error);
+    },
+
+    async resetSpace(scope, request, generation, verified) {
+      if (!allow(scope, generation, verified)) return staleReset();
+
+      // The page's confirmed ids travel exactly as it supplied them; this
+      // boundary re-validates the request but never rebuilds the set.
+      return resetAnswerOf(await actionsOf(scope).resetSpace(scope, resetRequestOf(request)));
     },
   };
 }

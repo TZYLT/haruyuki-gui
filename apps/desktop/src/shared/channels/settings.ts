@@ -81,6 +81,9 @@ export const EMBEDDING_SETTINGS_ACTION_NAMES = [
   "embeddingSelectProfile",
   "embeddingDeleteProfile",
   "embeddingPinProfile",
+  // The reset pair: the preview and the confirmed call travel as one verb, and
+  // the confirmation itself is the window's own modal before anything is sent.
+  "embeddingResetSpace",
 ] as const;
 
 /** One vector-index settings verb. */

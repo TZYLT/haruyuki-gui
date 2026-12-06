@@ -29,6 +29,7 @@ import {
   createHiddenTranscripts,
   createProviderSettingsActions,
   createEmbeddingSettingsActions,
+  createEmbeddingSpaceResetActions,
   createRecallSettingsActions,
   createSessionSettings,
   mapMessageListPage,
@@ -547,7 +548,10 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
 
   /** The vector-index verbs, fenced on the same pair and connection. */
   const embedding = createEmbeddingSettingsVerbs({
-    actionsFor: (agentId) => createEmbeddingSettingsActions({ agentId, send: port.send }),
+    actionsFor: (agentId) => ({
+      ...createEmbeddingSettingsActions({ agentId, send: port.send }),
+      ...createEmbeddingSpaceResetActions({ agentId, send: port.send }),
+    }),
     generation: deps.generation,
     currentScope: deps.currentScope,
   });

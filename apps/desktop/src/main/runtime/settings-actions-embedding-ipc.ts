@@ -23,6 +23,7 @@ import type {
   EmbeddingConnectPatchView,
   EmbeddingDeleteRequestView,
   EmbeddingProfileTargetView,
+  EmbeddingResetRequestView,
 } from "@haruyuki/ui";
 
 import type { EmbeddingVerbSet } from "./settings-actions-embedding.js";
@@ -40,6 +41,7 @@ export const EMBEDDING_ACTION_NAMES: readonly EmbeddingSettingsActionName[] = [
   "embeddingSelectProfile",
   "embeddingDeleteProfile",
   "embeddingPinProfile",
+  "embeddingResetSpace",
 ];
 
 /** Whether a name belongs to this family. */
@@ -110,6 +112,84 @@ function refusal<T>(message: string): T {
 /** One refusal for a pair or connection the window no longer shows. */
 function stale<T>(): T {
   return { ok: false, error: { code: "invalid-scope", message: "another session is shown" } } as T;
+}
+
+/** The reset targets the page may name. */
+const RESET_TARGETS: ReadonlySet<string> = new Set(["current", "model", "all"]);
+
+/** The most ids one confirm may name; the contract's own boundary. */
+const RESET_MAX_EXPECTED = 100;
+
+/**
+ * Read one reset request.
+ *
+ * The ids are forwarded as supplied: this reader checks their shape and their
+ * count, and never derives a set from the target. A model target without a model
+ * id and a confirm without ids are refused here rather than sent, because the
+ * engine would refuse them anyway and a page should see why before the round trip.
+ *
+ * @param record the request body
+ * @returns the typed request, or the refusal's sentence
+ */
+function resetRequestOf(record: Record<string, unknown>): EmbeddingResetRequestView | string {
+  const target = record["target"];
+
+  if (typeof target !== "string" || !RESET_TARGETS.has(target)) {
+    return "a reset target is current, model or all";
+  }
+
+  let model: string | undefined;
+
+  if (record["model"] !== undefined) {
+    const id = idOf(record["model"]);
+
+    if (id === null) return "a model id is required";
+    if (target !== "model") return "a model id is only meaningful for the model target";
+
+    model = id;
+  }
+
+  if (target === "model" && model === undefined) return "a model target requires a model id";
+
+  const confirm = record["confirm"];
+
+  if (confirm !== undefined && typeof confirm !== "boolean") {
+    return "the confirmation flag takes a boolean";
+  }
+
+  let expectedSpaces: string[] | undefined;
+
+  if (record["expectedSpaces"] !== undefined) {
+    const raw = record["expectedSpaces"];
+
+    if (!Array.isArray(raw)) return "the expected spaces are a list of space ids";
+    if (raw.length > RESET_MAX_EXPECTED) {
+      return `a confirm may name at most ${String(RESET_MAX_EXPECTED)} space ids`;
+    }
+
+    const ids: string[] = [];
+
+    for (const entry of raw) {
+      const id = idOf(entry);
+
+      if (id === null) return "an expected space id is required";
+
+      ids.push(id);
+    }
+
+    expectedSpaces = ids;
+  }
+
+  if (confirm === true && (expectedSpaces === undefined || expectedSpaces.length === 0)) {
+    return "a confirmed reset has to name the space ids the preview returned";
+  }
+
+  return {
+    target: target as EmbeddingResetRequestView["target"],
+    ...(model === undefined ? {} : { model }),
+    ...(confirm === undefined ? {} : { confirm }),
+    ...(expectedSpaces === undefined ? {} : { expectedSpaces }),
+  };
 }
 
 /**
@@ -244,6 +324,14 @@ export async function runEmbeddingSettingsAction(
         generation,
         verified ?? undefined,
       );
+    }
+
+    case "embeddingResetSpace": {
+      const typed = resetRequestOf(record);
+
+      if (typeof typed === "string") return refusal(typed);
+
+      return await verbs.resetSpace(scope, typed, generation, verified ?? undefined);
     }
 
     case "embeddingPinProfile": {
