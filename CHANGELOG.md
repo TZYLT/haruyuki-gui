@@ -296,6 +296,16 @@ exists for it yet.
   pinned, and choosing the entry again focuses that tab instead of opening a
   second one.
 
+### Changed
+
+- **The settings autostart switch says which state the machine is in.** Every
+  `enabled: false` reading used to be drawn as "no task is registered", which also
+  covered a failed Task Scheduler query and a same-name task owned by another
+  launcher. The section now draws the machine's own verdict — registered, absent,
+  stale or unknown — and says "cannot tell" when the host reported no state,
+  quoting the host's sentence beside it. `enabled` is unchanged for callers that
+  still read it.
+
 ### Fixed
 
 - Commands typed in a pinned conversation act on that conversation. Rename,
