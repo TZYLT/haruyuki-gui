@@ -61,6 +61,7 @@ import { createPanelActionEditor } from "./host/panel-action-editor.js";
 import { createScheduleCommandOwner } from "./host/schedule-command-dispatch.js";
 import { createSearchCommand } from "./host/search-command.js";
 import { createStatusBar, type StatusBar } from "./host/status.js";
+import { createSystemReminderCommandOwner } from "./host/system-reminder-command.js";
 import { createTopicCommandOwner } from "./host/topic-command-wiring.js";
 import { createWorkspaceFeature } from "./host/workspace-feature.js";
 import { createConversationTreeCommands } from "./host/workspace-conversation-tree-commands.js";
@@ -908,6 +909,7 @@ export function activate(context: vscode.ExtensionContext): void {
       createFeedbackCommandOwner({ source: controller.workspace, context, log }),
       createDreamCommandOwner({ source: controller.workspace, log: report }),
       createScheduleCommandOwner({ source: controller.workspace, log: report }),
+      createSystemReminderCommandOwner({ state: context.globalState, log: report }),
     ],
   });
 

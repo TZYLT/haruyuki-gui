@@ -52,6 +52,9 @@ import {
  * - `feedback` is the third: its one verb writes a local diagnostics report under
  *   this extension's own storage, so it is composed with the activation's storage
  *   root and revealed by the editor's own command.
+ * - `config` is the display-preference owner: its one row toggles a value the
+ *   editor persists for this shell, so it needs no engine connection and no
+ *   binding the page could name.
  */
 export type PanelCommandOwner =
   | "agent"
@@ -62,7 +65,8 @@ export type PanelCommandOwner =
   | "topic"
   | "feedback"
   | "dream"
-  | "schedule";
+  | "schedule"
+  | "config";
 
 /** One row of the channel's table. */
 export interface PanelCommandAction extends DomainActionEntry {
@@ -162,6 +166,21 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
       // `write`, the strongest effect it has, which is also how the desktop shell
       // declares the same path.
       { action: "feedback", kind: "write", path: "maintenance feedback", owner: "feedback" },
+    ],
+  },
+  {
+    // The display preference behind `/config system-reminders`. It is a write
+    // because it changes what the editor stores; the reading form is the same
+    // word's default, not a second row. The owner is this shell's own state, not
+    // an engine connection, which is why the row names a domain of its own.
+    domain: "config",
+    actions: [
+      {
+        action: "system-reminders",
+        kind: "write",
+        path: "config system-reminders",
+        owner: "config",
+      },
     ],
   },
   {

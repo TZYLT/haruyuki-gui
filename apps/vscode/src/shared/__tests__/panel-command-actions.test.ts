@@ -15,6 +15,7 @@ import { AGENT_COMMAND_PATHS } from "../../host/agent-command-dispatch.js";
 import { FEEDBACK_COMMAND_ACTION_PATHS } from "../../host/feedback-command-dispatch.js";
 import { MAINTENANCE_COMMAND_ACTION_PATHS } from "../../host/maintenance-command-dispatch.js";
 import { RECALL_COMMAND_ACTION_PATHS } from "../../host/recall-command-dispatch.js";
+import { SYSTEM_REMINDER_COMMAND_ACTION_PATHS } from "../../host/system-reminder-command.js";
 import { TOPIC_COMMAND_ACTION_PATHS } from "../../host/topic-command-dispatch.js";
 import {
   PANEL_COMMAND_ACTIONS,
@@ -90,6 +91,7 @@ const PREVIOUS_WHITELIST = [
   "schedule logs",
   "topic show",
   "topic",
+  "config system-reminders",
 ] as const;
 
 /** Every declared row, flattened. */
@@ -155,6 +157,10 @@ describe("the panel command action table", () => {
 
   it("keeps every topic row on the topic dispatcher's own path table", () => {
     expect(pathsOf("topic")).toEqual(sorted(TOPIC_COMMAND_ACTION_PATHS));
+  });
+
+  it("keeps every config row on the reminder command's own path table", () => {
+    expect(pathsOf("config")).toEqual(sorted(SYSTEM_REMINDER_COMMAND_ACTION_PATHS));
   });
 
   it("keeps every session row on the session verbs' path table", () => {

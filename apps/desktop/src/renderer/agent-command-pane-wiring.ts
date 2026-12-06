@@ -33,9 +33,12 @@ import {
 import { composePaneCommands, sectionOf } from "./conversation-command-composition.js";
 import { buildDreamCommandSection } from "./dream-commands.js";
 import { buildFeedbackCommandSection } from "./feedback-command.js";
+import { buildMaintenanceWorkflowsSection } from "./maintenance-command-workflows.js";
 import { buildMaintenanceRecordsSection } from "./maintenance-records-commands.js";
 import { buildRecallCommandSection } from "./recall-commands.js";
 import { buildScheduleCommandSection } from "./schedule-commands.js";
+import { buildSettingsMcpHooksCommandSection } from "./settings-mcp-hooks-commands.js";
+import { createSystemReminderCommand } from "./system-reminder-command.js";
 import { buildTopicCommandSection } from "./topic-commands.js";
 import { buildWindowMaintenanceCommandTransport } from "./workspace-maintenance-command-wiring.js";
 import type { MaintenanceCommandDeclaration } from "./workspace-maintenance-commands.js";
@@ -197,6 +200,13 @@ export function buildPaneCommandTransports(
     sectionOf(session),
     sectionOf(agent),
     sectionOf(maintenance),
+    /**
+     * The reminder display switch. It is a host-owned preference rather than an
+     * engine command, so it needs only the preload bridge -- not a binding, a
+     * home or a claim -- and it is offered before a conversation is chosen: what
+     * the window draws is a decision a reader can take first.
+     */
+    input.bridge === null ? undefined : createSystemReminderCommand({ bridge: input.bridge }),
     // The recall family needs the same confirmed binding the maintenance half
     // does -- an agent, a conversation, the home they belong to and its
     // activation -- plus the pane's claim, which the settings route re-checks.
@@ -235,6 +245,22 @@ export function buildPaneCommandTransports(
             home: input.home,
             generation: input.generation,
           },
+          claim: input.claim,
+        }),
+    /**
+     * The workflow view: `/maintenance workflows` reads the retained runs of the
+     * conversation on screen through the workflow-run crossing the footer already
+     * mounts, under this pane's claim. The route re-resolves the claim and stamps
+     * the reading with the pair it verified, so the section needs the bridge, the
+     * confirmed pair and the claim -- not a home, a generation, or anything the
+     * runtime advertises: the engine's run list is a fact the connection states,
+     * not a command the runtime has to declare.
+     */
+    input.bridge === null || input.agentId === null || input.conversationId === null
+      ? undefined
+      : buildMaintenanceWorkflowsSection({
+          bridge: input.bridge,
+          pair: { agentId: input.agentId, conversationId: input.conversationId },
           claim: input.claim,
         }),
     /**
@@ -300,6 +326,20 @@ export function buildPaneCommandTransports(
           claim: input.claim,
           currentAgentId: () => input.agentId,
           currentConversationId: () => input.conversationId,
+        }),
+    /**
+     * The MCP and hooks words. They read and replace the same two settings
+     * groups the settings page mounts -- the list and the layer -- under this
+     * pane's claim and generation, so no second read of either configuration
+     * exists in this shell. A hooks save asks the page's own native question
+     * before anything is stored.
+     */
+    input.bridge === null || agentId === null || conversationId === null || generation === null
+      ? undefined
+      : buildSettingsMcpHooksCommandSection({
+          bridge: input.bridge,
+          binding: { agentId, conversationId, generation },
+          claim: input.claim,
         }),
   );
 }
