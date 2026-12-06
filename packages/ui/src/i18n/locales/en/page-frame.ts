@@ -75,6 +75,7 @@ export const pageFrame = {
   "page.workspace.layoutFailed": "Your workspace layout could not be saved.",
   "page.workspace.resetFailed": "The workspace reset did not finish.",
   "page.workspace.search": "Search actions",
+  "page.workspace.searchConversations": "Search conversations",
   "page.workspace.more": "More actions",
   "page.workspace.conversations": "Conversations",
   "page.workspace.legacy": "Previous agent conversation",

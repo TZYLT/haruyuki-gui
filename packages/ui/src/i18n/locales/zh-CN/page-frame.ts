@@ -71,6 +71,7 @@ export const pageFrame = {
   "page.workspace.layoutFailed": "工作区布局未能保存。",
   "page.workspace.resetFailed": "工作区重置尚未完成。",
   "page.workspace.search": "搜索操作",
+  "page.workspace.searchConversations": "搜索会话",
   "page.workspace.more": "更多操作",
   "page.workspace.conversations": "会话",
   "page.workspace.legacy": "先前的 Agent 对话",

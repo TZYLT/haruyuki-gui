@@ -32,6 +32,7 @@ import { shellBridge } from "./boot.js";
 import { DEFAULT_LAYOUT } from "./default-layout.js";
 import { frameRegistry } from "./frame-registry.js";
 import { runtimeGate } from "./runtime-wiring.js";
+import { openSearchPage } from "./search-page-open.js";
 import { openConversationPage, openSettingsPage } from "./settings-page-host.js";
 import {
   activateWorkspaceAgentLayout,
@@ -400,6 +401,10 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
   }, [startRequest]);
 
   const openSettings = () => openSettingsPage((next) => void saveLayout(next));
+  // The search page's entry, opened the same way: a tab in the layout document,
+  // published and saved through this window's own save path. The page itself
+  // decides which agents it may search, so the request pins nothing.
+  const openSearch = () => openSearchPage((next) => void saveLayout(next));
   const openDiagnostics =
     shellBridge === undefined
       ? undefined
@@ -440,6 +445,7 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
 
   const commands = [
     { id: "settings", label: t("page.topbar.settings"), run: openSettings },
+    { id: "search", label: t("page.workspace.searchConversations"), run: openSearch },
     { id: "about", label: t("common.about.title"), run: () => setOverlay("about") },
     ...(openDiagnostics === undefined
       ? []
