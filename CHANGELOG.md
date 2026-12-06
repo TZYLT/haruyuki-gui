@@ -231,13 +231,14 @@ exists for it yet.
   them, `off` hides them and `status` reads the stored value. The engine
   receives the reminders either way, so this changes what the window draws and
   never what the agent sees.
-- **A vector-index build can outlast the window.** `/recall embedding build
-  --keep-after-exit` (also `/memory recall embedding build`) asks the engine to
-  keep building after the window closes, in both shells. The signed build input
-  declares only the build mode, so the option travels as the wire field
-  `keep_after_exit`, and the build acknowledgement has no field that repeats it:
-  the receipt says the request carried the option and does not claim the engine
-  honoured it. The option is refused together with `--cancel`.
+- **A vector-index build can outlast the window.** In both shells,
+  `/recall embedding build --keep-after-exit` (also
+  `/memory recall embedding build`) asks the engine to keep building after the
+  window closes. The signed build input declares only the build mode, so the
+  option travels as the wire field `keep_after_exit`, and the build
+  acknowledgement has no field that repeats it: the receipt says the request
+  carried the option and does not claim the engine honoured it. The option is
+  refused together with `--cancel`.
 - **Stored vector spaces can be reset from the command line.**
   `/recall embedding reset [current|model|all] [--model <id>] [--confirm]`
   works in both shells. Without `--confirm` it asks the engine for a preview and
@@ -384,6 +385,10 @@ exists for it yet.
   page still has exactly one engine-home location, inside its Engine group.
 - **VS Code conversation model picker.** The composer now loads the engine's
   model list and reads back the active model after a change.
+- **The Desktop autostart switch now reads the state of the engine home the
+  window actually opened.** It used to report that it could not resolve the
+  home, so the switch never showed whether that home's scheduled tick was
+  registered.
 
 ### Removed
 
