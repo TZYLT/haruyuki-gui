@@ -47,11 +47,24 @@ export const pageContext = {
   // every sentence here names that scope: the number is right, and so is what
   // the page says about it.
   "page.context.usage.heading": "Usage breakdown",
+  // Where the figures come from. Both shells read the same engine capability, so
+  // the sentence names it once here rather than per shell.
+  "page.context.usage.source": "Source: the engine's usage ledger (usage.aggregate).",
   "page.context.usage.total": "This agent's cumulative usage",
-  "page.context.usage.empty": "No usage recorded for this agent yet",
+  // The dimension the reading has, and the one it does not. A missing per-run
+  // breakdown is stated rather than drawn as an empty table: the ledger keeps a
+  // session id and records no run id, so no figure can be attributed to a run.
+  "page.context.usage.dimension": "Dimension: this agent's cumulative ledger rows.",
+  "page.context.usage.runsUnrecorded":
+    "No run dimension is recorded: the ledger keeps a session id but no run id, so no figure is attributed to a run.",
+  "page.context.usage.runsIncluded": "The total includes the per-run figures.",
+  "page.context.usage.runsExcluded": "The total excludes the per-run figures.",
+  // Never-read is not a zero measurement: nothing has answered yet, so the
+  // section says exactly that instead of claiming the agent used nothing.
+  "page.context.usage.empty": "No usage reading yet",
   "page.context.usage.emptyHint":
-    "This agent's cumulative total appears here once the engine reports usage.",
-  "page.context.usage.error": "Usage could not be read",
+    "The engine's usage ledger has not answered for this agent. This is not a zero total.",
+  "page.context.usage.error": "The engine's usage ledger is unavailable",
   // The four billed buckets the total is the sum of, in receipt order. They are
   // the receipt's own counters, so the labels name what the engine charges for
   // rather than restating the math. `reasoning` is not among them: it is part of
@@ -62,10 +75,12 @@ export const pageContext = {
   "page.context.usage.cacheWrite": "Cache write",
   "page.context.usage.completion": "Output",
   // The engine's own money estimate. It is shown only when the engine priced the
-  // reading, so the note explains what the figure is and never why the row is
-  // missing -- a reader who never saw it has nothing to wonder about.
+  // reading; an unpriced one is stated instead, so the absence of a figure is
+  // never read as a zero cost.
   "page.context.usage.cost": "Estimated cost",
   "page.context.usage.costNote": "The engine's own estimate of what these tokens cost.",
+  "page.context.usage.unbilled":
+    "No price was reported for these tokens, so no cost figure is shown. This is not a zero cost.",
   // The compaction entry opens the panel; preparing and committing a cut both
   // happen inside it.
   "page.context.compaction.heading": "Compaction",

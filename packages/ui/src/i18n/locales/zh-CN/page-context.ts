@@ -39,10 +39,20 @@ export const pageContext = {
   // 用量分项。引擎回执可用时给累计量；这个数字按 agent 累计，不按单个对话累计，
   // 所以三句文案都写明范围——数字对、口径也得对。
   "page.context.usage.heading": "用量分项",
+  // 数据来源。两个壳读的是同一个引擎能力，所以只在这里写一次。
+  "page.context.usage.source": "数据来源：引擎用量账本（usage.aggregate）。",
   "page.context.usage.total": "这个 agent 的累计用量",
-  "page.context.usage.empty": "这个 agent 还没有用量记录",
-  "page.context.usage.emptyHint": "引擎上报用量后，这里会显示这个 agent 的累计用量。",
-  "page.context.usage.error": "用量没能读出来",
+  // 读数的维度，以及它没有的那个维度。缺按运行的拆分要明说，不能画一张空表：
+  // 账本保存会话 id，不记录 run id，所以没有任何数字能归到某次运行。
+  "page.context.usage.dimension": "维度：这个 agent 的累计账本行。",
+  "page.context.usage.runsUnrecorded":
+    "未记录运行维度：账本保存会话 id，没有 run id，因此没有任何数字归到某次运行。",
+  "page.context.usage.runsIncluded": "该总量包含按运行统计的数字。",
+  "page.context.usage.runsExcluded": "该总量不含按运行统计的数字。",
+  // 从未读到不等于零：还没有任何回答，所以只说这件事，不说这个 agent 没有用量。
+  "page.context.usage.empty": "还没有用量读数",
+  "page.context.usage.emptyHint": "引擎用量账本尚未返回这个 agent 的读数；这不是零用量。",
+  "page.context.usage.error": "引擎用量账本不可用",
   // 总量由这四个计费桶相加而成，顺序即回执顺序。名字说的是引擎按什么计费，
   // 不是把算式念一遍。reasoning 不在其中：它已经算在输出里，多一行就是重复计数。
   "page.context.usage.chart": "按计费桶拆分的用量",
@@ -50,10 +60,12 @@ export const pageContext = {
   "page.context.usage.cachedInput": "缓存读",
   "page.context.usage.cacheWrite": "缓存写入",
   "page.context.usage.completion": "输出",
-  // 引擎自己的花费估算。只有引擎给这次读数定过价才显示，所以这句话只说数字是什么，
-  // 不解释"这里本该有一行"。
+  // 引擎自己的花费估算。只有引擎给这次读数定过价才显示；未定价时改用一句说明，
+  // 免得空着的费用行被读成零花费。
   "page.context.usage.cost": "估算花费",
   "page.context.usage.costNote": "引擎自己估算的这些 token 的花费。",
+  "page.context.usage.unbilled":
+    "引擎未返回这些 token 的价格，因此不显示费用数字；这不等于零费用。",
   // 压缩入口。这一页只负责打开面板，准备与提交都在面板里。
   "page.context.compaction.heading": "压缩",
   "page.context.compaction.hint": "压缩在对话页的压缩面板里进行；这里只负责打开它。",

@@ -376,6 +376,20 @@ describe("the page's shapes in the other locale", () => {
       zh["page.context.parts.chart"],
     );
   });
+
+  it("draws the source, the dimension and the unpriced sentence in Chinese", () => {
+    renderPage({ usage: { ...READY_USAGE, cost: null } }, "zh-CN");
+
+    expect(screen.getByTestId("context-usage-source").textContent).toBe(
+      zh["page.context.usage.source"],
+    );
+    expect(screen.getByTestId("context-usage-dimension").textContent).toBe(
+      zh["page.context.usage.dimension"],
+    );
+    expect(screen.getByTestId("context-usage-unbilled").textContent).toBe(
+      zh["page.context.usage.unbilled"],
+    );
+  });
 });
 
 describe("the page's shapes and the anchor", () => {
@@ -405,5 +419,112 @@ describe("the page's shapes and the anchor", () => {
     // The section grew a bar and a price; its anchor is unchanged.
     expect(scrolled).toHaveLength(1);
     expect(scrolled[0]?.id).toBe("context-usage-context-1");
+  });
+});
+
+describe("the usage section's honesty", () => {
+  it("names the engine's usage ledger as the source of a reading", () => {
+    renderPage({ usage: READY_USAGE });
+
+    expect(screen.getByTestId("context-usage-source").textContent).toBe(
+      en["page.context.usage.source"],
+    );
+  });
+
+  it("names the same source when the ledger has not answered yet", () => {
+    renderPage({ usage: { status: "empty" } });
+
+    expect(screen.getByTestId("context-usage-source").textContent).toBe(
+      en["page.context.usage.source"],
+    );
+  });
+
+  it("names the same source on a failed read, beside the engine's sentence", () => {
+    renderPage({ usage: { status: "error", detail: "the engine refused the read" } });
+
+    expect(screen.getByTestId("context-usage-source").textContent).toBe(
+      en["page.context.usage.source"],
+    );
+    expect(screen.getByText("the engine refused the read")).toBeTruthy();
+  });
+
+  it("names the agent dimension and states that no run dimension is recorded", () => {
+    renderPage({ usage: READY_USAGE });
+
+    expect(screen.getByTestId("context-usage-dimension").textContent).toBe(
+      en["page.context.usage.dimension"],
+    );
+    // `READY_USAGE.includesPerRun` is null: this build's ledger keeps a session
+    // id but records no run id, so the missing dimension is stated rather than
+    // drawn as an empty table.
+    expect(screen.getByTestId("context-usage-run-dimension").textContent).toBe(
+      en["page.context.usage.runsUnrecorded"],
+    );
+  });
+
+  it("states per-run inclusion when the host can answer", () => {
+    renderPage({ usage: { ...READY_USAGE, includesPerRun: true } });
+
+    expect(screen.getByTestId("context-usage-run-dimension").textContent).toBe(
+      en["page.context.usage.runsIncluded"],
+    );
+  });
+
+  it("states per-run exclusion when the host can answer", () => {
+    renderPage({ usage: { ...READY_USAGE, includesPerRun: false } });
+
+    expect(screen.getByTestId("context-usage-run-dimension").textContent).toBe(
+      en["page.context.usage.runsExcluded"],
+    );
+  });
+
+  it("says the ledger has not answered instead of claiming no usage", () => {
+    renderPage({ usage: { status: "empty" } });
+
+    expect(screen.getByText(en["page.context.usage.empty"])).toBeTruthy();
+    expect(screen.getByText(en["page.context.usage.emptyHint"])).toBeTruthy();
+    // A never-read state is not a zero measurement, so no figure is drawn.
+    expect(screen.queryByText("0 tokens")).toBeNull();
+  });
+
+  it("keeps an all-zero reading as a measurement, not as a missing one", () => {
+    renderPage({
+      usage: {
+        status: "ready",
+        total: 0,
+        includesPerRun: null,
+        buckets: { prompt: 0, cachedInput: 0, cacheWrite: 0, completion: 0 },
+        cost: null,
+      },
+    });
+
+    // The engine answered with zeros, so the figure is shown as it answered;
+    // the empty arm belongs to "nothing answered", not to this.
+    expect(screen.getAllByText("0 tokens").length).toBeGreaterThan(0);
+    expect(screen.queryByTestId("context-usage-empty")).toBeNull();
+  });
+
+  it("states an unpriced reading instead of drawing a free one", () => {
+    renderPage({ usage: { ...READY_USAGE, cost: null } });
+
+    expect(screen.queryByTestId("context-usage-cost")).toBeNull();
+    expect(screen.getByTestId("context-usage-unbilled").textContent).toBe(
+      en["page.context.usage.unbilled"],
+    );
+  });
+
+  it("states a zero-priced reading the same way, never as a zero cost", () => {
+    renderPage({ usage: { ...READY_USAGE, cost: 0 } });
+
+    expect(screen.queryByTestId("context-usage-cost")).toBeNull();
+    expect(screen.getByTestId("context-usage-unbilled").textContent).toBe(
+      en["page.context.usage.unbilled"],
+    );
+  });
+
+  it("does not explain a price it did show", () => {
+    renderPage({ usage: READY_USAGE });
+
+    expect(screen.queryByTestId("context-usage-unbilled")).toBeNull();
   });
 });

@@ -10,13 +10,24 @@
  * not show a disabled control or a promise of one. The remaining arms mirror the
  * page's own four states, scoped to this section.
  *
- * ## Why the cost row can be absent
+ * ## Why an unpriced reading is stated
  *
  * The engine reports a money estimate only when it has a price for the model, so
- * the row is drawn from `costToShow` and simply is not there otherwise. Nothing
- * explains the absence: a reader who never saw a cost figure has nothing to
- * wonder about, and a `$ 0.00` would be a stronger claim than the omission -- it
- * would say the tokens were free.
+ * the row is drawn from `costToShow` and is absent otherwise. The absence is
+ * spoken where the row would be: an unexplained gap beside a token total reads as
+ * "cost nothing", and neither an omission nor a `$ 0.00` may say that -- the
+ * tokens were spent, the engine just had no price to report. The sentence says
+ * which fact happened, so an unpriced reading and a zero-priced one are never
+ * read as a free one.
+ *
+ * ## Why the source and the dimensions are words
+ *
+ * The figure crosses three layers (engine capability, host state, page contract),
+ * and a reader is entitled to know which one it is: the source line names the
+ * ledger capability, and the dimension lines name the grain. The per-run grain is
+ * stated as *absent* when the host cannot say (`includesPerRun: null`) rather
+ * than drawn as an empty table, because this build's ledger keeps a session id
+ * and records no run id.
  *
  * ## Why this section can be focused
  *
@@ -31,7 +42,7 @@
 import { useEffect, useId, useRef, type ReactElement } from "react";
 
 import { EmptyState, ErrorState, Skeleton, StackedBar } from "../../components/index.js";
-import { useT } from "../../i18n/index.js";
+import { useT, type Translator } from "../../i18n/index.js";
 
 import { bucketRows, compositionSummary } from "./composition.js";
 import { costText, costToShow, type UsageState } from "./contract.js";
@@ -171,6 +182,12 @@ export function UsageSection({
         {t("page.context.usage.heading")}
       </h2>
 
+      {/* The source is stated in every arm, including the ones with no figure:
+          "which ledger did not answer" is part of the answer. */}
+      <p className="hz-context__note" data-testid="context-usage-source">
+        {t("page.context.usage.source")}
+      </p>
+
       {usage.status === "loading" ? (
         <Skeleton width="60%" height={16} count={2} data-testid="context-usage-skeleton" />
       ) : null}
@@ -199,10 +216,31 @@ export function UsageSection({
 }
 
 /**
+ * The sentence for the per-run dimension.
+ *
+ * `null` is the host's "cannot say", which is where every producing host stands
+ * today: the aggregate carries no run list this page could draw, so the absence
+ * is stated instead of leaving an empty table. A host that can answer says which
+ * way its total treats the runs.
+ *
+ * @param t the translator
+ * @param includesPerRun the host's answer, or `null` when it cannot give one
+ * @returns the sentence for the dimension row
+ */
+function runDimensionText(t: Translator, includesPerRun: boolean | null): string {
+  if (includesPerRun === null) return t("page.context.usage.runsUnrecorded");
+
+  return includesPerRun
+    ? t("page.context.usage.runsIncluded")
+    : t("page.context.usage.runsExcluded");
+}
+
+/**
  * The figures, the composition and the price of one ready reading.
  *
  * The order is the reading's own: the aggregate first, because that is the
- * figure the section exists for; then the bar that says what it is made of, with
+ * figure the section exists for; then the two dimension sentences, which say
+ * what the figure is a figure of; then the bar that says what it is made of, with
  * its legend; then the estimate, which is the only figure here that is money
  * rather than tokens and therefore belongs after the composition rather than in
  * the middle of it.
@@ -229,6 +267,13 @@ function UsageReady({ usage }: { readonly usage: ReadyUsage }): ReactElement {
         <Figure label={t("page.context.usage.total")} value={tokensText(t, usage.total)} />
       </dl>
 
+      <p className="hz-context__note" data-testid="context-usage-dimension">
+        {t("page.context.usage.dimension")}
+      </p>
+      <p className="hz-context__note" data-testid="context-usage-run-dimension">
+        {runDimensionText(t, usage.includesPerRun)}
+      </p>
+
       {/* No breakdown, no bar: a host that read only the aggregate has nothing to
           split, and an empty strip would say the four buckets summed to nothing. */}
       {usage.buckets === undefined ? null : (
@@ -244,10 +289,15 @@ function UsageReady({ usage }: { readonly usage: ReadyUsage }): ReactElement {
       )}
 
       {/* The price is the engine's, and the note says so beside it: a figure this
-          small would otherwise read as this page's arithmetic. Absent when the
-          engine had no price to report, which is the only treatment that does not
-          turn "not priced" into "free". */}
-      {cost === null ? null : (
+          small would otherwise read as this page's arithmetic. When the engine
+          reported no price, the sentence says so in the row's place -- an
+          omission would read as "cost nothing", which is the claim a `$ 0.00`
+          would make and this page may not make. */}
+      {cost === null ? (
+        <p className="hz-context__note" data-testid="context-usage-unbilled">
+          {t("page.context.usage.unbilled")}
+        </p>
+      ) : (
         <div className="hz-context__cost" data-testid="context-usage-cost">
           <dl className="hz-context__figures">
             <Figure label={t("page.context.usage.cost")} value={costText(cost)} />

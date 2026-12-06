@@ -600,9 +600,9 @@ describe("the context page's states", () => {
     renderPage(ready({ usage: { status: "empty" } satisfies UsageState }));
 
     expect(screen.getByText(en["page.context.usage.empty"])).toBeTruthy();
-    // An empty receipt means the agent has no usage on record, not that this
-    // conversation used nothing; those are different claims about the same
-    // aggregate, and only the first one is true.
+    // The empty arm is `never-read`: nothing has answered, so the sentence claims
+    // no reading rather than no usage, and it never attributes a figure to this
+    // conversation.
     expect(screen.queryAllByText(/this conversation/i).length).toBe(0);
     expect(screen.queryAllByText(/本会话/).length).toBe(0);
   });

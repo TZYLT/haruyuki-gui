@@ -22,8 +22,8 @@
  * conversation page that printed it as "this conversation" would be stating a
  * scope the receipt never had. The page therefore states the agent's cumulative
  * usage, and the sentences that say so are the catalogue's: `usage.total` names
- * the agent, and the empty arm reads "no usage recorded for this agent yet",
- * which is the grain the reading actually has.
+ * the agent, and the empty arm says that no reading has answered yet -- the one
+ * fact `never-read` supports -- rather than claiming the agent used nothing.
  *
  * If the upstream terminal client's comparison changes that grain, the keys to
  * change are those sentences rather than a constant here: this module carries no
