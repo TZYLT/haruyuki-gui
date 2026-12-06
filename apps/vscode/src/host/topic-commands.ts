@@ -58,35 +58,29 @@ export type TopicReading =
 const TOPIC_LIST = "topic.list";
 
 /**
- * Turn the engine's blocks into the boundaries a page draws.
+ * Hand the engine's blocks to the page, one boundary per block.
  *
- * The first block is dropped, and that is the engine's own rule rather than a
- * convenience here: its first boundary is the first message of the context, a
- * page edge rather than a point where a topic began. Drawing a divider before it
- * would announce a topic whose content is the whole conversation. Each remaining
- * block's boundary is where the *previous* topic ended, so the title travelling
- * with it is the previous block's.
+ * A block's title names that block and its boundary is that block's own first
+ * message; the page's grouping is what pairs each title with the boundary that
+ * follows it. So this host converts the wire view and does nothing else. Pairing
+ * here as well would pair twice, and every divider would be drawn one topic late
+ * -- or, on an index with two blocks, not drawn at all.
+ *
+ * Dropping the first block was tried and is wrong for the same reason. That block
+ * gets no divider because grouping has no following boundary to place one at, and
+ * because a divider above the conversation's first message would announce a topic
+ * whose content is the whole conversation. Both of those are the page's rules, and
+ * a host that pre-applied them left the page pairing an already-paired list.
  *
  * @param blocks the engine's blocks, oldest first
- * @returns the boundaries, in the order they appear in the conversation
+ * @returns every block, in order, with its own boundary, anchor and title
  */
 export function topicBoundariesOf(blocks: readonly TopicBlockView[]): readonly TopicBoundary[] {
-  const boundaries: TopicBoundary[] = [];
-
-  for (let index = 1; index < blocks.length; index += 1) {
-    const previous = blocks[index - 1];
-    const block = blocks[index];
-
-    if (previous === undefined || block === undefined) continue;
-
-    boundaries.push({
-      boundaryMessageId: block.boundaryMessageId,
-      ...(block.anchorMessageId === null ? {} : { anchorMessageId: block.anchorMessageId }),
-      title: previous.title,
-    });
-  }
-
-  return boundaries;
+  return blocks.map((block) => ({
+    boundaryMessageId: block.boundaryMessageId,
+    ...(block.anchorMessageId === null ? {} : { anchorMessageId: block.anchorMessageId }),
+    title: block.title,
+  }));
 }
 
 /**

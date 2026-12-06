@@ -14,8 +14,31 @@ import { describe, expect, it } from "vitest";
 
 import type { CommandReply } from "@haruyuki/core";
 
+import type { Block } from "@haruyuki/protocol";
+
+// The grouping the page draws from, imported by path so this case reads the
+// worktree's copy rather than whatever a package junction happens to point at.
+import {
+  dividersFor,
+  groupByMessage,
+} from "../../../../../packages/ui/src/page/message/grouping.js";
+
 import { createTopicChannel } from "../topic-channel.js";
 import { readTopicBoundaries, topicBoundariesOf } from "../topic-commands.js";
+
+/** One text block from one message, enough for grouping. */
+function blockAt(id: string, messageId: string): Block {
+  return {
+    id,
+    messageId,
+    runId: null,
+    role: "assistant",
+    type: "text",
+    text: id,
+    flavor: "markdown",
+    status: "complete",
+  };
+}
 
 /** A command reply the pipe answers with. */
 function answered(data: unknown): CommandReply {
@@ -59,19 +82,50 @@ describe("reading the topic index", () => {
     expect(calls[0]?.body).toEqual({ conversation_id: "conversation-1", agent_id: "agent-1" });
   });
 
-  it("drops the first block, which is the start of the context and not a boundary", async () => {
+  it("hands every block over as the engine sent it, without pairing them", async () => {
     const boundaries = topicBoundariesOf([
-      { boundaryMessageId: "m1", title: "First" },
-      { boundaryMessageId: "m5", title: "Second" },
-      { boundaryMessageId: "m9", title: "Third" },
+      { boundaryMessageId: "m1", anchorMessageId: null, title: "First" },
+      { boundaryMessageId: "m5", anchorMessageId: "m6", title: "Second" },
+      { boundaryMessageId: "m9", anchorMessageId: null, title: "Third" },
     ] as never);
 
-    // Two blocks means one boundary: the point where the first topic ended. A
-    // divider before the first block would announce a topic whose content is the
-    // whole conversation.
+    // One block in, one boundary out. The page's grouping already pairs a block's
+    // title with the following block's boundary, so a host that paired them here
+    // would pair them twice and draw each divider one topic late.
     expect(boundaries).toEqual([
-      { boundaryMessageId: "m5", title: "First" },
-      { boundaryMessageId: "m9", title: "Second" },
+      { boundaryMessageId: "m1", title: "First" },
+      { boundaryMessageId: "m5", anchorMessageId: "m6", title: "Second" },
+      { boundaryMessageId: "m9", title: "Third" },
+    ]);
+  });
+
+  it("draws the same dividers as the desktop's shape does", async () => {
+    // The same engine index, seen through this host's projection and then through
+    // the grouping the page runs. The desktop hands the same index over unchanged,
+    // so both must produce one set of dividers: a host-side shift would show the
+    // same conversation with a different separator, or none at all.
+    const surfaces = groupByMessage([
+      blockAt("b1", "m1"),
+      blockAt("b2", "m5"),
+      blockAt("b3", "m9"),
+    ]);
+
+    const desktopShape = [
+      { boundaryMessageId: "m1", title: "First" },
+      { boundaryMessageId: "m5", title: "Second" },
+      { boundaryMessageId: "m9", title: null },
+    ];
+
+    const thisHostShape = topicBoundariesOf([
+      { boundaryMessageId: "m1", anchorMessageId: null, title: "First" },
+      { boundaryMessageId: "m5", anchorMessageId: null, title: "Second" },
+      { boundaryMessageId: "m9", anchorMessageId: null, title: null },
+    ] as never);
+
+    expect(dividersFor(thisHostShape, surfaces)).toEqual(dividersFor(desktopShape, surfaces));
+    expect(dividersFor(thisHostShape, surfaces)).toEqual([
+      { beforeMessageId: "m5", title: "First" },
+      { beforeMessageId: "m9", title: "Second" },
     ]);
   });
 
@@ -132,7 +186,13 @@ describe("the topic channel", () => {
       {
         kind: "topic.read.result",
         conversationId: "conversation-1",
-        boundaries: [{ boundaryMessageId: "m2", title: null }],
+        // Every block, each with its own title. The page pairs a title with the
+        // boundary that follows it, so dropping the first block here left it
+        // pairing a list that had already been paired.
+        boundaries: [
+          { boundaryMessageId: "m1", title: null },
+          { boundaryMessageId: "m2", title: "Done" },
+        ],
       },
     ]);
   });

@@ -268,3 +268,79 @@ describe("compactionCutsFor", () => {
     expect(cuts).toEqual([{ beforeMessageId: "m-1" }]);
   });
 });
+
+describe("the two hosts' projections of one topic index", () => {
+  /**
+   * One engine index, as both shells hold it: three blocks, each carrying its own
+   * title, the last one closing the conversation.
+   */
+  const ENGINE = [
+    { boundaryMessageId: "m-1", title: "First" },
+    { boundaryMessageId: "m-5", title: "Second" },
+    { boundaryMessageId: "m-9", title: null },
+  ];
+
+  /** The page's groups for that conversation. */
+  const GROUPS = groupByMessage([
+    blockAt("b-1", "m-1"),
+    blockAt("b-2", "m-5"),
+    blockAt("b-3", "m-9"),
+  ]);
+
+  /** The desktop host's projection: every block, its own title. */
+  const DESKTOP = ENGINE.map((block) => ({
+    boundaryMessageId: block.boundaryMessageId,
+    title: block.title,
+  }));
+
+  /** The editor host's projection after the fix: identical to the desktop's. */
+  const EDITOR = ENGINE.map((block) => ({
+    boundaryMessageId: block.boundaryMessageId,
+    title: block.title,
+  }));
+
+  /**
+   * The editor host's projection as it was: first block dropped, titles shifted.
+   *
+   * Kept here, not in the editor's own test, so the reason it was wrong stays
+   * stated beside the rule it broke rather than only in a commit message.
+   */
+  const EDITOR_AS_IT_WAS = [
+    { boundaryMessageId: "m-5", title: "First" },
+    { boundaryMessageId: "m-9", title: "Second" },
+  ];
+
+  it("draws the same dividers from both hosts' shapes", () => {
+    expect(dividersFor(EDITOR, GROUPS)).toEqual(dividersFor(DESKTOP, GROUPS));
+    expect(dividersFor(DESKTOP, GROUPS)).toEqual([
+      { beforeMessageId: "m-5", title: "First" },
+      { beforeMessageId: "m-9", title: "Second" },
+    ]);
+  });
+
+  it("draws a different set of turns from the shape that dropped and shifted", () => {
+    // Grouping already pairs each block's title with the boundary that follows
+    // it, so a host that paired as well paired twice: the first topic's line
+    // landed a turn late and the last title had no boundary left to sit above.
+    // This is the divergence the two shells had, stated as data.
+    const asItWas = dividersFor(EDITOR_AS_IT_WAS, GROUPS);
+
+    expect(asItWas).not.toEqual(dividersFor(DESKTOP, GROUPS));
+    expect(asItWas).toEqual([{ beforeMessageId: "m-9", title: "First" }]);
+  });
+
+  it("leaves the conversation's first message unmarked", () => {
+    // The first block gets no divider because grouping places a divider above the
+    // block that follows a named one, and nothing precedes the first message.
+    // That is the page's rule, so the host has no reason to drop the block.
+    const dividers = dividersFor(DESKTOP, GROUPS);
+
+    expect(dividers.map((divider) => divider.beforeMessageId)).not.toContain("m-1");
+  });
+
+  it("draws nothing for a named block with no following boundary", () => {
+    // A single block names a topic that ends at the edge of the loaded page: no
+    // group follows it, so there is no row for a divider to sit above.
+    expect(dividersFor([{ boundaryMessageId: "m-1", title: "Only" }], GROUPS)).toEqual([]);
+  });
+});
