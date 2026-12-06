@@ -420,7 +420,9 @@ export function useReminderPreference(): ReminderPreferenceReading | undefined {
     };
   }, []);
 
-  // `preference` is read so a disposed handle cannot leave a stale reading drawn:
-  // both are cleared together in the effect above.
+  // Disposing clears `preference` and deliberately leaves `reading` set: the
+  // handle is gone, so the reading it last delivered is no longer news and must
+  // not be drawn. Gating on `preference` here is what hides that stale reading,
+  // which is why the two are not cleared together.
   return preference === undefined ? undefined : reading;
 }
