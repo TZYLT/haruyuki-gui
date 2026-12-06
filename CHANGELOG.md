@@ -292,6 +292,13 @@ exists for it yet.
   and says so when the window does not move.
 - Free text that contains flag-shaped words, such as `--force` in a sentence, is
   no longer rejected as an unknown flag; declared options are still validated.
+- **`/topic list`, `/topic search` and `/topic mark` run.** The three words were
+  declared but refused; they now read this conversation's topic markers, search
+  every topic the agent has recorded, and write the signed `/topic <title>
+[summary]` marker, in both shells. A quoted title may be followed by a
+  summary, and an unquoted line is the whole title. A write reads the marker
+  list back and says whether the marker the engine named is in it; a refusal
+  keeps the host's own sentence.
 - Enter in the message box sends the message instead of accepting the highlighted
   completion, in a command name, after a command and a space, or anywhere else.
   Tab, a click, or the arrow keys followed by an explicit accept still complete,
