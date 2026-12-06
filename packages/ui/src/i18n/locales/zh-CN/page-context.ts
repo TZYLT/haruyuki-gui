@@ -78,7 +78,7 @@ export const pageContext = {
   // 同一个空状态，但没有指定会话：页面被打开时没有带会话，所以不声称任何会话，只画按智能体统计的费用。
   "page.context.costOnly.title": "未选择会话",
   "page.context.costOnly.description":
-    "打开一个会话就能看到它的上下文数字。下方的费用是该智能体的累计用量，没有会话也能给出。",
+    "打开一个会话就能看到它的上下文数字。没有会话时，这一页仍能给出该智能体的累计费用。",
   "page.context.error.title": "上下文数字没能读出来",
   "page.context.unavailable.title": "这里没有上下文数字",
   "page.context.unavailable.description":

@@ -97,7 +97,7 @@ export const pageContext = {
   // one, so it states no conversation and draws the agent-scoped cost alone.
   "page.context.costOnly.title": "No conversation selected",
   "page.context.costOnly.description":
-    "Open a conversation to see its context figures. The cost below is the agent's cumulative usage, which this page can state without one.",
+    "Open a conversation to see its context figures. This page can still state the agent's cumulative cost without one.",
   "page.context.error.title": "The context figures could not be read",
   "page.context.unavailable.title": "Context figures are unavailable here",
   "page.context.unavailable.description":
