@@ -288,14 +288,13 @@ export function AgentSection({
                 {/* The handle, not a label: it is the engine's own name for the
                     model, so a reader can compare it with the one connected
                     provider. An agent that names no model draws nothing rather
-                    than a sentence claiming one. Plain text, because this route
-                    does not change it. */}
+                    than a sentence claiming one. The fact is labelled because
+                    this route does not change it: model editing lives in the
+                    composer. */}
                 {model === null ? null : (
-                  <span
-                    className="hz-settings-main__choice-handle"
-                    data-testid={`settings-main-agent-model-${row.id}`}
-                  >
-                    {model}
+                  <span data-testid={`settings-main-agent-model-${row.id}`}>
+                    {t("page.settings.agent.modelReadOnly")}:{" "}
+                    <span className="hz-settings-main__choice-handle">{model}</span>
                   </span>
                 )}
               </li>

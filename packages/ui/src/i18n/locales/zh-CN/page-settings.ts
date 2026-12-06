@@ -127,6 +127,7 @@ export const pageSettings = {
   "page.settings.agent.creating": "正在创建…",
   "page.settings.agent.useAgent": "使用该 Agent 继续",
   "page.settings.agent.openConversation": "打开对话",
+  "page.settings.agent.modelReadOnly": "模型（只读）",
   "page.settings.failure.read": "设置读取失败。",
   "page.settings.failure.save": "引擎拒绝了这次更改。",
   // 引擎自己的理由。「更改被拒绝」这句本身不提供任何可操作信息。

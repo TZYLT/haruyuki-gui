@@ -131,6 +131,7 @@ export const pageSettings = {
   "page.settings.agent.creating": "Creating…",
   "page.settings.agent.useAgent": "Continue with this agent",
   "page.settings.agent.openConversation": "Open the conversation",
+  "page.settings.agent.modelReadOnly": "Model (read only)",
   "page.settings.failure.read": "The settings could not be read.",
   "page.settings.failure.save": "The engine refused the change.",
   // The engine's own words for a refusal. A generic "it was refused" leaves the
