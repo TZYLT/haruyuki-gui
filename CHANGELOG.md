@@ -45,6 +45,14 @@ init` asks the engine to initialize this agent's memory through its own `init`
   answer, never from a folder listing. A refusal keeps the reader's line with the
   host's sentence.
 
+- **Search every agent in a verified list in one step.** The search page's scope
+  control can request every agent in the host-verified listing with one press, as
+  the same per-agent search it already sends, and it states each confirmed agent's
+  coverage separately: matched, searched without a match, or not searched with the
+  host's reason. The coverage note says it reflects the list as confirmed, so an
+  agent created afterwards is not implied to be included. A long agent list is no
+  longer refused as an unreadable request.
+
 ### Added
 
 - **Desktop autostart switch.** Settings offers a per-home autostart switch for
