@@ -23,10 +23,19 @@
  *
  * ## A refusal is an answer, not a broken reply
  *
- * Both replies carry `success` and an `error` sentence in their refusal case,
- * so a refusal is decoded as its own arm; a success with a missing marker id is
- * the opposite — an unreadable receipt, because a write this layer cannot name
- * is a write it cannot report. Neither arm ever throws.
+ * A reply that reaches this module through a shell's command layer has already
+ * lost its verdict: the frame reader answers an unsuccessful frame as a
+ * classified failure and forwards only the payload of a successful correlated
+ * answer, so a payload with no `success` member is the ordinary shape (see
+ * `./frame-reader`). The removed flag therefore decides one thing — an answer
+ * arrived. An explicit `false`, or a non-empty `error` sentence with no flag, is
+ * a refusal and keeps the engine's own words; a sentence-less `false` is still a
+ * refusal, reported with this layer's own words; a non-boolean flag is
+ * unreadable.
+ *
+ * The decoder's own members stay required whatever the arm. A write receipt with
+ * no readable marker id is an unreadable receipt, because a write this layer
+ * cannot name is a write it cannot report. Neither arm ever throws.
  */
 
 import {
@@ -106,14 +115,45 @@ function readTitles(value: unknown): readonly string[] | null {
   return Array.isArray(value) && value.every((item) => typeof item === "string") ? value : null;
 }
 
-/** The refusal sentence a payload carries, when it carries one. */
-function refusalSentence(value: unknown): string | null {
-  const reply = readRecord(value);
-  if (reply === null || reply["success"] !== false) {
-    return null;
+/**
+ * What a reply's verdict says, once the frame reader is done with it.
+ *
+ * Three arms, and the absent flag is the ordinary one: the frame reader strips
+ * `success` from every payload it forwards, having already answered an
+ * unsuccessful frame as a classified failure. So an absent flag means only that
+ * a correlated answer arrived; the sentence is then the remaining evidence of a
+ * refusal. A flag that is neither boolean nor absent is a reply this layer
+ * cannot read.
+ */
+type Verdict =
+  | { readonly kind: "answer" }
+  | { readonly kind: "refusal"; readonly message: string }
+  | { readonly kind: "unreadable" };
+
+/** A refusal with no sentence of its own, in this layer's words. */
+const NO_REASON = "The engine refused the topic request without giving a reason.";
+
+/**
+ * Read a payload's verdict.
+ *
+ * @param reply the payload a decoder was handed
+ * @returns which arm the reply belongs to
+ */
+function readVerdict(reply: Record<string, unknown>): Verdict {
+  const flag = reply["success"];
+
+  if (flag !== undefined && typeof flag !== "boolean") {
+    return { kind: "unreadable" };
   }
+
   const text = reply["error"];
-  return typeof text === "string" && text !== "" ? text : null;
+  const sentence = typeof text === "string" && text !== "" ? text : null;
+
+  if (flag === false || (flag === undefined && sentence !== null)) {
+    return { kind: "refusal", message: sentence ?? NO_REASON };
+  }
+
+  return { kind: "answer" };
 }
 
 /* ------------------------------------------------------------------------- */
@@ -226,9 +266,12 @@ function readBlock(value: unknown): TopicBlockRow | null {
 /**
  * Decode one topic list reply.
  *
- * `data` is the payload the channel hands back. The refusal check comes first:
- * a refusal carries empty lists and a sentence, and reading it as a broken
- * reply would hide the engine's own reason.
+ * `data` is the payload the channel hands back. The verdict comes first: a
+ * refusal carries empty lists and a sentence, and reading it as a broken reply
+ * would hide the engine's own reason. A payload with no flag is the ordinary
+ * shape, because the frame reader strips it, so the members below decide whether
+ * the list is readable — an empty `markers` array is a list the engine holds, a
+ * missing one is not a list at all.
  */
 export function decodeTopicList(data: unknown): TopicListDecoded {
   try {
@@ -237,13 +280,12 @@ export function decodeTopicList(data: unknown): TopicListDecoded {
       return { ok: false, kind: "problem", problem: "payload" };
     }
 
-    const refusal = refusalSentence(reply);
-    if (refusal !== null) {
-      return { ok: false, kind: "refusal", message: refusal };
-    }
-
-    if (reply["success"] !== true) {
+    const verdict = readVerdict(reply);
+    if (verdict.kind === "unreadable") {
       return { ok: false, kind: "problem", problem: "payload" };
+    }
+    if (verdict.kind === "refusal") {
+      return { ok: false, kind: "refusal", message: verdict.message };
     }
 
     const conversationId = readText(reply["conversation_id"], TOPIC_MAX_ID_CHARS);
@@ -298,7 +340,9 @@ export function decodeTopicList(data: unknown): TopicListDecoded {
  *
  * A refusal keeps the engine's sentence verbatim — a hidden conversation
  * answers with its own read-only sentence, and that is the text a person needs
- * to read. Nothing here retries or reinterprets it.
+ * to read. Nothing here retries or reinterprets it. A write reply whose marker
+ * id cannot be read is not a success, whichever arm the verdict put it in: the
+ * receipt is how the caller reports what was written.
  */
 export function decodeTopicMark(data: unknown): TopicMarkDecoded {
   try {
@@ -307,13 +351,12 @@ export function decodeTopicMark(data: unknown): TopicMarkDecoded {
       return { ok: false, kind: "problem", problem: "payload" };
     }
 
-    const refusal = refusalSentence(reply);
-    if (refusal !== null) {
-      return { ok: false, kind: "refusal", message: refusal };
-    }
-
-    if (reply["success"] !== true) {
+    const verdict = readVerdict(reply);
+    if (verdict.kind === "unreadable") {
       return { ok: false, kind: "problem", problem: "payload" };
+    }
+    if (verdict.kind === "refusal") {
+      return { ok: false, kind: "refusal", message: verdict.message };
     }
 
     const conversationId = readText(reply["conversation_id"], TOPIC_MAX_ID_CHARS);

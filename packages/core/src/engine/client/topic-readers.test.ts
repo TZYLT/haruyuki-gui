@@ -17,6 +17,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { createFrameReader } from "./frame-reader.js";
 import { showTopic } from "./topic-locate.js";
 import { createTopicTitleIndexReader, createTopicTranscriptReader } from "./topic-readers.js";
 import {
@@ -24,7 +25,12 @@ import {
   TOPIC_INDEX_PAGE_LIMIT,
   TOPIC_TRANSCRIPT_PAGE_LIMIT,
 } from "./topic-types.js";
-import type { TopicSettled, TopicShowReading, TopicTranscriptPageRequest } from "./topic-types.js";
+import type {
+  TopicSettled,
+  TopicShowReading,
+  TopicTitleIndexRead,
+  TopicTranscriptPageRequest,
+} from "./topic-types.js";
 import {
   AGENT,
   CONVERSATION,
@@ -339,6 +345,126 @@ describe("the title index reader", () => {
 
     expect(index.ok).toBe(false);
     expect(pages).toBe(TOPIC_INDEX_MAX_PAGES);
+  });
+});
+
+/**
+ * The index answer a shell actually hands this reader.
+ *
+ * The frame reader strips the verdict before a payload reaches the reader, so an
+ * answer with no `success` member is the ordinary success shape. These cases go
+ * through the real reader rather than assuming that, and pin the refusal arms a
+ * bare payload can still be in.
+ */
+describe("the index answer the frame reader forwards", () => {
+  /** One index entry the engine derives for a marker it wrote. */
+  function entry(markerId: string): Record<string, unknown> {
+    return {
+      conversation_id: CONVERSATION,
+      topic_id: markerId,
+      title: `Topic ${markerId}`,
+      created_by: "user",
+      created_at: "2026-12-01T10:00:00.000Z",
+      anchor_message_id: "msg-1",
+      evicted: false,
+    };
+  }
+
+  /** The payload one index frame survives the real reader as. */
+  function forwarded(body: Record<string, unknown>): unknown {
+    const response = createFrameReader().responseOf({
+      request_id: "r-index",
+      success: true,
+      ...body,
+    });
+    expect(response?.ok).toBe(true);
+    return response?.ok === true ? response.data : undefined;
+  }
+
+  /** The reading one payload settles to. */
+  function readingOf(payload: unknown): Promise<TopicTitleIndexRead> {
+    return createTopicTitleIndexReader(async () => answered(payload))(AGENT);
+  }
+
+  it("reads the index page with the verdict already stripped", async () => {
+    const payload = forwarded({
+      agent_id: AGENT,
+      entries: [entry("marker-1")],
+      total: 1,
+      has_more: false,
+      next_cursor: null,
+    });
+
+    expect(Object.keys(payload as object)).not.toContain("success");
+
+    const index = await readingOf(payload);
+
+    expect(index.ok).toBe(true);
+    if (!index.ok) return;
+    expect(index.entries).toEqual([
+      {
+        title: "Topic marker-1",
+        conversationId: CONVERSATION,
+        markerId: "marker-1",
+        createdAt: "2026-12-01T10:00:00.000Z",
+        createdBy: "user",
+      },
+    ]);
+  });
+
+  it("keeps an empty entries array as a reading and a missing one as unreadable", async () => {
+    const empty = await readingOf({
+      agent_id: AGENT,
+      entries: [],
+      has_more: false,
+      next_cursor: null,
+    });
+
+    expect(empty.ok).toBe(true);
+    if (empty.ok) expect(empty.entries).toEqual([]);
+
+    const missing = await readingOf({ agent_id: AGENT, has_more: false, next_cursor: null });
+
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) expect(missing.error.code).toBe("MALFORMED_RESPONSE");
+  });
+
+  it("treats an error sentence with no verdict as a refusal, and an empty answer as unreadable", async () => {
+    const refusedPayload = await readingOf({ error: "index is locked" });
+
+    expect(refusedPayload.ok).toBe(false);
+    if (!refusedPayload.ok) {
+      expect(refusedPayload.error.code).toBe("REJECTED");
+      expect(refusedPayload.error.engineText).toBe("index is locked");
+    }
+
+    const emptyObject = await readingOf({});
+
+    expect(emptyObject.ok).toBe(false);
+    if (!emptyObject.ok) expect(emptyObject.error.code).toBe("MALFORMED_RESPONSE");
+  });
+
+  it("treats a sentence-less false as a refusal and a non-boolean verdict as unreadable", async () => {
+    const refusedPayload = await readingOf({ success: false });
+
+    expect(refusedPayload.ok).toBe(false);
+    if (!refusedPayload.ok) {
+      expect(refusedPayload.error.code).toBe("REJECTED");
+      expect(refusedPayload.error.engineText).toBeUndefined();
+    }
+
+    for (const verdict of ["true", 1, null]) {
+      const broken = await readingOf({
+        success: verdict,
+        agent_id: AGENT,
+        entries: [],
+        has_more: false,
+        next_cursor: null,
+      });
+
+      expect(broken.ok).toBe(false);
+      if (!broken.ok) expect(broken.error.code).toBe("MALFORMED_RESPONSE");
+    }
   });
 });
 

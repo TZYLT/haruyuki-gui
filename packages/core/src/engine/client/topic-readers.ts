@@ -98,9 +98,6 @@ const INDEX_TOO_LARGE =
 /** The sentence shown when an index answer names another agent. */
 const INDEX_ANOTHER_AGENT = "The topic index answer names another agent, so it was discarded.";
 
-/** The sentence shown when the engine echoes no agent at all. */
-const INDEX_AGENT_MISSING = "The topic index answer does not name the agent it answered for.";
-
 /* ------------------------------------------------------------------------- */
 /* Narrowing                                                                 */
 /* ------------------------------------------------------------------------- */
@@ -331,7 +328,21 @@ function entryOf(raw: unknown): TopicTitleIndexEntry | null {
   };
 }
 
-/** Decode one `topic.index` answer into the entries and its paging facts. */
+/**
+ * Decode one `topic.index` answer into the entries and its paging facts.
+ *
+ * A reply that reached this function through a shell's command layer has already
+ * lost its verdict: the transport answers an unsuccessful frame as a classified
+ * failure and forwards only the payload of a successful correlated answer, so an
+ * answer with no `success` member is the ordinary shape. The removed flag
+ * therefore decides one thing -- an answer arrived. An explicit `false`, or a
+ * non-empty `error` sentence with no flag, is a refusal and keeps the engine's
+ * own words.
+ *
+ * Whichever arm it is, the page's own members stay required: an empty `entries`
+ * array is an index the engine holds, a missing one is not an index at all, and
+ * reporting it as empty would turn a broken answer into "no match".
+ */
 function indexPageOf(
   data: unknown,
   agentId: string,
@@ -349,20 +360,25 @@ function indexPageOf(
 
   const success = record["success"];
 
-  if (success === false) {
-    const text = record["error"];
-
-    return refused(
-      "The engine refused the topic index read.",
-      typeof text === "string" && text !== "" ? text : undefined,
-    );
+  if (success !== undefined && typeof success !== "boolean") {
+    return malformed(UNREADABLE_INDEX);
   }
 
-  if (success !== true) return malformed(UNREADABLE_INDEX);
+  const text = record["error"];
+  const sentence = typeof text === "string" && text !== "" ? text : null;
+
+  if (success === false || (success === undefined && sentence !== null)) {
+    // A refusal with no sentence travels without `engineText`: that field is the
+    // engine's own words, and this layer's rephrasing is not.
+    return refused("The engine refused the topic index read.", sentence ?? undefined);
+  }
 
   const answeredAgent = readText(record["agent_id"], TOPIC_MAX_ID_CHARS);
 
-  if (answeredAgent === null) return refused(INDEX_AGENT_MISSING);
+  // An answer that names no agent broke its own shape: the index is per agent, so
+  // the engine always echoes the one it answered for. That is this build failing
+  // to read the answer, not the engine declining to give one.
+  if (answeredAgent === null) return malformed(UNREADABLE_INDEX);
   if (answeredAgent !== agentId) return refused(INDEX_ANOTHER_AGENT);
 
   const rawEntries = record["entries"];
