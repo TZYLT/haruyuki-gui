@@ -15,7 +15,7 @@
 import type { Block } from "@haruyuki/protocol";
 import { describe, expect, it } from "vitest";
 
-import { parseHistoryPage } from "./history.js";
+import { collectHistoryReminders, parseHistoryPage } from "./history.js";
 import type { SourceMessage } from "./types.js";
 
 type Entry = Record<string, unknown>;
@@ -615,5 +615,64 @@ describe("idempotence", () => {
 
     expect(first.length).toBeGreaterThan(3);
     expect(second).toEqual(first);
+  });
+});
+
+describe("the reminder read", () => {
+  const SECOND = "<system-reminder>\nsecond reminder\n</system-reminder>";
+
+  it("keeps the default block output stripped of everything agent-only", () => {
+    const blocks = parseHistoryPage(page(userId("r1", `hello\n${REMINDER}`)));
+
+    expect(blocks.map((block) => block.type)).toEqual(["text"]);
+
+    const rendered = typed(blocks[0], "text").text;
+
+    expect(rendered.startsWith("hello")).toBe(true);
+    expect(rendered).not.toContain("<system-reminder");
+    expect(rendered).not.toContain("agent-only context");
+  });
+
+  it("returns the reminders in page order, anchored to the message that carried them", () => {
+    const entries = page(
+      userId("r2", [
+        { type: "text", text: REMINDER },
+        { type: "text", text: SECOND },
+      ]),
+      userId("r3", "no reminder here"),
+      userId("r4", REMINDER),
+    );
+
+    expect(collectHistoryReminders(entries)).toEqual([
+      { messageId: "r2", position: 0, text: "agent-only context" },
+      { messageId: "r2", position: 0, text: "second reminder" },
+      { messageId: "r4", position: 2, text: "agent-only context" },
+    ]);
+  });
+
+  it("gives a message with no reminder nothing, and an empty page nothing", () => {
+    expect(
+      collectHistoryReminders(page(userId("r5", "plain"), assistantId("a5", "answer"))),
+    ).toEqual([]);
+    expect(collectHistoryReminders(page())).toEqual([]);
+  });
+
+  it("leaves malformed markers as ordinary text and collects none of them", () => {
+    const unclosed = "<system-reminder>missing closer";
+    const attributed = '<system-reminder priority="high">context</system-reminder>';
+    const twoInOne = `${REMINDER}\n${SECOND}`;
+
+    const entries = page(
+      userId("r6", [{ type: "text", text: unclosed }]),
+      userId("r7", [{ type: "text", text: attributed }]),
+      userId("r8", [{ type: "text", text: twoInOne }]),
+    );
+
+    expect(collectHistoryReminders(entries)).toEqual([]);
+
+    // The display path leaves both of them alone too: neither is a well-formed
+    // element, so neither is a reminder this layer may remove.
+    expect(typed(parseHistoryPage(entries)[0], "text").text).toBe(unclosed);
+    expect(typed(parseHistoryPage(entries)[1], "text").text).toBe(attributed);
   });
 });

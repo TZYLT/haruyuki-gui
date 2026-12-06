@@ -3,9 +3,10 @@
  *
  * The claims pinned here are the ones both shells depend on and neither can
  * prove on its own: the recorded wire page becomes blocks in reading order, the
- * two paging facts survive the mapping, and an answer that is not a page is
+ * two paging facts survive the mapping, an answer that is not a page is
  * refused with a `TypeError` naming the field rather than folded into an empty
- * page.
+ * page, and the reminder read is an opt-in that adds parts beside the blocks
+ * without putting one back into them.
  *
  * The fixture is the recorder's own output, so the parse is exercised against
  * the engine's snake_case page and not against a shape written to match the
@@ -85,5 +86,76 @@ describe("mapMessageListPage", () => {
     const page = mapMessageListPage({ messages: [], has_more: false, next_before: null });
 
     expect(page.cursor).toBeNull();
+  });
+});
+
+describe("the reminder opt-in", () => {
+  /** One reminder-only user message, as the engine injects it. */
+  const REMINDER = { type: "text", text: "<system-reminder>\ncontext\n</system-reminder>" };
+
+  /** One page, newest first like the wire, whose older message carries a reminder. */
+  const ANSWER = {
+    messages: [
+      { id: "ui-msg-2", message_type: "assistant_message", role: "assistant", content: "hi" },
+      { id: "ui-msg-1", message_type: "user_message", role: "user", content: [REMINDER] },
+    ],
+    has_more: false,
+    next_before: null,
+  };
+
+  it("leaves the page exactly as before when nobody asked", () => {
+    const page = mapMessageListPage(ANSWER);
+
+    expect(page).toEqual({
+      blocks: page.blocks,
+      hasMore: false,
+      cursor: null,
+    });
+    expect("reminders" in page).toBe(false);
+  });
+
+  it("returns the parts in page order, anchored to their message, when asked", () => {
+    const page = mapMessageListPage(ANSWER, { includeReminders: true });
+
+    expect(page.reminders).toEqual([{ messageId: "ui-msg-1", position: 0, text: "context" }]);
+
+    // The reminder stays out of the blocks even on the opt-in path.
+    expect(JSON.stringify(page.blocks)).not.toContain("system-reminder");
+  });
+
+  it("answers an empty list when the page carries no reminder", () => {
+    const page = mapMessageListPage(
+      {
+        messages: [
+          { id: "ui-msg-1", message_type: "user_message", role: "user", content: "plain" },
+        ],
+        has_more: false,
+        next_before: null,
+      },
+      { includeReminders: true },
+    );
+
+    expect(page.reminders).toEqual([]);
+  });
+
+  it("keeps a malformed marker as ordinary text and collects nothing", () => {
+    const page = mapMessageListPage(
+      {
+        messages: [
+          {
+            id: "ui-msg-1",
+            message_type: "user_message",
+            role: "user",
+            content: [{ type: "text", text: "<system-reminder>never closed" }],
+          },
+        ],
+        has_more: false,
+        next_before: null,
+      },
+      { includeReminders: true },
+    );
+
+    expect(page.reminders).toEqual([]);
+    expect(JSON.stringify(page.blocks)).toContain("<system-reminder>never closed");
   });
 });

@@ -34,7 +34,12 @@ import type {
 import type { AssistantPart } from "../merge/types.js";
 import { createMessageStateFor, roleForMessageType } from "./adapter.js";
 import { appendText, completeMessage } from "./blocks.js";
-import { parseUserContent, type NoticeSpan, type TaskNotificationSpan } from "./notice.js";
+import {
+  collectReminderParts,
+  parseUserContent,
+  type NoticeSpan,
+  type TaskNotificationSpan,
+} from "./notice.js";
 import { appendParts, createPartsCursor } from "./parts.js";
 import { createReasoningAggregator, ingestReasoning } from "./reasoning.js";
 import { sanitizeBlock } from "./sanitize.js";
@@ -46,6 +51,28 @@ type Page = {
   readonly blocks: Block[];
   readonly index: Map<BlockId, number>;
 };
+
+/**
+ * One engine reminder, anchored to the message that carried it.
+ *
+ * The blocks a page produces are display text and carry no reminder, because a
+ * reminder is not the reader's prose. A surface that asks to read reminders
+ * instead receives these: the classified text plus the two facts that say where
+ * it belongs. `messageId` is the same id the message's blocks use, so a reader
+ * can put the reminder beside its turn; `position` is where that message sits in
+ * the page, so a caller that only holds the parts can still order them.
+ *
+ * The type is deliberately structural: the shells copy it into their own
+ * reading shape rather than importing the content layer.
+ */
+export interface HistoryReminderPart {
+  /** The message the reminder arrived in, as its blocks name it. */
+  readonly messageId: string;
+  /** The message's index in the page, oldest first. */
+  readonly position: number;
+  /** The reminder's text, trimmed and decoded once; never the markers. */
+  readonly text: string;
+}
 
 /**
  * Messages whose payload is consumed by the tool state machine. A response
@@ -122,6 +149,43 @@ export function parseHistoryPage(messages: readonly SourceMessage[]): readonly B
   }
 
   return page.blocks.map(sanitizeBlock);
+}
+
+/**
+ * Every reminder one page carries, in page order.
+ *
+ * A separate read rather than a wider block: the blocks are the conversation a
+ * reader sees, and a reminder must never appear among them -- not even as a block
+ * a surface could choose to hide, because hiding still leaves it in the page's
+ * data and in whatever serializes it. A caller that wants the reminders opts in
+ * here and gets them beside the blocks, anchored to the message they came with.
+ *
+ * Only complete, well-formed reminder parts are collected: the classifier decides
+ * what a reminder is, and anything else -- a marker inside prose, two reminders in
+ * one part, an unclosed element -- stays the ordinary text the block path already
+ * left alone. A message with no reminder contributes nothing.
+ *
+ * @param messages one page of history entries, exactly as {@link parseHistoryPage} takes them
+ * @returns the reminders, in the order the page carries them
+ */
+export function collectHistoryReminders(
+  messages: readonly SourceMessage[],
+): readonly HistoryReminderPart[] {
+  const reminders: HistoryReminderPart[] = [];
+
+  messages.forEach((value, position) => {
+    const message = normalizeMessage(value);
+
+    if (message === null) {
+      return;
+    }
+
+    for (const part of collectReminderParts(contentOf(message))) {
+      reminders.push({ messageId: message.id, position, text: part.text });
+    }
+  });
+
+  return reminders;
 }
 
 /**

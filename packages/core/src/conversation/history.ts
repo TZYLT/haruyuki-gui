@@ -33,6 +33,7 @@
 
 import type { Block } from "@haruyuki/protocol";
 
+import { collectHistoryReminders, type HistoryReminderPart } from "../content/history.js";
 import { createContentModel } from "../content/index.js";
 import type { SourceMessage } from "../content/types.js";
 
@@ -44,6 +45,34 @@ export interface ParsedHistoryPage {
   readonly hasMore: boolean;
   /** The oldest message id of this page, to pass as the next `before`. */
   readonly cursor: string | null;
+  /**
+   * The reminders the page carries, only when the caller asked for them.
+   *
+   * Absent means the read did not look, which is the default and what every
+   * existing caller relies on: a reminder belongs to the agent's context, not to
+   * the conversation a reader is shown, so it reaches a surface only when that
+   * surface opted in. An empty array is the opt-in's other answer -- the page was
+   * read and carried none.
+   */
+  readonly reminders?: readonly HistoryReminderPart[];
+}
+
+/**
+ * What one read may additionally ask for.
+ *
+ * One option and not a second function: the paging facts, the strictness and the
+ * reversal are the same question either way, and a second reader would drift from
+ * this one the first time the wire changed.
+ */
+export interface MessageListReadOptions {
+  /**
+   * Read the page's reminders as well.
+   *
+   * Off by default. The blocks are unchanged whatever this says: turning it on
+   * adds {@link ParsedHistoryPage.reminders} beside them and never puts a
+   * reminder into a block.
+   */
+  readonly includeReminders?: boolean;
 }
 
 /** @param value any value @returns whether it is a non-array object */
@@ -60,10 +89,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * mapping does not need.
  *
  * @param response the engine's answer, untrusted
+ * @param options what the caller additionally wants read; blocks alone by default
  * @returns the page's blocks and paging facts
  * @throws TypeError when the answer does not carry the three required fields
  */
-export function mapMessageListPage(response: unknown): ParsedHistoryPage {
+export function mapMessageListPage(
+  response: unknown,
+  options: MessageListReadOptions = {},
+): ParsedHistoryPage {
   if (!isRecord(response)) {
     throw new TypeError("the history answer carried no page object");
   }
@@ -86,9 +119,16 @@ export function mapMessageListPage(response: unknown): ParsedHistoryPage {
     throw new TypeError("the history answer carried no next_before cursor");
   }
 
-  const blocks = createContentModel().parseMessages(
-    [...messages].reverse() as readonly SourceMessage[],
-  );
+  const ordered = [...messages].reverse() as readonly SourceMessage[];
+  const blocks = createContentModel().parseMessages(ordered);
 
-  return { blocks, hasMore, cursor };
+  if (options.includeReminders !== true) {
+    return { blocks, hasMore, cursor };
+  }
+
+  // The reminders are read off the same reversed page, so their anchors are the
+  // page's own order. They are separate from the blocks on purpose: the blocks
+  // were already stripped, and putting a reminder back into one would undo the
+  // cleaning every other caller depends on.
+  return { blocks, hasMore, cursor, reminders: collectHistoryReminders(ordered) };
 }
