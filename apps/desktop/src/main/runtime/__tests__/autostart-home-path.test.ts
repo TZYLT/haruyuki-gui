@@ -219,6 +219,29 @@ describe("the published home path record", () => {
     expect(publishedHomePathForAutostart()).not.toBe(trial);
   });
 
+  it("drops a committed activation's path when the home it named is replaced", () => {
+    const userData = installCell(recorder());
+    const first = homeUnder(userData, "engine-home-one");
+    const second = homeUnder(userData, "engine-home-two");
+
+    noteDraftHomeReady(first);
+    noteDraftHomeCommit(second);
+
+    const abandoned = publishedDraftHome();
+
+    expect(publishedHomePathForAutostart()).toBe(second);
+
+    // Going back to the first home is a new activation of it, not a revival of
+    // the scope the window carried: the abandoned one stays unreadable, and the
+    // path answered now is the one the new activation published.
+    noteDraftHomeCommit(first);
+
+    expect(abandoned).not.toBeNull();
+    expect(publishedDraftHomePath(abandoned ?? undefined)).toBeNull();
+    expect(publishedHomePathForAutostart()).toBe(first);
+    expect(publishedHomePathForAutostart()).not.toBe(second);
+  });
+
   it("records no path for a value that is not an absolute path", async () => {
     const record = recorder();
     const userData = installCell(record);
