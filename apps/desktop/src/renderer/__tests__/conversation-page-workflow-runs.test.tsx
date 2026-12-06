@@ -192,7 +192,7 @@ describe("the desktop conversation page's workflow strip", () => {
     expect(screen.queryByText(/lists no runs/i)).toBeNull();
   });
 
-  it("draws the sentence a refused read stated, not an empty reading", async () => {
+  it("draws nothing for a refused read, and leaves the sentence to the maintenance entry", async () => {
     installBridge({
       ok: false,
       code: "refused",
@@ -202,13 +202,14 @@ describe("the desktop conversation page's workflow strip", () => {
 
     mount(pageProps(PAIR.conversationId));
 
-    const line = await screen.findByTestId("conversation-workflow-runs-failure");
+    // The footer carries actual runs and nothing else: a refused read draws no
+    // heading, no sentence and no section. The engine's sentence is not lost --
+    // `/maintenance workflows` answers with it, which its own suite asserts.
+    await waitFor(() => expect(screen.getByText("Conversation")).toBeDefined());
 
-    expect(line.textContent).toBe("the workflow registry is unavailable");
-    // The failure line is the whole strip: a refused read is still an answer, and
-    // it is drawn as the read layer stated it rather than as a silent empty list.
-    expect(screen.queryByTestId("conversation-workflow-runs-empty")).toBeNull();
-    expect(screen.queryByTestId("conversation-workflow-runs")).not.toBeNull();
+    expect(screen.queryByTestId("conversation-workflow-runs")).toBeNull();
+    expect(screen.queryByTestId("conversation-workflow-runs-failure")).toBeNull();
+    expect(screen.queryByText("the workflow registry is unavailable")).toBeNull();
   });
 
   it("draws nothing when the answer names another conversation", async () => {
