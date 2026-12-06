@@ -159,18 +159,36 @@ export interface RecallActions {
  * The envelope every write reply shares: a body, and either success or the
  * engine's refusal sentence.
  *
+ * The verdict is a parameter for the same reason it is elsewhere in this
+ * directory: the reader settles "a reply answered" into its own verdict and
+ * forwards a payload without the `success` member, so a decoder that demanded
+ * that member again was unreadable through every live write. A caller that
+ * supplies no verdict gets the strict reading, so a hand-built record still
+ * cannot pass itself off as an answer.
+ *
+ * What the supplied verdict may not do: a body whose own `success` is false is a
+ * refusal whatever the caller knows. The `typeof` check below covers both a
+ * non-boolean flag and a caller and body that are both silent, which is the strict
+ * arm - the one that would keep a future caller passing no verdict from accepting
+ * a body it never read one for.
+ *
  * @param reply the transport response body
+ * @param answered the verdict the transport settled, when the caller holds one
  * @returns the body, or the refusal
  */
 function writeReply(
   reply: unknown,
+  answered?: boolean,
 ):
   | { readonly ok: true; readonly body: Record<string, unknown> }
   | { readonly ok: false; readonly refusal: RecallResult<never> } {
   const body = asRecord(reply);
   if (body === null) return { ok: false, refusal: unreadable() };
 
-  const success = body["success"];
+  // A declared verdict wins over the caller's answer, and a non-boolean flag is
+  // not a verdict: this is the one ordering that cannot turn the engine's `false`
+  // into a receipt.
+  const success = body["success"] ?? answered;
   if (typeof success !== "boolean") return { ok: false, refusal: unreadable() };
 
   const errorText = readOptionalText(body["error"]);
@@ -189,7 +207,7 @@ function writeReply(
  * @returns the receipt, or the failure
  */
 function decodeSwitchReceipt(reply: unknown, enable: boolean): RecallResult<RecallSwitchReceipt> {
-  const header = writeReply(reply);
+  const header = writeReply(reply, true);
   if (!header.ok) return header.refusal;
 
   const enabled = header.body["enabled"];
@@ -221,7 +239,7 @@ function decodeSwitchReceipt(reply: unknown, enable: boolean): RecallResult<Reca
  * @returns the receipt, or the failure
  */
 function decodeBuildReceipt(reply: unknown): RecallResult<RecallBuildReceipt> {
-  const header = writeReply(reply);
+  const header = writeReply(reply, true);
   if (!header.ok) return header.refusal;
 
   const started = header.body["started"];
@@ -248,7 +266,7 @@ function decodeBuildReceipt(reply: unknown): RecallResult<RecallBuildReceipt> {
  * @returns the receipt, or the failure
  */
 function decodeCancelReceipt(reply: unknown): RecallResult<RecallCancelReceipt> {
-  const header = writeReply(reply);
+  const header = writeReply(reply, true);
   if (!header.ok) return header.refusal;
 
   const cancelled = header.body["cancelled"];

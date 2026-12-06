@@ -41,7 +41,7 @@ import type { EngineChannel } from "./channel.js";
 import { createChannel } from "./channel.js";
 import { createFrameReader } from "./frame-reader.js";
 import { createPassiveRecall, decodePassiveRecallNow } from "./passive-recall.js";
-import { decodeRecallStatus } from "./recall.js";
+import { decodeRecallStatus, type RecallStatus } from "./recall.js";
 import type { RecallCommand, RecallTransport } from "./recall.js";
 import { createRecall } from "./recall-actions.js";
 import type { RecallCommandPort } from "./recall-settings.js";
@@ -426,5 +426,155 @@ describe("the status decoder's own reading rules, with a verdict supplied", () =
     expect(result.value.ready).toBe(false);
     expect(result.value.egress).toBe(false);
     expect(result.value.failure).toBeNull();
+  });
+});
+
+/**
+ * Wait until the channel writes another command.
+ *
+ * A write action re-reads the status, so its answer and the re-read's answer are
+ * two separate frames with two correlation ids. Answering both at once would send
+ * the second frame under the first request's id, which the settle path has already
+ * resolved and would drop.
+ *
+ * @param wire the wire to watch
+ * @param previous the request id that must be replaced
+ */
+async function untilWritten(wire: Wire, previous: string | undefined): Promise<void> {
+  for (let tick = 0; tick < 20; tick += 1) {
+    if (wire.lastRequestId() !== previous) return;
+    await Promise.resolve();
+  }
+
+  throw new Error("the channel wrote nothing new");
+}
+
+/** A decoded status the build gate permits: the index is on. */
+function buildableStatus(): RecallStatus {
+  return { ...indexStatus(), enabled: true, building: false } as RecallStatus;
+}
+
+/** A decoded status the cancel gate permits: a build is live. */
+function buildingStatus(): RecallStatus {
+  return { ...indexStatus(), enabled: true, building: true } as RecallStatus;
+}
+
+describe("the recall write receipts, through the frame the engine sends", () => {
+  it("decodes an enable receipt from the reply the reader forwards", async () => {
+    // The write path had the same defect as the reads: `writeReply` demanded the
+    // `success` member the reader had already consumed into its verdict, so every
+    // live enable, disable, build and cancel reported an unreadable answer.
+    const wire = createWire();
+    const recall = createRecall(wire.transport);
+
+    const pending = recall.enable();
+    await untilWritten(wire, undefined);
+    const first = wire.lastRequestId();
+    wire.answer("settings.enableRecall", { enabled: true, build_started: true, reason: null });
+    await untilWritten(wire, first);
+    wire.answer("settings.getRecallStatus", { status: indexStatus() });
+    const settled = await pending;
+
+    expect(settled.ok ? "settled" : settled.failure.code).toBe("settled");
+    if (!settled.ok) return;
+    expect(settled.value.receipt.enabled).toBe(true);
+    expect(settled.value.receipt.buildStarted).toBe(true);
+    // The re-read is still required of every write, and it happened.
+    expect(settled.value.reread.ok).toBe(true);
+  });
+
+  it("decodes a build receipt from the reply the reader forwards", async () => {
+    const wire = createWire();
+    const recall = createRecall(wire.transport);
+
+    const pending = recall.build(buildableStatus());
+    await untilWritten(wire, undefined);
+    wire.answer("settings.buildRecall", { started: true, build_id: "build-7", reason: null });
+    const receipt = await pending;
+
+    expect(receipt.ok ? "started" : receipt.failure.code).toBe("started");
+    if (!receipt.ok) return;
+    expect(receipt.value.buildId).toBe("build-7");
+  });
+
+  it("decodes a cancel receipt from the reply the reader forwards", async () => {
+    const wire = createWire();
+    const recall = createRecall(wire.transport);
+
+    const pending = recall.cancel(buildingStatus());
+    await untilWritten(wire, undefined);
+    const first = wire.lastRequestId();
+    wire.answer("settings.cancelRecall", { cancelled: true });
+    await untilWritten(wire, first);
+    wire.answer("settings.getRecallStatus", { status: indexStatus() });
+    const settled = await pending;
+
+    expect(settled.ok ? "settled" : settled.failure.code).toBe("settled");
+    if (!settled.ok) return;
+    expect(settled.value.receipt.cancelled).toBe(true);
+  });
+
+  it("still refuses a write reply whose verdict said the engine declined", async () => {
+    // The protection the receipt decoders keep: the engine's own refusal survives
+    // as a refusal, whatever the caller knows about "an answer arrived".
+    const wire = createWire();
+    const recall = createRecall(wire.transport);
+
+    const pending = recall.enable();
+    await untilWritten(wire, undefined);
+    wire.refuse("settings.enableRecall", { error: "recall_locked" });
+    const settled = await pending;
+
+    expect(settled.ok).toBe(false);
+    if (settled.ok) return;
+    // The refusal is the transport's own classification, and the engine's sentence
+    // travels inside it. This module keeps that sentence in `message` rather than
+    // lifting it out, so that is where the case reads it.
+    expect(settled.failure.code).toBe("REJECTED");
+    expect(settled.failure.message).toContain("recall_locked");
+  });
+});
+
+describe("what the supplied write verdict cannot override", () => {
+  /**
+   * A transport that reports "an answer arrived" over a body of the caller's
+   * shape.
+   *
+   * The production reader refuses a `success: false` frame before any decoder
+   * sees it, so these cases cannot be built through the chain: they are the
+   * decoder's own rule, for the caller that holds a verdict and a body that
+   * disagrees with it.
+   *
+   * @param body the body the transport forwards as an answer
+   * @returns the transport the actions are built over
+   */
+  function answeringWith(body: Record<string, unknown>): RecallTransport {
+    return {
+      send: async () => ({ ok: true as const, response: body }),
+    };
+  }
+
+  it("refuses a write body whose own verdict says the engine declined", async () => {
+    // Deleting the `declared === false` branch turns this into a receipt: the
+    // enable would be reported as done when the engine said no.
+    const recall = createRecall(answeringWith({ success: false, error: "recall_locked" }));
+
+    const settled = await recall.enable();
+
+    expect(settled.ok).toBe(false);
+    if (settled.ok) return;
+    expect(settled.failure.engineText).toBe("recall_locked");
+  });
+
+  it("refuses a non-boolean flag whatever the caller reported", async () => {
+    // The body is otherwise a complete, valid receipt. Accepting its flag as
+    // truthy would report the write as done on a word the protocol never declared.
+    const recall = createRecall(
+      answeringWith({ success: "no", enabled: true, build_started: true, reason: null }),
+    );
+
+    const settled = await recall.enable();
+
+    expect(settled.ok).toBe(false);
   });
 });
