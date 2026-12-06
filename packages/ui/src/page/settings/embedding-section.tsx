@@ -55,6 +55,7 @@ import {
   type EmbeddingScope,
   type EmbeddingSectionController,
 } from "./embedding-state.js";
+import { EmbeddingResetBlock } from "./embedding-reset-section.js";
 
 /** What the section needs to draw. */
 export interface EmbeddingSectionProps {
@@ -752,6 +753,18 @@ export function EmbeddingSettingsSection({
           />
           <ConnectForm copy={copy} controller={controller} />
           <ProfilesBlock copy={copy} controller={controller} />
+          <EmbeddingResetBlock
+            copy={copy}
+            scope={scope}
+            actions={actions}
+            generation={generation}
+            onApplied={() => {
+              // A removal changes the stored list and can invalidate the space
+              // the settings address, so both are read again rather than assumed.
+              controller.readProfilesAgain();
+              controller.readConfigAgain();
+            }}
+          />
         </>
       )}
     </section>

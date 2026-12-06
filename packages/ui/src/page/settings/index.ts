@@ -98,6 +98,22 @@ export {
   EmbeddingSettingsSection,
   type EmbeddingSectionProps,
 } from "./embedding-section.js";
+export { EmbeddingResetBlock, type EmbeddingResetBlockProps } from "./embedding-reset-section.js";
+export {
+  INITIAL_EMBEDDING_RESET_STATE,
+  embeddingResetReducer,
+  resetModelOf,
+  useEmbeddingReset,
+  type EmbeddingResetAction,
+  type EmbeddingResetChange,
+  type EmbeddingResetController,
+  type EmbeddingResetNotice,
+  type EmbeddingResetNoticeKind,
+  type EmbeddingResetOptions,
+  type EmbeddingResetPhase,
+  type EmbeddingResetPreview,
+  type EmbeddingResetState,
+} from "./embedding-reset-state.js";
 export {
   DEFAULT_EMBEDDING_COPY,
   EMBEDDING_COPY_KEYS,
@@ -132,6 +148,12 @@ export {
   type EmbeddingProfileTargetView,
   type EmbeddingProfileView,
   type EmbeddingRead,
+  type EmbeddingResetConfirmRequestView,
+  type EmbeddingResetFactView,
+  type EmbeddingResetRead,
+  type EmbeddingResetReadingView,
+  type EmbeddingResetRequestView,
+  type EmbeddingResetTargetView,
   type EmbeddingReadState,
   type EmbeddingScope,
   type EmbeddingSectionAction,

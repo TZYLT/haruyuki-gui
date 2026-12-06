@@ -355,6 +355,42 @@ export const pageSettings = {
   "page.embedding.noticeUnconfirmed":
     "请求已发送，但无法读回其声称的状态，因此未获确认。请先重新读取再视为已生效。",
   "page.embedding.noticeDismiss": "忽略",
+  // 向量空间重置。预览不删除任何内容：这些句子说明引擎匹配到的集合，以及确认后
+  // 实际发生的事(包括"目标在预览与确认之间发生变化"这一拒绝)。
+  "page.embedding.resetTitle": "重置向量空间",
+  "page.embedding.resetDescription":
+    "删除该 agent 索引保存的向量空间。先向引擎请求预览：它会列出目标匹配到的每个空间；在你确认的正是这一集合之前，不会删除任何内容。",
+  "page.embedding.resetTargetLabel": "目标",
+  "page.embedding.resetTargetCurrent": "当前设置指向的空间",
+  "page.embedding.resetTargetModel": "记录了某个模型的所有空间",
+  "page.embedding.resetTargetAll": "该 agent 保存的所有空间",
+  "page.embedding.resetModelLabel": "模型 id",
+  "page.embedding.resetModelRequired": "以模型为目标时必须给出索引记录的模型 id；未发送任何请求。",
+  "page.embedding.resetPreviewAction": "预览重置",
+  "page.embedding.resetPreviewing": "正在读取预览…",
+  "page.embedding.resetWorking": "正在重置…",
+  "page.embedding.resetMatchedTitle": "引擎匹配到的空间",
+  "page.embedding.resetMatchedSpace": "已保存的空间",
+  "page.embedding.resetFailedIdsLabel": "删除失败的空间 id",
+  "page.embedding.resetMatchedEmpty": "引擎没有为该目标匹配到任何已保存的空间。",
+  "page.embedding.resetMatchedModel": "记录的模型",
+  "page.embedding.resetPreviewText": "引擎的预览",
+  "page.embedding.resetNothingDeleted": "引擎没有为该目标删除任何内容。",
+  "page.embedding.resetConfirmAsk":
+    "删除上面列出的所有空间？如果该集合自预览以来发生变化，引擎会拒绝整次调用。",
+  "page.embedding.resetConfirmAction": "删除匹配到的空间",
+  "page.embedding.resetConfirmKeep": "取消",
+  "page.embedding.resetDeclined": "未确认删除，因此没有删除任何内容。",
+  "page.embedding.resetRemovedLabel": "引擎已删除的空间",
+  "page.embedding.resetFailedLabel": "引擎无法删除的空间",
+  "page.embedding.resetRemainingLabel": "仍然保存的空间",
+  "page.embedding.resetCurrentExistsLabel": "当前空间存在",
+  "page.embedding.resetRebuildRequired": "当前设置指向的空间已被删除，索引需要重建后才能回答。",
+  "page.embedding.resetTargetChanged":
+    "目标自预览以来发生变化，引擎没有删除任何内容。请重新预览，并确认它返回的集合。",
+  "page.embedding.resetTargetChangedExpected": "本次确认给出的空间 id",
+  "page.embedding.resetTargetChangedCurrent": "目标当前指向的空间 id",
+  "page.embedding.resetPreviewAgain": "重新预览",
   "page.settings.mcp.title": "MCP 服务器",
   "page.settings.mcp.description":
     "此 Agent 启动或连接的本地 MCP 服务器。环境变量值与请求头由引擎存储，此处只以遮蔽形式显示。",

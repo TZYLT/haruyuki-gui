@@ -193,6 +193,79 @@ export interface EmbeddingDeleteRequestView extends EmbeddingProfileTargetView {
   readonly confirm?: boolean;
 }
 
+/* The vector-space reset --------------------------------------------------- */
+
+/** Which stored spaces a reset addresses. */
+export type EmbeddingResetTargetView = "current" | "model" | "all";
+
+/** One stored space the engine matched, with the model it recorded. */
+export interface EmbeddingResetFactView {
+  readonly spaceId: string;
+  /** The model id the space's metadata recorded, or `null` when unreadable. */
+  readonly model: string | null;
+}
+
+/** What one preview or confirm answered. */
+export interface EmbeddingResetReadingView {
+  /** Every space the target addressed before the call, in the engine's order. */
+  readonly matched: readonly EmbeddingResetFactView[];
+  readonly removedSpaces: number;
+  readonly failedSpaces: number;
+  readonly failedSpaceIds: readonly string[];
+  /** True when there was nothing to remove, or nothing was removed. */
+  readonly nothingDeleted: boolean;
+  readonly remainingSpaces: number;
+  readonly currentSpaceExists: boolean;
+  /** True when the space the current settings address was removed. */
+  readonly requiresRebuild: boolean;
+  /** True when the engine still asks for a confirmation before deleting. */
+  readonly requiresConfirmation: boolean;
+  /** The engine's own words for what a confirmed call would delete. */
+  readonly preview: string | null;
+}
+
+/** The reset request a page sends. */
+export interface EmbeddingResetRequestView {
+  readonly target: EmbeddingResetTargetView;
+  /** Required for `model`; a host sends it only on that target. */
+  readonly model?: string;
+  /** `true` is the destructive call; absent asks for the preview. */
+  readonly confirm?: boolean;
+  /** The preview's matched ids, forwarded verbatim and never re-derived. */
+  readonly expectedSpaces?: readonly string[];
+}
+
+/**
+ * What a host is asked to put in front of the reader before the destructive
+ * call.
+ *
+ * The matched spaces travel as they were drawn, so a shell's confirmation names
+ * the same set the page showed; the answer is whether the reader accepted it.
+ */
+export interface EmbeddingResetConfirmRequestView {
+  readonly target: EmbeddingResetTargetView;
+  readonly model: string | null;
+  readonly matched: readonly EmbeddingResetFactView[];
+}
+
+/**
+ * What the reset answered.
+ *
+ * `target-changed` is its own arm: the engine deleted nothing and stated the
+ * confirmed ids beside the ids the target addresses now. A page that folded this
+ * into a generic failure would drop the only actionable part of the answer.
+ */
+export type EmbeddingResetRead =
+  | { readonly ok: true; readonly value: EmbeddingResetReadingView }
+  | {
+      readonly ok: false;
+      readonly kind: "target-changed";
+      readonly expectedSpaces: readonly string[];
+      readonly currentSpaces: readonly string[];
+      readonly message: string;
+    }
+  | { readonly ok: false; readonly kind: "failed"; readonly error: EmbeddingFailure };
+
 /**
  * The nine verbs a host injects.
  *
@@ -243,6 +316,30 @@ export interface EmbeddingActions {
     request: EmbeddingProfileTargetView & { readonly pinned: boolean },
     generation: number,
   ) => Promise<EmbeddingRead<readonly EmbeddingProfileView[]>>;
+  /**
+   * Preview or confirm the reset of a set of stored spaces.
+   *
+   * The destructive call is made only after the host's own confirmation, and
+   * only with the ids the preview returned; a page never computes those ids from
+   * the target.
+   */
+  readonly resetSpace: (
+    scope: EmbeddingScope,
+    request: EmbeddingResetRequestView,
+    generation: number,
+  ) => Promise<EmbeddingResetRead>;
+  /**
+   * Ask the host to put the reset in front of the reader.
+   *
+   * The answer is the reader's decision: `true` is the only answer that leads to
+   * the destructive call. A host with no confirmation surface answers `false`,
+   * because no answer is not consent.
+   */
+  readonly confirmResetSpace: (
+    scope: EmbeddingScope,
+    request: EmbeddingResetConfirmRequestView,
+    generation: number,
+  ) => Promise<boolean>;
 }
 
 /* State -------------------------------------------------------------------- */

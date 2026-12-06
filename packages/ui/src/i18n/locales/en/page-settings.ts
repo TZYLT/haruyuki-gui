@@ -378,6 +378,45 @@ export const pageSettings = {
   // The MCP server section. A stored value is never drawn: these sentences
   // describe masks, read-back and the reason a save is out of reach, and none of
   // them is a promise that the request alone changed anything.
+  // The vector-space reset. A preview deletes nothing; these sentences name the
+  // set the engine matched and state what a confirmed call did, including the
+  // refusal that says the target changed between the preview and the confirm.
+  "page.embedding.resetTitle": "Reset the vector space",
+  "page.embedding.resetDescription":
+    "Delete the stored spaces this agent's index keeps. The engine is asked for a preview first: it names every space the target matches, and nothing is deleted until you confirm exactly that set.",
+  "page.embedding.resetTargetLabel": "Target",
+  "page.embedding.resetTargetCurrent": "The space the current settings address",
+  "page.embedding.resetTargetModel": "Every space that recorded one model",
+  "page.embedding.resetTargetAll": "Every space stored for this agent",
+  "page.embedding.resetModelLabel": "Model id",
+  "page.embedding.resetModelRequired":
+    "A model target needs the model id the index recorded; nothing was sent.",
+  "page.embedding.resetPreviewAction": "Preview the reset",
+  "page.embedding.resetPreviewing": "Reading the preview…",
+  "page.embedding.resetWorking": "Resetting…",
+  "page.embedding.resetMatchedTitle": "The spaces the engine matched",
+  "page.embedding.resetMatchedSpace": "Stored space",
+  "page.embedding.resetFailedIdsLabel": "Failed space ids",
+  "page.embedding.resetMatchedEmpty": "The engine matched no stored space for this target.",
+  "page.embedding.resetMatchedModel": "Recorded model",
+  "page.embedding.resetPreviewText": "The engine's preview",
+  "page.embedding.resetNothingDeleted": "The engine deleted nothing for this target.",
+  "page.embedding.resetConfirmAsk":
+    "Delete every space listed above? The engine refuses the whole call if that set changed since the preview.",
+  "page.embedding.resetConfirmAction": "Delete the matched spaces",
+  "page.embedding.resetConfirmKeep": "Cancel",
+  "page.embedding.resetDeclined": "The deletion was not confirmed, so nothing was deleted.",
+  "page.embedding.resetRemovedLabel": "Spaces the engine removed",
+  "page.embedding.resetFailedLabel": "Spaces the engine could not remove",
+  "page.embedding.resetRemainingLabel": "Spaces still stored",
+  "page.embedding.resetCurrentExistsLabel": "The current space exists",
+  "page.embedding.resetRebuildRequired":
+    "The space the current settings address was removed, so the index needs a rebuild before it can answer.",
+  "page.embedding.resetTargetChanged":
+    "The target changed since the preview, so the engine deleted nothing. Preview it again and confirm the set it returns.",
+  "page.embedding.resetTargetChangedExpected": "The space ids this confirm named",
+  "page.embedding.resetTargetChangedCurrent": "The space ids the target addresses now",
+  "page.embedding.resetPreviewAgain": "Preview again",
   "page.settings.mcp.title": "MCP servers",
   "page.settings.mcp.description":
     "The local MCP servers this agent starts or connects to. Environment values and request headers are stored by the engine and are shown masked here.",
