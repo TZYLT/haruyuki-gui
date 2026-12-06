@@ -515,6 +515,23 @@ describe("extension entry: activation", () => {
     expect(schedule?.handles("dream status")).toBe(false);
   });
 
+  it("registers the search owner in the panel command chain", () => {
+    extension.activate(context() as never);
+
+    // The action table carries the row, but a row whose owner nobody registered
+    // is answered with the composer's unknown refusal. The registration is the
+    // other half of wiring the word, so the activation's own owner list is asked.
+    const deps = vi.mocked(createPanelCommandChain).mock.calls.at(-1)?.[0];
+    const search = (deps?.owners ?? []).find((entry) => entry.owner === "search")?.current();
+
+    expect(search?.handles("search")).toBe(true);
+    expect(search?.handles("dream status")).toBe(false);
+
+    const chain = vi.mocked(createPanelCommandChain).mock.results.at(-1)?.value;
+
+    expect(chain?.handles("search")).toBe(true);
+  });
+
   it("registers the two record paths and the two native acts", () => {
     extension.activate(context() as never);
 

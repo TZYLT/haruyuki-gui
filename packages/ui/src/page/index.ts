@@ -112,6 +112,25 @@ export type {
   TopicReceiptRow,
 } from "./conversation-command-topic.js";
 export {
+  SEARCH_COMMAND_MODES,
+  SEARCH_COMMAND_PATH,
+  SEARCH_COMMAND_USAGE,
+  SEARCH_COMMAND_WIDENING_REFUSED,
+  readSearchCommandArguments,
+  searchCommandMatchOf,
+  searchCommandReceipt,
+} from "./conversation-command-search.js";
+export type {
+  SearchCommandArgumentReading,
+  SearchCommandArguments,
+  SearchCommandMatch,
+  SearchCommandMode,
+  SearchCommandReading,
+  SearchCommandRefusal,
+  SearchCommandScope,
+  SearchCommandText,
+} from "./conversation-command-search.js";
+export {
   createDomainActionCatalog,
   DOMAIN_ACTION_KINDS,
   readDomainAction,

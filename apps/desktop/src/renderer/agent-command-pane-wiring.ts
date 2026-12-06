@@ -39,6 +39,7 @@ import { buildMaintenanceRecordsSection } from "./maintenance-records-commands.j
 import { buildRecallCommandSection } from "./recall-commands.js";
 import { buildRecallEmbeddingCommandSection } from "./recall-command-embedding.js";
 import { buildScheduleCommandSection } from "./schedule-commands.js";
+import { buildSearchCommandSection } from "./search-command.js";
 import { buildSettingsMcpHooksCommandSection } from "./settings-mcp-hooks-commands.js";
 import { createSystemReminderCommand } from "./system-reminder-command.js";
 import { buildTopicCommandSection } from "./topic-commands.js";
@@ -306,6 +307,22 @@ export function buildPaneCommandTransports(
     input.bridge === null || input.agentId === null || input.conversationId === null
       ? undefined
       : buildTopicCommandSection({
+          bridge: input.bridge,
+          binding: { agentId: input.agentId, conversationId: input.conversationId },
+          claim: input.claim,
+        }),
+    /**
+     * The search word: one query, sent through the route the search page already
+     * mounts, under this pane's claim. It needs the bridge, the confirmed pair and
+     * the claim token -- the route re-resolves the token and answers a pair that
+     * moved with `claim-mismatch` -- and nothing the runtime advertises: a search
+     * is a question to the engine, not a command the child declares. The section
+     * holds no scope of its own, so the ordinary word can only search as the agent
+     * this conversation belongs to.
+     */
+    input.bridge === null || input.agentId === null || input.conversationId === null
+      ? undefined
+      : buildSearchCommandSection({
           bridge: input.bridge,
           binding: { agentId: input.agentId, conversationId: input.conversationId },
           claim: input.claim,

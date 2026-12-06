@@ -15,6 +15,7 @@ import { AGENT_COMMAND_PATHS } from "../../host/agent-command-dispatch.js";
 import { FEEDBACK_COMMAND_ACTION_PATHS } from "../../host/feedback-command-dispatch.js";
 import { MAINTENANCE_COMMAND_ACTION_PATHS } from "../../host/maintenance-command-dispatch.js";
 import { RECALL_COMMAND_ACTION_PATHS } from "../../host/recall-command-dispatch.js";
+import { SEARCH_COMMAND_ACTION_PATHS } from "../../host/search-command-dispatch.js";
 import { SETTINGS_MCP_HOOKS_COMMAND_ACTION_PATHS } from "../../host/settings-mcp-hooks-command.js";
 import { SYSTEM_REMINDER_COMMAND_ACTION_PATHS } from "../../host/system-reminder-command.js";
 import { TOPIC_COMMAND_ACTION_PATHS } from "../../host/topic-command-dispatch.js";
@@ -109,6 +110,7 @@ const ADDED_WHITELIST = [
   "topic search",
   "topic mark",
   "schedule autostart",
+  "search",
 ] as const;
 
 /**
@@ -203,6 +205,10 @@ describe("the panel command action table", () => {
 
   it("keeps every topic row on the topic dispatcher's own path table", () => {
     expect(pathsOf("topic")).toEqual(sorted(TOPIC_COMMAND_ACTION_PATHS));
+  });
+
+  it("keeps the search row on the search dispatcher's own path table", () => {
+    expect(pathsOf("search")).toEqual(sorted(SEARCH_COMMAND_ACTION_PATHS));
   });
 
   it("keeps every config row on the reminder command's own path table", () => {

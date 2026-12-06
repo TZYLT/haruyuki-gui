@@ -57,6 +57,9 @@ import {
  *   binding the page could name.
  * - `settings` is the MCP and hooks owner: its two rows are the settings page's
  *   own verbs, carried by the extension host under the live connection.
+ * - `search` is the message-search word: it sends one query on the panel's own
+ *   confirmed pair and opens no page, so it is its own owner rather than a branch
+ *   of a family that navigates.
  */
 export type PanelCommandOwner =
   | "agent"
@@ -70,7 +73,8 @@ export type PanelCommandOwner =
   | "schedule"
   | "autostart"
   | "config"
-  | "settings";
+  | "settings"
+  | "search";
 
 /** One row of the channel's table. */
 export interface PanelCommandAction extends DomainActionEntry {
@@ -377,6 +381,14 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
       { action: "search", kind: "read", path: "topic search", owner: "topic" },
       { action: "hub", kind: "write", path: "topic", owner: "topic" },
     ],
+  },
+  {
+    // The message-search word. Its gate is `read`: a search asks the index a
+    // question and writes nothing, in either shell. The dispatcher sends the pair
+    // the host verified for this panel and refuses a request that would widen
+    // beyond it, so the row carries no widening of its own.
+    domain: "search",
+    actions: [{ action: "run", kind: "read", path: "search", owner: "search" }],
   },
 ] as const satisfies readonly PanelCommandDomain[]);
 

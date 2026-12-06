@@ -104,7 +104,7 @@ const COMMAND_DETAIL_ZH = {
   "memory remote": "把这个 Agent 的记忆仓库推送到另一个 git 远端",
   "memory palace": "在记忆页面打开记忆图谱",
   "memory config": "睡时反思的触发条件与上限",
-  search: "跨所有 Agent 搜索消息",
+  search: "搜索本会话所属 Agent 的消息",
   recall: "配置对早期会话与记忆的被动召回",
   "recall status": "被动召回的开关与调优值",
   "recall on": "开启被动召回，并清除熔断标记",
@@ -246,7 +246,7 @@ const COMMAND_DETAIL_EN: Readonly<Record<ConversationCommandCopyPath, string>> =
   "memory remote": "Push this agent's memory repo to another git remote",
   "memory palace": "Open the memory graph in the memory page",
   "memory config": "Sleep-time reflection triggers and limits",
-  search: "Search messages across every agent",
+  search: "Search the messages of the agent this conversation belongs to",
   recall: "Configure passive recall of earlier conversations and memory",
   "recall status": "The passive recall switch and its tuning values",
   "recall on": "Switch passive recall on, which also clears the breaker",
@@ -387,7 +387,6 @@ const COMMAND_BARRIERS: Readonly<
   "memory remote": "not-wired",
   "memory palace": "not-wired",
   "memory config": "not-wired",
-  search: "not-wired",
   "dream config": "not-wired",
 };
 

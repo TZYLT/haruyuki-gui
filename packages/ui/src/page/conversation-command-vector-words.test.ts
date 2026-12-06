@@ -99,7 +99,11 @@ describe("the vector-recall words", () => {
   it("still states the reasons of the families this build does not answer", () => {
     const rows = rowMap();
 
-    for (const path of ["memory init", "search"]) {
+    // `/search` is answered in both shells now, so only the memory words keep a
+    // reason here; a barrier on the search word would hide a wired action.
+    expect(rows.get("search")?.unavailableReason).toBeUndefined();
+
+    for (const path of ["memory init", "memory memfs", "memory remote", "memory palace"]) {
       expect(rows.get(path)?.unavailableReason, path).toBe("not-wired");
     }
   });

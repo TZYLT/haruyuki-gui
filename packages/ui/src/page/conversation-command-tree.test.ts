@@ -159,8 +159,10 @@ describe("the candidate list", () => {
     const refused = completeConversationCommand("/dream", 6, NO_PERMISSION);
     expect(candidate(refused, "/dream")?.unavailableReason).toBe("no-permission");
 
-    const declared = completeConversationCommand("/search", 7, NOTHING);
-    expect(candidate(declared, "/search")?.unavailableReason).toBe(
+    // `/memory init` is the family's barred word: nothing can run it in this
+    // build, so the candidate states the tree's own reason.
+    const declared = completeConversationCommand("/memory ", 8, NOTHING);
+    expect(candidate(declared, "init")?.unavailableReason).toBe(
       COMMAND_UNAVAILABLE_REASONS.notWired,
     );
 
@@ -917,10 +919,14 @@ describe("the help surface", () => {
   it("marks the not-yet-wired families and leaves the wired ones unmarked", () => {
     const rows = rowMap();
 
+    // The search word runs in both shells, so it carries no reason: a barrier
+    // here would be the menu telling a reader an action does nothing.
+    expect(rows.get("search")?.unavailableReason).toBeUndefined();
+
     // The memory hub and the recall hub are offered, because each has words this
     // build can run. What cannot run is stated per word, so a reader can see which
     // child of a partly wired family is reachable and which is not.
-    expect(rows.get("search")?.unavailableReason).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
+    expect(rows.get("memory init")?.unavailableReason).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
 
     // The dream and schedule families are wired word by word, so neither hub is
     // barred; the words this build cannot run keep their own reason.

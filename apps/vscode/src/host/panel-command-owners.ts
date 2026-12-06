@@ -25,6 +25,7 @@ import { createFeedbackCommandOwner } from "./feedback-command-owner.js";
 import type { ShellLog } from "./log.js";
 import type { PanelCommandChainDispatch, PanelCommandChainOwner } from "./panel-command-chain.js";
 import { createScheduleCommandOwner } from "./schedule-command-dispatch.js";
+import { createSearchCommandOwner } from "./search-command-dispatch.js";
 import { createTopicCommandOwner } from "./topic-command-wiring.js";
 
 /** What one activation supplies to the list. */
@@ -65,6 +66,10 @@ export function createPanelCommandOwnerList(
     // The Windows login item, on the port the settings link installed: it needs
     // no engine connection, so it is not a branch of the schedule owner.
     createAutostartCommandOwner(),
+    // The one search word: one query on the panel's confirmed pair, answered over
+    // the live command route. It opens no page, so it is not a branch of the
+    // search page's own link.
+    createSearchCommandOwner({ source: deps.source, log: deps.report }),
     ...createConfigCommandOwners(deps.context, deps.source, deps.report),
   ];
 }

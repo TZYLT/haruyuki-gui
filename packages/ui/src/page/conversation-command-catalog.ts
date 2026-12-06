@@ -484,14 +484,17 @@ export const CONVERSATION_COMMAND_TREE: readonly ConversationCommandNode[] = sor
     defaultAction: { kind: "self" },
     children: MEMORY_CHILDREN,
   }),
-  command("search", "Search messages across every agent", {
+  // The ordinary word searches the agent the conversation belongs to; the run
+  // itself is wired in both shells, so the node carries no barrier. `--all-agents`
+  // stays declared because the terminal's word has it, and the action refuses it
+  // with the sentence that says this surface holds no whole-home grant.
+  command("search", "Search the messages of the agent this conversation belongs to", {
     order: 15.1,
     usage:
       "[query] [--all-agents] [--limit <n>] [--from <iso>] [--to <iso>] [--mode <fts|vector|hybrid>]",
     options: optionFlags(SEARCH_OPTIONS),
     optionSpecs: SEARCH_OPTIONS,
     textArg: true,
-    barrier: "not-wired",
   }),
   command("recall", "Configure passive recall of earlier conversations and memory", {
     order: 15.4,
