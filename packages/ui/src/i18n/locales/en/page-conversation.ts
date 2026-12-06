@@ -153,6 +153,15 @@ export const pageConversation = {
   "page.composer.streaming": "Answering…",
   "page.composer.stopped": "This turn was stopped",
   "page.conversation.title": "Conversation",
+  // A reminder is engine context the reader may ask to see. Neither sentence
+  // may read as if the setting changed what the engine receives: it is a
+  // presentation preference, and the engine gets the reminder either way.
+  "page.conversation.systemReminder.label": "Engine reminder",
+  "page.conversation.systemReminder.explanation":
+    "The engine added this context for the agent. The engine always receives it; showing or hiding it here changes only what you see.",
+  "page.conversation.systemReminder.show": "Show system reminders",
+  "page.conversation.systemReminder.reveal": "Show this reminder",
+  "page.conversation.systemReminder.hide": "Hide this reminder",
   "page.composer.slashModsUnstated":
     "The engine has not reported mod commands for this conversation yet.",
   "page.composer.slashModsDocs": "Haruyuki mod command reference",
