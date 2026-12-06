@@ -49,10 +49,20 @@ export const SEARCH_MESSAGE_KEYS = Object.freeze({
   scopeLoading: "page.search.scopeLoading",
   /** Button that asks the host to apply the selected agents. */
   scopeApply: "page.search.scopeApply",
-  /** Sentence naming every agent a partial result actually covered, `{agents}`. */
+  /** Button that asks for every agent the host listed, in one request. */
+  scopeChooseAll: "page.search.scopeChooseAll",
+  /** Sentence naming the searched agents whose rows the reading carries, `{agents}`. */
   coverageAnswered: "page.search.coverageAnswered",
-  /** Sentence for one agent a search could not read, `{agentId}` and `{reason}`. */
+  /** Sentence for one agent a search did not read, `{agentId}` and `{reason}`. */
   coverageFailed: "page.search.coverageFailed",
+  /** Sentence for one searched agent whose messages matched, `{agentId}` and `{count}`. */
+  coverageWithHits: "page.search.coverageWithHits",
+  /** Sentence for one searched agent that matched nothing, `{agentId}`. */
+  coverageNoHits: "page.search.coverageNoHits",
+  /** The placeholder reason for an agent the host reported no reason for. */
+  coverageUnreportedReason: "page.search.coverageUnreportedReason",
+  /** Note saying the coverage describes the list confirmed then, `{count}`. */
+  coverageConfirmedList: "page.search.coverageConfirmedList",
   /** Empty-state heading before the first search. */
   idleTitle: "page.search.idleTitle",
   /** One sentence saying how to start a search. */

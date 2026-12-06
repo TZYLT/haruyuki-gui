@@ -28,7 +28,16 @@
  * agent, a blank scope or a previous request. When the host does pass `true`,
  * the scope line above the results says so in visible text and every submitted
  * request carries the same `true`; the body offers no control that could widen
- * the search on its own.
+ * the search on its own. The restricted-set control can only *ask* the host for a
+ * set -- one checked agent at a time, or every agent in the listing in one
+ * request -- and the host decides whether the reader confirmed it.
+ *
+ * ## The confirmed list, once per agent
+ *
+ * A restricted reading carries coverage for the agents the scope named when it
+ * was applied. The body states one row per agent: matched, searched without a
+ * match, or not searched with the host's reason. An agent the home gained after
+ * the confirmation is not in that list and is never implied by it.
  *
  * ## Visibility is reported, not re-applied
  *
@@ -62,6 +71,7 @@ import {
 
 import { Button, EmptyState, ErrorState, Input, Skeleton } from "../../components/index.js";
 import { PageSurface } from "../PageSurface.js";
+import { summariseSearchCoverage } from "./coverage.js";
 import { SEARCH_MESSAGE_KEYS } from "./copy.js";
 import type { SearchTranslate } from "./copy.js";
 import { groupSearchHits } from "./grouping.js";
@@ -113,13 +123,16 @@ function SearchNotes({
 }
 
 /**
- * Say which agents a multi-agent search actually covered.
+ * Say what each agent in the confirmed list actually produced.
  *
- * A fan-out can be answered by some agents and refused by others. Drawing the
- * rows without this note would present a partial answer as the whole one, so the
- * agents that answered and the agents that did not are always both named when the
- * reading carries coverage. The host's sentence for a failed agent is drawn
- * verbatim, like every other failure in this family.
+ * A fan-out can be answered by some agents and refused by others, and an agent
+ * the reader confirmed can also answer with no matching message at all. Those are
+ * three different facts, and drawing a rowless agent as "no matches" would claim
+ * a search that never happened. The region therefore states one line per
+ * confirmed agent, and closes with the list it describes: the agents confirmed
+ * when the scope was applied, never the agents the home lists now. The host's
+ * sentence for a failed agent is drawn verbatim, like every other failure in
+ * this family.
  *
  * @param props the reading and the translator
  * @returns the coverage region, or `null` when the search covered no set
@@ -135,21 +148,46 @@ function SearchCoverageNotes({
 
   if (coverage === undefined) return null;
 
+  const rows = summariseSearchCoverage(reading);
+
+  // A coverage record that names no agent has nothing to state; drawing a note
+  // about an empty list would be a sentence about a search that covered none.
+  if (rows.length === 0) return null;
+
+  const withHits = rows.filter((row) => row.state === "with-hits").map((row) => row.agentId);
+
   return (
     <div className="hz-search__notes" data-testid="search-coverage">
-      {coverage.answered.length === 0 ? null : (
+      {withHits.length === 0 ? null : (
         <p className="hz-search__note" role="status">
-          {t(SEARCH_MESSAGE_KEYS.coverageAnswered, { agents: coverage.answered.join(", ") })}
+          {t(SEARCH_MESSAGE_KEYS.coverageAnswered, { agents: withHits.join(", ") })}
         </p>
       )}
-      {coverage.failed.map((failure) => (
-        <p key={failure.agentId} className="hz-search__note" role="status">
-          {t(SEARCH_MESSAGE_KEYS.coverageFailed, {
-            agentId: failure.agentId,
-            reason: failure.message,
-          })}
-        </p>
-      ))}
+      <ul className="hz-search__coverage">
+        {rows.map((row) => (
+          <li
+            key={row.agentId}
+            className="hz-search__note"
+            data-coverage-state={row.state}
+            data-agent-id={row.agentId}
+          >
+            {row.state === "with-hits"
+              ? t(SEARCH_MESSAGE_KEYS.coverageWithHits, {
+                  agentId: row.agentId,
+                  count: row.hitCount,
+                })
+              : row.state === "no-hits"
+                ? t(SEARCH_MESSAGE_KEYS.coverageNoHits, { agentId: row.agentId })
+                : t(SEARCH_MESSAGE_KEYS.coverageFailed, {
+                    agentId: row.agentId,
+                    reason: row.reason ?? t(SEARCH_MESSAGE_KEYS.coverageUnreportedReason),
+                  })}
+          </li>
+        ))}
+      </ul>
+      <p className="hz-search__note" role="status">
+        {t(SEARCH_MESSAGE_KEYS.coverageConfirmedList, { count: rows.length })}
+      </p>
     </div>
   );
 }
@@ -164,6 +202,15 @@ function SearchCoverageNotes({
  * checkboxes are a draft: they are seeded from the applied set when a listing
  * arrives and dropped when a new listing is requested, so they never mix two
  * listings.
+ *
+ * The second button names every agent in the listing at once, because checking
+ * each box by hand is the cost of asking for the whole home and not a decision
+ * about any one agent. It sends the same list of ids the checkboxes send, in the
+ * host's order, and goes through the same confirmation: it is a shortcut for the
+ * reader's input, never a wider wire request. Its selection is the listing, not
+ * the draft, so a reader who ticked some boxes still gets the whole list from
+ * it. An empty listing disables it: asking for every agent in a list of none is
+ * not a wider search.
  *
  * @param props the host's listing view, the translator and the two requests
  * @returns the control, or `null` when this build cannot ask for a set
@@ -227,6 +274,16 @@ function SearchScopeControl({
               </li>
             ))}
           </ul>
+          <Button
+            onClick={() => {
+              onChooseAgents?.(choices.agents.map((agent) => agent.id));
+            }}
+            {...(choices.agents.length === 0 || onChooseAgents === undefined
+              ? { disabled: true }
+              : {})}
+          >
+            {t(SEARCH_MESSAGE_KEYS.scopeChooseAll)}
+          </Button>
           <Button
             onClick={() => {
               onChooseAgents?.(selected);

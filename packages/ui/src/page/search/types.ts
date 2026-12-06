@@ -64,12 +64,44 @@ export interface SearchPageCoverageFailure {
  * fan-out must never do.
  */
 export interface SearchPageCoverage {
-  /** Every agent the query was sent for, in the applied scope's order. */
+  /**
+   * Every agent the query was sent for, in the applied scope's order.
+   *
+   * This is the list the reader confirmed when the scope was applied, not the
+   * list the home holds now: an agent created afterwards is not in it, and the
+   * page never adds one.
+   */
   readonly requested: readonly string[];
   /** The agents whose search returned a reading, in request order. */
   readonly answered: readonly string[];
   /** The agents whose search failed, with the host's sentence for each. */
   readonly failed: readonly SearchPageCoverageFailure[];
+}
+
+/** What one confirmed agent's own outcome was. */
+export type SearchPageCoverageState =
+  /** The agent answered and its matching messages are on screen. */
+  | "with-hits"
+  /** The agent answered and none of its messages matched. */
+  | "no-hits"
+  /** The query was never sent for this agent, or its answer failed. */
+  | "not-searched";
+
+/** One confirmed agent's coverage, as the page states it. */
+export interface SearchPageCoverageRow {
+  /** The agent, in the engine's own id. */
+  readonly agentId: string;
+  /** Which of the three outcomes this agent had. */
+  readonly state: SearchPageCoverageState;
+  /** How many rows the merged reading carries for this agent. */
+  readonly hitCount: number;
+  /**
+   * The host's sentence for an agent that was not searched.
+   *
+   * Absent when the host did not report one: the page then says the reason is
+   * unreported instead of inventing a cause.
+   */
+  readonly reason?: string;
 }
 
 /** One successful search, in the shape the body draws. */

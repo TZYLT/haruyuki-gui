@@ -506,6 +506,37 @@ describe("the restricted agent set", () => {
     });
   });
 
+  it("offers the whole listing in one press and posts every listed id", async () => {
+    const user = userEvent.setup();
+    const channel = recordingPort();
+
+    render(<SearchPageContainer t={t} port={channel.port} />);
+
+    await user.click(screen.getByRole("button", { name: t("page.search.scopeChoose") }));
+
+    act(() => {
+      channel.deliver({
+        kind: "search.page.scope.listed",
+        requestId: channel.posted[0]?.requestId ?? "",
+        agents: [
+          { id: "agent-a", name: "Alpha" },
+          { id: "agent-b", name: "Beta" },
+        ],
+        selected: [],
+      });
+    });
+
+    await user.click(screen.getByRole("button", { name: t("page.search.scopeChooseAll") }));
+
+    // One request naming every listed agent, in the host's order: the page still
+    // only asks, and the host is the side that confirms and applies it.
+    expect(channel.posted[channel.posted.length - 1]).toMatchObject({
+      kind: "search.page.scope.choose",
+      agentIds: ["agent-a", "agent-b"],
+    });
+    expect(screen.getByText(t("page.search.scopeAgent"))).toBeDefined();
+  });
+
   it("changes the scope only after the host confirms, and clears the old reading", async () => {
     const user = userEvent.setup();
     const channel = recordingPort();
@@ -577,8 +608,8 @@ describe("the restricted agent set", () => {
         reading: {
           ...(reading([hit("the needle in the haystack")]) as Record<string, unknown>),
           coverage: {
-            requested: ["agent-a", "agent-b"],
-            answered: ["agent-a"],
+            requested: ["agent-a", "agent-b", "agent-c"],
+            answered: ["agent-a", "agent-c"],
             failed: [{ agentId: "agent-b", message: "the engine refused the search" }],
           },
         },
@@ -588,6 +619,13 @@ describe("the restricted agent set", () => {
     expect(
       screen.getByText(t("page.search.coverageAnswered", { agents: "agent-a" })),
     ).toBeDefined();
+    // One row per confirmed agent: the one that matched, the one that answered
+    // without a match, and the one that was never searched -- never collapsed
+    // into one "no matches" statement.
+    expect(
+      screen.getByText(t("page.search.coverageWithHits", { agentId: "agent-a", count: 1 })),
+    ).toBeDefined();
+    expect(screen.getByText(t("page.search.coverageNoHits", { agentId: "agent-c" }))).toBeDefined();
     expect(
       screen.getByText(
         t("page.search.coverageFailed", {
@@ -596,6 +634,8 @@ describe("the restricted agent set", () => {
         }),
       ),
     ).toBeDefined();
+    // And the note names the list this coverage is about.
+    expect(screen.getByText(t("page.search.coverageConfirmedList", { count: 3 }))).toBeDefined();
   });
 });
 

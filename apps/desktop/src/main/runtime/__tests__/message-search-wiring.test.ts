@@ -497,4 +497,74 @@ describe("the restricted-set family", () => {
     expect(reply.code).toBe("refused");
     expect(reply.message).toContain("None of the chosen agents is listed");
   });
+
+  it("refuses a selection that names no agent instead of searching everything", async () => {
+    const confirm = vi.fn(async (_text: string) => true);
+    const harness = harnessOf({ listAgents: async () => LISTING, confirm });
+
+    const reply = (await harness.sendRaw({
+      kind: "scope.choose",
+      claim: { ...CLAIM },
+      agentIds: [],
+    })) as { readonly ok: boolean; readonly code: string; readonly message: string };
+
+    expect(reply.ok).toBe(false);
+    expect(reply.code).toBe("invalid-request");
+    expect(reply.message).toContain("No agent was named");
+    expect(confirm).not.toHaveBeenCalled();
+
+    // Nothing ran: an empty choice is not a query of everything.
+    await harness.send({ query: "needle", claim: { ...CLAIM } });
+
+    expect(harness.calls).toHaveLength(1);
+    expect((harness.calls[0]?.["runtime"] as { readonly agent_id: string }).agent_id).toBe(
+      PANE.agentId,
+    );
+  });
+
+  it("accepts a whole listing longer than sixty-four agents and searches each of them", async () => {
+    const agents = Array.from({ length: 70 }, (_unused, index) => ({
+      id: `agent-${String(index).padStart(2, "0")}`,
+      name: `Agent ${String(index)}`,
+    }));
+    const confirm = vi.fn(async (_text: string) => true);
+    const harness = harnessOf({
+      listAgents: async () => ({ ok: true, agents }),
+      confirm,
+      reply: (call) => resultFor(call),
+    });
+
+    const choose = (await harness.sendRaw({
+      kind: "scope.choose",
+      claim: { ...CLAIM },
+      agentIds: agents.map((agent) => agent.id),
+    })) as {
+      readonly ok: boolean;
+      readonly changed: boolean;
+      readonly selected: readonly string[];
+    };
+
+    expect(choose.ok).toBe(true);
+    expect(choose.changed).toBe(true);
+    expect(choose.selected).toHaveLength(70);
+    expect(confirm).toHaveBeenCalledTimes(1);
+    // The sentence names the list as it stands now, not a promise about agents
+    // that may appear later.
+    expect(confirm.mock.calls[0]?.[0]).toContain("70 agents");
+    expect(confirm.mock.calls[0]?.[0]).toContain("an agent created afterwards is not included");
+
+    const reply = await harness.send({ query: "needle", claim: { ...CLAIM } });
+
+    if (!reply.ok) throw new Error(reply.detail);
+
+    const searches = harness.calls.filter(
+      (call) => call["capability"] === MESSAGE_SEARCH_CAPABILITY,
+    );
+
+    expect(searches).toHaveLength(70);
+    expect(new Set(searches.map((call) => JSON.stringify(call["runtime"]))).size).toBe(70);
+    // Every agent is accounted for in the coverage the page draws.
+    expect(reply.reading.coverage?.requested).toHaveLength(70);
+    expect(reply.reading.coverage?.answered).toHaveLength(70);
+  });
 });

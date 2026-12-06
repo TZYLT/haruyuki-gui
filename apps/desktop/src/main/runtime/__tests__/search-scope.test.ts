@@ -103,6 +103,46 @@ describe("the applied scope", () => {
     expect(outcome).toMatchObject({ status: "widened", selected: ["agent-a", "agent-b"] });
   });
 
+  it("says the confirmed scope is the list as it stands now", async () => {
+    const { control, confirm } = controlOf();
+
+    await control.widen(PAIR, ["agent-a"]);
+
+    const text = confirm.mock.calls[0]?.[0] ?? "";
+
+    expect(text).toContain("as this home lists them now");
+    expect(text).toContain("an agent created afterwards is not included");
+  });
+
+  it("records the confirmed list, not the list the home holds later", async () => {
+    let listing: HostAgentListing = LISTING;
+    const { control } = controlOf({ listAgents: async () => listing });
+
+    const outcome = await control.widen(PAIR, ["agent-a", "agent-b"]);
+
+    expect(outcome).toMatchObject({ status: "widened" });
+    expect(control.snapshot(PAIR)).toEqual({
+      kind: "restricted",
+      agentIds: ["agent-a", "agent-b"],
+    });
+
+    // The home grows after the reader confirmed. The recorded scope is still the
+    // list the confirmation named: a later agent is not silently implied.
+    listing = {
+      ok: true,
+      agents: [
+        { id: "agent-a", name: "Alpha" },
+        { id: "agent-b", name: "Beta" },
+        { id: "agent-c", name: "Gamma" },
+      ],
+    };
+
+    expect(control.snapshot(PAIR)).toEqual({
+      kind: "restricted",
+      agentIds: ["agent-a", "agent-b"],
+    });
+  });
+
   it("states that unlisted agents were left out of the confirmed set", async () => {
     const { control, confirm } = controlOf();
 

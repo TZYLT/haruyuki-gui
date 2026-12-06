@@ -225,6 +225,11 @@ function readScope(raw: unknown): ScopeRead | null {
 
   const rawIds = record["agentIds"];
 
+  // No count ceiling on the selection. The page can offer the whole listing at
+  // once, and how many agents a home holds belongs to the home; the policy
+  // intersects the ids with the listing it reads again, so a long frame cannot
+  // fan out past the agents this window may search. A frame that is not a list
+  // of ids is still unreadable, and says so.
   if (!Array.isArray(rawIds)) return { kind: "refused", requestId };
 
   const agentIds: string[] = [];

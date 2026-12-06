@@ -303,6 +303,51 @@ describe("the restricted-set control", () => {
     expect(test.scope.policy.current()).toEqual({ kind: "single", agentId: PAIR.agentId });
   });
 
+  it("accepts a whole listing longer than sixty-four agents in one frame", async () => {
+    const test = harness();
+    const agentIds = [
+      "agent-a",
+      "agent-b",
+      ...Array.from({ length: 68 }, (_unused, index) => `agent-${String(index)}`),
+    ];
+
+    test.link.receive({ kind: "search.page.scope.choose", requestId: "scope-2", agentIds });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    // The frame was read, confirmed and applied; only the agents this home lists
+    // survive the intersection. A length ceiling would have refused the whole
+    // list as unreadable.
+    expect(test.posted[0]).toMatchObject({
+      kind: "search.page.scope.chosen",
+      requestId: "scope-2",
+      status: "widened",
+    });
+    expect(test.questions).toHaveLength(1);
+    expect(test.scope.policy.current()).toEqual({
+      kind: "restricted",
+      agentIds: ["agent-a", "agent-b"],
+    });
+  });
+
+  it("refuses an empty selection instead of searching everything", async () => {
+    const test = harness();
+
+    test.link.receive({ kind: "search.page.scope.choose", requestId: "scope-2", agentIds: [] });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    const answer = test.posted[0] as { readonly status: string; readonly message: string };
+
+    expect(answer.status).toBe("refused");
+    expect(answer.message).toContain("No agent was named");
+    expect(test.scope.policy.current()).toEqual({ kind: "single", agentId: PAIR.agentId });
+  });
+
   it("leaves another family's frame to the forwarder", async () => {
     const test = harness();
 

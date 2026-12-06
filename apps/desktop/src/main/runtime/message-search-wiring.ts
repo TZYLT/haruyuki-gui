@@ -257,9 +257,6 @@ const SCOPE_CANCEL_LABEL = "Cancel";
 /** The longest agent id one scope frame may name. */
 const MAX_SCOPE_AGENT_ID_CHARS = 512;
 
-/** The most agents one selection may name. */
-const MAX_SCOPE_AGENTS = 64;
-
 /** A scope frame whose selection this build cannot read. */
 const SCOPE_UNREADABLE_TEXT = "The scope request could not be read.";
 
@@ -454,7 +451,13 @@ function composeSearchScope(inputs: SearchScopeComposition): MessageSearchScopeP
         typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
       const rawIds = record["agentIds"];
 
-      if (!Array.isArray(rawIds) || rawIds.length > MAX_SCOPE_AGENTS) {
+      // No count ceiling here, on purpose. The page can now submit the whole
+      // listing in one request, and how long that list is belongs to the home,
+      // not to this build. The width is also not a cost: the policy intersects
+      // the ids with the home's own listing before anything is searched, so a
+      // long request cannot fan out past the agents the host may read. A frame
+      // that is not a list of ids is still unreadable and says exactly that.
+      if (!Array.isArray(rawIds)) {
         return { ok: false, code: "invalid-request", message: SCOPE_UNREADABLE_TEXT };
       }
 

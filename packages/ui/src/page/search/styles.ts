@@ -234,6 +234,16 @@ export const SEARCH_CSS = `
   min-width: var(--ui-space-0);
 }
 
+.hz-search__coverage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  margin: var(--ui-space-0);
+  padding: var(--ui-space-0);
+  list-style: none;
+  min-width: var(--ui-space-0);
+}
+
 .hz-search__note {
   margin: var(--ui-space-0);
   color: var(--ui-color-neutral-2);
