@@ -398,18 +398,52 @@ function decodeBuild(value: unknown): RecallResult<RecallBuildReading | null> {
 /**
  * Decode one status body.
  *
+ * ## The verdict is a parameter, not a member
+ *
+ * The transport settles the verdict before a decoder sees the body: a frame the
+ * engine marks unsuccessful becomes a classified failure, and only an answer's
+ * payload is forwarded - without the `success` member the verdict was read from.
+ * A decoder that re-read that member therefore refused every live reply as
+ * "unreadable", because the fact it demanded was the one the transport had
+ * already consumed.
+ *
+ * So the caller that holds the outcome passes what it knows. {@link decodeRecallStatus}
+ * takes the verdict it was told and reads the rest from the body; a caller that
+ * passes none gets today's strict reading, where a body without a boolean
+ * `success` is unreadable. That keeps a hand-written record from silently
+ * becoming an answer while the real path stops demanding a field no longer
+ * there.
+ *
+ * The member wins when both are present, and that ordering is not a tie-break:
+ * an explicit `false` is the engine declining, and no caller's "an answer
+ * arrived" may turn that into a reading. A present non-boolean is unreadable for
+ * the same reason. The caller's answer only decides the case the member cannot -
+ * the payload the transport forwarded, where the member is gone.
+ *
+ * ## What a refusal still looks like
+ *
  * `success: false` with a `null` status means this listener has no runtime port
  * for the scope - a broken link, not an unconfigured user. A `false` answer
- * that still carries a snapshot is contradictory and is refused as unreadable.
+ * that still carries a snapshot is contradictory and is refused as unreadable,
+ * whoever reported the verdict.
  *
  * @param reply the transport response body
+ * @param answered the verdict the caller already knows, when it has one
  * @returns the decoded status, or the failure
  */
-export function decodeRecallStatus(reply: unknown): RecallResult<RecallStatus> {
+export function decodeRecallStatus(reply: unknown, answered?: boolean): RecallResult<RecallStatus> {
   const record = asRecord(reply);
   if (record === null) return unreadable();
 
-  const success = record["success"];
+  const declared = record["success"];
+
+  // The member wins when it is there, because it is the engine's own statement
+  // about this reply and a caller forwarding a whole frame has it. The caller's
+  // answer is the fallback: it is the only evidence left once the transport has
+  // consumed the member, which is what the real path does.
+  if (declared !== undefined && typeof declared !== "boolean") return unreadable();
+
+  const success = declared ?? answered;
   if (typeof success !== "boolean") return unreadable();
 
   const errorText = readOptionalText(record["error"]);

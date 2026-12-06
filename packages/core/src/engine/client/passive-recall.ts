@@ -377,39 +377,116 @@ export function decodePassiveRecallSnapshot(
   };
 }
 
+/**
+ * What the caller already knows about the reply's verdict.
+ *
+ * The transport settles the verdict before a decoder runs: a frame the engine
+ * marks unsuccessful becomes a classified failure, and the payload forwarded for
+ * an answer no longer carries the member it was read from. `true` is a caller
+ * saying "this body is the payload of an answer"; `undefined` is a caller that
+ * holds the whole body and expects this function to read the member itself.
+ *
+ * `false` is not a shape the actions below produce - they return before reaching
+ * a decoder - and is treated as the contradiction it would be.
+ */
+type Verdict = boolean | undefined;
+
+/**
+ * The verdict one reply declares, or the reason it cannot be read.
+ *
+ * @param record the reply body
+ * @param answered what the caller already settled, when it settled it
+ * @returns `true` for an answer, or the failure to report
+ */
+function verdictOf(
+  record: Record<string, unknown>,
+  answered: Verdict,
+  refusedWhat: string,
+): { readonly ok: true } | { readonly ok: false; readonly refusal: PassiveRecallResult<never> } {
+  const declared = record["success"];
+
+  // A refusal is a refusal whoever reported it, and the engine's own sentence is
+  // the one to keep. Reading a `false` as data would turn a declined read into a
+  // record of settings the engine never resolved.
+  if (declared === false) {
+    return { ok: false, refusal: refused(readText(record["error"]) ?? null, refusedWhat) };
+  }
+
+  if (declared !== undefined && typeof declared !== "boolean") {
+    return { ok: false, refusal: malformedReply("success flag") };
+  }
+
+  // Two sources for one fact: the caller's outcome and the member the body still
+  // carries when the caller holds a whole frame. Believing one while the other
+  // says the opposite would be picking a verdict, not reading one.
+  if (answered === false) {
+    return {
+      ok: false,
+      refusal: refused(readText(record["error"]) ?? null, refusedWhat),
+    };
+  }
+
+  if (answered === true) {
+    // The caller already settled it; an absent member is the ordinary shape of
+    // the payload the transport forwards, not a missing fact.
+    return { ok: true };
+  }
+
+  if (declared !== true) return { ok: false, refusal: malformedReply("success flag") };
+
+  return { ok: true };
+}
+
 /** The snapshot a `recall_settings_*` reply carries, or the failure to answer with. */
 function snapshotOf(
   data: unknown,
   refusedWhat: string,
+  answered?: Verdict,
 ): PassiveRecallResult<PassiveRecallSnapshot> {
   const record = asRecord(data);
   if (record === null) return malformedReply("payload");
 
-  if (record["success"] === false) {
-    return refused(readText(record["error"]) ?? null, refusedWhat);
-  }
-  if (record["success"] !== true) return malformedReply("success flag");
+  const verdict = verdictOf(record, answered, refusedWhat);
+  if (!verdict.ok) return verdict.refusal;
 
   const decoded = decodePassiveRecallSnapshot(record["settings"]);
   return decoded.ok ? { ok: true, value: decoded.value } : malformedReply(decoded.field);
 }
 
 /**
- * Read one dry-run answer, requiring the verdict and every passage field.
+ * Read one dry-run answer, requiring every passage field.
+ *
+ * The verdict is the caller's to report where it has one: the transport settled
+ * it before forwarding the payload, so a body without `success` is the ordinary
+ * shape of a real answer. A caller that hands over a whole frame - a test, a
+ * synthetic port - states the verdict itself, or leaves it to the member.
  *
  * An empty `passages` list is a real answer, so it is not a decode failure; a
  * passage whose text or header is unreadable is, because a page would otherwise
  * draw a blank line as if the engine had matched nothing there.
+ *
+ * @param value the reply body, or the payload of an answer
+ * @param answered the verdict the caller already settled, when it has one
+ * @returns the reading, or the field that could not be read
  */
 export function decodePassiveRecallNow(
   value: unknown,
+  answered?: boolean,
 ):
   | { readonly ok: true; readonly value: PassiveRecallNowReading }
   | { readonly ok: false; readonly field: string } {
   const record = asRecord(value);
   if (record === null) return { ok: false, field: "payload" };
-  if (record["success"] === false) return { ok: false, field: "success:false" };
-  if (record["success"] !== true) return { ok: false, field: "success flag" };
+
+  const declared = record["success"];
+  // A declared refusal is a refusal whoever reports it: the caller's "an answer
+  // arrived" cannot turn the engine's own `false` into a reading.
+  if (declared === false) return { ok: false, field: "success:false" };
+  if (declared !== undefined && typeof declared !== "boolean") {
+    return { ok: false, field: "success flag" };
+  }
+  if (answered === false) return { ok: false, field: "success:false" };
+  if (answered === undefined && declared !== true) return { ok: false, field: "success flag" };
 
   const status = readEnum(record["status"], [
     "injected",
@@ -633,7 +710,9 @@ export function createPassiveRecall(port: RecallCommandPort): PassiveRecallActio
       runtime,
     );
     if (!outcome.ok) return { ok: false, error: outcome.error } as const;
-    return snapshotOf(outcome.data, "read");
+    // `outcome.ok` is the verdict the transport settled; the forwarded payload
+    // carries no `success` member for this decoder to read a second time.
+    return snapshotOf(outcome.data, "read", true);
   }
 
   return {
@@ -658,10 +737,11 @@ export function createPassiveRecall(port: RecallCommandPort): PassiveRecallActio
       );
       if (!outcome.ok) return { ok: false, error: outcome.error };
 
-      // The write's own answer is a receipt: `success: false` means nothing was
-      // stored, and a malformed answer proves nothing either. Neither is worth a
-      // readback, and neither may be reported as an applied change.
-      const receipt = snapshotOf(outcome.data, "write");
+      // The write's own answer is a receipt: nothing stored, or a malformed
+      // answer, proves nothing either way. Neither is worth a readback, and
+      // neither may be reported as an applied change. `outcome.ok` is the verdict,
+      // so the receipt is read from the payload the transport forwarded.
+      const receipt = snapshotOf(outcome.data, "write", true);
       if (!receipt.ok) return receipt;
 
       // The engine's own reply carries a readback, but it is the answer to the
@@ -700,11 +780,15 @@ export function createPassiveRecall(port: RecallCommandPort): PassiveRecallActio
 
       const record = asRecord(outcome.data);
       if (record === null) return malformedReply("payload");
+
+      // The dry-run answer reaches this action only as a forwarded payload, so
+      // the verdict is the one the transport settled. An explicit `false` on the
+      // body is still the engine refusing, and its sentence is the one to keep.
       if (record["success"] === false) {
         return refused(readText(record["error"]) ?? null, "dry-run search");
       }
 
-      const decoded = decodePassiveRecallNow(outcome.data);
+      const decoded = decodePassiveRecallNow(outcome.data, true);
       return decoded.ok ? { ok: true, value: decoded.value } : malformedReply(decoded.field);
     },
   };

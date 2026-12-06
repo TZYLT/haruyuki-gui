@@ -419,7 +419,10 @@ function requireGate(
 async function readStatus(transport: RecallTransport): Promise<RecallResult<RecallStatus>> {
   const reply = await sendOnce(transport, { capability: "settings.getRecallStatus", body: {} });
   if (!reply.ok) return { ok: false, failure: reply.failure };
-  return decodeRecallStatus(reply.response);
+  // The transport already settled the verdict: this arm is only reached for an
+  // answer, so the decoder is told so rather than asked to find a member the
+  // transport consumed.
+  return decodeRecallStatus(reply.response, true);
 }
 
 /** Send one switch write, then read the status the receipt cannot promise. */
