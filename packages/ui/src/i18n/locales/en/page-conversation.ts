@@ -204,4 +204,9 @@ export const pageConversation = {
   "page.conversation.workflowRunsScopeConversation": "conversation",
   "page.conversation.workflowRunsScopeHome": "home",
   "page.conversation.workflowRunsScopeConnection": "connection",
+  // The one control the strip carries. It closes a row on this page and nothing
+  // in the engine, so it is named for the row it closes rather than for a verb
+  // the engine does not have.
+  "page.conversation.workflowRunsDismissLabel": "Dismiss",
+  "page.conversation.workflowRunsDismissRun": "Dismiss {run}",
 };

@@ -22,10 +22,13 @@ import { describe, expect, it } from "vitest";
 
 import * as model from "./conversation-workflow-runs.js";
 import {
+  dismissWorkflowRun,
+  EMPTY_WORKFLOW_RUNS_DISMISSALS,
   EMPTY_WORKFLOW_RUNS_MEMORY,
   hasWorkflowRunNews,
   rememberWorkflowRuns,
   selectConversationWorkflowRuns,
+  selectDismissedWorkflowRuns,
   WORKFLOW_RUNS_MAX_ROWS,
   WORKFLOW_RUNS_MAX_VANISHED,
   workflowRunsConversationKey,
@@ -244,6 +247,53 @@ describe("the memory of what one conversation listed", () => {
   });
 });
 
+describe("the seed the reader may dismiss by hand", () => {
+  it("starts with nothing dismissed", () => {
+    expect(selectDismissedWorkflowRuns(EMPTY_WORKFLOW_RUNS_DISMISSALS, PAIR)).toEqual([]);
+  });
+
+  it("remembers one run dismissed under the pair it was dismissed in", () => {
+    const seed = dismissWorkflowRun(EMPTY_WORKFLOW_RUNS_DISMISSALS, PAIR, "wf-1");
+
+    expect(seed.conversationKey).toBe(workflowRunsConversationKey(PAIR));
+    expect(selectDismissedWorkflowRuns(seed, PAIR)).toEqual(["wf-1"]);
+  });
+
+  it("is per conversation: another pair inherits none of it", () => {
+    const seed = dismissWorkflowRun(EMPTY_WORKFLOW_RUNS_DISMISSALS, PAIR, "wf-1");
+
+    // A dismissal is one reader's answer about one pane's rows. Carrying it into
+    // the next conversation would hide a run the reader never saw.
+    expect(selectDismissedWorkflowRuns(seed, OTHER)).toEqual([]);
+    expect(selectDismissedWorkflowRuns(seed, null)).toEqual([]);
+  });
+
+  it("keeps a repeat dismissal from growing the set", () => {
+    const once = dismissWorkflowRun(EMPTY_WORKFLOW_RUNS_DISMISSALS, PAIR, "wf-1");
+    const twice = dismissWorkflowRun(once, PAIR, "wf-1");
+
+    expect(selectDismissedWorkflowRuns(twice, PAIR)).toEqual(["wf-1"]);
+    expect(twice).toBe(once);
+  });
+
+  it("ignores an empty run id rather than remembering a run it cannot name", () => {
+    const seed = dismissWorkflowRun(EMPTY_WORKFLOW_RUNS_DISMISSALS, PAIR, "");
+
+    expect(seed).toBe(EMPTY_WORKFLOW_RUNS_DISMISSALS);
+  });
+
+  it("drops what one conversation dismissed when the page moves to another", () => {
+    const first = dismissWorkflowRun(EMPTY_WORKFLOW_RUNS_DISMISSALS, PAIR, "wf-1");
+    const moved = dismissWorkflowRun(first, OTHER, "wf-other");
+
+    // One conversation's dismissals are replaced, not merged: a set that
+    // accumulated every pair would grow without bound and would report the old
+    // conversation's ids under the new one.
+    expect(selectDismissedWorkflowRuns(moved, OTHER)).toEqual(["wf-other"]);
+    expect(selectDismissedWorkflowRuns(moved, PAIR)).toEqual([]);
+  });
+});
+
 describe("when the strip has something to say", () => {
   it("says nothing for a reading that lists no run and no earlier run vanished", () => {
     const memory: WorkflowRunsMemory = rememberWorkflowRuns(null, PAIR, viewOf(reading([])));
@@ -294,15 +344,22 @@ describe("the module is a reading, not an action", () => {
     expect(verbs).toEqual([]);
   });
 
-  it("exports the reading's own vocabulary and nothing else", () => {
+  it("exports the reading's vocabulary plus the reader's own dismissal", () => {
+    // The one addition to the reading's vocabulary is the reader's dismissal: a
+    // view fact folded into a set of ids, with no engine verb behind it. The list
+    // stays exact, so a further export is a decision this line makes explicit
+    // rather than something that appears on the module unnoticed.
     expect(Object.keys(model).sort()).toEqual(
       [
+        "EMPTY_WORKFLOW_RUNS_DISMISSALS",
         "EMPTY_WORKFLOW_RUNS_MEMORY",
         "WORKFLOW_RUNS_MAX_ROWS",
         "WORKFLOW_RUNS_MAX_VANISHED",
+        "dismissWorkflowRun",
         "hasWorkflowRunNews",
         "rememberWorkflowRuns",
         "selectConversationWorkflowRuns",
+        "selectDismissedWorkflowRuns",
         "workflowRunsConversationKey",
       ].sort(),
     );

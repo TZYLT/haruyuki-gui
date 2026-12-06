@@ -25,18 +25,28 @@
  *   retention sentence, and a reading without one draws no retention sentence;
  * - **a disappearance is news**: the run's description survives and no word in
  *   the strip says the run completed or failed;
- * - **nothing is pressable**: no button, link, field or focusable element --
- *   starting, stopping and deleting a run have no command on this side of the
- *   wire, so an affordance would be a lie about a capability;
+ * - **nothing acts on the engine**: no link, field or focusable row -- starting,
+ *   stopping and deleting a run have no command on this side of the wire, so such
+ *   an affordance would be a lie about a capability. The one control closes the
+ *   row it names, on this page only, and sends nothing;
+ * - **a closed row is not a finished one**: dismissing a run drops its row and
+ *   never dresses it as completed, failed or no longer listed, and a fresh mount
+ *   shows it again because nothing was persisted;
  * - **a stale reading is dropped**: after the page moves to another
  *   conversation, the previous conversation's disappeared run is not reported
  *   under the new one.
  */
 
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { LocaleProvider } from "../../i18n/index.js";
+import {
+  ConversationTransportProvider,
+  UNAVAILABLE_TRANSPORT,
+  type ConversationTransport,
+} from "../conversation-transport.js";
 import { ConversationFeedProvider, type ConversationFeedValue } from "../conversation-feed.js";
 import type { PageProps } from "../types.js";
 
@@ -492,9 +502,9 @@ describe("a read that failed", () => {
   });
 });
 
-describe("the strip is a reading, not a control", () => {
-  it("carries nothing pressable or focusable", () => {
-    render(pageElement(reading([run("wf-1")])));
+describe("the strip is a reading with one local control", () => {
+  it("carries no control that would act on the engine", () => {
+    render(pageElement(reading([run("wf-1"), run("wf-2")])));
 
     const drawn = strip();
 
@@ -502,12 +512,26 @@ describe("the strip is a reading, not a control", () => {
     if (drawn === null) throw new Error("no strip was drawn");
 
     // Start, stop and delete are not built and have no command on this side of
-    // the wire. A button, a link or a clickable row here would invite a press
-    // that does nothing.
-    expect(drawn.querySelectorAll("button, a, input, select, textarea")).toHaveLength(0);
+    // the wire, so no link, field, tabindex or role=button appears here. The rows
+    // are not clickable either: a press on the row itself would invite an action
+    // the page cannot take.
+    expect(drawn.querySelectorAll("a, input, select, textarea")).toHaveLength(0);
     expect(drawn.querySelector('[role="button"]')).toBeNull();
     expect(drawn.querySelector("[tabindex]")).toBeNull();
     expect(drawn.getAttribute("role")).toBeNull();
+    expect(
+      drawn.querySelectorAll("[data-testid='conversation-workflow-run'] [onclick]"),
+    ).toHaveLength(0);
+
+    // The one pressable thing is the row's close control, and it is a real button
+    // with a name that says which row it closes. Anything more would be an
+    // affordance the engine cannot answer.
+    const controls = drawn.querySelectorAll("button");
+    expect(controls).toHaveLength(2);
+    for (const control of Array.from(controls)) {
+      expect(control.getAttribute("type")).toBe("button");
+      expect(control.getAttribute("aria-label")).toMatch(/^Dismiss audit wf-/);
+    }
   });
 
   it("is a section of the footer, not a dialog or a panel over the page", () => {
@@ -532,5 +556,137 @@ describe("a host that replaces the sentences", () => {
     // sentence does not blank the rest.
     expect(screen.getByTestId("conversation-workflow-run-tokens").textContent).toContain("tokens");
     expect(screen.queryByText("Workflow runs in this conversation")).toBeNull();
+  });
+});
+
+describe("a run the reader closes by hand", () => {
+  it("drops the row it closes and leaves the other rows alone", async () => {
+    const user = userEvent.setup();
+
+    render(pageElement(reading([run("wf-1"), run("wf-2", { description: "second audit" })])));
+
+    expect(rows()).toHaveLength(2);
+
+    await user.click(screen.getByRole("button", { name: "Dismiss audit wf-1" }));
+
+    // One row goes. The reader closed one run, not the strip: the other run is
+    // still an ordinary reading of this conversation.
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]?.getAttribute("data-process-id")).toBe("wf-2");
+    expect(screen.queryByText("audit wf-1")).toBeNull();
+  });
+
+  it("draws nothing at all once every run is closed", async () => {
+    const user = userEvent.setup();
+
+    render(pageElement(reading([run("wf-1")])));
+
+    await user.click(screen.getByRole("button", { name: "Dismiss audit wf-1" }));
+
+    // A footer strip with no row left has nothing to report. Drawing a heading
+    // over an empty list would be the empty-state line this strip refuses.
+    expect(strip()).toBeNull();
+  });
+
+  it("does not dress the closed run as finished, failed or no longer listed", async () => {
+    const user = userEvent.setup();
+
+    render(pageElement(reading([run("wf-1"), run("wf-2")])));
+
+    await user.click(screen.getByRole("button", { name: "Dismiss audit wf-1" }));
+
+    const text = strip()?.textContent ?? "";
+
+    // A dismissal is the reader's own act, not a fact about the run. The strip
+    // may not imply the engine finished it, stopped it, or dropped it.
+    expect(text).not.toMatch(/\bcompleted\b/i);
+    expect(text).not.toMatch(/\bsucceeded\b/i);
+    expect(screen.queryByTestId("conversation-workflow-runs-vanished")).toBeNull();
+  });
+
+  it("sends nothing and calls no engine verb when a run is closed", async () => {
+    const user = userEvent.setup();
+    const sent: unknown[] = [];
+    const transport: ConversationTransport = {
+      ...UNAVAILABLE_TRANSPORT,
+      conversationId: CONVERSATION_ID,
+      send: (text: string) => {
+        sent.push({ verb: "send", text });
+        return Promise.resolve({ kind: "failed", reason: "no engine" } as const);
+      },
+      stop: () => {
+        sent.push({ verb: "stop" });
+      },
+      compact: {
+        prepare: () => {
+          sent.push({ verb: "compact.prepare" });
+          return Promise.resolve({
+            step: "failed",
+            reason: "no engine",
+          }) as never;
+        },
+        commit: () => {
+          sent.push({ verb: "compact.commit" });
+          return Promise.resolve({ step: "failed", reason: "no engine" }) as never;
+        },
+        cancel: () => {
+          sent.push({ verb: "compact.cancel" });
+          return Promise.resolve({ step: "failed", reason: "no engine" }) as never;
+        },
+      },
+    };
+
+    render(
+      <LocaleProvider locale="en">
+        <ConversationTransportProvider value={transport}>
+          <ConversationFeedProvider value={FEED}>
+            <Page {...pageProps(CONVERSATION_ID)} workflowRuns={reading([run("wf-1")])} />
+          </ConversationFeedProvider>
+        </ConversationTransportProvider>
+      </LocaleProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Dismiss audit wf-1" }));
+
+    // Closing a row is a view concern. There is no capability on this side of
+    // the wire that closes a run, so the control must not pretend there is one.
+    expect(sent).toEqual([]);
+  });
+
+  it("keeps the dismissal to the conversation it was made in", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(pageElement(reading([run("wf-1")])));
+
+    await user.click(screen.getByRole("button", { name: "Dismiss audit wf-1" }));
+    expect(strip()).toBeNull();
+
+    // The reader switches pane. The next conversation's rows were never
+    // dismissed by anyone, so its run is drawn again.
+    rerender(
+      pageElement(
+        reading([run("wf-other")], { agentId: AGENT_ID, conversationId: OTHER_CONVERSATION_ID }),
+        OTHER_CONVERSATION_ID,
+      ),
+    );
+
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]?.getAttribute("data-process-id")).toBe("wf-other");
+  });
+
+  it("shows the run again when the page is reopened", async () => {
+    const user = userEvent.setup();
+    const first = render(pageElement(reading([run("wf-1")])));
+
+    await user.click(screen.getByRole("button", { name: "Dismiss audit wf-1" }));
+    expect(strip()).toBeNull();
+
+    first.unmount();
+
+    // Nothing is persisted beyond the mounted page: reopening the conversation
+    // shows the run again. That is the honest behaviour, because the engine
+    // still lists the run and the page may not claim otherwise once it is fresh.
+    render(pageElement(reading([run("wf-1")])));
+
+    expect(rows()).toHaveLength(1);
   });
 });

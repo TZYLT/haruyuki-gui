@@ -16,10 +16,11 @@
  *   saying the engine lists nothing and naming the window it was told; a failed
  *   read draws the sentence the read layer stated, which is the engine's own
  *   when it refused. Neither is ever drawn as the other;
- * - **no control.** Starting, stopping and deleting a run are not built and have
- *   no command on this side of the wire, so the strip carries no button, no link
- *   and nothing focusable. A read-only fact with a pressable affordance is the
- *   defect this surface exists to avoid;
+ * - **no control over the engine.** Starting, stopping and deleting a run are not
+ *   built and have no command on this side of the wire, so the strip carries no
+ *   link, no field and nothing focusable. Its one control closes a row on this
+ *   page -- see "Closing a row by hand" below -- and it names the row rather than
+ *   a verb the engine does not have;
  * - **no other conversation's runs.** The reading carries the pair the engine
  *   verified; a reading about another pair is dropped before it is drawn, and the
  *   memory of what was listed is reset when the pair changes. Two panes showing
@@ -34,6 +35,22 @@
  * it untouched, and the strip draws none of it while the host has no reading to
  * rest the claim on.
  *
+ * ## Closing a row by hand
+ *
+ * A reader may close a row they have finished with. The whole of that act is a
+ * `useState` in this component: nothing is sent, no capability is called, and the
+ * dismissal does not outlive the mount, so reopening the conversation shows the
+ * run the engine still lists. The dismissal is keyed by the conversation pair (see
+ * {@link selectDismissedWorkflowRuns}) so one pane's closed rows cannot hide the
+ * next pane's runs.
+ *
+ * A closed row is **not** a finished one. The strip never draws a dismissal as a
+ * completion, a failure or a disappearance, and it writes nothing back to the
+ * reading's memory: only the engine's own readings can make a run "no longer
+ * listed". A reader who closes every row leaves the strip with nothing to report,
+ * and it draws nothing -- the same absence an empty list draws, kept apart from it
+ * in the code because the two absences have different causes.
+ *
  * ## Why the section draws nothing only when the host has no answer
  *
  * An absent reading with no failure sentence means the host has not answered yet,
@@ -44,20 +61,24 @@
  * the page's words, which is why neither is allowed to be a blank.
  */
 
-import { useEffect, useRef, type CSSProperties, type ReactElement } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
 
 import { useT } from "../../i18n/index.js";
 
 import {
+  dismissWorkflowRun,
+  EMPTY_WORKFLOW_RUNS_DISMISSALS,
   hasWorkflowRunNews,
   rememberWorkflowRuns,
   selectConversationWorkflowRuns,
+  selectDismissedWorkflowRuns,
   type ConversationWorkflowRun,
   type WorkflowRunsReading,
   type WorkflowRunsScope,
 } from "./conversation-workflow-runs.js";
 import {
   resolveWorkflowRunsCopy,
+  workflowRunsDismissSentence,
   workflowRunsEmptySentence,
   workflowRunsRetentionSentence,
   type WorkflowRunsCopy,
@@ -104,6 +125,41 @@ const STATUS_STYLE: CSSProperties = {
 const LINE_STYLE: CSSProperties = {
   margin: "var(--ui-space-0)",
 };
+
+/**
+ * The row's close control.
+ *
+ * A native button, because a press has to be keyboard-operable and it does
+ * something on this page. It borrows the footer's own quiet colour and size rather
+ * than the shared button's weight: closing a row is a small housekeeping act next
+ * to a run's own counters, not an action on the engine, and a loud button here
+ * would read as one.
+ */
+const CLOSE_STYLE: CSSProperties = {
+  padding: "var(--ui-space-0)",
+  border: "none",
+  background: "none",
+  font: "inherit",
+  fontSize: "var(--ui-font-size-1)",
+  color: "var(--ui-color-neutral-2)",
+  cursor: "pointer",
+};
+
+/**
+ * How a row names itself in a control's accessible name.
+ *
+ * The engine's description when it has one, so the label says which run the press
+ * closes; the id when the description is blank, because an unnamed button among
+ * several is worse than one naming an internal id the engine handed over.
+ *
+ * @param run the row being closed
+ * @returns the run's own name, as the strip draws it
+ */
+function runLabel(run: ConversationWorkflowRun): string {
+  const description = run.description.trim();
+
+  return description === "" ? run.processId : description;
+}
 
 /** Props of {@link ConversationWorkflowRuns}. */
 export interface ConversationWorkflowRunsProps {
@@ -191,6 +247,7 @@ export function ConversationWorkflowRuns(
   const view = selectConversationWorkflowRuns(props.reading, conversation);
   const previous = useRef<ReturnType<typeof rememberWorkflowRuns> | null>(null);
   const memory = rememberWorkflowRuns(previous.current, conversation, view);
+  const [dismissals, setDismissals] = useState(EMPTY_WORKFLOW_RUNS_DISMISSALS);
 
   // The previous reading is written after the render that read it, which is what
   // makes the fold above a fold of the *last* reading rather than of itself.
@@ -201,6 +258,28 @@ export function ConversationWorkflowRuns(
   const copy = resolveWorkflowRunsCopy(t, props.copy);
   const reading = view.kind === "listed" ? view.reading : null;
   const runs = view.kind === "listed" ? view.runs : [];
+
+  // What the reader closed by hand in this conversation. The selector drops a set
+  // that belongs to another pair, so a pane that moved starts with nothing closed
+  // -- a dismissal is one reader's answer about one pane's rows, and hiding a run
+  // in the next conversation would be hiding a run nobody dismissed.
+  const dismissed = selectDismissedWorkflowRuns(dismissals, conversation);
+  const visibleRuns = runs.filter((run) => !dismissed.includes(run.processId));
+
+  /**
+   * Close one row.
+   *
+   * The whole of the act: nothing is sent, no capability is called, and the seed
+   * lives in this component's state, so an unmount forgets it and reopening the
+   * conversation shows the run the engine still lists. A dismissal is not a
+   * completion, a failure or a disappearance, and the strip draws none of those
+   * for it -- which is why nothing is written back to the reading's memory.
+   *
+   * @param processId the closed run's id
+   */
+  const closeRun = (processId: string): void => {
+    setDismissals((held) => dismissWorkflowRun(held, conversation, processId));
+  };
 
   // A failure is drawn only when there is no reading of this conversation's own:
   // a sentence about a read that failed must not sit under rows it did not
@@ -217,7 +296,15 @@ export function ConversationWorkflowRuns(
       ? workflowRunsEmptySentence(t, copy, reading.retentionMs)
       : null;
 
-  if (!hasWorkflowRunNews(view, memory) && emptyLine === null && failureLine === null) {
+  // Every row the reader has not closed. A reader who closed them all leaves the
+  // strip with nothing to report, which is the same absence an empty list draws:
+  // no row, no sentence, no heading. It is not the same fact, though -- one is the
+  // engine's silence, the other is the reader's own act -- so neither is drawn as
+  // the other, and a run that vanished is still news while its rows are closed.
+  const hasNews = hasWorkflowRunNews(view, memory);
+  const hasVisibleNews = visibleRuns.length > 0 || memory.vanished.length > 0;
+
+  if ((!hasNews || !hasVisibleNews) && emptyLine === null && failureLine === null) {
     return null;
   }
 
@@ -252,9 +339,9 @@ export function ConversationWorkflowRuns(
           {emptyLine}
         </p>
       )}
-      {runs.length === 0 ? null : (
+      {visibleRuns.length === 0 ? null : (
         <ul style={LIST_STYLE}>
-          {runs.map((run) => (
+          {visibleRuns.map((run) => (
             <li
               data-testid="conversation-workflow-run"
               data-process-id={run.processId}
@@ -264,7 +351,23 @@ export function ConversationWorkflowRuns(
               <span style={DESCRIPTION_STYLE}>{run.description}</span>{" "}
               <span style={STATUS_STYLE}>{run.status}</span>
               <br />
-              {runCounters(run, copy)}
+              {runCounters(run, copy)}{" "}
+              {/*
+                The one control in this strip, and the only press it offers: close
+                this row on screen. It closes nothing in the engine -- no command
+                exists on this side of the wire -- so its name says what it does to
+                the row and nothing about starting, stopping or deleting the run.
+              */}
+              <button
+                aria-label={workflowRunsDismissSentence(t, runLabel(run))}
+                data-testid="conversation-workflow-run-dismiss"
+                data-process-id={run.processId}
+                onClick={() => closeRun(run.processId)}
+                style={CLOSE_STYLE}
+                type="button"
+              >
+                {copy["page.conversation.workflowRunsDismissLabel"]}
+              </button>
             </li>
           ))}
         </ul>

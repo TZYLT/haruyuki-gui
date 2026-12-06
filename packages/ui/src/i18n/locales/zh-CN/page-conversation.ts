@@ -163,4 +163,7 @@ export const pageConversation = {
   "page.conversation.workflowRunsScopeConversation": "会话",
   "page.conversation.workflowRunsScopeHome": "主目录",
   "page.conversation.workflowRunsScopeConnection": "连接",
+  // 工作流运行条带的唯一控件：只在本页关闭一行，不改动引擎。
+  "page.conversation.workflowRunsDismissLabel": "关闭",
+  "page.conversation.workflowRunsDismissRun": "关闭 {run}",
 };

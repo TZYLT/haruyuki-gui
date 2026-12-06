@@ -61,6 +61,7 @@ export const WORKFLOW_RUNS_COPY_KEYS = [
   "page.conversation.workflowRunsScopeConversation",
   "page.conversation.workflowRunsScopeHome",
   "page.conversation.workflowRunsScopeConnection",
+  "page.conversation.workflowRunsDismissLabel",
 ] as const satisfies readonly MessageKey[];
 
 /** One key this section draws. */
@@ -146,4 +147,21 @@ export function workflowRunsEmptySentence(
   return window === null
     ? copy["page.conversation.workflowRunsEmpty"]
     : t("page.conversation.workflowRunsEmptyWithWindow", { window });
+}
+
+/**
+ * The accessible name of one row's close control.
+ *
+ * A label of "Close" alone would leave a screen-reader user with several
+ * identically named buttons and no way to tell which run each closes, so the run
+ * is named in the label. The run's own description is engine data and is drawn
+ * verbatim, which is also why the sentence states the run rather than building a
+ * second vocabulary for it.
+ *
+ * @param t the translator of the active locale
+ * @param run the run this control closes, as the strip names it
+ * @returns the accessible name
+ */
+export function workflowRunsDismissSentence(t: Translator, run: string): string {
+  return t("page.conversation.workflowRunsDismissRun", { run });
 }

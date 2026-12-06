@@ -148,6 +148,30 @@ export const EMPTY_WORKFLOW_RUNS_MEMORY: WorkflowRunsMemory = Object.freeze({
 });
 
 /**
+ * The runs the reader closed by hand in one conversation.
+ *
+ * A dismissal is a view fact and not an engine fact: nothing is sent, no
+ * capability is called, and nothing outlives the mounted page, so reopening the
+ * conversation shows the run again. `closed` holds ids rather than runs because
+ * the row's text comes from the reading that is on screen; remembering the text
+ * too would make this a second copy of the reading that could drift from it.
+ *
+ * `conversationKey` is the pair the set belongs to, for the same reason the
+ * reading's memory carries one: a set keyed by nothing would report one pane's
+ * dismissals under the next pane's rows, hiding a run the reader never saw.
+ */
+export interface WorkflowRunsDismissals {
+  readonly conversationKey: string | null;
+  readonly closed: readonly string[];
+}
+
+/** The dismissals of a page that has closed nothing. */
+export const EMPTY_WORKFLOW_RUNS_DISMISSALS: WorkflowRunsDismissals = Object.freeze({
+  conversationKey: null,
+  closed: [],
+});
+
+/**
  * Whether a value is a pair this module can attribute a reading to.
  *
  * @param scope the candidate scope
@@ -373,4 +397,72 @@ export function hasWorkflowRunNews(
   }
 
   return view.runs.length > 0 || memory.vanished.length > 0;
+}
+
+/**
+ * What one pair has dismissed, as ids the section may filter its rows by.
+ *
+ * A set that belongs to another pair is not this page's answer and filters
+ * nothing, which is what keeps one conversation's dismissals from hiding the next
+ * one's rows. An empty id in the set cannot match a run, so a corrupt entry
+ * narrows nothing rather than swallowing the whole list.
+ *
+ * @param dismissals the page's seed
+ * @param conversation the pair the page is showing, or `null` when it names none
+ * @returns the dismissed ids that belong to this pair, oldest first
+ */
+export function selectDismissedWorkflowRuns(
+  dismissals: WorkflowRunsDismissals,
+  conversation: WorkflowRunsScope | null,
+): readonly string[] {
+  if (!usableScope(conversation)) {
+    return [];
+  }
+
+  if (dismissals.conversationKey !== workflowRunsConversationKey(conversation)) {
+    return [];
+  }
+
+  return dismissals.closed;
+}
+
+/**
+ * Fold one manual dismissal into what this pair has closed.
+ *
+ * The rules, all of them view-side:
+ *
+ * - a pair the page cannot name dismisses nothing, because there is no key the
+ *   set could be attributed to;
+ * - the first dismissal in a conversation replaces a set that belonged to another
+ *   one, so the seed stays bounded by one conversation and no id from a previous
+ *   pane can match a row in this one;
+ * - dismissing a run twice is the same fact once, so the set does not grow and the
+ *   value is the one already held;
+ * - an empty id names no row and is ignored rather than remembered.
+ *
+ * @param dismissals the page's seed
+ * @param conversation the pair the page is showing, or `null` when it names none
+ * @param processId the closed run's id
+ * @returns the seed to keep
+ */
+export function dismissWorkflowRun(
+  dismissals: WorkflowRunsDismissals,
+  conversation: WorkflowRunsScope | null,
+  processId: string,
+): WorkflowRunsDismissals {
+  if (!usableScope(conversation) || typeof processId !== "string" || processId === "") {
+    return dismissals;
+  }
+
+  const key = workflowRunsConversationKey(conversation);
+  const prior = dismissals.conversationKey === key ? dismissals.closed : [];
+
+  if (prior.includes(processId)) {
+    return dismissals;
+  }
+
+  return Object.freeze({
+    conversationKey: key,
+    closed: Object.freeze([...prior, processId]),
+  });
 }

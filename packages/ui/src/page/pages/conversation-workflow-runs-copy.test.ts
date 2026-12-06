@@ -23,6 +23,7 @@ import { createTranslator } from "../../i18n/index.js";
 import {
   resolveWorkflowRunsCopy,
   WORKFLOW_RUNS_COPY_KEYS,
+  workflowRunsDismissSentence,
   workflowRunsEmptySentence,
   workflowRunsRetentionSentence,
 } from "./conversation-workflow-runs-copy.js";
@@ -88,6 +89,25 @@ describe("the sheet the section draws from", () => {
     expect(copy["page.conversation.workflowRunsVanishedBody"]).not.toMatch(
       /cannot say which happened/i,
     );
+  });
+});
+
+describe("the close control's name", () => {
+  it("names the row the press closes, not just the verb", () => {
+    // Several rows can be on screen at once. A name of "Dismiss" alone would give
+    // a screen-reader user several identically named buttons and no way to tell
+    // which run each closes.
+    expect(workflowRunsDismissSentence(en, "audit wf-1")).toBe("Dismiss audit wf-1");
+    expect(workflowRunsDismissSentence(zh, "audit wf-1")).toContain("audit wf-1");
+    expect(workflowRunsDismissSentence(zh, "audit wf-1")).not.toBe(
+      workflowRunsDismissSentence(en, "audit wf-1"),
+    );
+  });
+
+  it("leaves no placeholder unsubstituted in either catalogue", () => {
+    for (const t of [en, zh]) {
+      expect(workflowRunsDismissSentence(t, "audit wf-1")).not.toContain("{");
+    }
   });
 });
 
