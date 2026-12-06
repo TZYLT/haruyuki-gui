@@ -4,8 +4,11 @@
  * Each case states one draft and the whole answer it must produce, so a loosened
  * rule goes red on the case that names what it broke: a menu that offers a retired
  * spelling, a reading that swallows a token after the caret, a path the tree
- * declares available twice, a reason the runtime gave being replaced by the tree's
- * own, or a draft that is not a command being read as one.
+ * declares available twice, or a draft that is not a command being read as one.
+ *
+ * The reasons the tree gives for the words it will not run are their own file
+ * beside this one (`conversation-command-tree-barriers.test.ts`), so a growing
+ * barrier table does not grow the reader's cases.
  */
 
 import { describe, expect, it } from "vitest";
@@ -24,9 +27,6 @@ import {
 
 /** A runtime with nothing to say about any path. */
 const NOTHING = (): string | undefined => undefined;
-
-/** A runtime that refuses everything with one reason. */
-const NO_PERMISSION = (): string | undefined => "no-permission";
 
 /** The labels a candidate list offers, in order. */
 function labels(candidates: readonly ConversationCommandCandidate[]): readonly string[] {
@@ -153,24 +153,6 @@ describe("the candidate list", () => {
   it("stops offering subcommands once free text has been consumed", () => {
     expect(labels(completeConversationCommand("/dream note ", 12, NOTHING))).toEqual(["remove"]);
     expect(completeConversationCommand("/dream note buy ", 16, NOTHING)).toEqual([]);
-  });
-
-  it("carries the runtime's reason, and falls back to the tree's barrier", () => {
-    const refused = completeConversationCommand("/dream", 6, NO_PERMISSION);
-    expect(candidate(refused, "/dream")?.unavailableReason).toBe("no-permission");
-
-    // `/dream config` is a declared word this build cannot run, so the candidate
-    // states the tree's own reason.
-    const declared = completeConversationCommand("/memory ", 8, NOTHING);
-    expect(candidate(declared, "init")?.unavailableReason).toBeUndefined();
-
-    const barred = completeConversationCommand("/dream ", 7, NOTHING);
-    expect(candidate(barred, "config")?.unavailableReason).toBe(
-      COMMAND_UNAVAILABLE_REASONS.notWired,
-    );
-
-    const wired = completeConversationCommand("/usage", 6, NOTHING);
-    expect(candidate(wired, "/usage")?.unavailableReason).toBeUndefined();
   });
 
   it("has no candidates for anything that is not a command draft", () => {
@@ -390,21 +372,6 @@ describe("the draft reading", () => {
     });
   });
 
-  it("answers a barred word before judging the arguments it was given", () => {
-    // The words this build cannot run are barred, so their own reason is
-    // answered first; the shape of the line's arguments cannot turn it into a
-    // malformed command.
-    const cases: readonly (readonly [string, string])[] = [["/dream config", "dream config"]];
-
-    for (const [line, path] of cases) {
-      expect(readConversationCommand(line, NOTHING), line).toEqual({
-        kind: "unavailable",
-        path,
-        reason: COMMAND_UNAVAILABLE_REASONS.notWired,
-      });
-    }
-  });
-
   it("judges compact's arguments by the frozen command's accepted set", () => {
     expect(readConversationCommand("/compact", NOTHING)).toEqual({
       kind: "command",
@@ -444,52 +411,6 @@ describe("the draft reading", () => {
     }
   });
 
-  it("states the build's own reasons for the words it excludes", () => {
-    expect(readConversationCommand("/config statusline", NOTHING)).toEqual({
-      kind: "unavailable",
-      path: "config statusline",
-      reason: COMMAND_UNAVAILABLE_REASONS.shellOnly,
-    });
-    expect(readConversationCommand("/tabs", NOTHING)).toEqual({
-      kind: "unavailable",
-      path: "tabs",
-      reason: COMMAND_UNAVAILABLE_REASONS.hostNative,
-    });
-    expect(readConversationCommand("/agent ade", NOTHING)).toEqual({
-      kind: "unavailable",
-      path: "agent ade",
-      reason: COMMAND_UNAVAILABLE_REASONS.backendOnly,
-    });
-    expect(readConversationCommand("/session logout", NOTHING).kind).toBe("unavailable");
-  });
-
-  it("keeps the unproven compatibility words hidden and unavailable", () => {
-    expect(readConversationCommand("/clear", NOTHING)).toEqual({
-      kind: "unavailable",
-      path: "clear",
-      reason: COMMAND_UNAVAILABLE_REASONS.unprovenBackend,
-      replacement: "new",
-    });
-    expect(readConversationCommand("/clear", NOTHING, [], true)).toEqual({
-      kind: "command",
-      path: "clear",
-      args: [],
-      rawArgs: "",
-    });
-    expect(readConversationCommand("/clear extra", NOTHING, [], true).kind).toBe("invalid");
-    expect(readConversationCommand("/messages clear", NOTHING, [], true)).toEqual({
-      kind: "unavailable",
-      path: "messages clear",
-      reason: COMMAND_UNAVAILABLE_REASONS.unprovenBackend,
-      replacement: "new",
-    });
-  });
-
-  it("asks the runtime last, and lets its reason win over nothing", () => {
-    const refused = readConversationCommand("/usage", () => "no-permission");
-    expect(refused).toEqual({ kind: "unavailable", path: "usage", reason: "no-permission" });
-  });
-
   it("turns the ambiguous rename into a choice, and an explicit target into a path", () => {
     expect(readConversationCommand("/rename My Session", NOTHING)).toEqual({
       kind: "rename-choice",
@@ -527,11 +448,6 @@ describe("the draft reading", () => {
       args: [],
       rawArgs: "",
     });
-  });
-
-  it("lets a bare family whose only meaning is help stay runnable while barred", () => {
-    expect(expectCommand(readConversationCommand("/topic", NOTHING)).path).toBe("topic");
-    expect(readConversationCommand("/dream config", NOTHING).kind).toBe("unavailable");
   });
 
   it("reaches the two maintenance surfaces this build answers", () => {
@@ -582,47 +498,6 @@ describe("the draft reading", () => {
       args: [],
       rawArgs: "",
     });
-  });
-
-  it("keeps the deferred GitHub-app word unavailable", () => {
-    for (const word of ["install-github-app"]) {
-      expect(readConversationCommand(`/maintenance ${word}`, NOTHING), word).toMatchObject({
-        kind: "unavailable",
-        path: `maintenance ${word}`,
-        reason: COMMAND_UNAVAILABLE_REASONS.notWired,
-      });
-    }
-  });
-
-  it("keeps the retired spelling of the hidden word answering with its reason", () => {
-    // Hidden means "not taught in a menu", not "unrecognised": the old top-level
-    // word still resolves and still explains why it cannot run.
-    expect(readConversationCommand("/install-github-app", NOTHING)).toEqual({
-      kind: "unavailable",
-      path: "maintenance install-github-app",
-      reason: COMMAND_UNAVAILABLE_REASONS.notWired,
-    });
-  });
-});
-
-describe("the paths both shells already perform", () => {
-  it("has no static barrier on the wired readings", () => {
-    for (const path of [
-      "usage",
-      "context",
-      "context limit",
-      "context pending",
-      "reload",
-      "compact",
-      "settings",
-      "help",
-    ]) {
-      const reading = readConversationCommand(`/${path}`, NOTHING);
-      expect(reading.kind, path).toBe("command");
-      const row = rowMap().get(path);
-      expect(row, path).toBeDefined();
-      expect(row?.unavailableReason, path).toBeUndefined();
-    }
   });
 });
 
@@ -917,80 +792,6 @@ describe("the help surface", () => {
     expect(entries).toContain("sessions");
     expect(entries).toContain("feedback");
     expect(entries).not.toContain("install-github-app");
-  });
-
-  it("marks the not-yet-wired families and leaves the wired ones unmarked", () => {
-    const rows = rowMap();
-
-    // The search word runs in both shells, so it carries no reason: a barrier
-    // here would be the menu telling a reader an action does nothing.
-    expect(rows.get("search")?.unavailableReason).toBeUndefined();
-
-    // The memory hub and the recall hub are offered, because each has words this
-    // build can run. What cannot run is stated per word, so a reader can see which
-    // child of a partly wired family is reachable and which is not.
-    // `/memory init` runs in both shells now, so it carries no reason either.
-    expect(rows.get("memory init")?.unavailableReason).toBeUndefined();
-
-    // The dream and schedule families are wired word by word, so neither hub is
-    // barred; the words this build cannot run keep their own reason.
-    expect(rows.get("dream")?.unavailableReason).toBeUndefined();
-    expect(rows.get("schedule")?.unavailableReason).toBeUndefined();
-
-    // The topic family is wired word by word, so the hub and all four words it
-    // offers are runnable and none of them inherits a reason from a neighbour.
-    expect(rows.get("topic")?.unavailableReason).toBeUndefined();
-    expect(rows.get("topic show")?.unavailableReason).toBeUndefined();
-
-    for (const path of ["topic list", "topic search", "topic mark"]) {
-      expect(rows.get(path)?.unavailableReason, path).toBeUndefined();
-    }
-
-    expect(rows.get("memory")?.unavailableReason).toBeUndefined();
-    expect(rows.get("recall")?.unavailableReason).toBeUndefined();
-
-    for (const path of ["memory palace"]) {
-      expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
-    }
-
-    // The reflection record runs in both shells: the bare word reads it and a
-    // keyed word writes one value, so the word carries no reason of its own.
-    expect(rows.get("memory config")?.unavailableReason).toBeUndefined();
-
-    for (const path of [
-      "recall status",
-      "recall on",
-      "recall off",
-      "recall build",
-      "recall now",
-      "recall config",
-      "recall embedding",
-      "memory recall",
-      "memory recall status",
-      "memory recall on",
-      "memory recall off",
-      "memory recall build",
-      "memory recall now",
-      "memory recall config",
-    ]) {
-      expect(rows.get(path)?.unavailableReason, path).toBeUndefined();
-    }
-
-    // The maintenance hub is wired for three of its words; the rest keep their
-    // own reason rather than inheriting one from the family.
-    expect(rows.get("maintenance")?.unavailableReason).toBeUndefined();
-    expect(rows.get("maintenance feedback")?.unavailableReason).toBeUndefined();
-    expect(rows.get("maintenance bg")?.unavailableReason).toBeUndefined();
-    expect(rows.get("maintenance sessions")?.unavailableReason).toBeUndefined();
-
-    expect(rows.get("maintenance workflows")?.unavailableReason).toBeUndefined();
-
-    // The deferred GitHub-app word has no help row at all, so it is absent here
-    // rather than marked; its typed answer is pinned with the deferred words.
-
-    for (const path of ["agent", "context", "model", "settings", "help", "usage"]) {
-      expect(rows.get(path)?.unavailableReason, path).toBeUndefined();
-    }
   });
 });
 
