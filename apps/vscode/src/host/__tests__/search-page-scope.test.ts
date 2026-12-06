@@ -365,7 +365,37 @@ describe("a search over a restricted set", () => {
     });
   });
 
-  it("keeps one row when two agents report the same conversation and message", async () => {
+  it("keeps both agents' rows when they share a conversation and message name", async () => {
+    // The engine calls its built-in conversation `default` for every agent, so a
+    // conversation and message pair is not unique across agents. Both agents
+    // answered with a real match and both must survive the merge.
+    const test = harness({
+      reply: (call) =>
+        answered(
+          engineRows([
+            {
+              agentId: call.runtime?.agent_id ?? "",
+              conversationId: "default",
+              messageId: "message-1",
+            },
+          ]),
+        ),
+    });
+
+    await widen(test);
+    test.link.receive(searchRequest());
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    const reading = test.posted[0]?.["reading"] as { hits: { agentId: string }[] };
+
+    expect(reading.hits).toHaveLength(2);
+    expect(reading.hits.map((entry) => entry.agentId)).toEqual(["agent-a", "agent-b"]);
+  });
+
+  it("keeps one row when the same agent reports the same conversation and message", async () => {
     const row = { agentId: "agent-a", conversationId: "conversation-1", messageId: "message-1" };
     const test = harness({ reply: () => answered(engineRows([row])) });
 

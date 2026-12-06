@@ -88,7 +88,44 @@ describe("runRestrictedSearch", () => {
     expect(requests.every((request) => request.runtime?.conversationId === "conv-1")).toBe(true);
   });
 
-  it("keeps a row from the same conversation and message once", async () => {
+  it("keeps both agents' rows when they share a conversation and message name", async () => {
+    // The engine calls its built-in conversation `default` for every agent, so a
+    // conversation and message pair is not unique across agents: both of these
+    // rows are real matches and both agents answered. A key that omits the agent
+    // keeps one row and silently reports one match where there were two.
+    const ports = portsOf({
+      search: async (request) =>
+        reading([
+          {
+            triple: {
+              agentId: request.runtime?.agentId ?? "",
+              conversationId: "default",
+              messageId: "message-1",
+            },
+            createdAt: "2026-12-01T10:00:00.000Z",
+            messageType: "user_message",
+            raw: { message_id: "message-1" },
+          },
+        ]),
+    });
+
+    const outcome = await runRestrictedSearch(ports);
+
+    if (!outcome.ok) throw new Error(outcome.failure.message);
+
+    expect(outcome.reading.hits).toHaveLength(2);
+    expect(outcome.reading.hits.map((entry) => entry.triple.agentId)).toEqual([
+      "agent-a",
+      "agent-b",
+    ]);
+    expect(outcome.reading.coverage).toEqual({
+      requested: ["agent-a", "agent-b"],
+      answered: ["agent-a", "agent-b"],
+      failed: [],
+    });
+  });
+
+  it("keeps one row when the same agent reports the same conversation and message", async () => {
     const ports = portsOf({
       search: async (request) =>
         reading([hit("agent-a", "m-1"), hit("agent-a", "m-2")], {

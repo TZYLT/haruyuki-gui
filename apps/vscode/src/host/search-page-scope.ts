@@ -24,11 +24,20 @@
  *
  * The engine answers one runtime scope per call -- an agent id or the explicit
  * all-agents widening -- so a set can only be searched by asking once per agent,
- * each under that agent's own runtime scope. The answers are merged with the same
- * conversation and message kept once, and the merged reading states which agents
- * answered. A refusal for one agent does not abort the others, but it is stated
- * beside the rows; when nothing answered there is no reading to state it on, so
- * the answer is a failure naming each agent.
+ * each under that agent's own runtime scope. The answers are merged with the
+ * same agent, conversation and message kept once, and the merged reading states
+ * which agents answered. A refusal for one agent does not abort the others, but
+ * it is stated beside the rows; when nothing answered there is no reading to
+ * state it on, so the answer is a failure naming each agent.
+ *
+ * ## Why the merge identity names the agent
+ *
+ * The engine's built-in conversation is called `default` for every agent that
+ * uses it, so a conversation and message pair is not unique across agents. A key
+ * built from those two ids alone would let one agent's row suppress another
+ * agent's row, and the reader would be told a chosen set answered with fewer
+ * matches than it did. The key is the whole triple -- the same identity the
+ * shared decoder documents for a hit.
  *
  * ## Why every query re-checks the captured set
  *
@@ -153,6 +162,32 @@ function readRecord(value: unknown): Record<string, unknown> | null {
 /** @param value any value @returns the non-blank string, or `null` */
 function readId(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
+}
+
+/**
+ * The identity one merged row is deduplicated by.
+ *
+ * All three ids, because that is what the shared triple is: a conversation id
+ * only means something inside one agent, and the engine's built-in conversation
+ * is called `default` for every agent that uses it. Keying on the conversation
+ * and message alone therefore lets one agent's row suppress another agent's row
+ * that happens to share both names, and the suppressed row is a real match the
+ * reader asked for.
+ *
+ * The separator is a NUL because no engine id contains one, so two different
+ * triples cannot compose the same key.
+ *
+ * @param hit one decoded hit
+ * @returns the key two identical rows share and nothing else does
+ */
+function searchHitIdentity(hit: MessageSearchHit): string {
+  return [
+    hit.triple.agentId,
+    String.fromCharCode(0),
+    hit.triple.conversationId,
+    String.fromCharCode(0),
+    hit.triple.messageId,
+  ].join("");
 }
 
 /** One scope frame, read far enough to say what to do with it. */
@@ -540,7 +575,7 @@ export async function runRestrictedSearch(
     unattributed += settled.reading.unattributed;
 
     for (const hit of settled.reading.hits) {
-      const key = `${hit.triple.conversationId}\u0000${hit.triple.messageId}`;
+      const key = searchHitIdentity(hit);
 
       if (seen.has(key)) continue;
 

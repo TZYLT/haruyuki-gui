@@ -39,6 +39,19 @@
  *   result order would no longer be the engine's. A host that needs that shape
  *   must first add it to the shared action; this module will not fake it.
  *
+ * Why a frame the engine accepts is not a grant
+ *   The engine does not verify that a widened request was authorized by anyone: a
+ *   frame carrying no agent is answered as long as the rest of it is well formed.
+ *   That is a property of the far end, not a permission. Sending a widening under
+ *   a scope nobody granted -- an empty runtime, a made-up conversation id, the
+ *   built-in `default` conversation borrowed from one agent, or any other scope
+ *   whose only purpose is to make the engine answer -- would return every agent's
+ *   messages to a reader who only ever chose one. It is therefore forbidden here
+ *   even in the cases where it would work: the grant has to come from the reader
+ *   stating the widening and the permission port confirming that this home may be
+ *   read that way, and from nothing else. A build that has no such grant does not
+ *   search every agent; it says so and searches the one agent it was given.
+ *
  * Why a hit's triple is re-read after the answer
  *   The route forwards a reading without rebuilding its hits, and a surface
  *   navigates to a hit by the agent, conversation and message it names. A hit that

@@ -35,6 +35,16 @@
  * subtracted and counted in the reading's own counters rather than dropped
  * silently, because a silent subtraction reads as a search that matched less
  * than it did.
+ *
+ * ## Why a duplicate is the whole triple, not just the conversation and message
+ *
+ * The engine's built-in conversation is named `default` for every agent that
+ * uses it, so a key built from the conversation and message ids alone is shared
+ * by rows from different agents. Two agents that each hold a message with the
+ * same id in their own `default` conversation would then collapse into one
+ * row, and the second reader's match would disappear from a search that did
+ * find it. The key is therefore the agent, the conversation and the message,
+ * which is the same identity the shared decoder documents for a hit.
  */
 
 import type {
@@ -117,6 +127,32 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** @param value any value @returns the non-blank string, or `null` */
 function readId(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
+}
+
+/**
+ * The identity one merged row is deduplicated by.
+ *
+ * All three ids, because that is what the shared triple is: a conversation id
+ * only means something inside one agent, and the engine's built-in conversation
+ * is called `default` for every agent that uses it. Keying on the conversation
+ * and message alone therefore lets one agent's row suppress another agent's row
+ * that happens to share both names, and the suppressed row is a real match the
+ * reader asked for.
+ *
+ * The separator is a NUL because no engine id contains one, so two different
+ * triples cannot compose the same key.
+ *
+ * @param hit one decoded hit
+ * @returns the key two identical rows share and nothing else does
+ */
+function searchHitIdentity(hit: MessageSearchHit): string {
+  return [
+    hit.triple.agentId,
+    String.fromCharCode(0),
+    hit.triple.conversationId,
+    String.fromCharCode(0),
+    hit.triple.messageId,
+  ].join("");
 }
 
 /* ------------------------------------------------------------------------- */
@@ -217,7 +253,7 @@ export async function runRestrictedSearch(
     unattributed += settled.reading.unattributed;
 
     for (const hit of settled.reading.hits) {
-      const key = `${hit.triple.conversationId}\u0000${hit.triple.messageId}`;
+      const key = searchHitIdentity(hit);
 
       if (seen.has(key)) continue;
 
