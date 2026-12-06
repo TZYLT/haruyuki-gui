@@ -177,6 +177,21 @@ export interface ContextCompactionEntry {
 }
 
 /**
+ * Whether this tab was opened for a conversation it can name.
+ *
+ * `none` is the state a row that could vouch for no conversation opens: the page
+ * has nothing to report *about a conversation*, and saying "no figures yet"
+ * would claim there is one. The sections scoped to the agent -- the cost -- are
+ * the figures such a tab can still state, and `none` is what lets the page draw
+ * them without naming or inventing a conversation.
+ *
+ * Optional because it is a statement about the target, not part of the reading:
+ * a host that does not state it is one that only opens this page for a named
+ * conversation, which is every host before this arm existed.
+ */
+export type ContextConversation = "named" | "none";
+
+/**
  * Everything a host must supply for this page.
  *
  * `retry` is optional because a host with no re-read has nothing to offer: the
@@ -188,6 +203,8 @@ export interface ContextPageInjection {
   readonly usage: UsageState;
   /** `null` hides the compaction entry, for a host whose capability is not ready. */
   readonly compaction: ContextCompactionEntry | null;
+  /** Whether the tab names a conversation; absent means it does. */
+  readonly conversation?: ContextConversation;
   readonly retry?: () => void;
 }
 

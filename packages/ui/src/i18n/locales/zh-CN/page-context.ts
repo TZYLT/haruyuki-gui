@@ -75,6 +75,10 @@ export const pageContext = {
   "page.context.empty.title": "本会话还没有上下文数字",
   "page.context.empty.description":
     "引擎会为这个会话上报上下文总量。发一条消息并等它跑完，这里就会出现本会话的数字。",
+  // 同一个空状态，但没有指定会话：页面被打开时没有带会话，所以不声称任何会话，只画按智能体统计的费用。
+  "page.context.costOnly.title": "未选择会话",
+  "page.context.costOnly.description":
+    "打开一个会话就能看到它的上下文数字。下方的费用是该智能体的累计用量，没有会话也能给出。",
   "page.context.error.title": "上下文数字没能读出来",
   "page.context.unavailable.title": "这里没有上下文数字",
   "page.context.unavailable.description":

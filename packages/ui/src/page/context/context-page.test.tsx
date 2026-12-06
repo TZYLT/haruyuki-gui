@@ -556,6 +556,63 @@ describe("the context page's states", () => {
     expect(screen.queryByText(/tokens/)).toBeNull();
   });
 
+  it("draws the cost alone, and names no conversation, when none is selected", () => {
+    // The row that opens this page without a conversation it can vouch for: the
+    // page states no conversation, draws no pressure figure, and still shows the
+    // one figure it holds without one - the agent's cost.
+    renderPage(
+      ready({
+        reading: { status: "empty" },
+        conversation: "none",
+        usage: {
+          status: "ready",
+          total: 12000,
+          includesPerRun: null,
+          cost: 0.42,
+        },
+      }),
+    );
+
+    expect(screen.getByText(en["page.context.costOnly.title"])).toBeTruthy();
+    expect(screen.getByText(en["page.context.costOnly.description"])).toBeTruthy();
+    expect(screen.getByTestId("context-usage-cost")).toBeTruthy();
+    expect(screen.getByText(en["page.context.usage.cost"])).toBeTruthy();
+    // Nothing about a conversation: no pressure reading, no ceiling, and not the
+    // sentence that says this conversation reported nothing. The tokens the
+    // section prints are its own agent-scoped total, which needs no conversation.
+    expect(screen.queryByText(en["page.context.empty.title"])).toBeNull();
+    expect(screen.queryByText(en["page.context.ratio.heading"])).toBeNull();
+    expect(screen.queryByRole("meter")).toBeNull();
+  });
+
+  it("keeps the conversation's own sentence when the tab names one", () => {
+    // The arm the page drew before this existed: a tab that names a conversation
+    // whose reading came back empty still tells the reader about that
+    // conversation, even with a cost figure available.
+    renderPage(
+      ready({
+        reading: { status: "empty" },
+        conversation: "named",
+        usage: { status: "ready", total: 12000, includesPerRun: null, cost: 0.42 },
+      }),
+    );
+
+    expect(screen.getByText(en["page.context.empty.title"])).toBeTruthy();
+    expect(screen.queryByText(en["page.context.costOnly.title"])).toBeNull();
+    expect(screen.queryByTestId("context-usage-cost")).toBeNull();
+  });
+
+  it("draws nothing extra when the host hides the cost section", () => {
+    // A host whose usage capability is not ready: the arm falls back to the
+    // conversation-less state and adds no section, which is the required
+    // treatment rather than a disabled control.
+    renderPage(ready({ reading: { status: "empty" } }));
+
+    expect(screen.getByText(en["page.context.empty.title"])).toBeTruthy();
+    expect(screen.queryByTestId("context-usage-cost")).toBeNull();
+    expect(screen.queryByText(en["page.context.usage.heading"])).toBeNull();
+  });
+
   it("quotes the engine's text on a failed read and retries through the host", async () => {
     const retry = vi.fn();
     const user = userEvent.setup();

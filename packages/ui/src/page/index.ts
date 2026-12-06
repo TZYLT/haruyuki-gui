@@ -450,6 +450,7 @@ export {
   usageTotalOf,
   useContextPageInjection,
   type ContextCompactionEntry,
+  type ContextConversation,
   type ContextPageInjection,
   type ContextPageParams,
   type ContextPageProviderProps,

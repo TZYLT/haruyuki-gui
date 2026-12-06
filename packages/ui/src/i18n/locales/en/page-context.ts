@@ -93,6 +93,11 @@ export const pageContext = {
   "page.context.empty.title": "No context figures for this conversation yet",
   "page.context.empty.description":
     "The engine reports the context total for this conversation. Send a message and let it finish, and the figures appear here.",
+  // The same arm when no conversation is named: the page was opened without
+  // one, so it states no conversation and draws the agent-scoped cost alone.
+  "page.context.costOnly.title": "No conversation selected",
+  "page.context.costOnly.description":
+    "Open a conversation to see its context figures. The cost below is the agent's cumulative usage, which this page can state without one.",
   "page.context.error.title": "The context figures could not be read",
   "page.context.unavailable.title": "Context figures are unavailable here",
   "page.context.unavailable.description":

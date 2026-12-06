@@ -43,6 +43,7 @@ export {
 } from "./contract.js";
 export type {
   ContextCompactionEntry,
+  ContextConversation,
   ContextPageInjection,
   ContextPageParams,
   ContextPageSection,

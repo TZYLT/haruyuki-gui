@@ -110,8 +110,10 @@ import {
   contextUsageSectionId,
   shareToShow,
   type ContextPageParams,
+  type ContextConversation,
   type ContextPageView,
   type ContextReading,
+  type UsageState,
 } from "./contract.js";
 import { Figure, percentText, tokensText } from "./figure.js";
 import { PartsSection } from "./parts-section.js";
@@ -315,18 +317,22 @@ function LoadingBody(): ReactElement {
  * @param reading the reading the host supplied
  * @param retry the host's re-read, when it has one
  * @param landing where the request asked the page to land
+ * @param usage the cost section's state
+ * @param conversation whether the tab names a conversation
  * @returns the body of the page
  */
 function readingBody(
   reading: ContextReading,
   retry: (() => void) | undefined,
   landing: UsageLanding,
+  usage: UsageState,
+  conversation: ContextConversation | undefined,
 ): ReactElement {
   switch (reading.status) {
     case "loading":
       return <LoadingBody />;
     case "empty":
-      return <EmptyBody />;
+      return <EmptyBody usage={usage} landing={landing} conversation={conversation} />;
     case "error":
       return (
         <ErrorBody detail={reading.detail} {...(retry === undefined ? {} : { onRetry: retry })} />
@@ -339,24 +345,51 @@ function readingBody(
 }
 
 /**
- * Nothing to show, and why.
+ * Nothing to show about one conversation, and what the page can still say.
  *
- * An empty context is not a failure and not a zero: the sentence says what
- * produces figures, so the reader knows whether to wait or to send a message.
+ * Two different situations land here and they must not read the same way. When
+ * the conversation reported no figures, the sentence says what produces them, so
+ * the reader knows whether to wait or to send a message. When no conversation is
+ * named at all - the page was opened from a row that could not vouch for one -
+ * the page has nothing to report about a conversation and should not claim one
+ * exists: the cost section is scoped to the agent, not to a conversation, so it
+ * is drawn on its own and the sentence says so.
  *
+ * The cost is the one figure this page holds without a conversation, and it is
+ * drawn only when the host supplied it: `hidden` draws nothing, which is the
+ * treatment for a host whose capability is not ready.
+ *
+ * @param props the cost section's state and where the request asked to land
  * @returns the empty state
  */
-function EmptyBody(): ReactElement {
+function EmptyBody({
+  usage,
+  landing,
+  conversation,
+}: {
+  readonly usage: UsageState;
+  readonly landing: UsageLanding;
+  readonly conversation: ContextConversation | undefined;
+}): ReactElement {
   const t = useT();
+  // The cost-only arm is the one with no conversation to report on. A tab that is
+  // told it names one says so even when its reading is empty, so the sentence
+  // keeps pointing at that conversation.
+  const costOnly = conversation === "none";
 
   return (
     <div className="hz-context">
       <EmptyState
-        title={t("page.context.empty.title")}
-        description={t("page.context.empty.description")}
+        title={t(costOnly ? "page.context.costOnly.title" : "page.context.empty.title")}
+        description={t(
+          costOnly ? "page.context.costOnly.description" : "page.context.empty.description",
+        )}
         icon="clock"
         data-testid="context-empty"
       />
+      {costOnly && usage.status !== "hidden" ? (
+        <UsageSection usage={usage} landing={landing} />
+      ) : null}
     </div>
   );
 }
@@ -475,7 +508,13 @@ export function ContextPage({
 
   return (
     <PageSurface scroll="surface">
-      {readingBody(injection.reading, injection.retry, landing)}
+      {readingBody(
+        injection.reading,
+        injection.retry,
+        landing,
+        injection.usage,
+        injection.conversation,
+      )}
     </PageSurface>
   );
 }
