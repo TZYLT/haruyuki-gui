@@ -1,0 +1,315 @@
+// @vitest-environment jsdom
+/**
+ * The queued notice must be withdrawn by evidence about its own send.
+ *
+ * The engine acknowledges an accepted message with `queued` even when it starts
+ * the turn immediately, so the page says "received, starting this round". That
+ * sentence is a claim about one thing: the engine is holding this message in this
+ * conversation's queue. So its terminal is the queue's own reading -- the engine
+ * reports the entry and then reports the queue empty -- and not any turn-shaped
+ * signal, because a failure block cannot be attributed to a turn from here.
+ *
+ * The cases below are the ones that tell a correlated rule from an uncorrelated
+ * one. A late failure from an earlier turn, a failure in a conversation the
+ * reader switched to, and a page of older history all arrive as new blocks with
+ * no text around them; a rule that cleared on "an error appeared" would withdraw
+ * a notice none of them ended, and these cases fail if that rule comes back.
+ */
+
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import type { Block } from "@haruyuki/protocol";
+import { describe, expect, it } from "vitest";
+
+import {
+  ConversationTransportProvider,
+  type ConversationTransport,
+} from "../../conversation-transport.js";
+import { ConversationFeedProvider, type ConversationFeedValue } from "../../conversation-feed.js";
+import { LiveFeedProvider, type LiveFeedReading, type LiveFeedValue } from "../../live-feed.js";
+import { LocaleProvider } from "../../../i18n/index.js";
+
+import { conversationPage, type ConversationPageProps } from "../conversation.js";
+
+/** The page's own root element type. */
+type PageComponent = (props: ConversationPageProps) => React.ReactElement;
+
+/** A ready feed with nothing in it. */
+const FEED: ConversationFeedValue = {
+  status: "ready",
+  blocks: [],
+  hasMore: false,
+  error: null,
+  loadOlder: async () => undefined,
+  reload: async () => undefined,
+};
+
+/** A live store the test can push frames into, as a host's store is written into. */
+interface TestLiveFeed extends LiveFeedValue {
+  /** Add blocks to the conversation, as one arriving frame would. */
+  readonly push: (blocks: readonly Block[]) => void;
+}
+
+/** One live store per test, empty until the test pushes a frame. */
+function liveStore(): TestLiveFeed {
+  let reading: LiveFeedReading = { blocks: [], streaming: false, late: 0 };
+
+  const listeners = new Set<() => void>();
+
+  return {
+    get blocks() {
+      return reading.blocks;
+    },
+    get streaming() {
+      return reading.streaming;
+    },
+    get late() {
+      return reading.late;
+    },
+    read: () => reading,
+    subscribe(listener) {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    apply: () => undefined,
+    reset: () => undefined,
+    push(blocks) {
+      reading = { blocks, streaming: false, late: 0 };
+
+      for (const listener of [...listeners]) listener();
+    },
+  };
+}
+
+/** The block a failed turn leaves: the engine's own error, with no text before it. */
+function errorBlock(id: string, runId: string): Block {
+  return {
+    id: `${id}:error:0`,
+    messageId: id,
+    runId,
+    role: "assistant",
+    type: "error",
+    message: "the provider rejected the request",
+    errorType: "llm_error",
+    detail: null,
+  };
+}
+
+/** A transport whose send is acknowledged but not yet started. */
+function queuedTransport(conversationId: string): ConversationTransport {
+  return {
+    conversationId,
+    send: () => Promise.resolve({ kind: "queued" }),
+    stop: () => undefined,
+    readDraft: () => Promise.resolve(null),
+    writeDraft: () => Promise.resolve(),
+  };
+}
+
+/** The props every page needs; only `queuedCount` varies across these cases. */
+function pageProps(queuedCount: number | undefined): ConversationPageProps {
+  return {
+    instanceId: "instance-1",
+    params: {},
+    active: true,
+    visible: true,
+    setTitle: () => undefined,
+    setBadge: () => undefined,
+    openPage: () => "next",
+    close: () => undefined,
+    ...(queuedCount === undefined ? {} : { queuedCount }),
+  };
+}
+
+/** Render the page against one transport and one live store. */
+function draw(
+  live: LiveFeedValue,
+  conversationId = "conv-1",
+  queuedCount: number | undefined = undefined,
+): React.ReactElement {
+  const Page = conversationPage.component as PageComponent;
+
+  return (
+    <LocaleProvider locale="zh-CN">
+      <ConversationTransportProvider value={queuedTransport(conversationId)}>
+        <ConversationFeedProvider value={FEED}>
+          <LiveFeedProvider value={live}>
+            <Page {...pageProps(queuedCount)} />
+          </LiveFeedProvider>
+        </ConversationFeedProvider>
+      </ConversationTransportProvider>
+    </LocaleProvider>
+  );
+}
+
+/** Re-render the same tree, as a host pushes a new count to a mounted page. */
+function rerender(
+  view: ReturnType<typeof render>,
+  live: LiveFeedValue,
+  conversationId: string,
+  queuedCount: number | undefined,
+): void {
+  const Page = conversationPage.component as PageComponent;
+
+  view.rerender(
+    <LocaleProvider locale="zh-CN">
+      <ConversationTransportProvider value={queuedTransport(conversationId)}>
+        <ConversationFeedProvider value={FEED}>
+          <LiveFeedProvider value={live}>
+            <Page {...pageProps(queuedCount)} />
+          </LiveFeedProvider>
+        </ConversationFeedProvider>
+      </ConversationTransportProvider>
+    </LocaleProvider>,
+  );
+}
+
+/** Type a message and press send. */
+async function sendOneLine(): Promise<void> {
+  const box = screen.getByRole("textbox");
+
+  fireEvent.change(box, { target: { value: "你好" } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+  });
+}
+
+const SENTENCE = "已收到，正在开始这一轮…";
+
+describe("a queued notice when its turn ends without text", () => {
+  it("is shown first, so these cases are not passing for the wrong reason", async () => {
+    const view = render(draw(liveStore()));
+
+    await sendOneLine();
+
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+
+    rerender(view, liveStore(), "conv-1", undefined);
+  });
+
+  it("is gone once the engine reports the queue it was about has emptied", async () => {
+    const live = liveStore();
+    const view = render(draw(live));
+
+    await sendOneLine();
+
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+
+    // The engine holds the message: the queue reads one. This is the reading
+    // that makes the next one evidence rather than an absence.
+    rerender(view, live, "conv-1", 1);
+
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+
+    // The engine is holding nothing for this conversation any more. That is the
+    // ending the notice was waiting for, whatever became of the turn.
+    rerender(view, live, "conv-1", 0);
+
+    expect(screen.queryByText(SENTENCE)).toBeNull();
+  });
+
+  it("survives an error block, which cannot be attributed to a turn", async () => {
+    const live = liveStore();
+    const view = render(draw(live));
+
+    await sendOneLine();
+
+    // A turn that failed before its first token leaves an error block and no
+    // text. The page cannot tell which run that block belongs to, so it is not
+    // evidence that *this* send's turn ended -- and the queue still holds the
+    // message.
+    rerender(view, live, "conv-1", 1);
+
+    act(() => {
+      live.push([errorBlock("letta-msg-1", "local-run-1")]);
+    });
+
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+  });
+
+  it("survives an earlier turn's failure arriving late", async () => {
+    const live = liveStore();
+    const view = render(draw(live));
+
+    await sendOneLine();
+
+    // Turn A was already drawing when this send was made, so its failure is a
+    // late frame about a turn that ended before this notice existed. The queue
+    // still holds this send's message.
+    rerender(view, live, "conv-1", 1);
+
+    act(() => {
+      live.push([errorBlock("letta-msg-A", "run-A")]);
+    });
+
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+
+    // The queue emptying afterwards is this send's ending, and it still works.
+    rerender(view, live, "conv-1", 0);
+
+    expect(screen.queryByText(SENTENCE)).toBeNull();
+  });
+
+  it("is not withdrawn by a count for a conversation the reader switched to", async () => {
+    const live = liveStore();
+    const view = render(draw(live));
+
+    await sendOneLine();
+
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+
+    // The queue this notice is about reports holding the message, which is the
+    // reading that makes a later zero evidence at all.
+    rerender(view, live, "conv-1", 1);
+
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+
+    // The reader now leaves the conversation the notice is about. The host
+    // reports the *other* conversation's queue, and it is empty there. That is
+    // an answer about a different page, not this notice's ending.
+    rerender(view, live, "conv-2", 0);
+
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+  });
+
+  it("is not withdrawn by a page of older history arriving", async () => {
+    const live = liveStore();
+    const view = render(draw(live));
+
+    await sendOneLine();
+
+    rerender(view, live, "conv-1", 1);
+
+    // Loading older messages appends blocks from turns that ended long ago. Those
+    // include failures, and none of them is this notice's turn.
+    act(() => {
+      live.push([
+        errorBlock("letta-msg-old-1", "run-old-1"),
+        errorBlock("letta-msg-old-2", "run-old-2"),
+      ]);
+    });
+
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+  });
+
+  it("is not withdrawn by a zero that arrives before the queue reports holding it", async () => {
+    const live = liveStore();
+    const view = render(draw(live, "conv-1", 0));
+
+    await sendOneLine();
+
+    // The host's first answer is the empty queue it read before the engine
+    // published this send's entry. That is not a departure, and reading it as one
+    // would clear an ordinary notice in the frame it was raised.
+    rerender(view, live, "conv-1", 0);
+
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+
+    rerender(view, live, "conv-1", 1);
+    rerender(view, live, "conv-1", 0);
+
+    expect(screen.queryByText(SENTENCE)).toBeNull();
+  });
+});

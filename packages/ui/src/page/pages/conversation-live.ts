@@ -127,6 +127,17 @@ export interface ConversationLiveOptions {
   readonly send: (text: string) => Promise<SendOutcome>;
   readonly hasAttachments?: boolean;
   readonly hasPendingApproval?: boolean;
+  /**
+   * How many turns the engine is holding for this conversation, when the host
+   * has an answer.
+   *
+   * This is the queued notice's terminal and the only reading that can withdraw
+   * it: the notice claims the engine is holding this message, and the queue is
+   * the engine's statement about exactly that. Absent means "not known", which
+   * withdraws nothing -- never zero, because a zero read before the engine spoke
+   * would be a departure the page invented.
+   */
+  readonly queuedCount?: number;
   /** Ask the engine to stop the running turn. */
   readonly stop: () => void;
   /** Read a stored draft; `null` when the conversation has none. */
@@ -521,6 +532,7 @@ export function useConversationLive(
   });
 
   const composer = useComposerState({
+    conversationId,
     send: async (text) => {
       // The version the reader submitted, captured before the engine answers: an
       // acknowledgement that arrives after a later keystroke names this text and
@@ -885,6 +897,26 @@ export function useConversationLive(
     if (live.streaming) composer.turnStarted();
     else composer.turnEnded();
   }, [composer, live.streaming]);
+
+  // The queue count is the notice's terminal, and it is the notice's own
+  // subject: the sentence claims the engine is holding this message, and this is
+  // the engine's answer about exactly that queue. A failure block is not a
+  // substitute -- it is content about one run, and the page holds no per-turn id
+  // that would let it say whose ending it is looking at. Clearing on "an error
+  // block appeared" would therefore also clear a notice for a message that is
+  // still waiting, which is the confusion this wiring exists to avoid.
+  //
+  // The count is handed to the composer rather than decided here: the composer
+  // owns which conversation its notice belongs to, so the two facts it needs to
+  // compare -- the notice's conversation and the count's -- meet in one place.
+  // An absent count is "the engine has not answered", which withdraws nothing.
+  const queuedCount = options.queuedCount;
+
+  useEffect(() => {
+    if (queuedCount === undefined) return;
+
+    composer.queueObserved(conversationId, queuedCount);
+  }, [composer, conversationId, queuedCount]);
 
   // Following the tail has to survive the arrival itself: the block list grows
   // after the reader asked for the bottom, and a follower told about the growth

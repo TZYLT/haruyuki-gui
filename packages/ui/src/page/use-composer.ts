@@ -55,6 +55,18 @@ export interface ComposerController {
   readonly turnStarted: () => void;
   /** The engine reported that the turn ended, for any reason. */
   readonly turnEnded: () => void;
+  /**
+   * The engine's answer for how many turns it is holding for this conversation.
+   *
+   * This is the terminal for the queued notice, and it is the notice's own
+   * subject rather than a proxy: the sentence claims the engine is holding this
+   * message, and the queue is the engine's statement about exactly that. A
+   * failure block is not a substitute -- it is content about one run, and a page
+   * cannot tell one run's ending from another's, so reading it as "the turn my
+   * send started ended" is the cross-turn confusion this state machine exists to
+   * avoid.
+   */
+  readonly queueObserved: (conversationId: string | null, count: number) => void;
   /** The engine reported a run waiting on an approval it has no card for yet. */
   readonly awaitingApproval: () => void;
 }
@@ -77,6 +89,21 @@ export interface UseComposerStateOptions {
   readonly send: (text: string) => Promise<SendOutcome>;
   /** The transport's abort. A throw is reported, not swallowed. */
   readonly stop: () => void;
+  /**
+   * The conversation this composer is bound to, or `null` before one is known.
+   *
+   * The queued notice is about one conversation's queue, and a page can be
+   * switched to another conversation while that notice is showing. Without the
+   * binding the notice could be cleared by an ending in a conversation the
+   * reader is looking at now, or kept while describing one they left; both
+   * would be a statement about a turn nobody is watching.
+   *
+   * Optional so a caller that cannot name a conversation still drives every
+   * other transition. `null` is "this host cannot say", and a send made then is
+   * never matched against a count -- an unmatched count is not evidence, and
+   * clearing on one would withdraw a notice on somebody else's queue.
+   */
+  readonly conversationId?: string | null;
 }
 
 /**
@@ -121,6 +148,55 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
    */
   const phase = useRef<ComposerState>("idle");
 
+  /**
+   * The conversation whose queue the send now in flight is watching.
+   *
+   * Set when a send starts rather than when its acknowledgement lands. The two
+   * are not the same instant: the engine can publish the queue entry and drain
+   * it again before the reply to the send that caused it arrives, and a watch
+   * opened at the acknowledgement would miss that whole episode, leaving the
+   * notice with nothing left that could withdraw it. Opening it at the send means
+   * every reading in between is one this notice gets to see.
+   *
+   * `null` means no send is being watched -- either none is in flight, or this
+   * host cannot name a conversation, in which case no count can ever be matched
+   * to it.
+   */
+  const watchIn = useRef<string | null>(null);
+
+  /**
+   * Whether the queued notice is the notice on screen right now.
+   *
+   * Kept apart from {@link watchIn} rather than encoded as "the id is null",
+   * because a notice in a conversation this host cannot name is a real notice:
+   * collapsing the two would make "no notice" and "a notice I cannot place" the
+   * same state, and the second is the one that must not be cleared by a count
+   * belonging to somebody else.
+   */
+  const noticeShows = useRef(false);
+
+  /**
+   * Whether this conversation's queue has been seen holding something.
+   *
+   * The notice is withdrawn on the queue *emptying*, not on it merely being
+   * empty. The two are different facts and only one is evidence: a zero read
+   * before the engine has published the entry the acknowledgement promised is a
+   * stale reading, not a statement that the message left. Waiting for a positive
+   * count first makes the transition a change the engine reported rather than an
+   * absence the page inferred.
+   */
+  const queueHeld = useRef(false);
+
+  /**
+   * Whether the queue has already been seen to hold and then empty for this send.
+   *
+   * Read once, at the acknowledgement. A queue that filled and drained while the
+   * send was still in flight has nothing left to wait for, so the notice is not
+   * raised for it at all: the sentence would be false the instant it appeared,
+   * and the page must not draw a line it already knows how to withdraw.
+   */
+  const queueSettled = useRef(false);
+
   /** Move the state and the ref together, so the two cannot disagree. */
   const enter = useCallback((next: ComposerState): void => {
     phase.current = next;
@@ -141,6 +217,10 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
 
       enter("sending");
       setError(null);
+      noticeShows.current = false;
+      watchIn.current = options.conversationId ?? null;
+      queueHeld.current = false;
+      queueSettled.current = false;
       setNotice(null);
       setFailedText(null);
 
@@ -159,6 +239,7 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
         // has already published a newer state, and the reply may not overwrite
         // it with the idle it started from.
         if (phase.current === "sending") enter("idle");
+        watchIn.current = null;
         setError(outcome.reason);
         setFailedText(text);
 
@@ -175,7 +256,17 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
       // the stop button and unlock the box while the turn is still running, and
       // the "queued" notice would claim the message is waiting while it runs.
       if (phase.current === "sending") {
-        if (outcome.kind === "queued") setNotice("queued");
+        if (outcome.kind === "queued") {
+          queueHeld.current = false;
+
+          // A queue that filled and drained while the reply was in flight has
+          // already ended this notice; raising it would be showing a line that is
+          // false at the instant it appears.
+          if (!queueSettled.current) {
+            noticeShows.current = true;
+            setNotice("queued");
+          }
+        }
         enter("idle");
       }
 
@@ -197,6 +288,9 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
 
     try {
       options.stop();
+      noticeShows.current = false;
+      watchIn.current = null;
+      queueHeld.current = false;
       setNotice("stopping");
     } catch (thrown: unknown) {
       setError(reasonOf(thrown));
@@ -205,6 +299,51 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
     }
   }, [options]);
 
+  /**
+   * Record the engine's queue count and withdraw the notice it falsifies.
+   *
+   * The sentence says the engine is holding this message. When the count for the
+   * conversation the send went to has been seen above zero and is now zero, the
+   * engine holds nothing there, so the sentence is false -- no matter how the
+   * message left, whether it started running, failed before its first token, or
+   * was dropped. That is why the queue is this notice's terminal: a failure block
+   * is content about one run, and the page holds no per-turn id that would say
+   * whose ending it is looking at, so clearing on one would also clear the notice
+   * of a message that is still waiting.
+   *
+   * Only the conversation the send went to is read. A page can be switched to
+   * another conversation while a notice is showing, and a count for the one now
+   * on screen is an answer about a queue this notice is not about; reading it
+   * would withdraw the notice on a change of subject, which is not an ending.
+   *
+   * A count of zero arriving before any positive one also leaves the notice
+   * alone, and so does a host that never supplies a count. An absence the page
+   * inferred is not a departure the engine reported, and a notice left standing
+   * is a stale line rather than a false statement about somebody else's turn.
+   */
+  const queueObserved = useCallback((conversationId: string | null, count: number): void => {
+    if (watchIn.current === null) return;
+    if (conversationId !== watchIn.current) return;
+
+    if (count > 0) {
+      queueHeld.current = true;
+      queueSettled.current = false;
+
+      return;
+    }
+
+    if (!queueHeld.current) return;
+
+    queueHeld.current = false;
+    queueSettled.current = true;
+
+    if (!noticeShows.current) return;
+
+    noticeShows.current = false;
+    watchIn.current = null;
+    setNotice((current) => (current === "queued" ? null : current));
+  }, []);
+
   return {
     state,
     error,
@@ -212,12 +351,19 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
     failedText,
     send,
     stop,
+    queueObserved,
     dismiss() {
       setError(null);
+      noticeShows.current = false;
+      watchIn.current = null;
+      queueHeld.current = false;
       setNotice(null);
       setFailedText(null);
     },
     turnStarted() {
+      noticeShows.current = false;
+      watchIn.current = null;
+      queueHeld.current = false;
       setNotice(null);
       // A new turn has not been asked to stop yet, whatever the last one did.
       askedToStop.current = false;
@@ -228,17 +374,24 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
       // decision below belongs to that same answer.
       const asked = askedToStop.current;
 
-      // The request expired with the turn. "stopping" says an abort was asked
-      // for and the answer may still arrive; once the turn has ended there is
-      // nothing left to arrive, and the composer's hint prefers a notice over
-      // the state -- so leaving the notice here kept the "still answering"
-      // sentence on screen over a turn that had stopped, and the "stopped"
-      // sentence the state owns could never be reached. Handing the hint back
-      // to the state is the fix, not a second sentence: `null` reaches the
-      // page's own wording for the state, which is the same fact.
+      // "stopping" expires with the turn: it says an abort was asked for and the
+      // answer may still arrive, and once the turn has ended there is nothing
+      // left to arrive. The composer's hint prefers a notice over the state -- so
+      // leaving the notice here kept the "still answering" sentence on screen
+      // over a turn that had stopped, and the "stopped" sentence the state owns
+      // could never be reached. Handing the hint back to the state is the fix,
+      // not a second sentence: `null` reaches the page's own wording for the
+      // state, which is the same fact.
       //
-      // Only the stop request is cleared. A queued or approval notice was not
-      // about this abort, and this transition never decided those.
+      // The "queued" notice is deliberately not cleared here, and neither is the
+      // approval wait. This transition is the end of a turn that grew text, and a
+      // queued notice is only showing because its turn never did -- it never
+      // started, or the engine dropped it. An ending seen here therefore
+      // describes some *other* turn, so withdrawing the notice on it is the
+      // cross-turn confusion this state machine exists to avoid. The notice has
+      // its own terminal, which is evidence about the queue it was raised for;
+      // the approval wait is the run's, and a caller can raise it while a turn is
+      // still open.
       if (asked) setNotice((current) => (current === "stopping" ? null : current));
 
       // Only a turn the reader actually asked to stop ends as "stopped". A turn
@@ -257,6 +410,9 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
       askedToStop.current = false;
     },
     awaitingApproval() {
+      noticeShows.current = false;
+      watchIn.current = null;
+      queueHeld.current = false;
       setNotice("awaiting-approval");
     },
   };
