@@ -23,6 +23,7 @@
 
 import type { ConversationSyncInput } from "../conversation.js";
 import type {
+  EmbeddingSpaceResetTarget,
   McpRemoteServer,
   McpServerWire,
   McpStdioServer,
@@ -31,6 +32,7 @@ import type {
   RecallDeviceSnapshot,
   RecallProfileRow,
   RecallScalarSettings,
+  SpaceResetFact,
   RecallStatusSnapshot,
   RecallVerdict,
   SettingsBuildRecallCorpusInput,
@@ -64,6 +66,8 @@ import type {
   SettingsPinRecallProfileOutput,
   SettingsRecallNowInput,
   SettingsRecallNowOutput,
+  SettingsResetRecallSpaceInput,
+  SettingsResetRecallSpaceOutput,
   SettingsSelectRecallProfileInput,
   SettingsSelectRecallProfileOutput,
   SettingsSetRecallConfigInput,
@@ -445,6 +449,96 @@ type VerdictMembers = Expect<
   Equal<RecallVerdict, "injected" | "no-match" | "suppressed" | "unavailable" | "failed">
 >;
 
+/* Vector-space reset ------------------------------------------------------- */
+
+/** The reset row is registered next to the passive dry run. */
+type ResetRowRegistered = Expect<
+  Equal<keyof SettingsIo["settings.resetRecallSpace"], "input" | "output">
+>;
+
+/**
+ * The body names a target, the model it may match, the destructive flag and the
+ * preview's space ids. `expected_spaces` is optional in the type because a
+ * preview omits it; the engine's parse boundary is what makes it required for a
+ * confirm, so the type mirrors the wire rather than inlining the guard.
+ */
+type ResetBodyKeys = Expect<
+  Equal<keyof SettingsResetRecallSpaceInput, "confirm" | "expected_spaces" | "model" | "target">
+>;
+
+/** A preview may omit the confirmed set; the wire type keeps it optional. */
+type ResetExpectedSpacesOptional = Expect<
+  Equal<SettingsResetRecallSpaceInput["expected_spaces"], readonly string[] | undefined>
+>;
+
+/** The ids are compared as a set, never used as a selector or a path. */
+type ResetExpectedSpacesAreIds = Expect<
+  Equal<NonNullable<SettingsResetRecallSpaceInput["expected_spaces"]>[number], string>
+>;
+
+type ResetTargetMembers = Expect<Equal<EmbeddingSpaceResetTarget, "all" | "current" | "model">>;
+
+/** Every reply field the preview and the destructive call share. */
+type ResetReplyKeys = Expect<
+  Equal<
+    keyof SettingsResetRecallSpaceOutput,
+    | "current_space_exists"
+    | "current_spaces"
+    | "error"
+    | "expected_spaces"
+    | "failed_space_ids"
+    | "failed_spaces"
+    | "matched"
+    | "nothing_deleted"
+    | "preview"
+    | "remaining_spaces"
+    | "removed_spaces"
+    | "requires_confirmation"
+    | "requires_rebuild"
+    | "success"
+  >
+>;
+
+/** The preview list is a list of facts, never a count. */
+type ResetMatchedIsFacts = Expect<
+  Equal<SettingsResetRecallSpaceOutput["matched"], readonly SpaceResetFact[]>
+>;
+
+type SpaceFactKeys = Expect<Equal<keyof SpaceResetFact, "model" | "space_id">>;
+
+type SpaceFactModelMayBeNull = Expect<Equal<SpaceResetFact["model"], string | null>>;
+
+/** An empty target is stated, so the destructive flag is always present. */
+type ResetNothingDeletedIsBoolean = Expect<
+  Equal<SettingsResetRecallSpaceOutput["nothing_deleted"], boolean>
+>;
+
+/** The confirmation hints exist only on the preview reply. */
+type ResetPreviewIsOptional = Expect<
+  Equal<SettingsResetRecallSpaceOutput["preview"], string | undefined>
+>;
+
+type ResetConfirmationIsOptional = Expect<
+  Equal<SettingsResetRecallSpaceOutput["requires_confirmation"], boolean | undefined>
+>;
+
+/**
+ * A target-changed refusal carries both id sets so the client can name what it
+ * confirmed and what the target addresses now, then preview again.
+ */
+type ResetTargetChangedCarriesBothSets = Expect<
+  Equal<SettingsResetRecallSpaceOutput["expected_spaces"], readonly string[] | undefined>
+>;
+
+type ResetTargetChangedCarriesCurrent = Expect<
+  Equal<SettingsResetRecallSpaceOutput["current_spaces"], readonly string[] | undefined>
+>;
+
+/** The reply's id lists are ids only, never facts or paths. */
+type ResetReplyIdsAreStrings = Expect<
+  Equal<NonNullable<SettingsResetRecallSpaceOutput["current_spaces"]>[number], string>
+>;
+
 /* Public capability aliases ------------------------------------------------ */
 
 /** The package's typed aliases resolve the new recall rows, not a placeholder. */
@@ -466,6 +560,10 @@ type CorpusOutputIsPublic = Expect<
 
 type McpSetInputIsPublic = Expect<
   Equal<CapabilityInput<"settings.mcpServersSet">, SettingsMcpServersSetInput>
+>;
+
+type ResetOutputIsPublic = Expect<
+  Equal<CapabilityOutput<"settings.resetRecallSpace">, SettingsResetRecallSpaceOutput>
 >;
 
 export type RecallIoContractTripwire =
@@ -535,4 +633,20 @@ export type RecallIoContractTripwire =
   | McpStdioKeys
   | McpRemoteKeys
   | CorpusOutputIsPublic
-  | McpSetInputIsPublic;
+  | McpSetInputIsPublic
+  | ResetRowRegistered
+  | ResetBodyKeys
+  | ResetTargetMembers
+  | ResetReplyKeys
+  | ResetMatchedIsFacts
+  | SpaceFactKeys
+  | SpaceFactModelMayBeNull
+  | ResetNothingDeletedIsBoolean
+  | ResetPreviewIsOptional
+  | ResetConfirmationIsOptional
+  | ResetExpectedSpacesOptional
+  | ResetExpectedSpacesAreIds
+  | ResetTargetChangedCarriesBothSets
+  | ResetTargetChangedCarriesCurrent
+  | ResetReplyIdsAreStrings
+  | ResetOutputIsPublic;

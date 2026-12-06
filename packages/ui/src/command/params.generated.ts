@@ -321,6 +321,12 @@ export const COMMAND_PARAMS = {
     { name: "query", kind: "string", required: true },
     { name: "timeout_ms", kind: "number", required: false },
   ],
+  "settings.resetRecallSpace": [
+    { name: "confirm", kind: "boolean", required: false },
+    { name: "expected_spaces", kind: "list", required: false },
+    { name: "model", kind: "string", required: false },
+    { name: "target", kind: "value", required: true },
+  ],
   "settings.selectRecallProfile": [
     { name: "index", kind: "number", required: false },
     { name: "space_id", kind: "string", required: false },

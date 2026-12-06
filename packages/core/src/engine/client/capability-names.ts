@@ -9,7 +9,7 @@
  * not contain a wire id literal. Nothing below names one.
  * Every row is projected from `@haruyuki/protocol`, whose generated artifact
  * (`contract/command-map.generated.ts`) is the frozen definition of the
- * 122-capability table and already carries `satisfies Record<CapabilityName, ...>`
+ * 123-capability table and already carries `satisfies Record<CapabilityName, ...>`
  * on both of its records. A capability name is what business code writes: names
  * are the stable spelling, wire ids are the engine's spelling, and they stop at
  * this boundary.
@@ -240,7 +240,7 @@ function compareNames(a: CapabilityName, b: CapabilityName): number {
  * Every capability name, sorted.
  *
  * Derived from the generated table rather than typed out: a hand-written list of
- * 122 entries would drift, and the drift would be invisible because the type
+ * 123 entries would drift, and the drift would be invisible because the type
  * system cannot count union members.
  */
 export const CAPABILITY_NAMES: readonly CapabilityName[] = Object.freeze(
@@ -322,6 +322,9 @@ export const SETTINGS_ROUTE_CAPABILITIES: ReadonlySet<CapabilityName> = new Set<
   "settings.mcpServersSet",
   "settings.pinRecallProfile",
   "settings.recallNow",
+  // Deleting stored spaces is a destructive settings action: the preview/confirm
+  // pair belongs to the settings route, not the generic channel.
+  "settings.resetRecallSpace",
   "settings.selectRecallProfile",
   "settings.setRecallConfig",
   "settings.setRecallSettings",
@@ -474,7 +477,7 @@ export const CAPABILITIES: Readonly<Record<CapabilityName, CapabilityEntry>> = b
  * the host) and has to be validated before it is trusted.
  *
  * @param text candidate spelling
- * @returns `true` when `text` is one of the 122 capability names
+ * @returns `true` when `text` is one of the 123 capability names
  */
 export function isCapabilityName(text: string): text is CapabilityName {
   return CAPABILITY_NAME_SET.has(text);

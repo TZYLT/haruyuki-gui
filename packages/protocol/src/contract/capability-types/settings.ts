@@ -35,6 +35,11 @@
  * presentation rule rather than a wire one.
  */
 
+import type { SettingsMcpRows } from "./settings-mcp.js";
+import type {
+  SettingsBuildRecallCorpusInput,
+  SettingsBuildRecallCorpusOutput,
+} from "./settings-recall-corpus.js";
 import type {
   ExperimentId,
   ExperimentSnapshot,
@@ -43,6 +48,23 @@ import type {
   ReflectionSettingsSnapshot,
   ReflectionTriggerMode,
 } from "./engine-domain.js";
+
+export type {
+  RecallBuildFailure,
+  RecallBuildSummary,
+  SettingsBuildRecallCorpusInput,
+  SettingsBuildRecallCorpusOutput,
+} from "./settings-recall-corpus.js";
+export type {
+  McpRemoteServer,
+  McpServerWire,
+  McpStdioServer,
+  McpTransportWire,
+  SettingsMcpServersGetInput,
+  SettingsMcpServersGetOutput,
+  SettingsMcpServersSetInput,
+  SettingsMcpServersSetOutput,
+} from "./settings-mcp.js";
 
 export type SettingsGetExperimentsInput = Record<never, never>;
 
@@ -761,120 +783,82 @@ export interface SettingsSetDreamOutput {
   readonly error?: string;
 }
 
-/** One conversation whose transcript sidecar could not be written. */
-export interface RecallBuildFailure {
-  /** The conversation directory name, which is its store key. */
-  readonly conversationKey: string;
-  /** The reason the sidecar could not be written. */
-  readonly reason: string;
+/** Which stored space(s) the reset row deletes. */
+export type EmbeddingSpaceResetTarget = "current" | "model" | "all";
+
+/** One stored space named in the reset reply. */
+export interface SpaceResetFact {
+  /** Space directory name; the same identity the profile list rows carry. */
+  readonly space_id: string;
+  /** Model id recorded by the space, or `null` when it could not be read. */
+  readonly model: string | null;
+}
+
+export interface SettingsResetRecallSpaceInput {
+  /**
+   * `current` is the space the current settings address, `model` matches the
+   * model id the index recorded, and `all` is every space stored for the agent.
+   */
+  readonly target: EmbeddingSpaceResetTarget;
+  /** Required when `target` is `model` and refused otherwise. */
+  readonly model?: string;
+  /**
+   * The destructive call needs this; absent or `false` asks for the preview,
+   * which resolves the target and deletes nothing.
+   */
+  readonly confirm?: boolean;
+  /**
+   * The space ids the preview returned, for the confirm that answers it.
+   *
+   * Required when `confirm` is true: the parse boundary refuses a confirm without
+   * them. The ids are compared as a set and never used as a selector or joined
+   * into a path; the engine recomputes the target's set immediately before
+   * deleting, and a set that changed in between refuses the whole call with
+   * `embedding_space_reset_target_changed` and nothing deleted.
+   */
+  readonly expected_spaces?: readonly string[];
 }
 
 /**
- * The counters one lexical corpus build reports back.
+ * The spaces the target addressed and what the call did with them.
  *
- * A failed directory is not a skipped one: `skipped` means there was no
- * transcript to index, `failures` means there was one and it could not be
- * indexed. Only the second is a defect a client should surface as such.
+ * `nothing_deleted` states an empty or unmatched target instead of reporting a
+ * successful deletion of nothing, and `requires_rebuild` marks the case where the
+ * space the current settings address was removed, so a build is needed to
+ * restore it.
  */
-export interface RecallBuildSummary {
-  /** Conversations with a transcript in scope. */
-  readonly conversations: number;
-  /** Sidecars written or rewritten. */
-  readonly indexed: number;
-  /** Index records written across those sidecars. */
-  readonly records: number;
-  /** Conversations skipped because they have no transcript to index. */
-  readonly skipped: number;
-  /** Conversations whose sidecar could not be written. */
-  readonly failures: readonly RecallBuildFailure[];
-  /** Wall-clock duration of the pass. */
-  readonly elapsedMs: number;
-  /**
-   * The budget ran out before every directory in scope was visited, so the
-   * counters describe the visited slice only. The build is not rolled back and
-   * calling it again re-ingests every conversation.
-   */
-  readonly timedOut: boolean;
-}
-
-export interface SettingsBuildRecallCorpusInput {
-  /**
-   * Wall-clock budget for the whole pass, in ms. `0` or omitted means no budget;
-   * the budget stops between conversations, so a timed-out pass has always
-   * finished the conversation it was on.
-   */
-  readonly timeout_ms?: number;
-}
-
-export interface SettingsBuildRecallCorpusOutput {
+export interface SettingsResetRecallSpaceOutput {
   readonly success: boolean;
+  /** Every space the target addressed before the call (the preview list). */
+  readonly matched: readonly SpaceResetFact[];
+  /** Spaces this call removed; zero for a preview and for an empty target. */
+  readonly removed_spaces: number;
+  /** Space ids that could not be fully removed; a retry finishes the cleanup. */
+  readonly failed_spaces: number;
+  readonly failed_space_ids: readonly string[];
+  readonly nothing_deleted: boolean;
+  /** Spaces still stored for this agent after the call. */
+  readonly remaining_spaces: number;
+  readonly current_space_exists: boolean;
+  readonly requires_rebuild: boolean;
   /**
-   * `null` only when the engine has no local store or the read threw. A pass
-   * that indexed nothing still answers a summary, because "nothing to index yet"
-   * is a result rather than an error.
+   * Confirm only, on a target-changed refusal: the ids this call confirmed.
+   * Sorted, deduplicated, ids only.
    */
-  readonly summary: RecallBuildSummary | null;
+  readonly expected_spaces?: readonly string[];
+  /**
+   * Confirm only, on a target-changed refusal: the ids the target addresses now.
+   * Sorted, deduplicated, ids only; the client previews again against these.
+   */
+  readonly current_spaces?: readonly string[];
+  /** Preview only: the destructive call needs `confirm: true` to proceed. */
+  readonly requires_confirmation?: boolean;
+  /** Preview only: what a confirmed call would delete, in human words. */
+  readonly preview?: string;
   readonly error?: string;
 }
 
-/** The three transports the engine connects an MCP server over. */
-export type McpTransportWire = "stdio" | "http" | "sse";
-
-/** A server launched as a child process. */
-export interface McpStdioServer {
-  /** Unique within one agent's list; this is what the manager keys on. */
-  readonly name: string;
-  readonly transport: "stdio";
-  readonly command: string;
-  readonly args?: readonly string[];
-  /** Environment added to the child; values are returned as stored. */
-  readonly env?: Readonly<Record<string, string>>;
-  readonly cwd?: string;
-}
-
-/** A server reached over HTTP or SSE. */
-export interface McpRemoteServer {
-  readonly name: string;
-  readonly transport: "http" | "sse";
-  readonly url: string;
-  /** Request headers; values are returned as stored. */
-  readonly headers?: Readonly<Record<string, string>>;
-}
-
-export type McpServerWire = McpStdioServer | McpRemoteServer;
-
-export type SettingsMcpServersGetInput = Record<never, never>;
-
-/**
- * The stored list, oldest entry first (its stored order). `servers` is always
- * present: an agent with none configured is `success: true, servers: []`.
- */
-export interface SettingsMcpServersGetOutput {
-  readonly success: boolean;
-  readonly servers: readonly McpServerWire[];
-  readonly error?: string;
-}
-
-export interface SettingsMcpServersSetInput {
-  /**
-   * The whole list, not a merge: the engine's store has no per-entry identity,
-   * so a client edits the list it read and sends it back in full.
-   */
-  readonly servers: readonly McpServerWire[];
-}
-
-/**
- * The list as stored after the write, answered from the store rather than echoed
- * from the request. A rejected list is `success: false` with the previous list
- * and an `error`, and nothing is written in that case.
- */
-export interface SettingsMcpServersSetOutput {
-  readonly success: boolean;
-  readonly servers: readonly McpServerWire[];
-  readonly error?: string;
-}
-
-export interface SettingsIo {
+interface SettingsCoreRows {
   readonly "settings.buildRecall": {
     readonly input: SettingsBuildRecallInput;
     readonly output: SettingsBuildRecallOutput;
@@ -943,14 +927,6 @@ export interface SettingsIo {
     readonly input: SettingsListRecallProfilesInput;
     readonly output: SettingsListRecallProfilesOutput;
   };
-  readonly "settings.mcpServersGet": {
-    readonly input: SettingsMcpServersGetInput;
-    readonly output: SettingsMcpServersGetOutput;
-  };
-  readonly "settings.mcpServersSet": {
-    readonly input: SettingsMcpServersSetInput;
-    readonly output: SettingsMcpServersSetOutput;
-  };
   readonly "settings.pinRecallProfile": {
     readonly input: SettingsPinRecallProfileInput;
     readonly output: SettingsPinRecallProfileOutput;
@@ -958,6 +934,10 @@ export interface SettingsIo {
   readonly "settings.recallNow": {
     readonly input: SettingsRecallNowInput;
     readonly output: SettingsRecallNowOutput;
+  };
+  readonly "settings.resetRecallSpace": {
+    readonly input: SettingsResetRecallSpaceInput;
+    readonly output: SettingsResetRecallSpaceOutput;
   };
   readonly "settings.selectRecallProfile": {
     readonly input: SettingsSelectRecallProfileInput;
@@ -988,3 +968,6 @@ export interface SettingsIo {
     readonly output: SettingsTestRecallDeviceOutput;
   };
 }
+
+/** The settings family: the core rows plus the MCP server rows. */
+export interface SettingsIo extends SettingsCoreRows, SettingsMcpRows {}

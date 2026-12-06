@@ -1,4 +1,4 @@
-# Wire command ids pinned for engine 0.7.0 @ 640e826b (human checklist).
+# Wire command ids pinned for engine 0.7.0 @ 0c285fd4 (human checklist).
 # Regenerate only when the pinned engine changes; every id must stay in snapshot.json.
 # One id per line, lexicographic order.
 abort_message
@@ -80,6 +80,7 @@ embedding_profile_delete
 embedding_profile_pin
 embedding_profile_select
 embedding_profiles_list
+embedding_space_reset
 embedding_status
 enable_memfs
 execute_command

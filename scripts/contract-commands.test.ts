@@ -2,8 +2,8 @@
  * Command extraction tests for the pinned engine union.
  *
  * The locked facts are asserted against the real read-only engine mirror at
- * `_research/haruyuki` (v0.7.0 @ 640e826b): `WsProtocolCommand` has 138 members,
- * recursive union expansion yields 147 wire commands, `cron_*` accounts for ten
+ * `_research/haruyuki` (v0.7.0 @ 0c285fd4): `WsProtocolCommand` has 139 members,
+ * recursive union expansion yields 148 wire commands, `cron_*` accounts for ten
  * of them and `file_ops` is bidirectional. A missing mirror skips those suites
  * instead of failing: the mirror is not committed and a clean clone must stay
  * green.
@@ -66,10 +66,10 @@ beforeAll(() => {
 });
 
 describeWithEngine("extract-commands.mjs: union counts on the pinned engine source", () => {
-  it("reads 138 union members and expands them to 147 wire commands", () => {
-    expect(extracted.counts.unionMembers).toBe(138);
-    expect(extracted.counts.wireCommands).toBe(147);
-    expect(extracted.commands).toHaveLength(147);
+  it("reads 139 union members and expands them to 148 wire commands", () => {
+    expect(extracted.counts.unionMembers).toBe(139);
+    expect(extracted.counts.wireCommands).toBe(148);
+    expect(extracted.commands).toHaveLength(148);
     expect(extracted.union).toEqual({
       name: COMMAND_UNION,
       file: PROTOCOL_V2,
@@ -99,7 +99,7 @@ describeWithEngine("extract-commands.mjs: union counts on the pinned engine sour
       (/** @type {object} */ command) => command.wire === "file_ops",
     );
 
-    expect(new Set(wires).size).toBe(147);
+    expect(new Set(wires).size).toBe(148);
     expect(fileOps).toHaveLength(1);
     expect(fileOps[0].type).toBe("FileOpsCommand");
     expect(fileOps[0].direction).toEqual([C2S, S2C]);

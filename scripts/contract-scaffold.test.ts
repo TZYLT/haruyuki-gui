@@ -5,9 +5,9 @@
  * Two kinds of suite live here:
  *
  *   - engine-bound suites read the real read-only engine mirror at
- *     `_research/haruyuki` (v0.7.0 @ 640e826b), because the union member counts
- *     are locked facts, not fixture choices: `WsProtocolCommand` has 138 members
- *     and `WsProtocolMessage` has 150.
+ *     `_research/haruyuki` (v0.7.0 @ 0c285fd4), because the union member counts
+ *     are locked facts, not fixture choices: `WsProtocolCommand` has 139 members
+ *     and `WsProtocolMessage` has 151.
  *   - synthetic suites only use strings, the committed
  *     `fixtures/contract/mini-engine` tree or a temp copy of it.
  *
@@ -120,22 +120,22 @@ describeWithEngine("scan.mjs: union indexing on the pinned engine source", () =>
     expect(files.filter((file) => /\.(test|spec)\.ts$/.test(file))).toEqual([]);
   });
 
-  it("reads 138 members from WsProtocolCommand", () => {
+  it("reads 139 members from WsProtocolCommand", () => {
     const union = index.resolveUnion(COMMAND_UNION, PROTOCOL_V2);
 
     expect(union.ok, JSON.stringify(union)).toBe(true);
-    expect(union.members).toHaveLength(138);
+    expect(union.members).toHaveLength(139);
 
     const unresolved = union.members.filter((/** @type {object} */ member) => !member.ok);
 
     expect(unresolved, JSON.stringify(unresolved)).toHaveLength(0);
   });
 
-  it("reads 150 members from WsProtocolMessage", () => {
+  it("reads 151 members from WsProtocolMessage", () => {
     const union = index.resolveUnion(MESSAGE_UNION, PROTOCOL_V2);
 
     expect(union.ok, JSON.stringify(union)).toBe(true);
-    expect(union.members).toHaveLength(150);
+    expect(union.members).toHaveLength(151);
 
     const refs = union.members.map((/** @type {object} */ member) => member.ref);
 

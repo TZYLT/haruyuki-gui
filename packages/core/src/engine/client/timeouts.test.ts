@@ -8,7 +8,7 @@
  *   declared with `satisfies Record<CapabilityName, TimeoutFamily>`, so dropping
  *   a row or naming a capability that does not exist is a `tsc` error, not a red
  *   test. What the tests below add is the *runtime* half of the same claim: that
- *   the table partitions the 122 contract rows into four disjoint families with no
+ *   the table partitions the 123 contract rows into four disjoint families with no
  *   row counted twice and none left over - a property `satisfies` alone cannot
  *   express, because a family table can be total and still misclassify.
  * - **The numbers are checked twice, from two directions.** Every ceiling is
@@ -61,7 +61,7 @@ const CAPABILITIES_URL = new URL(
 const SOURCE_URL = new URL("./timeouts.ts", import.meta.url);
 
 /** The contract's advertised row count; a change here is a contract event. */
-const EXPECTED_TOTAL = 122;
+const EXPECTED_TOTAL = 123;
 
 /**
  * The intended size of each family.
@@ -71,13 +71,13 @@ const EXPECTED_TOTAL = 122;
  * from the table would agree with any split at all, including one that moved a
  * capability to the wrong family.
  *
- * `handshake` 1, `fast` 73, `normal` 42, `slow` 6 - derived from
+ * `handshake` 1, `fast` 73, `normal` 43, `slow` 6 - derived from
  * the per-domain reasoning in the module, then frozen.
  */
 const EXPECTED_FAMILY_COUNTS: Readonly<Record<TimeoutFamily, number>> = {
   handshake: 1,
   fast: 73,
-  normal: 42,
+  normal: 43,
   slow: 6,
 };
 
@@ -165,7 +165,7 @@ function findWireLeaks(source: string): string[] {
 /* completeness                                                        */
 
 describe("family table completeness", () => {
-  it("assigns a family to exactly the 122 contract capabilities", () => {
+  it("assigns a family to exactly the 123 contract capabilities", () => {
     // Red if: a row is added to CAPABILITY_TIMEOUT_FAMILY (extra key), removed
     // (missing key - also a tsc error, this is the runtime belt), or renamed.
     const assigned = Object.keys(CAPABILITY_TIMEOUT_FAMILY);
@@ -181,7 +181,7 @@ describe("family table completeness", () => {
     expect(totalFamilyCapabilityCount()).toBe(contract.length);
   });
 
-  it("partitions the 122 rows into four disjoint families", () => {
+  it("partitions the 123 rows into four disjoint families", () => {
     // Red if: a name is listed in two families (impossible while families are
     // values of a single-key record, so this also guards a future refactor to a
     // per-family list), or one is dropped from the union.
@@ -328,7 +328,7 @@ describe("the handshake family", () => {
 /* per-family counts                                                   */
 
 describe("per-family counts", () => {
-  it("counts 1 / 73 / 42 / 6", () => {
+  it("counts 1 / 73 / 43 / 6", () => {
     // Red if: any capability changes family - which is the whole risk of a
     // hand-written table, and the reason the counts are pinned as literals.
     const actual: Record<TimeoutFamily, number> = {
@@ -611,7 +611,7 @@ describe("consistency with the capability table", () => {
     }
   });
 
-  it("exposes the same 122 capability names the union promises", () => {
+  it("exposes the same 123 capability names the union promises", () => {
     // Compile-time anchor: if the protocol union gained a member, iterating it
     // here would reach a name the timeout table has no row for and `toContain`
     // would fail. The annotation makes the direction of that check explicit.

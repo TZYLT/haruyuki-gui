@@ -5,7 +5,7 @@
  * This file documents the four families and their default ceilings, how a ceiling
  * is re-measured, and the `timeoutMs` override with its 10x cap. The rule it
  * implements: **one exhaustive `Record<CapabilityName, TimeoutFamily>` aligned
- * with all 122 capability rows**, because a family table spread across `if`/`else`
+ * with all 123 capability rows**, because a family table spread across `if`/`else`
  * branches always ends up missing a capability, and a missing capability is not
  * a compile error there.
  * Here it is: {@link CAPABILITY_TIMEOUT_FAMILY} is written with `satisfies`, so
@@ -405,6 +405,12 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
    * a snapshot; `fast` is the honest fallback until it is measured, with a noted
    * risk if a caller overrides `timeout_ms` above the fast ceiling.
    *
+   * Deleting stored spaces (`settings.resetRecallSpace`) is the one settings row
+   * that removes a whole index on disk: a preview resolves the target quickly,
+   * but the confirmed call removes directories and cleans up, and there is no
+   * sample for it, so the family ceiling is `normal` - the same "delete stored
+   * spaces" class as the profile delete beside it.
+   *
    * The four dream rows answer by reading or rewriting the engine's own dream
    * files: a status read assembles the switch, the live run record and the last
    * run record; the settings read and the patch touch the resolved settings
@@ -442,6 +448,7 @@ export const CAPABILITY_TIMEOUT_FAMILY = {
   "settings.mcpServersSet": "normal",
   "settings.pinRecallProfile": "fast",
   "settings.recallNow": "fast",
+  "settings.resetRecallSpace": "normal",
   "settings.selectRecallProfile": "fast",
   "settings.setDream": "fast",
   "settings.setExperiment": "fast",

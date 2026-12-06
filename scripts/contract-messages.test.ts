@@ -3,8 +3,8 @@
  * inbound accepted set and the two-direction `file_ops` case.
  *
  * The locked counts are asserted against the real read-only engine mirror at
- * `_research/haruyuki` (v0.7.0 @ 640e826b), because 150 union members, 147
- * OR-chain items and 159 wire records are locked facts, not fixture choices. A
+ * `_research/haruyuki` (v0.7.0 @ 0c285fd4), because 151 union members, 148
+ * OR-chain items and 160 wire records are locked facts, not fixture choices. A
  * missing mirror skips those suites instead of failing: the mirror is not
  * committed and a clean clone must stay green.
  *
@@ -78,15 +78,15 @@ beforeAll(() => {
 });
 
 describeWithEngine("extract-messages: the WsProtocolMessage union", () => {
-  it("reads 150 union members and keeps every raw member reference", () => {
+  it("reads 151 union members and keeps every raw member reference", () => {
     expect(result.union.name).toBe(MESSAGE_UNION);
-    expect(result.counts.unionMembers).toBe(150);
-    expect(result.union.refs).toHaveLength(150);
+    expect(result.counts.unionMembers).toBe(151);
+    expect(result.union.refs).toHaveLength(151);
   });
 
-  it("reports the union home as protocol_v2.ts:2656", () => {
+  it("reports the union home as protocol_v2.ts:2657", () => {
     expect(result.union.file).toBe(PROTOCOL_TYPES_FILE);
-    expect(result.union.line).toBe(2656);
+    expect(result.union.line).toBe(2657);
   });
 
   it("keeps the namespace member forms in the member references", () => {
@@ -116,9 +116,9 @@ describeWithEngine("extract-messages: the WsProtocolMessage union", () => {
     expect(record.home).toBe("src/types/queue-update-protocol.ts:21");
   });
 
-  it("turns 150 members into 159 wire records by expanding the cron alias", () => {
-    expect(result.counts).toEqual({ unionMembers: 150, wireMessages: 159 });
-    expect(result.messages).toHaveLength(159);
+  it("turns 151 members into 160 wire records by expanding the cron alias", () => {
+    expect(result.counts).toEqual({ unionMembers: 151, wireMessages: 160 });
+    expect(result.messages).toHaveLength(160);
     expect(result.aliases).toHaveLength(1);
     expect(result.aliases[0]).toEqual({
       type: "CronProtocolResponseMessage",
@@ -279,17 +279,17 @@ describeWithEngine("extract-messages: the WsProtocolMessage union", () => {
 });
 
 describeWithEngine("extract-messages: the inbound accepted set", () => {
-  it("reads 147 OR-chain items out of parseServerMessage", () => {
+  it("reads 148 OR-chain items out of parseServerMessage", () => {
     expect(result.inbound.file).toBe(INBOUND_FILE);
     expect(result.inbound.function).toBe(INBOUND_FUNCTION);
-    expect(result.inbound.guardCount).toBe(147);
-    expect(result.inbound.items).toHaveLength(147);
+    expect(result.inbound.guardCount).toBe(148);
+    expect(result.inbound.items).toHaveLength(148);
   });
 
-  it("accepts 147 distinct wires, deduplicated and sorted", () => {
+  it("accepts 148 distinct wires, deduplicated and sorted", () => {
     const accepted = result.inbound.accepted;
 
-    expect(accepted).toHaveLength(147);
+    expect(accepted).toHaveLength(148);
     expect(accepted).toEqual([...accepted].sort());
     expect(new Set(accepted).size).toBe(accepted.length);
     expect(new Set(result.inbound.items.map((/** @type {object} */ item) => item.wire))).toEqual(
