@@ -97,6 +97,20 @@ function errorBlock(id: string, runId: string): Block {
   };
 }
 
+/** A finished line of prose, for the round that failed after writing. */
+function textBlock(id: string, runId: string, text: string): Block {
+  return {
+    id: `${id}:text:0`,
+    messageId: id,
+    runId,
+    role: "assistant",
+    type: "text",
+    text,
+    flavor: "markdown",
+    status: "complete",
+  };
+}
+
 /** A transport whose send is acknowledged but not yet started. */
 function queuedTransport(conversationId: string): ConversationTransport {
   return {
@@ -210,20 +224,79 @@ describe("a queued notice when its turn ends without text", () => {
     expect(screen.queryByText(SENTENCE)).toBeNull();
   });
 
-  it("survives an error block, which cannot be attributed to a turn", async () => {
+  it("survives an error block while the engine reports holding the message", async () => {
     const live = liveStore();
     const view = render(draw(live));
 
     await sendOneLine();
 
     // A turn that failed before its first token leaves an error block and no
-    // text. The page cannot tell which run that block belongs to, so it is not
-    // evidence that *this* send's turn ended -- and the queue still holds the
-    // message.
+    // text. The engine says it is still holding this message, so whatever that
+    // block belongs to, it is not the turn this send is waiting for.
     rerender(view, live, "conv-1", 1);
 
     act(() => {
       live.push([errorBlock("letta-msg-1", "local-run-1")]);
+    });
+
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+  });
+
+  it("is withdrawn when its own round fails on the provider before any text", async () => {
+    const live = liveStore();
+    const view = render(draw(live, "conv-1", 0));
+
+    await sendOneLine();
+
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+
+    // The engine acknowledged this message as queued and never reported holding
+    // it: the round started at once. Then the provider refused it, so the turn
+    // ended with one error block and no text. The sentence promised a round that
+    // is not coming, and the failure is the only thing that says so.
+    rerender(view, live, "conv-1", 0);
+
+    act(() => {
+      live.push([errorBlock("letta-msg-1", "local-run-1")]);
+    });
+
+    expect(screen.queryByText(SENTENCE)).toBeNull();
+  });
+
+  it("is not withdrawn by a round that wrote before it failed", async () => {
+    const live = liveStore();
+    const view = render(draw(live, "conv-1", 0));
+
+    await sendOneLine();
+
+    // The round wrote a line and only then failed. That is not a round that died
+    // before its first token, and its ending is not this notice's evidence.
+    act(() => {
+      live.push([textBlock("letta-msg-1", "local-run-1", "thinking out loud")]);
+    });
+
+    act(() => {
+      live.push([
+        textBlock("letta-msg-1", "local-run-1", "thinking out loud"),
+        errorBlock("letta-msg-1", "local-run-1"),
+      ]);
+    });
+
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+  });
+
+  it("is not withdrawn by a failure in a conversation the reader switched to", async () => {
+    const live = liveStore();
+    const view = render(draw(live, "conv-1", 0));
+
+    await sendOneLine();
+
+    // The reader leaves the conversation the notice is about. The failure that
+    // arrives belongs to the page now on screen, not to this notice's send.
+    rerender(view, live, "conv-2", 0);
+
+    act(() => {
+      live.push([errorBlock("letta-msg-2", "run-2")]);
     });
 
     expect(screen.getByText(SENTENCE)).toBeTruthy();

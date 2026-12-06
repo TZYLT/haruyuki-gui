@@ -67,6 +67,26 @@ export interface ComposerController {
    * avoid.
    */
   readonly queueObserved: (conversationId: string | null, count: number) => void;
+  /**
+   * The engine reported that the round this send started died before any text.
+   *
+   * The queued notice claims the engine is holding this message and this round is
+   * about to start. That claim has a second ending besides the queue emptying: the
+   * round the acknowledgement promised started at once and failed on the provider,
+   * leaving one error block and no text. The sentence is false then, and the
+   * failure is the only thing that says so.
+   *
+   * Named apart from a failed send on purpose: `send`'s failure is a message the
+   * engine never took, and this one is a round the engine took and then lost.
+   *
+   * Only this send's own round counts, and the caller cannot say which round an
+   * error block belongs to either. So this reads the two facts that can settle it:
+   * the conversation must be the one the notice belongs to, and the engine must
+   * never have reported holding the message. A message the engine reports holding
+   * has not started, so the failure is some other turn's; that send still ends on
+   * the queue emptying, as before.
+   */
+  readonly roundFailed: (conversationId: string | null) => void;
   /** The engine reported a run waiting on an approval it has no card for yet. */
   readonly awaitingApproval: () => void;
 }
@@ -197,6 +217,16 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
    */
   const queueSettled = useRef(false);
 
+  /**
+   * Whether this send's round has already been reported lost.
+   *
+   * Separate from the notice for the same reason {@link queueSettled} is: the
+   * acknowledgement and the failure are two frames with no order between them. A
+   * failure that lands first must still stop the notice from being raised, or the
+   * page would draw a promise about a round that ended before the promise existed.
+   */
+  const roundLost = useRef(false);
+
   /** Move the state and the ref together, so the two cannot disagree. */
   const enter = useCallback((next: ComposerState): void => {
     phase.current = next;
@@ -221,6 +251,7 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
       watchIn.current = options.conversationId ?? null;
       queueHeld.current = false;
       queueSettled.current = false;
+      roundLost.current = false;
       setNotice(null);
       setFailedText(null);
 
@@ -261,8 +292,10 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
 
           // A queue that filled and drained while the reply was in flight has
           // already ended this notice; raising it would be showing a line that is
-          // false at the instant it appears.
-          if (!queueSettled.current) {
+          // false at the instant it appears. A round already reported lost is the
+          // same case one frame earlier: the notice would promise a round that
+          // has ended.
+          if (!queueSettled.current && !roundLost.current) {
             noticeShows.current = true;
             setNotice("queued");
           }
@@ -291,6 +324,7 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
       noticeShows.current = false;
       watchIn.current = null;
       queueHeld.current = false;
+      roundLost.current = false;
       setNotice("stopping");
     } catch (thrown: unknown) {
       setError(reasonOf(thrown));
@@ -344,6 +378,44 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
     setNotice((current) => (current === "queued" ? null : current));
   }, []);
 
+  /**
+   * Withdraw the queued notice when its own round failed before any text.
+   *
+   * The failure blocks the page can see carry no turn identity, so this is the
+   * narrowest rule the evidence supports rather than a general "an error
+   * appeared" rule -- that one would withdraw the notice of a message the engine
+   * is still holding.
+   *
+   * Two facts narrow it. The conversation must be the one the notice belongs to:
+   * a page can be switched while a notice shows, and a failure in the page now on
+   * screen is a statement about another conversation's round. And the engine must
+   * never have reported holding this message: a message it reports holding has not
+   * started yet, so a round that ended in failure cannot be its own. A send whose
+   * message was seen queued keeps the queue as its only terminal, exactly as it
+   * had before.
+   *
+   * What is left is the case the sentence was wrong about: acknowledged `queued`,
+   * never reported held, and the round failed with no text. There is nothing the
+   * reader is still waiting for, so the line promising a round must go.
+   */
+  const roundFailed = useCallback((conversationId: string | null): void => {
+    if (watchIn.current === null) return;
+    if (conversationId !== watchIn.current) return;
+    if (queueHeld.current) return;
+
+    // Recorded before the notice check: the acknowledgement can land after the
+    // failure frame, because a frame is not queued behind the reply to the send
+    // that caused it. Without this the ack would raise a notice for a round that
+    // has already ended, and nothing would be left to withdraw it.
+    roundLost.current = true;
+
+    if (!noticeShows.current) return;
+
+    noticeShows.current = false;
+    watchIn.current = null;
+    setNotice((current) => (current === "queued" ? null : current));
+  }, []);
+
   return {
     state,
     error,
@@ -352,11 +424,13 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
     send,
     stop,
     queueObserved,
+    roundFailed,
     dismiss() {
       setError(null);
       noticeShows.current = false;
       watchIn.current = null;
       queueHeld.current = false;
+      roundLost.current = false;
       setNotice(null);
       setFailedText(null);
     },
@@ -364,6 +438,7 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
       noticeShows.current = false;
       watchIn.current = null;
       queueHeld.current = false;
+      roundLost.current = false;
       setNotice(null);
       // A new turn has not been asked to stop yet, whatever the last one did.
       askedToStop.current = false;
@@ -413,6 +488,7 @@ export function useComposerState(options: UseComposerStateOptions): ComposerCont
       noticeShows.current = false;
       watchIn.current = null;
       queueHeld.current = false;
+      roundLost.current = false;
       setNotice("awaiting-approval");
     },
   };

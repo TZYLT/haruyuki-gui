@@ -77,6 +77,7 @@ import {
 } from "../drafts/workspace-drafts.js";
 import { createScrollFollower, type ScrollFollower } from "../scroll-follow.js";
 import { mergeBlocks } from "./conversation-history-live.js";
+import { lostRound } from "./conversation-live-round.js";
 import { useComposerState, type ComposerController, type SendOutcome } from "../use-composer.js";
 import { useLiveFeed, type LiveFeedReading } from "../live-feed.js";
 import { unionOf } from "../live-commit-boundary.js";
@@ -917,6 +918,31 @@ export function useConversationLive(
 
     composer.queueObserved(conversationId, queuedCount);
   }, [composer, conversationId, queuedCount]);
+
+  // The notice's other ending: the round it promised ran and died before
+  // writing. The block names no send, so this reports the one fact it has -- a
+  // run that failed without producing text -- and the composer decides whether
+  // it is this notice's. Failures already on the page when it opened are seeded
+  // as reported rather than replayed: they predate the send that raised the
+  // notice, so they cannot be that send's round.
+  const reportedFailures = useRef<ReadonlySet<string> | null>(null);
+
+  useEffect(() => {
+    const blocks = live.blocks;
+    const known = reportedFailures.current;
+    const seen = new Set(known ?? []);
+
+    for (const block of blocks) {
+      if (block.type === "error") seen.add(block.id);
+    }
+
+    reportedFailures.current = seen;
+
+    if (known === null) return;
+    if (lostRound(blocks, known) === null) return;
+
+    composer.roundFailed(conversationId);
+  }, [composer, conversationId, live.blocks]);
 
   // Following the tail has to survive the arrival itself: the block list grows
   // after the reader asked for the bottom, and a follower told about the growth
