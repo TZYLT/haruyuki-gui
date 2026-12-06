@@ -60,6 +60,14 @@ init` asks the engine to initialize this agent's memory through its own `init`
   than as zero or false, and a write that could not be read back says it was not
   confirmed instead of claiming it took effect.
 
+- **The autostart receipt names the definition the system holds.** `/schedule
+autostart status` and the settings switch now quote the scheduled task's own
+  definition: which action it runs, which account it runs as, which period it
+  repeats and whether the definition is enabled. A value the definition does not
+  state is reported as unstated rather than filled in with a default, and a
+  same-named task running another launcher still says so while also naming the
+  account and period it was found with.
+
 ### Added
 
 - **Desktop autostart switch.** Settings offers a per-home autostart switch for
