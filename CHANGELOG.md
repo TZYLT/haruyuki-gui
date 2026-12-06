@@ -51,8 +51,8 @@ exists for it yet.
   manage their conversations in a native tree. Open a conversation in another
   editor group to read it beside the original. Window reload restores the
   conversation tabs, and the focused view edits the shared draft. Search, Schedule, Memory, Topics
-  and Dream open their own pages, which mount the shared page bodies and state
-  that their data is not connected yet, and those page tabs come back in their
+  and Dream open their own pages, which mount the shared page bodies and read
+  from the engine through the panel host, and those page tabs come back in their
   groups after a window reload.
 - **Desktop workspace.** Choose an agent in the top bar, then open its history
   or create a conversation in the sidebar. Use the sidebar handles to show or
@@ -165,6 +165,72 @@ exists for it yet.
 - **Live drafts across VS Code panels.** Two panels showing the same
   conversation mirror the focused panel's draft. An accepted send clears the
   draft, and a refused send preserves the text.
+
+- **The VS Code pages read from the engine.** The Search, Schedule, Memory,
+  Topics and Dream pages now read through the panel host instead of stating
+  that their data is not connected; a missing claim or a dropped link shows a
+  failure rather than an empty page, and a focused search result opens its
+  conversation at the message it names.
+- **Search states its scope.** The search page says in text what it is
+  searching: the current agent by default, or a set of agents the host
+  verified. A widening the host cannot verify is refused with its own sentence
+  instead of being attempted silently, and results are grouped by agent and
+  conversation.
+- **Schedule page: create a task and read its history.** One line of `add`
+  flags, which the grammar checks before anything is sent, creates a scheduled
+  task, and a task's own run history lists one entry per run with the outcome
+  the engine recorded.
+- **Memory page: reset behind a backup.** Replacing an agent's memory store
+  first copies the directory, Git history included, to a backup location and
+  reads it back. A backup that cannot be made or read back leaves the store
+  unchanged, and the page says which of the two happened rather than reporting
+  a reset it did not perform.
+- **Dream page: run on demand and clear the queue.** Start a Dream run within a
+  token budget the reader can leave to the agent's own, and clear every queued
+  note at once. A refused run and a budget the engine will not accept each say
+  so, and a clear reports how many notes it removed from the queue it re-read.
+- **Topic page: read one topic and export it.** Rebuild one topic's text from
+  its marker and write the complete text to a file the reader picks; the
+  preview says when it stopped at the byte budget while the export did not.
+- **Vector-index settings, and a reset that asks twice.** Settings now has a
+  vector-index section: the resolved configuration, the device, the stored
+  spaces and the index's six build keys, with the engine's new value read back
+  after a write. Resetting vector spaces first asks the engine for a preview
+  that lists every matched space, deletes nothing before the reader confirms,
+  and deletes exactly the set of ids that was confirmed; a set that changed in
+  between is refused as a whole, so nothing is deleted.
+- **MCP servers and hooks are editable on the settings page.** The agent's
+  stored MCP servers can be added, edited and removed, with stored values shown
+  or hidden, and the hooks configuration can be edited for the user, project
+  and project-local layers. A save reads the stored list back; a layer the host
+  cannot write is drawn read-only, and a host with no write verb says so
+  instead of drawing a control that does nothing.
+- **Recall words run from the composer in both shells.** `/recall` and
+  `/memory recall` answer `status`, `on`, `off`, `build` (the transcript index
+  passive search reads) and `config`, and `/recall embedding` answers its
+  switch, status, connection (weight and depth), stored spaces, build, six build
+  keys and device, with `--json` printing the engine's own structured answer.
+  Both shells run the same words and print the same refusals for the ones this
+  build does not run.
+- **The maintenance words reach their records.** `/maintenance feedback` builds
+  one masked report from recorded diagnostics and saves it to the local log;
+  `bg` lists the engine's background shells and offers the stop; `workflows`
+  lists the retained runs with their agents and token usage; `sessions` opens
+  the hidden records read-only.
+- **The usage section says what it is and what it is not.** It names the
+  engine's usage ledger as its source and the agent's cumulative ledger rows as
+  its dimension, says the ledger keeps no run id so no figure belongs to a run,
+  and states that a missing cost figure is not zero cost. A shell that cannot
+  read the ledger says the capability is missing instead of hiding the section.
+- **A conversation footer lists its workflow runs.** The conversation page
+  draws the runs the engine retains for it, with the retention window the
+  engine itself reported; when the engine lists none the footer says so, and a
+  run it no longer lists is named as such instead of disappearing silently.
+- **Engine system reminders are a display preference.** The reminder blocks the
+  engine injects are hidden by default; `/config system-reminders on` shows
+  them, `off` hides them and `status` reads the stored value. The engine
+  receives the reminders either way, so this changes what the window draws and
+  never what the agent sees.
 
 ### Changed
 
