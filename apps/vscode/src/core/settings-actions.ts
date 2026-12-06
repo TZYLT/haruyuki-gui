@@ -220,7 +220,15 @@ function modelEntry(model: ModelSummary): ModelEntry {
 
 /** Map one agent row. */
 function agentRow(agent: AgentSummary): AgentRow {
-  return { id: agent.id, name: agent.name === "" ? null : agent.name };
+  // The model handle travels with the name: it is the only place a reader learns
+  // which model an existing agent runs, and a provider connection does not
+  // change it. `null` is carried as `null` rather than dropped, so "the engine
+  // named no model" stays a reading and not an absent field.
+  return {
+    id: agent.id,
+    name: agent.name === "" ? null : agent.name,
+    model: agent.model,
+  };
 }
 
 /** Map a session reading into the page's shape. */

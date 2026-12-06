@@ -83,6 +83,37 @@ describe("the model catalogue after a connection changes", () => {
     expect(readAgents).toHaveBeenCalledTimes(1);
   });
 
+  it("draws the model a listed agent is configured with", async () => {
+    const readModels = vi.fn(async () => ok([listed] as readonly ModelEntry[]));
+    const readAgents = vi.fn(async () =>
+      ok([
+        { id: "agent-1", name: "Haru", model: "ollama/qwen3.5:9b-q4_K_M" },
+      ] as readonly AgentRow[]),
+    );
+
+    renderAgents(actions({ readModels, readAgents }));
+
+    // A stored provider connection does not change an existing agent's model.
+    // This row is where a reader can see that the listed agent still runs the
+    // local handle they chose earlier, instead of learning it from a failed
+    // turn whose error names a model they thought they had replaced.
+    const drawn = await screen.findByTestId("settings-main-agent-model-agent-1");
+
+    expect(drawn.textContent).toBe("ollama/qwen3.5:9b-q4_K_M");
+  });
+
+  it("draws no model line for an agent the engine reported without one", async () => {
+    const readModels = vi.fn(async () => ok([listed] as readonly ModelEntry[]));
+    const readAgents = vi.fn(async () =>
+      ok([{ id: "agent-2", name: "Haru", model: null }] as readonly AgentRow[]),
+    );
+
+    renderAgents(actions({ readModels, readAgents }));
+
+    expect(await screen.findByLabelText("Haru")).toBeDefined();
+    expect(screen.queryByTestId("settings-main-agent-model-agent-2")).toBeNull();
+  });
+
   it("drops a model answer that a newer read replaced", async () => {
     let resolveMount: ((value: Settled<readonly ModelEntry[]>) => void) | null = null;
 

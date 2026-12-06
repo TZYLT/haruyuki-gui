@@ -160,6 +160,20 @@ export interface AgentRow {
   readonly description?: string;
   /** The engine's agent id. */
   readonly id: string;
+  /**
+   * The model handle this agent is configured with, or `null`/absent when the
+   * engine named none.
+   *
+   * It is drawn beside the name because a stored provider connection does not
+   * change the model of an agent that already exists: the agent keeps the handle
+   * it was created with, and the model picker on this page only chooses the
+   * handle a *new* agent gets. Without this field the page cannot say which
+   * model a listed agent would run, so connecting a provider leaves a reader
+   * with no way to see that the conversation still uses the one they picked
+   * earlier. The value is copied from the engine's own record, never derived
+   * from the catalogue or from the provider that is connected.
+   */
+  readonly model?: string | null;
   /** The name it was created with, when the engine reports one. */
   readonly name: string | null;
 }

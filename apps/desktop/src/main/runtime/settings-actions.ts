@@ -648,6 +648,11 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
       const rows: AgentRow[] = result.value.map((agent) => ({
         id: agent.id,
         name: agent.name.trim() === "" ? null : agent.name,
+        // The engine's model handle, carried so the page can show which model a
+        // listed agent would run. A provider connection does not change it, and
+        // dropping it here is what left a reader unable to see that the session
+        // still used the local model they had picked earlier.
+        model: agent.model,
         ...(agent.description === undefined ? {} : { description: agent.description }),
       }));
 

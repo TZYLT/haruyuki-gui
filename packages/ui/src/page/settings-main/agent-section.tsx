@@ -277,6 +277,18 @@ export function AgentSection({
                 />{" "}
                 {row.name ?? row.id}
               </label>
+              {/* The handle, not a label: it is the engine's own name for the
+                  model, so a reader can compare it with the one connected
+                  provider. An agent that names no model draws nothing rather
+                  than a sentence claiming one. */}
+              {typeof row.model === "string" && row.model !== "" ? (
+                <span
+                  className="hz-settings-main__choice-handle"
+                  data-testid={`settings-main-agent-model-${row.id}`}
+                >
+                  {row.model}
+                </span>
+              ) : null}
             </li>
           ))}
         </ul>
