@@ -145,6 +145,16 @@ export interface ErrorBlock extends BlockBase {
   readonly message: string;
   readonly errorType: string | null;
   readonly detail: string | null;
+  /**
+   * What produced this block, when the engine said more than "an error".
+   *
+   * Absent on every ordinary error, so a reader that ignores it sees exactly what
+   * it saw before. Present when the engine's own account of the failure is the
+   * only thing that identifies it: a terminal loop error carries the turn's stop
+   * reason in {@link ErrorBlock.errorType}, and that is a word an ordinary error
+   * can share, so it cannot say where the block came from.
+   */
+  readonly source?: string;
 }
 
 /**

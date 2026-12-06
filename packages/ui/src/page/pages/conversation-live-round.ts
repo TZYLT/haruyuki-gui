@@ -22,6 +22,19 @@
  *   claim "this run wrote nothing" cannot be checked, and a guess is worse than
  *   silence.
  *
+ * The one block that answers without a run
+ *   A terminal loop error is the engine's own statement that the turn ended, and
+ *   it is self-certifying: nothing has to be inferred from a run comparison, so a
+ *   missing run id costs it nothing. The engine omits `run_id` exactly when the
+ *   turn died before the id was established -- the early failure this reading
+ *   exists for -- so requiring one would drop the case it was written to catch.
+ *
+ *   It is recognised by the marker the content model writes onto it, not by its
+ *   stop reason or its type: an ordinary error message can carry the same
+ *   `"error"` string, and treating those as terminal is the guess this module
+ *   refuses to make. A plain error block with no run id therefore stays silent,
+ *   and the marker is the only way in.
+ *
  * Why a block already seen is not news
  *   The live feed is a snapshot, not a stream of events: the same failure is in it
  *   on every render. Reporting it again would clear a notice raised later for
@@ -30,6 +43,30 @@
  */
 
 import type { Block } from "@haruyuki/protocol";
+
+/**
+ * The marker the content model writes on a terminal loop error block.
+ *
+ * Mirrors the value the content model exports, and cannot be imported from it: a
+ * page layer may only type-import from the core package, so the literal is
+ * repeated here and pinned by a test on both sides. Deliberately not "any error
+ * block": a marker that also matched ordinary errors would let a failure from
+ * somebody else's turn withdraw this send's notice.
+ *
+ * Carried on the block as `source` -- the field the protocol documents for
+ * provenance a stop reason cannot express.
+ */
+const TERMINAL_LOOP_ERROR_SOURCE = "terminal-loop-error";
+
+/**
+ * Whether one block is the engine's statement that a turn ended.
+ *
+ * @param block the block to read
+ * @returns whether the content model marked it a terminal loop error
+ */
+function isTerminalLoopError(block: Block): boolean {
+  return block.type === "error" && block.source === TERMINAL_LOOP_ERROR_SOURCE;
+}
 
 /**
  * Find an error block that is new to the caller and whose run wrote no text.
@@ -50,6 +87,12 @@ export function lostRound(blocks: readonly Block[], seen: ReadonlySet<string>): 
   for (const block of blocks) {
     if (block.type !== "error") continue;
     if (seen.has(block.id)) continue;
+
+    // The engine's own ending: it needs no run to be attributable, and it is the
+    // only account of why the turn stopped when the failure came before the run
+    // id existed.
+    if (isTerminalLoopError(block)) return block.id;
+
     if (block.runId === null) continue;
     if (wrote.has(block.runId)) continue;
 

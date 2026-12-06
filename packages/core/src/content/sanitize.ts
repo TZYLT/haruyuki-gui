@@ -33,6 +33,7 @@ import type {
   BlockBase,
   BlockId,
   ContentUpdate,
+  ErrorBlock,
   ImageSource,
   SummaryCompactionStats,
   SummaryTrimStats,
@@ -156,7 +157,8 @@ export function sanitizeBlock(block: Block): Block {
     }
     case "error": {
       const base = copyBase(block);
-      return {
+      const source = asTextOrNull(block.source);
+      const error: ErrorBlock = {
         id: base.id,
         messageId: base.messageId,
         runId: base.runId,
@@ -166,6 +168,11 @@ export function sanitizeBlock(block: Block): Block {
         errorType: asTextOrNull(block.errorType),
         detail: asTextOrNull(block.detail),
       };
+
+      // Spread only when present: an ordinary error must come out of here
+      // byte-identical to the block this layer produced before the field existed,
+      // so nothing downstream can start keying on `source: undefined`.
+      return source === null ? error : { ...error, source };
     }
     // A summary is a type this version knows, so it gets its own case rather
     // than falling through to the generic cleaner. The difference is not what

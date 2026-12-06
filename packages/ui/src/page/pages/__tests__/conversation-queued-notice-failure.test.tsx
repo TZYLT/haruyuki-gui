@@ -116,21 +116,24 @@ function errorBlock(id: string, runId: string): Block {
  * @param isTerminal whether the turn ended
  * @returns the blocks that model emits: one error block, or none
  */
-function loopErrorBlocks(message: string, isTerminal: boolean): readonly Block[] {
+function loopErrorBlocks(message: string, isTerminal: boolean, id = "m-loop"): readonly Block[] {
   // A non-terminal frame is the engine still trying, and the model makes no block
   // of it at all -- so there is nothing to draw.
   if (!isTerminal) return [];
 
   return [
     {
-      id: "m-loop:error:0",
-      messageId: "m-loop",
-      runId: "local-run-1",
+      id: `${id}:error:0`,
+      messageId: id,
+      // The real failing frame names no run: the engine writes `run_id` only when
+      // the id is already established, and this one died before it was.
+      runId: null,
       role: "system",
       type: "error",
       message,
       errorType: "error",
       detail: null,
+      source: "terminal-loop-error",
     },
   ];
 }
@@ -250,6 +253,92 @@ describe("a terminal loop error reaching the page", () => {
     // The reader can see why the turn ended, in the engine's own words.
     expect(screen.getByTestId("message-block-error").textContent).toContain(message);
     // And the sentence promising a round is gone: that round has ended.
+    expect(screen.queryByText(SENTENCE)).toBeNull();
+  });
+
+  it("does not withdraw a notice for a terminal loop error already on the page", async () => {
+    const live = liveStore();
+
+    // The page opens on a conversation that already carries an old failure: that
+    // error is history, and a notice raised afterwards is not its ending.
+    act(() => {
+      live.push(loopErrorBlocks("env: failed to run command './old.sh': Permission denied", true));
+    });
+
+    const view = render(draw(live, "conv-1", 0));
+
+    await sendOneLine();
+
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+
+    rerender(view, live, "conv-1", 0);
+
+    // Still there: the old block was seeded as reported before the send happened,
+    // so it is never news to this notice.
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+  });
+
+  it("does not withdraw a notice for a terminal loop error in another conversation", async () => {
+    const live = liveStore();
+    const view = render(draw(live, "conv-1", 0));
+
+    await sendOneLine();
+
+    // The reader leaves the conversation the notice is about, and that other
+    // conversation's turn ends. This send is still waiting for its own ending.
+    rerender(view, live, "conv-2", 0);
+
+    act(() => {
+      live.push(
+        loopErrorBlocks(
+          "env: failed to run command './theirs.sh': Permission denied",
+          true,
+          "m-theirs",
+        ),
+      );
+    });
+
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+  });
+
+  it("withdraws nothing for an unmarked error block with no run id", async () => {
+    const live = liveStore();
+    render(draw(live, "conv-1", 0));
+
+    await sendOneLine();
+
+    // An ordinary error that names no run: the marker is the only thing that may
+    // make such a block attributable, so an unmarked one is still left alone.
+    act(() => {
+      live.push([
+        {
+          id: "m-plain:error:0",
+          messageId: "m-plain",
+          runId: null,
+          role: "system",
+          type: "error",
+          message: "the provider rejected the request",
+          errorType: "error",
+          detail: null,
+        },
+      ]);
+    });
+
+    expect(screen.getByTestId("message-block-error")).toBeTruthy();
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+  });
+
+  it("is harmless when no notice is showing", async () => {
+    const live = liveStore();
+    render(draw(live, "conv-1", 0));
+
+    // Nothing was sent, so nothing promised a round. The ending is drawn and
+    // there is no notice for it to withdraw; nothing else may change.
+    act(() => {
+      live.push(loopErrorBlocks("env: failed to run command './x.sh': Permission denied", true));
+    });
+
+    expect(screen.getByTestId("message-block-error")).toBeTruthy();
     expect(screen.queryByText(SENTENCE)).toBeNull();
   });
 

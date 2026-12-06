@@ -677,6 +677,23 @@ function isTerminalLoopError(message: SourceMessage): boolean {
 }
 
 /**
+ * The source marker a terminal `loop_error` block carries.
+ *
+ * A terminal loop error names no run when the turn died before the engine
+ * established one, so neither the block's `run_id` nor its `stop_reason` can say
+ * what it is: an ordinary error message can carry the same type string. This
+ * field is written only by {@link terminalLoopErrorBlockOf}, so a reader that
+ * finds it knows the block came from a frame the engine marked terminal, with no
+ * inference involved.
+ */
+export const TERMINAL_LOOP_ERROR_SOURCE = "terminal-loop-error" as const;
+
+/** An error block the engine marked as a terminal loop error. */
+export type TerminalLoopErrorBlock = ErrorBlock & {
+  readonly source: typeof TERMINAL_LOOP_ERROR_SOURCE;
+};
+
+/**
  * The block for a terminal `loop_error`: the engine's own sentence, its stop
  * reason, and nothing invented.
  *
@@ -689,7 +706,7 @@ function isTerminalLoopError(message: SourceMessage): boolean {
  * @param message the frame's source message
  * @returns the error block
  */
-function terminalLoopErrorBlockOf(message: SourceMessage): ErrorBlock {
+function terminalLoopErrorBlockOf(message: SourceMessage): TerminalLoopErrorBlock {
   const body = recordOf(message.body) ?? {};
   const nested = recordOf(body.error) ?? {};
 
@@ -699,6 +716,10 @@ function terminalLoopErrorBlockOf(message: SourceMessage): ErrorBlock {
     runId: message.runId,
     role: message.role,
     type: "error",
+    // The marker is what makes this block answerable: a terminal loop error with
+    // no run id is still this turn's ending, and a reader needs to say so without
+    // guessing from a stop reason an error message could share.
+    source: TERMINAL_LOOP_ERROR_SOURCE,
     message: textOf(body.message) ?? textOf(nested.message) ?? "",
     errorType: textOf(body.stop_reason) ?? textOf(body.error_type) ?? textOf(nested.type),
     detail:
