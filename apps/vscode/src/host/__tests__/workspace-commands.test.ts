@@ -199,12 +199,33 @@ import {
   workspacePageEntries,
   type WorkspaceCommands,
   type WorkspaceConnectionFact,
+  type WorkspaceConversationScope,
   type WorkspaceConversationSeams,
   type WorkspaceCreationResult,
   type WorkspaceNormalOpenResult,
   type WorkspacePanelOpener,
   type WorkspaceReconnectResult,
 } from "../workspace-commands.js";
+
+/** The home every context-row case connects to. */
+const HOME = "/engine";
+const SELF: { home: string; agentId: string } = { home: HOME, agentId: "agent-1" };
+
+function contextHarness(scoped: (typeof SELF & { conversationId: string }) | null) {
+  const seams = {
+    create: async () => ({ kind: "unavailable" as const, reason: unavailable() }),
+    reconnect: async () => ({ kind: "connected" as const }),
+    ...(scoped === null
+      ? {}
+      : { normalOpen: async () => ({ kind: "opened" as const, target: scoped }) }),
+  };
+  return harness(
+    seams,
+    () => ({ home: HOME }),
+    undefined,
+    () => scoped,
+  );
+}
 
 /** A log that records codes and lines rather than writing a channel. */
 function recordingLog(): ShellLog & {
@@ -261,6 +282,7 @@ function harness(
   seams?: WorkspaceConversationSeams,
   connection?: () => WorkspaceConnectionFact | undefined,
   pages?: readonly WorkspaceSidebarPageEntry[],
+  recentConversation?: () => WorkspaceConversationScope | null,
 ): {
   readonly commands: WorkspaceCommands;
   readonly log: ReturnType<typeof recordingLog>;
@@ -291,6 +313,7 @@ function harness(
     ...(connection === undefined ? {} : { connection }),
     ...(seams === undefined ? {} : { conversations: seams }),
     ...(pages === undefined ? {} : { pages }),
+    ...(recentConversation === undefined ? {} : { recentConversation }),
   });
 
   return { commands, log, host, reasons };
@@ -436,6 +459,42 @@ describe("the workspace command surface", () => {
     expect(editor.picks).toHaveLength(0);
     expect(editor.panels).toHaveLength(1);
     expect(htmlOf()).toContain('data-page-id="context"');
+  });
+
+  it("opens the sidebar context row for the conversation already opened in this scope", async () => {
+    contextHarness({ ...SELF, conversationId: "conv-verified" });
+    await press(COMMAND_OPEN_CONVERSATION);
+    await press(COMMAND_OPEN_PAGE, "context");
+
+    expect(htmlOf(1)).toContain('data-page-id="context"');
+    expect(htmlOf(1)).toContain("conv-verified");
+  });
+
+  it("opens the context row cost-only when no conversation can be vouched for", async () => {
+    for (const scoped of [
+      null,
+      { ...SELF, home: "/elsewhere", conversationId: "conv-elsewhere" },
+    ]) {
+      const h = contextHarness(scoped);
+      await press(COMMAND_OPEN_PAGE, "context");
+
+      // No conversation is named, so no instance key that belongs to one is used.
+      expect(htmlOf()).toContain('data-page-id="context"');
+      expect(htmlOf()).not.toContain("conv-elsewhere");
+      expect(codes(h.log)).not.toContain("PANEL_CONTEXT_SCOPED");
+    }
+  });
+
+  it("keeps a conversation the command named instead of replacing it", async () => {
+    contextHarness({ ...SELF, conversationId: "conv-verified" });
+    const named = {
+      kind: "page.open",
+      pageId: "context",
+      params: { conversationId: "conv-named" },
+    };
+    await press(COMMAND_OPEN_PAGE, named);
+    expect(htmlOf()).toContain("conv-named");
+    expect(htmlOf()).not.toContain("conv-verified");
   });
 
   it("keeps the document params the caller sent", async () => {

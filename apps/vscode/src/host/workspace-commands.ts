@@ -278,6 +278,16 @@ export interface WorkspacePanelOpener {
   activeConversation?(): Readonly<Record<string, unknown>> | undefined;
 }
 
+/** One conversation this shell can vouch for, with the home it belongs to. */
+export interface WorkspaceConversationScope {
+  /** The engine home the panel was opened under. */
+  readonly home: string;
+  /** The engine owner. */
+  readonly agentId: string;
+  /** The conversation id inside that owner. */
+  readonly conversationId: string;
+}
+
 /** One conversation a command may open. */
 export interface WorkspaceConversationTarget {
   /** The engine home the row was read from, when the caller knows it. */
@@ -386,6 +396,8 @@ export interface WorkspaceCommandOptions {
   readonly unavailable?: (reason: UnavailableReason) => void;
   /** The entries this build offers; defaults to {@link workspacePageEntries}. */
   readonly pages?: readonly WorkspaceSidebarPageEntry[];
+  /** The recent conversation this window can vouch for, when there is one. */
+  readonly recentConversation?: () => WorkspaceConversationScope | null;
 }
 
 /** What the shell keeps from this module. */
@@ -573,6 +585,38 @@ export function createWorkspaceCommands(options: WorkspaceCommandOptions): Works
   }
 
   /**
+   * The params one page is opened with, with the context row's conversation.
+   *
+   * The context page reads a conversation without being handed one, so the row
+   * supplies the one the reader is looking at; with none vouched for the params
+   * name none and the page draws only what it can state without one. The home check
+   * lives here, not in the seam: another home, or no confirmed connection, would
+   * open the page under a conversation this window is not showing, and a command
+   * that named a conversation keeps it.
+   *
+   * @param pageId the page being opened
+   * @param params the params the caller supplied
+   * @returns the params to open with
+   */
+  function pageParamsOf(
+    pageId: PageId,
+    params: Readonly<Record<string, unknown>>,
+  ): Readonly<Record<string, unknown>> {
+    if (pageId !== CONTEXT_PAGE_DECLARATION.id) return params;
+    if (params["conversationId"] !== undefined) return params;
+
+    const scope = options.recentConversation?.();
+    const connection = options.connection?.();
+
+    if (scope === undefined || scope === null || connection === undefined) return params;
+    if (canonicalHomeKey(scope.home) !== canonicalHomeKey(connection.home)) return params;
+
+    log?.event("PANEL_CONTEXT_SCOPED", {});
+
+    return { ...params, agentId: scope.agentId, conversationId: scope.conversationId };
+  }
+
+  /**
    * Open one page through the late-bound opener.
    *
    * @param pageId the page to show
@@ -592,7 +636,7 @@ export function createWorkspaceCommands(options: WorkspaceCommandOptions): Works
     }
 
     try {
-      panel.openInstance(pageId, params);
+      panel.openInstance(pageId, pageParamsOf(pageId, params));
     } catch (error) {
       log?.failure("PANEL_OPEN_FAILED", error);
     }

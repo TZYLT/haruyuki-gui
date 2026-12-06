@@ -713,7 +713,11 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     openInstance: (pageId, params, column, home) => {
       if (home !== undefined && home !== controller.workspace.connection().home) return;
-      if (pageId === "context") {
+      // The page command already named the conversation it can vouch for, so this
+      // fills the pair in only for an opener that named none (the picker, a
+      // restored tab). Replacing a named pair would let a request for one
+      // conversation open another.
+      if (pageId === "context" && params["conversationId"] === undefined) {
         const focused = workspace.scopes.focused();
         if (focused !== null) {
           controller.open(
@@ -742,6 +746,11 @@ export function activate(context: vscode.ExtensionContext): void {
     locale: vscode.env.language,
     panel: () => panelOpener,
     connection: controller.workspace.connection,
+    // The context row names no conversation, so it reads the one this window can
+    // vouch for: `focused()` answers only when the connection and the selection
+    // name one home and one agent and the panel host confirms the pair. With none
+    // the page opens naming no conversation and states only the cost.
+    recentConversation: () => workspace.scopes.focused(),
     conversations: {
       normalOpen() {
         if (panelOpener === installedOpener) return workspace.normalOpen();

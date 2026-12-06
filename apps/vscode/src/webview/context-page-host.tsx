@@ -88,6 +88,7 @@ import {
   ContextPageProvider,
   FrameContextViewProvider,
   type ContextCompactionEntry,
+  type ContextConversation,
   type ContextPageInjection,
   type FrameContextViewChannel,
 } from "@haruyuki/ui";
@@ -361,10 +362,22 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
     };
   }, [props.openPage, pinned, shownConversationId, targetAgentId]);
 
+  /**
+   * Whether this tab was opened for a conversation it can name.
+   *
+   * The two arms are not "did a reading arrive" but "does this tab have a target":
+   * a tab the row opened without a trusted conversation names none, and the page
+   * then draws the agent-scoped cost alone instead of a sentence about a
+   * conversation that does not exist. A pinned tab keeps its conversation's own
+   * empty sentence even when the host has a cost figure to offer.
+   */
+  const conversation: ContextConversation = shownConversationId === null ? "none" : "named";
+
   const value = useMemo<ContextPageInjection>(
     () => ({
       reading: drawableReading,
       usage: usageReading,
+      conversation,
       compaction,
       // The page offers a retry only when the host has a verb to repeat. It has
       // one for a failed run, and it is the same re-subscribe the core's table
@@ -377,7 +390,7 @@ export function PanelContextReadingHost(props: PanelContextReadingHostProps): Re
         usageStore.refresh();
       },
     }),
-    [attributable, compaction, drawableReading, usageReading, views, usageStore],
+    [attributable, compaction, conversation, drawableReading, usageReading, views, usageStore],
   );
 
   return (

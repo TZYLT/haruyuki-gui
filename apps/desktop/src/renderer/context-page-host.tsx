@@ -92,6 +92,7 @@ import {
   contextPage as sharedContextPage,
   useFrameHost,
   type ContextCompactionEntry,
+  type ContextConversation,
   type ContextPageInjection,
   type ContextReading,
   type DockPageDefinition,
@@ -108,8 +109,10 @@ import { reportDiagnostic } from "./diagnostics.js";
 import { pinnedAgentOf, pinnedConversationOf } from "./page-pins.js";
 import { createUsageViewStore } from "./usage-view.js";
 import {
+  activeWorkspaceAgentId,
   runtimeConversationIdentity,
   subscribeConversationFrames,
+  subscribeLayout,
   subscribeRuntimeConversation,
 } from "./stores.js";
 
@@ -253,6 +256,25 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
     }),
   );
 
+  /**
+   * The agent whose cumulative usage and receipts this tab may draw; `null`
+   * hides that section rather than putting the window's agent under a
+   * conversation that may belong to somebody else. See {@link contextScopeOf}.
+   *
+   * A tab that names no conversation is the exception, and it is the reason this
+   * reads a second source: there is nothing to attribute a conversation's figures
+   * to, and the cost is the agent's own, so the window's keyed agent is the
+   * honest owner. That agent is the layout's, not a guess from a conversation id,
+   * which is what keeps this arm from becoming the attribution the rule above
+   * forbids.
+   */
+  const windowAgentId = useSyncExternalStore(
+    subscribeLayout,
+    () => activeWorkspaceAgentId(),
+    () => activeWorkspaceAgentId(),
+  );
+  const usageAgentId = scope.conversationId === null ? windowAgentId : scope.agentId;
+
   // Every frame the control channel answers with is offered to every reader; each
   // store keeps the ones that are its own selector. The directory store also
   // checks the instance id, so a frame addressed to another tab's subscription is
@@ -265,13 +287,6 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
       }),
     [store, agentDirectory],
   );
-
-  /**
-   * The agent whose cumulative usage and receipts this tab may draw; `null`
-   * hides that section rather than putting the window's agent under a
-   * conversation that may belong to somebody else. See {@link contextScopeOf}.
-   */
-  const usageAgentId = scope.agentId;
 
   /*
    * The compaction entry this tab may offer, or `null`.
@@ -358,10 +373,32 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
     () => usageStore.get(),
   );
 
+  /**
+   * Whether this tab was opened for a conversation it can name.
+   *
+   * A tray click with no conversation the window can vouch for opens a tab that
+   * names none, and the page then draws the agent-scoped cost alone rather than a
+   * sentence about a conversation nobody selected. A tab that resolves a
+   * conversation keeps that conversation's own empty sentence.
+   */
+  const conversation: ContextConversation = scope.conversationId === null ? "none" : "named";
+
+  /**
+   * The reading this page may draw.
+   *
+   * With no conversation the store has nothing to watch and publishes
+   * "unavailable", which would tell the reader this shell supplies no context
+   * figures at all - false, and it would also hide the cost the tab can state. The
+   * honest arm is the empty one: there is no conversation whose figures to report,
+   * which is exactly what the page's conversation-less state says.
+   */
+  const drawableReading: ContextReading = conversation === "none" ? { status: "empty" } : reading;
+
   const value = useMemo<ContextPageInjection>(
     () => ({
-      reading,
+      reading: drawableReading,
       usage,
+      conversation,
       compaction,
       retry: () => {
         // One retry for both sections: the page has one button per error block,
@@ -372,7 +409,7 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
         usageStore.retry();
       },
     }),
-    [reading, usage, store, usageStore, compaction],
+    [compaction, conversation, drawableReading, usage, store, usageStore],
   );
 
   return <ContextPageProvider value={value}>{props.children}</ContextPageProvider>;

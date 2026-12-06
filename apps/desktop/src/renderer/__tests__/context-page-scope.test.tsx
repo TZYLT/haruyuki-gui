@@ -120,4 +120,11 @@ describe("the scope a context tab reads", () => {
     });
     expect(contextScopeOf(null, {})).toEqual({ agentId: null, conversationId: null });
   });
+
+  it("names no conversation for a tray tab the window can vouch for none of", () => {
+    // The tray row that opens this page names no conversation of its own. With no
+    // window pair there is nothing to read, and the page is handed the
+    // conversation-less arm rather than a conversation nobody selected.
+    expect(contextScopeOf(null, {}).conversationId).toBeNull();
+  });
 });
