@@ -219,11 +219,11 @@ describe("a recall ask through the panel channel", () => {
     const { chain, invocations } = chainOf([]);
 
     // A word outside the panel's declaration table never reaches a dispatcher:
-    // the hub's own help path is a tree spelling rather than a command, and a
-    // destructive word this build does not declare is refused for the same
-    // reason.
+    // the hub's own help path is a tree spelling rather than a command, and
+    // `search` belongs to the conversation page rather than this channel. The
+    // vector-index words the table does carry -- including the reset word the
+    // dispatcher answers -- are covered where that dispatcher is tested.
     expect(await displayOf(chain, "recall embedding", "build")).toBeNull();
-    expect(await displayOf(chain, "recall embedding reset")).toBeNull();
     expect(await displayOf(chain, "search")).toBeNull();
     expect(invocations).toHaveLength(0);
   });
