@@ -330,7 +330,7 @@ describe("a disagreement between the pick and the engine's reading", () => {
       isWriting: () => false,
     };
 
-    mount(model);
+    const first = mount(model);
 
     const trigger = await screen.findByTitle("Model & reasoning");
 
@@ -347,6 +347,17 @@ describe("a disagreement between the pick and the engine's reading", () => {
 
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     expect(trigger.textContent).toContain(BETA.label);
+
+    // Reopening the page must not bring the retired sentence back. The
+    // disagreement belonged to the mount that learned it, so a remount reads the
+    // engine again and draws no warning about a state that has passed.
+    first.unmount();
+    mount(model);
+
+    const reopened = await screen.findByTitle("Model & reasoning");
+
+    await waitFor(() => expect(reopened.textContent).toContain(BETA.handle));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("names the model the engine really holds when its answer disagrees", async () => {
