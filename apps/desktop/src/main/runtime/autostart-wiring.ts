@@ -44,12 +44,12 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 import type { AutostartRunner } from "@haruyuki/core/supervision";
 
 import { registerAutostartIpc, type AutostartIpcMain } from "./autostart-ipc.js";
-import { publishedDraftHome } from "./draft-home-runtime.js";
+import { publishedDraftHomePath } from "./draft-home-runtime.js";
 import { computeRuntimeLayout } from "./layout.js";
 import { createAutostartHost, type AutostartHost } from "../supervision/autostart-host.js";
 
@@ -126,6 +126,73 @@ function loadElectron(): typeof import("electron") {
 }
 
 /**
+ * The machine facts the host is built from, without Electron.
+ *
+ * Production fills them from the running application; a test fills them with a
+ * fake runner and this process's own `realpath`, so no case reaches Electron, a
+ * window or a registration.
+ */
+export interface DesktopAutostartFacts {
+  /** Injected `schtasks` runner. Only the production composition spawns. */
+  readonly runner: AutostartRunner;
+  /** Writes the encoded launcher; production creates its parent directory. */
+  readonly writeLauncher: (path: string, bytes: Uint8Array) => void;
+  /** The one platform with an implementation. */
+  readonly platform: NodeJS.Platform;
+  /** This shell's own data directory: launchers live under it, not in a home. */
+  readonly userDataDir: string;
+  /** Resolves junctions and short names. */
+  readonly resolveRealPath: (path: string) => string;
+  /** The Electron executable the launcher runs in Node mode. */
+  readonly electronExecutable: string;
+  /** The engine entry script inside the packaged application. */
+  readonly engineEntry: string;
+}
+
+/**
+ * The path this boundary may hand the autostart plan, or `null` when it has none.
+ *
+ * The plan derives a task name from a directory's real path, so the string it
+ * receives has to be a path. The published draft scope names its home by an
+ * opaque token, and a token is not a directory: the path is read from the record
+ * the scope was published with, and only for the activation that is published
+ * right now. A previous home, a previous activation of this home, or a runtime
+ * that was reset all answer `null` -- never the nearest path.
+ *
+ * @returns the absolute home path of the current activation, or `null`
+ */
+export function publishedHomePathForAutostart(): string | null {
+  const recorded = publishedDraftHomePath();
+
+  // Last guard at the composition boundary: whatever the record holds, only an
+  // absolute path may reach the plan's resolver.
+  return recorded !== null && isAbsolute(recorded) ? recorded : null;
+}
+
+/**
+ * Build the host over the shell's facts and the home it has actually published.
+ *
+ * The home the toggle is about is the one the runtime activated, and the only
+ * value this boundary may hand the plan is that home's recorded absolute path.
+ * When this process has no record for the scope currently published, the
+ * boundary reports no home -- the host's own "nothing is open" answer, with its
+ * explanation -- and registers nothing.
+ *
+ * @param facts the injected machine boundary and the installation's paths
+ * @returns the host the route asks
+ */
+export function createDesktopAutostartHost(facts: DesktopAutostartFacts): AutostartHost {
+  return createAutostartHost({
+    ...facts,
+    // An empty string is the host's own "nothing is open" answer, which it
+    // reports as an explanation rather than as an entry.
+    homeOf: () => publishedHomePathForAutostart() ?? "",
+    // See the module comment: this build persists no separate preference.
+    readEnabled: () => false,
+  });
+}
+
+/**
  * Build the host over this installation's facts.
  *
  * @returns the host the route asks
@@ -142,15 +209,9 @@ function desktopAutostartHost(): AutostartHost {
     logsDir: app.getPath("logs"),
   });
 
-  return createAutostartHost({
+  return createDesktopAutostartHost({
     runner: runSchtasks,
     writeLauncher,
-    // The home the runtime has activated is the home the toggle is about; an
-    // empty string is the host's own "nothing is open" answer, which it reports
-    // as an explanation rather than as an entry.
-    homeOf: () => publishedDraftHome()?.home ?? "",
-    // See the module comment: this build persists no separate preference.
-    readEnabled: () => false,
     platform: process.platform,
     userDataDir: userData,
     resolveRealPath: (path) => realpathSync.native(path),
