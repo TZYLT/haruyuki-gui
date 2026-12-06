@@ -53,6 +53,13 @@ init` asks the engine to initialize this agent's memory through its own `init`
   agent created afterwards is not implied to be included. A long agent list is no
   longer refused as an unreadable request.
 
+- **The sleep-time reflection record runs from the conversation.** A bare
+  `/memory config` reads the record the engine holds and prints its values; a word
+  that names a key and a value writes that one value and prints what the engine
+  read back. A value the record does not state is shown as not reported rather
+  than as zero or false, and a write that could not be read back says it was not
+  confirmed instead of claiming it took effect.
+
 ### Added
 
 - **Desktop autostart switch.** Settings offers a per-home autostart switch for
