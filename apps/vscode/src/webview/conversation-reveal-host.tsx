@@ -59,6 +59,7 @@ import {
   type ConversationRevealMessage,
 } from "../shared/conversation-reveal-messages.js";
 import { webviewApi } from "./bridge.js";
+import { withConversationWorkflowRuns } from "./conversation-workflow-runs.js";
 
 /** The attribute the shared reading layout puts on one message's turn. */
 const MESSAGE_TURN_ATTRIBUTE = "data-block-id";
@@ -343,11 +344,17 @@ export function ConversationReveal({ pair }: ConversationRevealProps): ReactElem
  * adds the one behaviour the panel owns and keeps the body unchanged, which is the
  * same shape the search page's container uses.
  *
+ * The body is the workflow-reading wrapper rather than the shared component
+ * directly: the strip's reading is a host-supplied prop, and this document is the
+ * layer that already stands between the frame and the shared page. Composing the
+ * two here is what keeps the registry's one registration line unchanged.
+ *
  * @param shared the shared page definition to wrap
  * @returns the definition whose component is the panel's conversation host
  */
 export function withConversationRevealHost(shared: PageDefinition): PageDefinition {
-  const Body = shared.component;
+  const Hosted = withConversationWorkflowRuns(shared);
+  const Body = Hosted.component;
 
   function ConversationRevealPage(props: PageProps): ReactElement {
     const pair = revealPairOf(props.params);
