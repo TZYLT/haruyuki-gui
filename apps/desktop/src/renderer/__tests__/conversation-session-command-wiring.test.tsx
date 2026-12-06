@@ -10,8 +10,11 @@
  *
  * The binding is checked with the shared key function, so the four facts the host
  * passed -- home, activation, owner, conversation -- are the ones the shared run
- * store will file a receipt under. A page that cannot name its owner is offered no
- * commands at all, which is the refusal the shared layer draws on its own.
+ * store will file a receipt under. A pane whose window resolved no owner is
+ * offered none of the commands that act on a conversation: every family that
+ * names a target is withheld, and the one word that survives is the window's own
+ * display preference, which names no agent because the window that stores it is
+ * the whole of its scope.
  */
 
 import { act, render, screen, waitFor } from "@testing-library/react";
@@ -34,6 +37,7 @@ import { BRIDGE_CHANNEL_NAMES } from "../../shared/bridge.js";
 import { publishClearSupport } from "../clear-support-store.js";
 import { desktopConversationPage } from "../conversation-page-host.js";
 import { ConversationTransportHost, type TransportBridge } from "../conversation-transport-host.js";
+import { SYSTEM_REMINDER_COMMAND_PATH } from "../system-reminder-command.js";
 import type { WorkspaceConversationCommandIo } from "../workspace-conversation-command-io.js";
 import type { SessionCommandPorts } from "../workspace-session-command-transport.js";
 import type { WorkspaceCreateOutcome } from "../workspace-session-commands.js";
@@ -228,11 +232,99 @@ describe("the commands a conversation page receives", () => {
     expect(opened).toEqual([{ agentId: OWNER, conversationId: "conversation-3" }]);
   });
 
-  it("offers no commands when the window resolved no owner", async () => {
+  it("offers no conversation commands when the window resolved no owner", async () => {
     const { ports } = harness();
     const sink = await mount({ ports, agentId: null });
 
-    expect(sink.commands).toBeUndefined();
+    // Every family that names an engine target is withheld. A command run against
+    // an owner this window never resolved would reach the engine, and file its
+    // receipt, under a target nobody confirmed -- which is the failure this case
+    // exists to prevent.
+    for (const path of [
+      "new",
+      "resume",
+      "session id",
+      "messages history",
+      "session rename",
+      "fork",
+      "doctor",
+    ]) {
+      expect(sink.commands?.supports(path) ?? false, path).toBe(false);
+    }
+
+    // The slot is present, and its key states the owner as *unknown* rather than
+    // borrowing one: the third part is the shared unnamed marker, which is a
+    // distinct binding and never a wildcard. Nothing here is the previous or a
+    // default owner's binding.
+    expect(sink.commands?.scopeKey).toBe(
+      conversationCommandScopeKey({
+        homeId: DRAFT_HOME.home,
+        connectionGeneration: String(DRAFT_HOME.generation),
+        agentId: null,
+        conversationId: CONVERSATION,
+      }),
+    );
+
+    // One word survives, and it is the window's own display preference: what the
+    // window draws needs no agent, so a pane is offered it before a conversation
+    // is chosen. It is the only path this ownerless slot answers.
+    expect(sink.commands?.supports(SYSTEM_REMINDER_COMMAND_PATH)).toBe(true);
+  });
+
+  it("reaches no engine verb when a command is pressed without an owner", async () => {
+    const base = harness();
+    // Every verb that would travel records its own press, so a command that
+    // escaped the withholding is caught even though it resolves.
+    const pressed: string[] = [];
+    const create = vi.fn(async (agentId: string) => {
+      pressed.push("create");
+
+      return base.ports.create(agentId);
+    });
+    const resume = vi.fn(async () => {
+      pressed.push("resume");
+
+      return base.ports.resume(null);
+    });
+    const readHistory = vi.fn(async () => {
+      pressed.push("readHistory");
+
+      return base.ports.readHistory({ agentId: OWNER, conversationId: CONVERSATION }, null);
+    });
+    const open = vi.fn((target: { agentId: string; conversationId: string }) => {
+      pressed.push("open");
+      base.ports.open(target);
+    });
+    const ports: SessionCommandPorts = {
+      ...base.ports,
+      create,
+      resume,
+      readHistory,
+      open,
+    };
+    const sink = await mount({ ports, agentId: null });
+
+    // `supports` is false for these, but a page may still ask: the slot must
+    // answer with a refusal rather than dispatch to a family for an owner the
+    // window never resolved.
+    for (const path of ["new", "resume", "session rename", "messages history"]) {
+      let reply: Awaited<ReturnType<NonNullable<typeof sink.commands>["run"]>> | undefined;
+
+      await act(async () => {
+        reply = await sink.commands?.run(path, "");
+      });
+
+      expect(reply, path).toEqual({ kind: "refused", reason: null });
+    }
+
+    expect(pressed).toEqual([]);
+    expect(create).not.toHaveBeenCalled();
+    expect(resume).not.toHaveBeenCalled();
+    expect(readHistory).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    expect(base.opened).toEqual([]);
+    // The window's own session action was never asked for a conversation.
+    expect(base.create).not.toHaveBeenCalled();
   });
 
   it("offers no session commands when the window has no session owner", async () => {
