@@ -32,9 +32,15 @@
  *
  * Starting, stopping and deleting a run are not built, and the engine offers no
  * command for them on this side of the wire. This module therefore exports no
- * verb: it selects a view, remembers what was listed under one conversation, and
- * states what it cannot say. A control added later belongs to whoever owns the
- * engine capability, not to this reading.
+ * verb for a run: it selects a view, remembers what was listed under one
+ * conversation, and states what it cannot say. A control added later belongs to
+ * whoever owns the engine capability, not to this reading.
+ *
+ * The one state this module does remember by an act is the reader's own dismissal,
+ * which never reaches a run: it is a set of ids this page stopped drawing, folded
+ * by {@link dismissWorkflowRun} and read back by
+ * {@link selectDismissedWorkflowRuns}. It lives here because being keyed by the
+ * conversation pair is a memory rule, and the rule has one home.
  */
 
 /** How many runs one reading may carry before it is refused as unusable. */
@@ -88,9 +94,9 @@ export interface WorkflowRunsScope {
  * that does not report them still makes a usable reading.
  *
  * `retentionMs` is the window the engine reported on the same answer: how long a
- * finished run stays listed before the registry drops it. An empty reading keeps
- * it because the window is what explains the empty list, and a reading that
- * carries no window draws no retention sentence rather than inventing one.
+ * finished run stays listed before the registry drops it. A reading keeps it
+ * whether or not it lists a run, because it is part of the answer; the strip no
+ * longer prints it, so it is decoded here and draws nothing on its own.
  */
 export interface WorkflowRunsReading extends WorkflowRunsScope {
   readonly home?: string | null;
@@ -379,10 +385,14 @@ export function rememberWorkflowRuns(
  * Whether the section has anything to draw at all.
  *
  * A view that is not this conversation's own answer draws nothing even when the
- * memory remembers a disappearance: the notice's sentence is a claim about what
- * the engine lists now, and without a current reading there is nothing that claim
- * could rest on. The memory survives that gap, so the next reading for this pair
- * says what happened.
+ * memory remembers a disappearance: the notice is a claim about what the engine
+ * lists now, and without a current reading there is nothing that claim could rest
+ * on. The memory survives that gap, so the next reading for this pair says what
+ * happened.
+ *
+ * A view that lists nothing and remembers no disappearance is the engine's silence
+ * and draws nothing either: the section has no empty-state line to draw, so "no
+ * runs" is reported by the same absence as "no answer yet".
  *
  * @param view the view being drawn
  * @param memory the memory after this view was folded in

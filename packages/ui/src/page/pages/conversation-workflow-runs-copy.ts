@@ -10,19 +10,18 @@
  * key-table gate reads it as the reference set -- and it resolves a host's
  * `copy` prop over the catalogue so a shell can replace any sentence it needs.
  *
- * ## Why the retention sentence is composed rather than stored
+ * ## Why the close control's name is composed rather than stored
  *
- * The engine states how long a finished run stays listed (`retention_ms`), and
- * the number is not a constant this page may assume: the reading carries it, and
- * a section that printed "five minutes" would be inventing a figure. The two
- * retention keys therefore take the count as an ICU argument, and the section
- * picks minutes or seconds by the same rule the read layer uses: whole minutes
- * when the window divides evenly, seconds otherwise.
+ * A row's close control needs an accessible name that says which run it closes --
+ * several rows can be on screen at once, and "Dismiss" alone would leave a
+ * screen-reader user with identically named buttons. The run is engine data, so
+ * the key declares it as an ICU argument and {@link workflowRunsDismissSentence}
+ * supplies it; no catalogue sentence reproduces a run's description.
  *
  * ## Why the values are plain strings
  *
- * A key's sentence is a fixed label, or a sentence whose data -- a count, a
- * window, the pair a run was read for -- is drawn in its own field or is the one
+ * A key's sentence is a fixed label, or a sentence whose data -- the run a control
+ * closes, the pair a row was read for -- is drawn in its own field or is the one
  * ICU argument the key declares. A translator never has to reproduce a number
  * this page formatted.
  *
