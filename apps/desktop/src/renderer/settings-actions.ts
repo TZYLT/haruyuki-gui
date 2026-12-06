@@ -115,8 +115,21 @@ function transportFailure<T>(phase: "read" | "save", error: unknown): Settled<T>
   };
 }
 
-/** Invoke one settings verb. */
-async function request<T>(
+/**
+ * Invoke one settings verb over the bridge.
+ *
+ * The claim this surface holds travels beside the action when it has one, which
+ * is the same rule every settings request follows: the main process verifies the
+ * claim and refuses one that no longer resolves to the pair it serves. A notice
+ * request addressed to another agent presents no claim, because that verb's own
+ * check answers for the agent it names.
+ *
+ * @param bridge the preload surface, or `undefined` when it did not load
+ * @param action the closed verb name
+ * @param body the verb's payload
+ * @returns the main process's answer, unread
+ */
+export async function invokeSettingsAction<T>(
   bridge: SettingsActionsBridge | undefined,
   action: SettingsActionName,
   body?: unknown,
@@ -136,6 +149,15 @@ async function request<T>(
       ? {}
       : { claim: claim.token }),
   })) as T;
+}
+
+/** Invoke one settings verb. */
+async function request<T>(
+  bridge: SettingsActionsBridge | undefined,
+  action: SettingsActionName,
+  body?: unknown,
+): Promise<T> {
+  return invokeSettingsAction<T>(bridge, action, body);
 }
 
 /** Wrap one settled verb so a rejected promise becomes the documented failure. */

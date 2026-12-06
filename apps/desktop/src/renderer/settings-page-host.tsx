@@ -61,6 +61,7 @@ import {
   type SettingsActionsBridge,
 } from "./settings-actions.js";
 import { EngineHomeSection } from "./settings-home-section.js";
+import { createMcpHooksActions } from "./settings-mcp-hooks-actions.js";
 import { shellBridge } from "./boot.js";
 import { claimPane, releasePane } from "./reload-command.js";
 import { useWorkspaceSelection } from "./workspace-selection.js";
@@ -166,6 +167,16 @@ export function SettingsPageHost(props: SettingsPageHostProps): ReactElement {
 
   const copy = useMemo(() => settingsCopyFor(createTranslator(props.locale)), [props.locale]);
 
+  // The MCP-server and hooks groups for the pair the page is drawing. Each verb
+  // stamps that pair and the connection generation, and the hooks group asks this
+  // window's own native modal before a save, so a cancelled question stores
+  // nothing. Before a pair is bound there is nothing to address, so both groups
+  // are absent and the page draws no route rather than one that can only fail.
+  const mcpHooks = useMemo(
+    () => createMcpHooksActions({ bridge, scope: target.scope, generation }),
+    [bridge, generation, target.scope],
+  );
+
   // The canonical home token the frame was rendered under. It is the same token
   // the main process serves, so the compaction section stamps its requests with
   // the home it is actually drawing; a null home means no engine is active and
@@ -189,6 +200,8 @@ export function SettingsPageHost(props: SettingsPageHostProps): ReactElement {
         ...(actions.experiments === undefined ? {} : { experiments: actions.experiments }),
         ...(actions.compaction === undefined ? {} : { compaction: actions.compaction }),
         embedding: actions.embedding,
+        ...(mcpHooks.mcpServers === undefined ? {} : { mcpServers: mcpHooks.mcpServers }),
+        ...(mcpHooks.hooks === undefined ? {} : { hooks: mcpHooks.hooks }),
         ...(props.autostart === undefined ? {} : { autostart: props.autostart }),
       },
       copy: copy.copy,
@@ -207,6 +220,7 @@ export function SettingsPageHost(props: SettingsPageHostProps): ReactElement {
       compactionHome,
       copy,
       generation,
+      mcpHooks,
       props.autostart,
       props.scope,
       target.scope,
