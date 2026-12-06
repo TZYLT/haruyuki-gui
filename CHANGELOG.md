@@ -282,6 +282,13 @@ exists for it yet.
   conversation settings page, and the same grouped context reading. A page is
   changed in one place instead of two drawings kept in step by hand.
 
+### Added
+
+- Open the Search page from the Desktop command palette with **Search
+  conversations**. The page opens as the focused tab with no conversation
+  pinned, and choosing the entry again focuses that tab instead of opening a
+  second one.
+
 ### Fixed
 
 - Commands typed in a pinned conversation act on that conversation. Rename,
