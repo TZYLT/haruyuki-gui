@@ -88,6 +88,14 @@ const KEY_TABLE_SOURCES = [
     shape: "values",
     tables: ["DREAM_MESSAGE_KEYS"],
   },
+  // The conversation footer's workflow-run strip: the section addresses every
+  // sentence through this array, so the keys reach the translator without a
+  // `t("...")` literal at each call site.
+  {
+    file: "packages/ui/src/page/pages/conversation-workflow-runs-copy.ts",
+    shape: "elements",
+    tables: ["WORKFLOW_RUNS_COPY_KEYS"],
+  },
 ];
 
 /**

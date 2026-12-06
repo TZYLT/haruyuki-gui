@@ -251,17 +251,26 @@ export type ConversationPageProps = PageProps<ConversationPageParams> & {
    */
   readonly queuedCount?: number;
   /**
-   * The workflow runs the engine reports for this conversation, as the host read
+   * The workflow runs the engine retains for this conversation, as the host read
    * them.
    *
-   * The engine publishes no workflow command and no workflow message: the only
-   * trace a shell can read is the `workflow` rows inside the device status
-   * payload, which the engine already filters to one `(agent, conversation)`
-   * pair. The host hands over that reading, and absent means it has not been
-   * answered yet -- the strip then draws nothing rather than claiming no run is
-   * going.
+   * The host reads the engine's retained-run list for the pair this page draws
+   * and hands the decoded reading over: each run's status, description and
+   * counters, plus the window a finished run stays listed for. Absent means the
+   * host has not been answered yet -- the strip then draws nothing rather than
+   * claiming no run is going. An empty reading is an answer, and the strip draws
+   * the engine's empty window instead of silence.
    */
   readonly workflowRuns?: WorkflowRunsReading | null;
+  /**
+   * The sentence a failed workflow-run read stated, when the read failed.
+   *
+   * The read layer keeps the engine's own words when it refused, and its own
+   * classified sentence otherwise. Absent means no failure to report; a page that
+   * passes the sentence draws it under the strip's heading instead of leaving a
+   * blank that a reader would take for "no runs".
+   */
+  readonly workflowRunsFailure?: string | null;
   /** The context reading the host pushed; absent when it has none. */
   readonly contextView?: Parameters<typeof contextChip>[0];
   /**
@@ -490,7 +499,8 @@ function ConversationPage(props: ConversationPageProps) {
     feed.blocks,
   );
 
-  const { pendingApprovals, onAnswerApproval, queuedCount, workflowRuns } = props;
+  const { pendingApprovals, onAnswerApproval, queuedCount, workflowRuns, workflowRunsFailure } =
+    props;
   const { subagents, topicBoundaries, onOpenTranscript, transcript } = props;
 
   /*
@@ -712,8 +722,12 @@ function ConversationPage(props: ConversationPageProps) {
       ? null
       : { agentId: contextAgentId, conversationId };
   const workflowStrip =
-    workflowRuns === undefined ? null : (
-      <ConversationWorkflowRuns reading={workflowRuns} conversation={workflowConversation} />
+    workflowRuns === undefined && workflowRunsFailure === undefined ? null : (
+      <ConversationWorkflowRuns
+        {...(workflowRuns === undefined ? {} : { reading: workflowRuns })}
+        conversation={workflowConversation}
+        {...(workflowRunsFailure === undefined ? {} : { failure: workflowRunsFailure })}
+      />
     );
 
   // The same facts go to the one pane every host draws. The values are one

@@ -1,32 +1,23 @@
 /**
- * The workflow runs one conversation is running, as this page may draw them.
+ * The workflow runs one conversation has run, as this page may draw them.
  *
- * ## What the engine actually reports at this pin
+ * ## What the reading is
  *
- * The frozen contract has no workflow wire command: the command list, the
- * capability table and the message list carry no workflow entry at all. A
- * workflow fact reaches a shell by exactly one route -- the device status
- * payload's `background_processes` array, whose rows name `kind: "workflow"`
- * and carry the engine's own progress counters. The engine builds that array
- * for one `(agent, conversation)` pair and filters the runs to that pair's own
- * `runtimeScope` before answering, so the attribution this page draws is the
- * engine's, not a guess over a merged stream.
+ * The host reads the engine's retained-run list for the one `(agent,
+ * conversation)` pair the page shows, and hands this module the decoded reading.
+ * It carries each run's id -- shared with the run's background-process entry --
+ * the engine's own status word and description, the times it reported, the
+ * counters it reported, and the window in which a finished run stays listed. The
+ * host owns the wire and the attribution; this module draws what reaches it and
+ * nothing else.
  *
- * The row shape here mirrors the projection the core reader already makes
- * (`packages/core/src/maintenance/background-processes.ts`): a process id, the
- * engine's status word, the start time, the engine's description, and the
- * counters the engine reported. The per-phase breakdown the engine holds is
- * deliberately not part of the core row and is therefore not part of this one:
- * a page may draw what reaches it and nothing else.
- *
- * ## Why no terminal state is ever drawn here
- *
- * Only running processes appear in that array. A run that finished leaves it,
- * and the engine keeps the finished run's own record only briefly -- about five
- * minutes -- before dropping it. So this page can never show a terminal state,
- * and it must not invent one: the status drawn on a row is the engine's own
- * word, and a run that disappears is reported as disappeared, with the reason
- * the page cannot say which ending it had.
+ * Unlike the device-status projection this reading replaces, the list is the
+ * engine's own registry, which keeps a finished run for that window before
+ * dropping it. A `completed` or `failed` row is therefore an ordinary reading and
+ * is drawn with the engine's status word, never mapped to a page label and never
+ * guessed from a disappearance. A run that leaves the list is reported as no
+ * longer listed, because the window cannot tell a finish from a stop, from an
+ * engine restart or from an aged-out record.
  *
  * ## Why the reading carries its own scope
  *
@@ -46,17 +37,6 @@
  * engine capability, not to this reading.
  */
 
-/**
- * How long the engine keeps a finished run's own record, in minutes.
- *
- * The engine's retention constant is five minutes for both the workflow
- * registry's finished entries and the background-process entries they share a
- * task id with. It is stated to the reader as the reason a finished run's
- * outcome cannot be read from this surface; it is not used to time anything
- * here.
- */
-export const FINISHED_RUN_RETENTION_MINUTES = 5;
-
 /** How many runs one reading may carry before it is refused as unusable. */
 export const WORKFLOW_RUNS_MAX_ROWS = 200;
 
@@ -73,11 +53,17 @@ export interface WorkflowRunProgress {
   readonly totalTokens: number;
 }
 
-/** One running workflow run, in the engine's own terms. */
+/** One retained workflow run, in the engine's own terms. */
 export interface ConversationWorkflowRun {
   /** The engine's `process_id`; the run's identity in every other surface. */
   readonly processId: string;
-  /** The engine's status word for this run, drawn verbatim and never mapped. */
+  /**
+   * The engine's status word for this run, drawn verbatim and never mapped.
+   *
+   * `running`, `completed` and `failed` all reach this page while the run is
+   * still listed, so a terminal word is drawn as the engine's fact rather than
+   * treated as an impossible state.
+   */
   readonly status: string;
   /** The engine's description of what the run is doing. */
   readonly description: string;
@@ -94,16 +80,23 @@ export interface WorkflowRunsScope {
 }
 
 /**
- * One reading of this conversation's running workflow runs.
+ * One reading of this conversation's retained workflow runs.
  *
  * `home` and `generation` are provenance, not filters: they say which home and
  * which connection generation produced the reading, which is what a reader needs
  * to tell two homes apart after a reconnect. They are optional because a shell
  * that does not report them still makes a usable reading.
+ *
+ * `retentionMs` is the window the engine reported on the same answer: how long a
+ * finished run stays listed before the registry drops it. An empty reading keeps
+ * it because the window is what explains the empty list, and a reading that
+ * carries no window draws no retention sentence rather than inventing one.
  */
 export interface WorkflowRunsReading extends WorkflowRunsScope {
   readonly home?: string | null;
   readonly generation?: number | null;
+  /** How long a finished run stays listed, in ms, as the engine reported it. */
+  readonly retentionMs?: number | null;
   readonly runs: readonly ConversationWorkflowRun[];
 }
 

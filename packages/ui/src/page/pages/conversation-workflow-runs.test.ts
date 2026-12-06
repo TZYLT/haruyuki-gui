@@ -23,7 +23,6 @@ import { describe, expect, it } from "vitest";
 import * as model from "./conversation-workflow-runs.js";
 import {
   EMPTY_WORKFLOW_RUNS_MEMORY,
-  FINISHED_RUN_RETENTION_MINUTES,
   hasWorkflowRunNews,
   rememberWorkflowRuns,
   selectConversationWorkflowRuns,
@@ -272,10 +271,14 @@ describe("when the strip has something to say", () => {
     expect(hasWorkflowRunNews(viewOf(reading([])), vanished)).toBe(true);
   });
 
-  it("names the engine's retention window, which is the reason a run's outcome is not here", () => {
-    // The number is the engine's, not this page's invention: the strip states it
-    // so a reader knows how long the engine itself keeps the record.
-    expect(FINISHED_RUN_RETENTION_MINUTES).toBe(5);
+  it("carries the window the reading was handed, rather than assuming one", () => {
+    const value: WorkflowRunsReading = { ...PAIR, retentionMs: 90_000, runs: [] };
+    const view = viewOf(value);
+
+    // The window is the engine's report on the answer this page draws. A page
+    // that substituted its own number would state a retention the engine never
+    // reported, which is exactly the claim this reading exists to make checkable.
+    expect(view.kind === "listed" ? view.reading.retentionMs : null).toBe(90_000);
   });
 });
 
@@ -295,7 +298,6 @@ describe("the module is a reading, not an action", () => {
     expect(Object.keys(model).sort()).toEqual(
       [
         "EMPTY_WORKFLOW_RUNS_MEMORY",
-        "FINISHED_RUN_RETENTION_MINUTES",
         "WORKFLOW_RUNS_MAX_ROWS",
         "WORKFLOW_RUNS_MAX_VANISHED",
         "hasWorkflowRunNews",

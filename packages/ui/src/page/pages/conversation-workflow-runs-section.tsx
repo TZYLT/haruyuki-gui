@@ -1,16 +1,21 @@
 /**
- * The footer strip that names the workflow runs this conversation is running.
+ * The footer strip that names the workflow runs this conversation has run.
  *
  * ## What it draws, and what it refuses to draw
  *
- * One row per running workflow run the engine listed for this conversation: the
- * engine's own description of the run, its own status word, and the counters it
- * reported. Nothing else. In particular:
+ * One row per retained workflow run the engine listed for this conversation: the
+ * engine's own description of the run, its own status word -- a terminal one
+ * included, because the registry keeps a finished run for the window it reports
+ * -- and the counters it reported. Nothing else. In particular:
  *
- * - **no terminal state.** The list this page is given carries running runs only,
- *   so a row that says "done" would be invented. A run that disappears from a
- *   later reading is drawn as *no longer listed*, with the sentence that says why
- *   the page cannot tell a finish from a stop;
+ * - **no invented outcome.** The status word is the engine's, drawn verbatim. A
+ *   run that disappears from a later reading is drawn as *no longer listed*,
+ *   with the sentence that says the page cannot say why it left, beside the
+ *   window the read carried -- never a number this page assumed;
+ * - **no blank that reads as "no runs".** A reading with no run draws a line
+ *   saying the engine lists nothing and naming the window it was told; a failed
+ *   read draws the sentence the read layer stated, which is the engine's own
+ *   when it refused. Neither is ever drawn as the other;
  * - **no control.** Starting, stopping and deleting a run are not built and have
  *   no command on this side of the wire, so the strip carries no button, no link
  *   and nothing focusable. A read-only fact with a pressable affordance is the
@@ -29,16 +34,19 @@
  * it untouched, and the strip draws none of it while the host has no reading to
  * rest the claim on.
  *
- * ## Why the section draws nothing when there is nothing to say
+ * ## Why the section draws nothing only when the host has no answer
  *
- * An empty conversation footer should not grow a panel that reports "no workflow
- * runs", which a reader has to read to learn there is nothing to read. The strip
- * appears when a current reading lists a run, or when a current reading no longer
- * lists a run it listed before -- and nowhere else, the same rule the queued line
- * follows.
+ * An absent reading with no failure sentence means the host has not answered yet,
+ * and the strip draws nothing rather than claiming anything. An empty reading is
+ * an answer and draws its own line; a failed read is an answer too and draws the
+ * sentence the read layer carried. The two facts that look alike on screen --
+ * "nothing ran in the window" and "the read failed" -- must never look alike in
+ * the page's words, which is why neither is allowed to be a blank.
  */
 
 import { useEffect, useRef, type CSSProperties, type ReactElement } from "react";
+
+import { useT } from "../../i18n/index.js";
 
 import {
   hasWorkflowRunNews,
@@ -50,6 +58,8 @@ import {
 } from "./conversation-workflow-runs.js";
 import {
   resolveWorkflowRunsCopy,
+  workflowRunsEmptySentence,
+  workflowRunsRetentionSentence,
   type WorkflowRunsCopy,
   type WorkflowRunsCopyOverrides,
 } from "./conversation-workflow-runs-copy.js";
@@ -102,12 +112,22 @@ export interface ConversationWorkflowRunsProps {
    *
    * Absent is not empty: "the host has no answer yet" draws nothing, while "the
    * engine listed no run" is a reading with an empty array, which is what makes a
-   * previous listing's disappearance observable.
+   * previous listing's disappearance observable and is drawn as the engine's
+   * empty window.
    */
   readonly reading?: WorkflowRunsReading | null;
+  /**
+   * The sentence a failed read stated, or nothing when the read did not fail.
+   *
+   * The read layer keeps the engine's own words when it refused and its own
+   * classified sentence otherwise; the strip draws that sentence as it arrived
+   * and never converts the failure into an empty reading. Null and undefined both
+   * mean "no failure to report".
+   */
+  readonly failure?: string | null;
   /** The pair this page instance draws, as the page's params name it. */
   readonly conversation?: WorkflowRunsScope | null;
-  /** A host's replacement sentences; unsupplied keys keep the English defaults. */
+  /** A host's replacement sentences; unsupplied keys keep the catalogue's copy. */
   readonly copy?: WorkflowRunsCopyOverrides;
 }
 
@@ -118,7 +138,7 @@ export interface ConversationWorkflowRunsProps {
  * @param copy the sheet to read the labels from
  * @returns the counters line, or the sentence saying none were reported
  */
-function runCounters(run: ConversationWorkflowRun, copy: WorkflowRunsCopy) {
+function runCounters(run: ConversationWorkflowRun, copy: WorkflowRunsCopy): ReactElement {
   if (run.progress === null) {
     return (
       <span data-testid="conversation-workflow-run-progress" data-reported="no-progress">
@@ -159,13 +179,15 @@ function runCounters(run: ConversationWorkflowRun, copy: WorkflowRunsCopy) {
 /**
  * Draw the workflow runs of one conversation.
  *
- * @param props the reading, the pair and the copy the host supplies
- * @returns the strip, or `null` when it has nothing to say
+ * @param props the reading, the failure sentence, the pair and the copy the host
+ *   supplies
+ * @returns the strip, or `null` when the host has no answer to draw
  */
 export function ConversationWorkflowRuns(
   props: ConversationWorkflowRunsProps,
 ): ReactElement | null {
   const conversation = props.conversation ?? null;
+  const t = useT();
   const view = selectConversationWorkflowRuns(props.reading, conversation);
   const previous = useRef<ReturnType<typeof rememberWorkflowRuns> | null>(null);
   const memory = rememberWorkflowRuns(previous.current, conversation, view);
@@ -176,19 +198,43 @@ export function ConversationWorkflowRuns(
     previous.current = memory;
   }, [memory]);
 
-  const copy = resolveWorkflowRunsCopy(props.copy);
+  const copy = resolveWorkflowRunsCopy(t, props.copy);
+  const reading = view.kind === "listed" ? view.reading : null;
+  const runs = view.kind === "listed" ? view.runs : [];
 
-  if (!hasWorkflowRunNews(view, memory)) {
+  // A failure is drawn only when there is no reading of this conversation's own:
+  // a sentence about a read that failed must not sit under rows it did not
+  // produce. Blank counts as no sentence, so a host that lost the text still gets
+  // no invented one.
+  const failureText = typeof props.failure === "string" ? props.failure.trim() : "";
+  const failureLine = reading === null && failureText !== "" ? failureText : null;
+
+  // An empty reading is a fact, not silence. It is drawn only when the strip has
+  // nothing else to say -- a vanished run already explains the absence, and the
+  // window is named there.
+  const emptyLine =
+    reading !== null && runs.length === 0 && memory.vanished.length === 0
+      ? workflowRunsEmptySentence(t, copy, reading.retentionMs)
+      : null;
+
+  if (!hasWorkflowRunNews(view, memory) && emptyLine === null && failureLine === null) {
     return null;
   }
 
-  const reading = view.kind === "listed" ? view.reading : null;
-  const runs = view.kind === "listed" ? view.runs : [];
+  // The window is the engine's report from this reading. A reading that carried
+  // none leaves the sentence out rather than assuming a value.
+  const retentionLine =
+    memory.vanished.length === 0
+      ? null
+      : workflowRunsRetentionSentence(t, reading?.retentionMs ?? null);
+
+  const state = failureLine !== null ? "failed" : emptyLine !== null ? "empty" : "listed";
 
   return (
     <section
       aria-label={copy["page.conversation.workflowRunsTitle"]}
       data-testid="conversation-workflow-runs"
+      data-state={state}
       data-agent-id={reading?.agentId ?? null}
       data-conversation-id={reading?.conversationId ?? null}
       data-home={reading?.home ?? null}
@@ -196,6 +242,16 @@ export function ConversationWorkflowRuns(
       style={SECTION_STYLE}
     >
       <p style={HEADING_STYLE}>{copy["page.conversation.workflowRunsTitle"]}</p>
+      {failureLine === null ? null : (
+        <p data-testid="conversation-workflow-runs-failure" style={LINE_STYLE}>
+          {failureLine}
+        </p>
+      )}
+      {emptyLine === null ? null : (
+        <p data-testid="conversation-workflow-runs-empty" style={LINE_STYLE}>
+          {emptyLine}
+        </p>
+      )}
       {runs.length === 0 ? null : (
         <ul style={LIST_STYLE}>
           {runs.map((run) => (
@@ -224,7 +280,11 @@ export function ConversationWorkflowRuns(
             ))}
           </ul>
           <p style={LINE_STYLE}>{copy["page.conversation.workflowRunsVanishedBody"]}</p>
-          <p style={LINE_STYLE}>{copy["page.conversation.workflowRunsRetention"]}</p>
+          {retentionLine === null ? null : (
+            <p data-testid="conversation-workflow-runs-retention" style={LINE_STYLE}>
+              {retentionLine}
+            </p>
+          )}
         </div>
       )}
       {reading === null ? null : (

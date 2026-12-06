@@ -1,23 +1,30 @@
 /**
- * The copy keys the workflow-run section draws, and the English defaults it
- * ships.
+ * The copy keys the workflow-run section draws, and how they resolve.
  *
- * ## Why the keys live here and the text is not in the catalogue
+ * ## Where the sentences live
  *
- * The shared catalogues under `i18n/locales` are owned by the copy package, and
- * this module may not edit them. So it declares the keys it needs, ships an
- * English default for each, and lets a host replace any of them through the
- * section's `copy` prop -- the same arrangement the memory page's own copy module
- * uses. The keys follow the catalogue's grammar (a closed namespace, then
- * lowerCamelCase segments) so they can be copied into `en` and `zh-CN` without
- * renaming; until they are, a shell that supplies no overrides draws English.
+ * In the shared catalogue: the keys below are declared in the `en` and `zh-CN`
+ * `page-conversation` parts, so the section draws the active locale's sentence
+ * and a translator edits one file per language. This module still owns the
+ * closed key list -- the section addresses every sentence through it, and the
+ * key-table gate reads it as the reference set -- and it resolves a host's
+ * `copy` prop over the catalogue so a shell can replace any sentence it needs.
+ *
+ * ## Why the retention sentence is composed rather than stored
+ *
+ * The engine states how long a finished run stays listed (`retention_ms`), and
+ * the number is not a constant this page may assume: the reading carries it, and
+ * a section that printed "five minutes" would be inventing a figure. The two
+ * retention keys therefore take the count as an ICU argument, and the section
+ * picks minutes or seconds by the same rule the read layer uses: whole minutes
+ * when the window divides evenly, seconds otherwise.
  *
  * ## Why the values are plain strings
  *
- * Every sentence here is a fixed label or a sentence whose data the section draws
- * in a separate field. A template would make a translator reproduce the page's
- * formatting for a number it never sees, and the interpolation rule of the
- * catalogue is a different mechanism than this sheet.
+ * A key's sentence is a fixed label, or a sentence whose data -- a count, a
+ * window, the pair a run was read for -- is drawn in its own field or is the one
+ * ICU argument the key declares. A translator never has to reproduce a number
+ * this page formatted.
  *
  * ## What is deliberately not translated
  *
@@ -26,9 +33,18 @@
  * make the page a second source of truth for words the engine may extend.
  */
 
-import { FINISHED_RUN_RETENTION_MINUTES } from "./conversation-workflow-runs.js";
+import type { MessageKey, Translator } from "../../i18n/index.js";
 
-/** Every key this section needs, in drawing order. */
+/**
+ * Every key this section needs that carries no interpolation argument, in
+ * drawing order.
+ *
+ * A sentence that declares an ICU argument is not part of this sheet: it is
+ * drawn by {@link workflowRunsEmptySentence} and
+ * {@link workflowRunsRetentionSentence}, which hold the value the argument needs.
+ * A host can still replace the window's sentences by replacing the catalogue it
+ * passes down, but the plain `copy` overrides are the no-argument labels.
+ */
 export const WORKFLOW_RUNS_COPY_KEYS = [
   "page.conversation.workflowRunsTitle",
   "page.conversation.workflowRunsAgents",
@@ -40,12 +56,12 @@ export const WORKFLOW_RUNS_COPY_KEYS = [
   "page.conversation.workflowRunsNoProgress",
   "page.conversation.workflowRunsVanishedHeading",
   "page.conversation.workflowRunsVanishedBody",
-  "page.conversation.workflowRunsRetention",
+  "page.conversation.workflowRunsEmpty",
   "page.conversation.workflowRunsScopeAgent",
   "page.conversation.workflowRunsScopeConversation",
   "page.conversation.workflowRunsScopeHome",
   "page.conversation.workflowRunsScopeConnection",
-] as const;
+] as const satisfies readonly MessageKey[];
 
 /** One key this section draws. */
 export type WorkflowRunsCopyKey = (typeof WORKFLOW_RUNS_COPY_KEYS)[number];
@@ -53,57 +69,81 @@ export type WorkflowRunsCopyKey = (typeof WORKFLOW_RUNS_COPY_KEYS)[number];
 /** A complete copy map: every key resolved to a sentence. */
 export type WorkflowRunsCopy = Readonly<Record<WorkflowRunsCopyKey, string>>;
 
-/** A caller's overrides; an unsupplied key keeps the English default. */
+/** A caller's overrides; an unsupplied key keeps the catalogue's sentence. */
 export type WorkflowRunsCopyOverrides = Partial<Record<WorkflowRunsCopyKey, string>>;
-
-/**
- * The English defaults, frozen so one caller cannot edit them for the next.
- *
- * The retention sentence states the engine's window and then states what the
- * page does not know. It does not say a run completed, and a reader looking for
- * that word will not find it here: the reading never carries one.
- */
-export const DEFAULT_WORKFLOW_RUNS_COPY: WorkflowRunsCopy = Object.freeze({
-  "page.conversation.workflowRunsTitle": "Workflow runs in this conversation",
-  "page.conversation.workflowRunsAgents": "Agents",
-  "page.conversation.workflowRunsDone": "done",
-  "page.conversation.workflowRunsRunning": "running",
-  "page.conversation.workflowRunsFailed": "failed",
-  "page.conversation.workflowRunsScheduled": "scheduled so far",
-  "page.conversation.workflowRunsTokens": "tokens",
-  "page.conversation.workflowRunsNoProgress": "the engine reported no progress for this run",
-  "page.conversation.workflowRunsVanishedHeading": "No longer listed",
-  "page.conversation.workflowRunsVanishedBody":
-    "The engine no longer lists these runs for this conversation. Its list carries running runs only, so a run that finished or was stopped leaves it, and this page cannot say which happened.",
-  "page.conversation.workflowRunsRetention": `A finished run's own record stays in the engine for about ${String(
-    FINISHED_RUN_RETENTION_MINUTES,
-  )} minutes and is then dropped. Its outcome is not part of the reading this page is given, and no earlier reading carried one.`,
-  "page.conversation.workflowRunsScopeAgent": "agent",
-  "page.conversation.workflowRunsScopeConversation": "conversation",
-  "page.conversation.workflowRunsScopeHome": "home",
-  "page.conversation.workflowRunsScopeConnection": "connection",
-});
 
 /**
  * Resolve the sheet a section draws from.
  *
+ * @param t the translator of the locale the page is drawing in
  * @param overrides a host's replacement sentences, when it has any
  * @returns the complete, frozen sheet
  */
-export function resolveWorkflowRunsCopy(overrides?: WorkflowRunsCopyOverrides): WorkflowRunsCopy {
-  if (overrides === undefined) {
-    return DEFAULT_WORKFLOW_RUNS_COPY;
-  }
-
-  const resolved: Record<string, string> = { ...DEFAULT_WORKFLOW_RUNS_COPY };
+export function resolveWorkflowRunsCopy(
+  t: Translator,
+  overrides?: WorkflowRunsCopyOverrides,
+): WorkflowRunsCopy {
+  const resolved: Record<string, string> = {};
 
   for (const key of WORKFLOW_RUNS_COPY_KEYS) {
-    const value = overrides[key];
+    const override = overrides?.[key];
 
-    if (typeof value === "string" && value !== "") {
-      resolved[key] = value;
-    }
+    resolved[key] = typeof override === "string" && override !== "" ? override : t(key);
   }
 
   return Object.freeze(resolved) as WorkflowRunsCopy;
+}
+
+/**
+ * How long a finished run stays listed, as the sentence the read's window states.
+ *
+ * `null` means the reading carried no usable window, and the caller then says
+ * nothing about retention rather than falling back to a number the engine never
+ * reported. The units follow the read layer's rule: a whole number of minutes
+ * when the window divides evenly, seconds otherwise.
+ *
+ * @param t the translator of the active locale
+ * @param retentionMs the window the reading carried, or `null`
+ * @returns the sentence, or `null` when no window was reported
+ */
+export function workflowRunsRetentionSentence(
+  t: Translator,
+  retentionMs: number | null | undefined,
+): string | null {
+  if (typeof retentionMs !== "number" || !Number.isFinite(retentionMs) || retentionMs < 0) {
+    return null;
+  }
+
+  if (retentionMs > 0 && retentionMs % 60_000 === 0) {
+    return t("page.conversation.workflowRunsRetentionMinutes", { count: retentionMs / 60_000 });
+  }
+
+  return t("page.conversation.workflowRunsRetentionSeconds", {
+    count: Math.round(retentionMs / 1_000),
+  });
+}
+
+/**
+ * The sentence a reading with no run is explained with.
+ *
+ * It states both halves a reader needs: the engine listed nothing for this
+ * conversation now, and a finished run leaves the list after the window the
+ * answer carried. It never says a run finished, because the empty window cannot
+ * tell that apart from one that never ran here.
+ *
+ * @param t the translator of the active locale
+ * @param copy the resolved sheet, so a host's replacement sentence is kept
+ * @param retentionMs the window the reading carried, or `null`
+ * @returns the sentence
+ */
+export function workflowRunsEmptySentence(
+  t: Translator,
+  copy: WorkflowRunsCopy,
+  retentionMs: number | null | undefined,
+): string {
+  const window = workflowRunsRetentionSentence(t, retentionMs);
+
+  return window === null
+    ? copy["page.conversation.workflowRunsEmpty"]
+    : t("page.conversation.workflowRunsEmptyWithWindow", { window });
 }
