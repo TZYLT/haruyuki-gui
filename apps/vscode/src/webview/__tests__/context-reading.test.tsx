@@ -503,11 +503,12 @@ describe("the panel's context-reading chain", () => {
     mountShell(views, null, registry);
 
     // A subscription naming no conversation would be refused by the core as bad
-    // params, so none is opened. The page says the figures are unavailable rather
-    // than waiting: there is no conversation to have figures about, and a skeleton
-    // would claim an answer is on its way.
+    // params, so none is opened. The page states the fact it holds -- this document
+    // is not bound to a conversation -- rather than claiming the figures could not
+    // be read, which would be a different fact and one a reader could act on wrongly.
     expect(postedRequests(posted)).toHaveLength(0);
-    await waitFor(() => expect(screen.queryByTestId("context-unavailable")).not.toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("context-empty")).not.toBeNull());
+    expect(screen.queryByTestId("context-unavailable")).toBeNull();
   });
 
   it("says the figures are out of reach when this document has no host", async () => {

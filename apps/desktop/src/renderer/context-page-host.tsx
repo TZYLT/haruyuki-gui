@@ -475,20 +475,13 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
    */
   const conversation: ContextConversation = scope.conversationId === null ? "none" : "named";
 
-  /**
-   * The reading this page may draw.
-   *
-   * With no conversation the store has nothing to watch and publishes
-   * "unavailable", which would tell the reader this shell supplies no context
-   * figures at all - false, and it would also hide the cost the tab can state. The
-   * honest arm is the empty one: there is no conversation whose figures to report,
-   * which is exactly what the page's conversation-less state says.
-   */
-  const drawableReading: ContextReading = conversation === "none" ? { status: "empty" } : reading;
-
   const value = useMemo<ContextPageInjection>(
     () => ({
-      reading: drawableReading,
+      // The store's own reading, unrewritten. With no conversation it publishes
+      // "unavailable" because nothing was asked, and the page reads that together
+      // with `conversation` to tell "this window is not bound" from "this shell
+      // cannot read" -- the two facts the override used to merge into "empty".
+      reading,
       usage,
       conversation,
       compaction,
@@ -501,7 +494,7 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
         usageStore.retry();
       },
     }),
-    [compaction, conversation, drawableReading, usage, store, usageStore],
+    [compaction, conversation, reading, usage, store, usageStore],
   );
 
   return <ContextPageProvider value={value}>{props.children}</ContextPageProvider>;

@@ -59,17 +59,21 @@ describe("the context page in the panel", () => {
     await waitFor(() => {
       // The page drew its own state: without the composition root's provider the
       // body throws during render and the frame replaces it with its retry surface.
-      expect(container.querySelector('[data-testid="context-unavailable"]')).not.toBeNull();
+      // No conversation is bound to this document, so the page states that rather
+      // than claiming the figures could not be read at all. The load-bearing claim
+      // is unchanged: the shared body drew its own state, so the provider was
+      // mounted and the error boundary never ran.
+      expect(container.querySelector('[data-testid="context-empty"]')).not.toBeNull();
 
       // The shared body's own sentence reached the surface, so this is the shared
       // page and not a placeholder that happened to draw the same state. The body
       // draws no title of its own: the editor tab names the page instead.
-      expect(container.textContent).toContain(t("page.context.unavailable.description"));
+      expect(container.textContent).toContain(t("page.context.costOnly.description"));
 
       // Neither failure arm is on screen: no mount error, and no claim that the
       // engine reported nothing.
       expect(container.textContent).not.toContain(t("page.frame.error.title"));
-      expect(container.querySelector('[data-testid="context-empty"]')).toBeNull();
+      expect(container.querySelector('[data-testid="context-unavailable"]')).toBeNull();
     });
   });
 });

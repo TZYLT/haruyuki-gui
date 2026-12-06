@@ -960,3 +960,40 @@ describe("the context page's share guard", () => {
     expect(partShareOf(30000, null)).toBeNull();
   });
 });
+
+describe("a page with no conversation bound", () => {
+  const withCost = { status: "ready", total: 12000, includesPerRun: null, cost: 0.42 } as const;
+  it("states that no conversation is bound, and still draws the cost", () => {
+    // A tab with nothing to ask publishes "unavailable" because no read failed;
+    // that must not become "this shell does not supply the figures".
+    renderPage(
+      ready({ reading: { status: "unavailable" }, usage: withCost, conversation: "none" }),
+    );
+
+    expect(screen.getByText(en["page.context.costOnly.title"])).toBeTruthy();
+    expect(screen.getByText(en["page.context.costOnly.description"])).toBeTruthy();
+    expect(screen.getByTestId("context-usage-cost")).toBeTruthy();
+
+    expect(screen.queryByText(en["page.context.unavailable.title"])).toBeNull();
+    expect(screen.queryByText(en["page.context.empty.title"])).toBeNull();
+  });
+
+  it("still draws the surface-cannot-read sentence when a conversation IS named", () => {
+    // Same status with a target: the read failed, which is the shell's own limit.
+    renderPage(
+      ready({ reading: { status: "unavailable" }, usage: withCost, conversation: "named" }),
+    );
+
+    expect(screen.getByText(en["page.context.unavailable.title"])).toBeTruthy();
+    expect(screen.queryByText(en["page.context.costOnly.title"])).toBeNull();
+    expect(screen.queryByText(en["page.context.empty.title"])).toBeNull();
+  });
+
+  it("keeps the conversation's own empty sentence for a bound conversation", () => {
+    renderPage(ready({ reading: { status: "empty" }, usage: withCost, conversation: "named" }));
+
+    expect(screen.getByText(en["page.context.empty.title"])).toBeTruthy();
+    expect(screen.queryByText(en["page.context.costOnly.title"])).toBeNull();
+    expect(screen.queryByText(en["page.context.unavailable.title"])).toBeNull();
+  });
+});

@@ -338,7 +338,18 @@ function readingBody(
         <ErrorBody detail={reading.detail} {...(retry === undefined ? {} : { onRetry: retry })} />
       );
     case "unavailable":
-      return <UnavailableBody />;
+      // Two different facts arrive as "unavailable", and only the page holds both
+      // halves needed to tell them apart. A tab with no conversation had nothing
+      // to ask, so the store publishes "unavailable" without any read having
+      // failed: that is "this window is not bound", and the page's own
+      // conversation-less arm states it. A tab that DOES name a conversation and
+      // still got nothing is a surface that cannot read this, which is the arm
+      // that must not claim a conversation.
+      return conversation === "none" ? (
+        <EmptyBody usage={usage} landing={landing} conversation={conversation} />
+      ) : (
+        <UnavailableBody />
+      );
     case "ready":
       return <ReadyBody view={reading.view} landing={landing} />;
   }
