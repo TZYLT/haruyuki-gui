@@ -828,3 +828,156 @@ describe("the conversation fixture both shells render", () => {
     expect(screen.getByTestId("conversation-reading").className).toBe("hz-reading");
   });
 });
+
+/** A live store holding these turns, as if they had just arrived. */
+function liveWith(blocks: readonly Block[]): LiveFeedValue {
+  return {
+    blocks,
+    streaming: false,
+    late: 0,
+    apply: () => undefined,
+    reset: () => undefined,
+  };
+}
+
+/** One compaction summary, as the content model maps it. */
+function folded(messageId: string, body: string): Block {
+  return {
+    id: `${messageId}:summary:0`,
+    messageId,
+    runId: null,
+    role: "system",
+    type: "summary",
+    summary: body,
+    raw: { id: messageId, message_type: "summary_message", summary: body },
+  };
+}
+
+/** The message ids the topic dividers sit above, in document order. */
+function markedMessageIds(): readonly string[] {
+  const reading = screen.getByTestId("conversation-reading");
+
+  return Array.from(reading.querySelectorAll<HTMLElement>('[data-testid="topic-divider"]')).map(
+    (node) => node.closest<HTMLElement>("[data-block-id]")?.getAttribute("data-block-id") ?? "",
+  );
+}
+
+/** The two marks and the message rows, in the order the reader meets them. */
+function markAndRowOrder(): readonly string[] {
+  const reading = screen.getByTestId("conversation-reading");
+
+  return Array.from(
+    reading.querySelectorAll<HTMLElement>(
+      '[data-testid="compaction-boundary"], [data-testid="topic-divider"], [data-testid^="message-block"]',
+    ),
+  ).map((node) => node.getAttribute("data-testid") ?? "");
+}
+
+/** One conversation's marks, read the same way whichever path produced it. */
+interface MarkReading {
+  /** The set of message ids a topic divider sits above. */
+  readonly topics: ReadonlySet<string>;
+  /** The set of message ids a compaction fold sits above. */
+  readonly folds: ReadonlySet<string>;
+  /** The two marks and the rows, in document order. */
+  readonly order: readonly string[];
+}
+
+/** Read the marks the page drew. */
+function marksDrawn(): MarkReading {
+  const reading = screen.getByTestId("conversation-reading");
+  const folds = new Set(
+    Array.from(reading.querySelectorAll<HTMLElement>('[data-testid="compaction-boundary"]')).map(
+      (node) => node.closest<HTMLElement>("[data-block-id]")?.getAttribute("data-block-id") ?? "",
+    ),
+  );
+
+  return { topics: new Set(markedMessageIds()), folds, order: markAndRowOrder() };
+}
+
+/**
+ * The topic index of one conversation, as both hosts hand it to the page.
+ *
+ * Two blocks, so the first names the topic that ends where the second begins:
+ * the shape every divider rule reads.
+ */
+const TOPIC_INDEX = [
+  { boundaryMessageId: "m-1", title: "Setting up" },
+  { boundaryMessageId: "m-5", title: null },
+];
+
+/** The same conversation, whole. */
+const WHOLE = [text("m-1", "first"), text("m-3", "second"), text("m-5", "third")];
+
+describe("a reopened conversation marks its topics where a live one does", () => {
+  it("sets the same marked message ids from stored history", () => {
+    mount({ blocks: WHOLE, props: { topicBoundaries: TOPIC_INDEX } });
+
+    expect(marksDrawn().topics).toEqual(new Set(["m-5"]));
+  });
+
+  it("sets the same marked message ids when the turns arrive live", () => {
+    // The same conversation, drawn from the live store instead of a stored page:
+    // a reader who watched it happen must not see a different set of breaks than
+    // one who reopened it afterwards.
+    mount({ live: liveWith(WHOLE), props: { topicBoundaries: TOPIC_INDEX } });
+
+    expect(marksDrawn().topics).toEqual(new Set(["m-5"]));
+  });
+
+  it("sets the same marked message ids when history and live turns are merged", () => {
+    mount({
+      blocks: [text("m-1", "first"), text("m-3", "second")],
+      live: liveWith([text("m-5", "third")]),
+      props: { topicBoundaries: TOPIC_INDEX },
+    });
+
+    expect(marksDrawn().topics).toEqual(new Set(["m-5"]));
+  });
+});
+
+describe("the compaction fold and the topic line on one turn", () => {
+  /** One end-of-topic that lands on the fold's own turn. */
+  const CUT_AND_TOPIC = [
+    { boundaryMessageId: "m-0", title: "Before the fold" },
+    { boundaryMessageId: "m-1", title: null },
+  ];
+
+  /** A conversation whose oldest kept message is the fold. */
+  const FOLDED = [folded("m-1", "The folded history"), text("m-2", "after the fold")];
+
+  it("draws the fold first on a reopened conversation", () => {
+    mount({ blocks: FOLDED, props: { topicBoundaries: CUT_AND_TOPIC } });
+
+    const marks = marksDrawn();
+
+    // Both marks name one turn, and the fold is the outer fact: everything below
+    // it was kept, and the topic line names a boundary inside that.
+    expect(marks.folds).toEqual(new Set(["m-1"]));
+    expect(marks.topics).toEqual(new Set(["m-1"]));
+    expect(marks.order[0]).toBe("compaction-boundary");
+    expect(marks.order[1]).toBe("topic-divider");
+  });
+
+  it("draws the fold first when the turns arrive live", () => {
+    mount({ live: liveWith(FOLDED), props: { topicBoundaries: CUT_AND_TOPIC } });
+
+    const marks = marksDrawn();
+
+    expect(marks.folds).toEqual(new Set(["m-1"]));
+    expect(marks.topics).toEqual(new Set(["m-1"]));
+    expect(marks.order[0]).toBe("compaction-boundary");
+    expect(marks.order[1]).toBe("topic-divider");
+  });
+
+  it("cuts the same set live as it does reopened", () => {
+    const reopened = mount({ blocks: FOLDED, props: { topicBoundaries: CUT_AND_TOPIC } });
+
+    expect(marksDrawn().folds).toEqual(new Set(["m-1"]));
+
+    reopened.setLive(liveWith(FOLDED));
+    reopened.setBlocks([]);
+
+    expect(marksDrawn().folds).toEqual(new Set(["m-1"]));
+  });
+});
