@@ -179,6 +179,89 @@ describe("mcp servers read", () => {
     expect(result.value).toEqual([stdioServer()]);
   });
 
+  it("reads a list the command layer forwarded, which carries no verdict", async () => {
+    // Red when: the decoder requires a boolean `success` member. A shell reaches
+    // the engine through the command layer, which forwards only the payload of a
+    // successful correlated answer and removes the verdict, so the real answer
+    // has `servers` in it and no `success` at all.
+    const engine = createFakeEngine();
+    engine.answer = () => okReply({ servers: [stdioServer(), remoteServer()] });
+
+    const actions = createMcpServers(engine.port);
+    const result = await actions.read(AGENT);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.value).toEqual([stdioServer(), remoteServer()]);
+  });
+
+  it("reads a forwarded empty list as measured empty, not as unreadable", async () => {
+    // The captured engine answer is `servers: []` with the verdict removed; an
+    // empty list is a reading, so the surface must draw "no servers" rather than
+    // an error.
+    const engine = createFakeEngine();
+    engine.answer = () => okReply({ servers: [] });
+
+    const actions = createMcpServers(engine.port);
+    const result = await actions.read(AGENT);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.value).toEqual([]);
+  });
+
+  it("treats an empty record as unreadable, not as an empty list", async () => {
+    // The removed verdict says an answer arrived, nothing more: with no
+    // `servers` member there is no reading, and reporting an empty list would
+    // claim the engine said so.
+    const engine = createFakeEngine();
+    engine.answer = () => okReply({});
+
+    const actions = createMcpServers(engine.port);
+    const result = await actions.read(AGENT);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+
+    expect(result.error.code).toBe("malformed-reply");
+    expect(result.returned).toBeNull();
+  });
+
+  it("treats a reply that states an error as a refusal even without the verdict", async () => {
+    // A payload carrying the engine's sentence is not a success just because the
+    // transport removed the verdict, and the sentence is what the surface shows.
+    const sentence = "the agent's settings record could not be read";
+    const engine = createFakeEngine();
+    engine.answer = () => okReply({ error: sentence });
+
+    const actions = createMcpServers(engine.port);
+    const result = await actions.read(AGENT);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+
+    expect(result.error.code).toBe("refused");
+    expect(result.error.engineText).toBe(sentence);
+    expect(result.error.detail).toBe(sentence);
+    expect(result.returned).toBeNull();
+  });
+
+  it("treats a verdict that is not a boolean as unreadable", async () => {
+    const engine = createFakeEngine();
+    engine.answer = () => okReply({ success: "yes", servers: [] });
+
+    const actions = createMcpServers(engine.port);
+    const result = await actions.read(AGENT);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+
+    expect(result.error.code).toBe("malformed-reply");
+    expect(result.returned).toBeNull();
+  });
+
   it.each([
     ["a non-array list", { success: true, servers: "files" }],
     ["an unknown transport", { success: true, servers: [stdioServer({ transport: "ws" })] }],
@@ -205,7 +288,6 @@ describe("mcp servers read", () => {
     ],
     ["a duplicate server name", { success: true, servers: [stdioServer(), stdioServer()] }],
     ["a missing servers member", { success: true }],
-    ["a missing success flag", { servers: [] }],
     ["a payload that is not an object", ["servers"]],
   ])("treats %s as malformed-reply", async (_label, reply) => {
     const engine = createFakeEngine();
@@ -349,6 +431,36 @@ describe("mcp servers write", () => {
   it("does not report success when a success reply has no readable list", async () => {
     const engine = createFakeEngine();
     engine.answer = () => okReply({ success: true });
+    const actions = createMcpServers(engine.port);
+    const result = await actions.write(AGENT, [asServer(stdioServer())]);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+
+    expect(result.error.code).toBe("malformed-reply");
+    expect(result.returned).toBeNull();
+  });
+
+  it("reads the receipt a forwarded write answers, and still requires the list", async () => {
+    // A shell's command layer removes the verdict from a successful receipt, so
+    // the real write answer is the stored list on its own. The receipt member is
+    // still required: without it there is no proof of what the store now holds.
+    const engine = createFakeEngine();
+    const stored = [remoteServer({ name: "engine-side" })];
+    engine.answer = () => okReply({ servers: stored });
+
+    const actions = createMcpServers(engine.port);
+    const result = await actions.write(AGENT, [asServer(stdioServer())]);
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.value).toEqual(stored);
+  });
+
+  it("refuses a forwarded write receipt that carries no list", async () => {
+    const engine = createFakeEngine();
+    engine.answer = () => okReply({});
 
     const actions = createMcpServers(engine.port);
     const result = await actions.write(AGENT, [asServer(stdioServer())]);

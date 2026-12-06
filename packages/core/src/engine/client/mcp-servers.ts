@@ -460,9 +460,21 @@ async function send(port: McpServersPort, request: CommandRequest): Promise<Send
 /**
  * Read one list reply.
  *
- * The `success` flag is read before the list because "the engine refused" is not
- * "the list is empty": a refusal still carries the stored list, and a successful
- * reply that cannot be read is a malformed answer rather than an empty one.
+ * The verdict is read first because "the engine refused" is not "the list is
+ * empty": a refusal still carries the stored list, and a successful reply that
+ * cannot be read is a malformed answer rather than an empty one.
+ *
+ * A reply that reached this function through a shell's command layer has already
+ * lost the verdict: the transport answers an unsuccessful frame as a classified
+ * failure and forwards only the payload of a successful correlated answer, so
+ * `servers` with no `success` member is the ordinary shape. The removed flag
+ * therefore decides one thing -- an answer arrived. An explicit `false`, or a
+ * non-empty `error` sentence with no flag, is a refusal and keeps the engine's
+ * own words; a non-boolean verdict is unreadable.
+ *
+ * Whatever the arm, `servers` is still required. In particular a write receipt
+ * without a readable list is never a success: a surface that painted its own
+ * request would show a list nobody confirmed.
  *
  * @param data the reply body
  * @param what the verb, for a refusal that gave no sentence
@@ -476,13 +488,14 @@ function decodeReply(
   if (record === null) return malformed("payload");
 
   const success = record["success"];
-  if (typeof success !== "boolean") return malformed("success flag");
+  if (success !== undefined && typeof success !== "boolean") return malformed("success flag");
 
-  const decoded = decodeMcpServers(record["servers"]);
-  if (!decoded.ok) return malformed(decoded.field);
+  const text = readString(record["error"]);
 
-  if (!success) {
-    const text = readString(record["error"]);
+  if (success === false || (success === undefined && text !== null)) {
+    // A refusal answers the list the engine still holds; when the reply carried
+    // no readable one the refusal stands on its own and `returned` stays null.
+    const carried = decodeMcpServers(record["servers"]);
     return {
       ok: false,
       error: failure(
@@ -491,9 +504,12 @@ function decodeReply(
         null,
         text,
       ),
-      returned: decoded.value,
+      returned: carried.ok ? carried.value : null,
     };
   }
+
+  const decoded = decodeMcpServers(record["servers"]);
+  if (!decoded.ok) return malformed(decoded.field);
 
   return { ok: true, value: decoded.value };
 }

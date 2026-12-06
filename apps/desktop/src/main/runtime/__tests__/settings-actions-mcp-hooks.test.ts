@@ -46,7 +46,13 @@ function portOf(reply: (request: CommandRequest) => CommandResult) {
   };
 }
 
-/** An answered command. */
+/**
+ * An answered command.
+ *
+ * `data` is the payload a decoder receives: the command layer has already
+ * answered an unsuccessful frame as a failure and removed the verdict from a
+ * successful one, so the member named `success` is never on it.
+ */
 function answer(data: unknown): CommandResult {
   return { ok: true, data, raw: data };
 }
@@ -97,7 +103,7 @@ function storedLayer() {
 describe("the MCP server verbs", () => {
   it("reads one agent's list and carries env and headers verbatim", async () => {
     const list = [stdioServer(), remoteServer()];
-    const rig = portOf(() => answer({ success: true, servers: list }));
+    const rig = portOf(() => answer({ servers: list }));
     const verbs = verbsFor(rig.send);
 
     const result = await verbs.mcpServers.readServers(SCOPE, 7);
@@ -115,7 +121,7 @@ describe("the MCP server verbs", () => {
 
   it("answers a save with the list the engine reported it holds", async () => {
     const saved = [{ ...stdioServer(), name: "renamed-tools" }, remoteServer()];
-    const rig = portOf(() => answer({ success: true, servers: saved }));
+    const rig = portOf(() => answer({ servers: saved }));
     const verbs = verbsFor(rig.send);
 
     const result = await verbs.mcpServers.saveServers(
@@ -136,7 +142,7 @@ describe("the MCP server verbs", () => {
 
   it("keeps the stored list and the engine's sentence when the store refuses a save", async () => {
     const list = [stdioServer(), remoteServer()];
-    let next: CommandResult = answer({ success: true, servers: list });
+    let next: CommandResult = answer({ servers: list });
     const rig = portOf(() => next);
     const verbs = verbsFor(rig.send);
 
@@ -171,7 +177,7 @@ describe("the MCP server verbs", () => {
   });
 
   it("reveals the values the read carried without a second engine call", async () => {
-    const rig = portOf(() => answer({ success: true, servers: [stdioServer(), remoteServer()] }));
+    const rig = portOf(() => answer({ servers: [stdioServer(), remoteServer()] }));
     const verbs = verbsFor(rig.send);
 
     await verbs.mcpServers.readServers(SCOPE, 7);
@@ -189,7 +195,7 @@ describe("the MCP server verbs", () => {
   });
 
   it("refuses a reveal before the list was read on this connection", async () => {
-    const rig = portOf(() => answer({ success: true, servers: [] }));
+    const rig = portOf(() => answer({ servers: [] }));
     const verbs = verbsFor(rig.send);
 
     const refused = await verbs.mcpServers.revealSecrets(SCOPE, "local-tools", 7);
@@ -199,7 +205,7 @@ describe("the MCP server verbs", () => {
   });
 
   it("refuses another pair, another generation and an unverified claim before sending", async () => {
-    const rig = portOf(() => answer({ success: true, servers: [] }));
+    const rig = portOf(() => answer({ servers: [] }));
     const verbs = verbsFor(rig.send);
 
     const otherPair = await verbs.mcpServers.readServers(
@@ -222,7 +228,7 @@ describe("the MCP server verbs", () => {
   });
 
   it("accepts a claim that resolved to the pair this window shows", async () => {
-    const rig = portOf(() => answer({ success: true, servers: [] }));
+    const rig = portOf(() => answer({ servers: [] }));
     const verbs = verbsFor(rig.send);
 
     const result = await verbs.mcpServers.readServers(SCOPE, 7, SCOPE);
@@ -235,7 +241,7 @@ describe("the MCP server verbs", () => {
 describe("the hooks configuration verbs", () => {
   it("reads one layer and answers the layer the engine reported", async () => {
     const layer = storedLayer();
-    const rig = portOf(() => answer({ success: true, scope: "user", hooks: layer }));
+    const rig = portOf(() => answer({ scope: "user", hooks: layer }));
     const verbs = verbsFor(rig.send);
 
     const result = await verbs.hooks.readConfig(SCOPE, "user", 7);
@@ -247,7 +253,7 @@ describe("the hooks configuration verbs", () => {
 
   it("names the layer and never a path, and answers the layer read back", async () => {
     const written = { Stop: [{ hooks: [{ type: "prompt" as const, prompt: "summarize" }] }] };
-    const rig = portOf(() => answer({ success: true, scope: "project-local", hooks: written }));
+    const rig = portOf(() => answer({ scope: "project-local", hooks: written }));
     const verbs = verbsFor(rig.send);
 
     const result = await verbs.hooks.saveConfig(SCOPE, "project-local", written, 7);
@@ -283,7 +289,7 @@ describe("the hooks configuration verbs", () => {
   });
 
   it("refuses a stale connection before any engine call", async () => {
-    const rig = portOf(() => answer({ success: true, scope: "user", hooks: {} }));
+    const rig = portOf(() => answer({ scope: "user", hooks: {} }));
     const verbs = verbsFor(rig.send);
 
     const stale = await verbs.hooks.readConfig(SCOPE, "user", 6);
@@ -300,7 +306,7 @@ describe("the composed settings action set", () => {
         return {
           ok: true,
           completion: "answered",
-          data: { success: true, servers: [stdioServer()] },
+          data: { servers: [stdioServer()] },
         };
       }
 
@@ -308,7 +314,7 @@ describe("the composed settings action set", () => {
         return {
           ok: true,
           completion: "answered",
-          data: { success: true, scope: "user", hooks: storedLayer() },
+          data: { scope: "user", hooks: storedLayer() },
         };
       }
 

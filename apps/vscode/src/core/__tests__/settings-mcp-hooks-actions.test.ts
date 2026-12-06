@@ -42,7 +42,13 @@ import {
 const SCOPE = { agentId: "agent-a", conversationId: "conversation-a" } as const;
 const GENERATION = 3;
 
-/** One answered command reply. */
+/**
+ * One answered command reply.
+ *
+ * `data` is the payload a decoder receives: the command layer has already
+ * answered an unsuccessful frame as a failure and removed the verdict from a
+ * successful one, so the member named `success` is never on it.
+ */
 function answered(data: unknown): CommandReply {
   return { ok: true, completion: "answered", data };
 }
@@ -97,7 +103,7 @@ function engine(
     calls.push(call);
 
     if (call.capability === MCP_SERVERS_CAPABILITIES.read) {
-      return answered({ success: true, servers: state.servers });
+      return answered({ servers: state.servers });
     }
 
     if (call.capability === MCP_SERVERS_CAPABILITIES.write) {
@@ -107,11 +113,11 @@ function engine(
 
       state.servers = call.body["servers"] as readonly Record<string, unknown>[];
 
-      return answered({ success: true, servers: state.servers });
+      return answered({ servers: state.servers });
     }
 
     if (call.capability === HOOKS_CONFIG_CAPABILITIES.read) {
-      return answered({ success: true, scope: call.body["scope"], hooks: state.hookLayer });
+      return answered({ scope: call.body["scope"], hooks: state.hookLayer });
     }
 
     if (call.capability === HOOKS_CONFIG_CAPABILITIES.write) {
@@ -126,7 +132,7 @@ function engine(
 
       state.hookLayer = call.body["hooks"] as Record<string, unknown>;
 
-      return answered({ success: true, scope: call.body["scope"], hooks: state.hookLayer });
+      return answered({ scope: call.body["scope"], hooks: state.hookLayer });
     }
 
     throw new Error(`unexpected capability in test: ${call.capability}`);

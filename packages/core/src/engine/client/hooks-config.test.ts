@@ -285,9 +285,89 @@ describe("hooks configuration read", () => {
     expect(result.stored).toBeNull();
   });
 
+  it("reads a layer the command layer forwarded, which carries no verdict", async () => {
+    // Red when: the decoder requires a boolean `success` member. A shell reaches
+    // the engine through the command layer, which forwards only the payload of a
+    // successful correlated answer and removes the verdict, so the real answer
+    // has `scope` and `hooks` in it and no `success` at all.
+    const engine = createFakeEngine();
+    engine.answer = () => okReply({ scope: "user", hooks: fullLayer() });
+
+    const actions = createHooksConfig(engine.port);
+    const result = await actions.read("user");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.value).toEqual(fullLayer());
+  });
+
+  it("reads a forwarded empty layer as measured empty, not as unreadable", async () => {
+    const engine = createFakeEngine();
+    engine.answer = () => okReply({ scope: "user", hooks: {} });
+
+    const actions = createHooksConfig(engine.port);
+    const result = await actions.read("user");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.value).toEqual({});
+  });
+
+  it("treats an empty record as unreadable, not as an empty layer", async () => {
+    // The removed verdict says an answer arrived, nothing more: with no scope
+    // and no hooks there is no reading, and reporting an empty layer would claim
+    // the engine said so.
+    const engine = createFakeEngine();
+    engine.answer = () => okReply({});
+
+    const actions = createHooksConfig(engine.port);
+    const result = await actions.read("user");
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+
+    expect(result.error.code).toBe("malformed-reply");
+    expect(result.stored).toBeNull();
+  });
+
+  it("treats a reply that states an error as a refusal even without the verdict", async () => {
+    // A payload carrying the engine's sentence is not a success just because the
+    // transport removed the verdict; the sentence is classified, not repeated.
+    const engine = createFakeEngine();
+    engine.answer = () =>
+      okReply({
+        scope: "user",
+        error: "hooks_config_unavailable: the settings store is not initialized",
+      });
+
+    const actions = createHooksConfig(engine.port);
+    const result = await actions.read("user");
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+
+    expect(result.error.code).toBe("unavailable");
+    expect(result.stored).toBeNull();
+  });
+
+  it("treats a verdict that is not a boolean as unreadable", async () => {
+    const engine = createFakeEngine();
+    engine.answer = () => okReply({ success: "yes", scope: "user", hooks: {} });
+
+    const actions = createHooksConfig(engine.port);
+    const result = await actions.read("user");
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+
+    expect(result.error.code).toBe("malformed-reply");
+    expect(result.stored).toBeNull();
+  });
+
   it.each([
     ["a payload that is not an object", ["hooks"]],
-    ["a missing success flag", { scope: "user", hooks: {} }],
     ["a missing hooks member", { success: true, scope: "user" }],
     ["a missing scope", { success: true, hooks: {} }],
     ["a reply about another layer", { success: true, scope: "project", hooks: {} }],
@@ -436,6 +516,52 @@ describe("hooks configuration write", () => {
     if (!written.ok) return;
 
     expect(written.value).toEqual(fullLayer());
+  });
+
+  it("reads the receipt a forwarded save answers, and still requires the layer", async () => {
+    // A shell's command layer removes the verdict from a successful receipt, so
+    // the real save answer is the read-back layer and the echoed scope on their
+    // own. Both members stay required: without them there is no proof of what
+    // the store now holds.
+    const engine = createFakeEngine();
+    const readBack = { disabled: true };
+    engine.answer = () => okReply({ scope: "user", hooks: readBack });
+
+    const actions = createHooksConfig(engine.port);
+    const result = await actions.write("user", { disabled: false });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.value).toEqual(readBack);
+  });
+
+  it("refuses a forwarded save receipt that carries no layer", async () => {
+    const engine = createFakeEngine();
+    engine.answer = () => okReply({ scope: "user" });
+
+    const actions = createHooksConfig(engine.port);
+    const result = await actions.write("user", { disabled: false });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+
+    expect(result.error.code).toBe("malformed-reply");
+    expect(result.stored).toBeNull();
+  });
+
+  it("refuses a forwarded save receipt that echoes another layer", async () => {
+    const engine = createFakeEngine();
+    engine.answer = () => okReply({ scope: "project", hooks: {} });
+
+    const actions = createHooksConfig(engine.port);
+    const result = await actions.write("user", { disabled: false });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+
+    expect(result.error.code).toBe("malformed-reply");
+    expect(result.stored).toBeNull();
   });
 
   it("refuses an out-of-range scope before sending", async () => {

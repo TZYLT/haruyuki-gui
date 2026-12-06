@@ -619,9 +619,21 @@ async function send(port: HooksConfigPort, request: CommandRequest): Promise<Sen
  *
  * The echoed scope is checked before anything else is believed: a reply about a
  * different layer than the one asked for is a malformed answer, not this
- * layer's contents. The `success` flag comes next, because "the engine refused"
- * is not "this layer is empty"; a refusal answers the layer still stored, so
- * that layer is decoded and returned with the refusal.
+ * layer's contents. The verdict comes next, because "the engine refused" is not
+ * "this layer is empty"; a refusal answers the layer still stored, so that layer
+ * is decoded and returned with the refusal.
+ *
+ * A reply that reached this function through a shell's command layer has already
+ * lost the verdict: the transport answers an unsuccessful frame as a classified
+ * failure and forwards only the payload of a successful correlated answer, so
+ * `scope` and `hooks` with no `success` member is the ordinary shape. The
+ * removed flag therefore decides one thing -- an answer arrived. An explicit
+ * `false`, or a non-empty `error` sentence with no flag, is a refusal whose
+ * sentence is classified (and kept off the surface, since it can quote a path);
+ * a non-boolean verdict is unreadable.
+ *
+ * Whatever the arm, `hooks` is still required. In particular a save receipt
+ * without a readable layer is never a success.
  *
  * @param data the reply body
  * @param scope the layer the request asked for
@@ -638,24 +650,27 @@ function decodeReply(data: unknown, scope: HooksConfigScope): HooksConfigResult<
   if (record === null) return malformed();
 
   const success = record["success"];
-  if (typeof success !== "boolean") return malformed();
+  if (success !== undefined && typeof success !== "boolean") return malformed();
 
   const echoed = record["scope"];
   if (typeof echoed !== "string" || echoed !== scope) return malformed();
 
+  const text =
+    typeof record["error"] === "string" && record["error"] !== "" ? record["error"] : null;
   const decoded = decodeHooksLayer(record["hooks"]);
-  if (!decoded.ok) return malformed();
 
-  if (!success) {
-    const text =
-      typeof record["error"] === "string" && record["error"] !== "" ? record["error"] : null;
+  if (success === false || (success === undefined && text !== null)) {
+    // A refusal answers the layer still stored; when the reply carried no
+    // readable layer the refusal stands on its own and `stored` stays null.
     const classified = classifyRefusal(text);
     return {
       ok: false,
       error: failure(classified.code, null, classified.reason),
-      stored: decoded.value,
+      stored: decoded.ok ? decoded.value : null,
     };
   }
+
+  if (!decoded.ok) return malformed();
 
   return { ok: true, value: decoded.value };
 }
