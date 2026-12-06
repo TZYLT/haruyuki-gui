@@ -234,6 +234,17 @@ export function SystemReminders({ reminders, show }: SystemRemindersProps): Reac
 export interface SystemReminderPreferenceProps {
   /** Whether reminders are currently shown, as the host read it back. */
   readonly show: boolean;
+  /**
+   * Whether the drawn value is a value the host read back.
+   *
+   * `false` means nothing has been read yet, so `show` is the build's default
+   * rather than the reader's stored choice. The row then says so, because an off
+   * switch with no note reads as a setting the reader made and cannot find.
+   *
+   * Optional and defaulting to `true`: every existing caller hands the host's
+   * read-back value, and a caller that has one has nothing to explain.
+   */
+  readonly known?: boolean;
   /** Ask the host to store the requested state. */
   readonly onChange: (show: boolean) => void;
   /**
@@ -258,6 +269,7 @@ export interface SystemReminderPreferenceProps {
  */
 export function SystemReminderPreference({
   show,
+  known = true,
   onChange,
   failure,
 }: SystemReminderPreferenceProps): ReactElement {
@@ -271,6 +283,14 @@ export function SystemReminderPreference({
         label={t("page.conversation.systemReminder.show")}
         data-testid="conversation-system-reminder-switch"
       />
+      {/* The default is stated before the host has answered and never after: a
+          note that stayed once the stored value arrived would be describing a
+          value nobody is looking at. */}
+      {known ? null : (
+        <p style={EXPLANATION_STYLE} data-testid="conversation-system-reminder-default">
+          {t("page.conversation.systemReminder.defaultOff")}
+        </p>
+      )}
       <p style={EXPLANATION_STYLE}>{t("page.conversation.systemReminder.explanation")}</p>
       {failure === null ? null : (
         <p role="alert" style={FAILURE_STYLE} data-testid="conversation-system-reminder-failure">

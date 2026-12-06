@@ -176,3 +176,58 @@ describe("the preference control", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });
+
+/** Both facts the explanation may never blur, worded as the catalogue must say them. */
+const INJECTED_INTO_TURN = "injected this context into the turn";
+const DISPLAY_ONLY = "display";
+
+describe("what the explanation promises", () => {
+  it("says a reminder is injected into the turn sent to the agent", () => {
+    mount(<SystemReminderBlock reminder={REMINDER} />);
+
+    const explanation = screen.getByTestId("conversation-system-reminder-explanation").textContent;
+
+    // The reader's question is "where did this come from", and the honest answer
+    // names the turn the engine sends to the agent -- not a vague "context".
+    expect(explanation?.toLowerCase()).toContain(INJECTED_INTO_TURN);
+  });
+
+  it("says the switch changes the drawing and nothing the agent receives", () => {
+    mount(<SystemReminderBlock reminder={REMINDER} />);
+
+    const explanation = (
+      screen.getByTestId("conversation-system-reminder-explanation").textContent ?? ""
+    ).toLowerCase();
+
+    expect(explanation).toContain(DISPLAY_ONLY);
+    expect(explanation).toContain("agent");
+  });
+});
+
+describe("the default before the host has answered", () => {
+  it("states the default it is drawing instead of looking unset", () => {
+    // Nothing has been read yet: the switch sits at the build's default, and the
+    // row has to say so. A row that drew a bare off switch would read as the
+    // reader's own stored choice.
+    mount(
+      <SystemReminderPreference
+        show={false}
+        known={false}
+        onChange={() => undefined}
+        failure={null}
+      />,
+    );
+
+    const note = screen.getByTestId("conversation-system-reminder-default");
+
+    expect(note.textContent?.toLowerCase()).toContain("default");
+    expect(note.textContent?.toLowerCase()).toContain("off");
+  });
+
+  it("says nothing about a default once the host has answered", () => {
+    // The host read the stored value, so there is no default to explain.
+    mount(<SystemReminderPreference show known onChange={() => undefined} failure={null} />);
+
+    expect(screen.queryByTestId("conversation-system-reminder-default")).toBeNull();
+  });
+});

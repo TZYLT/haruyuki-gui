@@ -125,10 +125,12 @@ export const pageConversation = {
   // 提醒是引擎注入的上下文，这里只决定读者是否看到它，不改变引擎收到什么。
   "page.conversation.systemReminder.label": "引擎提醒",
   "page.conversation.systemReminder.explanation":
-    "这段上下文由引擎为 Agent 注入。引擎始终会收到它；在此显示或隐藏只改变你看到的画面。",
+    "这段上下文由引擎注入到发送给 Agent 的那一轮中，因此无论本窗口如何显示，Agent 都会收到它。这里的开关只影响显示：它改变你看到的画面，不改变 Agent 收到的内容。",
   "page.conversation.systemReminder.show": "显示系统提醒",
   "page.conversation.systemReminder.reveal": "展开此提醒",
   "page.conversation.systemReminder.hide": "收起此提醒",
+  "page.conversation.systemReminder.defaultOff":
+    "默认关闭。尚未读到已保存的选择，因此这里是构建的默认值，而不是你设置过的选项。",
   "page.composer.slashModsUnstated": "引擎尚未报告当前会话的 Mod 命令。",
   "page.composer.slashModsDocs": "Haruyuki Mod 命令文档",
   "page.composer.slashModsEmpty": "引擎未公布当前会话的 Mod 命令。",

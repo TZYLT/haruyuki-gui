@@ -159,10 +159,12 @@ export const pageConversation = {
   // presentation preference, and the engine gets the reminder either way.
   "page.conversation.systemReminder.label": "Engine reminder",
   "page.conversation.systemReminder.explanation":
-    "The engine added this context for the agent. The engine always receives it; showing or hiding it here changes only what you see.",
+    "The engine has injected this context into the turn it sends to the agent, so the agent receives it whatever this window draws. The switch is a display choice only: it changes what you see, never what the agent is sent.",
   "page.conversation.systemReminder.show": "Show system reminders",
   "page.conversation.systemReminder.reveal": "Show this reminder",
   "page.conversation.systemReminder.hide": "Hide this reminder",
+  "page.conversation.systemReminder.defaultOff":
+    "Off by default. No stored choice has been read yet, so this is the build's default and not a setting you made.",
   "page.composer.slashModsUnstated":
     "The engine has not reported mod commands for this conversation yet.",
   "page.composer.slashModsDocs": "Haruyuki mod command reference",
