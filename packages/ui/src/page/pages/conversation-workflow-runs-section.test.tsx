@@ -29,7 +29,8 @@
  * - **nothing acts on the engine**: no link, field or focusable row -- starting,
  *   stopping and deleting a run have no command on this side of the wire, so such
  *   an affordance would be a lie about a capability. The one control closes the
- *   row it names, on this page only, and sends nothing; * - **a closed row is not a finished one**: dismissing a run drops its row and
+ *   row it names, on this page only, and sends nothing;
+ * - **a closed row is not a finished one**: dismissing a run drops its row and
  *   never dresses it as completed, failed or no longer listed, and a fresh mount
  *   shows it again because nothing was persisted;
  * - **a stale reading is dropped**: after the page moves to another
