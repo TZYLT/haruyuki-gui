@@ -52,6 +52,10 @@ import {
   createEmbeddingSettingsRunner,
   EMBEDDING_SETTINGS_ACTION_NAMES,
 } from "./settings-embedding-actions.js";
+import {
+  createMcpHooksSettingsRunner,
+  MCP_HOOKS_SETTINGS_ACTION_NAMES,
+} from "./settings-mcp-hooks-actions.js";
 import type { CommandCall } from "@haruyuki/core";
 import type {
   AgentCreateReply,
@@ -101,6 +105,7 @@ export const CORE_SETTINGS_ACTIONS = [
   "readExperiments",
   "setExperiment",
   ...EMBEDDING_SETTINGS_ACTION_NAMES,
+  ...MCP_HOOKS_SETTINGS_ACTION_NAMES,
 ] as const;
 
 /** One action this host accepts. */
@@ -374,6 +379,15 @@ export function createCoreSettingsHost(options: CoreSettingsOptions): CoreSettin
     scope: options.scope,
   });
 
+  // The MCP server list and the hook layers live in their own module: five
+  // verbs over the same command port, with the agent and generation fences and
+  // the projection onto the page's settled shape.
+  const runMcpHooks = createMcpHooksSettingsRunner({
+    invoke: options.invoke,
+    generation: options.generation,
+    scope: options.scope,
+  });
+
   // Secrets and experiments live in their own module: they have their own scope
   // rule and their own failure sentences. This host hands them the child's
   // engine port and identity facts, and keeps one call site.
@@ -517,6 +531,11 @@ export function createCoreSettingsHost(options: CoreSettingsOptions): CoreSettin
       // reach the shared actions, and `undefined` falls through to the switch.
       const embeddingResult = await runEmbedding(action, params);
       if (embeddingResult !== undefined) return embeddingResult;
+
+      // The MCP and hook verbs answer the same way: only their own five names
+      // reach the shared actions, and `undefined` falls through to the switch.
+      const mcpHooksResult = await runMcpHooks(action, params);
+      if (mcpHooksResult !== undefined) return mcpHooksResult;
 
       switch (action) {
         case "readProviders": {
