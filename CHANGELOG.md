@@ -339,9 +339,9 @@ autostart status` and the settings switch now quote the scheduled task's own
   and states that a missing cost figure is not zero cost. A shell that cannot
   read the ledger says the capability is missing instead of hiding the section.
 - **A conversation footer lists its workflow runs.** The conversation page
-  draws the runs the engine retains for it, with the retention window the
-  engine itself reported; when the engine lists none the footer says so, and a
-  run it no longer lists is named as such instead of disappearing silently.
+  draws the runs the engine retains for it; when the engine lists none the
+  footer draws nothing, and a run it no longer lists is named as such instead
+  of disappearing silently.
 - **Engine system reminders are a display preference.** The reminder blocks the
   engine injects are hidden by default; `/config system-reminders on` shows
   them, `off` hides them and `status` reads the stored value. The engine
