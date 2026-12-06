@@ -309,11 +309,16 @@ describe("the write read-back", () => {
 
   it("passes the connect patch through the one reading it accepts", async () => {
     const actions = sharedActions();
-    const answer = await verbs(actions).connect(SCOPE, { backend: "builtin", weight: 0.2 }, 3);
+    const answer = await verbs(actions).connect(
+      SCOPE,
+      { backend: "builtin", weight: 0.2, candidateDepth: 24 },
+      3,
+    );
 
     expect(actions.connect).toHaveBeenCalledExactlyOnceWith(SCOPE, {
       backend: "builtin",
       weight: 0.2,
+      candidateDepth: 24,
     });
     expect(answer).toMatchObject({ ok: true, value: { spaceId: "space-next" } });
   });

@@ -349,7 +349,7 @@ function ProfileRow({
   );
 }
 
-/** The stored-space list, its pending delete confirmation, and its states. */
+/** The stored-space list, its two-step delete, and its states. */
 function ProfilesBlock({
   copy,
   controller,
@@ -360,11 +360,49 @@ function ProfilesBlock({
   const { state } = controller;
   const [pendingDelete, setPendingDelete] = useState<EmbeddingProfileView | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
-  const busy = state.busy !== null;
+  const [receipt, setReceipt] = useState<number | null>(null);
+  const [asking, setAsking] = useState(false);
+  const busy = state.busy !== null || asking;
+
+  /**
+   * Ask the engine to preview, or to remove, the space the reader picked.
+   *
+   * The draft is the row captured when the reader opened this dialog, so the
+   * selector is that row's id and never a row number that a refreshed list
+   * could re-point. A refusal resolves `null`, and the dialog stays open with
+   * the same draft so the reader can read the engine's words and cancel.
+   */
+  const ask = async (confirm: boolean): Promise<void> => {
+    if (asking || pendingDelete === null) return;
+
+    setAsking(true);
+
+    try {
+      const reading = await controller.deleteProfile({ spaceId: pendingDelete.spaceId }, confirm);
+
+      if (reading === null) return;
+
+      if (!confirm) {
+        setPreview(reading.preview ?? "");
+        return;
+      }
+
+      setPendingDelete(null);
+      setPreview(null);
+      setReceipt(reading.removedSpaces);
+    } finally {
+      setAsking(false);
+    }
+  };
 
   return (
     <section data-testid="embedding-profiles">
       <h3>{copy.profilesTitle}</h3>
+      {receipt === null ? null : (
+        <p data-testid="embedding-delete-receipt">
+          {copy.deleteReceipt}: {receipt}
+        </p>
+      )}
       {state.profilesError !== null ? (
         <p role="alert" data-testid="embedding-profiles-failed">
           {copy.profilesFailed} {state.profilesError.message}{" "}
@@ -403,6 +441,7 @@ function ProfilesBlock({
                 onDelete={() => {
                   setPendingDelete(profile);
                   setPreview(null);
+                  setReceipt(null);
                 }}
               />
             ))}
@@ -414,25 +453,29 @@ function ProfilesBlock({
           <p>{copy.deleteConfirm}</p>
           {preview === null ? null : (
             <p data-testid="embedding-delete-preview">
-              {copy.deletePreview}: {preview}
+              {copy.deletePreview}: {preview === "" ? copy.unreported : preview}
             </p>
+          )}
+          {preview === null ? (
+            // Nothing has been sent yet: cancelling here costs no request. The
+            // first button asks the engine what the removal would do.
+            <button type="button" disabled={busy} onClick={() => void ask(false)}>
+              {copy.deletePreviewAction}
+            </button>
+          ) : (
+            // The engine said what the removal would do; the destructive call
+            // is this second, separate answer.
+            <button type="button" disabled={busy} onClick={() => void ask(true)}>
+              {copy.deleteConfirmAction}
+            </button>
           )}
           <button
             type="button"
-            disabled={busy}
             onClick={() => {
-              const target = pendingDelete;
-
               setPendingDelete(null);
-              // The first call previews, the second confirms: the engine's own
-              // rule is that a destructive call without `confirm` answers words.
-              void controller.deleteProfile({ index: target.index });
               setPreview(null);
             }}
           >
-            {copy.deleteConfirmAction}
-          </button>
-          <button type="button" onClick={() => setPendingDelete(null)}>
             {copy.deleteKeep}
           </button>
         </div>
@@ -456,6 +499,8 @@ function ConnectForm({
   const [endpointModel, setEndpointModel] = useState("");
   const [endpointDimensions, setEndpointDimensions] = useState("");
   const [weight, setWeight] = useState("");
+  const [depth, setDepth] = useState("");
+  const [depthProblem, setDepthProblem] = useState<string | null>(null);
   const [gpu, setGpu] = useState("");
   const [quantization, setQuantization] = useState("");
   const [threads, setThreads] = useState("");
@@ -471,10 +516,21 @@ function ConnectForm({
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
 
+    // The engine's candidate depth is a positive whole number; a zero, a
+    // negative or a fraction would be refused after a round trip, so the form
+    // states the problem and sends nothing instead.
+    if (depth.trim() !== "" && !/^[1-9][0-9]*$/.test(depth.trim())) {
+      setDepthProblem(copy.connectDepthInvalid);
+      return;
+    }
+
+    setDepthProblem(null);
+
     const patch: Record<string, unknown> = {};
     if (backend !== "") patch["backend"] = backend;
     if (model !== "") patch["model"] = model;
     if (weight !== "") patch["weight"] = numberOrNull(weight) ?? weight;
+    if (depth.trim() !== "") patch["candidateDepth"] = Number(depth.trim());
     if (gpu !== "") patch["gpu"] = gpu;
     if (quantization !== "") patch["quantization"] = quantization;
     if (threads !== "") patch["threads"] = numberOrNull(threads) ?? 0;
@@ -535,6 +591,19 @@ function ConnectForm({
           {copy.connectWeight}
           <input value={weight} onChange={(event) => setWeight(event.target.value)} />
         </label>
+        <label>
+          {copy.connectDepth}
+          <input
+            value={depth}
+            onChange={(event) => setDepth(event.target.value)}
+            inputMode="numeric"
+          />
+        </label>
+        {depthProblem === null ? null : (
+          <p role="alert" data-testid="embedding-connect-depth-invalid">
+            {depthProblem}
+          </p>
+        )}
         <label>
           {copy.connectGpu}
           <select value={gpu} onChange={(event) => setGpu(event.target.value)}>

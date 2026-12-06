@@ -26,6 +26,7 @@ import type {
   EmbeddingConfigReadingView,
   EmbeddingConfigWriteReadingView,
   EmbeddingDeleteReadingView,
+  EmbeddingDeleteRequestView,
   EmbeddingDeviceView,
   EmbeddingProfileView,
   EmbeddingRead,
@@ -156,16 +157,33 @@ function actions(overrides: Partial<EmbeddingActions> = {}): HostActions {
       ok: true as const,
       value: { ...reading(), requiresRebuild: false, reason: null },
     })),
-    deleteProfile: vi.fn(async (): Promise<EmbeddingRead<EmbeddingDeleteReadingView>> => ({
-      ok: true,
-      value: {
-        profiles: [],
-        removedSpaces: 1,
-        requiresRebuild: false,
-        requiresConfirmation: false,
-        preview: null,
-      },
-    })),
+    deleteProfile: vi.fn(
+      async (
+        _scope: EmbeddingScope,
+        request: EmbeddingDeleteRequestView,
+      ): Promise<EmbeddingRead<EmbeddingDeleteReadingView>> =>
+        request.confirm === true
+          ? {
+              ok: true,
+              value: {
+                profiles: [],
+                removedSpaces: 1,
+                requiresRebuild: false,
+                requiresConfirmation: false,
+                preview: null,
+              },
+            }
+          : {
+              ok: true,
+              value: {
+                profiles: [profile()],
+                removedSpaces: 0,
+                requiresRebuild: false,
+                requiresConfirmation: true,
+                preview: "1 space would be removed",
+              },
+            },
+    ),
     pinProfile: vi.fn(async () => ({ ok: true as const, value: [profile({ pinned: true })] })),
     ...overrides,
   };
@@ -308,19 +326,116 @@ describe("the stored spaces", () => {
     );
   });
 
-  it("asks before deleting, and sends the row only after the confirmation", async () => {
+  it("asks before deleting, sending nothing until the reader answers", async () => {
     const host = actions();
     draw(host);
 
     await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
 
-    const confirm = await screen.findByTestId("embedding-delete-confirm");
-    expect(confirm).toBeTruthy();
+    expect(await screen.findByTestId("embedding-delete-confirm")).toBeTruthy();
     expect(host.deleteProfile).not.toHaveBeenCalled();
 
+    await userEvent.click(screen.getByRole("button", { name: "Keep it" }));
+
+    expect(screen.queryByTestId("embedding-delete-confirm")).toBeNull();
+    expect(host.deleteProfile).not.toHaveBeenCalled();
+  });
+
+  it("previews with the one-row scope and the chosen row's space id", async () => {
+    const host = actions();
+    draw(host);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await userEvent.click(screen.getByRole("button", { name: "Preview the removal" }));
+
+    await waitFor(() =>
+      expect(host.deleteProfile).toHaveBeenCalledWith(
+        SCOPE,
+        { scope: "model", spaceId: "space-mock", confirm: false },
+        1,
+      ),
+    );
+
+    const preview = await screen.findByTestId("embedding-delete-preview");
+    expect(preview.textContent).toContain("1 space would be removed");
+    // The preview removed nothing, so the destructive call has not happened.
+    expect(host.deleteProfile).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels after the preview without sending the destructive call", async () => {
+    const host = actions();
+    draw(host);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await userEvent.click(screen.getByRole("button", { name: "Preview the removal" }));
+    await screen.findByTestId("embedding-delete-preview");
+
+    await userEvent.click(screen.getByRole("button", { name: "Keep it" }));
+
+    expect(host.deleteProfile).toHaveBeenCalledTimes(1);
+    expect(host.deleteProfile.mock.calls[0]?.[1]).toMatchObject({ confirm: false });
+  });
+
+  it("confirms the same selector, then shows the engine's receipt", async () => {
+    const host = actions();
+    draw(host);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await userEvent.click(screen.getByRole("button", { name: "Preview the removal" }));
+    await screen.findByTestId("embedding-delete-preview");
     await userEvent.click(screen.getByRole("button", { name: "Delete the space" }));
 
-    await waitFor(() => expect(host.deleteProfile).toHaveBeenCalledWith(SCOPE, { index: 1 }, 1));
+    await waitFor(() =>
+      expect(host.deleteProfile).toHaveBeenLastCalledWith(
+        SCOPE,
+        { scope: "model", spaceId: "space-mock", confirm: true },
+        1,
+      ),
+    );
+
+    const receipt = await screen.findByTestId("embedding-delete-receipt");
+    expect(receipt.textContent).toContain("1");
+    expect(screen.queryByTestId("embedding-delete-confirm")).toBeNull();
+  });
+
+  it("keeps the draft and the stored row when the engine refuses the delete", async () => {
+    const host = actions({
+      deleteProfile: vi.fn(async (_scope, request) =>
+        request.confirm === true
+          ? {
+              ok: false as const,
+              error: { code: "refused", message: "the stored space no longer exists" },
+            }
+          : {
+              ok: true as const,
+              value: {
+                profiles: [profile()],
+                removedSpaces: 0,
+                requiresRebuild: false,
+                requiresConfirmation: true,
+                preview: "1 space would be removed",
+              },
+            },
+      ),
+    });
+    draw(host);
+
+    await userEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await userEvent.click(screen.getByRole("button", { name: "Preview the removal" }));
+    await screen.findByTestId("embedding-delete-preview");
+    await userEvent.click(screen.getByRole("button", { name: "Delete the space" }));
+
+    const notice = await screen.findByTestId("embedding-notice");
+    expect(notice.getAttribute("data-kind")).toBe("refused");
+    expect(notice.textContent).toContain("the stored space no longer exists");
+
+    // The reader's draft is still open, and the read-back row is still drawn.
+    expect(screen.getByTestId("embedding-delete-confirm")).toBeTruthy();
+    expect(screen.getByTestId("embedding-delete-preview")).toBeTruthy();
+    expect(screen.getAllByTestId("embedding-profile")[0]?.textContent).toContain(
+      "mock-embedding-v1",
+    );
+    expect(screen.queryByTestId("embedding-delete-receipt")).toBeNull();
   });
 });
 
@@ -390,6 +505,62 @@ describe("the writes", () => {
       expect(host.connect).toHaveBeenCalledWith(SCOPE, { backend: "builtin" }, 1),
     );
   });
+
+  it("sends a positive candidate depth beside the weight", async () => {
+    const host = actions();
+    draw(host);
+
+    await screen.findByTestId("embedding-connect");
+    await userEvent.type(screen.getByLabelText("Vector-arm weight"), "0.25");
+    await userEvent.type(screen.getByLabelText("Candidate depth"), "24");
+    await userEvent.click(screen.getByRole("button", { name: "Apply the connection" }));
+
+    await waitFor(() =>
+      expect(host.connect).toHaveBeenCalledWith(SCOPE, { weight: 0.25, candidateDepth: 24 }, 1),
+    );
+  });
+
+  it("paints the candidate depth the engine read back, not the requested value", async () => {
+    const host = actions({
+      connect: vi.fn(async () => ({
+        ok: true as const,
+        value: {
+          ...reading({ candidateDepth: 31 }),
+          requiresRebuild: false,
+          spaceId: "space-next",
+        },
+      })),
+    });
+    draw(host);
+
+    await screen.findByTestId("embedding-connect");
+    await userEvent.type(screen.getByLabelText("Candidate depth"), "12");
+    await userEvent.click(screen.getByRole("button", { name: "Apply the connection" }));
+
+    const config = await screen.findByTestId("embedding-config");
+    await waitFor(() => expect(config.textContent).toContain("31"));
+
+    const depthFact = [...config.querySelectorAll('[data-testid="embedding-fact"]')].find(
+      (fact) => fact.querySelector("dt")?.textContent === "Candidate depth",
+    );
+    expect(depthFact?.querySelector("dd")?.textContent).toBe("31");
+  });
+
+  it.each(["0", "-2", "1.5"])(
+    "refuses the candidate depth %s before sending the patch",
+    async (value) => {
+      const host = actions();
+      draw(host);
+
+      await screen.findByTestId("embedding-connect");
+      await userEvent.type(screen.getByLabelText("Candidate depth"), value);
+      await userEvent.click(screen.getByRole("button", { name: "Apply the connection" }));
+
+      const alert = await screen.findByTestId("embedding-connect-depth-invalid");
+      expect(alert.textContent).toContain("greater than zero");
+      expect(host.connect).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("a connection boundary", () => {

@@ -265,6 +265,7 @@ function connectPatchOf(patch: EmbeddingConnectPatchView): EmbeddingConnectPatch
   }
   if (patch.apiKey !== undefined) typed.apiKey = patch.apiKey;
   if (patch.weight !== undefined) typed.weight = patch.weight;
+  if (patch.candidateDepth !== undefined) typed.candidateDepth = patch.candidateDepth;
   if (patch.threads !== undefined) typed.threads = patch.threads;
   if (patch.gpu === "auto" || patch.gpu === "off" || patch.gpu === "index-only") {
     typed.gpu = patch.gpu;

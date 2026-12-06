@@ -175,6 +175,7 @@ export interface EmbeddingConnectPatchView {
   } | null;
   readonly apiKey?: string;
   readonly weight?: number;
+  readonly candidateDepth?: number;
   readonly threads?: number;
   readonly gpu?: string;
   readonly quantization?: string;
@@ -452,7 +453,18 @@ export interface EmbeddingSectionController {
   readonly testDevice: () => void;
   readonly selectProfile: (target: EmbeddingProfileTargetView) => void;
   readonly pinProfile: (target: EmbeddingProfileTargetView, pinned: boolean) => void;
-  readonly deleteProfile: (target: EmbeddingProfileTargetView) => void;
+  /**
+   * Delete one stored space, or preview its removal.
+   *
+   * `confirm` is the engine's own flag: `false` asks for the preview and
+   * removes nothing, `true` is the destructive call. The resolved value is the
+   * reading the section shows, or `null` when the engine refused or the
+   * read-back did not arrive; a refusal leaves the reader's draft in place.
+   */
+  readonly deleteProfile: (
+    target: EmbeddingProfileTargetView,
+    confirm: boolean,
+  ) => Promise<EmbeddingDeleteReadingView | null>;
   readonly dismissNotice: () => void;
 }
 
@@ -696,19 +708,51 @@ export function useEmbeddingSection(
           },
         );
       },
-      deleteProfile(target) {
-        write(
-          "delete",
-          () => actions.deleteProfile(scope, target, generationOf(generation)),
-          (value) => {
-            const reading = value as EmbeddingDeleteReadingView;
+      deleteProfile(target, confirm) {
+        const issued = begin("write");
 
-            dispatch({ type: "profilesApplied", profiles: reading.profiles });
-            dispatch({ type: "notice", notice: { kind: "applied", message: "" } });
+        dispatch({ type: "busy", busy: "delete" });
+        dispatch({ type: "notice", notice: null });
 
-            if (reading.requiresRebuild) readConfig();
-          },
-        );
+        // The engine's own contract: the default scope removes the space the
+        // current settings address, so deleting the row the reader chose has to
+        // name the one-row scope the contract spells `model` and carry that
+        // row's selector. The selector is the space id rather than a row number
+        // because a row number can point at another space after a list refresh;
+        // a space the engine no longer holds is then refused instead of
+        // deleting something else.
+        return actions
+          .deleteProfile(scope, { ...target, scope: "model", confirm }, generationOf(generation))
+          .then((answer) => {
+            if (!live("write", issued)) return null;
+
+            dispatch({ type: "busy", busy: null });
+
+            if (!answer.ok) {
+              dispatch({ type: "notice", notice: noticeOf(answer.error) });
+              return null;
+            }
+
+            dispatch({ type: "profilesApplied", profiles: answer.value.profiles });
+
+            // A preview removed nothing: announcing it as applied would be a
+            // write the engine never made, and its preview is what the section
+            // shows before asking again.
+            if (confirm) {
+              dispatch({
+                type: "notice",
+                notice: {
+                  kind: "applied",
+                  message: "",
+                  rebuildRequired: answer.value.requiresRebuild,
+                },
+              });
+
+              if (answer.value.requiresRebuild) readConfig();
+            }
+
+            return answer.value;
+          });
       },
       dismissNotice() {
         dispatch({ type: "notice", notice: null });

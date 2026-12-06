@@ -341,8 +341,10 @@ export const pageSettings = {
   "page.embedding.deleting": "Deleting…",
   "page.embedding.deleteConfirm": "Delete this stored space?",
   "page.embedding.deletePreview": "The engine's preview",
+  "page.embedding.deletePreviewAction": "Preview the removal",
   "page.embedding.deleteConfirmAction": "Delete the space",
   "page.embedding.deleteKeep": "Keep it",
+  "page.embedding.deleteReceipt": "Stored spaces the engine removed",
   "page.embedding.connectTitle": "Change the connection",
   "page.embedding.connectHint":
     "Only the fields you fill in are sent. A credential is written once and is never shown back.",
@@ -353,6 +355,9 @@ export const pageSettings = {
   "page.embedding.connectEndpointModel": "Endpoint model",
   "page.embedding.connectEndpointDimensions": "Endpoint width",
   "page.embedding.connectWeight": "Vector-arm weight",
+  "page.embedding.connectDepth": "Candidate depth",
+  "page.embedding.connectDepthInvalid":
+    "The candidate depth must be a whole number greater than zero.",
   "page.embedding.connectGpu": "Acceleration",
   "page.embedding.connectQuantization": "Quantization",
   "page.embedding.connectThreads": "Threads",

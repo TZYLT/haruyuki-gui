@@ -809,6 +809,33 @@ describe("deleting a stored space", () => {
     expect(reading.profiles).toEqual([]);
   });
 
+  it("sends the one-row scope, the row's selector and the confirm flag", async () => {
+    const harness = createHarness();
+    harness.queue(
+      okReply({
+        success: true,
+        removed_spaces: 1,
+        requires_rebuild: false,
+      } satisfies DeleteReply),
+    );
+    harness.queue(okReply({ success: true, profiles: [] } satisfies ProfilesReply));
+
+    const reading = expectOk(
+      await createEmbeddingSettingsActions(harness.port).deleteProfile(SCOPE, {
+        scope: "model",
+        spaceId: "space-mock",
+        confirm: true,
+      }),
+    );
+
+    expect(harness.sent[0]?.body).toEqual({
+      scope: "model",
+      space_id: "space-mock",
+      confirm: true,
+    });
+    expect(reading.removedSpaces).toBe(1);
+  });
+
   it("refuses a scope the engine does not declare, before sending", async () => {
     const harness = createHarness();
 
