@@ -39,7 +39,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-import type { AutostartRunner } from "@haruyuki/core/supervision";
+import { createScheduledTaskRunner, type AutostartRunner } from "@haruyuki/core/supervision";
 import type { AutostartActions } from "@haruyuki/ui";
 
 import { createAutostartHost, type AutostartEngineEntry } from "./autostart-host.js";
@@ -51,36 +51,20 @@ import {
   type EngineSettingsPort,
 } from "./engine-source.js";
 
-/** The Task Scheduler command-line tool the runner starts. */
-const SCHTASKS_EXECUTABLE = "schtasks.exe";
-
 /** The one label a confirmation must return to count as a yes. */
 const CONFIRM_LABEL = "Continue";
 
 /**
- * The real runner: one `schtasks` command with `windowsHide` set.
+ * The real runner: the shared core boundary over this process's own spawn.
  *
- * A launch failure is thrown rather than reported as an exit code: the core plan
- * quotes a runner that could not start, while a made-up `-1` would read as a
- * command that ran and failed.
- *
- * @param args the arguments the core plan built
- * @returns the command's exit status and streams
+ * `schtasks` writes UTF-16LE with a byte-order mark, so the streams are decoded
+ * from their mark by the core factory rather than by an `encoding` option here;
+ * see `createScheduledTaskRunner`. The desktop shell builds its runner from the
+ * same factory, so neither shell can decode a payload differently.
  */
-const runSchtasks: AutostartRunner = (args) => {
-  const result = spawnSync(SCHTASKS_EXECUTABLE, [...args], {
-    encoding: "utf8",
-    windowsHide: true,
-  });
-
-  if (result.error !== undefined) throw result.error;
-
-  return {
-    code: result.status ?? -1,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-  };
-};
+const runSchtasks: AutostartRunner = createScheduledTaskRunner((command, args, options) =>
+  spawnSync(command, args, options),
+);
 
 /**
  * Write the encoded launcher, creating its directory first.
@@ -129,6 +113,8 @@ export interface VSCodeAutostartHost {
   readonly platform?: NodeJS.Platform;
   /** Injected so a test can name another binary. */
   readonly electronExecutable?: string;
+  /** Injected so a test can supply a runner over a fake process call. */
+  readonly runner?: AutostartRunner;
   /** Injected so a test can resolve without touching the filesystem. */
   readonly resolveRealPath?: (path: string) => string;
 }
@@ -170,7 +156,7 @@ export function createVSCodeAutostart(host: VSCodeAutostartHost): AutostartActio
   );
 
   return createAutostartHost({
-    runner: runSchtasks,
+    runner: host.runner ?? runSchtasks,
     writeLauncher,
     homeOf: () => host.controller.loadedHomePath(),
     platform: host.platform ?? process.platform,

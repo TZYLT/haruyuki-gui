@@ -32,13 +32,19 @@
  * preference keeps the host's answer honest: "off" is the ordinary state, and
  * this build has no other state to report.
  *
- * ## Why the runner is created here and nowhere else
+ * ## Why the runner is composed here and nowhere else
  *
- * `@haruyuki/core/supervision` never spawns a process: it builds the `schtasks`
- * arguments and parses the answer. The process boundary is this composition's
- * job, which is why the runner (and the launcher write) live in this file and not
- * in the route. A test that imports the route never imports a spawn; a test that
+ * `@haruyuki/core/supervision` never imports `child_process`: it builds the
+ * `schtasks` arguments, decodes the answer and parses it. The process call is this
+ * composition's job, which is why the runner is assembled in this file and not in
+ * the route. A test that imports the route never imports a spawn; a test that
  * imports this module injects a factory and never spawns either.
+ *
+ * The decode is not written here. Both shells hand `spawnSync` to the same core
+ * factory (`createScheduledTaskRunner`), because `schtasks` writes UTF-16LE with a
+ * byte-order mark and a decode duplicated per shell would drift: one shell
+ * tolerating the mark and the other not is how an accented account name or user
+ * data path becomes a wrong reading in exactly one product.
  */
 
 import { spawnSync } from "node:child_process";
@@ -46,41 +52,23 @@ import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, isAbsolute, join } from "node:path";
 
-import type { AutostartRunner } from "@haruyuki/core/supervision";
+import { createScheduledTaskRunner, type AutostartRunner } from "@haruyuki/core/supervision";
 
 import { registerAutostartIpc, type AutostartIpcMain } from "./autostart-ipc.js";
 import { publishedDraftHomePath } from "./draft-home-runtime.js";
 import { computeRuntimeLayout } from "./layout.js";
 import { createAutostartHost, type AutostartHost } from "../supervision/autostart-host.js";
 
-/** The Task Scheduler command-line tool the runner starts. */
-const SCHTASKS_EXECUTABLE = "schtasks.exe";
-
 /**
- * The real runner: one `schtasks` command with `windowsHide` set.
+ * The real runner: the shared core boundary over this process's own spawn.
  *
- * A launch failure is thrown rather than reported as an exit code: the host's
- * register path quotes a runner that could not start, and a made-up `-1` would
- * read as a command that ran and failed. `code: result.status ?? -1` is only
- * reached when the process started and died without a status.
- *
- * @param args the arguments the core plan built
- * @returns the command's exit status and streams
+ * `schtasks` writes UTF-16LE with a byte-order mark, so the streams are decoded
+ * from their mark by the core factory rather than by an `encoding` option here;
+ * see `createScheduledTaskRunner`.
  */
-const runSchtasks: AutostartRunner = (args) => {
-  const result = spawnSync(SCHTASKS_EXECUTABLE, [...args], {
-    encoding: "utf8",
-    windowsHide: true,
-  });
-
-  if (result.error !== undefined) throw result.error;
-
-  return {
-    code: result.status ?? -1,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-  };
-};
+const runSchtasks: AutostartRunner = createScheduledTaskRunner((command, args, options) =>
+  spawnSync(command, args, options),
+);
 
 /**
  * Write the encoded launcher, creating its directory first.

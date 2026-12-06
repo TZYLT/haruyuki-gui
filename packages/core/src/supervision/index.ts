@@ -24,3 +24,4 @@ export * from "./marker";
 export * from "./evidence";
 export * from "./reclaim";
 export * from "./autostart";
+export * from "./task-command";

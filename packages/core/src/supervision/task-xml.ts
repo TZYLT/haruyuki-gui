@@ -24,13 +24,15 @@
  *   creates has exactly one of each, and a multi-trigger task is reported by its
  *   first trigger in document order rather than by a merged guess.
  *
- * - **A UTF-16 document decoded as UTF-8 is tolerated.** `schtasks` writes the
- *   document as UTF-16LE with a byte-order mark, so a runner that spawns it with
- *   a UTF-8 encoding receives every ASCII byte followed by a NUL and the mark as
- *   replacement characters. Dropping NULs and a leading mark recovers an ASCII
- *   document exactly. This is tolerance, not a substitute for decoding the
- *   stream correctly: a non-ASCII character in such a payload is already lost by
- *   the time it reaches this module, and no reading here can recover it.
+ * - **A UTF-16 document decoded as UTF-8 is tolerated.** The stream is decoded
+ *   from its byte-order mark at the process boundary (`./task-command`), so a
+ *   caller normally hands this module plain text. Strings that already carry the
+ *   old transport artefacts -- a leading mark and a NUL after every ASCII
+ *   character -- still read, because `schtasks` writes UTF-16LE and a runner that
+ *   asked for UTF-8 hands over exactly that. Dropping NULs and a leading mark
+ *   recovers an ASCII document exactly. This is tolerance for an already damaged
+ *   string, not a decode: a non-ASCII character such a string lost cannot be
+ *   recovered here, which is why the decoding belongs at the byte boundary.
  *
  * The reading is deliberately hand-written rather than delegated to an XML
  * parser. The package has no XML dependency, the payload is a fixed schema with
