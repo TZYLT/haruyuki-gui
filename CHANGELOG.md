@@ -347,6 +347,13 @@ autostart status` and the settings switch now quote the scheduled task's own
   them, `off` hides them and `status` reads the stored value. The engine
   receives the reminders either way, so this changes what the window draws and
   never what the agent sees.
+- **The reminder switch is reachable without the composer.** Both shells now
+  draw it in the conversation footer, beside the blocks it governs. It is drawn
+  while the preference is off as well, because the default is off and a control
+  that appeared only with the blocks would leave no way back. The footer paints
+  only the value the host read back -- a refused write leaves the switch where
+  it was, with the host's sentence beside it -- and says the value is this
+  build's default until a stored one has been read.
 - **A vector-index build can outlast the window.** In both shells,
   `/recall embedding build --keep-after-exit` (also
   `/memory recall embedding build`) asks the engine to keep building after the
