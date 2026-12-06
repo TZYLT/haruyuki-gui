@@ -324,8 +324,16 @@ const CONTEXT_CHILDREN: readonly ConversationCommandNode[] = [
 /** The words below `/config`, including the seven the terminal owns. */
 const CONFIG_CHILDREN: readonly ConversationCommandNode[] = [
   command("connect", "Connect your LLM API keys"),
-  command("mcp", "Manage MCP servers (add, connect with OAuth)", { barrier: "not-wired" }),
-  command("hooks", "Manage the hooks configuration", { barrier: "not-wired" }),
+  command("mcp", "Manage MCP servers: list, add, remove", {
+    usage:
+      'list|add --transport <stdio|http|sse> <name> <url|command> [args...] [--header "Key: value"]... [--env KEY=VALUE]... [--cwd <dir>]|remove <name>|help',
+    textArg: true,
+  }),
+  command("hooks", "Manage the hooks configuration: list, get, save", {
+    usage:
+      "list|get <user|project|project-local>|save <user|project|project-local> <json object>|help",
+    textArg: true,
+  }),
   command("secret", "Manage secrets for shell commands", {
     usage: "<set|list|unset> [key] [value]",
     options: ["set", "list", "unset"],

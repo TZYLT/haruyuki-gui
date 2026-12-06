@@ -51,3 +51,23 @@ describe("the workflow view word", () => {
     expect(row?.unavailableReason).toBeUndefined();
   });
 });
+
+describe("the config words", () => {
+  it("reads each as a command that forwards its words", () => {
+    for (const path of ["config mcp", "config hooks"]) {
+      expect(readConversationCommand(`/${path} list`, NOTHING), path).toMatchObject({
+        kind: "command",
+        path,
+        args: ["list"],
+        rawArgs: "list",
+      });
+    }
+  });
+
+  it("marks both rows reachable in the help surface", () => {
+    const rows = listConversationCommands();
+    for (const path of ["config mcp", "config hooks"]) {
+      expect(rows.find((entry) => entry.path === path)?.unavailableReason, path).toBeUndefined();
+    }
+  });
+});
