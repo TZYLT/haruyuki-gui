@@ -579,12 +579,17 @@ describe("the acknowledgement frame name (trap 1)", () => {
 /* ------------------------------------------------------------------------- */
 
 describe("scope travels in the carrier its wire uses (trap 4)", () => {
-  it("uses a nested runtime object for the twenty-five runtime-carrier capabilities", () => {
+  it("uses a nested runtime object for the forty-two runtime-carrier capabilities", () => {
     // Red when: the scope is written at the top level for these. Their wires
     // declare `runtime` and not `agent_id`, so the ids would arrive in fields the
     // engine does not read.
+    //
+    // The count is the arithmetic of the contract, not a remembered number. Of
+    // the 46 scoped rows in `capabilities.json`, 4 write their scope at the top
+    // level (the conversation switch, the topic index and the two MCP server
+    // settings rows), leaving 42 whose wire carries a nested `runtime` object.
     const carriers = CAPABILITY_NAMES.filter((name) => scopeCarrierOf(name) === "runtime");
-    expect(carriers).toHaveLength(25);
+    expect(carriers).toHaveLength(42);
 
     for (const name of carriers) {
       const frame = parseFrame(frameOf(requestFor(name), "minted-1"));
@@ -619,11 +624,14 @@ describe("scope travels in the carrier its wire uses (trap 4)", () => {
   });
 
   it("writes only the agent id for the agent-only top-level shape", () => {
-    // Red when: every top-level carrier writes the pair. The topic index is
-    // agent-scoped and its wire has no `conversation_id` slot, so sending one
-    // puts a field on the frame the engine does not read.
+    // Red when: every top-level carrier writes the pair, or an agent-only row
+    // starts writing a conversation id. These three are agent-scoped and their
+    // wires have no `conversation_id` slot, so sending one puts a field on the
+    // frame the engine does not read. The third is the topic index, which reads
+    // one agent's derived index; the other two are the MCP server settings rows,
+    // whose server list belongs to an agent rather than to a conversation.
     const carriers = CAPABILITY_NAMES.filter((name) => topLevelScopeShapeOf(name) === "agent");
-    expect(carriers).toEqual(["topic.index"]);
+    expect(carriers).toEqual(["settings.mcpServersGet", "settings.mcpServersSet", "topic.index"]);
 
     for (const name of carriers) {
       const frame = parseFrame(frameOf(requestFor(name), "minted-1"));

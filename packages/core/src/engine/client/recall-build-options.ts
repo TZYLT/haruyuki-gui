@@ -10,7 +10,7 @@
  *
  * Why the field is typed here rather than imported
  *   The contract's `settings.buildRecall` input declares `mode` alone, while the
- *   engine's `embedding_build` command has always declared an optional
+ *   engine command behind the capability has always declared an optional
  *   `keep_after_exit`. The protocol package is the frozen side of that
  *   disagreement, so the extra field is stated explicitly at the one place that
  *   writes it instead of widening a shared type.

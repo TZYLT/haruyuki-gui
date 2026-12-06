@@ -1,8 +1,8 @@
 /**
  * The build's detach opt-in, over the wire that already declares it.
  *
- * The signed capability input names `mode` alone, while the engine's
- * `embedding_build` command has always carried an optional `keep_after_exit`.
+ * The signed capability input names `mode` alone, while the engine command
+ * behind the capability has always carried an optional `keep_after_exit`.
  * These cases pin the one mapping that reconciles the two:
  *
  * - **Absent stays absent.** A default build writes `mode` and nothing else, so a
