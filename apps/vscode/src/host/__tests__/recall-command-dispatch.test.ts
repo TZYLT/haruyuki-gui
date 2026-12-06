@@ -11,8 +11,11 @@
  * - **the order of a write.** The request, then the read that proves it. A
  *   receipt is never printed as the new state.
  * - **what a word refuses without sending.** A vector-owned tuning key, a
- *   malformed value, a stale scope, and `/recall build` — whose capability this
- *   build does not wire — all cost no round trip.
+ *   malformed value, a stale scope and an argument list `/recall build` does not
+ *   take all cost no round trip.
+ * - **`/recall build` sends the transcript index's own action.** It never sends
+ *   the vector index's build, and its receipt repeats the engine's pass summary
+ *   as facts, including partial failures and a timed-out slice.
  * - **the reply it answers with.** A receipt the input area draws, a refusal that
  *   proves nothing ran, and a lost answer that is neither.
  *
@@ -25,7 +28,6 @@ import { describe, expect, it } from "vitest";
 import type { CommandCall, CommandReply } from "@haruyuki/core";
 
 import {
-  RECALL_BUILD_REFUSAL,
   RECALL_COMMAND_ACTION_PATHS,
   RECALL_COMMAND_PATHS,
   RECALL_CONFIG_KEYS,
@@ -34,6 +36,7 @@ import {
   isRecallConfigKey,
   recallCommandVerbOf,
   recallConfigReceipt,
+  recallCorpusReceipt,
   recallNowReceipt,
   recallStatusReceipt,
   recallSwitchReceipt,
@@ -119,6 +122,23 @@ function nowReply(): CommandReply {
     ],
     timedOut: false,
     reason: "one passage cleared the score floor",
+  });
+}
+
+/** The answer to `settings.buildRecallCorpus`. */
+function corpusReply(overrides: Record<string, unknown> = {}): CommandReply {
+  return answered({
+    success: true,
+    summary: {
+      conversations: 3,
+      indexed: 2,
+      records: 40,
+      skipped: 1,
+      failures: [],
+      elapsedMs: 1250,
+      timedOut: false,
+      ...overrides,
+    },
   });
 }
 
@@ -494,28 +514,132 @@ describe("the dry run", () => {
 });
 
 describe("the build word", () => {
-  it("refuses without sending, naming the capability this build does not wire", async () => {
-    const { dispatch, sent } = dispatchOf([]);
+  it("sends the transcript index's own capability with the live scope", async () => {
+    const { dispatch, sent } = dispatchOf([corpusReply()]);
+
+    const output = outputOf(await dispatch.run(SCOPE, "recall build", ""));
+
+    expect(capabilitiesOf(sent)).toEqual(["settings.buildRecallCorpus"]);
+    expect(sent[0]?.call.runtime).toEqual({
+      agent_id: SCOPE.agentId,
+      conversation_id: SCOPE.conversationId,
+    });
+    expect(sent[0]?.call.body).toEqual({});
+    expect(output).toContain(`recall build for ${SCOPE_TEXT}`);
+    expect(output).toContain("conversations 3");
+    expect(output).toContain("indexed 2");
+    expect(output).toContain("skipped 1");
+    expect(output).toContain("records 40");
+    expect(output).toContain("elapsed 1250 ms");
+  });
+
+  it("never sends the vector index's build for the transcript word", async () => {
+    const { dispatch, sent } = dispatchOf([corpusReply()]);
+
+    await dispatch.run(SCOPE, "recall build", "");
+
+    for (const capability of ["settings.buildRecall", "settings.cancelRecall"]) {
+      expect(capabilitiesOf(sent)).not.toContain(capability);
+    }
+  });
+
+  it("states partial failures as facts, one row per conversation", async () => {
+    const { dispatch } = dispatchOf([
+      corpusReply({
+        failures: [
+          { conversationKey: "agent-ada/conv-2", reason: "the sidecar could not be written" },
+          { conversationKey: "agent-ada/conv-3", reason: "conversation.json could not be parsed" },
+        ],
+      }),
+    ]);
+
+    const output = outputOf(await dispatch.run(SCOPE, "recall build", ""));
+
+    expect(output).toContain("failed 2");
+    expect(output).toContain("agent-ada/conv-2: the sidecar could not be written");
+    expect(output).toContain("agent-ada/conv-3: conversation.json could not be parsed");
+    expect(output).not.toContain("the build failed");
+  });
+
+  it("says a timed-out pass covered only the slice it reached", async () => {
+    const { dispatch } = dispatchOf([corpusReply({ timedOut: true, indexed: 1 })]);
+
+    const output = outputOf(await dispatch.run(SCOPE, "recall build", ""));
+
+    expect(output).toContain("the budget cut the pass short");
+    expect(output).toContain("re-ingests every conversation");
+    expect(output).toContain("indexed 1");
+  });
+
+  it("keeps the engine's refusal sentence as a refusal", async () => {
+    const { dispatch } = dispatchOf([
+      answered({
+        success: false,
+        summary: null,
+        error: "not_supported: recall_build requires the local backend",
+      }),
+    ]);
 
     const reply = await dispatch.run(SCOPE, "recall build", "");
 
-    expect(reply).toEqual({ ok: false, code: "REJECTED", detail: RECALL_BUILD_REFUSAL });
-    // The host may not name the capability (the shell gate refuses that), so the
-    // sentence states the gap and the catalogue row names the contract entry.
-    expect(RECALL_BUILD_REFUSAL).toContain("wires no action for it");
-    expect(sent).toHaveLength(0);
+    expect(reply).toMatchObject({
+      ok: false,
+      code: "REJECTED",
+      detail: "not_supported: recall_build requires the local backend",
+    });
   });
 
-  it("does not send the vector index's build, and does not carry its cancel flag", async () => {
+  it("calls an unreadable summary unknown, not refused", async () => {
+    const { dispatch } = dispatchOf([
+      answered({ success: true, summary: { conversations: 3, indexed: 2 } }),
+    ]);
+
+    const reply = await dispatch.run(SCOPE, "recall build", "");
+
+    expect(reply.ok).toBe(false);
+    expect(reply).toMatchObject({ code: "TIMEOUT" });
+  });
+
+  it("does not carry the vector index's cancel flag", async () => {
     const { dispatch, sent } = dispatchOf([]);
 
     expect(await dispatch.run(SCOPE, "recall build", "--cancel")).toEqual({
       ok: false,
       code: "REJECTED",
-      detail: RECALL_BUILD_REFUSAL,
+      detail: "usage: /recall build",
     });
-    expect(capabilitiesOf(sent)).not.toContain("settings.buildRecall");
     expect(sent).toHaveLength(0);
+  });
+
+  it("refuses a page stamped under another activation without sending", async () => {
+    const { dispatch, sent } = dispatchOf([], {
+      home: "dh-ffff",
+      generation: GENERATION,
+      phase: "connected",
+    });
+
+    const reply = await dispatch.run(SCOPE, "recall build", "");
+
+    expect(reply.ok).toBe(false);
+    expect(sent).toHaveLength(0);
+  });
+
+  it("does not claim the pass wrote nothing", () => {
+    const output = recallCorpusReceipt(
+      {
+        conversations: 0,
+        indexed: 0,
+        records: 0,
+        skipped: 0,
+        failures: [],
+        elapsedMs: 3,
+        timedOut: false,
+      },
+      SCOPE_TEXT,
+    );
+
+    expect(output).not.toMatch(/nothing was written|no files? (?:was|were) written/iu);
+    expect(output).toContain("what the sidecars contain now is not claimed here");
   });
 });
 

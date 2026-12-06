@@ -25,11 +25,14 @@
  *   the value, and this module prints the readback — never the request — as the
  *   new state. Nothing here says "applied" before it has been read.
  *
- * Why `/recall build` refuses instead of sending a build
- *   The engine answers a build-capability request, but the frozen contract has no
- *   capability row for it, so a client cannot address it at all. Sending the
- *   vector index's own build instead would build a different index and
- *   look like success; the refusal therefore names the missing row.
+ * Why `/recall build` sends the transcript index's own action
+ *   The word rebuilds the lexical corpus passive recall searches, through the
+ *   shared action over the contract's transcript-index build row. It is not the vector
+ *   index's build: that one rebuilds an embedding space under
+ *   `/recall embedding build`, and this dispatcher never sends it for this word.
+ *   The receipt is the engine's pass summary -- the counts, the per-conversation
+ *   failures and whether the budget cut the walk short -- and it claims nothing
+ *   about what is on disk afterwards.
  *
  * Why an unknown answer is not a refusal
  *   A timeout, a link that closed in flight, an answer that decoded into
@@ -40,6 +43,7 @@
 import {
   createEmbeddingSettingsActions,
   createPassiveRecall,
+  createRecallCorpus,
   PASSIVE_RECALL_DISPLAYS,
   PASSIVE_RECALL_DIVERSITIES,
   readPassiveRecallQuery,
@@ -52,6 +56,7 @@ import type {
   PassiveRecallPatch,
   PassiveRecallSnapshot,
   RecallCommandPort,
+  RecallCorpusSummary,
   RecallScope,
 } from "@haruyuki/core";
 
@@ -349,15 +354,51 @@ export function recallNowReceipt(
   return lines.join("\n");
 }
 
+/** One engine-supplied string, kept to one bounded line of a receipt. */
+function corpusLine(value: string): string {
+  const flattened = value.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim();
+  return flattened.length <= 160 ? flattened : `${flattened.slice(0, 157)}...`;
+}
+
 /**
- * The refusal `/recall build` answers with.
+ * The receipt for `/recall build`.
  *
- * The engine has the request; the contract has no capability row for it. Sending
- * the vector index's build instead would build a different index, so the sentence
- * names the gap rather than pretending the word is wired.
+ * The engine answers one whole pass with its own summary, so this prints the
+ * counts it reported and never a state this side inferred. A partial pass keeps
+ * its failure rows beside the counts instead of becoming "failed": each row names
+ * the conversation and the engine's reason, and a timed-out pass says its
+ * counters describe only the slice it reached. The final line is the boundary of
+ * the claim: the receipt does not assert what is on disk, and it does not claim
+ * the pass wrote nothing either.
+ *
+ * @param summary the engine's pass summary
+ * @param scope the agent and conversation the pass was filed under
+ * @returns the receipt the input area draws
  */
-export const RECALL_BUILD_REFUSAL =
-  "recall build: the engine answers a transcript-index build request, but this build wires no action for it, so nothing was sent and no transcript index was built. The vector index's build is a different command (/recall embedding build), and this word does not send it.";
+export function recallCorpusReceipt(summary: RecallCorpusSummary, scope: string): string {
+  const lines = [
+    `recall build for ${scope}: the engine reported the transcript index pass`,
+    `  conversations ${summary.conversations} · indexed ${summary.indexed} · skipped ${summary.skipped} · records ${summary.records} · failed ${summary.failures.length} · elapsed ${summary.elapsedMs} ms`,
+  ];
+
+  if (summary.failures.length > 0) {
+    lines.push("  conversations the pass could not index:");
+    for (const row of summary.failures) {
+      lines.push(`  — ${corpusLine(row.conversationKey)}: ${corpusLine(row.reason)}`);
+    }
+  }
+
+  if (summary.timedOut) {
+    lines.push(
+      "  the budget cut the pass short: these counters describe only the conversations it reached",
+      "  the pass is not rolled back, so running it again re-ingests every conversation",
+    );
+  }
+
+  lines.push("  this is the engine's summary; what the sidecars contain now is not claimed here");
+
+  return lines.join("\n");
+}
 
 /**
  * A key's value written through the lexical settings verb.
@@ -697,12 +738,6 @@ export function createRecallCommandDispatch(
 
       const words = args.trim() === "" ? [] : args.trim().split(/\s+/);
 
-      if (verb === "build") {
-        // Nothing is sent: the word has no capability to send. Refusing here is
-        // the whole answer, whether or not the reader typed an argument.
-        return refused(RECALL_BUILD_REFUSAL);
-      }
-
       const usage =
         verb === "now"
           ? `usage: /${path} <query>`
@@ -714,6 +749,10 @@ export function createRecallCommandDispatch(
         if (words.length > 0) return refused(usage);
       } else if (verb === "now") {
         if (words.length === 0) return refused(usage);
+      } else if (verb === "build") {
+        // The pass is whole-store by design; a flag here would invent a selector
+        // the capability does not have.
+        if (words.length > 0) return refused(usage);
       }
 
       const stale = staleReason(scope);
@@ -726,6 +765,13 @@ export function createRecallCommandDispatch(
       const scopeText = `${scope.agentId}/${scope.conversationId}`;
 
       log("recall.command", { verb });
+
+      if (verb === "build") {
+        const corpus = await createRecallCorpus(portFor(target.agentId)).build(target);
+        return corpus.ok
+          ? completed(recallCorpusReceipt(corpus.value, scopeText))
+          : failureReply(corpus.error);
+      }
 
       if (verb === "status") {
         const reading = await readAll(target);
