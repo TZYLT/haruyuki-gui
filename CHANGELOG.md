@@ -33,6 +33,18 @@ exists for it yet.
   holds no whole-agent grant. The command menu no longer marks the word
   unavailable.
 
+- **The memory words the engine answers now run from the conversation.** `/memory
+init` asks the engine to initialize this agent's memory through its own `init`
+  command and prints the engine's answer; the receipt does not claim the memory
+  was rebuilt. `/memory memfs` (`enable`, `disable`, `sync`, `reset`) and
+  `/memory remote` (`set <url>`, `unset`, `status`, `push`) drive the same
+  lifecycle route the memory page mounts: a bare word prints its usage, a
+  changing verb asks in the memory page's own words first and a dismissed
+  question sends nothing, a reset prints the backup the host verified and a push
+  prints the engine's own answer. A disabled store is reported from the disable
+  answer, never from a folder listing. A refusal keeps the reader's line with the
+  host's sentence.
+
 ### Added
 
 - **Desktop autostart switch.** Settings offers a per-home autostart switch for
