@@ -370,11 +370,17 @@ const CONFIG_CHILDREN: readonly ConversationCommandNode[] = [
     hidden: true,
     barrier: "shell-only",
   }),
-  command("system-reminders", "Show or hide the system reminders", {
-    usage: "[on|off|status]",
-    options: ["on", "off", "status"],
-    barrier: "not-wired",
-  }),
+  // A display preference, not an engine switch: the engine injects its reminders
+  // whether or not the window draws them, so this word changes only what the
+  // reader sees.
+  command(
+    "system-reminders",
+    "Show or hide the reminder blocks; the engine receives them either way",
+    {
+      usage: "[on|off|status]",
+      options: ["on", "off", "status"],
+    },
+  ),
 ];
 
 /**
