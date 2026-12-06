@@ -42,8 +42,67 @@ const ENGINE_ENTRY = "C:\\engine\\build\\haruyuki.js";
 /** The fixed-name task's launcher, as the engine would register it. */
 const ENGINE_LAUNCHER = "C:\\engine\\bin\\schedule-tick.vbs";
 
+/** The account a real per-user task runs as. */
+const ACCOUNT = "DOMAIN\\\\Ada Lovelace";
+
+/**
+ * A full task document, as `schtasks /Query /XML` returns one.
+ *
+ * A part left `undefined` is omitted from the document, which is how a payload
+ * that states none of it is posed: the plan must report such a value as unstated.
+ */
+function taskDocument(
+  launcher: string,
+  parts: {
+    readonly account?: string;
+    readonly interval?: string;
+    readonly definitionEnabled?: boolean;
+  } = {},
+): string {
+  const principals =
+    parts.account === undefined
+      ? ""
+      : [
+          '<Principals><Principal id="Author">',
+          `<UserId>${parts.account}</UserId>`,
+          "<LogonType>InteractiveToken</LogonType>",
+          "<RunLevel>LeastPrivilege</RunLevel>",
+          "</Principal></Principals>",
+        ].join("");
+  const triggers =
+    parts.interval === undefined
+      ? ""
+      : [
+          "<Triggers><TimeTrigger><Repetition>",
+          `<Interval>${parts.interval}</Interval>`,
+          "<Duration>P1D</Duration></Repetition>",
+          "<StartBoundary>2026-01-05T09:00:00</StartBoundary>",
+          "</TimeTrigger></Triggers>",
+        ].join("");
+  const settings =
+    parts.definitionEnabled === undefined
+      ? ""
+      : `<Settings><Enabled>${String(parts.definitionEnabled)}</Enabled></Settings>`;
+
+  return [
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    principals,
+    triggers,
+    settings,
+    '<Actions Context="Author"><Exec>',
+    "<Command>wscript.exe</Command>",
+    `<Arguments>"${launcher}"</Arguments>`,
+    "</Exec></Actions></Task>",
+  ].join("");
+}
+
 /** One task as the fake Task Scheduler stores it: only the launcher matters. */
-type TaskRecord = { readonly launcher: string };
+type TaskRecord = {
+  readonly launcher: string;
+  /** A full payload to answer the query with, when a case poses a real task. */
+  readonly xml?: string;
+};
 
 /** A fake `schtasks` plus the state one machine would hold. */
 interface FakeMachine {
@@ -100,6 +159,8 @@ function machine(): FakeMachine {
         }
 
         if (unresolvable.has(name)) return { code: 0, stdout: "<Task />", stderr: "" };
+
+        if (task.xml !== undefined) return { code: 0, stdout: task.xml, stderr: "" };
 
         return {
           code: 0,
@@ -310,6 +371,81 @@ describe("the VS Code autostart port", () => {
     expect(commandsOf(fake, "/Delete")).toHaveLength(0);
     expect(editor.writes).toHaveLength(0);
     expect(fake.tasks.has(task)).toBe(true);
+  });
+
+  it("names the account and the period of the task it read back as registered", async () => {
+    const fake = machine();
+    const task = taskNameOf(HOME_A, DESKTOP_DATA);
+
+    fake.tasks.set(task, {
+      launcher: launcherOf(HOME_A, DESKTOP_DATA),
+      xml: taskDocument(launcherOf(HOME_A, DESKTOP_DATA), {
+        account: ACCOUNT,
+        interval: "PT1M",
+        definitionEnabled: true,
+      }),
+    });
+
+    const reading = await hostOf(fake, { home: HOME_A }).actions.readAutostartState();
+
+    expect(reading.enabled).toBe(true);
+    expect(reading.state).toBe("registered");
+    // The host's sentence is the plan's own, quoted: action, account, period, and
+    // whether the definition is enabled.
+    expect(reading.reason).toContain("The task action is");
+    expect(reading.reason).toContain(`The task runs as ${ACCOUNT}`);
+    expect(reading.reason).toContain("repeats every PT1M");
+    expect(reading.reason).toContain("The task definition is enabled.");
+  });
+
+  it("reports the parts a registered task's payload does not state as unstated", async () => {
+    const fake = machine();
+    const task = taskNameOf(HOME_A, DESKTOP_DATA);
+
+    fake.tasks.set(task, { launcher: launcherOf(HOME_A, DESKTOP_DATA) });
+
+    const reading = await hostOf(fake, { home: HOME_A }).actions.readAutostartState();
+
+    expect(reading.enabled).toBe(true);
+    expect(reading.reason).toContain("The payload does not state which account");
+    expect(reading.reason).toContain("The payload stores no trigger");
+    expect(reading.reason).toContain("does not state whether the task definition is enabled");
+  });
+
+  it("adds the account and the period to a foreign launcher without calling it ours", async () => {
+    const fake = machine();
+    const task = taskNameOf(HOME_A, DESKTOP_DATA);
+    const foreign = "D:\\\\Other Shell\\\\autostart\\\\foreign.vbs";
+
+    fake.tasks.set(task, {
+      launcher: foreign,
+      xml: taskDocument(foreign, { account: ACCOUNT, interval: "PT1M", definitionEnabled: true }),
+    });
+
+    const reading = await hostOf(fake, { home: HOME_A }).actions.readAutostartState();
+
+    expect(reading.enabled).toBe(false);
+    expect(reading.state).toBe("stale");
+    expect(reading.reason).toContain(foreign);
+    expect(reading.reason).toContain(`The task runs as ${ACCOUNT}`);
+    expect(reading.reason).toContain("repeats every PT1M");
+  });
+
+  it("states no definition for a home with no task and for a query that failed", async () => {
+    const absent = await hostOf(machine(), { home: HOME_A }).actions.readAutostartState();
+    const denied = machine();
+
+    denied.queryFailures.set(taskNameOf(HOME_A, DESKTOP_DATA), {
+      code: 1,
+      stderr: "ERROR: Access is denied.",
+    });
+
+    const unknown = await hostOf(denied, { home: HOME_A }).actions.readAutostartState();
+
+    expect(absent.state).toBe("absent");
+    expect(absent.reason).toBeUndefined();
+    expect(unknown.state).toBe("unknown");
+    expect(unknown.reason).not.toContain("The task action is");
   });
 
   it("reads the engine's fixed-name task without ever creating or removing it", async () => {

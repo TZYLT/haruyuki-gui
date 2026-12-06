@@ -191,7 +191,12 @@ export function createAutostartHost(deps: AutostartHostDeps): AutostartActions {
     const current = await readAutostartStatus(plan, identity);
 
     if (current.state === "registered") {
-      return view(identity.home, true, noteFor(current), current.state);
+      return view(
+        identity.home,
+        true,
+        joinReasons(definitionOf(current), noteFor(current)),
+        current.state,
+      );
     }
 
     if (current.state === "unknown") {
@@ -218,7 +223,7 @@ export function createAutostartHost(deps: AutostartHostDeps): AutostartActions {
     return view(
       identity.home,
       isRegistered(result.status),
-      joinReasons(result.detail, noteFor(result.status)),
+      joinReasons(result.detail, definitionOf(result.status), noteFor(result.status)),
       result.status?.state,
     );
   }
@@ -249,7 +254,11 @@ export function createAutostartHost(deps: AutostartHostDeps): AutostartActions {
     return view(
       identity.home,
       isRegistered(result.status ?? null),
-      joinReasons(result.detail, noteFor(result.status ?? null)),
+      joinReasons(
+        result.detail,
+        definitionOf(result.status ?? null),
+        noteFor(result.status ?? null),
+      ),
       (result.status ?? null)?.state,
     );
   }
@@ -320,7 +329,7 @@ function cancelled(home: string, status: AutostartStatus): AutostartReading {
   return view(
     home,
     status.state === "registered",
-    joinReasons(CANCELLED_NOTE, noteFor(status)),
+    joinReasons(CANCELLED_NOTE, definitionOf(status), noteFor(status)),
     status.state,
   );
 }
@@ -328,12 +337,34 @@ function cancelled(home: string, status: AutostartStatus): AutostartReading {
 /** Turn a read-back into the settings answer, keeping the plan's detail verbatim. */
 function statusView(identity: AutostartIdentity, status: AutostartStatus): AutostartReading {
   if (status.state === "registered") {
-    return view(identity.home, true, noteFor(status), status.state);
+    return view(
+      identity.home,
+      true,
+      joinReasons(definitionOf(status), noteFor(status)),
+      status.state,
+    );
   }
 
   // `absent` is the ordinary off answer; `stale` and `unknown` carry the plan's
-  // explanation of what it saw and why it will not touch it.
-  return view(identity.home, false, joinReasons(status.detail, noteFor(status)), status.state);
+  // explanation of what it saw and why it will not touch it. A `stale` task is a
+  // definition the plan could read, so it names that too; a failed query read no
+  // definition at all and states none.
+  return view(
+    identity.home,
+    false,
+    joinReasons(status.detail, definitionOf(status), noteFor(status)),
+    status.state,
+  );
+}
+
+/**
+ * The definition the plan read, in the plan's own sentence.
+ *
+ * A task the plan could not read has no definition to state, so this returns `""`
+ * rather than inventing a default the machine never reported.
+ */
+function definitionOf(status: AutostartStatus | null): string {
+  return status?.registration?.summary ?? "";
 }
 
 /** The fixed-name observation, when there is one to explain. */

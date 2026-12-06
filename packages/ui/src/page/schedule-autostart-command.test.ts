@@ -97,6 +97,41 @@ describe("the status receipt", () => {
     expect(text).not.toContain("unknown");
   });
 
+  it("quotes the host's definition: action, account, period and the enabled switch", () => {
+    const summary = [
+      'The task action is wscript.exe "C:\\Users\\ada\\AppData\\Roaming\\Haruyuki\\autostart\\home.vbs".',
+      "The task runs as DOMAIN\\Ada Lovelace (logon type InteractiveToken, run level LeastPrivilege).",
+      "The trigger is TimeTrigger and repeats every PT1M for P1D.",
+      "The task definition is enabled.",
+    ].join(" ");
+    const text = textOf(
+      autostartStatusOutcome(reading({ enabled: true, state: "registered", reason: summary })),
+    );
+
+    expect(text).toContain("registered");
+    // Every clause is the host's own sentence, not a second description built here.
+    expect(text).toContain(summary);
+  });
+
+  it("shows a part the task payload does not state as unstated, not as a default", () => {
+    const summary = [
+      'The task action is wscript.exe "C:\\Users\\ada\\Haruyuki\\tick.vbs".',
+      "The payload does not state which account the task runs as.",
+      "The payload stores no trigger, so the task has no stored schedule.",
+      "The payload does not state whether the task definition is enabled.",
+    ].join(" ");
+    const text = textOf(
+      autostartStatusOutcome(reading({ enabled: true, state: "registered", reason: summary })),
+    );
+
+    expect(text).toContain("does not state which account");
+    expect(text).toContain("stores no trigger");
+    expect(text).toContain("does not state whether the task definition is enabled");
+    // A value the payload omitted is never filled in with one it did not read.
+    expect(text).not.toContain("The task runs as");
+    expect(text).not.toContain("repeats every");
+  });
+
   it("says not registered for an absent task", () => {
     const text = textOf(autostartStatusOutcome(reading()));
 

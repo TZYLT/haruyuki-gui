@@ -79,6 +79,67 @@ function taskXml(commandLine: string): string {
   ].join("");
 }
 
+/** The account a real per-user task runs as. */
+const ACCOUNT = "DOMAIN\\Ada Lovelace";
+
+/**
+ * One task definition with every part `schtasks /Query /XML` reports.
+ *
+ * A part left `undefined` is left out of the document, which is how a payload that
+ * states none of it is posed: the plan must then report the value as unstated
+ * rather than assume one.
+ */
+function taskXmlWithDefinition(
+  commandLine: string,
+  parts: {
+    readonly account?: string;
+    readonly interval?: string;
+    readonly definitionEnabled?: boolean;
+  } = {},
+): string {
+  const trimmed = commandLine.trim();
+  const space = trimmed.indexOf(" ");
+  const command = space === -1 ? trimmed : trimmed.slice(0, space);
+  const args = space === -1 ? "" : trimmed.slice(space + 1);
+
+  const principals =
+    parts.account === undefined
+      ? ""
+      : [
+          '<Principals><Principal id="Author">',
+          `<UserId>${xmlEscape(parts.account)}</UserId>`,
+          "<LogonType>InteractiveToken</LogonType>",
+          "<RunLevel>LeastPrivilege</RunLevel>",
+          "</Principal></Principals>",
+        ].join("");
+  const triggers =
+    parts.interval === undefined
+      ? ""
+      : [
+          "<Triggers><TimeTrigger><Repetition>",
+          `<Interval>${xmlEscape(parts.interval)}</Interval>`,
+          "<Duration>P1D</Duration></Repetition>",
+          "<StartBoundary>2026-01-05T09:00:00</StartBoundary><Enabled>true</Enabled>",
+          "</TimeTrigger></Triggers>",
+        ].join("");
+  const settings =
+    parts.definitionEnabled === undefined
+      ? ""
+      : `<Settings><Enabled>${String(parts.definitionEnabled)}</Enabled></Settings>`;
+
+  return [
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    principals,
+    triggers,
+    settings,
+    '<Actions Context="Author"><Exec>',
+    `<Command>${xmlEscape(command)}</Command>`,
+    `<Arguments>${xmlEscape(args)}</Arguments>`,
+    "</Exec></Actions></Task>",
+  ].join("");
+}
+
 function missingTask(taskName: string): AutostartRunResult {
   return {
     code: 1,
@@ -254,7 +315,18 @@ describe("changing the registration", () => {
 
     const state = await rig.host.setAutostart(true);
 
-    expect(state).toEqual({ enabled: true, home: HOME_A, supported: true, state: "registered" });
+    expect(state).toMatchObject({
+      enabled: true,
+      home: HOME_A,
+      supported: true,
+      state: "registered",
+    });
+    // `/Create` stored an action and nothing else, so the definition the plan read
+    // states the action and reports the account, the trigger and the switch as
+    // unstated: no default is invented for a value the payload does not carry.
+    expect(state.reason).toContain("The payload does not state which account");
+    expect(state.reason).toContain("The payload stores no trigger");
+    expect(state.reason).toContain("does not state whether the task definition is enabled");
     expect(rig.scheduler.launcherWrites).toHaveLength(1);
     expect(rig.scheduler.launcherWrites[0]?.path).toBe(identity.launcherPath);
 
@@ -275,6 +347,63 @@ describe("changing the registration", () => {
 
     const reread = await rig.host.readAutostartState();
     expect(reread.enabled).toBe(true);
+  });
+
+  it("states the account, the period and the switch of a registered task", async () => {
+    const identity = identityOf(HOME_A);
+    const rig = makeRig({
+      scheduler: {
+        tasks: {
+          [identity.taskName]: taskXmlWithDefinition(`wscript.exe "${identity.launcherPath}"`, {
+            account: ACCOUNT,
+            interval: "PT1M",
+            definitionEnabled: true,
+          }),
+        },
+      },
+    });
+
+    const state = await rig.host.readAutostartState();
+
+    expect(state.enabled).toBe(true);
+    expect(state.state).toBe("registered");
+    // The host's sentence is the plan's own: which action, which account, which
+    // period, and whether the definition is enabled.
+    expect(state.reason).toContain(identity.launcherPath);
+    expect(state.reason).toContain(`The task runs as ${ACCOUNT}`);
+    expect(state.reason).toContain("The trigger is TimeTrigger and repeats every PT1M");
+    expect(state.reason).toContain("The task definition is enabled.");
+  });
+
+  it("reports a registered task's unstated parts as unstated", async () => {
+    const identity = identityOf(HOME_A);
+    const rig = makeRig({
+      scheduler: {
+        tasks: { [identity.taskName]: taskXml(`wscript.exe "${identity.launcherPath}"`) },
+      },
+    });
+
+    const state = await rig.host.readAutostartState();
+
+    expect(state.enabled).toBe(true);
+    expect(state.reason).toContain("The payload does not state which account");
+    expect(state.reason).toContain("The payload stores no trigger");
+    expect(state.reason).toContain("does not state whether the task definition is enabled");
+    // A registered answer says the action; it never claims an account it did not read.
+    expect(state.reason).not.toContain("The task runs as");
+  });
+
+  it("states no definition for a home with no task and for a query that failed", async () => {
+    const absent = await makeRig().host.readAutostartState();
+    const unknown = await makeRig({ scheduler: { denyQueries: true } }).host.readAutostartState();
+
+    // There is no definition to state in either, and neither invents one: the
+    // three states that are not a readable registration carry no sentence at all.
+    expect(absent.state).toBe("absent");
+    expect(absent.reason).toBeUndefined();
+    expect(unknown.state).toBe("unknown");
+    expect(unknown.reason).not.toContain("The task action is");
+    expect(unknown.reason).not.toContain("The task definition is");
   });
 
   it("repeats enable without rewriting the launcher or the task", async () => {
@@ -437,12 +566,56 @@ describe("failures keep their original words", () => {
     expect(reading.reason).toContain(foreign);
 
     const expected = await readAutostartStatus(rig.scheduler.deps, identity);
-    expect(reading.reason).toBe(expected.detail);
+    // The plan's refusal is quoted first; the definition it read follows it.
+    expect(reading.reason).toContain(expected.detail);
 
     const state = await rig.host.setAutostart(false);
     expect(state.enabled).toBe(false);
-    expect(state.reason).toBe(expected.detail);
+    expect(state.reason).toContain(expected.detail);
     expect(rig.scheduler.deleteRuns()).toHaveLength(0);
     expect(rig.scheduler.tasks.has(identity.taskName)).toBe(true);
+  });
+
+  it("names the account and the period a stale task was found running", async () => {
+    const identity = identityOf(HOME_A);
+    const foreign = "D:\\Other Shell\\autostart\\foreign.vbs";
+    const rig = makeRig({
+      scheduler: {
+        tasks: {
+          [identity.taskName]: taskXmlWithDefinition(`wscript.exe "${foreign}"`, {
+            account: ACCOUNT,
+            interval: "PT1M",
+            definitionEnabled: true,
+          }),
+        },
+      },
+    });
+
+    const state = await rig.host.readAutostartState();
+    const expected = await readAutostartStatus(rig.scheduler.deps, identity);
+
+    // Still not this home's registration, and still says whose launcher it runs.
+    expect(state.enabled).toBe(false);
+    expect(state.state).toBe("stale");
+    expect(state.reason).toContain(foreign);
+    // The definition the plan read is quoted verbatim, not summarised again.
+    expect(state.reason).toContain(expected.registration?.summary ?? "");
+    expect(state.reason).toContain(ACCOUNT);
+    expect(state.reason).toContain("repeats every PT1M");
+    expect(state.reason).toContain("The task definition is enabled.");
+  });
+
+  it("keeps the unstated parts of a stale task unstated", async () => {
+    const identity = identityOf(HOME_A);
+    const rig = makeRig({
+      scheduler: { tasks: { [identity.taskName]: taskXml(`wscript.exe "D:\\other.vbs"`) } },
+    });
+
+    const state = await rig.host.readAutostartState();
+
+    expect(state.state).toBe("stale");
+    expect(state.reason).toContain("The payload does not state which account");
+    expect(state.reason).toContain("The payload stores no trigger");
+    expect(state.reason).toContain("does not state whether the task definition is enabled");
   });
 });

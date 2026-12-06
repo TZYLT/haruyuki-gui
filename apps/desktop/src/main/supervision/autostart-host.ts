@@ -230,7 +230,7 @@ export function createAutostartHost(deps: AutostartHostDeps): AutostartHost {
   async function enable(identity: AutostartIdentity): Promise<AutostartView> {
     const current = await readAutostartStatus(plan, identity);
     if (current.state === "registered") {
-      return view(identity.home, true, undefined, current.state);
+      return view(identity.home, true, definitionOf(current), current.state);
     }
     if (current.state === "unknown") {
       return view(identity.home, false, current.detail, current.state);
@@ -306,25 +306,59 @@ function statusView(
   status: AutostartStatus,
   preferenceEnabled: boolean,
 ): AutostartView {
-  if (status.state === "registered") return view(identity.home, true, undefined, status.state);
+  if (status.state === "registered") {
+    return view(identity.home, true, definitionOf(status), status.state);
+  }
+
   if (status.state === "absent") {
     return preferenceEnabled
       ? view(identity.home, false, DRIFT_REASON, status.state)
       : view(identity.home, false, undefined, status.state);
   }
 
-  // `stale` and `unknown` both carry the plan's explanation of what it saw.
-  return view(identity.home, false, status.detail, status.state);
+  // `stale` and `unknown` both carry the plan's explanation of what it saw; a
+  // `stale` task is a definition the plan could read, so it names that too.
+  return view(identity.home, false, joinReasons(status.detail, definitionOf(status)), status.state);
 }
 
 /** A registration attempt: enabled only when the read-back proves ownership. */
 function registerView(identity: AutostartIdentity, result: AutostartRegisterResult): AutostartView {
-  return view(identity.home, isRegistered(result.status), result.detail, result.status?.state);
+  return view(
+    identity.home,
+    isRegistered(result.status),
+    joinReasons(result.detail, definitionOf(result.status)),
+    result.status?.state,
+  );
 }
 
 /** A removal attempt: a failed delete leaves the task registered, and says so. */
 function removeView(identity: AutostartIdentity, result: AutostartRemoveResult): AutostartView {
-  return view(identity.home, isRegistered(result.status), result.detail, result.status?.state);
+  return view(
+    identity.home,
+    isRegistered(result.status),
+    joinReasons(result.detail, definitionOf(result.status)),
+    result.status?.state,
+  );
+}
+
+/**
+ * The definition the plan read, in the plan's own sentence.
+ *
+ * A task the plan could not read has no definition to state, and an answer for a
+ * state that is not a reading at all (no task, a failed query) states none: this
+ * returns `""` rather than inventing a default the machine never reported, so a
+ * caller can append it unconditionally.
+ */
+function definitionOf(status: AutostartStatus | null): string {
+  return status?.registration?.summary ?? "";
+}
+
+/** Join the non-empty sentences of one answer, in the order they were stated. */
+function joinReasons(...parts: readonly string[]): string {
+  return parts
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+    .join(" ");
 }
 
 /** Whether a read-back proves this home's own registration. */

@@ -209,6 +209,7 @@ describe("reading a real UTF-16 payload with a non-ASCII account", () => {
       home: HOME,
       supported: true,
       state: "registered",
+      reason: expect.stringContaining(ACCOUNT),
     });
   });
 

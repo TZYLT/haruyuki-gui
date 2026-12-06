@@ -106,6 +106,12 @@ function reasonOf(reading: AutostartReading): string {
  * home's name and runs somebody else's launcher, which a reader deciding whether
  * to enable has to know.
  *
+ * A registered reading also names what the host read out of the task definition:
+ * the action, the account, the period and whether the definition is enabled. The
+ * host states those in its own sentence, which is quoted rather than restated
+ * here -- a second description would have to pick a default for a value the task
+ * payload does not carry, and the machine never reported one.
+ *
  * @param reading one host answer with a home
  * @returns the phrase a receipt prints
  */

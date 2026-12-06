@@ -333,6 +333,7 @@ describe("reading a real UTF-16 payload with a non-ASCII account", () => {
       home: realpathSync.native(shell.home),
       supported: true,
       state: "registered",
+      reason: expect.stringContaining(ACCOUNT),
     });
   });
 
