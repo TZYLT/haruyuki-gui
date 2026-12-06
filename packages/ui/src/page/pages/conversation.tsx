@@ -469,6 +469,7 @@ function ConversationPage(props: ConversationPageProps) {
       hasAttachments,
       hasPendingApproval:
         props.pendingApprovals?.some((approval) => approval.state === "pending") === true,
+      ...(props.queuedCount === undefined ? {} : { queuedCount: props.queuedCount }),
       send: (text) =>
         sendWithConversationFiles(
           transport.send,
