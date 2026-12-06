@@ -25,8 +25,7 @@
  *   value the core action answered for that word, with nothing added here. A write
  *   acknowledgement loses this client's own `rereadRequired` constant, because
  *   that is a rule of this side rather than an engine field. Every word below has
- *   a structured answer; the one option the signed build capability does not
- *   carry (`--keep-after-exit`) is refused as an option.
+ *   a structured answer.
  */
 
 import { createEmbeddingSettingsActions, createRecallSettingsActions } from "@haruyuki/core";
@@ -48,7 +47,6 @@ import {
   DELETE_REFUSED,
   DEPTH_RANGE,
   EMBEDDING_CONFIG_KEY_LIST,
-  KEEP_AFTER_EXIT_REFUSED,
   WEIGHT_RANGE,
   embeddingBuildReceipt,
   embeddingCancelReceipt,
@@ -412,7 +410,6 @@ export function createEmbeddingCommandDispatch(
         case "build": {
           const buildWords = parseBuildWords(parsed.words);
           if (!buildWords.ok) return refused(buildWords.detail);
-          if (buildWords.build.keepAfterExit) return refused(KEEP_AFTER_EXIT_REFUSED);
 
           if (buildWords.build.cancel) {
             const ack = unwrap(await lifecycle.cancel(target));
@@ -428,7 +425,12 @@ export function createEmbeddingCommandDispatch(
             );
           }
 
-          const ack = unwrap(await lifecycle.build(target, { full: buildWords.build.full }));
+          const ack = unwrap(
+            await lifecycle.build(target, {
+              full: buildWords.build.full,
+              ...(buildWords.build.keepAfterExit ? { keepAfterExit: true } : {}),
+            }),
+          );
           if (!ack.ok) return ack.reply;
 
           const read = await readStatus();
@@ -437,7 +439,12 @@ export function createEmbeddingCommandDispatch(
           return completed(
             parsed.json
               ? JSON.stringify(engineAckDocument(ack.value), null, 2)
-              : embeddingBuildReceipt(ack.value, read.value, scopeText),
+              : embeddingBuildReceipt(
+                  ack.value,
+                  read.value,
+                  scopeText,
+                  buildWords.build.keepAfterExit,
+                ),
           );
         }
 

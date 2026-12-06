@@ -12,8 +12,8 @@
  * - the six-key readback: an absent key prints as unset rather than as a default;
  * - the connect word: weight and depth go through the connect patch with their
  *   ranges validated before any send, and receipts print the read-back;
- * - the options the signed contract cannot carry (`--keep-after-exit`, a delete)
- *   are refused before anything is sent.
+ * - a delete, the one option this build does not wire, is refused before
+ *   anything is sent, and the build's detach opt-in travels with the request.
  */
 
 import { describe, expect, it } from "vitest";
@@ -309,14 +309,56 @@ describe("the build word", () => {
     expect(document["cancelled"]).toBe(false);
   });
 
-  it("refuses --keep-after-exit because the signed build capability has no such field", async () => {
-    const { dispatch, sent } = dispatchOf([]);
+  it("carries --full --keep-after-exit through the build capability in one call", async () => {
+    const { dispatch, sent } = dispatchOf([
+      answered({ success: true, started: true, build_id: "build-1" }),
+      statusReply(),
+    ]);
+
+    const output = outputOf(
+      await dispatch.run(SCOPE, "recall embedding build", "--full --keep-after-exit"),
+    );
+
+    expect(capabilitiesOf(sent)).toEqual(["settings.buildRecall", "settings.getRecallStatus"]);
+    expect(sent[0]?.call.body).toEqual({ mode: "full", keep_after_exit: true });
+    expect(output).toContain("accepted the build request");
+    expect(output).toContain("the request carried keep_after_exit");
+    expect(output).toContain("does not claim");
+  });
+
+  it("writes no detach field for a plain build", async () => {
+    const { dispatch, sent } = dispatchOf([
+      answered({ success: true, started: true, build_id: "build-1" }),
+      statusReply(),
+    ]);
+
+    await dispatch.run(SCOPE, "recall embedding build", "--full");
+
+    expect(sent[0]?.call.body).toEqual({ mode: "full" });
+  });
+
+  it("does not paint a declined build as a kept one when the flag was requested", async () => {
+    const { dispatch } = dispatchOf([
+      answered({ success: true, started: false, reason: "a build is already running" }),
+      statusReply(),
+    ]);
 
     const reply = await dispatch.run(SCOPE, "recall embedding build", "--keep-after-exit");
 
+    const output = outputOf(reply);
+
+    expect(output).toContain("declined to start a build");
+    expect(output).toContain("was not applied");
+  });
+
+  it("refuses --cancel together with --keep-after-exit before any send", async () => {
+    const { dispatch, sent } = dispatchOf([]);
+
+    const reply = await dispatch.run(SCOPE, "recall embedding build", "--cancel --keep-after-exit");
+
     expect(reply.ok).toBe(false);
     if (reply.ok) throw new Error("unreachable");
-    expect(reply.detail).toContain("--keep-after-exit");
+    expect(reply.detail).toContain("cannot be combined");
     expect(sent).toHaveLength(0);
   });
 

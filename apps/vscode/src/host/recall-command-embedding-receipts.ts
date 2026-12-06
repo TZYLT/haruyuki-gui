@@ -89,10 +89,6 @@ export function wholeNumber(text: string | undefined): number | null {
 export const DELETE_REFUSED =
   "deleting a stored vector space is destructive, and this build does not wire it yet: /recall embedding model lists the spaces, and the settings page's vector-index section removes one.";
 
-/** The sentence `--keep-after-exit` is refused with. */
-export const KEEP_AFTER_EXIT_REFUSED =
-  "this build's build capability carries the mode and nothing else, so --keep-after-exit cannot reach the engine; the terminal offers it, the signed client contract does not carry it yet. Nothing was started.";
-
 /** The sentence a bare `connect` is answered with. */
 export const CONNECT_USAGE =
   "this shell has no connect wizard: the settings page's vector-index section chooses a backend, a model or an endpoint. The index's own knobs are writable here: /recall embedding connect --weight <0..1> --depth <n>.";
@@ -198,10 +194,22 @@ export function embeddingBuildReceipt(
   ack: RecallBuildAck,
   status: RecallIndexStatus,
   scope: string,
+  keepAfterExit: boolean,
 ): string {
   const lines = [
     `recall embedding build for ${scope}: the engine ${ack.started ? "accepted the build request" : "declined to start a build"}`,
   ];
+
+  // The request's opt-in is not an engine answer: the build acknowledgement has
+  // no field that repeats it, so this receipt states what was asked rather than
+  // claiming the flag took effect.
+  if (keepAfterExit) {
+    lines.push(
+      ack.started
+        ? "  the request carried keep_after_exit; the acknowledgement has no field that repeats it, so this receipt does not claim the build outlives the editor"
+        : "  the request carried keep_after_exit, and the engine declined the build, so that option was not applied",
+    );
+  }
 
   if (ack.buildId !== null) lines.push(`  build id ${oneLine(ack.buildId)}`);
   if (ack.reason !== null) lines.push(`  engine reason: ${oneLine(ack.reason)}`);
