@@ -32,6 +32,7 @@
  */
 
 import {
+  agentModelWriteRequest,
   createHiddenTranscripts,
   createProviderSettingsActions,
   createRecallSettingsActions,
@@ -641,12 +642,10 @@ export function createCoreSettingsHost(options: CoreSettingsOptions): CoreSettin
             return failed<AgentModelReading>("save", "A model from the catalogue is required.");
           }
 
-          // The engine's agent patch. This route owns the capability, so the call
-          // goes through the child's own command port rather than a new wire name.
-          const written = await options.invoke({
-            capability: "agent.update",
-            body: { agent_id: agentId, body: { model: modelHandle } },
-          });
+          // The engine's agent patch, sent through the command layer's builder:
+          // both shells issue this one call, so the wire name and the body shape
+          // stay in one place rather than being written down twice.
+          const written = await options.invoke(agentModelWriteRequest({ agentId, modelHandle }));
 
           if (!written.ok) {
             return failed<AgentModelReading>(

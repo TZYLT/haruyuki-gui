@@ -25,7 +25,7 @@
  * be a claim this module cannot support. Neither case invents a reason.
  */
 
-import type { CommandCall, CommandReply } from "@haruyuki/core";
+import { agentModelWriteRequest, type CommandCall, type CommandReply } from "@haruyuki/core";
 import type { AgentModelReading, AgentModelWriteRequest, Settled } from "@haruyuki/ui";
 
 import type { DeviceReads } from "./settings-reads.js";
@@ -62,12 +62,10 @@ export async function writeAgentModel(
     return failed("save", "a model from the catalogue is required to change an agent's model");
   }
 
-  // `agent.update` writes the record's model and normalizes the handle. It is the
-  // capability this route already owns, so the write needs no new wire name.
-  const written = await deps.invoke({
-    capability: "agent.update",
-    body: { agent_id: agentId, body: { model: modelHandle } },
-  });
+  // The patch is built in the command layer, which is the only place a wire name
+  // belongs: both shells issue the same call, so a capability rename cannot land
+  // in one of them and not the other. The engine normalizes the handle it takes.
+  const written = await deps.invoke(agentModelWriteRequest({ agentId, modelHandle }));
 
   if (!written.ok) {
     return failed(
