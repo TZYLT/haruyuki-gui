@@ -12,10 +12,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  collectReminderParts,
   extractNotifications,
   parseUserContent,
+  readReminderPart,
   stripReminders,
   type NoticeSpan,
+  type ReminderPart,
 } from "./notice.js";
 
 const REMINDER = "<system-reminder>\nagent-only context\n</system-reminder>";
@@ -206,5 +209,97 @@ describe("robustness", () => {
       expect(json).not.toContain("<system-reminder");
       expect(json).not.toContain("<task-notification");
     }
+  });
+});
+
+function reminder(text: string): ReminderPart {
+  return { kind: "reminder", text };
+}
+
+describe("system reminders as data", () => {
+  it("exposes the marked part's own text without its markers", () => {
+    expect(collectReminderParts([{ type: "text", text: REMINDER }])).toEqual([
+      reminder("agent-only context"),
+    ]);
+  });
+
+  it("accepts the engine's own injected part, trailing newlines included", () => {
+    expect(readReminderPart("<system-reminder>\ncontext\n</system-reminder>\n\n")).toEqual(
+      reminder("context"),
+    );
+    expect(readReminderPart("<system-reminder></system-reminder>")).toEqual(reminder(""));
+  });
+
+  it("decodes the five entities exactly once", () => {
+    expect(
+      readReminderPart("<system-reminder>A &amp; B &lt;tag&gt; &amp;lt;</system-reminder>"),
+    ).toEqual(reminder("A & B <tag> &lt;"));
+  });
+
+  it("does not reclassify ordinary user text that merely names the marker", () => {
+    const prose = [
+      "Does the system-reminder tag reach the model?",
+      "Please hide this system-reminder block.",
+      "<system-reminder> appears in the prompt as context.",
+      "Writing </system-reminder> alone does not make a reminder.",
+      "hello <system-reminder>inline</system-reminder> world",
+    ];
+
+    for (const text of prose) {
+      expect(readReminderPart(text)).toBeNull();
+      expect(collectReminderParts([{ type: "text", text }])).toEqual([]);
+    }
+  });
+
+  it("refuses a malformed marker instead of repairing it", () => {
+    const malformed = [
+      "<system-reminder>unclosed",
+      "closer only</system-reminder>",
+      '<system-reminder type="skill">attributed</system-reminder>',
+      "<SYSTEM-REMINDER>upper case</SYSTEM-REMINDER>",
+      "<system-reminder>one</system-reminder><system-reminder>two</system-reminder>",
+      "<system-reminder>outer<system-reminder>inner</system-reminder></system-reminder>",
+      "<system-reminder>cut</system-reminder",
+    ];
+
+    for (const text of malformed) {
+      expect(readReminderPart(text)).toBeNull();
+      expect(collectReminderParts([{ type: "text", text }])).toEqual([]);
+    }
+  });
+
+  it("collects several reminder parts in message order and changes nothing else", () => {
+    const content = [
+      { type: "text", text: "<system-reminder>first</system-reminder>" },
+      { type: "text", text: "the reader's own words" },
+      { type: "text", text: "<system-reminder>second</system-reminder>" },
+      { type: "image", source: { type: "url", url: "https://example.test/cat.png" } },
+      { type: "text", text: NOTIFICATION },
+    ];
+
+    expect(collectReminderParts(content)).toEqual([reminder("first"), reminder("second")]);
+  });
+
+  it("classifies a string content only when the whole string is the element", () => {
+    expect(collectReminderParts(REMINDER)).toEqual([reminder("agent-only context")]);
+    expect(collectReminderParts(`hello ${REMINDER}`)).toEqual([]);
+    expect(collectReminderParts(`${REMINDER} ${REMINDER}`)).toEqual([]);
+  });
+
+  it("returns nothing for content that is not a message's part shape", () => {
+    expect(collectReminderParts(null)).toEqual([]);
+    expect(collectReminderParts(42)).toEqual([]);
+    expect(collectReminderParts({ content: REMINDER })).toEqual([]);
+    expect(collectReminderParts([null, { type: "text", text: 42 }, { type: "image" }])).toEqual([]);
+  });
+
+  it("keeps one message's reminder and its prose independent", () => {
+    const content = [
+      { type: "text", text: REMINDER },
+      { type: "text", text: "the reader's own words" },
+    ];
+
+    expect(collectReminderParts(content)).toEqual([reminder("agent-only context")]);
+    expect(parseUserContent(content)).toEqual([textSpan("the reader's own words")]);
   });
 });

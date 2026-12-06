@@ -5,9 +5,12 @@
  * Two different XML fragments arrive inside user content:
  *
  * - `<system-reminder>...</system-reminder>` is context the engine builds for
- *   the agent (environment, device, memory). It is never user prose and never
- *   gets displayed. The engine strips it on the echo path with a global,
- *   non-greedy match; this module uses the same shape so both paths agree.
+ *   the agent (environment, device, memory). It is not user prose and never
+ *   becomes display text. The engine strips it on the echo path with a global,
+ *   non-greedy match; this module uses the same shape so both paths agree. The
+ *   marker is also engine-built in a second sense: a reader may ask to see a
+ *   reminder, and {@link collectReminderParts} is the one classifier that says
+ *   what a reminder is, so a surface never has to guess from a substring.
  * - `<task-notification>...</task-notification>` is a background task's result.
  *   It becomes a `notice` span, not user text: the summary is the title, the
  *   result is the body. A notification whose result contains a system reminder
@@ -339,4 +342,127 @@ export function parseUserContent(content: unknown): readonly NoticeSpan[] {
   }
 
   return spans;
+}
+
+/**
+ * One engine system reminder, exposed as display data.
+ *
+ * The runtime injects reminders into a turn as user-role text parts, each one a
+ * complete `<system-reminder>...</system-reminder>` element. The listener
+ * prepends such a part to the last user message and reports that it always
+ * does; a mod's `turn_start` hook may append one the same way. The marker is
+ * therefore the engine's own format, not a convention this repository invented,
+ * and a reader that classifies a part has to match that format exactly rather
+ * than look for the words.
+ *
+ * The text is the reminder's own body with the markers removed and the five
+ * predefined entities decoded once. It is data for a surface to show: it is
+ * never markup, and it is never the user's prose.
+ */
+export type ReminderPart = {
+  readonly kind: "reminder";
+  /** The reminder's text, trimmed and decoded once; never the markers. */
+  readonly text: string;
+};
+
+/**
+ * One whole text part that is nothing but one reminder.
+ *
+ * Anchored at both ends, with only the whitespace around the element tolerated.
+ * That anchor is the whole strictness: a part that quotes the marker inside
+ * prose, a part whose tag carries an attribute, a part whose closing tag is
+ * missing and a part holding two reminders are all *not* this shape, and are
+ * never classified as one. The engine's own emitter always writes the bare tag,
+ * so a part that does not is unknown content, and unknown content is left
+ * alone.
+ */
+const REMINDER_PART_PATTERN = /^<system-reminder>([\s\S]*)<\/system-reminder>$/;
+
+/**
+ * Any reminder marker, used to refuse a body that nests or repeats one.
+ *
+ * Necessary because the body group above is greedy: without this check a part
+ * holding two elements would match, with the first closer counted as the body.
+ */
+const REMINDER_MARKER_PATTERN = /<\/?system-reminder>/;
+
+/**
+ * Classify one text part as a system reminder, or as nothing.
+ *
+ * `null` does not mean "empty": it means this part is not a reminder. A caller
+ * must therefore leave such a part exactly as it was; an unknown part is never
+ * reclassified, because a reader that guessed would show engine context as user
+ * prose, or user prose as engine context, on the strength of a substring.
+ *
+ * @param text one text part, exactly as the message carries it
+ * @returns the reminder, or `null` when the part is not one
+ */
+export function readReminderPart(text: string): ReminderPart | null {
+  const match = REMINDER_PART_PATTERN.exec(text.trim());
+
+  if (match === null) {
+    return null;
+  }
+
+  const body = match[1] ?? "";
+
+  // A second marker inside the body means this is not one well-formed element:
+  // either two reminders in one part, or a closer the opener did not own.
+  // Guessing which markers are real would hand a surface the marker itself as
+  // text, which is exactly the leak this module exists to prevent.
+  if (REMINDER_MARKER_PATTERN.test(body)) {
+    return null;
+  }
+
+  return { kind: "reminder", text: unescapeXml(body.trim()) };
+}
+
+/**
+ * Every reminder part in one message's content, in the order the message has it.
+ *
+ * A string content is classified as one part; an array is walked and only its
+ * `type: "text"` entries are examined, because every other part type is
+ * somebody else's to read. Entries that are not reminders are skipped without
+ * being changed: this function collects reminders, it does not decide what the
+ * rest of the content is.
+ *
+ * The shape walked here is the same one {@link parseUserContent} walks, so a
+ * caller that shows both the prose and the reminders reads one message twice and
+ * gets two consistent answers.
+ *
+ * @param content a message's `content`, from a live body or a history entry
+ * @returns the reminders, in the order the message carries them
+ */
+export function collectReminderParts(content: unknown): readonly ReminderPart[] {
+  if (typeof content === "string") {
+    const part = readReminderPart(content);
+
+    return part === null ? [] : [part];
+  }
+
+  if (!Array.isArray(content)) {
+    return [];
+  }
+
+  const parts: ReminderPart[] = [];
+
+  for (const entry of content) {
+    if (typeof entry !== "object" || entry === null) {
+      continue;
+    }
+
+    const record = entry as { readonly type?: unknown; readonly text?: unknown };
+
+    if (record.type !== "text" || typeof record.text !== "string") {
+      continue;
+    }
+
+    const part = readReminderPart(record.text);
+
+    if (part !== null) {
+      parts.push(part);
+    }
+  }
+
+  return parts;
 }
