@@ -687,4 +687,25 @@ describe("a run the reader closes by hand", () => {
 
     expect(rows()).toHaveLength(1);
   });
+
+  it("still reports the engine dropping a run the reader had closed", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(pageElement(reading([run("wf-1"), run("wf-2")])));
+
+    await user.click(screen.getByRole("button", { name: "Dismiss audit wf-1" }));
+    expect(rows()).toHaveLength(1);
+
+    // The engine stops listing the closed run. The notice is the page's account of
+    // what the engine did, drawn from the engine's own readings, so a private view
+    // act does not rewrite it: suppressing the name here would let the page say
+    // nothing vanished when something did.
+    rerender(pageElement(reading([run("wf-2")])));
+
+    const notice = screen.getByTestId("conversation-workflow-runs-vanished");
+
+    expect(within(notice).getByText("audit wf-1")).toBeDefined();
+    // The row itself is still closed, and the notice still is not a row.
+    expect(rows()).toHaveLength(1);
+    expect(rows()[0]?.getAttribute("data-process-id")).toBe("wf-2");
+  });
 });
