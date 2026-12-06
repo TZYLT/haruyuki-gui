@@ -175,6 +175,50 @@ describe("a restricted set", () => {
     expect(questions[0]).toContain("instead of agent agent-a alone");
   });
 
+  it("names the confirmed count and says the set is the list as it stands now", async () => {
+    const questions: string[] = [];
+    const policy = policyOf({
+      confirm: async (text) => {
+        questions.push(text);
+
+        return true;
+      },
+    });
+
+    await policy.widen(ask({ kind: "choose", agentIds: ["agent-b", "agent-c"] }));
+
+    // The ids are a snapshot of the home's listing at the moment of the
+    // confirmation, so the sentence has to say so: an agent the home gains
+    // afterwards is not covered by the set the reader is confirming.
+    expect(questions[0]).toContain("will cover 2 agents as this home lists them now");
+    expect(questions[0]).toContain("an agent created afterwards is not included");
+  });
+
+  it("counts the agents it verified, not the ones the reader requested", async () => {
+    const questions: string[] = [];
+    const policy = policyOf({
+      confirm: async (text) => {
+        questions.push(text);
+
+        return true;
+      },
+    });
+
+    // Four ids asked for, one of them unlisted: the stored set is the three the
+    // host verified, and that is the number the sentence must name.
+    const outcome = await policy.widen(
+      ask({ kind: "choose", agentIds: ["agent-a", "agent-b", "agent-c", "agent-z"] }),
+    );
+
+    expect(outcome).toMatchObject({
+      status: "widened",
+      scope: { kind: "restricted", agentIds: ["agent-a", "agent-b", "agent-c"] },
+    });
+    expect(questions[0]).toContain("will cover 3 agents as this home lists them now");
+    expect(questions[0]).not.toContain("will cover 4 agents");
+    expect(questions[0]).toContain("left out: agent agent-z");
+  });
+
   it("intersects the chosen ids with the host's listing and names what it left out", async () => {
     const questions: string[] = [];
     const policy = policyOf({

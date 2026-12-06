@@ -297,7 +297,11 @@ function decideChosen(
       scope,
       agents,
       unlisted,
-      text: `Search ${agentListText(covered)} instead of ${previousText(inputs.previous)}? This search will cover ${covered.length} ${covered.length === 1 ? "agent" : "agents"}.${suffix}`,
+      // The scope stores this intersection and nothing else, so the sentence has
+      // to say what the ids are a snapshot of: the home's listing at the moment
+      // the reader confirmed. An agent created afterwards is not covered, and
+      // the confirmation must not imply it is.
+      text: `Search ${agentListText(covered)} instead of ${previousText(inputs.previous)}? This search will cover ${covered.length} ${covered.length === 1 ? "agent" : "agents"} as this home lists them now; an agent created afterwards is not included.${suffix}`,
     },
   };
 }
