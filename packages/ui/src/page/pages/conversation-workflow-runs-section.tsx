@@ -10,12 +10,13 @@
  *
  * - **no invented outcome.** The status word is the engine's, drawn verbatim. A
  *   run that disappears from a later reading is drawn as *no longer listed*,
- *   with the sentence that says the page cannot say why it left, beside the
- *   window the read carried -- never a number this page assumed;
- * - **no blank that reads as "no runs".** A reading with no run draws a line
- *   saying the engine lists nothing and naming the window it was told; a failed
- *   read draws the sentence the read layer stated, which is the engine's own
- *   when it refused. Neither is ever drawn as the other;
+ *   named and nothing more: the page cannot say why it left, so it does not
+ *   pretend to;
+ * - **no line about an empty list.** A reading that lists no run draws nothing at
+ *   all -- no row, no sentence, no heading -- because "nothing ran" is not news
+ *   and a footer line saying so is one the reader learns to skip. A failed read
+ *   is different news and draws the sentence the read layer stated; the two are
+ *   never drawn as the other, and neither is a blank;
  * - **no control over the engine.** Starting, stopping and deleting a run are not
  *   built and have no command on this side of the wire, so the strip carries no
  *   link, no field and nothing focusable. Its one control closes a row on this
@@ -51,14 +52,19 @@
  * and it draws nothing -- the same absence an empty list draws, kept apart from it
  * in the code because the two absences have different causes.
  *
- * ## Why the section draws nothing only when the host has no answer
+ * ## Why an empty list draws nothing
  *
  * An absent reading with no failure sentence means the host has not answered yet,
- * and the strip draws nothing rather than claiming anything. An empty reading is
- * an answer and draws its own line; a failed read is an answer too and draws the
- * sentence the read layer carried. The two facts that look alike on screen --
- * "nothing ran in the window" and "the read failed" -- must never look alike in
- * the page's words, which is why neither is allowed to be a blank.
+ * and an empty reading means the engine lists no run for this conversation. Both
+ * are silence, and both draw nothing: the strip is a footer of facts worth
+ * reading, and "there are no runs" is not one of them. The two are still tracked
+ * as different facts in {@link hasWorkflowRunNews} rather than collapsed into one
+ * "nothing to say" flag, so a later disappearance is decided against the reading
+ * that produced it.
+ *
+ * A failed read is not silence -- it is an answer that says why there is nothing to
+ * draw -- and it draws the sentence the read layer carried. That sentence never
+ * appears as an empty list, and an empty list never appears as a failure.
  */
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
@@ -79,8 +85,6 @@ import {
 import {
   resolveWorkflowRunsCopy,
   workflowRunsDismissSentence,
-  workflowRunsEmptySentence,
-  workflowRunsRetentionSentence,
   type WorkflowRunsCopy,
   type WorkflowRunsCopyOverrides,
 } from "./conversation-workflow-runs-copy.js";
@@ -288,34 +292,26 @@ export function ConversationWorkflowRuns(
   const failureText = typeof props.failure === "string" ? props.failure.trim() : "";
   const failureLine = reading === null && failureText !== "" ? failureText : null;
 
-  // An empty reading is a fact, not silence. It is drawn only when the strip has
-  // nothing else to say -- a vanished run already explains the absence, and the
-  // window is named there.
-  const emptyLine =
-    reading !== null && runs.length === 0 && memory.vanished.length === 0
-      ? workflowRunsEmptySentence(t, copy, reading.retentionMs)
-      : null;
-
-  // Every row the reader has not closed. A reader who closed them all leaves the
-  // strip with nothing to report, which is the same absence an empty list draws:
-  // no row, no sentence, no heading. It is not the same fact, though -- one is the
-  // engine's silence, the other is the reader's own act -- so neither is drawn as
-  // the other, and a run that vanished is still news while its rows are closed.
+  // The strip draws nothing at all when there is nothing to report: no row, no
+  // sentence, no heading. An empty run list is not news -- a footer line saying
+  // "no runs" is one the reader learns to skip -- so it draws exactly the nothing
+  // the strip draws while the host has no answer. The two absences are still
+  // different facts, so the model decides each on its own terms: "not reported"
+  // is the host's silence and "listed with nothing in it" is the engine's, and
+  // neither is inferred from the other.
   const hasNews = hasWorkflowRunNews(view, memory);
+
+  // A reader who closed every row also leaves nothing to report. That absence is
+  // the reader's own act rather than the engine's answer, and it is checked here
+  // with the visible rows rather than inside the model, because it is the view's
+  // filter that produced it.
   const hasVisibleNews = visibleRuns.length > 0 || memory.vanished.length > 0;
 
-  if ((!hasNews || !hasVisibleNews) && emptyLine === null && failureLine === null) {
+  if ((!hasNews || !hasVisibleNews) && failureLine === null) {
     return null;
   }
 
-  // The window is the engine's report from this reading. A reading that carried
-  // none leaves the sentence out rather than assuming a value.
-  const retentionLine =
-    memory.vanished.length === 0
-      ? null
-      : workflowRunsRetentionSentence(t, reading?.retentionMs ?? null);
-
-  const state = failureLine !== null ? "failed" : emptyLine !== null ? "empty" : "listed";
+  const state = failureLine !== null ? "failed" : "listed";
 
   return (
     <section
@@ -332,11 +328,6 @@ export function ConversationWorkflowRuns(
       {failureLine === null ? null : (
         <p data-testid="conversation-workflow-runs-failure" style={LINE_STYLE}>
           {failureLine}
-        </p>
-      )}
-      {emptyLine === null ? null : (
-        <p data-testid="conversation-workflow-runs-empty" style={LINE_STYLE}>
-          {emptyLine}
         </p>
       )}
       {visibleRuns.length === 0 ? null : (
@@ -382,12 +373,6 @@ export function ConversationWorkflowRuns(
               </li>
             ))}
           </ul>
-          <p style={LINE_STYLE}>{copy["page.conversation.workflowRunsVanishedBody"]}</p>
-          {retentionLine === null ? null : (
-            <p data-testid="conversation-workflow-runs-retention" style={LINE_STYLE}>
-              {retentionLine}
-            </p>
-          )}
         </div>
       )}
       {reading === null ? null : (

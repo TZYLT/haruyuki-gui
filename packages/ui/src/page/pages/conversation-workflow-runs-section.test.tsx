@@ -5,9 +5,9 @@
  * Every case mounts the real conversation page and reads the real footer, the
  * same way the queued line's file does. The component is small; the defects worth
  * preventing are in the page: a strip drawn for another conversation's reading, a
- * terminal status drawn as a page label instead of the engine's word, a blank
- * where the engine listed nothing or the read failed, a retention window this
- * page invented, or a control that would invite a press no capability answers.
+ * terminal status drawn as a page label instead of the engine's word, a failure
+ * sentence drawn over rows it did not produce, a control that would invite a press
+ * no capability answers, or a closed row dressed as a finished one.
  *
  * The facts that cannot be faked by a plausible-looking strip:
  *
@@ -16,20 +16,20 @@
  * - **the row is the engine's**: its status word -- a terminal one included --
  *   description and counters are drawn verbatim, and the counters are labelled
  *   as what the engine reported (agents scheduled so far, not a planned total);
- * - **an empty reading speaks**: it says the engine lists no runs and names the
- *   window the answer carried, rather than drawing the silence a failed read
- *   would leave;
- * - **a failed read speaks too**: the sentence the read layer carried is drawn,
- *   and it never appears as "no runs";
- * - **the window is the frame's**: changing the reported window changes the
- *   retention sentence, and a reading without one draws no retention sentence;
+ * - **an empty reading draws nothing**: no row, no sentence, no heading -- the
+ *   same absence a missing reading draws, and never a line saying the engine
+ *   lists no runs;
+ * - **a failed read speaks**: the sentence the read layer carried is drawn, and
+ *   it never appears as "no runs";
+ * - **the window is gone from the strip**: a disappeared run is named under "No
+ *   longer listed" with no retention window beside it, so two readings that
+ *   differ only in the reported window draw the same notice;
  * - **a disappearance is news**: the run's description survives and no word in
  *   the strip says the run completed or failed;
  * - **nothing acts on the engine**: no link, field or focusable row -- starting,
  *   stopping and deleting a run have no command on this side of the wire, so such
  *   an affordance would be a lie about a capability. The one control closes the
- *   row it names, on this page only, and sends nothing;
- * - **a closed row is not a finished one**: dismissing a run drops its row and
+ *   row it names, on this page only, and sends nothing; * - **a closed row is not a finished one**: dismissing a run drops its row and
  *   never dresses it as completed, failed or no longer listed, and a fresh mount
  *   shows it again because nothing was persisted;
  * - **a stale reading is dropped**: after the page moves to another
@@ -324,27 +324,34 @@ describe("a run the engine no longer lists", () => {
     expect(text).not.toMatch(/\bcompleted\b/i);
     expect(text).not.toMatch(/\bsucceeded\b/i);
     expect(text).toContain("No longer listed");
-    expect(text).toContain("no longer lists");
+    expect(text).toContain("audit wf-1");
   });
 
-  it("names the window the reading carried as the reason a run left the list", () => {
+  it("states the disappearance and nothing about the window", () => {
     const { rerender } = render(pageElement(reading([run("wf-1")], undefined, 300_000)));
 
     rerender(pageElement(reading([], undefined, 300_000)));
 
-    const text = strip()?.textContent ?? "";
+    const notice = screen.getByTestId("conversation-workflow-runs-vanished");
+    const text = notice.textContent ?? "";
 
-    expect(text).toContain("5 minutes");
-    expect(text).toContain("no longer lists");
+    // The notice survives because a run that left the list is news about
+    // something that existed. The retention window is not: it is the persistent
+    // empty-state line this strip no longer prints, so the notice keeps the
+    // heading and the description and explains nothing.
+    expect(text).toContain("No longer listed");
+    expect(notice.querySelectorAll("p")).toHaveLength(1);
+    expect(text).not.toMatch(/minute|second/i);
+    expect(within(notice).queryByTestId("conversation-workflow-runs-retention")).toBeNull();
   });
 
-  it("states whatever window the frame carried, not a fixed one", () => {
-    // The same strip, drawn from two different reported windows. A page that
-    // hardcoded five minutes would answer both cases the same way.
+  it("says the same thing whatever window the frame carried", () => {
+    // The sentence that named the window is gone, so two readings that differ
+    // only in the reported window must draw the same notice.
     const first = render(pageElement(reading([run("wf-1")], undefined, 300_000)));
 
     first.rerender(pageElement(reading([], undefined, 300_000)));
-    expect(strip()?.textContent).toContain("5 minutes");
+    const oneWindow = strip()?.textContent;
 
     first.unmount();
 
@@ -352,21 +359,7 @@ describe("a run the engine no longer lists", () => {
 
     second.rerender(pageElement(reading([], undefined, 90_000)));
 
-    const text = strip()?.textContent ?? "";
-
-    expect(text).toContain("90 seconds");
-    expect(text).not.toContain("5 minutes");
-  });
-
-  it("draws no retention sentence when the reading carried no window", () => {
-    const { rerender } = render(pageElement(reading([run("wf-1")], undefined, null)));
-
-    rerender(pageElement(reading([], undefined, null)));
-
-    const notice = screen.getByTestId("conversation-workflow-runs-vanished");
-
-    expect(within(notice).queryByTestId("conversation-workflow-runs-retention")).toBeNull();
-    expect(notice.textContent).not.toMatch(/minute|second/);
+    expect(strip()?.textContent).toBe(oneWindow);
   });
 
   it("keeps the vanished entry out of the run rows", () => {
@@ -412,8 +405,8 @@ describe("a run the engine no longer lists", () => {
 
     // ...and the reader switches pane to another conversation. Nothing read under
     // the first conversation may be reported under the second: the new pane's own
-    // empty answer draws its own window line, and the old run's disappearance is
-    // not carried over.
+    // empty answer draws nothing, and the old run's disappearance is not carried
+    // over.
     rerender(
       pageElement(
         reading([], { agentId: AGENT_ID, conversationId: OTHER_CONVERSATION_ID }),
@@ -421,46 +414,51 @@ describe("a run the engine no longer lists", () => {
       ),
     );
 
-    const drawn = strip();
-
-    expect(drawn).not.toBeNull();
-    expect(drawn?.getAttribute("data-conversation-id")).toBe(OTHER_CONVERSATION_ID);
+    // Neither the first pane's notice nor a line about the new pane's silence:
+    // an empty list draws nothing, so there is no strip to attribute at all.
+    expect(strip()).toBeNull();
     expect(screen.queryByTestId("conversation-workflow-runs-vanished")).toBeNull();
     expect(screen.queryByText("audit wf-1")).toBeNull();
-    expect(screen.getByTestId("conversation-workflow-runs-empty")).toBeDefined();
+    expect(screen.queryByTestId("conversation-workflow-runs-empty")).toBeNull();
   });
 });
 
 describe("a conversation the engine lists nothing for", () => {
-  it("says the engine lists no runs instead of drawing nothing", () => {
+  it("draws nothing at all, not even a line saying so", () => {
     render(pageElement(reading([])));
 
-    const drawn = strip();
-
-    expect(drawn).not.toBeNull();
-    expect(drawn?.getAttribute("data-state")).toBe("empty");
-
-    const line = screen.getByTestId("conversation-workflow-runs-empty");
-
-    expect(line.textContent).toContain("The engine lists no runs for this conversation.");
-    // The window the read was told is part of the answer, not the page's guess.
-    expect(line.textContent).toContain("5 minutes");
+    // The engine listing no run is not news. A footer strip that says so on every
+    // quiet conversation is a line the reader learns to skip, so the page draws
+    // the same nothing it draws when the host has no answer.
+    expect(strip()).toBeNull();
+    expect(screen.queryByTestId("conversation-workflow-runs-empty")).toBeNull();
+    expect(screen.queryByText(/lists no runs/i)).toBeNull();
+    expect(screen.queryByText("Workflow runs in this conversation")).toBeNull();
+    expect(rows()).toHaveLength(0);
   });
 
-  it("names the window the frame carried", () => {
-    render(pageElement(reading([], undefined, 90_000)));
+  it("draws nothing whatever window the frame carried", () => {
+    // The sentence used to name the window the read was told. With the sentence
+    // gone, neither the window nor its absence may bring a line back.
+    for (const retentionMs of [300_000, 90_000, null]) {
+      const drawn = render(pageElement(reading([], undefined, retentionMs)));
 
-    expect(screen.getByTestId("conversation-workflow-runs-empty").textContent).toContain(
-      "90 seconds",
-    );
+      expect(strip(), String(retentionMs)).toBeNull();
+
+      drawn.unmount();
+    }
   });
 
-  it("says only that the engine lists nothing when no window was carried", () => {
-    render(pageElement(reading([], undefined, null)));
+  it("draws nothing for an empty list in a conversation that never listed a run", () => {
+    // The quiet case from a cold start, as distinct from a conversation whose run
+    // has just vanished: same absence on screen, and neither is a sentence.
+    const { rerender } = render(pageElement(reading([])));
 
-    expect(screen.getByTestId("conversation-workflow-runs-empty").textContent).toBe(
-      "The engine lists no runs for this conversation.",
-    );
+    expect(strip()).toBeNull();
+
+    rerender(pageElement(reading([])));
+
+    expect(strip()).toBeNull();
   });
 });
 

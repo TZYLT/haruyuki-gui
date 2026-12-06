@@ -180,8 +180,8 @@ export const pageConversation = {
   "page.composer.slashSkillSent": "Skill request submitted to the conversation.",
   // The conversation footer's workflow-run strip. A run's status word and
   // description are the engine's data and are drawn verbatim; these are the
-  // page's own labels plus the sentences for an empty list, a run that left the
-  // list, and the window the engine reported on the answer.
+  // page's own labels plus the heading of a run that left the list. An empty list
+  // draws nothing at all, so it has no sentence here.
   "page.conversation.workflowRunsTitle": "Workflow runs in this conversation",
   "page.conversation.workflowRunsAgents": "Agents",
   "page.conversation.workflowRunsDone": "done",
@@ -191,15 +191,6 @@ export const pageConversation = {
   "page.conversation.workflowRunsTokens": "tokens",
   "page.conversation.workflowRunsNoProgress": "the engine reported no progress for this run",
   "page.conversation.workflowRunsVanishedHeading": "No longer listed",
-  "page.conversation.workflowRunsVanishedBody":
-    "The engine no longer lists these runs for this conversation. A finished run stays listed for a while after it finishes, and a restarted engine lists nothing, so this page cannot say why one left.",
-  "page.conversation.workflowRunsEmpty": "The engine lists no runs for this conversation.",
-  "page.conversation.workflowRunsEmptyWithWindow":
-    "The engine lists no runs for this conversation. {window}",
-  "page.conversation.workflowRunsRetentionMinutes":
-    "Finished runs are kept for {count, plural, one {# minute} other {# minutes}} after they finish, and are then dropped.",
-  "page.conversation.workflowRunsRetentionSeconds":
-    "Finished runs are kept for {count, plural, one {# second} other {# seconds}} after they finish, and are then dropped.",
   "page.conversation.workflowRunsScopeAgent": "agent",
   "page.conversation.workflowRunsScopeConversation": "conversation",
   "page.conversation.workflowRunsScopeHome": "home",

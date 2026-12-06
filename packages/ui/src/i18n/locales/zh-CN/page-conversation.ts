@@ -141,7 +141,8 @@ export const pageConversation = {
   "page.composer.slashSkillAttachments": "请先移除附件，再运行此命令。",
   "page.composer.slashSkillSent": "已向当前会话提交技能请求。",
   // 会话页脚的工作流运行条：运行的状态词与描述是引擎的数据，按原文显示；
-  // 以下是页面自己的标签，以及空列表、离开列表的运行与引擎保留窗口的说明。
+  // 以下是页面自己的标签，以及离开列表的运行的标题。空列表不画任何内容，
+  // 因此这里没有对应的句子。
   "page.conversation.workflowRunsTitle": "此会话中的工作流运行",
   "page.conversation.workflowRunsAgents": "Agent",
   "page.conversation.workflowRunsDone": "完成",
@@ -151,14 +152,6 @@ export const pageConversation = {
   "page.conversation.workflowRunsTokens": "令牌",
   "page.conversation.workflowRunsNoProgress": "引擎没有报告此运行的进度",
   "page.conversation.workflowRunsVanishedHeading": "不再列出",
-  "page.conversation.workflowRunsVanishedBody":
-    "引擎不再为此会话列出这些运行。已结束的运行会在结束后保留一段时间，而引擎重启后则什么都不列出，因此本页无法说明某个运行为何离开。",
-  "page.conversation.workflowRunsEmpty": "引擎没有为此会话列出任何运行。",
-  "page.conversation.workflowRunsEmptyWithWindow": "引擎没有为此会话列出任何运行。{window}",
-  "page.conversation.workflowRunsRetentionMinutes":
-    "已结束的运行会在结束后保留 {count, plural, other {# 分钟}}，随后被丢弃。",
-  "page.conversation.workflowRunsRetentionSeconds":
-    "已结束的运行会在结束后保留 {count, plural, other {# 秒}}，随后被丢弃。",
   "page.conversation.workflowRunsScopeAgent": "Agent",
   "page.conversation.workflowRunsScopeConversation": "会话",
   "page.conversation.workflowRunsScopeHome": "主目录",

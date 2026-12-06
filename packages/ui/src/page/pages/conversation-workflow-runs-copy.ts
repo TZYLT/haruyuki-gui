@@ -40,9 +40,8 @@ import type { MessageKey, Translator } from "../../i18n/index.js";
  * drawing order.
  *
  * A sentence that declares an ICU argument is not part of this sheet: it is
- * drawn by {@link workflowRunsEmptySentence} and
- * {@link workflowRunsRetentionSentence}, which hold the value the argument needs.
- * A host can still replace the window's sentences by replacing the catalogue it
+ * drawn by {@link workflowRunsDismissSentence}, which holds the value the argument
+ * needs. A host can still replace those sentences by replacing the catalogue it
  * passes down, but the plain `copy` overrides are the no-argument labels.
  */
 export const WORKFLOW_RUNS_COPY_KEYS = [
@@ -55,8 +54,6 @@ export const WORKFLOW_RUNS_COPY_KEYS = [
   "page.conversation.workflowRunsTokens",
   "page.conversation.workflowRunsNoProgress",
   "page.conversation.workflowRunsVanishedHeading",
-  "page.conversation.workflowRunsVanishedBody",
-  "page.conversation.workflowRunsEmpty",
   "page.conversation.workflowRunsScopeAgent",
   "page.conversation.workflowRunsScopeConversation",
   "page.conversation.workflowRunsScopeHome",
@@ -93,60 +90,6 @@ export function resolveWorkflowRunsCopy(
   }
 
   return Object.freeze(resolved) as WorkflowRunsCopy;
-}
-
-/**
- * How long a finished run stays listed, as the sentence the read's window states.
- *
- * `null` means the reading carried no usable window, and the caller then says
- * nothing about retention rather than falling back to a number the engine never
- * reported. The units follow the read layer's rule: a whole number of minutes
- * when the window divides evenly, seconds otherwise.
- *
- * @param t the translator of the active locale
- * @param retentionMs the window the reading carried, or `null`
- * @returns the sentence, or `null` when no window was reported
- */
-export function workflowRunsRetentionSentence(
-  t: Translator,
-  retentionMs: number | null | undefined,
-): string | null {
-  if (typeof retentionMs !== "number" || !Number.isFinite(retentionMs) || retentionMs < 0) {
-    return null;
-  }
-
-  if (retentionMs > 0 && retentionMs % 60_000 === 0) {
-    return t("page.conversation.workflowRunsRetentionMinutes", { count: retentionMs / 60_000 });
-  }
-
-  return t("page.conversation.workflowRunsRetentionSeconds", {
-    count: Math.round(retentionMs / 1_000),
-  });
-}
-
-/**
- * The sentence a reading with no run is explained with.
- *
- * It states both halves a reader needs: the engine listed nothing for this
- * conversation now, and a finished run leaves the list after the window the
- * answer carried. It never says a run finished, because the empty window cannot
- * tell that apart from one that never ran here.
- *
- * @param t the translator of the active locale
- * @param copy the resolved sheet, so a host's replacement sentence is kept
- * @param retentionMs the window the reading carried, or `null`
- * @returns the sentence
- */
-export function workflowRunsEmptySentence(
-  t: Translator,
-  copy: WorkflowRunsCopy,
-  retentionMs: number | null | undefined,
-): string {
-  const window = workflowRunsRetentionSentence(t, retentionMs);
-
-  return window === null
-    ? copy["page.conversation.workflowRunsEmpty"]
-    : t("page.conversation.workflowRunsEmptyWithWindow", { window });
 }
 
 /**

@@ -167,7 +167,7 @@ describe("the desktop conversation page's workflow strip", () => {
     expect(screen.getByText(/done 1/)).toBeDefined();
   });
 
-  it("draws the engine's empty window rather than nothing", async () => {
+  it("draws nothing at all for the engine's empty window", async () => {
     installBridge(
       answer({
         agentId: PAIR.agentId,
@@ -180,12 +180,16 @@ describe("the desktop conversation page's workflow strip", () => {
 
     mount(pageProps(PAIR.conversationId));
 
-    // A successful answer with no run is a fact the page states, with the window
-    // the main process reported beside it.
-    const line = await screen.findByTestId("conversation-workflow-runs-empty");
+    // A successful answer with no run is the engine's silence, and the strip draws
+    // exactly the nothing it draws while the host has no answer: no section, no
+    // heading, and no line saying the engine lists nothing. The wait below is for
+    // the page and the read to settle, so "absent" cannot pass by being merely
+    // early.
+    await waitFor(() => expect(screen.getByText("Conversation")).toBeDefined());
 
-    expect(line.textContent).toContain("The engine lists no runs for this conversation.");
-    expect(line.textContent).toContain("5 minutes");
+    expect(screen.queryByTestId("conversation-workflow-runs")).toBeNull();
+    expect(screen.queryByTestId("conversation-workflow-runs-empty")).toBeNull();
+    expect(screen.queryByText(/lists no runs/i)).toBeNull();
   });
 
   it("draws the sentence a refused read stated, not an empty reading", async () => {
@@ -201,7 +205,10 @@ describe("the desktop conversation page's workflow strip", () => {
     const line = await screen.findByTestId("conversation-workflow-runs-failure");
 
     expect(line.textContent).toBe("the workflow registry is unavailable");
+    // The failure line is the whole strip: a refused read is still an answer, and
+    // it is drawn as the read layer stated it rather than as a silent empty list.
     expect(screen.queryByTestId("conversation-workflow-runs-empty")).toBeNull();
+    expect(screen.queryByTestId("conversation-workflow-runs")).not.toBeNull();
   });
 
   it("draws nothing when the answer names another conversation", async () => {
