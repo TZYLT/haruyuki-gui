@@ -231,6 +231,21 @@ exists for it yet.
   them, `off` hides them and `status` reads the stored value. The engine
   receives the reminders either way, so this changes what the window draws and
   never what the agent sees.
+- **A vector-index build can outlast the window.** `/recall embedding build
+  --keep-after-exit` (also `/memory recall embedding build`) asks the engine to
+  keep building after the window closes, in both shells. The signed build input
+  declares only the build mode, so the option travels as the wire field
+  `keep_after_exit`, and the build acknowledgement has no field that repeats it:
+  the receipt says the request carried the option and does not claim the engine
+  honoured it. The option is refused together with `--cancel`.
+- **Stored vector spaces can be reset from the command line.**
+  `/recall embedding reset [current|model|all] [--model <id>] [--confirm]`
+  works in both shells. Without `--confirm` it asks the engine for a preview and
+  deletes nothing. The confirm form first shows the shell's own native
+  confirmation, then sends the same target and model with exactly the ids the
+  preview returned; a target whose set changed in between is refused as a whole,
+  and the command prints both id sets and says to preview again. A model target
+  needs `--model`, and a call that removed nothing says so.
 
 ### Changed
 
