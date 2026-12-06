@@ -127,17 +127,57 @@ export function entryDoubleSource(
     options.exitOnMarker === undefined && options.closeOnMarker === undefined
       ? ""
       : 'import { existsSync, statSync } from "node:fs";',
+    // A close boundary names the marker generation it belongs to, so the poll
+    // reads the marker's content and not only its mtime.
+    options.closeOnMarker === undefined ? "" : 'import { readFileSync } from "node:fs";',
     options.frameLog === undefined ? "" : 'import { appendFileSync } from "node:fs";',
   ]
     .filter((line) => line !== "")
     .join("\n");
 
+  // The frame line, as the wire frame plus the causality fields the release case
+  // needs. The wire fields are copied unchanged, so an assertion that matches a
+  // frame still matches: `connection` and `marker` are additions, never renames.
+  //
+  // `connection` is which socket carried the frame, and it is what lets a reader
+  // tell a request the child made on the closed connection from one it made on a
+  // replacement. `marker` is the marker content the double had last observed when
+  // the frame arrived, so a frame that races the poll is still attributed to the
+  // generation it actually belongs to rather than to whichever the poll saw next.
   const logLine =
     options.frameLog === undefined
       ? ""
       : `\n    try { appendFileSync(${JSON.stringify(
           options.frameLog,
-        )}, JSON.stringify(frame) + "\\n"); } catch {}\n`;
+        )}, JSON.stringify({ ...frame, at: Date.now(), connection: socket.__connectionId ?? 0, marker: observedMarker }) + "\\n"); } catch {}\n`;
+
+  /**
+   * The connection lifecycle lines.
+   *
+   * Why they are worth two lines per connection
+   *   A close is asynchronous: `close()` returns while the peer may still deliver
+   *   frames it had already queued. Readers of the log therefore need to tell
+   *   "the double decided to close this connection" from "this connection is
+   *   finished". `closed` is the first, `close-complete` is the second, and the
+   *   pair is what lets a release case exclude a late frame from the connection
+   *   it belonged to instead of blaming it on a replacement.
+   *
+   * `open` is written before the socket can carry a frame, so every `connection`
+   * value that appears on a frame line has an `open` line above it.
+   */
+  const openLine =
+    options.frameLog === undefined
+      ? ""
+      : `\n  try { appendFileSync(${JSON.stringify(
+          options.frameLog,
+        )}, JSON.stringify({ at: Date.now(), event: "open", connection: socket.__connectionId }) + "\\n"); } catch {}\n`;
+
+  const closeCompleteLine =
+    options.frameLog === undefined
+      ? ""
+      : `\n    try { appendFileSync(${JSON.stringify(
+          options.frameLog,
+        )}, JSON.stringify({ at: Date.now(), event: "close-complete", connection: socket.__connectionId }) + "\\n"); } catch {}\n`;
 
   const exit =
     options.exitOnMarker === undefined
@@ -149,10 +189,29 @@ export function entryDoubleSource(
   // The marker's *modification* is the trigger, not its existence: a test that
   // rewrites it closes the sockets a second time, and a close that is never
   // undone would make the recovery under test impossible.
+  //
+  // The boundary line is written once per observation, before any close is
+  // issued, and it lists the connections being closed.
+  //
+  // Why one line for the batch and not one line per socket
+  //   An observation that finds no open socket still happened, and it is still the
+  //   boundary the case wants to measure from: the sockets may already have been
+  //   closed by an earlier observation, and the frames the child sends after this
+  //   rewrite are exactly the ones under judgement. A per-socket line cannot be
+  //   written in that case, so the boundary would silently disappear and a reader
+  //   would be unable to say whether the release was observed at all. One line per
+  //   observation always exists, and it carries the marker content and the ids.
+  const closeBoundary =
+    options.frameLog === undefined
+      ? ""
+      : `\n    try { appendFileSync(${JSON.stringify(
+          options.frameLog,
+        )}, JSON.stringify({ at: Date.now(), event: "closed", marker: content, mtime: stamp, connections: [...sockets].map((open) => open.__connectionId) }) + "\\n"); } catch {}\n`;
+
   const close =
     options.closeOnMarker === undefined
       ? ""
-      : `\n  let closedAt = 0;\n  const closePoll = setInterval(() => {\n    let stamp = 0;\n\n    try {\n      stamp = statSync(${JSON.stringify(options.closeOnMarker)}).mtimeMs;\n    } catch {\n      return;\n    }\n\n    if (stamp === closedAt) return;\n\n    closedAt = stamp;\n\n    for (const open of sockets) open.close();\n  }, 50);\n  closePoll.unref?.();\n`;
+      : `\n  let closedAt = 0;\n  const closePoll = setInterval(() => {\n    let stamp = 0;\n    let content = "";\n\n    try {\n      stamp = statSync(${JSON.stringify(options.closeOnMarker)}).mtimeMs;\n      content = readFileSync(${JSON.stringify(options.closeOnMarker)}, "utf8").trim();\n    } catch {\n      return;\n    }\n\n    if (stamp === closedAt) return;\n\n    closedAt = stamp;\n    observedMarker = content;${closeBoundary}\n    for (const open of sockets) open.close();\n  }, 50);\n  closePoll.unref?.();\n`;
 
   return `${imports === "" ? "" : imports + "\n"}import { createRequire } from "node:module";
 
@@ -160,6 +219,17 @@ const require = createRequire(${JSON.stringify(paths.engineFile)});
 const { WebSocketServer } = require(${JSON.stringify(paths.wsDir)});
 
 const sockets = new Set();
+let nextConnectionId = 1;
+
+/**
+ * The marker content the double has most recently observed.
+ *
+ * A frame is logged with this value, not with a fresh read, so the frame line and
+ * the boundary line agree about which generation a frame arrived in. Reading the
+ * file per frame would make the attribution depend on how fast the child wrote.
+ */
+let observedMarker = "";
+
 const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
 
 server.on("listening", () => {
@@ -169,8 +239,9 @@ server.on("listening", () => {
 });
 
 server.on("connection", (socket) => {
-  sockets.add(socket);
-  socket.on("close", () => sockets.delete(socket));${
+  socket.__connectionId = nextConnectionId++;
+  sockets.add(socket);${openLine}
+  socket.on("close", () => { sockets.delete(socket);${closeCompleteLine}  });${
     pushDevice && options.publishDevice === true
       ? `\n  socket.send(${JSON.stringify(device)});`
       : ""
@@ -197,9 +268,10 @@ server.on("connection", (socket) => {
         capabilities: {},
       }),
     );
-  });${close}${exit}
+  });
 });
 
+${close}${exit}
 setInterval(() => {}, 1000);
 `;
 }

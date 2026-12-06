@@ -37,6 +37,11 @@ import {
   type RunningCore,
 } from "./support/entry-harness.js";
 import { awaitRelease, RELOAD_SELECTOR } from "./support/release-barrier.js";
+import {
+  preconditionsMissing,
+  readLogFacts,
+  reloadSyncsOnNewConnections,
+} from "./support/release-boundary.js";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -213,7 +218,15 @@ beforeAll(() => {
 
   lostEngine = path.join(root, "engine-lost.mjs");
   lostMarker = path.join(root, "engine-lost-marker");
-  writeFileSync(lostEngine, engineDouble({ syncDevice: true, closeOnMarker: lostMarker }), "utf8");
+  writeFileSync(
+    lostEngine,
+    engineDouble({
+      syncDevice: true,
+      frameLog: path.join(root, "engine-lost-frames.log"),
+      closeOnMarker: lostMarker,
+    }),
+    "utf8",
+  );
 
   goneLog = path.join(root, "engine-gone-frames.log");
   goneEngine = path.join(root, "engine-gone.mjs");
@@ -362,6 +375,28 @@ function unsubscribeRequest(instanceId: string, reqId: string): Record<string, u
       reqId,
     }),
   };
+}
+
+/**
+ * The double's log as records, in file order.
+ *
+ * Line order is the causal order: the double appends one line per event with a
+ * synchronous write, so an entry below another happened after it. The release
+ * case relies on that and never on a timestamp comparison, because two events can
+ * share a millisecond while their order is still known.
+ *
+ * @param log the frame log the double appends to
+ * @returns the records, or an empty list before the file exists
+ */
+function mirrorLines(log: string): Record<string, unknown>[] {
+  try {
+    return readFileSync(log, "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -689,32 +724,39 @@ describe("the core child entry", () => {
 
     writeFileSync(lostMarker, "", "utf8");
 
-    const withdrawn = await core.nextFrameAfter(
-      from,
-      (frame) => {
-        const view = advertOf(frame, "unknown");
-
-        return view !== null && view["epoch"] === epoch;
-      },
-      30_000,
-    );
-
-    expect(advertOf(withdrawn, "unknown")?.["value"]).toBe("unknown");
-
-    // And the recovery is the child's own: the loss is reported to it, it asks
-    // the next connection for the same binding's device status, and the fresh
-    // advertisement arrives at a panel that never pressed anything.
+    // What the panel has to end up with is the advertisement back on `supported`,
+    // on the same generation and for the same subscription: the loss was reported
+    // to the child, it asked the next connection, and a reader that never clicked
+    // sees the value again.
+    //
+    // The intermediate `unknown` is deliberately not a precondition. The store
+    // withdraws and re-reports inside one turn, so it may publish only the final
+    // value and skip the withdrawn one entirely; a case that waited for it would
+    // be asserting an artefact of scheduling rather than a promise the code makes.
+    // The withdrawal is still checked when it *is* published, which is the most
+    // that can be said without depending on the coalescing.
     const recovered = await core.nextFrameAfter(
       from,
       (frame) => {
         const view = advertOf(frame, "supported");
 
-        return view !== null && view["epoch"] === epoch;
+        return view !== null && view["epoch"] === epoch && view["instanceId"] === "reload-lost";
       },
       30_000,
     );
 
     expect(advertOf(recovered, "supported")?.["value"]).toBe("supported");
+
+    const withdrawn = core.sent
+      .slice(from)
+      .map((message) => advertOf(message, "unknown"))
+      .filter((body): body is Record<string, unknown> => body !== null)
+      .filter((body) => body["epoch"] === epoch);
+
+    for (const body of withdrawn) {
+      expect(body["value"]).toBe("unknown");
+      expect(body["instanceId"]).toBe("reload-lost");
+    }
 
     core.child.send({ kind: "shutdown" });
     await core.exited;
@@ -792,18 +834,10 @@ describe("the core child entry", () => {
 
     writeFileSync(mirrorMarker, "", "utf8");
 
-    await core.nextFrameAfter(
-      from,
-      (frame) => {
-        const view = viewOf(frame);
-
-        return (
-          view !== null && view["instanceId"] === "reload-mirror-b" && view["value"] === "unknown"
-        );
-      },
-      30_000,
-    );
-
+    // The survivor is asked again after the loss, which is what turns its value
+    // back on. As in the loss case beside this one, the withdrawn value is not a
+    // precondition: the store may withdraw and re-report inside one turn and
+    // publish only the final value, so waiting for it would grade the scheduler.
     await core.nextFrameAfter(
       from,
       (frame) => {
@@ -837,7 +871,42 @@ describe("the core child entry", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 1200));
 
-    expect(syncCount(mirrorLog)).toBe(afterRecovery);
+    // The judgement is about connections, not about a total.
+    //
+    // A total cannot answer this question. A request the child had already issued
+    // before this point lands afterwards and the total grows by one; a request it
+    // issues on a replacement connection after the loss also grows it by one. The
+    // two are the same number and different facts, and a run that orders the
+    // release before the marker still ended with the total one higher -- a log of
+    // totals alone cannot say which of the two it counted. So the case reads the
+    // double's log for the connection that carried each frame: once the marker
+    // has been observed and a connection has been closed, any reload sync on a
+    // *different* connection is the child answering a loss it should have been
+    // released from. Frames still arriving on the closed connection were already
+    // in flight and are not new requests.
+    const facts = readLogFacts(mirrorLines(mirrorLog), "again");
+
+    // Silence after the boundary is only evidence if the boundary really happened:
+    // the marker was observed, every connection it covered finished closing, and
+    // the boundary records the value this case wrote. A vacuous pass is a failure.
+    const missing = preconditionsMissing(facts, "again");
+
+    expect(missing, `the release boundary is not established: ${missing.join("; ")}`).toEqual([]);
+
+    const lateReloads = reloadSyncsOnNewConnections(facts);
+
+    expect(
+      lateReloads.map((line) => ({
+        connection: line["connection"] ?? null,
+        marker: line["marker"] ?? null,
+        at: line["at"] ?? null,
+      })),
+      "a reload sync was issued on a connection opened after the marker closed the last one",
+    ).toEqual([]);
+
+    // Kept as context for a reader of the log, not as an assertion: the total is
+    // what used to be compared, and the comparison is what this case replaces.
+    expect(afterRecovery).toBeGreaterThan(0);
 
     // And nothing was withdrawn on the way out: the engine's own report is not
     // this path's to take back.
