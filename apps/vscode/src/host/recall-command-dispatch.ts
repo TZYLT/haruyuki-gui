@@ -73,6 +73,7 @@ import {
   parseVectorKnob,
   type EmbeddingCommandDispatch,
 } from "./recall-command-embedding.js";
+import type { SpaceResetConfirmer } from "./settings-space-reset-confirm.js";
 
 /** The canonical paths the panel's table carries today. */
 export const RECALL_COMMAND_PATHS = Object.freeze({
@@ -122,7 +123,7 @@ const VERB_BY_PATH: ReadonlyMap<string, RecallCommandVerb> = new Map(
 /**
  * The paths the panel's whitelist must carry for these commands to arrive.
  *
- * The vector-index family's sixteen spellings travel with the lexical ones
+ * The vector-index family's eighteen spellings travel with the lexical ones
  * because the panel's recall owner carries both halves, and a path the table
  * omits would be refused before any dispatcher saw it.
  */
@@ -146,6 +147,8 @@ export interface RecallCommandDispatchDeps {
   readonly source: AgentCommandSource;
   /** Diagnostic sink; codes only, never the engine's text. */
   readonly log?: (code: string, detail?: Record<string, unknown>) => void;
+  /** The editor's consent question, or `undefined` for the editor's own modal. */
+  readonly confirmReset?: SpaceResetConfirmer;
 }
 
 /** The panel channel's half of the recall commands. */

@@ -254,6 +254,12 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
         owner: "recall",
       },
       {
+        action: "embedding-reset",
+        kind: "write",
+        path: "recall embedding reset",
+        owner: "recall",
+      },
+      {
         action: "embedding-config",
         kind: "write",
         path: "recall embedding config",
@@ -299,6 +305,12 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
         action: "memory-embedding-model",
         kind: "write",
         path: "memory recall embedding model",
+        owner: "recall",
+      },
+      {
+        action: "memory-embedding-reset",
+        kind: "write",
+        path: "memory recall embedding reset",
         owner: "recall",
       },
       {

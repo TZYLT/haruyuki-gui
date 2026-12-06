@@ -117,6 +117,7 @@ const EMBEDDING_WHITELIST = [
   "recall embedding build",
   "recall embedding connect",
   "recall embedding model",
+  "recall embedding reset",
   "recall embedding config",
   "recall embedding device",
   "memory recall embedding status",
@@ -125,6 +126,7 @@ const EMBEDDING_WHITELIST = [
   "memory recall embedding build",
   "memory recall embedding connect",
   "memory recall embedding model",
+  "memory recall embedding reset",
   "memory recall embedding config",
   "memory recall embedding device",
 ] as const;

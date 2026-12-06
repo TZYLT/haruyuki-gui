@@ -28,7 +28,11 @@
  *   a structured answer.
  */
 
-import { createEmbeddingSettingsActions, createRecallSettingsActions } from "@haruyuki/core";
+import {
+  createEmbeddingSettingsActions,
+  createEmbeddingSpaceResetActions,
+  createRecallSettingsActions,
+} from "@haruyuki/core";
 import type {
   CommandCall,
   CommandReply,
@@ -39,6 +43,10 @@ import type {
 
 import type { PanelCommandDispatch, PanelCommandScope } from "../shared/panel-command-messages.js";
 import type { AgentCommandSource } from "./agent-command-owner.js";
+import {
+  nativeSpaceResetConfirmation,
+  type SpaceResetConfirmer,
+} from "./settings-space-reset-confirm.js";
 
 export * from "./recall-command-embedding-receipts.js";
 
@@ -58,6 +66,10 @@ import {
   embeddingDeviceTestReceipt,
   embeddingPinReceipt,
   embeddingProfilesReceipt,
+  embeddingResetChangedReceipt,
+  embeddingResetConfirmedReceipt,
+  embeddingResetNothingReceipt,
+  embeddingResetPreviewReceipt,
   embeddingSelectReceipt,
   embeddingStatusReceipt,
   embeddingSwitchReceipt,
@@ -67,6 +79,8 @@ import {
   parseConfigWrite,
   parseEmbeddingArgs,
   parseModelWords,
+  parseResetWords,
+  RESET_DECLINED,
   wholeNumber,
 } from "./recall-command-embedding-receipts.js";
 
@@ -78,6 +92,7 @@ export const EMBEDDING_COMMAND_PATHS = Object.freeze({
   build: "recall embedding build",
   connect: "recall embedding connect",
   model: "recall embedding model",
+  reset: "recall embedding reset",
   config: "recall embedding config",
   device: "recall embedding device",
   memoryStatus: "memory recall embedding status",
@@ -86,13 +101,14 @@ export const EMBEDDING_COMMAND_PATHS = Object.freeze({
   memoryBuild: "memory recall embedding build",
   memoryConnect: "memory recall embedding connect",
   memoryModel: "memory recall embedding model",
+  memoryReset: "memory recall embedding reset",
   memoryConfig: "memory recall embedding config",
   memoryDevice: "memory recall embedding device",
 } as const);
 
 /** The one action each path carries. */
 export type EmbeddingCommandVerb =
-  "status" | "on" | "off" | "build" | "connect" | "model" | "config" | "device";
+  "status" | "on" | "off" | "build" | "connect" | "model" | "reset" | "config" | "device";
 
 const VERB_BY_PATH: ReadonlyMap<string, EmbeddingCommandVerb> = new Map([
   [EMBEDDING_COMMAND_PATHS.status, "status"],
@@ -101,6 +117,7 @@ const VERB_BY_PATH: ReadonlyMap<string, EmbeddingCommandVerb> = new Map([
   [EMBEDDING_COMMAND_PATHS.build, "build"],
   [EMBEDDING_COMMAND_PATHS.connect, "connect"],
   [EMBEDDING_COMMAND_PATHS.model, "model"],
+  [EMBEDDING_COMMAND_PATHS.reset, "reset"],
   [EMBEDDING_COMMAND_PATHS.config, "config"],
   [EMBEDDING_COMMAND_PATHS.device, "device"],
   [EMBEDDING_COMMAND_PATHS.memoryStatus, "status"],
@@ -109,6 +126,7 @@ const VERB_BY_PATH: ReadonlyMap<string, EmbeddingCommandVerb> = new Map([
   [EMBEDDING_COMMAND_PATHS.memoryBuild, "build"],
   [EMBEDDING_COMMAND_PATHS.memoryConnect, "connect"],
   [EMBEDDING_COMMAND_PATHS.memoryModel, "model"],
+  [EMBEDDING_COMMAND_PATHS.memoryReset, "reset"],
   [EMBEDDING_COMMAND_PATHS.memoryConfig, "config"],
   [EMBEDDING_COMMAND_PATHS.memoryDevice, "device"],
 ]);
@@ -140,6 +158,8 @@ export interface EmbeddingCommandDispatchDeps {
   readonly source: AgentCommandSource;
   /** Diagnostic sink; codes only, never the engine's text. */
   readonly log?: (code: string, detail?: Record<string, unknown>) => void;
+  /** The editor's consent question, or `undefined` for the editor's own modal. */
+  readonly confirmReset?: SpaceResetConfirmer;
 }
 
 /** The panel channel's half of the vector-index commands. */
@@ -329,6 +349,8 @@ export function createEmbeddingCommandDispatch(
         return `usage: /${path} [--weight <0..1>] [--depth <n>] [--json]`;
       case "model":
         return `usage: /${path} [--select|--pin|--unpin <n>] [--json]`;
+      case "reset":
+        return `usage: /${path} [current|model|all] [--model <id>] [--confirm] [--json]`;
       case "config":
         return `usage: /${path} [<key> [<value>]] [--json]`;
       case "device":
@@ -445,6 +467,75 @@ export function createEmbeddingCommandDispatch(
                   scopeText,
                   buildWords.build.keepAfterExit,
                 ),
+          );
+        }
+
+        case "reset": {
+          const resetWords = parseResetWords(parsed.words);
+          if (!resetWords.ok) return refused(resetWords.detail);
+
+          const resets = createEmbeddingSpaceResetActions(port);
+          const request =
+            resetWords.reset.model === null
+              ? { target: resetWords.reset.target }
+              : { target: resetWords.reset.target, model: resetWords.reset.model };
+
+          const preview = await resets.resetSpace(target, request);
+
+          if (!preview.ok) {
+            return preview.kind === "target-changed"
+              ? refused(embeddingResetChangedReceipt(path, preview, scopeText))
+              : failureReply(preview.error);
+          }
+
+          const reading = preview.value;
+
+          if (!resetWords.reset.confirm) {
+            return completed(
+              parsed.json
+                ? JSON.stringify(reading, null, 2)
+                : embeddingResetPreviewReceipt(path, reading, scopeText),
+            );
+          }
+
+          // The destructive call needs the ids the preview returned; with none
+          // matched there is nothing to confirm, so nothing destructive is sent.
+          if (reading.matched.length === 0) {
+            return completed(embeddingResetNothingReceipt(path, reading, scopeText));
+          }
+
+          const expectedSpaces = reading.matched.map((fact) => fact.spaceId);
+          const ask = deps.confirmReset ?? nativeSpaceResetConfirmation;
+          let approved = false;
+
+          try {
+            approved = await ask({
+              target: resetWords.reset.target,
+              model: resetWords.reset.model,
+              matched: [...reading.matched],
+            });
+          } catch {
+            approved = false;
+          }
+
+          if (!approved) return refused(RESET_DECLINED);
+
+          const confirmed = await resets.resetSpace(target, {
+            ...request,
+            confirm: true,
+            expectedSpaces,
+          });
+
+          if (!confirmed.ok) {
+            return confirmed.kind === "target-changed"
+              ? refused(embeddingResetChangedReceipt(path, confirmed, scopeText))
+              : failureReply(confirmed.error);
+          }
+
+          return completed(
+            parsed.json
+              ? JSON.stringify(confirmed.value, null, 2)
+              : embeddingResetConfirmedReceipt(path, confirmed.value, scopeText),
           );
         }
 

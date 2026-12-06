@@ -23,6 +23,7 @@ import type { CommandCall, CommandReply } from "@haruyuki/core";
 import type { AgentCommandSource } from "../agent-command-owner.js";
 import type { PanelCommandScope } from "../../shared/panel-command-messages.js";
 import { createRecallCommandDispatch } from "../recall-command-dispatch.js";
+import type { SpaceResetConfirmer } from "../settings-space-reset-confirm.js";
 import {
   EMBEDDING_COMMAND_ACTION_PATHS,
   EMBEDDING_COMMAND_PATHS,
@@ -125,6 +126,7 @@ function dispatchOf(
     generation: GENERATION,
     phase: "connected",
   },
+  confirmReset?: SpaceResetConfirmer,
 ) {
   const sent: Sent[] = [];
   const source = {
@@ -139,7 +141,13 @@ function dispatchOf(
     },
   } as AgentCommandSource;
 
-  return { dispatch: createEmbeddingCommandDispatch({ source }), sent };
+  return {
+    dispatch: createEmbeddingCommandDispatch({
+      source,
+      ...(confirmReset === undefined ? {} : { confirmReset }),
+    }),
+    sent,
+  };
 }
 
 /** The receipt body one answered reply carries, or the failure that stopped it. */
@@ -370,6 +378,167 @@ describe("the build word", () => {
     }
 
     expect(sent).toHaveLength(0);
+  });
+});
+
+/* The reset word ------------------------------------------------------------ */
+
+/** One successful reset reading, in the engine's wire spelling. */
+function resetReading(overrides: Record<string, unknown> = {}): CommandReply {
+  return answered({
+    success: true,
+    matched: [
+      { space_id: "space-b", model: "bge-m3" },
+      { space_id: "space-a", model: null },
+    ],
+    removed_spaces: 0,
+    failed_spaces: 0,
+    failed_space_ids: [],
+    nothing_deleted: true,
+    remaining_spaces: 2,
+    current_space_exists: true,
+    requires_rebuild: false,
+    requires_confirmation: true,
+    preview: "2 stored spaces would be removed",
+    ...overrides,
+  });
+}
+
+describe("the reset word", () => {
+  it("previews without a confirmation flag or an expected set", async () => {
+    const { dispatch, sent } = dispatchOf([resetReading()]);
+
+    const output = outputOf(await dispatch.run(SCOPE, "recall embedding reset", ""));
+
+    expect(capabilitiesOf(sent)).toEqual(["settings.resetRecallSpace"]);
+    expect(sent[0]?.call.body).toEqual({ target: "current" });
+    expect(output).toContain("nothing was deleted");
+    expect(output).toContain("--confirm");
+  });
+
+  it("confirms with the preview ids in the engine's order", async () => {
+    const asked: unknown[] = [];
+    const confirm: SpaceResetConfirmer = (request) => {
+      asked.push(request);
+
+      return Promise.resolve(true);
+    };
+    const { dispatch, sent } = dispatchOf(
+      [
+        resetReading(),
+        resetReading({ removed_spaces: 2, nothing_deleted: false, remaining_spaces: 0 }),
+      ],
+      undefined,
+      confirm,
+    );
+
+    const output = outputOf(await dispatch.run(SCOPE, "recall embedding reset", "--confirm"));
+
+    expect(capabilitiesOf(sent)).toEqual([
+      "settings.resetRecallSpace",
+      "settings.resetRecallSpace",
+    ]);
+    expect(sent[0]?.call.body).toEqual({ target: "current" });
+    expect(sent[1]?.call.body).toEqual({
+      target: "current",
+      confirm: true,
+      expected_spaces: ["space-b", "space-a"],
+    });
+    expect(asked).toHaveLength(1);
+    expect(output).toContain("removed 2 of 2");
+  });
+
+  it("sends nothing destructive when the consent question is declined", async () => {
+    const { dispatch, sent } = dispatchOf([resetReading()], undefined, () =>
+      Promise.resolve(false),
+    );
+
+    const reply = await dispatch.run(SCOPE, "recall embedding reset", "--confirm");
+
+    expect(capabilitiesOf(sent)).toEqual(["settings.resetRecallSpace"]);
+    expect(reply.ok).toBe(false);
+    if (reply.ok) throw new Error("unreachable");
+    expect(reply.detail).toContain("declined");
+    expect(reply.detail).toContain("nothing was deleted");
+  });
+
+  it("prints both id sets and asks for a fresh preview when the target changed", async () => {
+    const { dispatch } = dispatchOf(
+      [
+        resetReading(),
+        answered({
+          success: false,
+          error: "embedding_space_reset_target_changed",
+          expected_spaces: ["space-b"],
+          current_spaces: ["space-c"],
+        }),
+      ],
+      undefined,
+      () => Promise.resolve(true),
+    );
+
+    const reply = await dispatch.run(SCOPE, "recall embedding reset", "--confirm");
+
+    expect(reply.ok).toBe(false);
+    if (reply.ok) throw new Error("unreachable");
+    expect(reply.detail).toContain("the target changed");
+    expect(reply.detail).toContain("space-b");
+    expect(reply.detail).toContain("space-c");
+    expect(reply.detail).toContain("preview again");
+  });
+
+  it("states that nothing was deleted when the confirmed call removed nothing", async () => {
+    const { dispatch } = dispatchOf(
+      [resetReading(), resetReading({ removed_spaces: 0, nothing_deleted: true })],
+      undefined,
+      () => Promise.resolve(true),
+    );
+
+    const output = outputOf(await dispatch.run(SCOPE, "recall embedding reset", "--confirm"));
+
+    expect(output).toContain("nothing was deleted");
+  });
+
+  it("sends no destructive call when the preview matched nothing", async () => {
+    const { dispatch, sent } = dispatchOf(
+      [resetReading({ matched: [], remaining_spaces: 0 })],
+      undefined,
+      () => Promise.resolve(true),
+    );
+
+    const output = outputOf(await dispatch.run(SCOPE, "recall embedding reset", "all --confirm"));
+
+    expect(capabilitiesOf(sent)).toEqual(["settings.resetRecallSpace"]);
+    expect(output).toContain("matched no stored space");
+    expect(output).toContain("no destructive call was sent");
+  });
+
+  it("requires the model for the model target and sends nothing without it", async () => {
+    const { dispatch, sent } = dispatchOf([]);
+
+    const reply = await dispatch.run(SCOPE, "recall embedding reset", "model");
+
+    expect(reply.ok).toBe(false);
+    if (reply.ok) throw new Error("unreachable");
+    expect(reply.detail).toContain("needs the model");
+    expect(sent).toHaveLength(0);
+  });
+
+  it("refuses a model id on the other targets and carries it for the model target", async () => {
+    const refused = dispatchOf([]);
+
+    expect(
+      (await refused.dispatch.run(SCOPE, "recall embedding reset", "current --model bge-m3")).ok,
+    ).toBe(false);
+    expect(refused.sent).toHaveLength(0);
+
+    const sent = dispatchOf([
+      resetReading({ matched: [{ space_id: "space-a", model: "bge-m3" }] }),
+    ]);
+
+    await sent.dispatch.run(SCOPE, "recall embedding reset", "model --model bge-m3");
+
+    expect(sent.sent[0]?.call.body).toEqual({ target: "model", model: "bge-m3" });
   });
 });
 

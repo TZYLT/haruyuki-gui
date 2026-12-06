@@ -176,7 +176,9 @@ export function spaceResetConfirmationDetail(request: SpaceResetConfirmation): s
  * @param request what the page confirmed
  * @returns whether the reader approved the deletion
  */
-async function nativeSpaceResetConfirmation(request: SpaceResetConfirmation): Promise<boolean> {
+export async function nativeSpaceResetConfirmation(
+  request: SpaceResetConfirmation,
+): Promise<boolean> {
   try {
     const loaded = (await import(/* @vite-ignore */ VSCODE_MODULE)) as typeof import("vscode") & {
       readonly default?: typeof import("vscode");
