@@ -220,11 +220,12 @@ describe("a recall ask through the panel channel", () => {
 
     // A word outside the panel's declaration table never reaches a dispatcher:
     // the hub's own help path is a tree spelling rather than a command, and
-    // `search` belongs to the conversation page rather than this channel. The
-    // vector-index words the table does carry -- including the reset word the
-    // dispatcher answers -- are covered where that dispatcher is tested.
+    // `reload` travels as its own reload intent on the panel bridge rather than
+    // as a row of this channel's table. The vector-index words the table does
+    // carry -- including the reset word the dispatcher answers -- are covered
+    // where that dispatcher is tested.
     expect(await displayOf(chain, "recall embedding", "build")).toBeNull();
-    expect(await displayOf(chain, "search")).toBeNull();
+    expect(await displayOf(chain, "reload")).toBeNull();
     expect(invocations).toHaveLength(0);
   });
 
