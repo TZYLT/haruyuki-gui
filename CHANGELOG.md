@@ -292,6 +292,12 @@ exists for it yet.
   and says so when the window does not move.
 - Free text that contains flag-shaped words, such as `--force` in a sentence, is
   no longer rejected as an unknown flag; declared options are still validated.
+- **`/schedule autostart on`, `off` and `status` run.** The word was declared but
+  refused. It now reads the login item, registers it, or removes it, through the
+  same host the settings page uses, and reports the host's own three states
+  honestly: registered, not registered, and unknown when the task query itself
+  fails, which is no longer shown as "not registered". A write counts only when
+  the read-back matches what was asked.
 - **The queued notice clears when the turn really ends.** "Received, starting this
   turn" used to stay on screen after a turn that failed before its first token,
   because the only thing that cleared it was the text growing a streaming block.
