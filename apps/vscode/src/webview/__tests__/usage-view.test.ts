@@ -15,7 +15,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { UsageState } from "@haruyuki/ui";
 
-import { USAGE_REQUEST_KIND } from "../../shared/usage-panel.js";
+import { USAGE_CAPABILITY_UNAVAILABLE, USAGE_REQUEST_KIND } from "../../shared/usage-panel.js";
 import { createPanelUsage, type UsageFrame } from "../usage-view.js";
 
 /** One reading, as the child answers with it. */
@@ -213,15 +213,35 @@ describe("the panel usage store", () => {
     });
   });
 
-  it("hides the section when the child refuses the read", () => {
+  it("states the missing capability when the child refuses for it", () => {
     const rig = harness();
 
     rig.store.watch("agent-a");
 
-    // The refusal means the capability is not available in this build, not that
-    // the agent's usage is zero. The page contract's arm for that is `hidden`:
-    // no section, no disabled control, and no sentence invented here.
-    expect(settle(rig, { ok: false, code: "refused" })).toEqual({ status: "hidden" });
+    // The child answered that this build carries no usage contact. That is not a
+    // zero reading and not a reason to drop the section: the page states the
+    // engine did not answer this read, in the child's own sentence.
+    expect(
+      settle(rig, {
+        ok: false,
+        failure: { phase: "read", detail: USAGE_CAPABILITY_UNAVAILABLE },
+      }),
+    ).toEqual({ status: "error", detail: USAGE_CAPABILITY_UNAVAILABLE });
+  });
+
+  it("keeps an authorization refusal hidden, apart from the missing capability", () => {
+    const rig = harness();
+
+    rig.store.watch("agent-a");
+
+    // A page that asked about an agent it is not bound to gets a refusal about
+    // this page, not about the build. Its existing treatment stays: no section.
+    expect(
+      settle(rig, {
+        ok: false,
+        failure: { phase: "read", detail: "This page is not bound to that agent." },
+      }),
+    ).toEqual({ status: "hidden" });
   });
 
   it("hides the section when the post cannot leave", () => {

@@ -23,13 +23,9 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  createPageRegistry,
-  createTranslator,
-  LocaleProvider,
-  type PageRegistry,
-} from "@haruyuki/ui";
+import { createPageRegistry, LocaleProvider, type PageRegistry } from "@haruyuki/ui";
 
+import { USAGE_CAPABILITY_UNAVAILABLE } from "../../shared/usage-panel.js";
 import { resetWebviewApi } from "../bridge.js";
 import { CONTEXT_READING_INSTANCE_ID, PanelContextReadingHost } from "../context-page-host.js";
 import { PageHost } from "../page-host.js";
@@ -204,7 +200,7 @@ describe("the panel's usage section", () => {
     expect(screen.getByTestId("context-usage-cost")).toBeTruthy();
   });
 
-  it("hides the section when the child refuses the usage capability", async () => {
+  it("states the missing capability when the child refuses the usage contact", async () => {
     const { posted, views, push } = await mountShell();
 
     await waitFor(() => expect(usageRequests(posted)).toHaveLength(1));
@@ -217,16 +213,21 @@ describe("the panel's usage section", () => {
 
     act(() => {
       // The shaped answer the settings action sends when this build carries no
-      // usage contact. Its sentence is never drawn: the arm is `hidden`.
-      push(answer(requestId, { ok: false, failure: { phase: "read", detail: null } }));
+      // usage contact. The page states that the engine did not answer this read;
+      // it draws no figure and never a zero.
+      push(
+        answer(requestId, {
+          ok: false,
+          failure: { phase: "read", detail: USAGE_CAPABILITY_UNAVAILABLE },
+        }),
+      );
     });
 
-    const t = createTranslator("en");
-
-    // A capability that is not ready hides the entry -- no section, no disabled
-    // control, and no sentence the shell would have had to write in English.
-    await waitFor(() => expect(screen.queryByTestId("context-usage-skeleton")).toBeNull());
-    expect(screen.queryByTestId("context-usage-error")).toBeNull();
-    expect(document.body.textContent).not.toContain(t("page.context.usage.heading"));
+    // The section is on the page with the sentence, and with no figures beside
+    // it: a host that still injected `hidden` would draw none of this.
+    expect(await screen.findByTestId("context-usage-error")).toBeTruthy();
+    expect(screen.getByText(USAGE_CAPABILITY_UNAVAILABLE)).toBeTruthy();
+    expect(screen.queryByTestId("context-usage-buckets-bar")).toBeNull();
+    expect(screen.queryByTestId("context-usage-cost")).toBeNull();
   });
 });

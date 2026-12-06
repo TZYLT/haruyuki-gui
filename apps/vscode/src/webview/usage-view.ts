@@ -1,24 +1,28 @@
 /**
  * The panel's usage reading: ask the child, narrow its answer, hand the page an arm.
  *
- * Why the reading starts at `loading` and hides when the path answers nothing
+ * Why an answered refusal is stated and an unanswered ask is not
  *   This panel always has a path -- it mounts under a page link that forwards to
  *   the child -- so "we are asking" is a fact the page can draw as its own
  *   skeleton rather than as a hidden section. What it cannot always have is an
- *   answer: the child may refuse because the usage read is not available in this
- *   build, the post may reach no document, or the answer may not be one this
- *   store can narrow. Those are all "the capability is not ready", and the page
- *   contract's arm for that is `hidden` -- no section, no disabled control, and no
- *   sentence invented here. A sentence would have to be a literal, and the
- *   catalogue owns every user-visible word; an engine that answered with its own
- *   failure is drawn from that answer instead, so its sentence is the engine's.
+ *   answer: a post that reaches no document, or an answer this store cannot
+ *   narrow, is "not ready", and the page contract's arm for that is `hidden` --
+ *   no section, no disabled control, no invented sentence.
  *
- * Why the three "no number" cases stay apart
- *   A request that has not answered yet is `loading`. An answer this store cannot
- *   read, or a request the child refused, hides the section. The store's own
- *   `never-read` arm is `empty` -- the engine has not answered for that agent --
- *   and a successful all-zero read is `ready` with a total of zero, because that
- *   is a measurement. None of the four is ever spelled as a zero figure.
+ *   The child's refusal about the capability itself is different. That read went
+ *   through and came back saying this build carries no usage contact, so the
+ *   section states that the engine did not answer and why, drawing the child's
+ *   own sentence -- the same one the shared usage-panel module spells for both
+ *   sides, and the one the desktop window states for the same refusal. It is an
+ *   answer, not a missing one, and the page draws it with the retry it offers
+ *   every refusal.
+ *
+ * Why the "no number" cases stay apart
+ *   A request that has not answered yet is `loading`. The child's capability
+ *   refusal is the error arm, carrying its sentence. The store's own `never-read`
+ *   arm is `empty` -- the engine has not answered for that agent -- and a
+ *   successful all-zero read is `ready` with a total of zero, because that is a
+ *   measurement. None of the four is ever spelled as a zero figure.
  *
  * Why the narrow and the presentation are imported, not restated
  *   Both shells receive the same three-state state from the same core store.
@@ -29,12 +33,37 @@
 
 import { readUsageReply, usagePresentationOf, type UsageState } from "@haruyuki/ui";
 
-import { usageRequestMessage } from "../shared/usage-panel.js";
+import { USAGE_CAPABILITY_UNAVAILABLE, usageRequestMessage } from "../shared/usage-panel.js";
 import { webviewApi } from "./bridge.js";
 import { webviewTransport } from "./transport.js";
 
 /** How long one ask may stay unanswered before the page is told. */
 const USAGE_TIMEOUT_MS = 30_000;
+
+/**
+ * Whether one action value is the child's "this build has no usage capability".
+ *
+ * The child answers an unavailable capability with its settled failure shape,
+ * whose detail is the shared sentence above. Nothing else counts: a binding or
+ * malformed refusal is a verdict about this page, and the section keeps its
+ * existing hidden treatment for it.
+ *
+ * @param value the untrusted `settings.action.result` value
+ * @returns whether the refusal is the capability's own
+ */
+function isCapabilityRefusal(value: unknown): boolean {
+  if (typeof value !== "object" || value === null) return false;
+
+  const record = value as { readonly ok?: unknown; readonly failure?: unknown };
+
+  if (record.ok !== false) return false;
+
+  const failure = record.failure;
+
+  if (typeof failure !== "object" || failure === null) return false;
+
+  return (failure as { readonly detail?: unknown }).detail === USAGE_CAPABILITY_UNAVAILABLE;
+}
 
 /** One routed frame, as much of it as this store reads. */
 export interface UsageFrame {
@@ -132,11 +161,11 @@ export function createPanelUsage(options: PanelUsageOptions = {}): PanelUsageSto
   /**
    * Tell the page the path did not answer.
    *
-   * `hidden` rather than an error sentence: a refusal from the child, a post that
-   * reached no document and a timeout all mean the capability is not ready for
-   * this section, and the page contract draws nothing for that -- no disabled
-   * control and no promise of one. Any sentence here would be a literal English
-   * one, which the catalogue's ownership of user-visible words forbids.
+   * `hidden` rather than a sentence: a post that reached no document, a timeout
+   * and a refusal that is not about the capability all mean this section has no
+   * answer to draw, and the page contract draws nothing for that -- no disabled
+   * control and no promise of one. The capability's own refusal is stated by
+   * {@link apply}, because that answer did arrive.
    */
   function hide(): void {
     settle();
@@ -176,10 +205,19 @@ export function createPanelUsage(options: PanelUsageOptions = {}): PanelUsageSto
     // A push answers no request of this document's and still carries a genuine
     // state: it is applied for the agent this page draws, and ignored when it is
     // about another agent (the read already refused that one). An answer to this
-    // document's own request that names no reading is a refusal: the child is
-    // saying the capability is not available here, so the section hides.
+    // document's own request that names no reading is a refusal. The child's
+    // capability refusal is stated: the read went through and this build cannot
+    // answer it, so the section says the engine did not answer. Any other
+    // refusal leaves the section hidden, as before.
     if (snapshot === null) {
-      if (mine) hide();
+      if (mine) {
+        if (isCapabilityRefusal(body["value"])) {
+          settle();
+          set({ status: "error", detail: USAGE_CAPABILITY_UNAVAILABLE });
+        } else {
+          hide();
+        }
+      }
 
       return;
     }

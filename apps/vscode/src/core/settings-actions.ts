@@ -46,6 +46,7 @@ import {
   type SessionSettingsReading,
   type UsageAggregateContact,
 } from "@haruyuki/core";
+import { USAGE_CAPABILITY_UNAVAILABLE } from "../shared/usage-panel.js";
 import { recallAck, recallFailure, recallRead } from "./settings-recall-evidence.js";
 import { createAdvancedSettingsRunner } from "./settings-advanced-actions.js";
 import {
@@ -843,7 +844,10 @@ export function createCoreSettingsHost(options: CoreSettingsOptions): CoreSettin
           const contact = options.usage?.() ?? null;
 
           if (contact === null) {
-            return failed("read", "The usage reading is not available in this build.");
+            // The page states this sentence rather than dropping its section: an
+            // authorized reader asked, and "the engine did not answer" is the
+            // honest answer -- never a zero reading.
+            return failed("read", USAGE_CAPABILITY_UNAVAILABLE);
           }
 
           // Following the agent before answering is what makes the next turn's

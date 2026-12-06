@@ -18,6 +18,19 @@
 /** The message kind a document posts when it asks for an agent's usage. */
 export const USAGE_REQUEST_KIND = "usage.request";
 
+/**
+ * The sentence the child answers with when this build carries no usage contact.
+ *
+ * The read still happens and is still refused: a build without the capability
+ * cannot answer with a reading, and answering zero would claim the agent used
+ * nothing. The child writes this sentence into its refusal, and the document's
+ * usage view draws the same refusal as a stated error rather than dropping the
+ * section -- so one string names one fact on both sides of the wire, and the
+ * desktop window states the same sentence for the same refusal.
+ */
+export const USAGE_CAPABILITY_UNAVAILABLE =
+  "The engine did not answer this usage read: this build has no usage capability.";
+
 /** Longest agent id and correlation id this family carries. */
 export const USAGE_PANEL_MAX_ID = 256;
 

@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 
 import type { UsageAggregateContact, UsageAggregateState } from "@haruyuki/core";
 
+import { USAGE_CAPABILITY_UNAVAILABLE } from "../../shared/usage-panel.js";
 import { createCoreSettingsHost, type CoreSettingsReply } from "../settings-actions.js";
 
 /** The pair the host is bound to. */
@@ -172,8 +173,13 @@ describe("the core child's usage read", () => {
 
     await until(() => answerOf(test.replies) !== undefined);
 
+    // The refusal names the missing capability; the document states this exact
+    // sentence instead of drawing a zero for a read nobody answered.
     expect(answerOf(test.replies)).toMatchObject({
-      value: { ok: false, failure: { phase: "read" } },
+      value: {
+        ok: false,
+        failure: { phase: "read", detail: USAGE_CAPABILITY_UNAVAILABLE },
+      },
     });
   });
 
