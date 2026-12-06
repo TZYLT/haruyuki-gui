@@ -315,9 +315,19 @@ export function createDreamPageLink(deps: DreamPageLinkDeps): DreamPageLink {
 
     // A capability states "this scope has no dream port" by answering `null` on
     // success. That is not an empty reading: drawing it as one would claim the
-    // engine said there is nothing to show.
-    if (payload === null || payload === undefined) {
+    // engine said there is nothing to show. A member the answer does not carry at
+    // all is not that statement either - it is an answer with no reading in it,
+    // which this side can only report as unreadable.
+    if (payload === null) {
       return answerFailure(requestId, scope, failureViewOf("engine", NO_PORT[reading]));
+    }
+
+    if (payload === undefined) {
+      return answerFailure(
+        requestId,
+        scope,
+        failureViewOf("malformed", UNREADABLE_ANSWER_SENTENCE),
+      );
     }
 
     const result = readingValueOf(reading, payload);

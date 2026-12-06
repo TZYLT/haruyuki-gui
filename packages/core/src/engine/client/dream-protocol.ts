@@ -418,13 +418,32 @@ interface DreamReplyEnvelope {
   readonly success: boolean;
 }
 
-/** Read the one field every reply must carry. */
+/**
+ * Read the verdict out of one reply.
+ *
+ * A reply that reached this function through a shell's command layer is the
+ * payload of a successful correlated answer: the transport answers an
+ * unsuccessful frame as a classified failure and removes the correlation id, the
+ * type and the verdict while forwarding the payload. An answer with no `success`
+ * member is therefore the ordinary shape, not a malformed one.
+ *
+ * The removed flag decides one thing only: a correlated reply arrived. Every
+ * decoder below still requires its own payload members, so an empty record is a
+ * malformed reply rather than a completed operation. A payload that carries a
+ * non-empty `error` sentence is a refusal even without the flag, so the engine's
+ * own words are not lost. An explicit `false` refuses as before, and a
+ * non-boolean verdict is a malformed answer.
+ */
 function readReplyEnvelope(reply: unknown): DreamResult<DreamReplyEnvelope> {
   const record = asRecord(reply);
   if (record === null) return malformedReply("the reply is not an object");
   const success = record.success;
-  if (typeof success !== "boolean") return malformedReply("the reply has no success flag");
-  return dreamOk({ record, success });
+  if (success !== undefined && typeof success !== "boolean") {
+    return malformedReply("the reply has an unreadable success flag");
+  }
+  const refusedByAnswer =
+    success === false || (success === undefined && readString(record.error) !== null);
+  return dreamOk({ record, success: !refusedByAnswer });
 }
 
 /** The engine answered with a failure rather than a value. */

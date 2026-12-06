@@ -140,6 +140,20 @@ describe("dream wiring", () => {
     expect(reply).toEqual({ ok: true, operation: "readStatus", reading: STATUS });
   });
 
+  it("reads the payload the command layer forwards, which carries no verdict", async () => {
+    // Red when: the envelope reader requires a boolean `success` member. The
+    // command layer forwards only the payload of a successful correlated reply -
+    // the transport removes the correlation id, the type and the verdict - so the
+    // real answer to /dream status has `status` in it and no `success` at all.
+    const { handler } = harnessOf(() => answered({ status: STATUS }));
+
+    await expect(ask(handler, { operation: "readStatus", claim: CLAIM })).resolves.toEqual({
+      ok: true,
+      operation: "readStatus",
+      reading: STATUS,
+    });
+  });
+
   it("reads and writes the settings, writing the page's knobs into the agent layer", async () => {
     const { calls, handler } = harnessOf(() => answered({ success: true, settings: SETTINGS }));
 
@@ -241,11 +255,58 @@ describe("dream wiring", () => {
   });
 
   it("classifies an answer that is not the capability's envelope", async () => {
-    const { handler } = harnessOf(() => answered({ status: STATUS }));
+    // A verdict the wire cannot have written: the envelope read refuses it
+    // instead of guessing which arm it meant. (An answer with no verdict at all
+    // is the ordinary forwarded payload, pinned by the status read above.)
+    const { handler } = harnessOf(() => answered({ success: "yes", status: STATUS }));
 
     await expect(ask(handler, { operation: "readStatus", claim: CLAIM })).resolves.toMatchObject({
       ok: false,
       code: "unreadable-answer",
+    });
+  });
+
+  it("reads an empty answer as unreadable, never as a completed read or write", async () => {
+    // The removed verdict keeps a real answer readable, but it is not evidence
+    // that anything succeeded: each action still needs its own payload member,
+    // so `{}` proves nothing about a read and even less about a write.
+    const { handler } = harnessOf(() => answered({}));
+
+    await expect(ask(handler, { operation: "readStatus", claim: CLAIM })).resolves.toMatchObject({
+      ok: false,
+      code: "unreadable-answer",
+    });
+    await expect(
+      ask(handler, { operation: "writeSettings", patch: PATCH, claim: CLAIM }),
+    ).resolves.toMatchObject({ ok: false });
+    await expect(ask(handler, { operation: "clearNotes", claim: CLAIM })).resolves.toMatchObject({
+      ok: false,
+      code: "unreadable-answer",
+    });
+  });
+
+  it("treats an answer that states an error as a refusal even without the flag", async () => {
+    // A payload carrying the engine's sentence is not a success just because the
+    // transport removed the verdict; its words are shown as the refusal.
+    const { handler } = harnessOf(() => answered({ error: "dream is disabled for this agent" }));
+
+    await expect(ask(handler, { operation: "readStatus", claim: CLAIM })).resolves.toMatchObject({
+      ok: false,
+      code: "refused",
+      engineText: "dream is disabled for this agent",
+    });
+  });
+
+  it("reports an explicit no-port answer as the engine's sentence, not as unreadable", async () => {
+    // `status: null` is the capability's own "this scope has no dream port". It is
+    // distinct from a missing member: the engine answered, and what it answered is
+    // that there is nothing to read for this pair.
+    const { handler } = harnessOf(() => answered({ status: null }));
+
+    await expect(ask(handler, { operation: "readStatus", claim: CLAIM })).resolves.toMatchObject({
+      ok: false,
+      code: "refused",
+      detail: "this agent has no dream status to read",
     });
   });
 

@@ -227,6 +227,39 @@ describe("dream status decoding", () => {
     });
   });
 
+  it("reads a status reply the command layer forwarded, which carries no verdict", () => {
+    // Red when: the envelope reader requires a boolean `success` member. A shell
+    // reaches the engine through the command layer, which forwards only the
+    // payload of a successful correlated reply and removes the verdict, so the
+    // real answer has `status` in it and no `success` at all.
+    const status = valueOf(
+      decodeDreamStatusReply({
+        status: { enabled: false, running: null, nextEligibleAt: null, lastRun: null },
+      }),
+    );
+    expect(status).toEqual({
+      enabled: false,
+      running: null,
+      nextEligibleAt: null,
+      lastRun: null,
+    });
+  });
+
+  it("reads an empty reply as contract drift, not as a completed status", () => {
+    // The removed verdict says a reply arrived, nothing more: with no status block
+    // there is no reading, and inventing an idle one would claim the engine said
+    // so.
+    expect(failureOf(decodeDreamStatusReply({})).reason).toBe("malformed-reply");
+  });
+
+  it("treats a reply that states an error as a failure even without the flag", () => {
+    // A payload carrying the engine's sentence is not a success just because the
+    // transport removed the verdict.
+    const failure = failureOf(decodeDreamStatusReply({ error: "disk gone" }));
+    expect(failure.reason).toBe("command-failed");
+    expect(failure.engineText).toBe("disk gone");
+  });
+
   it("treats a successful reply without a status as contract drift", () => {
     const failure = failureOf(decodeDreamStatusReply({ success: true, status: null }));
     expect(failure.reason).toBe("malformed-reply");

@@ -189,6 +189,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * Read one capability answer's envelope.
  *
+ * The command layer hands over only the payload of a *successful* correlated
+ * reply: a frame the engine marks unsuccessful is answered as a classified
+ * failure before it reaches this function, and the transport drops the
+ * correlation id, the type and the verdict while it forwards the payload. So an
+ * answer with no `success` member is the ordinary shape of a real answer, not a
+ * malformed one - requiring the member marked every real answer unreadable.
+ *
+ * That leniency decides one thing only: a correlated reply arrived. It does not
+ * decide that the operation succeeded. Each action below still requires its own
+ * payload member (`status`, `settings`, `note`, a `deleted` boolean, `started:
+ * true`, a whole `cleared` count), and an answer missing that member is reported
+ * as unreadable, never as a completed write. Two answers refuse even without the
+ * flag: an explicit `success: false`, and a payload that carries the engine's
+ * non-empty `error` sentence - the sentence is shown rather than lost behind a
+ * removed field. An empty record is not a success; it has no payload member.
+ *
  * @param data the command's decoded answer
  * @returns the envelope, or `null` when it is not one
  */
@@ -197,13 +213,16 @@ function envelopeOf(data: unknown): DreamEnvelope | null {
 
   const success = data["success"];
 
-  if (typeof success !== "boolean") return null;
+  if (success !== undefined && typeof success !== "boolean") return null;
 
   const error = data["error"];
 
   if (error !== undefined && error !== null && typeof error !== "string") return null;
 
-  return { record: data, success, error: error ?? null };
+  const refusedByAnswer =
+    success === false || (success === undefined && typeof error === "string" && error !== "");
+
+  return { record: data, success: !refusedByAnswer, error: error ?? null };
 }
 
 /** One refusal from this composition, addressed by the data plane's vocabulary. */
@@ -241,15 +260,19 @@ function unreadable(what: string): DreamActionOutcome {
 /**
  * The refusal for a scope with no dream port.
  *
- * The capability states this by answering a null payload on success; it is not
- * an empty reading, and drawing it as one would claim the engine said there is
- * nothing to show.
+ * The capability states this by answering a null payload on success. That is the
+ * engine's explicit answer about the scope - "this agent has no dream port" - so
+ * it is reported as a refusal carrying that sentence, the same arm the other
+ * shell uses. It is not an empty reading (drawing it as one would claim the
+ * engine said there is nothing to show) and it is not a missing member: a reply
+ * that carries no member at all is {@link unreadable} instead, because the answer
+ * then said nothing about the reading.
  *
  * @param what the payload that was null
  * @returns the failure
  */
 function noPort(what: string): DreamActionOutcome {
-  return failed("unavailable", `this agent has no dream ${what} to read`);
+  return failed("refused", `this agent has no dream ${what} to read`);
 }
 
 /**
@@ -303,7 +326,12 @@ export function createDreamActions(command: DreamCommandInvoker): DreamActionPor
 
     const payload = payloadOf(envelope, member);
 
-    if (payload === null || payload === undefined) return noPort(what);
+    // `null` is the capability's own "this scope has no dream port" and is
+    // reported as the engine's answer. A missing member is not that answer: the
+    // reply said nothing about the reading, so it is unreadable rather than an
+    // empty surface this side would be inventing.
+    if (payload === null) return noPort(what);
+    if (payload === undefined) return unreadable(what);
 
     return isRecord(payload) ? { ok: true, value: payload } : unreadable(what);
   }
@@ -363,7 +391,8 @@ export function createDreamActions(command: DreamCommandInvoker): DreamActionPor
 
       const settings = payloadOf(envelope, "settings");
 
-      if (settings === null || settings === undefined) return noPort("settings");
+      if (settings === null) return noPort("settings");
+      if (settings === undefined) return unreadable("settings");
 
       return isRecord(settings) ? { ok: true, value: settings } : unreadable("settings");
     },

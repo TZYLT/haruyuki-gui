@@ -261,7 +261,10 @@ describe("the dream page's reads", () => {
   });
 
   it("tells a malformed answer apart from a refusal", async () => {
-    const test = harness({ reply: () => answered({ status: null }) });
+    // A status member that is present but is not a status block: the answer
+    // arrived, and what it says cannot be read. (An absent member is pinned
+    // separately below.)
+    const test = harness({ reply: () => answered({ status: 42 }) });
 
     test.link.receive({ kind: "dream.page.read", requestId: "read-1", reading: "status" });
 
@@ -287,6 +290,24 @@ describe("the dream page's reads", () => {
     expect(last(test)).toMatchObject({
       kind: "dream.page.failed",
       failure: { kind: "engine", message: "This agent has no dream status to read." },
+    });
+  });
+
+  it("reports an answer with no reading in it as unreadable, not as a missing port", async () => {
+    // `null` is the capability's own "no port"; an absent member is a reply that
+    // said nothing about the reading, so it must not be drawn as the engine
+    // stating there is nothing to show.
+    const test = harness({ reply: () => answered({}) });
+
+    test.link.receive({ kind: "dream.page.read", requestId: "read-1", reading: "status" });
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    expect(last(test)).toMatchObject({
+      kind: "dream.page.failed",
+      failure: { kind: "malformed", message: "The dream answer could not be read." },
     });
   });
 

@@ -533,9 +533,16 @@ export function createDreamCommandDispatch(deps: DreamCommandDispatchDeps): Drea
 
     // The capability states "this scope has no dream port" by answering `null` on
     // success; that is not an empty reading, so it is reported as the engine's
-    // own sentence rather than drawn as an empty surface.
-    if (payload === null || payload === undefined) {
+    // own sentence rather than drawn as an empty surface. A member the answer does
+    // not carry at all is a different fact: the reply said nothing about the
+    // reading, so it is an answer this side could not read (unknown), not the
+    // engine stating there is no port.
+    if (payload === null) {
       return { ok: false, reply: refused(`the engine reports no dream ${member} for this agent`) };
+    }
+
+    if (payload === undefined) {
+      return { ok: false, reply: unanswered(UNREADABLE_ANSWER_SENTENCE) };
     }
 
     const value = decode(payload);

@@ -282,7 +282,27 @@ export function replyFailureOf(
   );
 }
 
-/** @param data the command's decoded answer @returns the envelope, or `null` */
+/**
+ * Read one capability answer's envelope.
+ *
+ * The command layer forwards the payload of a *successful* correlated reply and
+ * nothing else: an unsuccessful frame is answered as a classified failure before
+ * this point, and the transport removes the correlation id, the type and the
+ * verdict on the way through. An answer with no `success` member is therefore the
+ * normal shape, not a malformed one; requiring the member marked every real
+ * answer unreadable.
+ *
+ * The absent flag says only "a correlated reply arrived". It never says the
+ * operation succeeded: each caller still requires its own payload member, and a
+ * missing member is reported as unreadable rather than as a completed write. A
+ * payload that carries the engine's non-empty `error` sentence refuses even
+ * without the flag, so the sentence is shown instead of being lost behind a
+ * removed field. An explicit `false` refuses as before, and a non-boolean is a
+ * malformed answer.
+ *
+ * @param data the command's decoded answer
+ * @returns the envelope, or `null` when it is not one
+ */
 export function envelopeOf(data: unknown): DreamEnvelope | null {
   const record = readRecord(data);
 
@@ -291,10 +311,17 @@ export function envelopeOf(data: unknown): DreamEnvelope | null {
   const success = record["success"];
   const error = record["error"];
 
-  if (typeof success !== "boolean") return null;
+  if (success !== undefined && typeof success !== "boolean") return null;
   if (error !== undefined && error !== null && typeof error !== "string") return null;
 
-  return { record, success, error: error === null || error === undefined ? null : error };
+  const refusedByAnswer =
+    success === false || (success === undefined && typeof error === "string" && error !== "");
+
+  return {
+    record,
+    success: !refusedByAnswer,
+    error: error === null || error === undefined ? null : error,
+  };
 }
 
 /** @param envelope the answer @returns the failure the page draws */

@@ -73,6 +73,16 @@ function envelope(record: Record<string, unknown>): CommandReply {
   };
 }
 
+/**
+ * A successful dream answer as the command layer forwards it.
+ *
+ * The transport removes the correlation id, the type and the verdict, so the
+ * payload of a real answer carries the operation's members and no `success`.
+ */
+function forwarded(record: Record<string, unknown>): CommandReply {
+  return { ok: true, completion: "answered", data: record };
+}
+
 /** A declined dream answer: the engine understood the request and said no. */
 function declined(error: string): CommandReply {
   return { ok: true, completion: "answered", data: { success: false, error } };
@@ -159,6 +169,56 @@ describe("createDreamCommandDispatch", () => {
     expect(sent[0]?.home).toBe(HOME);
     expect(outputOf(reply)).toContain(`dream status for ${SCOPE_TEXT}`);
     expect(outputOf(reply)).toContain("enabled: on");
+  });
+
+  it("prints the status the command layer forwards, which carries no verdict", async () => {
+    // Red when: the envelope reader requires a boolean `success` member. The
+    // command layer forwards only the payload of a successful correlated reply,
+    // so a real /dream status answer carries `status` and no `success`, and
+    // requiring the member turned every real answer into an unknown outcome.
+    const { dispatch } = dispatchOf([forwarded({ status: STATUS })]);
+
+    const reply = await dispatch.run(SCOPE, DREAM_COMMAND_PATHS.status, "");
+
+    expect(outputOf(reply)).toContain(`dream status for ${SCOPE_TEXT}`);
+    expect(outputOf(reply)).toContain("enabled: on");
+  });
+
+  it("does not read an empty answer as a completed status or notes read", async () => {
+    // The removed verdict is not evidence of anything: with no payload member the
+    // answer proves nothing, so it stays an answer the host could not read.
+    const { dispatch } = dispatchOf([forwarded({}), forwarded({})]);
+
+    await expect(dispatch.run(SCOPE, DREAM_COMMAND_PATHS.status, "")).resolves.toMatchObject({
+      ok: false,
+      code: "TIMEOUT",
+    });
+    await expect(dispatch.run(SCOPE, DREAM_COMMAND_PATHS.notes, "")).resolves.toMatchObject({
+      ok: false,
+      code: "TIMEOUT",
+    });
+  });
+
+  it("treats an answer that states an error as a refusal even without the flag", async () => {
+    const { dispatch } = dispatchOf([forwarded({ error: "dream is disabled for this agent" })]);
+
+    await expect(dispatch.run(SCOPE, DREAM_COMMAND_PATHS.status, "")).resolves.toMatchObject({
+      ok: false,
+      code: "REJECTED",
+      detail: "dream is disabled for this agent",
+    });
+  });
+
+  it("reports an explicit no-port answer as the engine's sentence, not as unreadable", async () => {
+    // `status: null` is the capability's own "this scope has no dream port", which
+    // is a different fact from a reply that carries no `status` member at all.
+    const { dispatch } = dispatchOf([forwarded({ status: null })]);
+
+    await expect(dispatch.run(SCOPE, DREAM_COMMAND_PATHS.status, "")).resolves.toMatchObject({
+      ok: false,
+      code: "REJECTED",
+      detail: "the engine reports no dream status for this agent",
+    });
   });
 
   it("reads the settings, writes the switch, then reads them back", async () => {
