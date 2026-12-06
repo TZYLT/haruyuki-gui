@@ -26,6 +26,13 @@ release needs.
 Work already on the line since the `0.1.0` summary below. No tag or download
 exists for it yet.
 
+- **`/search` runs in both shells.** The conversation command `/search <query>` now
+  searches this conversation's agent's messages by text and date range, drawing
+  the engine's matches or an honest empty answer. A bare `/search` prints its
+  usage, and `--all-agents` is refused with the sentence that says this build
+  holds no whole-agent grant. The command menu no longer marks the word
+  unavailable.
+
 ### Added
 
 - **Desktop autostart switch.** Settings offers a per-home autostart switch for
