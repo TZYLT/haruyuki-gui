@@ -19,6 +19,18 @@
  *   {@link AssembledPanel.bind} is that later install; it is idempotent and does
  *   nothing on a panel that has already been released.
  *
+ * Why a refill can replace the link
+ *   A link is built from the params as well as the panel, so the conversation one
+ *   document reads for and stamps on its answers is the one the params named when
+ *   the link was built. A page this shell shows once per window is revealed and
+ *   refilled rather than created again when a later open names it (`./panel.ts`),
+ *   and a refill that names another conversation has to replace the directions
+ *   with it: keeping them is a page drawing one conversation's agent and graph
+ *   under another conversation's tab, with nothing on screen saying so. The
+ *   replacement touches the directions only -- the document is already the one
+ *   the refill filled -- which is why it is a rebuild of the link and not a
+ *   second assembly.
+ *
  * Why the assembly does not know about the panel map
  *   The map, the instance slot and the disposal bookkeeping belong to the host
  *   that owns the lifetime; a second copy here would be a second answer to "which
@@ -74,6 +86,35 @@ export type PanelLinkFactory = (
   instanceKey: string | null,
   params?: Readonly<Record<string, unknown>>,
 ) => PanelLink;
+
+/**
+ * The params members a link can derive the conversation it answers for.
+ *
+ * A factory is handed the params as well as the panel, and the shipped one reads
+ * them only through the target rule in `./page-target.js`: which conversation the
+ * page is about, which agent owns it, and the tier the opener asked for. A refill
+ * that leaves all three as they were leaves the pair the link answers for as it
+ * was; every other member belongs to the document, which the refill replaces.
+ */
+const LINK_TARGET_MEMBERS = ["agentId", "conversationId", "permissionMode"] as const;
+
+/**
+ * Whether two params records name the same conversation to a link.
+ *
+ * Compared as written rather than as a resolved target: the assembly cannot see
+ * the window's served pair, so a record naming only one half is not the assembly's
+ * to complete. The comparison errs towards rebuilding, which is the safe side.
+ *
+ * @param a the params the current link was built from
+ * @param b the params the document has just been filled with
+ * @returns whether the pair a link derives from them is unchanged
+ */
+function sameLinkTarget(
+  a: Readonly<Record<string, unknown>>,
+  b: Readonly<Record<string, unknown>>,
+): boolean {
+  return LINK_TARGET_MEMBERS.every((member) => a[member] === b[member]);
+}
 
 /**
  * The one message this host posts about a panel's own state.
@@ -393,6 +434,24 @@ export function assemblePanel(input: PanelAssemblyInput): AssembledPanel {
 
   if (input.createLink !== undefined && input.deferLink !== true) bind();
 
+  /**
+   * Replace the directions with ones built from the params the document now has.
+   *
+   * The old subscription goes first, so a message that arrives during the teardown
+   * has nowhere to go and cannot reach a link that has already let go; then the
+   * old link, which clears the posters and channel subscriptions it installed. Both
+   * are cleared before {@link bind} builds the new pair, which is the state a panel
+   * that has never had one is in -- the one state the build is written for.
+   */
+  function rebind(): void {
+    inbound?.dispose();
+    link?.dispose();
+    inbound = null;
+    link = null;
+
+    bind();
+  }
+
   // Then the replay point, immediately: it must exist before the first frame
   // can arrive, and its initial announcement is what tells the document which
   // protocol versions it is speaking.
@@ -455,13 +514,25 @@ export function assemblePanel(input: PanelAssemblyInput): AssembledPanel {
      * it renders anything, and it assumes it is on screen until told the two
      * flags. Both are sent again because the document that received them is
      * gone with the old html.
+     *
+     * The directions are rebuilt when the refilled params name another
+     * conversation, because the link is derived from those params too: kept as
+     * they are, they would keep reading and stamping the conversation the panel
+     * was opened for under a document showing a different one. A refill that
+     * lands on the same conversation keeps the directions it has, since nothing
+     * they answer for has moved.
      */
     applyParams(next: Readonly<Record<string, unknown>>): void {
       if (released) return;
 
+      const previous = paramsCell.current;
+
       input.fillDocument(panel, pageId, next);
       paramsCell.current = next;
       told = null;
+
+      if (link !== null && !sameLinkTarget(previous, next)) rebind();
+
       framePath.announce();
       tellVisibility();
     },
