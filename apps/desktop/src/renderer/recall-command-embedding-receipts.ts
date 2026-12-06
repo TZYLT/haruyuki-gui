@@ -24,6 +24,8 @@ import type {
   EmbeddingConnectReadingView,
   EmbeddingDeviceView,
   EmbeddingProfileView,
+  EmbeddingResetReadingView,
+  EmbeddingResetTargetView,
   EmbeddingSelectReadingView,
   EmbeddingTestReadingView,
   RecallAck,
@@ -342,6 +344,204 @@ export function embeddingCancelReceipt(path: string, scope: string): string {
   return [
     `${path} for ${scope}: the engine accepted the request to stop the build`,
     "  the acknowledgement is not the terminal state, and this shell's cancel route carries no outcome of its own; /recall embedding status shows what the engine records next",
+  ].join("\n");
+}
+
+/* The reset word ------------------------------------------------------------ */
+
+/** One parsed reset line: the target, the model it names, and the confirm form. */
+export interface ParsedReset {
+  readonly target: EmbeddingResetTargetView;
+  readonly model: string | null;
+  readonly confirm: boolean;
+}
+
+/** The sentence an unusable reset line is refused with. */
+export const RESET_USAGE =
+  "a reset names one target -- current, model or all -- with --model <id> for the model target, and --confirm to delete.";
+
+/** The sentence a declined confirmation answers with; it deletes nothing. */
+export const RESET_DECLINED =
+  "the confirmation was declined, so nothing was deleted; the preview above deleted nothing either.";
+
+/** One list of matched ids, in the engine's order. */
+function resetIdsOf(ids: readonly string[]): string {
+  return ids.length === 0 ? "none" : ids.join(", ");
+}
+
+/** The spaces one preview matched, each with the model it recorded. */
+function resetMatchedOf(reading: EmbeddingResetReadingView): string {
+  if (reading.matched.length === 0) return "none";
+
+  return reading.matched
+    .map((fact) => `${fact.spaceId}${fact.model === null ? "" : ` (${fact.model})`}`)
+    .join(", ");
+}
+
+/**
+ * Parse the reset word's line.
+ *
+ * The target is a positional word rather than a flag, because the terminal's
+ * same word names it that way. A model id is accepted only for the model target:
+ * the engine refuses the other combinations, and a typo is better answered here
+ * than by a round trip that deleted nothing.
+ *
+ * @param words the words after the path, with `--json` already removed
+ * @returns the parsed line, or its refusal
+ */
+export function parseResetWords(
+  words: readonly string[],
+):
+  | { readonly ok: true; readonly reset: ParsedReset }
+  | { readonly ok: false; readonly detail: string } {
+  const targets: ReadonlySet<string> = new Set(["current", "model", "all"]);
+  let target: EmbeddingResetTargetView | null = null;
+  let model: string | null = null;
+  let confirm = false;
+
+  for (let cursor = 0; cursor < words.length; cursor += 1) {
+    const word = words[cursor];
+
+    if (word === undefined) break;
+
+    if (word === "--confirm") {
+      confirm = true;
+      continue;
+    }
+
+    if (word === "--model") {
+      const raw = words[cursor + 1];
+
+      if (raw === undefined || raw === "") {
+        return {
+          ok: false,
+          detail: `--model needs the model it addresses, e.g. --model bge-m3. ${RESET_USAGE}`,
+        };
+      }
+
+      model = raw;
+      cursor += 1;
+      continue;
+    }
+
+    if (targets.has(word)) {
+      target = word as EmbeddingResetTargetView;
+      continue;
+    }
+
+    return { ok: false, detail: `unknown reset word "${word}". ${RESET_USAGE}` };
+  }
+
+  const chosen = target ?? "current";
+
+  if (chosen === "model" && model === null) {
+    return {
+      ok: false,
+      detail: `the model target needs the model it addresses, e.g. /recall embedding reset model --model <id>. ${RESET_USAGE}`,
+    };
+  }
+
+  if (chosen !== "model" && model !== null) {
+    return {
+      ok: false,
+      detail: `a model id is only meaningful for the model target, e.g. /recall embedding reset model --model <id>. ${RESET_USAGE}`,
+    };
+  }
+
+  return { ok: true, reset: { target: chosen, model, confirm } };
+}
+
+/** The preview: what a confirmed call would delete, and that it deleted nothing. */
+export function embeddingResetPreviewReceipt(
+  path: string,
+  reading: EmbeddingResetReadingView,
+  scope: string,
+): string {
+  const lines = [
+    `${path} for ${scope}: the engine matched ${String(reading.matched.length)} stored vector space${reading.matched.length === 1 ? "" : "s"}`,
+    `  matched: ${resetMatchedOf(reading)}`,
+    `  nothing was deleted: this is the preview, and the engine removed ${String(reading.removedSpaces)}`,
+  ];
+
+  if (reading.preview !== null) lines.push(`  engine preview: ${oneLine(reading.preview)}`);
+
+  if (reading.requiresRebuild) {
+    lines.push(
+      "  this would remove the space the current settings address, so a later build has to rebuild it",
+    );
+  }
+
+  lines.push("  run the word again with --confirm to delete exactly these spaces");
+
+  return lines.join("\n");
+}
+
+/** The confirmed call's receipt: what was removed, what failed, what remains. */
+export function embeddingResetConfirmedReceipt(
+  path: string,
+  reading: EmbeddingResetReadingView,
+  scope: string,
+): string {
+  const lines = [
+    `${path} for ${scope}: the engine removed ${String(reading.removedSpaces)} of ${String(reading.matched.length)} matched space${reading.matched.length === 1 ? "" : "s"}`,
+  ];
+
+  if (reading.nothingDeleted) {
+    lines.push("  nothing was deleted: the target addressed nothing, or nothing could be removed");
+  }
+
+  if (reading.failedSpaces > 0) {
+    lines.push(
+      `  ${String(reading.failedSpaces)} space${reading.failedSpaces === 1 ? "" : "s"} could not be removed: ${resetIdsOf(reading.failedSpaceIds)}; run the word again to finish the cleanup`,
+    );
+  }
+
+  lines.push(`  spaces still stored for this agent: ${String(reading.remainingSpaces)}`);
+
+  if (reading.requiresRebuild) {
+    lines.push(
+      "  the space the current settings address was removed: /recall embedding build --full rebuilds it",
+    );
+  }
+
+  return lines.join("\n");
+}
+
+/** The confirm form's answer when the preview matched nothing to delete. */
+export function embeddingResetNothingReceipt(
+  path: string,
+  reading: EmbeddingResetReadingView,
+  scope: string,
+): string {
+  return [
+    `${path} for ${scope}: the engine matched no stored space for this target`,
+    "  nothing was deleted, and no destructive call was sent",
+    `  spaces still stored for this agent: ${String(reading.remainingSpaces)}`,
+  ].join("\n");
+}
+
+/**
+ * The engine's changed-target refusal, printed as the two id sets it stated.
+ *
+ * The confirmation is refused rather than silently retried: the reader accepted
+ * one set and the engine now addresses another, so the next step is a fresh
+ * preview.
+ */
+export function embeddingResetChangedReceipt(
+  path: string,
+  answer: {
+    readonly expectedSpaces: readonly string[];
+    readonly currentSpaces: readonly string[];
+    readonly message: string;
+  },
+  scope: string,
+): string {
+  return [
+    `${path} for ${scope}: the engine deleted nothing because the target changed since the preview`,
+    `  the ids the preview named: ${resetIdsOf(answer.expectedSpaces)}`,
+    `  the ids the target addresses now: ${resetIdsOf(answer.currentSpaces)}`,
+    `  engine reason: ${oneLine(answer.message)}`,
+    "  preview again, then confirm with the set the new preview returns",
   ].join("\n");
 }
 

@@ -16,10 +16,13 @@
  * - the connect word: weight and depth go through the connect patch with their
  *   ranges validated, and a receipt prints the engine's read-back, never the
  *   request;
- * - the destructive rows: `model --delete` is refused before anything is sent.
+ * - the destructive rows: `model --delete` is refused before anything is sent,
+ *   and `reset` previews without a destructive call, confirms only after the
+ *   window's modal and only with the preview's own ids, and prints the engine's
+ *   two id sets when the target changed under the confirmation.
  */
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SETTINGS_CHANNELS } from "../../shared/bridge.js";
 import {
@@ -168,7 +171,6 @@ describe("the word mapping", () => {
       "memory",
       "recall status",
       "recall embedding",
-      "recall embedding reset",
       "memory recall embedding",
     ]) {
       expect(supports(path), path).toBe(false);
@@ -406,6 +408,172 @@ describe("the build word", () => {
     expect((await run("recall embedding build", "--everything")).kind).toBe("refused");
     expect((await run("recall embedding build", "--cancel --full")).kind).toBe("refused");
     expect(invoke).not.toHaveBeenCalled();
+  });
+});
+
+/* The reset word ------------------------------------------------------------ */
+
+/** One reset reading, as the settings route answers it. */
+function resetReading(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    matched: [
+      { spaceId: "space-b", model: "bge-m3" },
+      { spaceId: "space-a", model: null },
+    ],
+    removedSpaces: 0,
+    failedSpaces: 0,
+    failedSpaceIds: [],
+    nothingDeleted: true,
+    remainingSpaces: 2,
+    currentSpaceExists: true,
+    requiresRebuild: false,
+    requiresConfirmation: true,
+    preview: "2 stored spaces would be removed",
+    ...overrides,
+  };
+}
+
+describe("the reset word", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("previews without sending a confirmation or an expected set", async () => {
+    const { run, calls } = sectionOf([{ ok: true, value: resetReading() }]);
+
+    const result = await run("recall embedding reset", "");
+
+    expect(calls.map((call) => call.action)).toEqual(["embeddingResetSpace"]);
+    expect(calls[0]?.request).not.toHaveProperty("confirm");
+    expect(calls[0]?.request).not.toHaveProperty("expectedSpaces");
+    expect(calls[0]?.request).toMatchObject({ target: "current" });
+
+    if (result.kind !== "completed") throw new Error("the preview was not answered");
+    expect(result.output).toContain("nothing was deleted");
+    expect(result.output).toContain("--confirm");
+  });
+
+  it("confirms with the preview's ids in the order the engine returned them", async () => {
+    vi.stubGlobal("window", { confirm: () => true });
+
+    const { run, calls } = sectionOf([
+      { ok: true, value: resetReading() },
+      {
+        ok: true,
+        value: resetReading({ removedSpaces: 2, nothingDeleted: false, remainingSpaces: 0 }),
+      },
+    ]);
+
+    const result = await run("recall embedding reset", "--confirm");
+
+    expect(calls.map((call) => call.action)).toEqual([
+      "embeddingResetSpace",
+      "embeddingResetSpace",
+    ]);
+    expect(calls[0]?.request).not.toHaveProperty("confirm");
+    expect(calls[1]?.request).toMatchObject({
+      target: "current",
+      confirm: true,
+      expectedSpaces: ["space-b", "space-a"],
+    });
+
+    if (result.kind !== "completed") throw new Error("the confirmed call was not answered");
+    expect(result.output).toContain("removed 2 of 2");
+  });
+
+  it("sends no destructive call when the window's modal is declined", async () => {
+    vi.stubGlobal("window", { confirm: () => false });
+
+    const { run, calls } = sectionOf([{ ok: true, value: resetReading() }]);
+
+    const result = await run("recall embedding reset", "--confirm");
+
+    expect(calls.map((call) => call.action)).toEqual(["embeddingResetSpace"]);
+    expect(result.kind).toBe("refused");
+    if (result.kind !== "refused") throw new Error("unreachable");
+    expect(result.reason).toContain("declined");
+    expect(result.reason).toContain("nothing was deleted");
+  });
+
+  it("prints both id sets and asks for a fresh preview when the target changed", async () => {
+    vi.stubGlobal("window", { confirm: () => true });
+
+    const { run } = sectionOf([
+      { ok: true, value: resetReading() },
+      {
+        ok: false,
+        kind: "target-changed",
+        expectedSpaces: ["space-b"],
+        currentSpaces: ["space-c"],
+        message: "the target now addresses a different set",
+      },
+    ]);
+
+    const result = await run("recall embedding reset", "--confirm");
+
+    expect(result.kind).toBe("refused");
+    if (result.kind !== "refused") throw new Error("unreachable");
+    expect(result.reason).toContain("the target changed");
+    expect(result.reason).toContain("space-b");
+    expect(result.reason).toContain("space-c");
+    expect(result.reason).toContain("preview again");
+  });
+
+  it("states that nothing was deleted when the confirmed call removed nothing", async () => {
+    vi.stubGlobal("window", { confirm: () => true });
+
+    const { run } = sectionOf([
+      { ok: true, value: resetReading() },
+      { ok: true, value: resetReading({ removedSpaces: 0, nothingDeleted: true }) },
+    ]);
+
+    const result = await run("recall embedding reset", "--confirm");
+
+    if (result.kind !== "completed") throw new Error("the confirmed call was not answered");
+    expect(result.output).toContain("nothing was deleted");
+  });
+
+  it("sends no destructive call when the preview matched nothing", async () => {
+    vi.stubGlobal("window", { confirm: () => true });
+
+    const { run, calls } = sectionOf([
+      { ok: true, value: resetReading({ matched: [], remainingSpaces: 0 }) },
+    ]);
+
+    const result = await run("recall embedding reset", "all --confirm");
+
+    expect(calls.map((call) => call.action)).toEqual(["embeddingResetSpace"]);
+    if (result.kind !== "completed") throw new Error("the empty preview was not answered");
+    expect(result.output).toContain("matched no stored space");
+    expect(result.output).toContain("no destructive call was sent");
+  });
+
+  it("requires the model for the model target and sends nothing without it", async () => {
+    const { run, invoke } = sectionOf([]);
+
+    const result = await run("recall embedding reset", "model");
+
+    expect(result.kind).toBe("refused");
+    if (result.kind !== "refused") throw new Error("unreachable");
+    expect(result.reason).toContain("needs the model");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("refuses a model id on the other targets and sends nothing", async () => {
+    const { run, invoke } = sectionOf([]);
+
+    const result = await run("recall embedding reset", "current --model bge-m3");
+
+    expect(result.kind).toBe("refused");
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("carries the model target and its model to the route", async () => {
+    const { run, calls } = sectionOf([{ ok: true, value: resetReading() }]);
+
+    await run("recall embedding reset", "model --model bge-m3");
+
+    expect(calls[0]?.request).toMatchObject({ target: "model", model: "bge-m3" });
   });
 });
 

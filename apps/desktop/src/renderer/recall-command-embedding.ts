@@ -61,6 +61,10 @@ import {
   embeddingDeviceTestReceipt,
   embeddingPinReceipt,
   embeddingProfilesReceipt,
+  embeddingResetChangedReceipt,
+  embeddingResetConfirmedReceipt,
+  embeddingResetNothingReceipt,
+  embeddingResetPreviewReceipt,
   embeddingSelectReceipt,
   embeddingStatusReceipt,
   embeddingSwitchReceipt,
@@ -70,7 +74,9 @@ import {
   parseConfigWrite,
   parseEmbeddingArgs,
   parseModelWords,
+  parseResetWords,
   parseVectorKnob,
+  RESET_DECLINED,
   wholeNumber,
 } from "./recall-command-embedding-receipts.js";
 
@@ -81,6 +87,7 @@ export const EMBEDDING_COMMAND_PATHS = Object.freeze({
   build: "recall embedding build",
   connect: "recall embedding connect",
   model: "recall embedding model",
+  reset: "recall embedding reset",
   config: "recall embedding config",
   device: "recall embedding device",
   memoryStatus: "memory recall embedding status",
@@ -89,13 +96,14 @@ export const EMBEDDING_COMMAND_PATHS = Object.freeze({
   memoryBuild: "memory recall embedding build",
   memoryConnect: "memory recall embedding connect",
   memoryModel: "memory recall embedding model",
+  memoryReset: "memory recall embedding reset",
   memoryConfig: "memory recall embedding config",
   memoryDevice: "memory recall embedding device",
 } as const);
 
 /** The one action id each path carries. */
 export type EmbeddingCommandVerb =
-  "status" | "on" | "off" | "build" | "connect" | "model" | "config" | "device";
+  "status" | "on" | "off" | "build" | "connect" | "model" | "reset" | "config" | "device";
 
 const RECALL_EMBEDDING_ACTIONS: DomainActionGroup = {
   domain: "recall-embedding",
@@ -106,6 +114,7 @@ const RECALL_EMBEDDING_ACTIONS: DomainActionGroup = {
     { action: "build", kind: "write", path: EMBEDDING_COMMAND_PATHS.build },
     { action: "connect", kind: "write", path: EMBEDDING_COMMAND_PATHS.connect },
     { action: "model", kind: "write", path: EMBEDDING_COMMAND_PATHS.model },
+    { action: "reset", kind: "write", path: EMBEDDING_COMMAND_PATHS.reset },
     { action: "config", kind: "write", path: EMBEDDING_COMMAND_PATHS.config },
     { action: "device", kind: "write", path: EMBEDDING_COMMAND_PATHS.device },
   ],
@@ -127,6 +136,7 @@ const MEMORY_RECALL_EMBEDDING_ACTIONS: DomainActionGroup = {
     { action: "build", kind: "write", path: EMBEDDING_COMMAND_PATHS.memoryBuild },
     { action: "connect", kind: "write", path: EMBEDDING_COMMAND_PATHS.memoryConnect },
     { action: "model", kind: "write", path: EMBEDDING_COMMAND_PATHS.memoryModel },
+    { action: "reset", kind: "write", path: EMBEDDING_COMMAND_PATHS.memoryReset },
     { action: "config", kind: "write", path: EMBEDDING_COMMAND_PATHS.memoryConfig },
     { action: "device", kind: "write", path: EMBEDDING_COMMAND_PATHS.memoryDevice },
   ],
@@ -142,7 +152,7 @@ export const EMBEDDING_COMMAND_CATALOG: DomainActionCatalog = createDomainAction
 
 /** The sentence a destructive model operation is refused with. */
 const DELETE_REFUSED =
-  "deleting a stored vector space is destructive, and this build does not wire it yet: /recall embedding model lists the spaces, and the settings page's vector-index section removes one.";
+  "deleting a stored vector space by row is destructive and is not wired here: /recall embedding model lists the spaces, and /recall embedding reset deletes them by target after the preview and the shell's own confirmation.";
 
 /** The sentence a bare `connect` is answered with. */
 const CONNECT_USAGE =
@@ -208,6 +218,8 @@ function withoutEnvelope(answer: RecallAck): Record<string, unknown> {
       return `usage: /${path} [--weight <0..1>] [--depth <n>] [--json]`;
     case "model":
       return `usage: /${path} [--select|--pin|--unpin <n>] [--json]`;
+    case "reset":
+      return `usage: /${path} [current|model|all] [--model <id>] [--confirm] [--json]`;
     case "config":
       return `usage: /${path} [<key> [<value>]] [--json]`;
     case "device":
@@ -459,6 +471,75 @@ export function buildRecallEmbeddingCommandSection(
       : failureOf(answer.error);
   };
 
+  /**
+   * The reset word: a preview by default, and a confirmed call only after the
+   * window's own confirmation names the same spaces the preview matched.
+   */
+  const reset = async (
+    path: string,
+    words: readonly string[],
+    json: boolean,
+  ): Promise<ReloadCommandResult> => {
+    const parsed = parseResetWords(words);
+
+    if (!parsed.ok) return { kind: "refused", reason: parsed.detail };
+
+    const request =
+      parsed.reset.model === null
+        ? { target: parsed.reset.target }
+        : { target: parsed.reset.target, model: parsed.reset.model };
+
+    const preview = await embedding.resetSpace(scope, request, binding.generation);
+
+    if (!preview.ok) {
+      return preview.kind === "target-changed"
+        ? { kind: "refused", reason: embeddingResetChangedReceipt(path, preview, scopeText) }
+        : failureOf(preview.error);
+    }
+
+    const reading = preview.value;
+
+    if (!parsed.reset.confirm) {
+      return completed(
+        json ? jsonAnswer(reading) : embeddingResetPreviewReceipt(path, reading, scopeText),
+      );
+    }
+
+    // A confirmed call has to name the ids the preview returned. With none
+    // matched there is nothing to confirm, so no destructive call is sent.
+    if (reading.matched.length === 0) {
+      return completed(embeddingResetNothingReceipt(path, reading, scopeText));
+    }
+
+    const expectedSpaces = reading.matched.map((fact) => fact.spaceId);
+
+    const approved = await embedding.confirmResetSpace(
+      scope,
+      { target: parsed.reset.target, model: parsed.reset.model, matched: reading.matched },
+      binding.generation,
+    );
+
+    if (!approved) return { kind: "refused", reason: RESET_DECLINED };
+
+    const confirmed = await embedding.resetSpace(
+      scope,
+      { ...request, confirm: true, expectedSpaces },
+      binding.generation,
+    );
+
+    if (!confirmed.ok) {
+      return confirmed.kind === "target-changed"
+        ? { kind: "refused", reason: embeddingResetChangedReceipt(path, confirmed, scopeText) }
+        : failureOf(confirmed.error);
+    }
+
+    return completed(
+      json
+        ? jsonAnswer(confirmed.value)
+        : embeddingResetConfirmedReceipt(path, confirmed.value, scopeText),
+    );
+  };
+
   const config = async (
     path: string,
     words: readonly string[],
@@ -565,6 +646,8 @@ export function buildRecallEmbeddingCommandSection(
         return connect(path, parsed.words, parsed.json);
       case "model":
         return model(parsed.words, parsed.json);
+      case "reset":
+        return reset(path, parsed.words, parsed.json);
       case "config":
         return config(path, parsed.words, parsed.json);
       case "device":
