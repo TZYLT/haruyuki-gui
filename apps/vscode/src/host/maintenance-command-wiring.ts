@@ -1,6 +1,6 @@
 /**
  * The VS Code shell's maintenance-command composition: the panel's canonical
- * paths for doctor, reflect and recompile, bound to the extension host's live
+ * paths for doctor, reflect, `/memory init` and recompile, bound to the live
  * connection, its child's session answers and the editor's native question.
  *
  * Why the composition lives here
@@ -322,7 +322,7 @@ function isUsableConnection(
  *
  * @param deps the runtime source, the child's session port, the confirmation and
  *   the refresh sink
- * @returns the panel dispatcher for these three paths, with its teardown
+ * @returns the panel dispatcher for these paths, with its teardown
  */
 export function createMaintenanceCommandWiring(
   deps: MaintenanceCommandWiringDeps,

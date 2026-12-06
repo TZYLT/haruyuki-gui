@@ -165,7 +165,7 @@ export interface DesktopMaintenanceCommandDeps {
    * advertisement — the reload contact's own `commandsOf` — together with the
    * `view.supportedCommands` subscription that repaints a surface when the
    * advertisement moves. The list is the engine's raw ids, in its order and its
-   * own spelling; this module matches the two ids it names exactly and never
+   * own spelling; this module matches the ids it names exactly and never
    * normalizes a case or an alias.
    */
   readonly commandsOf: (agentId: string) => readonly string[] | null;
@@ -315,7 +315,7 @@ function targetOf(value: unknown): MaintenanceTarget | null {
 
 /** @param value any value @returns whether it names one of this module's slash verbs */
 function isSlashCommand(value: unknown): value is MaintenanceSlashCommand {
-  return value === "doctor" || value === "reflect";
+  return value === "doctor" || value === "reflect" || value === "init";
 }
 
 /**

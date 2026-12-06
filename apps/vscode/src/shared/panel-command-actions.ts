@@ -155,6 +155,10 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
     actions: [
       { action: "doctor", kind: "read", path: "doctor", owner: "maintenance" },
       { action: "reflect", kind: "write", path: "reflect", owner: "maintenance" },
+      // `/memory init` is the one memory word that is an engine slash command:
+      // it initializes the agent's memory, so its gate is `write`, and the
+      // dispatcher asks the engine for `init` rather than for the tree's word.
+      { action: "init", kind: "write", path: "memory init", owner: "maintenance" },
       { action: "recompile", kind: "write", path: "recompile", owner: "maintenance" },
       // The two record paths are the host's own: the list projects a device
       // frame the engine pushes, and the hidden-record entry opens a page this

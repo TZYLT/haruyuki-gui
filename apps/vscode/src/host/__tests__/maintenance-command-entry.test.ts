@@ -263,6 +263,54 @@ describe("a maintenance run from the panel's command message", () => {
     wiring.dispose();
   });
 
+  it("carries /memory init through the panel's whitelist to the engine's own id", async () => {
+    const child = childOf({
+      answers: {
+        "view.supportedCommands": ["doctor", "reflect", "init"],
+        "view.conversationRow": { streaming: false, approvals: 0 },
+      },
+      answer: {
+        ok: true,
+        completion: "answered",
+        data: { output: "Memory initialization completed" },
+      },
+    });
+    const { chain, wiring } = chainOf(child);
+
+    // The whitelist is the first gate the panel message crosses, so a missing row
+    // would make `/memory init` unreachable before any dispatcher saw it.
+    expect(readPanelCommandRun(pageMessage("memory init"))).toMatchObject({ ok: true });
+    expect(await displayOf(chain, "memory init")).toEqual({
+      kind: "completed",
+      output: "Memory initialization completed",
+    });
+
+    expect(child.invocations).toHaveLength(1);
+    expect(child.invocations[0]?.home).toBe(HOME);
+    expect(child.invocations[0]?.call.body).toEqual({ command_id: "init" });
+
+    wiring.dispose();
+  });
+
+  it("shows a declined /memory init as the host's refusal with the engine's words", async () => {
+    const sentence = "memory initialization needs the memory filesystem";
+    const child = childOf({
+      answers: {
+        "view.supportedCommands": ["init"],
+        "view.conversationRow": { streaming: false, approvals: 0 },
+      },
+      answer: { ok: false, code: "REJECTED", detail: "the engine said no", engineText: sentence },
+    });
+    const { chain, wiring } = chainOf(child);
+
+    // The page draws the refusal and keeps the reader's line; the sentence shown
+    // is the engine's own, not a progress line invented while the turn ran.
+    expect(await displayOf(chain, "memory init")).toEqual({ kind: "refused", reason: sentence });
+    expect(child.invocations).toHaveLength(1);
+
+    wiring.dispose();
+  });
+
   it("asks the native question before a recompile and shows the answered run", async () => {
     const child = childOf({
       answer: { ok: true, completion: "answered", data: { result: "recompiled" } },

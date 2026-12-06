@@ -159,10 +159,10 @@ describe("the candidate list", () => {
     const refused = completeConversationCommand("/dream", 6, NO_PERMISSION);
     expect(candidate(refused, "/dream")?.unavailableReason).toBe("no-permission");
 
-    // `/memory init` is the family's barred word: nothing can run it in this
+    // `/memory memfs` is the family's barred word: nothing can run it in this
     // build, so the candidate states the tree's own reason.
     const declared = completeConversationCommand("/memory ", 8, NOTHING);
-    expect(candidate(declared, "init")?.unavailableReason).toBe(
+    expect(candidate(declared, "memfs")?.unavailableReason).toBe(
       COMMAND_UNAVAILABLE_REASONS.notWired,
     );
 
@@ -926,7 +926,8 @@ describe("the help surface", () => {
     // The memory hub and the recall hub are offered, because each has words this
     // build can run. What cannot run is stated per word, so a reader can see which
     // child of a partly wired family is reachable and which is not.
-    expect(rows.get("memory init")?.unavailableReason).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
+    // `/memory init` runs in both shells now, so it carries no reason either.
+    expect(rows.get("memory init")?.unavailableReason).toBeUndefined();
 
     // The dream and schedule families are wired word by word, so neither hub is
     // barred; the words this build cannot run keep their own reason.
@@ -945,13 +946,7 @@ describe("the help surface", () => {
     expect(rows.get("memory")?.unavailableReason).toBeUndefined();
     expect(rows.get("recall")?.unavailableReason).toBeUndefined();
 
-    for (const path of [
-      "memory init",
-      "memory memfs",
-      "memory remote",
-      "memory palace",
-      "memory config",
-    ]) {
+    for (const path of ["memory memfs", "memory remote", "memory palace", "memory config"]) {
       expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
     }
 

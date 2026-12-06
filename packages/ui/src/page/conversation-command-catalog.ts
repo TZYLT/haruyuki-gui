@@ -312,7 +312,7 @@ const MEMORY_CHILDREN: readonly ConversationCommandNode[] = [
     defaultAction: { kind: "help" },
     children: RECALL_CHILDREN,
   }),
-  command("init", "Initialize (or re-initialize) this agent's memory", { barrier: "not-wired" }),
+  command("init", "Initialize (or re-initialize) this agent's memory"),
   command("memfs", "Manage the filesystem-backed memory", {
     usage: "[enable|disable|sync|reset]",
     options: ["enable", "disable", "sync", "reset"],

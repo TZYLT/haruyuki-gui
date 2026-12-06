@@ -8,7 +8,7 @@
  *   binding, the claim is read at request time, and a recompile never carries
  *   arguments as prose;
  * - the effective path: a binding the window cannot name offers nothing, and a
- *   path outside the three is refused without reaching the route;
+ *   path outside the adapter's four is refused without reaching the route;
  * - the answer it reports: a completed receipt is the page's completed arm, a
  *   refusal keeps the route's sentence, and an unknown outcome stays unknown;
  * - the late answer: an answer that arrives after the window moved is dropped
@@ -98,7 +98,7 @@ function transportOf(
 }
 
 /** One completed receipt for a slash command. */
-function completedSlash(commandId: "doctor" | "reflect", output: string): unknown {
+function completedSlash(commandId: "doctor" | "reflect" | "init", output: string): unknown {
   return {
     ok: true,
     outcome: { state: "completed", commandId, output, settlement: "command-receipt" },
@@ -138,7 +138,7 @@ describe("maintenanceTargetOf", () => {
 });
 
 describe("maintenanceCommandAvailability", () => {
-  it("offers the three paths for a complete binding", () => {
+  it("offers every path it carries for a complete binding", () => {
     const advertised = maintenanceCommandAvailability(BINDING);
 
     expect([...advertised].sort()).toEqual([...MAINTENANCE_COMMAND_PATHS].sort());
@@ -150,7 +150,7 @@ describe("maintenanceCommandAvailability", () => {
 });
 
 describe("buildMaintenanceCommandTransport", () => {
-  it("carries the host's binding key and the three paths", () => {
+  it("carries the host's binding key and every path it carries", () => {
     const transport = transportOf(bridgeOf());
 
     expect(transport.scopeKey).toBe("scope-1");
@@ -201,6 +201,82 @@ describe("buildMaintenanceCommandTransport", () => {
     const reply = await transportOf(bridge).run("doctor", "");
 
     expect(reply).toEqual({ kind: "completed", output: null });
+  });
+
+  it("sends the memory init word under the engine's own command id", async () => {
+    const bridge = bridgeOf(completedSlash("init", "Memory initialization completed"));
+    const reply = await transportOf(bridge).run("memory init", "");
+
+    // The tree's word is `/memory init`; the engine's id is `init`. The request
+    // must carry the id, or the route's closed list refuses it as unreadable.
+    expect(bridge.asked).toEqual([
+      {
+        request: {
+          verb: "runSlash",
+          claim: "claim-1",
+          target: {
+            agentId: BINDING.agentId,
+            conversationId: BINDING.conversationId,
+            scope: { home: HOME, generation: GENERATION },
+          },
+          commandId: "init",
+          args: "",
+        },
+      },
+    ]);
+    expect(reply).toEqual({ kind: "completed", output: "Memory initialization completed" });
+  });
+
+  it("shows the engine's own refusal sentence for a declined init", async () => {
+    const bridge = bridgeOf({
+      ok: true,
+      outcome: {
+        state: "refused",
+        code: "ENGINE_REFUSED",
+        commandId: "init",
+        sent: true,
+        detail: "the engine answered this request with a refusal.",
+        engineText: "memory initialization needs the memory filesystem",
+      },
+    });
+
+    const reply = await transportOf(bridge).run("memory init", "");
+
+    // The page draws this as a refusal and keeps the reader's line; the words are
+    // the engine's, never a progress sentence this adapter composed.
+    expect(reply).toEqual({
+      kind: "refused",
+      reason:
+        "the engine answered this request with a refusal. memory initialization needs the memory filesystem",
+    });
+  });
+
+  it("checks the declaration against the engine's id, not the tree's word", async () => {
+    const bridge = bridgeOf(completedSlash("init", "Memory initialization completed"), {
+      readDeclaration: () => ({ kind: "declared", commands: ["init"] }),
+    });
+
+    const reply = await transportOf(bridge).run("memory init", "");
+
+    // A runtime that advertises `init` has advertised `/memory init`; reading the
+    // declaration with the tree's word would refuse a command that is available.
+    expect(reply).toEqual({ kind: "completed", output: "Memory initialization completed" });
+    expect(bridge.asked).toHaveLength(1);
+  });
+
+  it("refuses an init the runtime does not advertise, without calling the route", async () => {
+    const bridge = bridgeOf(completedSlash("init", ""), {
+      readDeclaration: () => ({ kind: "declared", commands: ["doctor", "reflect"] }),
+    });
+
+    const reply = await transportOf(bridge).run("memory init", "");
+
+    expect(reply).toEqual({
+      kind: "refused",
+      reason:
+        "The runtime does not advertise /memory init for this agent right now, so it was not sent.",
+    });
+    expect(bridge.asked).toHaveLength(0);
   });
 
   it("carries reflect's text verbatim", async () => {

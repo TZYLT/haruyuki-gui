@@ -244,6 +244,69 @@ describe("desktop maintenance end to end", () => {
     expect(engine.calls[0]?.body).toEqual({ command_id: "reflect" });
   });
 
+  it("runs /memory init from the page through the real route to the mock engine", async () => {
+    const engine = engineOf(answered({ output: "Memory initialization completed" }), {
+      commands: ["doctor", "reflect", "init"],
+    });
+    const { transport, bridgeCalls } = harnessOf({
+      engine,
+      declaration: { kind: "declared", commands: ["doctor", "reflect", "init"] },
+    });
+
+    const result = await transport.run("memory init", "");
+
+    // The page's word is `/memory init`; the wire carries the engine's id `init`.
+    // Both halves are pinned here, because a mismatch is exactly what a reader
+    // would see as "the command did nothing".
+    expect(result).toEqual({ kind: "completed", output: "Memory initialization completed" });
+    expect(bridgeCalls).toEqual([
+      {
+        channel: MAINTENANCE_COMMAND_CHANNEL,
+        payload: {
+          verb: "runSlash",
+          claim: PANE.token,
+          target: {
+            agentId: PANE.agentId,
+            conversationId: PANE.conversationId,
+            scope: { home: HOME, generation: GENERATION },
+          },
+          commandId: "init",
+          args: "",
+        },
+      },
+    ]);
+    expect(engine.calls).toEqual([
+      {
+        capability: "slash.exec",
+        body: { command_id: "init" },
+        runtime: { agent_id: PANE.agentId, conversation_id: PANE.conversationId },
+      },
+    ]);
+  });
+
+  it("shows the engine's own refusal sentence for a declined /memory init", async () => {
+    const sentence = "Memory initialization is unavailable while the store is locked.";
+    const engine = engineOf(
+      { ok: false, code: "REJECTED", detail: "refused by REJECTED", engineText: sentence },
+      { commands: ["init"] },
+    );
+    const { transport } = harnessOf({
+      engine,
+      declaration: { kind: "declared", commands: ["init"] },
+    });
+
+    const result = await transport.run("memory init", "");
+
+    // A refusal keeps the reader's line in the composer and shows the host's
+    // sentence with the engine's own words beside it; it is never drawn as a
+    // completed receipt, and no progress text is composed while the turn runs.
+    expect(result).toEqual({
+      kind: "refused",
+      reason: `refused by REJECTED ${sentence}`,
+    });
+    expect(engine.calls).toHaveLength(1);
+  });
+
   it("sends no recompile when the reader cancels the native question", async () => {
     const engine = engineOf(answered({ result: "ok" }));
     const asked: unknown[] = [];

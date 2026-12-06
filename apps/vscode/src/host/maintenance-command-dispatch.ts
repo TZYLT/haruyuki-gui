@@ -1,11 +1,12 @@
 /**
  * The maintenance command dispatcher: the panel's canonical paths for doctor,
- * reflect and recompile, plus the two host-side record paths, bound to the
- * extension host's live connection and to the shared maintenance verbs.
+ * reflect, `/memory init` and recompile, plus the two host-side record paths,
+ * bound to the extension host's live connection and to the shared maintenance
+ * verbs.
  *
  * Why the dispatch is one place
  *   The panel's command line, a palette entry and a future session menu all name
- *   the same three paths, and each of them needs the same four facts: which home
+ *   the same paths, and each of them needs the same four facts: which home
  *   and generation is live, which agent and conversation the host trusted, what
  *   the reader typed after the path, and — for a recompile — whether a person
  *   said yes to the cache and cost warning. Assembling that here is what keeps a
@@ -94,6 +95,9 @@ import {
 export const MAINTENANCE_COMMAND_PATHS = Object.freeze({
   doctor: "doctor",
   reflect: "reflect",
+  // The tree's word is `/memory init`; the engine's own command is `init`. It is
+  // the only memory word with a slash arm, so the other memory paths are absent.
+  init: "memory init",
   recompile: "recompile",
   bg: MAINTENANCE_RECORDS_PATHS.bg,
   sessions: MAINTENANCE_RECORDS_PATHS.sessions,

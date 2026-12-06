@@ -2,8 +2,8 @@
  * The desktop window's half of the maintenance commands a page can run.
  *
  * Why this is a separate module
- *   The shared command table resolves `/doctor`, `/reflect` and `/recompile` to
- *   canonical paths, and the shared run store draws the receipt. Neither of them
+ *   The shared command table resolves `/doctor`, `/reflect`, `/memory init` and
+ *   `/recompile` to paths; the shared run store draws the receipt. Neither of them
  *   knows which pane asked, which agent and conversation it shows, or which home
  *   and connection generation the commands belong to: those are the window's
  *   facts, settled when the runtime bound the pane. This module is the adapter
@@ -27,7 +27,7 @@
  *   not declared can be refused with a sentence naming that reason without a
  *   round trip. That copy is never the authority: it can be one frame stale, and
  *   a stale declaration only lets a request reach a route that refuses it anyway.
- *   The three paths are still advertised for every complete binding, because
+ *   Every path is still advertised for every complete binding, because
  *   hiding one here would replace the reason with a generic "not wired".
  *
  * Why a recompile is not confirmed here
@@ -54,11 +54,35 @@
 
 import type { ConversationCommandTransport, ReloadCommandResult } from "@haruyuki/ui";
 
-/** The three canonical paths this adapter carries. */
-export const MAINTENANCE_COMMAND_PATHS = Object.freeze(["doctor", "reflect", "recompile"] as const);
+/** The four canonical paths this adapter carries. */
+export const MAINTENANCE_COMMAND_PATHS = Object.freeze([
+  "doctor",
+  "reflect",
+  "memory init",
+  "recompile",
+] as const);
 
 /** One path this adapter carries. */
 export type MaintenanceCommandPath = (typeof MAINTENANCE_COMMAND_PATHS)[number];
+
+/**
+ * The engine's own remote command id for each canonical slash path.
+ *
+ * `/memory init` is the one memory word the engine's command dispatcher runs
+ * itself; every other memory word has no slash arm at all, so it is absent here
+ * and must not be routed through this table.
+ */
+const SLASH_COMMAND_IDS = Object.freeze({
+  doctor: "doctor",
+  reflect: "reflect",
+  "memory init": "init",
+} as const);
+
+/** One canonical slash path this adapter carries. */
+type MaintenanceSlashPath = keyof typeof SLASH_COMMAND_IDS;
+
+/** One engine id this adapter may put on the wire. */
+type MaintenanceSlashCommandId = (typeof SLASH_COMMAND_IDS)[MaintenanceSlashPath];
 
 /**
  * The confirmed binding a command is filed under.
@@ -100,7 +124,7 @@ export type MaintenanceCommandWireRequest =
       readonly verb: "runSlash";
       readonly claim: string;
       readonly target: MaintenanceCommandWireTarget;
-      readonly commandId: "doctor" | "reflect";
+      readonly commandId: MaintenanceSlashCommandId;
       readonly args?: string;
     }
   | {
@@ -195,8 +219,8 @@ export function maintenanceTargetOf(
 /**
  * The paths this window advertises for one binding.
  *
- * The route runs in the main process for every complete binding, so the three
- * paths are offered together. A missing declaration is refused in `run` with a
+ * The route runs in the main process for every complete binding, so all of them
+ * are offered together. A missing declaration is refused in `run` with a
  * sentence naming it, and a missing native confirmation is answered by the route
  * with its own sentence; hiding a path here would replace either reason with a
  * generic "not wired".
@@ -294,7 +318,7 @@ function completedOf(
  * Map one shared outcome into the page's three arms.
  *
  * A completed receipt is completed for the one request that was answered — for
- * doctor and reflect that is turn admission or a launch answer, never "the
+ * doctor, reflect and init that is turn admission or a launch answer, never "the
  * diagnosis finished"; the transcript is the only evidence of that, and this
  * module does not read it. A refusal is refused with the shared detail plus the
  * engine's own words when it stated any. An unknown outcome is unknown: the
@@ -366,7 +390,7 @@ async function ask(
     | {
         readonly verb: "runSlash";
         readonly target: MaintenanceCommandWireTarget;
-        readonly commandId: "doctor" | "reflect";
+        readonly commandId: MaintenanceSlashCommandId;
         readonly args: string;
       }
     | { readonly verb: "recompile"; readonly target: MaintenanceCommandWireTarget },
@@ -411,10 +435,11 @@ async function ask(
  * @returns the refusal, or `null` when the id is declared
  */
 function declarationRefusal(
-  path: "doctor" | "reflect",
+  path: MaintenanceSlashPath,
   ports: MaintenanceCommandPorts,
   agentId: string,
 ): ReloadCommandResult | null {
+  const commandId = SLASH_COMMAND_IDS[path];
   if (ports.readDeclaration === undefined) return null;
 
   let declaration: MaintenanceCommandDeclaration;
@@ -442,7 +467,7 @@ function declarationRefusal(
     };
   }
 
-  if (!declaration.commands.includes(path)) {
+  if (!declaration.commands.includes(commandId)) {
     return {
       kind: "refused",
       reason: `The runtime does not advertise /${path} for this agent right now, so it was not sent.`,
@@ -460,7 +485,7 @@ function declarationRefusal(
  * @returns the page's result arm
  */
 async function runSlash(
-  path: "doctor" | "reflect",
+  path: MaintenanceSlashPath,
   raw: string,
   binding: MaintenanceCommandBinding,
   ports: MaintenanceCommandPorts,
@@ -474,7 +499,9 @@ async function runSlash(
 
   if (undeclared !== null) return undeclared;
 
-  const asked = await ask({ verb: "runSlash", target, commandId: path, args: raw }, ports);
+  const commandId = SLASH_COMMAND_IDS[path];
+
+  const asked = await ask({ verb: "runSlash", target, commandId, args: raw }, ports);
 
   if (asked.kind === "refused") return { kind: "refused", reason: null };
   if (asked.kind === "unknown") return { kind: "unknown" };
@@ -526,7 +553,7 @@ async function runRecompile(
 
 /** The transport one page reads. */
 export interface WorkspaceMaintenanceCommandTransport extends ConversationCommandTransport {
-  /** The three paths this adapter carries. */
+  /** The four paths this adapter carries. */
   readonly paths: readonly string[];
 }
 

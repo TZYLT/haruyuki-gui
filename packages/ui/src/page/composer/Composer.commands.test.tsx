@@ -276,25 +276,25 @@ describe("Composer command tree", () => {
   });
 
   it("translates an unavailable reason through the caller's function", () => {
-    // `/memory init` is the offered word this build cannot run, so the candidate
+    // `/dream config` is the offered word this build cannot run, so the candidate
     // carries the tree's barrier and the caller's translator renders it.
     show({
-      value: "/memory ",
+      value: "/dream ",
       commandReasonText: (reason) => (reason === "not-wired" ? "尚未接通" : "不可用"),
     });
 
     const reason = screen
-      .getByTestId("composer-command-memory.init")
+      .getByTestId("composer-command-dream.config")
       .querySelector(".hz-composer__command-reason");
 
     expect(reason?.textContent).toBe("尚未接通");
   });
 
   it("still explains an unavailable row when no translator was supplied", () => {
-    show({ value: "/memory " });
+    show({ value: "/dream " });
 
     const reason = screen
-      .getByTestId("composer-command-memory.init")
+      .getByTestId("composer-command-dream.config")
       .querySelector(".hz-composer__command-reason");
 
     // The host's catalogue is not here to translate the code, so the row says the

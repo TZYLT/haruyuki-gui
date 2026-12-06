@@ -103,7 +103,7 @@ describe("the vector-recall words", () => {
     // reason here; a barrier on the search word would hide a wired action.
     expect(rows.get("search")?.unavailableReason).toBeUndefined();
 
-    for (const path of ["memory init", "memory memfs", "memory remote", "memory palace"]) {
+    for (const path of ["memory memfs", "memory remote", "memory palace"]) {
       expect(rows.get(path)?.unavailableReason, path).toBe("not-wired");
     }
   });

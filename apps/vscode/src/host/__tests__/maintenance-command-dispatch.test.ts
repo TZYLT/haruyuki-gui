@@ -116,18 +116,21 @@ describe("maintenanceCommandOfPath", () => {
   it("carries the canonical maintenance paths only", () => {
     expect(maintenanceCommandOfPath("doctor")).toBe("doctor");
     expect(maintenanceCommandOfPath("reflect")).toBe("reflect");
+    expect(maintenanceCommandOfPath("memory init")).toBe("init");
     expect(maintenanceCommandOfPath("recompile")).toBe("recompile");
     expect(maintenanceCommandOfPath("maintenance bg")).toBe("bg");
     expect(maintenanceCommandOfPath("maintenance sessions")).toBe("sessions");
     expect(maintenanceCommandOfPath("maintenance workflows")).toBe("workflows");
     expect(maintenanceCommandOfPath("help")).toBeNull();
     expect(maintenanceCommandOfPath("reflect ")).toBeNull();
+    expect(maintenanceCommandOfPath("init")).toBeNull();
   });
 
   it("publishes the same paths a panel whitelist has to carry", () => {
     expect(MAINTENANCE_COMMAND_ACTION_PATHS).toEqual([
       "doctor",
       "reflect",
+      "memory init",
       "recompile",
       "maintenance bg",
       "maintenance sessions",
@@ -291,6 +294,55 @@ describe("createMaintenanceCommandDispatch", () => {
       command_id: "reflect",
       args: "--instruction focus",
     });
+  });
+
+  it("carries the memory init word under the engine's own command id", async () => {
+    const child = childOf(answered({ output: "Memory initialization completed" }));
+    const dispatch = dispatcherOf({ child, declared: ["doctor", "reflect", "init"] });
+
+    const reply = await dispatch.run(SCOPE, "memory init", "");
+
+    // The tree's word is `/memory init`; the child is asked for `init`. The
+    // receipt is the engine's own sentence, passed through untouched.
+    expect(reply).toEqual(
+      answered({
+        commandId: "init",
+        output: "Memory initialization completed",
+        settlement: "command-receipt",
+      }),
+    );
+    expect(child.sent).toHaveLength(1);
+    expect(child.sent[0]?.call.body).toEqual({ command_id: "init" });
+  });
+
+  it("quotes the engine's refusal for an init it declined", async () => {
+    const child = childOf({
+      ok: false,
+      code: "REJECTED",
+      detail: "the engine said no",
+      engineText: "memory initialization needs the memory filesystem",
+    });
+    const dispatch = dispatcherOf({ child, declared: ["init"] });
+
+    const reply = await dispatch.run(SCOPE, "memory init", "");
+
+    // Nothing is invented: the page gets the shared refusal plus the engine's own
+    // words, and no progress sentence composed while the turn ran.
+    expect(reply).toMatchObject({
+      ok: false,
+      code: "REJECTED",
+      engineText: "memory initialization needs the memory filesystem",
+    });
+  });
+
+  it("refuses a memory init the runtime does not advertise, before any send", async () => {
+    const child = childOf();
+    const dispatch = dispatcherOf({ child, declared: ["doctor", "reflect"] });
+
+    const reply = await dispatch.run(SCOPE, "memory init", "");
+
+    expect(reply).toMatchObject({ ok: false, code: "COMMAND_CAPABILITY_UNAVAILABLE" });
+    expect(child.sent).toHaveLength(0);
   });
 
   it("refuses a command the runtime does not advertise, before any send", async () => {

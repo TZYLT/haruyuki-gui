@@ -1,8 +1,9 @@
 /**
- * The maintenance verbs a command surface runs: doctor, reflect, and recompile.
+ * The maintenance verbs a command surface runs: doctor, reflect, init and
+ * recompile.
  *
  * Why these verbs live in the core
- *   Both shells offer the same three tasks, and each is a fact about the engine
+ *   Both shells offer the same four tasks, and each is a fact about the engine
  *   rather than about the process asking: which remote command id dispatches a
  *   diagnosis, what a launch answer actually proves about a reflection, and
  *   which conversation a recompile applies to. A copy in each shell would answer
@@ -35,6 +36,11 @@
  *     that text into a verdict: it reports the receipt and the engine's words
  *     verbatim. Whether a reflection run is actually in progress is a fact of the
  *     automation surface, not of this receipt, and is not inferred here.
+ *   - `init` has the engine initialize this agent's memory: the command injects
+ *     an initialization message as a normal user turn and runs it, then answers
+ *     with its own sentence. A completed receipt therefore proves the engine
+ *     answered that command, not that a store was rebuilt; the sentence is shown
+ *     verbatim, and no progress text is composed while the turn runs.
  *   - `recompile` answers with the engine's own result value. A completed receipt
  *     is the only fact that may clear a "registered, waiting for recompile"
  *     marker; an unknown or refused outcome must leave that marker exactly as it
@@ -57,7 +63,7 @@
  *   after the answer.
  *
  * One command per target, no retry
- *   At most one of these three verbs may be in flight for one conversation. A
+ *   At most one of these four verbs may be in flight for one conversation. A
  *   second press is refused rather than queued: the engine has one busy state per
  *   conversation, and guessing which request a later answer belongs to is the
  *   attribution this module refuses to make. Nothing here retries or starts its
@@ -90,7 +96,7 @@ const CONVERSATION_RECOMPILE: CapabilityName = "conversation.recompile";
  * Not the retained aliases: an engine that still accepts an older spelling is
  * not an engine that advertises it.
  */
-export const MAINTENANCE_SLASH_COMMANDS = ["doctor", "reflect"] as const;
+export const MAINTENANCE_SLASH_COMMANDS = ["doctor", "reflect", "init"] as const;
 
 /** One remote slash command this module dispatches. */
 export type MaintenanceSlashCommand = (typeof MAINTENANCE_SLASH_COMMANDS)[number];
@@ -346,9 +352,9 @@ function keyOf(agentId: string, conversationId: string): string {
   return `${agentId}\u0000${conversationId}`;
 }
 
-/** Whether a value is one of the two slash command ids this module names. */
+/** Whether a value is one of the slash command ids this module names. */
 function isSlashCommand(value: unknown): value is MaintenanceSlashCommand {
-  return value === "doctor" || value === "reflect";
+  return value === "doctor" || value === "reflect" || value === "init";
 }
 
 /** One refusal value. */
@@ -811,7 +817,7 @@ export function createMaintenanceCommandActions(
     if (!isSlashCommand(commandId)) {
       return refused(
         "UNSUPPORTED_COMMAND",
-        "this module dispatches only the two maintenance slash commands it names.",
+        "this module dispatches only the maintenance slash commands it names.",
         "doctor",
       );
     }

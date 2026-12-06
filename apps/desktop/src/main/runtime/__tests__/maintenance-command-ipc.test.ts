@@ -322,6 +322,70 @@ describe("registerMaintenanceCommandIpc", () => {
     });
   });
 
+  it("runs the engine's own init word and answers its receipt", async () => {
+    const child = childOf(answered({ output: "Memory initialization completed" }), {
+      commandsOf: () => ["doctor", "reflect", "init"],
+    });
+    const { ipc } = routeOf({ child });
+
+    const reply = await ipc.deliver(slashRequest("init"));
+
+    // `/memory init` rides the same slash route as doctor: the page names the
+    // engine's id `init`, and the engine's sentence comes back untouched.
+    expect(reply).toEqual({
+      ok: true,
+      outcome: {
+        state: "completed",
+        commandId: "init",
+        output: "Memory initialization completed",
+        settlement: "command-receipt",
+      },
+    });
+
+    expect(child.sent).toHaveLength(1);
+    expect(child.sent[0]?.call).toMatchObject({
+      capability: "slash.exec",
+      body: { command_id: "init" },
+      runtime: { agent_id: PANE.agentId, conversation_id: PANE.conversationId },
+    });
+  });
+
+  it("keeps the engine's refusal words for init and the shared sentence beside them", async () => {
+    const sentence = "Memory initialization is unavailable while the store is locked.";
+    const child = childOf(
+      { ok: false, code: "REJECTED", detail: "refused by REJECTED", engineText: sentence },
+      { commandsOf: () => ["init"] },
+    );
+    const { ipc } = routeOf({ child });
+
+    const reply = await ipc.deliver(slashRequest("init"));
+
+    expect(reply).toMatchObject({
+      ok: true,
+      outcome: {
+        state: "refused",
+        code: "ENGINE_REFUSED",
+        commandId: "init",
+        sent: true,
+        engineText: sentence,
+      },
+    });
+  });
+
+  it("still refuses a memory word that is not the engine's init command", async () => {
+    const child = childOf(answered({ output: "" }), {
+      commandsOf: () => ["doctor", "reflect", "init", "memfs"],
+    });
+    const { ipc } = routeOf({ child });
+
+    const reply = await ipc.deliver(slashRequest("memfs"));
+
+    // The route's closed list is the trap: only `init` of the memory family has
+    // an `execute_command` arm, so only `init` may cross this route.
+    expect(reply).toMatchObject({ ok: false, code: MAINTENANCE_COMMAND_BAD_REQUEST });
+    expect(child.sent).toHaveLength(0);
+  });
+
   it("refuses an undeclared command before the child is reached", async () => {
     const child = childOf();
     const ownIpc = ipcOf();

@@ -164,6 +164,64 @@ describe("the maintenance slash commands", () => {
     });
   });
 
+  it("dispatches init on the slash route under the engine's own command id", async () => {
+    const { port, calls } = portOf({
+      supportedCommands: () => ["doctor", "reflect", "init"],
+      answer: () => answered({ output: "Memory initialization completed" }),
+    });
+    const actions = createMaintenanceCommandActions(port);
+
+    const outcome = await actions.runSlash(TARGET, "init");
+
+    // `/memory init` is the one memory word the engine runs itself: the caller
+    // names the engine's id, and the answer is the engine's sentence, not one
+    // this module composed while the turn ran.
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toEqual({
+      capability: "slash.exec",
+      body: { command_id: "init" },
+      runtime: { agent_id: AGENT, conversation_id: CONVERSATION },
+    });
+    expect(outcome).toEqual({
+      state: "completed",
+      commandId: "init",
+      output: "Memory initialization completed",
+      settlement: "command-receipt",
+    });
+  });
+
+  it("quotes the engine's own refusal for an init it declined", async () => {
+    const sentence = "Memory initialization is unavailable while the store is locked.";
+    const { port } = portOf({
+      supportedCommands: () => ["init"],
+      answer: () => refuse("REJECTED", sentence),
+    });
+
+    const outcome = await createMaintenanceCommandActions(port).runSlash(TARGET, "init");
+
+    // A declined init is the engine's words, kept verbatim, plus the shared
+    // sentence naming the gate: the page shows both rather than guessing.
+    expect(outcome).toMatchObject({
+      state: "refused",
+      code: "ENGINE_REFUSED",
+      commandId: "init",
+      sent: true,
+      engineText: sentence,
+    });
+  });
+
+  it("refuses an init the runtime does not advertise, sending nothing", async () => {
+    const { port, calls } = portOf({
+      supportedCommands: () => ["doctor", "reflect"],
+      answer: () => answered({ output: "" }),
+    });
+
+    const outcome = await createMaintenanceCommandActions(port).runSlash(TARGET, "init");
+
+    expect(outcome).toMatchObject({ state: "refused", code: "UNDECLARED", sent: false });
+    expect(calls).toHaveLength(0);
+  });
+
   it("refuses when the runtime does not advertise the command", async () => {
     const { port, calls } = portOf({
       supportedCommands: () => ["reload"],
@@ -416,8 +474,8 @@ describe("the maintenance slash commands", () => {
     await first;
   });
 
-  it("keeps the two slash command ids as the module's whole slash surface", () => {
-    expect(MAINTENANCE_SLASH_COMMANDS).toEqual(["doctor", "reflect"]);
+  it("keeps the maintenance slash command ids as the module's whole slash surface", () => {
+    expect(MAINTENANCE_SLASH_COMMANDS).toEqual(["doctor", "reflect", "init"]);
     expect(new Set(MAINTENANCE_FAILURE_CODES).size).toBe(MAINTENANCE_FAILURE_CODES.length);
   });
 });
