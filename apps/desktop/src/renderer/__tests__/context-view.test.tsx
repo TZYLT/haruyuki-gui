@@ -94,7 +94,10 @@ import {
   type ContextViewStore,
 } from "../context-view.js";
 import { frameRegistry } from "../frame-registry.js";
-import { deliverConversationFrame, publishRuntimeConversation } from "../stores.js";
+import { deliverConversationFrame, publishLayout, publishRuntimeConversation } from "../stores.js";
+import { LAYOUT_DOC_VERSION, type LayoutDoc } from "@haruyuki/protocol";
+
+import { WORKSPACE_DEFAULT_LAYOUT } from "../../shared/workspace-default-layout.js";
 
 /** The instance id the boundary derives its subscription from. */
 const TAB = "context-1";
@@ -212,6 +215,36 @@ function mountPage(
   );
 }
 
+/**
+ * A window with this conversation open in its main panel.
+ *
+ * The layout is where a restored window keeps the conversation it shows; the
+ * runtime pair is published separately, by the status channel, and is not part of
+ * a saved document.
+ *
+ * @param agentId the conversation's owner
+ * @param conversationId the conversation the tab shows
+ * @returns the document the layout channel would deliver
+ */
+function conversationLayout(agentId: string, conversationId: string): LayoutDoc {
+  return {
+    version: LAYOUT_DOC_VERSION,
+    activePanelId: "main",
+    root: {
+      type: "panel",
+      id: "main",
+      tabs: [
+        {
+          tabId: "conversation-1",
+          pageId: "conversation",
+          props: { agentId, conversationId },
+        },
+      ],
+      activeTabId: "conversation-1",
+    },
+  };
+}
+
 beforeEach(() => {
   wire.frames.length = 0;
   wire.invoke.mockReset();
@@ -219,6 +252,9 @@ beforeEach(() => {
   wire.usage.current = undefined;
   wire.listeners.clear();
   publishRuntimeConversation(null);
+  // The layout is a second window statement now, so a case that publishes one must
+  // not leave it for the next: the first paint's document is the empty main panel.
+  publishLayout(WORKSPACE_DEFAULT_LAYOUT, 1);
 });
 
 /**
@@ -820,5 +856,57 @@ describe("the desktop context page", () => {
 
     expect(screen.queryByTestId("context-empty")).toBeNull();
     expect(screen.queryAllByTestId("context-usage-bar")).toHaveLength(0);
+  });
+});
+
+describe("the tray entry, from a window that shows a conversation", () => {
+  it("names the conversation the window has open instead of drawing cost alone", async () => {
+    // The tray entry carries no params at all -- it names the page and nothing
+    // else -- so the only thing that can tell this page which conversation to
+    // report on is the window. A window restored with a conversation tab open
+    // has that conversation in its layout, whether or not the status channel has
+    // published it as the runtime pair yet.
+    publishLayout(conversationLayout("agent-a", "conv-1"), 1);
+
+    mountPage();
+
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    expect(requestBody(0)["params"]).toEqual({ conversationId: "conv-1" });
+
+    act(() => {
+      deliverConversationFrame(viewFrame(VIEW, 1));
+    });
+
+    await waitFor(() => expect(screen.getAllByTestId("context-share")).toHaveLength(1));
+
+    // The arm it must NOT draw: with a conversation plainly open, the page must
+    // not tell the reader they selected none.
+    expect(screen.queryByText("No conversation selected")).toBeNull();
+  });
+});
+
+describe("the tray entry, when the window's own pair is known", () => {
+  it("still refuses to attribute a pinned conversation of another agent", async () => {
+    // The layout's other conversation is agent-b's; the tab this case opens pins
+    // agent-a's. Nothing here may hand agent-b's reading, or the window's cost, to
+    // a tab that named a conversation of agent-a: the pinned half wins and the
+    // window is not consulted for the rest.
+    publishRuntimeConversation({ agentId: "agent-a", conversationId: "conv-1" });
+    publishLayout(conversationLayout("agent-b", "conv-2"), 1);
+
+    mountPage({ agentId: "agent-a", conversationId: "conv-3" });
+
+    await waitFor(() => expect(requests()).toHaveLength(1));
+    expect(requestBody(0)["params"]).toEqual({ conversationId: "conv-3" });
+    expect(screen.queryByText("No conversation selected")).toBeNull();
+  });
+
+  it("draws cost alone when the window shows no conversation at all", async () => {
+    // The other arm, from the same entry: no runtime pair, no conversation tab.
+    mountPage();
+
+    await waitFor(() => expect(screen.getAllByTestId("context-empty")).toHaveLength(1));
+    expect(screen.getByText("No conversation selected")).toBeTruthy();
+    expect(requests()).toHaveLength(0);
   });
 });

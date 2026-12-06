@@ -99,6 +99,8 @@ import {
   type FramePageScopeProps,
 } from "@haruyuki/ui";
 
+import type { LayoutDoc, LayoutNode, LayoutPanel, LayoutTab } from "@haruyuki/protocol";
+
 import { boot, shellBridge } from "./boot.js";
 import {
   createAgentDirectoryStore,
@@ -106,15 +108,19 @@ import {
   IMPLICIT_CONVERSATION_ID,
 } from "./context-view.js";
 import { reportDiagnostic } from "./diagnostics.js";
-import { pinnedAgentOf, pinnedConversationOf } from "./page-pins.js";
+import { pinnedAgentOf, pinnedConversationOf, pinnedPairOf } from "./page-pins.js";
 import { createUsageViewStore } from "./usage-view.js";
 import {
   activeWorkspaceAgentId,
+  layoutView,
   runtimeConversationIdentity,
   subscribeConversationFrames,
   subscribeLayout,
   subscribeRuntimeConversation,
 } from "./stores.js";
+
+/** The page a tab must be to count as the window's open conversation. */
+const CONVERSATION_PAGE_ID = "conversation";
 
 /** One context tab's scope: the conversation it reads and, when known, its owner. */
 export interface ContextScope {
@@ -173,6 +179,76 @@ export function contextScopeOf(
   };
 }
 
+/** Walk one node's panels, in document order. */
+function* iteratePanels(node: LayoutNode): Generator<LayoutPanel> {
+  if (node.type === "panel") {
+    yield node;
+    return;
+  }
+
+  for (const child of node.children) yield* iteratePanels(child);
+}
+
+/** Walk one panel's visible tabs. */
+function* iterateTabs(node: LayoutNode): Generator<LayoutTab> {
+  for (const panel of iteratePanels(node)) {
+    for (const tab of panel.tabs) yield tab;
+  }
+}
+
+/** Find one panel by id. */
+function findPanel(node: LayoutNode, id: string): LayoutPanel | null {
+  for (const panel of iteratePanels(node)) {
+    if (panel.id === id) return panel;
+  }
+
+  return null;
+}
+
+/**
+ * The conversation the frame is actually showing, when it names a complete pair.
+ *
+ * The tray entry carries no params, so a context tab it opens has nothing but the
+ * window to report on -- and the window's runtime pair is published by the status
+ * channel, which a restored window may not have answered yet. The layout is the
+ * other half of the same statement: a conversation tab is in the document because
+ * the frame is showing it, and its props name the pair. Reading it is what keeps
+ * "a conversation is plainly open" from being indistinguishable from "this window
+ * is bound to none".
+ *
+ * Only a conversation page's tab counts, and only when its props name both halves:
+ * a half-named pair is not an identity, and borrowing the window's other half is
+ * the attribution this file refuses everywhere else.
+ *
+ * @param doc the layout document the frame is drawing
+ * @returns the pair the open conversation names, or `null`
+ */
+export function shownConversationPair(doc: LayoutDoc): {
+  readonly agentId: string;
+  readonly conversationId: string;
+} | null {
+  // The active panel's tab first: that is the conversation on screen, and a
+  // window may hold several. Any other conversation tab is still evidence the
+  // window shows one, so the whole document is the fallback rather than only the
+  // panel that happens to hold the frame's focus.
+  const active = doc.activePanelId === undefined ? null : findPanel(doc.root, doc.activePanelId);
+  const ordered =
+    active === null
+      ? [...iterateTabs(doc.root)]
+      : [...active.tabs, ...[...iterateTabs(doc.root)].filter((tab) => !active.tabs.includes(tab))];
+
+  for (const tab of ordered) {
+    if (tab.pageId !== CONVERSATION_PAGE_ID) continue;
+    if (tab.hidden === true) continue;
+
+    const pair = pinnedPairOf(tab.props ?? {});
+
+    if (pair !== null) return pair;
+  }
+
+  return null;
+}
+
 /**
  * The instance key the desktop gives a context tab.
  *
@@ -219,7 +295,23 @@ export function ContextPageBoundary(props: FramePageScopeProps): ReactElement {
 
   // The same resolution the conversation pages use: the status channel's answer
   // once one has arrived, the boot URL's before that.
-  const fallback = live === undefined ? boot.identity : live;
+  const runtimePair = live === undefined ? boot.identity : live;
+
+  // What the window is showing, when the runtime pair names nothing.
+  //
+  // The tray entry carries no params, so a context tab it opens has only the
+  // window to go on, and the runtime pair is the status channel's answer -- which
+  // a restored window may not have received yet. The layout is the other statement
+  // of the same fact: a conversation tab is in the document because the frame is
+  // drawing it. Reading it is what stops an open conversation from being reported
+  // as "none selected".
+  const layoutDoc = useSyncExternalStore(
+    subscribeLayout,
+    () => layoutView.doc,
+    () => layoutView.doc,
+  );
+  const shownPair = shownConversationPair(layoutDoc);
+  const fallback = runtimePair === null ? shownPair : runtimePair;
   const scope = contextScopeOf(fallback, props.params);
   const conversationId = scope.conversationId;
 
