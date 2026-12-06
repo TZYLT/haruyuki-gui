@@ -437,6 +437,23 @@ export {
   readBackend,
   readEndpointKind,
 } from "./embedding-settings-codec";
+
+/**
+ * The vector-space reset: the preview/confirm pair over a set of stored spaces.
+ *
+ * Its answer has a changed-target arm of its own, because the engine refuses that
+ * call with two id sets and deleted nothing; folding it into the failure arm
+ * would drop what the reader needs to decide whether to preview again.
+ */
+export { createEmbeddingSpaceResetActions } from "./embedding-space-reset";
+export type {
+  EmbeddingSpaceResetActions,
+  EmbeddingSpaceResetAnswer,
+  EmbeddingSpaceResetFact,
+  EmbeddingSpaceResetReading,
+  EmbeddingSpaceResetRequest,
+  EmbeddingSpaceResetTarget,
+} from "./embedding-space-reset";
 export type {
   EmbeddingBackend,
   EmbeddingCalibration,

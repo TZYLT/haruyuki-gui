@@ -219,8 +219,14 @@ export interface EmbeddingSettingsActions {
 
 /* Failures ----------------------------------------------------------------- */
 
-/** One failure value, with every display string already decided. */
-function failure(
+/**
+ * One failure value, with every display string already decided.
+ *
+ * Exported for the space-reset module beside this one: it speaks the same
+ * failure vocabulary over the same port, and a second copy of these four
+ * constructors would let the two classifications drift.
+ */
+export function failure(
   reason: EmbeddingFailureReason,
   message: string,
   clientCode: EngineClientErrorCode | null = null,
@@ -230,12 +236,12 @@ function failure(
 }
 
 /** A refused caller value; never echoes the value. */
-function invalidInput<T>(message: string): EmbeddingResult<T> {
+export function invalidInput<T>(message: string): EmbeddingResult<T> {
   return { ok: false, error: failure("invalid-input", message) };
 }
 
 /** The failure for a reply this build could not read; never echoes the payload. */
-function malformed(problem: EmbeddingDecodeProblem): EmbeddingFailure {
+export function malformed(problem: EmbeddingDecodeProblem): EmbeddingFailure {
   return failure(
     "malformed-reply",
     `the engine reply could not be read (${problem}); no value was assumed`,
@@ -243,7 +249,7 @@ function malformed(problem: EmbeddingDecodeProblem): EmbeddingFailure {
 }
 
 /** The result a malformed reply produces. */
-function malformedReply<T>(problem: EmbeddingDecodeProblem): EmbeddingResult<T> {
+export function malformedReply<T>(problem: EmbeddingDecodeProblem): EmbeddingResult<T> {
   return { ok: false, error: malformed(problem) };
 }
 
@@ -264,7 +270,10 @@ function noRuntimePort(
 }
 
 /** The failure for a mutation the engine answered with `success: false`. */
-function mutationRefusal(engineText: string | null, refusedMessage: string): EmbeddingFailure {
+export function mutationRefusal(
+  engineText: string | null,
+  refusedMessage: string,
+): EmbeddingFailure {
   if (engineText === RECALL_NO_RUNTIME_PORT) return noRuntimePort(false, engineText);
 
   return failure("refused", engineText ?? refusedMessage, null, engineText);
@@ -286,12 +295,12 @@ function unconfirmed(write: string): EmbeddingFailure {
 /* Scope and input validation ---------------------------------------------- */
 
 /** The result of binding one scope to the port. */
-type BoundScope =
+export type BoundScope =
   | { readonly ok: true; readonly runtime: RuntimeScope }
   | { readonly ok: false; readonly error: EmbeddingFailure };
 
 /** Bind a caller's scope to the port's own agent. */
-function bindScope(port: EmbeddingCommandPort, scope: EmbeddingScope): BoundScope {
+export function bindScope(port: EmbeddingCommandPort, scope: EmbeddingScope): BoundScope {
   const agentId = boundedId(scope.agentId, "a scope agent id");
 
   if (!agentId.ok) return { ok: false, error: failure("invalid-input", agentId.message) };
@@ -321,7 +330,7 @@ function bindScope(port: EmbeddingCommandPort, scope: EmbeddingScope): BoundScop
 /* The command path --------------------------------------------------------- */
 
 /** A command outcome before it is turned into an action's answer. */
-type CommandOutcome =
+export type CommandOutcome =
   | { readonly ok: true; readonly data: unknown }
   | { readonly ok: false; readonly error: EmbeddingFailure };
 
@@ -337,7 +346,7 @@ function refusedTextOf(error: { code: string; detail: string }): string | null {
 }
 
 /** Send one request, classify a rejection and keep the port's throw contained. */
-async function sendCommand(
+export async function sendCommand(
   port: EmbeddingCommandPort,
   capability: CapabilityName,
   body: unknown,
