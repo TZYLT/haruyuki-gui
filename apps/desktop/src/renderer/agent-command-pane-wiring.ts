@@ -32,6 +32,7 @@ import {
 } from "./agent-command-transport-wiring.js";
 import { composePaneCommands, sectionOf } from "./conversation-command-composition.js";
 import { buildDreamCommandSection } from "./dream-commands.js";
+import { buildDreamConfigCommandSection } from "./dream-config-command.js";
 import { buildAutostartCommandSection } from "./autostart-commands.js";
 import { buildFeedbackCommandSection } from "./feedback-command.js";
 import { buildMaintenanceWorkflowsSection } from "./maintenance-command-workflows.js";
@@ -341,6 +342,20 @@ export function buildPaneCommandTransports(
           bridge: input.bridge,
           binding: { agentId: input.agentId, conversationId: input.conversationId },
           claim: input.claim,
+        }),
+    /**
+     * The dream record (`/dream config`). It reads the resolved settings and
+     * writes one knob at a time, over the pane's own command client rather than
+     * the dream route: the route carries the three knobs the dream page draws,
+     * while this word addresses the whole record. The pair is the confirmed one
+     * the other sections use, so the write is filed under the agent the reader
+     * is talking to.
+     */
+    input.bridge === null || input.agentId === null || input.conversationId === null
+      ? undefined
+      : buildDreamConfigCommandSection({
+          bridge: input.bridge,
+          binding: { agentId: input.agentId, conversationId: input.conversationId },
         }),
     /**
      * The schedule words: the listing, one task, the create line, the four writes

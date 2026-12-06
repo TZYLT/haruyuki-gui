@@ -41,6 +41,8 @@
  *   `*.test.ts` import these layers directly; they are not part of the promise.
  */
 
+import { DREAM_SETTINGS_CAPABILITIES } from "./dream-capabilities";
+
 /** The module's own name, for logs and for the barrel-ownership gate. */
 export const CLIENT_MODULE_NAME = "@haruyuki/core/engine/client" as const;
 
@@ -785,18 +787,34 @@ export type {
  *
  * One shell's route sends these six commands; spelling them there would put
  * command-layer vocabulary inside a shell tree, which the capability gate
- * refuses. Frozen so a caller cannot widen the list by accident.
+ * refuses. The two settings names come from {@link DREAM_SETTINGS_CAPABILITIES},
+ * which is also the entry a command-channel caller reads, so the spellings exist
+ * once. Frozen so a caller cannot widen the list by accident.
  */
 export const DREAM_CAPABILITIES = Object.freeze({
   status: "settings.getDreamStatus",
-  settings: "settings.getDream",
-  setSettings: "settings.setDream",
+  settings: DREAM_SETTINGS_CAPABILITIES.read,
+  setSettings: DREAM_SETTINGS_CAPABILITIES.write,
   run: "settings.dreamRun",
   notes: "queue.dreamNotesList",
   appendNote: "queue.dreamNoteAppend",
   removeNote: "queue.dreamNoteRemove",
   clearNotes: "queue.dreamNotesClear",
 } as const);
+
+/**
+ * The dream settings capability names and the request bodies a caller builds.
+ *
+ * A shell that reaches the engine through the shared command channel — rather
+ * than through the dream route — needs the name and the body shape; publishing
+ * them here keeps one table for both callers.
+ */
+export {
+  DREAM_SETTINGS_CAPABILITIES,
+  dreamSettingsReadRequest,
+  dreamSettingsWriteRequest,
+} from "./dream-capabilities";
+export type { DreamSettingsCapability, DreamSettingsRequest } from "./dream-capabilities";
 
 /* ------------------------------------------------------------------------- */
 /* Dream: the protocol a shell's dream route validates with                 */

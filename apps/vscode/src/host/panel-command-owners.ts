@@ -21,6 +21,7 @@ import type { AgentCommandSource } from "./agent-command-owner.js";
 import { createAutostartCommandOwner } from "./autostart-command-dispatch.js";
 import { createConfigCommandOwners, type ConfigCommandWorkspace } from "./config-command-owners.js";
 import { createDreamCommandOwner } from "./dream-command-dispatch.js";
+import { createDreamConfigCommandOwner } from "./dream-config-command.js";
 import { createFeedbackCommandOwner } from "./feedback-command-owner.js";
 import { createMemoryConfigCommandOwner } from "./memory-config-command.js";
 import { createMemoryCommandOwner } from "./memory-command-store-owner.js";
@@ -82,6 +83,10 @@ export function createPanelCommandOwnerList(
     // context or claim: the record is per agent.
     createMemoryConfigCommandOwner({ source: deps.source, log: deps.report }),
     createSearchCommandOwner({ source: deps.source, log: deps.report }),
+    // The dream record (`/dream config`): the two settings capabilities over the
+    // live command route, per agent. It is not a branch of the dream owner, whose
+    // route carries the three knobs the dream page draws.
+    createDreamConfigCommandOwner({ source: deps.source, log: deps.report }),
     ...createConfigCommandOwners(deps.context, deps.source, deps.report),
   ];
 }

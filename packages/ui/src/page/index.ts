@@ -157,6 +157,22 @@ export type {
   MemoryStorePlan,
 } from "./conversation-command-memory-store.js";
 export {
+  DREAM_CONFIG_PATH,
+  DREAM_CONFIG_USAGE,
+  dreamConfigHeldValue,
+  dreamConfigReadBackAgrees,
+  dreamConfigReadReceipt,
+  dreamConfigRecordLines,
+  dreamConfigWriteReceipt,
+  readDreamConfigArguments,
+} from "./conversation-command-dream-config.js";
+export type {
+  DreamConfigHeldValue,
+  DreamConfigPlan,
+  DreamConfigReadBack,
+  DreamConfigWriteReceiptInput,
+} from "./conversation-command-dream-config.js";
+export {
   createDomainActionCatalog,
   DOMAIN_ACTION_KINDS,
   readDomainAction,

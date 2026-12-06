@@ -49,20 +49,18 @@ function expectCommand(
 }
 
 describe("the candidate list", () => {
-  it("carries the runtime's reason, and falls back to the tree's barrier", () => {
+  it("carries the runtime's reason, and states none for a wired word", () => {
     const refused = completeConversationCommand("/dream", 6, NO_PERMISSION);
     expect(candidate(refused, "/dream")?.unavailableReason).toBe("no-permission");
 
     const declared = completeConversationCommand("/memory ", 8, NOTHING);
     expect(candidate(declared, "init")?.unavailableReason).toBeUndefined();
 
-    const barred = completeConversationCommand("/dream ", 7, NOTHING);
-    expect(candidate(barred, "config")?.unavailableReason).toBe(
-      COMMAND_UNAVAILABLE_REASONS.notWired,
-    );
+    const wired = completeConversationCommand("/dream ", 7, NOTHING);
+    expect(candidate(wired, "config")?.unavailableReason).toBeUndefined();
 
-    const wired = completeConversationCommand("/usage", 6, NOTHING);
-    expect(candidate(wired, "/usage")?.unavailableReason).toBeUndefined();
+    const usage = completeConversationCommand("/usage", 6, NOTHING);
+    expect(candidate(usage, "/usage")?.unavailableReason).toBeUndefined();
   });
 });
 
@@ -130,10 +128,7 @@ describe("the draft reading", () => {
       kind: "unavailable",
       reason: COMMAND_UNAVAILABLE_REASONS.notWired,
     });
-    expect(readConversationCommand("/dream config", NOTHING)).toMatchObject({
-      kind: "unavailable",
-      reason: COMMAND_UNAVAILABLE_REASONS.notWired,
-    });
+    expect(readConversationCommand("/dream config", NOTHING).kind).toBe("command");
   });
   it("keeps the deferred GitHub-app word unavailable", () => {
     for (const word of ["install-github-app"]) {

@@ -66,6 +66,8 @@ import {
  * - `memory-config` is the sleep-time reflection record: a bare word reads it and a
  *   keyed word writes one value, over the panel's live command route rather than a
  *   page's lifecycle, so it is its own owner.
+ * - `dream-config` is the dream record: the same shape of word, but for the two
+ *   dream settings capabilities the dream page's own route cannot express.
  */
 export type PanelCommandOwner =
   | "agent"
@@ -82,7 +84,8 @@ export type PanelCommandOwner =
   | "settings"
   | "search"
   | "memory"
-  | "memory-config";
+  | "memory-config"
+  | "dream-config";
 
 /** One row of the channel's table. */
 export interface PanelCommandAction extends DomainActionEntry {
@@ -357,6 +360,10 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
       { action: "note", kind: "write", path: "dream note", owner: "dream" },
       { action: "note-remove", kind: "write", path: "dream note remove", owner: "dream" },
       { action: "notes", kind: "read", path: "dream notes", owner: "dream" },
+      // The record read and the one-knob write, over the settings capabilities
+      // rather than the page route: `kind` is the stricter of the two because the
+      // bare spelling only reads.
+      { action: "config", kind: "write", path: "dream config", owner: "dream-config" },
     ],
   },
   {

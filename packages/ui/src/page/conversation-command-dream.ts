@@ -17,7 +17,13 @@ export const DREAM_CHILDREN: readonly ConversationCommandNode[] = [
     options: ["--budget"],
     textArg: true,
   }),
-  command("config", "Open the dream section of the settings page", { barrier: "not-wired" }),
+  // The record's word reads the resolved settings and writes one knob at a
+  // time; it takes free text because the knob and its value are read by the
+  // action, not by the tree. There is no dream section on the settings page for
+  // it to open, so it does not claim one.
+  command("config", "Read the dream settings, or write one setting and read it back", {
+    textArg: true,
+  }),
   command("on", "Enable dream and finish first-run setup"),
   command("off", "Disable dream"),
   command("note", "Queue a note the next dream run reads first", {

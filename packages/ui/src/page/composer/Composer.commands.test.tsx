@@ -276,10 +276,12 @@ describe("Composer command tree", () => {
   });
 
   it("translates an unavailable reason through the caller's function", () => {
-    // `/dream config` is the offered word this build cannot run, so the candidate
-    // carries the tree's barrier and the caller's translator renders it.
+    // The runtime is the only source of a reason the menu can show: no offered
+    // word carries a barrier of its own any more, so the caller's readiness
+    // answer is what this row carries, and its translator renders it.
     show({
       value: "/dream ",
+      commandReadiness: (path) => (path === "dream config" ? "not-wired" : undefined),
       commandReasonText: (reason) => (reason === "not-wired" ? "尚未接通" : "不可用"),
     });
 
@@ -291,7 +293,10 @@ describe("Composer command tree", () => {
   });
 
   it("still explains an unavailable row when no translator was supplied", () => {
-    show({ value: "/dream " });
+    show({
+      value: "/dream ",
+      commandReadiness: (path) => (path === "dream config" ? "not-wired" : undefined),
+    });
 
     const reason = screen
       .getByTestId("composer-command-dream.config")

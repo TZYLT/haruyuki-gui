@@ -117,6 +117,7 @@ const ADDED_WHITELIST = [
   "memory memfs",
   "memory remote",
   "memory config",
+  "dream config",
 ] as const;
 
 /**

@@ -170,7 +170,7 @@ const COMMAND_DETAIL_ZH = {
   dream: "Dream：运行、状态、配置、笔记",
   "dream status": "显示 Dream 设置、最近运行与账本花费",
   "dream run": "在配置的预算内立即发起一次 Dream 运行",
-  "dream config": "打开设置页中的 Dream 一节",
+  "dream config": "读取 Dream 设置，或写入一项设置并读回",
   "dream on": "启用 Dream 并完成首次运行设置",
   "dream off": "停用 Dream",
   "dream note": "排入一条笔记，下一次 Dream 运行会优先读取",
@@ -314,7 +314,7 @@ const COMMAND_DETAIL_EN: Readonly<Record<ConversationCommandCopyPath, string>> =
   dream: "Dream: run, status, configure, notes",
   "dream status": "Show dream settings, recent runs and ledger spend",
   "dream run": "Start one dream run now, within the configured budget",
-  "dream config": "Open the dream section of the settings page",
+  "dream config": "Read the dream settings, or write one setting and read it back",
   "dream on": "Enable dream and finish first-run setup",
   "dream off": "Disable dream",
   "dream note": "Queue a note the next dream run reads first",
@@ -378,12 +378,16 @@ export function commandOptionCopyOf(path: string, flag: string): string | undefi
  * lives in {@link BARRIER_TEXT}, so this table only has to be right about which
  * paths are affected. A path absent here is offered as runnable, which is why
  * the test compares this table with the catalogue instead of trusting it.
+ *
+ * The table itself stays: a word that loses its action again belongs here, and
+ * the test fails the moment the catalogue grows a barrier this table does not
+ * name. The hidden GitHub-app word is not part of it, because a hidden word is
+ * accepted as input but never taught as a command.
  */
 const COMMAND_BARRIERS: Readonly<
   Partial<Record<ConversationCommandCopyPath, ConversationCommandBarrier>>
 > = {
   "memory palace": "not-wired",
-  "dream config": "not-wired",
 };
 
 /**

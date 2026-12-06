@@ -5,15 +5,19 @@
  * ## What the engine offers, and why this module does not send by itself
  *
  * Dream is the engine's background run over an agent's own memory. The engine
- * answers seven local-only requests for it: a status read, a manual run, a
- * settings read, a settings patch, and three queue operations (append one note,
- * list the queue, remove one note). None of the seven is a capability in the
- * contract this build ships, so nothing here can go through the capability
- * channel. This module therefore stays a surface: it validates an input, builds
- * a typed command, hands it to an injected {@link DreamTransport}, and decodes
- * whatever comes back. The port owns everything the wire adds - the message
- * name, the request id and the frame - so no wire vocabulary is needed here,
- * and a build with no dream link can still use every decoder and validator.
+ * answers seven requests for it: a status read, a manual run, a settings read,
+ * a settings patch, and three queue operations (append one note, list the
+ * queue, remove one note). Two of them - the settings read and the settings
+ * patch - are capabilities in the contract this build ships
+ * (`settings.getDream` and `settings.setDream`), so a caller may send them over
+ * the command channel; the names and their request bodies live in
+ * `./dream-capabilities`. The other five are local-only answers on the dream
+ * route, which the engine does not offer as capabilities. This module therefore
+ * stays a surface: it validates an input, builds a typed command, hands it to an
+ * injected {@link DreamTransport}, and decodes whatever comes back. The port
+ * owns everything the wire adds - the message name, the request id and the frame
+ * - so no wire vocabulary is needed here, and a build with no dream link can
+ * still use every decoder and validator.
  *
  * ## A refusal is not a success
  *
@@ -158,6 +162,22 @@ export type {
   DreamTransport,
   DreamTriggerSource,
 } from "./dream-protocol.js";
+
+/**
+ * The two capability names and the bodies a command-channel caller builds.
+ *
+ * A shell that reaches the engine over the shared command channel reads the
+ * names from here instead of spelling them, and the dream route's table in
+ * `./index.ts` takes the same two entries, so the spellings exist once. The
+ * module is part of this surface so `@haruyuki/core/dream` publishes it.
+ */
+export {
+  DREAM_SETTINGS_CAPABILITIES,
+  dreamSettingsReadRequest,
+  dreamSettingsWriteRequest,
+} from "./dream-capabilities.js";
+
+export type { DreamSettingsCapability, DreamSettingsRequest } from "./dream-capabilities.js";
 
 /* ------------------------------------------------------------------------- */
 /* Bounds                                                                    */

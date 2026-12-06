@@ -1,10 +1,10 @@
 /**
  * The dream and schedule families' reachability in the shared catalogue.
  *
- * Both families are wired word by word, so the hub is offered and only the words
- * no shell can reach yet carry a barrier. The cases read the tree rather than a
- * second hand-written list, so a barrier that appears or moves turns this file
- * red with the path name in the assertion message.
+ * Both families are wired word by word, so the hub is offered and no word in
+ * either family carries a barrier. The cases read the tree rather than a second
+ * hand-written list, so a barrier that appears or moves turns this file red with
+ * the path name in the assertion message.
  */
 
 import { describe, expect, it } from "vitest";
@@ -33,6 +33,7 @@ const WIRED = {
     "dream note",
     "dream note remove",
     "dream notes",
+    "dream config",
   ],
   schedule: [
     "schedule list",
@@ -46,9 +47,6 @@ const WIRED = {
     "schedule autostart",
   ],
 } as const;
-
-/** The one word each family leaves for a later change, and its reason. */
-const BARRED = [["dream config", "not-wired"]] as const;
 
 describe("the dream and schedule families", () => {
   it("offers both hubs and every wired word without a reason", () => {
@@ -67,13 +65,21 @@ describe("the dream and schedule families", () => {
     }
   });
 
-  it("bars exactly the word each family does not run, with its own reason", () => {
-    for (const [path, reason] of BARRED) {
-      expect(reading(`/${path}`), path).toEqual({ kind: "unavailable", path, reason });
-    }
-
-    // A barred child does not bar its hub, and a wired sibling still runs.
-    expect(reading("/dream config")).toMatchObject({ kind: "unavailable" });
+  it("answers the record's word like its siblings", () => {
+    // The record's word reads and writes, so it is a command like its siblings;
+    // its arguments stay free text for the action to judge.
+    expect(reading("/dream config")).toEqual({
+      kind: "command",
+      path: "dream config",
+      args: [],
+      rawArgs: "",
+    });
+    expect(reading("/dream config maxPerRun 50000")).toEqual({
+      kind: "command",
+      path: "dream config",
+      args: ["maxPerRun", "50000"],
+      rawArgs: "maxPerRun 50000",
+    });
     expect(reading("/dream status")).toMatchObject({ kind: "command", path: "dream status" });
     expect(reading("/schedule autostart on")).toEqual({
       kind: "command",
