@@ -100,8 +100,7 @@ describe("the model catalogue after a connection changes", () => {
     // marks the handle as a read-only fact: this route does not change it.
     const drawn = await screen.findByTestId("settings-main-agent-model-agent-1");
 
-    expect(drawn.textContent).toContain("Model (read only)");
-    expect(drawn.textContent).toContain("ollama/qwen3.5:9b-q4_K_M");
+    expect(drawn.textContent).toBe(`Model (read only): ${"ollama/qwen3.5:9b-q4_K_M"}`);
   });
 
   it("draws no model line for an agent the engine reported without one", async () => {
