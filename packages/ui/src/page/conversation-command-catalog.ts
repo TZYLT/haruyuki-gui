@@ -323,7 +323,12 @@ const MEMORY_CHILDREN: readonly ConversationCommandNode[] = [
     textArg: true,
   }),
   command("palace", "Open the memory graph in the memory page", { barrier: "not-wired" }),
-  command("config", "Sleep-time reflection triggers and limits", { barrier: "not-wired" }),
+  // A bare word reads the record; every change names the key it changes, so no
+  // word of this command can change a stored value by accident.
+  command("config", "Sleep-time reflection triggers and limits", {
+    usage: "[trigger|steps|compaction|delete-session|timeout <value>]",
+    textArg: true,
+  }),
 ];
 
 /** The words below `/messages`. */

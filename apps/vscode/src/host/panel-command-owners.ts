@@ -22,6 +22,7 @@ import { createAutostartCommandOwner } from "./autostart-command-dispatch.js";
 import { createConfigCommandOwners, type ConfigCommandWorkspace } from "./config-command-owners.js";
 import { createDreamCommandOwner } from "./dream-command-dispatch.js";
 import { createFeedbackCommandOwner } from "./feedback-command-owner.js";
+import { createMemoryConfigCommandOwner } from "./memory-config-command.js";
 import { createMemoryCommandOwner } from "./memory-command-store-owner.js";
 import type { ShellLog } from "./log.js";
 import type { PanelCommandChainDispatch, PanelCommandChainOwner } from "./panel-command-chain.js";
@@ -75,6 +76,11 @@ export function createPanelCommandOwnerList(
     // The one search word: one query on the panel's confirmed pair, answered over
     // the live command route. It opens no page, so it is not a branch of the
     // search page's own link.
+    // The sleep-time reflection record (`/memory config`): two command-layer
+    // capabilities over the live connection. It is not a branch of the memory
+    // store's owner, which drives the memory page's lifecycle, and it needs no
+    // context or claim: the record is per agent.
+    createMemoryConfigCommandOwner({ source: deps.source, log: deps.report }),
     createSearchCommandOwner({ source: deps.source, log: deps.report }),
     ...createConfigCommandOwners(deps.context, deps.source, deps.report),
   ];

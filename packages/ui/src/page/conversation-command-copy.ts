@@ -383,7 +383,6 @@ const COMMAND_BARRIERS: Readonly<
   Partial<Record<ConversationCommandCopyPath, ConversationCommandBarrier>>
 > = {
   "memory palace": "not-wired",
-  "memory config": "not-wired",
   "dream config": "not-wired",
 };
 

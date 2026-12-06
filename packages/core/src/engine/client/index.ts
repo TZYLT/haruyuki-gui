@@ -899,3 +899,40 @@ export type {
   HooksSimpleMatcherConfig,
   HooksToolMatcherConfig,
 } from "./hooks-config";
+
+/**
+ * Sleep-time reflection settings: the read and the patch a `/memory config`
+ * surface needs.
+ *
+ * Two actions cover the two registered capabilities the record has. The read
+ * answers the record the engine holds, with the optional members it did not send
+ * kept as `null` rather than defaulted; the write sends a patch and then reads
+ * the record back, so the value a surface prints as "what the engine holds" is an
+ * answer the engine gave after the write and never the request echoed back.
+ */
+export {
+  REFLECTION_MERGE_MODES,
+  REFLECTION_SETTINGS_CAPABILITIES,
+  REFLECTION_SETTINGS_SCOPES,
+  REFLECTION_SCOPE_ID_MAX_LENGTH,
+  REFLECTION_TRIGGERS,
+  createReflectionSettings,
+  decodeReflectionReadReply,
+  decodeReflectionSettings,
+  decodeReflectionWriteReply,
+  readReflectionPatch,
+} from "./reflection-settings";
+export type {
+  ReflectionDecoded,
+  ReflectionScope,
+  ReflectionSettingsActions,
+  ReflectionSettingsFailure,
+  ReflectionSettingsFailureReason,
+  ReflectionSettingsPatch,
+  ReflectionSettingsPort,
+  ReflectionSettingsReading,
+  ReflectionSettingsResult,
+  ReflectionSettingsScope,
+  ReflectionTrigger,
+  ReflectionWriteReading,
+} from "./reflection-settings";

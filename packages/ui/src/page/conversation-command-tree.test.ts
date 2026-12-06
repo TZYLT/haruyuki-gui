@@ -949,9 +949,13 @@ describe("the help surface", () => {
     expect(rows.get("memory")?.unavailableReason).toBeUndefined();
     expect(rows.get("recall")?.unavailableReason).toBeUndefined();
 
-    for (const path of ["memory palace", "memory config"]) {
+    for (const path of ["memory palace"]) {
       expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
     }
+
+    // The reflection record runs in both shells: the bare word reads it and a
+    // keyed word writes one value, so the word carries no reason of its own.
+    expect(rows.get("memory config")?.unavailableReason).toBeUndefined();
 
     for (const path of [
       "recall status",

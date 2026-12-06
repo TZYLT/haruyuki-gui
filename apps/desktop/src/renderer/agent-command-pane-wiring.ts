@@ -37,6 +37,7 @@ import { buildFeedbackCommandSection } from "./feedback-command.js";
 import { buildMaintenanceWorkflowsSection } from "./maintenance-command-workflows.js";
 import { buildMaintenanceRecordsSection } from "./maintenance-records-commands.js";
 import { buildMemoryStoreCommandSection } from "./memory-command.js";
+import { buildMemoryConfigCommandSection } from "./memory-config-command.js";
 import { buildRecallCommandSection } from "./recall-commands.js";
 import { buildRecallEmbeddingCommandSection } from "./recall-command-embedding.js";
 import { buildScheduleCommandSection } from "./schedule-commands.js";
@@ -400,6 +401,18 @@ export function buildPaneCommandTransports(
           bridge: input.bridge,
           binding: { agentId, conversationId },
           claim: input.claim,
+        }),
+    /**
+     * The sleep-time reflection record (`/memory config`). It reads and writes two
+     * command-layer capabilities through the pane's own command client, so it
+     * needs the bridge and the confirmed pair and nothing else: no claim (the
+     * record is per agent, not per page state), no home and no activation.
+     */
+    input.bridge === null || agentId === null || conversationId === null
+      ? undefined
+      : buildMemoryConfigCommandSection({
+          bridge: input.bridge,
+          binding: { agentId, conversationId },
         }),
   );
 }
