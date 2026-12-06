@@ -784,6 +784,48 @@ async function dispatch(
         : { ok: false, error: { code: "invalid-request", message: "a recall query is required" } };
     }
 
+    // The transcript-index build (`/recall build`). It answers a pass summary,
+    // not a switch, and it rebuilds the lexical corpus rather than the vector
+    // index above: one word for one index. The same claim and generation fence
+    // applies, and a malformed budget is refused before the engine is reached.
+    case "recallBuildCorpus": {
+      const record = recordOf(request);
+      const scope = record === null ? null : readRecallScope(record["scope"]);
+      const generation = record === null ? null : generationOf(record["generation"]);
+
+      if (scope === null || generation === null) {
+        return {
+          ok: false,
+          error: { code: "invalid-scope", message: "a session pair and generation are required" },
+        };
+      }
+
+      const verdict = scopedVerdict(scope, generation, current, serving);
+
+      if (!verdict.ok) {
+        return { ok: false, error: { code: "invalid-scope", message: verdict.detail } };
+      }
+
+      const rawTimeout = record === null ? undefined : record["timeoutMs"];
+      let timeoutMs: number | undefined;
+
+      if (rawTimeout !== undefined) {
+        if (typeof rawTimeout !== "number" || !Number.isSafeInteger(rawTimeout) || rawTimeout < 0) {
+          return {
+            ok: false,
+            error: {
+              code: "invalid-request",
+              message:
+                "the transcript index build budget must be a non-negative whole number of milliseconds",
+            },
+          };
+        }
+        timeoutMs = rawTimeout;
+      }
+
+      return actions.recallCorpus(scope.agentId).build(scope, timeoutMs);
+    }
+
     case "hiddenList":
     case "hiddenRead": {
       const record = recordOf(request);

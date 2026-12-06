@@ -82,6 +82,7 @@ import {
   createPassiveRecallVerbs,
   type PassiveRecallVerbs,
 } from "./settings-actions-passive-recall.js";
+import { createRecallCorpusVerbs, type CorpusVerbSet } from "./settings-actions-recall-corpus.js";
 import { readModelCatalogue } from "./catalog-window.js";
 import { createFirstConversation } from "./first-conversation.js";
 import { createPendingAgents, type PendingAgents } from "./settings-pending.js";
@@ -139,7 +140,7 @@ type SecretVerbSet = NonNullable<SettingsPageActions["secrets"]>;
 type ExperimentVerbSet = NonNullable<SettingsPageActions["experiments"]>;
 
 /** The nine page verbs plus the host-only handoff and context read. */
-export interface SettingsActions {
+export interface SettingsActions extends CorpusVerbSet {
   /**
    * The merged-change stream every scoped read observes.
    *
@@ -980,6 +981,7 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
     embedding,
 
     passiveRecall,
+    recallCorpus: (agentId) => createRecallCorpusVerbs({ agentId, send: port.send }),
 
     initializeConversation(agentId, conversationId, zeroHistory) {
       return first.initialize(agentId, conversationId, zeroHistory);

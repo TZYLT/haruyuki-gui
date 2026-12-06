@@ -11,6 +11,8 @@
  *   because the receipt is not the resulting state;
  * - the words of a receipt: the engine's own reading, a refusal that keeps the
  *   reader's line, and an unknown answer that claims neither.
+ * - `/recall build`: the transcript index's own verb, never the vector index's
+ *   build, and a receipt that repeats the engine's pass summary as facts.
  */
 
 import { describe, expect, it, vi } from "vitest";
@@ -26,6 +28,7 @@ import {
   RECALL_COMMAND_PATHS,
   RECALL_CONFIG_KEYS,
   buildRecallCommandSection,
+  recallBuildReceipt,
   recallSettingsLine,
 } from "../recall-commands.js";
 
@@ -151,8 +154,6 @@ describe("buildRecallCommandSection", () => {
       "recall",
       "memory",
       "memory recall",
-      "recall build",
-      "memory recall build",
       "recall embedding",
       "memory recall embedding status",
     ]) {
@@ -413,6 +414,159 @@ describe("the dry run", () => {
     if (result.kind !== "completed") throw new Error("the run was not completed");
 
     expect(result.output).toContain("nothing would be injected");
+  });
+});
+
+/** One whole pass, as the engine reported it. */
+function passSummary(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    conversations: 3,
+    indexed: 2,
+    records: 40,
+    skipped: 1,
+    failures: [],
+    elapsedMs: 1250,
+    timedOut: false,
+    ...overrides,
+  };
+}
+
+describe("the transcript-index build", () => {
+  it("sends the transcript verb with the pane's scope, activation and claim", async () => {
+    const { run, calls, invoke } = sectionOf([{ ok: true, summary: passSummary() }]);
+
+    const result = await run("recall build", "");
+
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(calls[0]).toEqual({
+      action: "recallBuildCorpus",
+      request: { scope: SCOPE, generation: BINDING.generation },
+      claim: "claim-1",
+    });
+
+    if (result.kind !== "completed") throw new Error("the build was not completed");
+
+    expect(result.output).toContain(`recall build for ${SCOPE_TEXT}`);
+    expect(result.output).toContain("conversations 3");
+    expect(result.output).toContain("indexed 2");
+    expect(result.output).toContain("skipped 1");
+    expect(result.output).toContain("records 40");
+    expect(result.output).toContain("elapsed 1250 ms");
+  });
+
+  it("states partial failures as facts, one row per conversation", async () => {
+    const failures = [
+      { conversationKey: "agent-ada/conv-2", reason: "the sidecar could not be written" },
+      { conversationKey: "agent-ada/conv-3", reason: "conversation.json could not be parsed" },
+    ];
+    const { run } = sectionOf([{ ok: true, summary: passSummary({ failures }) }]);
+
+    const result = await run("recall build", "");
+
+    if (result.kind !== "completed") throw new Error("the build was not completed");
+
+    expect(result.output).toContain("failed 2");
+    expect(result.output).toContain("agent-ada/conv-2: the sidecar could not be written");
+    expect(result.output).toContain("agent-ada/conv-3: conversation.json could not be parsed");
+    expect(result.output).not.toContain("the build failed");
+  });
+
+  it("says a timed-out pass covered only the slice it reached", async () => {
+    const { run } = sectionOf([{ ok: true, summary: passSummary({ timedOut: true, indexed: 1 }) }]);
+
+    const result = await run("recall build", "");
+
+    if (result.kind !== "completed") throw new Error("the build was not completed");
+
+    expect(result.output).toContain("the budget cut the pass short");
+    expect(result.output).toContain("re-ingests every conversation");
+    // A timed-out pass is a fact about the slice, not a failed build.
+    expect(result.output).toContain("indexed 1");
+  });
+
+  it("keeps a refusal a refusal, so the reader's line stays", async () => {
+    const { run, calls } = sectionOf([
+      {
+        ok: false,
+        error: {
+          code: "refused",
+          message: "not_supported: recall_build requires the local backend",
+        },
+      },
+    ]);
+
+    const result = await run("recall build", "");
+
+    expect(calls.map((call) => call.action)).toEqual(["recallBuildCorpus"]);
+    expect(result).toEqual({
+      kind: "refused",
+      reason: "not_supported: recall_build requires the local backend",
+    });
+  });
+
+  it("calls a lost answer unknown, because the pass may have run", async () => {
+    const { run } = sectionOf([Promise.reject(new Error("the socket closed"))]);
+
+    expect(await run("recall build", "")).toEqual({ kind: "unknown" });
+  });
+
+  it("calls an unreadable summary unknown, not a refusal", async () => {
+    const { run } = sectionOf([
+      {
+        ok: false,
+        error: { code: "malformed-reply", message: "the engine reply could not be read" },
+      },
+    ]);
+
+    expect(await run("recall build", "")).toEqual({ kind: "unknown" });
+  });
+
+  it("sends nothing without a verified claim", async () => {
+    const { run, invoke } = sectionOf([], { claim: null });
+
+    expect(await run("recall build", "")).toEqual({
+      kind: "refused",
+      reason: "this pane has no verified claim yet, so the recall request was not sent.",
+    });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("refuses an argument list the word does not take, without sending", async () => {
+    const { run, invoke } = sectionOf([]);
+
+    expect(await run("recall build", "--cancel")).toEqual({
+      kind: "refused",
+      reason: "usage: /recall build",
+    });
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("runs the same verb under the memory spelling", async () => {
+    const { run, calls } = sectionOf([{ ok: true, summary: passSummary() }]);
+
+    const result = await run("memory recall build", "");
+
+    expect(calls.map((call) => call.action)).toEqual(["recallBuildCorpus"]);
+    if (result.kind !== "completed") throw new Error("the build was not completed");
+    expect(result.output).toContain(`recall build for ${SCOPE_TEXT}`);
+  });
+
+  it("does not claim the pass wrote nothing", () => {
+    const output = recallBuildReceipt(
+      {
+        conversations: 0,
+        indexed: 0,
+        records: 0,
+        skipped: 0,
+        failures: [],
+        elapsedMs: 3,
+        timedOut: false,
+      },
+      SCOPE_TEXT,
+    );
+
+    expect(output).not.toMatch(/nothing was written|no files? (?:was|were) written/iu);
+    expect(output).toContain("what the sidecars contain now is not claimed here");
   });
 });
 

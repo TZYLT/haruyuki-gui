@@ -33,11 +33,14 @@
  *   prints the readback, never the request. Nothing here says "applied" before it
  *   has been read.
  *
- * Why `/recall build` is absent from the table
- *   The engine answers a build-capability request and the contract declares it, but
- *   this build wires no action for that capability. The command tree therefore
- *   bars the word with that reason; declaring it here would advertise a word this
- *   section cannot run.
+ * Why `/recall build` is in the table, and what it is not
+ *   The word rebuilds the transcript index passive recall searches, through the
+ *   settings channel's own build verb on the engine's transcript-corpus build
+ *   capability. It is not the vector index's build: that one rebuilds an embedding
+ *   space under `/recall embedding build`, and this section never sends it for
+ *   this word. The receipt is the engine's pass summary -- the counts, the
+ *   per-conversation failures and whether the budget cut the walk short -- and it
+ *   claims nothing about what is on disk afterwards.
  *
  * Why a refusal is not a completed run
  *   The page clears the submitted line only for `completed`, so a refusal keeps
@@ -54,16 +57,20 @@ import {
   type ReloadCommandResult,
 } from "@haruyuki/ui";
 
+import { SETTINGS_CHANNELS } from "../shared/channels/settings.js";
 import type {
   PassiveRecallNowAnswer,
   PassiveRecallReadAnswer,
   PassiveRecallVectorReading,
   PassiveRecallWriteAnswer,
+  RecallCorpusBuildAnswer,
+  RecallCorpusBuildRequest,
 } from "../shared/channels/settings.js";
 import type {
   PassiveRecallNowReading,
   PassiveRecallPatch,
   PassiveRecallSnapshot,
+  RecallCorpusSummary,
 } from "@haruyuki/core";
 
 import { createDesktopSettingsActions, type SettingsActionsBridge } from "./settings-actions.js";
@@ -77,17 +84,19 @@ export const RECALL_COMMAND_PATHS = Object.freeze({
   status: "recall status",
   on: "recall on",
   off: "recall off",
+  build: "recall build",
   config: "recall config",
   now: "recall now",
   memoryStatus: "memory recall status",
   memoryOn: "memory recall on",
   memoryOff: "memory recall off",
+  memoryBuild: "memory recall build",
   memoryConfig: "memory recall config",
   memoryNow: "memory recall now",
 } as const);
 
 /** The one action id each path carries. */
-type RecallCommandVerb = "status" | "on" | "off" | "config" | "now";
+type RecallCommandVerb = "status" | "on" | "off" | "build" | "config" | "now";
 
 /** The words the engine backs, in both spellings the tree declares. */
 const RECALL_ACTIONS: DomainActionGroup = {
@@ -96,6 +105,7 @@ const RECALL_ACTIONS: DomainActionGroup = {
     { action: "status", kind: "read", path: RECALL_COMMAND_PATHS.status },
     { action: "on", kind: "write", path: RECALL_COMMAND_PATHS.on },
     { action: "off", kind: "write", path: RECALL_COMMAND_PATHS.off },
+    { action: "build", kind: "write", path: RECALL_COMMAND_PATHS.build },
     { action: "config", kind: "write", path: RECALL_COMMAND_PATHS.config },
     { action: "now", kind: "read", path: RECALL_COMMAND_PATHS.now },
   ],
@@ -114,6 +124,7 @@ const MEMORY_RECALL_ACTIONS: DomainActionGroup = {
     { action: "status", kind: "read", path: RECALL_COMMAND_PATHS.memoryStatus },
     { action: "on", kind: "write", path: RECALL_COMMAND_PATHS.memoryOn },
     { action: "off", kind: "write", path: RECALL_COMMAND_PATHS.memoryOff },
+    { action: "build", kind: "write", path: RECALL_COMMAND_PATHS.memoryBuild },
     { action: "config", kind: "write", path: RECALL_COMMAND_PATHS.memoryConfig },
     { action: "now", kind: "read", path: RECALL_COMMAND_PATHS.memoryNow },
   ],
@@ -303,6 +314,92 @@ export function recallNowReceipt(reading: PassiveRecallNowReading, scope: string
   return lines.join("\n");
 }
 
+/** One engine-supplied string, kept to one bounded line of a receipt. */
+function singleLine(value: string): string {
+  const flattened = value.replace(/[\u0000-\u001f\u007f]+/gu, " ").trim();
+  return flattened.length <= 160 ? flattened : `${flattened.slice(0, 157)}...`;
+}
+
+/**
+ * The receipt for `/recall build`.
+ *
+ * The answer is the engine's own whole-pass summary, so this prints the counts
+ * it reported and never a state this side inferred. A partial pass keeps its
+ * failure rows beside the counts instead of becoming "failed": the rows name the
+ * conversation and the engine's reason, and a timed-out pass says the counters
+ * describe only the slice it reached. The last line is the boundary of the
+ * claim: the receipt does not assert what is on disk, and it does not claim the
+ * pass wrote nothing either.
+ *
+ * @param summary the engine's pass summary
+ * @param scope the pair the pass was filed under
+ * @returns the receipt the input area draws
+ */
+export function recallBuildReceipt(summary: RecallCorpusSummary, scope: string): string {
+  const lines = [
+    `recall build for ${scope}: the engine reported the transcript index pass`,
+    `  conversations ${summary.conversations} · indexed ${summary.indexed} · skipped ${summary.skipped} · records ${summary.records} · failed ${summary.failures.length} · elapsed ${summary.elapsedMs} ms`,
+  ];
+
+  if (summary.failures.length > 0) {
+    lines.push("  conversations the pass could not index:");
+    for (const row of summary.failures) {
+      lines.push(`  — ${singleLine(row.conversationKey)}: ${singleLine(row.reason)}`);
+    }
+  }
+
+  if (summary.timedOut) {
+    lines.push(
+      "  the budget cut the pass short: these counters describe only the conversations it reached",
+      "  the pass is not rolled back, so running it again re-ingests every conversation",
+    );
+  }
+
+  lines.push("  this is the engine's summary; what the sidecars contain now is not claimed here");
+
+  return lines.join("\n");
+}
+
+/**
+ * Send one transcript-index build over the settings channel.
+ *
+ * The verb is the command section's own, so it stamps the pane's claim, the
+ * confirmed pair and the generation the main process re-checks just as the
+ * page's adapter does for its verbs. A rejection is reported as a transport
+ * failure, which the run arm draws as `unknown`: the request may have reached
+ * the engine before the answer was lost.
+ *
+ * @param bridge the pane's preload bridge
+ * @param claimToken the verified claim this pane holds
+ * @param scope the confirmed pair
+ * @param generation the activation the pane is serving
+ * @returns the typed answer, or a transport failure
+ */
+async function sendRecallBuild(
+  bridge: RecallCommandBridge,
+  claimToken: string,
+  scope: { readonly agentId: string; readonly conversationId: string },
+  generation: number,
+): Promise<RecallCorpusBuildAnswer> {
+  const request: RecallCorpusBuildRequest = { scope, generation };
+
+  try {
+    return (await bridge.invoke(SETTINGS_CHANNELS.invoke, {
+      action: "recallBuildCorpus",
+      request,
+      claim: claimToken,
+    })) as RecallCorpusBuildAnswer;
+  } catch (error) {
+    return {
+      ok: false,
+      error: {
+        code: "transport",
+        message: error instanceof Error ? error.message : String(error),
+      },
+    };
+  }
+}
+
 /** The sentence a value this family cannot write is refused with. */
 const VECTOR_OWNED =
   "weight and depth belong to the vector index; the lexical settings write does not accept them, and this build has no wired vector-connect command to write them";
@@ -476,14 +573,12 @@ export function buildRecallCommandSection(
   };
   const passiveRecall = createDesktopSettingsActions(settingsBridge, () => undefined).passiveRecall;
 
+  /** The sentence a pane without a verified claim is refused with. */
+  const claimReason = "this pane has no verified claim yet, so the recall request was not sent.";
+
   /** The one refusal no request may pass: a pane without a verified claim. */
   const claim = (): ReloadCommandResult | null =>
-    input.claim() === null
-      ? {
-          kind: "refused",
-          reason: "this pane has no verified claim yet, so the recall request was not sent.",
-        }
-      : null;
+    input.claim() === null ? { kind: "refused", reason: claimReason } : null;
 
   /** Turn one failed answer into the run's arm. */
   const failure = (answer: {
@@ -560,6 +655,27 @@ export function buildRecallCommandSection(
       : failure(answer);
   };
 
+  /**
+   * Run the transcript-index build.
+   *
+   * The word takes no argument: the engine's pass is whole-store by design, and
+   * a typed flag here would invent a selector the capability does not have. A
+   * refusal keeps the reader's line, because the run arm is `refused`; an answer
+   * that may have been lost is `unknown`, because the pass may have run.
+   */
+  const corpus = async (args: string, path: string): Promise<ReloadCommandResult> => {
+    if (args.trim() !== "") return { kind: "refused", reason: usageOf(path, "build") };
+
+    const token = input.claim();
+    if (token === null) return { kind: "refused", reason: claimReason };
+
+    const answer = await sendRecallBuild(settingsBridge, token, scope, binding.generation);
+
+    return answer.ok
+      ? { kind: "completed", output: recallBuildReceipt(answer.summary, scopeText) }
+      : failure(answer);
+  };
+
   const config = async (args: string, path: string): Promise<ReloadCommandResult> => {
     const words = args.trim() === "" ? [] : args.trim().split(/\s+/);
     const key = words[0];
@@ -622,6 +738,7 @@ export function buildRecallCommandSection(
     if (verb === "status") return status(args, action.path);
     if (verb === "on") return switchTo(true, verb, args, action.path);
     if (verb === "off") return switchTo(false, verb, args, action.path);
+    if (verb === "build") return corpus(args, action.path);
     if (verb === "now") return now(args, action.path);
 
     return config(args, action.path);

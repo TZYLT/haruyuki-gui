@@ -114,6 +114,20 @@ function fakeActions(): SettingsActions {
       deleteProfile: vi.fn(async () => ({ ok: true as const, value: { profiles: [] } })),
       pinProfile: vi.fn(async () => ({ ok: true as const, value: [] })),
     },
+    recallCorpus: vi.fn(() => ({
+      build: vi.fn(async () => ({
+        ok: true as const,
+        summary: {
+          conversations: 0,
+          indexed: 0,
+          records: 0,
+          skipped: 0,
+          failures: [],
+          elapsedMs: 0,
+          timedOut: false,
+        },
+      })),
+    })),
   } as unknown as SettingsActions;
 }
 
@@ -652,5 +666,108 @@ describe("the vector-index settings route", () => {
 
     expect(reply).toMatchObject({ ok: false });
     expect(actions.embedding.readConfig).not.toHaveBeenCalled();
+  });
+});
+
+describe("the transcript-index build route", () => {
+  /** The summary a successful fake pass answers. */
+  const SUMMARY = {
+    conversations: 3,
+    indexed: 2,
+    records: 40,
+    skipped: 1,
+    failures: [],
+    elapsedMs: 1250,
+    timedOut: false,
+  };
+
+  /** A fake action set whose corpus verb records how it was built. */
+  function corpusActions() {
+    const build = vi.fn(async () => ({ ok: true as const, summary: SUMMARY }));
+    const agents: string[] = [];
+    const actions = {
+      ...fakeActions(),
+      recallCorpus: (agentId: string) => {
+        agents.push(agentId);
+        return { build };
+      },
+    } as unknown as SettingsActions;
+
+    return { actions, build, agents };
+  }
+
+  it("answers a build for the pair and generation this process serves", async () => {
+    const { actions, build, agents } = corpusActions();
+    const { ipc } = mount(actions);
+
+    const reply = await ipc.invoke({
+      action: "recallBuildCorpus",
+      request: { scope: SCOPE, generation: 3, timeoutMs: 2500 },
+    });
+
+    expect(reply).toEqual({ ok: true, summary: SUMMARY });
+    // The verb is built for the pair this process serves, never for the id the
+    // request names; the pair the request carried is re-checked by the fence.
+    expect(agents).toEqual([SCOPE.agentId]);
+    expect(build).toHaveBeenCalledExactlyOnceWith(SCOPE, 2500);
+  });
+
+  it("omits the budget when the request names none", async () => {
+    const { actions, build } = corpusActions();
+    const { ipc } = mount(actions);
+
+    await ipc.invoke({
+      action: "recallBuildCorpus",
+      request: { scope: SCOPE, generation: 3 },
+    });
+
+    expect(build).toHaveBeenCalledExactlyOnceWith(SCOPE, undefined);
+  });
+
+  it("refuses another pair before the verb is built", async () => {
+    const { actions, agents } = corpusActions();
+    const { ipc } = mount(actions);
+
+    const reply = await ipc.invoke({
+      action: "recallBuildCorpus",
+      request: {
+        scope: { agentId: "agent-1", conversationId: "other" },
+        generation: 3,
+      },
+    });
+
+    expect(reply).toMatchObject({ ok: false, error: { code: "invalid-scope" } });
+    expect(agents).toEqual([]);
+  });
+
+  it("refuses a request stamped with an older connection", async () => {
+    const { actions, agents } = corpusActions();
+    const { ipc } = mount(actions);
+
+    const reply = await ipc.invoke({
+      action: "recallBuildCorpus",
+      request: { scope: SCOPE, generation: 2 },
+    });
+
+    expect(reply).toMatchObject({ ok: false, error: { code: "invalid-scope" } });
+    expect(agents).toEqual([]);
+  });
+
+  it("refuses a malformed budget before the verb is built", async () => {
+    for (const timeoutMs of [-1, 1.5, "1000"]) {
+      const { actions, agents } = corpusActions();
+      const { ipc } = mount(actions);
+
+      const reply = await ipc.invoke({
+        action: "recallBuildCorpus",
+        request: { scope: SCOPE, generation: 3, timeoutMs },
+      });
+
+      expect(reply, String(timeoutMs)).toMatchObject({
+        ok: false,
+        error: { code: "invalid-request" },
+      });
+      expect(agents).toEqual([]);
+    }
   });
 });
