@@ -269,10 +269,15 @@ describe("compactionCutsFor", () => {
   });
 });
 
-describe("the two hosts' projections of one topic index", () => {
+describe("a full topic index, and the shape that dropped and shifted", () => {
   /**
-   * One engine index, as both shells hold it: three blocks, each carrying its own
+   * One engine index as a host hands it over: three blocks, each carrying its own
    * title, the last one closing the conversation.
+   *
+   * This is the shape the engine sends and the shape every host is meant to pass
+   * on unchanged, so it is the only projection asserted here. That the editor's
+   * real projection agrees with it is a cross-process claim, and it is made end to
+   * end where both sides exist: `apps/vscode/src/host/__tests__/topic-channel.test.ts`.
    */
   const ENGINE = [
     { boundaryMessageId: "m-1", title: "First" },
@@ -287,32 +292,22 @@ describe("the two hosts' projections of one topic index", () => {
     blockAt("b-3", "m-9"),
   ]);
 
-  /** The desktop host's projection: every block, its own title. */
-  const DESKTOP = ENGINE.map((block) => ({
-    boundaryMessageId: block.boundaryMessageId,
-    title: block.title,
-  }));
-
-  /** The editor host's projection after the fix: identical to the desktop's. */
-  const EDITOR = ENGINE.map((block) => ({
-    boundaryMessageId: block.boundaryMessageId,
-    title: block.title,
-  }));
-
   /**
    * The editor host's projection as it was: first block dropped, titles shifted.
    *
    * Kept here, not in the editor's own test, so the reason it was wrong stays
-   * stated beside the rule it broke rather than only in a commit message.
+   * stated beside the rule it broke rather than only in a commit message. It is
+   * data, not a second implementation: nothing in this package builds it.
    */
   const EDITOR_AS_IT_WAS = [
     { boundaryMessageId: "m-5", title: "First" },
     { boundaryMessageId: "m-9", title: "Second" },
   ];
 
-  it("draws the same dividers from both hosts' shapes", () => {
-    expect(dividersFor(EDITOR, GROUPS)).toEqual(dividersFor(DESKTOP, GROUPS));
-    expect(dividersFor(DESKTOP, GROUPS)).toEqual([
+  it("draws one divider per named topic from a full index", () => {
+    // Two named blocks, each followed by another block: two dividers, each sitting
+    // above the block that follows its title.
+    expect(dividersFor(ENGINE, GROUPS)).toEqual([
       { beforeMessageId: "m-5", title: "First" },
       { beforeMessageId: "m-9", title: "Second" },
     ]);
@@ -322,18 +317,26 @@ describe("the two hosts' projections of one topic index", () => {
     // Grouping already pairs each block's title with the boundary that follows
     // it, so a host that paired as well paired twice: the first topic's line
     // landed a turn late and the last title had no boundary left to sit above.
-    // This is the divergence the two shells had, stated as data.
+    //
+    // Both sides are computed, so this fails if either the rule or the shape it
+    // is compared against stops differing -- including if the old shape is ever
+    // quietly made to look like the fixed one.
     const asItWas = dividersFor(EDITOR_AS_IT_WAS, GROUPS);
+    const asSent = dividersFor(ENGINE, GROUPS);
 
-    expect(asItWas).not.toEqual(dividersFor(DESKTOP, GROUPS));
+    expect(asItWas).not.toEqual(asSent);
     expect(asItWas).toEqual([{ beforeMessageId: "m-9", title: "First" }]);
+    expect(asSent).toEqual([
+      { beforeMessageId: "m-5", title: "First" },
+      { beforeMessageId: "m-9", title: "Second" },
+    ]);
   });
 
   it("leaves the conversation's first message unmarked", () => {
     // The first block gets no divider because grouping places a divider above the
     // block that follows a named one, and nothing precedes the first message.
     // That is the page's rule, so the host has no reason to drop the block.
-    const dividers = dividersFor(DESKTOP, GROUPS);
+    const dividers = dividersFor(ENGINE, GROUPS);
 
     expect(dividers.map((divider) => divider.beforeMessageId)).not.toContain("m-1");
   });
