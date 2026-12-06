@@ -77,7 +77,7 @@ const SECTION_STYLE: CSSProperties = {
 /** The heading is the strip's first line and stays quieter than its rows. */
 const HEADING_STYLE: CSSProperties = {
   margin: "var(--ui-space-0)",
-  fontWeight: "var(--ui-font-weight-medium)",
+  fontWeight: "var(--ui-font-weight-2)",
 };
 
 /** One run is a label plus what the engine reported about it. */
