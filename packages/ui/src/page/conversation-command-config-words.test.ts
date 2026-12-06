@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { readConversationCommand } from "./conversation-command-tree.js";
+import { listConversationCommands, readConversationCommand } from "./conversation-command-tree.js";
 
 const NOTHING = (): string | undefined => undefined;
 
@@ -31,5 +31,23 @@ describe("the reminder switch word", () => {
         rawArgs: word,
       });
     }
+  });
+});
+
+describe("the workflow view word", () => {
+  it("reads the bare word as a command with no arguments", () => {
+    expect(readConversationCommand("/maintenance workflows", NOTHING)).toEqual({
+      kind: "command",
+      path: "maintenance workflows",
+      args: [],
+      rawArgs: "",
+    });
+  });
+
+  it("marks the row reachable in the help surface", () => {
+    const rows = listConversationCommands();
+    const row = rows.find((entry) => entry.path === "maintenance workflows");
+    expect(row).toBeDefined();
+    expect(row?.unavailableReason).toBeUndefined();
   });
 });

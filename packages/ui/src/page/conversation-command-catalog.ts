@@ -405,9 +405,9 @@ const MAINTENANCE_CHILDREN: readonly ConversationCommandNode[] = [
     usage: "[stop <process id>]",
     textArg: true,
   }),
-  command("workflows", "Show workflow runs, their agents and token usage", {
-    barrier: "not-wired",
-  }),
+  // Read-only: the engine's workflow family offers no word that would act on a
+  // run, so this prints the retained list and nothing else.
+  command("workflows", "Show workflow runs, their agents and token usage"),
   command("install-github-app", "Set up the GitHub action in this repository", {
     hidden: true,
     barrier: "not-wired",

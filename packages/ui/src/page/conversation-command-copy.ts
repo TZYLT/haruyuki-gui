@@ -405,7 +405,6 @@ const COMMAND_BARRIERS: Readonly<
   "recall embedding device": "not-wired",
   "config mcp": "not-wired",
   "config hooks": "not-wired",
-  "maintenance workflows": "not-wired",
   "schedule autostart": "not-wired",
   "dream config": "not-wired",
   "topic list": "not-wired",

@@ -584,8 +584,8 @@ describe("the draft reading", () => {
     });
   });
 
-  it("keeps the two deferred maintenance words unavailable", () => {
-    for (const word of ["workflows", "install-github-app"]) {
+  it("keeps the deferred GitHub-app word unavailable", () => {
+    for (const word of ["install-github-app"]) {
       expect(readConversationCommand(`/maintenance ${word}`, NOTHING), word).toMatchObject({
         kind: "unavailable",
         path: `maintenance ${word}`,
@@ -982,11 +982,10 @@ describe("the help surface", () => {
     expect(rows.get("maintenance bg")?.unavailableReason).toBeUndefined();
     expect(rows.get("maintenance sessions")?.unavailableReason).toBeUndefined();
 
+    expect(rows.get("maintenance workflows")?.unavailableReason).toBeUndefined();
+
     // The deferred GitHub-app word has no help row at all, so it is absent here
-    // rather than marked; its typed answer is pinned with the other two below.
-    for (const path of ["maintenance workflows"]) {
-      expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
-    }
+    // rather than marked; its typed answer is pinned with the deferred words.
 
     for (const path of ["agent", "context", "model", "settings", "help", "usage"]) {
       expect(rows.get(path)?.unavailableReason, path).toBeUndefined();
