@@ -184,6 +184,20 @@ describe("contextLimitWrites", () => {
     ]);
   });
 
+  it("files the agent's value as its own layer, not as a resolution of the model", () => {
+    // The engine writes `model_settings.context_window_limit` itself, from the
+    // catalog entry, when it creates an agent. Filing it as the agent's layer is
+    // what keeps it separate from the catalog layer in the resolver; merging the
+    // two into one write would make a stale copy answer as the model's current
+    // window.
+    const writes = contextLimitWrites({
+      agent: { model_settings: { context_window_limit: 128_000 } },
+    });
+
+    expect(writes).toEqual([{ limit: 128_000, source: "agent-config" }]);
+    expect(writes[0]?.source).not.toBe("model-catalog");
+  });
+
   it("answers an immutable empty list when the payload names no window", () => {
     const writes = contextLimitWrites(null);
 

@@ -5,13 +5,27 @@
  * Three rulings live here, and each one is a place where the obvious
  * implementation is wrong:
  *
- * 1. **The ceiling comes from three places, in order.** A conversation may carry
- *    its own limit, the agent's effective configuration may carry one, and the
- *    model catalog may know the model's window. The first one that exists wins.
- *    When none of them exists the limit is `null` -- "no ceiling" -- and never a
- *    number made up to fill the gap. A page renders that as the absolute figure
- *    with no ratio, which is the honest reading; a fabricated denominator would
- *    show a model with a very large window as nearly full.
+ * 1. **The ceiling is the tightest window any layer states.** A conversation may
+ *    carry its own limit, the model catalog may know the model's window, and the
+ *    agent's recorded configuration may carry one. A turn cannot be given more
+ *    than the smallest of them: for a local endpoint the engine resolves the
+ *    window as `min(configured, served)`, so a setting above what the endpoint
+ *    serves is the setting that gets clamped down, not the served window that
+ *    gets raised. The answer is therefore the smallest stated number, labelled
+ *    with the layer that supplied it. Reporting any one layer on its own can
+ *    claim a ceiling no turn is given. When no layer states anything the limit is
+ *    `null` -- "no ceiling" -- and never a number made up to fill the gap. A page
+ *    renders that as the absolute figure with no ratio, which is the honest
+ *    reading; a fabricated denominator would show a model with a very large
+ *    window as nearly full.
+ *
+ *    The agent's recorded value is the engine's own resolution of the catalog
+ *    entry, frozen when the agent was created or its model last changed; nothing
+ *    refreshes it when the endpoint later serves a different window, so it can
+ *    say 128000 while every turn is served 4096 and dies there. The catalog entry
+ *    is re-read from the engine and does report the window a resident model is
+ *    served with. Taking the tighter of the two is what makes a page agree with
+ *    the failure a turn reports, whichever of them has gone stale.
  *
  * 2. **A window is trusted by the layer that states it, never by its value.**
  *    A model whose window really is 128k is an ordinary model, and a ceiling the
@@ -52,16 +66,24 @@ import { asRecord } from "../merge/envelope.js";
 export type ContextLimitSource = ContextView["source"];
 
 /**
- * The three places a ceiling may come from, highest priority first.
+ * The three places a ceiling may come from.
  *
  * Each is `null`/absent when that layer has nothing to say. Which layers are
  * asked at all, and which field feeds each one, is the collecting caller's
  * decision.
  *
- * The order is the engine's own: a conversation's `context_window_limit`, then
- * the agent's `model_settings.context_window_limit`, then the catalog entry's
- * `updateArgs.context_window`. The last one is the layer that answers "the user
- * set nothing, but the model is known".
+ * None of them outranks another: `resolveContextLimit` takes the tightest window
+ * stated, and this order only breaks a tie. The agent's
+ * `model_settings.context_window_limit` is the engine's own resolution of the
+ * same catalogue entry (`updateArgs.context_window`), frozen when the agent was
+ * created or its model last changed, and nothing refreshes it when the endpoint
+ * later serves a different window -- so a record can say 128000 while every turn
+ * is served 4096 and dies there. The catalogue entry is re-read from the engine
+ * (`list_models`, forced) and does report the window a resident model is served
+ * with.
+ *
+ * The agent layer is kept rather than dropped: a value in it can be a real bound
+ * someone chose, and discarding it would silently lose that bound.
  *
  * The agent's `llm_config.context_window` is not a candidate: the engine fills it
  * with its own fallback, so it is neither a value the user stated nor one the
@@ -92,15 +114,14 @@ export type ContextParts = {
 };
 
 /**
- * One layer's name, its field, and the source label it resolves to.
+ * The three places a ceiling may come from, in the order ties are broken.
  *
- * The label names the layer, not the field: the agent's effective configuration
- * is one answer, and the view's source set has one member for it.
+ * None of them outranks another; see `resolveContextLimit`.
  */
 const LAYERS = [
   { key: "conversationOverride", source: "conversation-override" },
-  { key: "agentConfig", source: "agent-config" },
   { key: "modelCatalog", source: "model-catalog" },
+  { key: "agentConfig", source: "agent-config" },
 ] as const;
 
 /**
@@ -122,14 +143,29 @@ export function usableContextWindow(value: unknown): number | null {
 }
 
 /**
- * The three-layer fallback.
+ * The tightest stated window.
  *
- * Each layer is tried in order and the first one that states a window wins. A
- * layer holding no window -- absent, `null`, a string, a zero -- is passed over,
- * so the search continues downwards; if every layer is empty the answer is `null`
- * with source `"none"`, and never a number made up to fill the gap.
+ * A conversation's own limit outranks nothing and is outranked by nothing: every
+ * layer here states a window for the same conversation, and a turn cannot be
+ * given more than the smallest of them. For a local endpoint the engine computes
+ * the window as `min(configured, served)` outright, so a setting above what the
+ * endpoint serves is not honoured -- it is the setting that gets clamped down.
+ * Reporting any single layer on its own can therefore claim a ceiling no turn is
+ * given: that is how a record saying 128000 sat beside a daemon serving 4096, and
+ * how a turn that died at 4096 was drawn as a quarter of a window it never had.
  *
- * @param candidates the ceilings the caller could find, highest priority first
+ * The agent's recorded value is the engine's own resolution of the catalog entry,
+ * frozen when the agent was created or its model last changed; nothing refreshes
+ * it when the endpoint later serves a different window. The catalog entry is
+ * re-read from the engine and does report the window a resident model is served
+ * with. Taking the tighter of the two is what makes a page agree with the failure
+ * a turn reports, whichever of them has gone stale.
+ *
+ * A layer holding no window -- absent, `null`, a string, a zero -- states nothing
+ * and is passed over. If no layer states anything the answer is `null` with
+ * source `"none"`, and never a number made up to fill the gap.
+ *
+ * @param candidates the ceilings the caller could find
  * @returns the ceiling and the layer that supplied it
  */
 export function resolveContextLimit(
@@ -139,14 +175,23 @@ export function resolveContextLimit(
   // has no layers, which resolves to "no ceiling" like an empty object does.
   const supplied = asRecord(candidates);
 
+  // Ties keep the earlier layer's label: the conversation's own setting is the
+  // most specific statement, and the catalog was read from the engine for this
+  // answer while the agent record is a copy of an earlier resolution of it.
+  let tightest: { limit: number; source: ContextLimitSource } | null = null;
+
   for (const layer of LAYERS) {
     const window = usableContextWindow(supplied?.[layer.key]);
-    if (window !== null) {
-      return { limit: window, source: layer.source };
+    if (window === null) {
+      continue;
+    }
+
+    if (tightest === null || window < tightest.limit) {
+      tightest = { limit: window, source: layer.source };
     }
   }
 
-  return { limit: null, source: "none" };
+  return tightest ?? { limit: null, source: "none" };
 }
 
 /** A finite non-negative count, or `null`; strings and `null` are not counts. */

@@ -124,8 +124,8 @@ const FALLBACK_TABLE: ReadonlyArray<{
       agentConfig: 400_000,
       modelCatalog: 200_000,
     },
-    limit: 500_000,
-    source: "conversation-override",
+    limit: 200_000,
+    source: "model-catalog",
   },
 ];
 
@@ -138,11 +138,67 @@ describe("the ceiling and where it came from", () => {
     expect(view.source).toBe(source);
   });
 
-  it("prefers the highest layer that has a usable value, whatever the order of the rest", () => {
+  it("takes the tightest window any layer states, whatever the order of the rest", () => {
+    // No layer outranks another: the engine serves the smallest window it was
+    // told. A page that reported any one layer's number on its own could claim a
+    // ceiling no turn is given.
     expect(resolveContextLimit({ agentConfig: 400_000, modelCatalog: 1_000_000 })).toEqual({
       limit: 400_000,
       source: "agent-config",
     });
+    expect(resolveContextLimit({ agentConfig: 1_000_000, modelCatalog: 400_000 })).toEqual({
+      limit: 400_000,
+      source: "model-catalog",
+    });
+
+    // The conversation's own setting is one of the windows, not an override of
+    // them: the engine clamps it by the served window like any other setting.
+    expect(
+      resolveContextLimit({
+        conversationOverride: 200_000,
+        agentConfig: 400_000,
+        modelCatalog: 1_000_000,
+      }),
+    ).toEqual({ limit: 200_000, source: "conversation-override" });
+    expect(
+      resolveContextLimit({
+        conversationOverride: 500_000,
+        agentConfig: 400_000,
+        modelCatalog: 200_000,
+      }),
+    ).toEqual({ limit: 200_000, source: "model-catalog" });
+  });
+
+  it("reports no ceiling when the answer names no honest number", () => {
+    // The engine's own copy is a resolution, not a declaration, so a record that
+    // states an unusable value leaves this conversation with nothing to divide
+    // by. The page then prints the absolute figure and no ratio. A denominator
+    // invented here -- the engine's 128000 fallback, the sum of the parts, the
+    // model's architectural window -- would be a figure no layer stated.
+    const silent = deriveContextView({ contextTokens: 33_167 }, { agentConfig: 0 });
+
+    expect(silent.limit).toBeNull();
+    expect(silent.source).toBe("none");
+    expect(silent.percentage).toBeNull();
+    // Absence, not a share of zero: a page that divided by nothing would print 0%
+    // and read as "empty" rather than "unknown".
+    expect(silent.percentage).not.toBe(0);
+  });
+
+  it("does not report a served window's stale copy as the ceiling", () => {
+    // The reproduced disagreement: the agent was created while the daemon served
+    // 128000, the engine copied that into the agent record, and the endpoint now
+    // serves 4096 -- so every turn dies at 4096. The catalog entry is re-read and
+    // says 4096; the record still says 128000. Reporting 128000 would claim a
+    // ceiling the engine is not serving, and would draw every exceeded turn as a
+    // small share of a window that turn never had.
+    const candidates = { agentConfig: 128_000, modelCatalog: 4_096 };
+
+    expect(resolveContextLimit(candidates)).toEqual({ limit: 4_096, source: "model-catalog" });
+
+    const view = deriveContextView({ contextTokens: 4_096 }, candidates);
+    expect(view.limit).toBe(4_096);
+    expect(view.percentage).toBeCloseTo(100, 6);
   });
 
   it("treats a 128k window as an ordinary ceiling, with a ratio", () => {

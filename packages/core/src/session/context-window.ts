@@ -181,12 +181,15 @@ export function conversationWindowOfStart(payload: unknown): ContextWindowReadin
 }
 
 /**
- * The writes one `runtime_start` payload calls for, highest-priority layer first.
+ * The writes one `runtime_start` payload calls for, most specific layer first.
  *
- * The order is the resolver's order, so a caller can file them in sequence and a
- * later layer never overwrites a higher-priority one that already answered. A
- * layer that stated no window contributes nothing at all: an absent key is not
- * an instruction to clear what an earlier answer put there.
+ * Each write lands in its own slot, so the order here is a reading aid rather
+ * than a rank: the resolver decides what to do with the slots, and it keeps this
+ * answer's agent layer distinct from the catalog layer rather than merging them,
+ * because the engine resolves that field itself from the catalog entry and
+ * freezes the result at agent creation. A layer that stated no window contributes
+ * nothing at all: an absent key is not an instruction to clear what an earlier
+ * answer put there.
  *
  * @param payload the answer's payload, untrusted
  * @returns the writes, frozen; empty when the answer names no window
