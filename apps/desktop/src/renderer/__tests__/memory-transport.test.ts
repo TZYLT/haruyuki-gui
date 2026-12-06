@@ -22,6 +22,7 @@ import {
 import { NOT_CONFIRMED_TEXT } from "../../main/runtime/memory-ipc-writes.js";
 import {
   createMemoryTransport,
+  MEMORY_LIFECYCLE_TRANSPORT_OPERATIONS,
   MEMORY_TRANSPORT_CHANNEL,
   MEMORY_TRANSPORT_FAILURE_CODES,
   MEMORY_TRANSPORT_OPERATIONS,
@@ -92,7 +93,12 @@ const REFUSALS = [
 describe("createMemoryTransport", () => {
   it("pins its channel, operation vocabulary and failure table to the main route", () => {
     expect(MEMORY_TRANSPORT_CHANNEL).toBe(MEMORY_IPC_CHANNEL);
-    expect(MEMORY_TRANSPORT_OPERATIONS).toEqual(MEMORY_OPERATIONS);
+    // The transport states the two halves separately; the route answers their
+    // union. Comparing the union keeps this a full pin: a verb added to either
+    // half without the other side is a failure here, not a silent gap.
+    expect([...MEMORY_TRANSPORT_OPERATIONS, ...MEMORY_LIFECYCLE_TRANSPORT_OPERATIONS]).toEqual(
+      MEMORY_OPERATIONS,
+    );
     expect(MEMORY_TRANSPORT_FAILURE_CODES).toEqual(MEMORY_FAILURE_CODES);
   });
 

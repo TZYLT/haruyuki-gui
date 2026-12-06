@@ -63,6 +63,9 @@ describe("memory and topic channels", () => {
   });
 
   it("declares every operation the memory route answers", () => {
+    // The file tree's six and the store lifecycle's nine, in the order the route
+    // composes them: a branch added on one side without the other is a payload
+    // the other surface cannot name.
     expect(MEMORY_RUN_OPERATIONS).toEqual([
       "list",
       "read",
@@ -70,6 +73,15 @@ describe("memory and topic channels", () => {
       "delete",
       "history",
       "file-at-ref",
+      "enable",
+      "disable",
+      "sync",
+      "plan-reset",
+      "reset",
+      "remote-status",
+      "remote-set",
+      "remote-unset",
+      "remote-push",
     ]);
   });
 
@@ -96,6 +108,10 @@ describe("memory and topic channels", () => {
       "unreadable-answer",
       "transport-failed",
       "stale",
+      "unsupported",
+      "backup-failed",
+      "backup-unreadable",
+      "target-changed",
     ]);
     expect(TOPIC_RUN_FAILURE_CODES).toEqual([
       "invalid-request",
