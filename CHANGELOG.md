@@ -68,6 +68,18 @@ autostart status` and the settings switch now quote the scheduled task's own
   same-named task running another launcher still says so while also naming the
   account and period it was found with.
 
+- **The dream record is read and written from the conversation.** A bare
+  `/dream config` reads this agent's resolved dream settings -- the switch,
+  permission mode, idle windows, silence requirement, pressure threshold, budget
+  factor, per-run and per-day caps, time limit, tier switches, automatic trigger
+  and over-budget allowance -- and prints every value the engine answered with. A
+  word that names a setting and a value writes that one value into this agent's
+  layer, reads the record again and prints what the engine now holds; a read-back
+  that disagrees is reported as a disagreement, and a write whose read did not
+  answer says it was written but not read back. An unknown setting, an empty patch
+  and an out-of-bounds value are refused before anything is sent. The word no
+  longer claims to open a settings section, because there is none to open.
+
 ### Added
 
 - **Desktop autostart switch.** Settings offers a per-home autostart switch for
