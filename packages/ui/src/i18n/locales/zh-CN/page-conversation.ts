@@ -30,6 +30,7 @@ export const pageConversation = {
   "page.conversation.model.effortHigh": "高",
   "page.conversation.model.effortXhigh": "很高",
   "page.conversation.model.effortMax": "最高",
+  "page.conversation.model.keptEngine": "引擎报告的是 {model}，思考强度为 {effort}。",
   "page.conversation.files.attach": "添加附件",
   "page.conversation.files.attachments": "附件",
   "page.conversation.files.remove": "移除",

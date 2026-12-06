@@ -32,6 +32,24 @@ function selectionOf(
   };
 }
 
+/**
+ * Whether one engine reading names the selection a reader asked for.
+ *
+ * The effort half is only compared when the selection stated one: a catalogue row
+ * that fixes its own effort is written by variant id, and the engine's reading of
+ * that row may report the effort as the model's default. Comparing an effort the
+ * write never named would call an honoured write a disagreement.
+ *
+ * @param reading what the engine says is in force
+ * @param selection what the reader asked for
+ * @returns whether the two name the same model and effort
+ */
+function agrees(reading: ConversationModel, selection: ModelSelection): boolean {
+  if (reading.handle !== selection.model_handle) return false;
+
+  return selection.reasoning_effort === undefined || reading.effort === selection.reasoning_effort;
+}
+
 export function ConversationModelPicker({ model, legacy, locked, request }: Props): ReactElement {
   const t = useT();
   const id = useId();
@@ -46,6 +64,13 @@ export function ConversationModelPicker({ model, legacy, locked, request }: Prop
   const [readError, setReadError] = useState<string | null>(null);
   const [readRevision, setReadRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  // The engine's answer to a write that did not name the reader's pick, kept
+  // with the selection it answered so a later reading can decide whether it is
+  // still true. A plain string could not tell the two apart.
+  const [kept, setKept] = useState<{
+    readonly selection: ModelSelection;
+    readonly value: ConversationModel;
+  } | null>(null);
   const listTicket = useRef(0);
   // Which piece of knowledge is newest: every read and every write's answer
   // takes the next number, so an answer that began earlier can be recognised as
@@ -75,6 +100,16 @@ export function ConversationModelPicker({ model, legacy, locked, request }: Prop
           setHandle(reply.value.handle ?? "");
           setEffort(reply.value.effort);
         }
+        // A disagreement belongs to the answer that stated it. A newer reading
+        // that names the reader's pick retires it; one that still names something
+        // else keeps the sentence, now carrying the newest engine values.
+        setKept((current) => {
+          if (current === null) return null;
+
+          return agrees(reply.value, current.selection)
+            ? null
+            : { selection: current.selection, value: reply.value };
+        });
       });
     };
     refresh();
@@ -169,6 +204,7 @@ export function ConversationModelPicker({ model, legacy, locked, request }: Prop
     const submittedRequest = activeRequest.current;
     setPending(true);
     setError(null);
+    setKept(null);
     try {
       const reply = await model.write(selected);
       // The answer describes the engine after the write. Any reading that began
@@ -180,8 +216,8 @@ export function ConversationModelPicker({ model, legacy, locked, request }: Prop
         return;
       }
       setCurrent(reply.value);
-      if (reply.value.handle !== handle || (effort !== null && reply.value.effort !== effort)) {
-        setError(t("page.conversation.model.kept"));
+      if (!agrees(reply.value, selected)) {
+        setKept({ selection: selected, value: reply.value });
         return;
       }
       activeRequest.current = null;
@@ -192,6 +228,19 @@ export function ConversationModelPicker({ model, legacy, locked, request }: Prop
       setPending(false);
     }
   };
+
+  // What a genuine disagreement says: the model the engine reported, and the
+  // effort, when its answer carried a handle. An answer that named no model has
+  // no value to state, so the generic sentence stays rather than inventing one.
+  const keptMessage =
+    kept === null
+      ? null
+      : kept.value.handle === null
+        ? t("page.conversation.model.kept")
+        : t("page.conversation.model.keptEngine", {
+            model: kept.value.handle,
+            effort: effortName(kept.value.effort),
+          });
 
   const currentLabel =
     current?.handle === null || current?.handle === undefined
@@ -245,6 +294,7 @@ export function ConversationModelPicker({ model, legacy, locked, request }: Prop
             </div>
           )}
           {error === null ? null : <p role="alert">{error}</p>}
+          {keptMessage === null ? null : <p role="alert">{keptMessage}</p>}
           {catalogue === null ? (
             error === null ? (
               <p role="status">{t("common.state.loading")}</p>

@@ -13,9 +13,9 @@
  *
  * - the trigger reads the engine, not the picker's own draft, so a model picked
  *   in one mount is still there when the page is mounted again;
- * - a panel opened before the reading lands still shows the engine's selection;
- * - a late answer cannot paint over a newer fact: neither a reading for an
- *   earlier mount nor one that began before the write answered it.
+ * - a late answer to a read for an earlier mount cannot paint the current one;
+ * - a disagreement message belongs to one read generation: a successful newer
+ *   read clears a leftover, while a genuine mismatch names the engine's value.
  */
 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -91,6 +91,9 @@ const ALPHA = option("alpha-low", "provider/alpha", "Alpha", "low");
 
 /** The second model the engine offers, at its fixed effort. */
 const BETA = option("beta-high", "provider/beta", "Beta", "high");
+
+/** The third model, which the engine may report without the catalogue listing it. */
+const THIRD = option("third-max", "provider/third", "Third", "max");
 
 /** What the engine holds, as a reading returns it. */
 function reading(handle: string | null, effort: ModelEffort | null): ConversationModel {
@@ -304,5 +307,71 @@ describe("the composer's model control shows what the engine holds", () => {
 
     expect(after.textContent).toContain(BETA.handle);
     expect(after.textContent).not.toContain(ALPHA.handle);
+  });
+});
+
+describe("a disagreement between the pick and the engine's reading", () => {
+  it("clears a leftover disagreement once a newer reading holds the pick", async () => {
+    // The write's answer names the model the engine still held, so the control
+    // says the two disagree. A later reading reports the pick in force; the
+    // sentence is now a leftover about an engine state that has passed and must
+    // not stay on screen.
+    const listeners = new Set<() => void>();
+    let held = reading(ALPHA.handle, ALPHA.effort);
+    const model: ConversationModelTransport = {
+      read: async () => ({ ok: true, value: held }),
+      list: async () => ({ ok: true, value: [ALPHA, BETA] }),
+      write: async () => ({ ok: true, value: reading(ALPHA.handle, ALPHA.effort) }),
+      subscribe: (listener) => {
+        listeners.add(listener);
+
+        return () => listeners.delete(listener);
+      },
+      isWriting: () => false,
+    };
+
+    mount(model);
+
+    const trigger = await screen.findByTitle("Model & reasoning");
+
+    await waitFor(() => expect(trigger.textContent).toContain(ALPHA.handle));
+
+    await pick(BETA);
+
+    expect(await screen.findByRole("alert")).toBeDefined();
+
+    held = reading(BETA.handle, BETA.effort);
+    act(() => {
+      for (const listener of listeners) listener();
+    });
+
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(trigger.textContent).toContain(BETA.label);
+  });
+
+  it("names the model the engine really holds when its answer disagrees", async () => {
+    // The engine answered the write with a model the pick did not name. The
+    // sentence has to say which model that is; a generic warning leaves the
+    // reader unable to tell what is in force.
+    const model: ConversationModelTransport = {
+      read: async () => ({ ok: true, value: reading(ALPHA.handle, ALPHA.effort) }),
+      list: async () => ({ ok: true, value: [ALPHA, BETA] }),
+      write: async () => ({ ok: true, value: reading(THIRD.handle, THIRD.effort) }),
+      subscribe: () => () => undefined,
+      isWriting: () => false,
+    };
+
+    mount(model);
+
+    const trigger = await screen.findByTitle("Model & reasoning");
+
+    await waitFor(() => expect(trigger.textContent).toContain(ALPHA.handle));
+
+    await pick(BETA);
+
+    const message = await screen.findByRole("alert");
+
+    expect(message.textContent).toContain(THIRD.handle);
+    expect(message.textContent).toContain("Maximum");
   });
 });

@@ -31,6 +31,7 @@ export const pageConversation = {
   "page.conversation.model.effortHigh": "High",
   "page.conversation.model.effortXhigh": "Extra high",
   "page.conversation.model.effortMax": "Maximum",
+  "page.conversation.model.keptEngine": "The engine reports {model} at {effort}.",
   "page.conversation.files.attach": "Attach a file",
   "page.conversation.files.attachments": "Attachments",
   "page.conversation.files.remove": "Remove",
