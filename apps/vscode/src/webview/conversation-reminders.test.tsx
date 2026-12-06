@@ -316,26 +316,86 @@ describe("readConversationRemindersAnswer", () => {
       error: null,
     };
 
+    // Every draw carries the switch as well as the blocks: the panel's control is
+    // painted from this load, so a draw that omitted the switch would leave the
+    // control guessing. `known` is true here because an answer with no `known`
+    // member is the store answering -- the old wire shape, read as stated.
     expect(readConversationRemindersAnswer({ ...base, enabled: false }, pair, "ask-1")).toEqual({
       kind: "disabled",
       reminders: [],
+      show: false,
+      known: true,
     });
     expect(readConversationRemindersAnswer({ ...base, enabled: true }, pair, "ask-1")).toEqual({
       kind: "reading",
       reminders: [{ messageId: "m-1", text: "context" }],
+      show: true,
+      known: true,
     });
     expect(
       readConversationRemindersAnswer({ ...base, enabled: true, reminders: [] }, pair, "ask-1"),
-    ).toEqual({ kind: "empty", reminders: [] });
+    ).toEqual({ kind: "empty", reminders: [], show: true, known: true });
     expect(
       readConversationRemindersAnswer({ ...base, enabled: true, error: "refused" }, pair, "ask-1"),
-    ).toEqual({ kind: "failed", reminders: [] });
+    ).toEqual({ kind: "failed", reminders: [], show: true, known: true });
     expect(
       readConversationRemindersAnswer(
         { ...base, enabled: true, conversationId: "conversation-b" },
         pair,
         "ask-1",
       ),
-    ).toEqual({ kind: "dropped", reminders: [] });
+    ).toEqual({ kind: "dropped", reminders: [], show: true, known: true });
+  });
+
+  it("reads the store-answered answer as a stated switch, in both directions", () => {
+    // The wire rule: `known` is OMITTED when the store answered, and present as
+    // `false` only when the drawn value is the build's default. Absent and
+    // `known: true` are not two spellings of the same answer -- the host never
+    // sends the second, and reading it as the default would make every stored
+    // "off" claim to be a default.
+    const base = {
+      kind: CONVERSATION_REMINDERS_ANSWER_KIND,
+      requestId: "ask-1",
+      agentId: "agent-a",
+      conversationId: "conversation-a",
+      reminders: [],
+      error: null,
+    };
+
+    // Omitted: the store answered.
+    const stated = readConversationRemindersAnswer({ ...base, enabled: false }, pair, "ask-1");
+
+    expect(stated?.show).toBe(false);
+    expect(stated?.known).toBe(true);
+
+    // Present as `false`: nothing was ever stored, so this is the default.
+    const defaulted = readConversationRemindersAnswer(
+      { ...base, enabled: false, known: false },
+      pair,
+      "ask-1",
+    );
+
+    expect(defaulted?.show).toBe(false);
+    expect(defaulted?.known).toBe(false);
+  });
+
+  it("refuses an answer that names no switch rather than reading it as off", () => {
+    // A body with no boolean `enabled` states nothing about the switch, and `false`
+    // is a claim. The reader refuses it, so the panel keeps drawing no control
+    // rather than one pinned at a value the host never sent.
+    expect(
+      readConversationRemindersAnswer(
+        {
+          kind: CONVERSATION_REMINDERS_ANSWER_KIND,
+          requestId: "ask-1",
+          agentId: "agent-a",
+          conversationId: "conversation-a",
+          reminders: [],
+          error: null,
+        },
+        pair,
+        "ask-1",
+      ),
+    ).toBeNull();
   });
 });
