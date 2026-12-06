@@ -121,29 +121,25 @@ const EMBEDDING_CHILDREN: readonly ConversationCommandNode[] = [
  * The words below `/recall`, which `/memory recall` mirrors.
  *
  * Each word acts on what the terminal's same word acts on, and the terminal's
- * `/recall` is the *passive* recall family: `status`, `on`, `off`, `config` and
- * `now` read or write the lexical settings record a real turn consults
- * (`recall_settings_get` / `recall_settings_set` / `recall_now`). The vector
+ * `/recall` is the *passive* recall family: `status`, `on`, `off`, `build`,
+ * `config` and `now` read or write the lexical record a real turn consults
+ * (`recall_settings_get` / `recall_settings_set` / `recall_now`), or rebuild the
+ * transcript index that record's search reads (`recall_build`). The vector
  * index's own switch, status and build are a different family — they live under
  * `/recall embedding`, whose words are not wired here.
  *
- * `build` is the one word this build cannot run: the engine answers a
- * `recall_build` request and the contract declares it, but this build wires no
- * action for that capability, so nothing can be sent. It is declared and barred
- * rather than left out, so a reader learns the reason instead of a silence.
+ * `build` is the lexical corpus, not the vector index: one sidecar per
+ * conversation, keyed by transcript, which is why the description names the
+ * corpus rather than saying "the index". Its argument window is empty: the pass
+ * is whole-store by design, so no flag selects a subset.
  */
 const RECALL_CHILDREN: readonly ConversationCommandNode[] = [
   command("status", "The passive recall switch and its tuning values"),
   command("on", "Switch passive recall on, which also clears the breaker"),
   command("off", "Switch passive recall off"),
-  command(
-    "build",
-    "Build the transcript index (settings.buildRecallCorpus is declared, not wired here)",
-    {
-      positionals: { maximum: 0 },
-      barrier: "not-wired",
-    },
-  ),
+  command("build", "Rebuild the transcript index passive search reads (not the vector index)", {
+    positionals: { maximum: 0 },
+  }),
   command("now", "Dry-run a search and show the passages a turn would inject", {
     usage: "<query>",
     textArg: true,

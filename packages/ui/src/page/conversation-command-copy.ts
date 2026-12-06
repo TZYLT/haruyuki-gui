@@ -85,7 +85,7 @@ const COMMAND_DETAIL_ZH = {
   "memory recall status": "被动召回的开关与调优值",
   "memory recall on": "开启被动召回，并清除熔断标记",
   "memory recall off": "关闭被动召回",
-  "memory recall build": "构建对话记录索引（契约已声明 settings.buildRecallCorpus，本构建未接线）",
+  "memory recall build": "重建被动检索读取的对话记录索引（不是向量索引构建）",
   "memory recall now": "试运行一次检索，显示真实回合会注入的段落",
   "memory recall config":
     "调优项：timeout、dedup、limit、excerpt、chars、ratio、diversity、display（weight 与 depth 属向量侧）",
@@ -109,7 +109,7 @@ const COMMAND_DETAIL_ZH = {
   "recall status": "被动召回的开关与调优值",
   "recall on": "开启被动召回，并清除熔断标记",
   "recall off": "关闭被动召回",
-  "recall build": "构建对话记录索引（契约已声明 settings.buildRecallCorpus，本构建未接线）",
+  "recall build": "重建被动检索读取的对话记录索引（不是向量索引构建）",
   "recall now": "试运行一次检索，显示真实回合会注入的段落",
   "recall config":
     "调优项：timeout、dedup、limit、excerpt、chars、ratio、diversity、display（weight 与 depth 属向量侧）",
@@ -223,8 +223,7 @@ const COMMAND_DETAIL_EN: Readonly<Record<ConversationCommandCopyPath, string>> =
   "memory recall status": "The passive recall switch and its tuning values",
   "memory recall on": "Switch passive recall on, which also clears the breaker",
   "memory recall off": "Switch passive recall off",
-  "memory recall build":
-    "Build the transcript index (settings.buildRecallCorpus is declared, not wired here)",
+  "memory recall build": "Rebuild the transcript index passive search reads (not the vector index)",
   "memory recall now": "Dry-run a search and show the passages a turn would inject",
   "memory recall config":
     "Tuning keys: timeout, dedup, limit, excerpt, chars, ratio, diversity, display (weight and depth are vector-owned)",
@@ -249,8 +248,7 @@ const COMMAND_DETAIL_EN: Readonly<Record<ConversationCommandCopyPath, string>> =
   "recall status": "The passive recall switch and its tuning values",
   "recall on": "Switch passive recall on, which also clears the breaker",
   "recall off": "Switch passive recall off",
-  "recall build":
-    "Build the transcript index (settings.buildRecallCorpus is declared, not wired here)",
+  "recall build": "Rebuild the transcript index passive search reads (not the vector index)",
   "recall now": "Dry-run a search and show the passages a turn would inject",
   "recall config":
     "Tuning keys: timeout, dedup, limit, excerpt, chars, ratio, diversity, display (weight and depth are vector-owned)",
@@ -385,7 +383,6 @@ const COMMAND_BARRIERS: Readonly<
   "memory remote": "not-wired",
   "memory palace": "not-wired",
   "memory config": "not-wired",
-  "memory recall build": "not-wired",
   "memory recall embedding": "not-wired",
   "memory recall embedding on": "not-wired",
   "memory recall embedding off": "not-wired",
@@ -396,7 +393,6 @@ const COMMAND_BARRIERS: Readonly<
   "memory recall embedding config": "not-wired",
   "memory recall embedding device": "not-wired",
   search: "not-wired",
-  "recall build": "not-wired",
   "recall embedding": "not-wired",
   "recall embedding on": "not-wired",
   "recall embedding off": "not-wired",

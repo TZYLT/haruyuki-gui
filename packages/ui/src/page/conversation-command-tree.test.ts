@@ -799,17 +799,23 @@ describe("the recall family", () => {
     }
   });
 
-  it("bars the transcript-index build, which has no contract row", () => {
-    // The engine answers a `recall_build` request, but the frozen contract has no
-    // capability row for it, so nothing can be sent from this build.
-    for (const path of ["recall build", "memory recall build", "recall build --cancel"]) {
-      const word = path.endsWith("--cancel") ? path.replace(" --cancel", "") : path;
+  it("runs the transcript-index build, refusing only its argument window", () => {
+    // The lexical corpus build is wired, so a bare word reaches the command arm;
+    // the pass is whole-store by design, so a flag is a usage refusal there.
+    for (const path of ["recall build", "memory recall build"]) {
       expect(readConversationCommand(`/${path}`, NOTHING), path).toEqual({
-        kind: "unavailable",
-        path: word,
-        reason: COMMAND_UNAVAILABLE_REASONS.notWired,
+        kind: "command",
+        path,
+        args: [],
+        rawArgs: "",
       });
     }
+
+    expect(readConversationCommand("/recall build --cancel", NOTHING)).toEqual({
+      kind: "invalid",
+      path: "recall build",
+      usage: "/recall build",
+    });
   });
 
   it("still bars the vector-recall words this build has no action for", () => {
@@ -945,9 +951,7 @@ describe("the help surface", () => {
       "memory remote",
       "memory palace",
       "memory config",
-      "recall build",
       "recall embedding",
-      "memory recall build",
       "memory recall embedding",
     ]) {
       expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
@@ -957,12 +961,14 @@ describe("the help surface", () => {
       "recall status",
       "recall on",
       "recall off",
+      "recall build",
       "recall now",
       "recall config",
       "memory recall",
       "memory recall status",
       "memory recall on",
       "memory recall off",
+      "memory recall build",
       "memory recall now",
       "memory recall config",
     ]) {
