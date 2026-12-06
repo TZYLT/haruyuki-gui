@@ -13,6 +13,15 @@
  *   The cost is that a multi-line paragraph needs a modifier key; the benefit is
  *   that the ordinary case -- type one line, send -- is one keystroke.
  *
+ * Why `Enter` never accepts a candidate
+ *   It is the send key first. The candidate list can be open for a draft the
+ *   reader is about to send -- a bare command one letter short, a line that
+ *   already carries an argument whose next word happens to prefix a child -- and
+ *   an Enter that rewrote that line instead of sending it was the list taking a
+ *   keystroke the reader had aimed at the conversation. Accepting a row is a
+ *   different intent and has its own keys: Tab, a click, and the arrow keys that
+ *   move the highlight before either. `Shift+Enter` keeps the line break.
+ *
  * Why composition is tracked
  *   An IME composes a candidate before it commits characters, and the `Enter`
  *   that picks a candidate arrives as an ordinary keydown. Sending on it would
@@ -134,24 +143,18 @@ interface AcceptedCandidate {
  *
  * The replacement is a range, not a prefix: only the word the caret is being
  * typed into is written over, and the rest of the line -- arguments already
- * settled, text the reader parked after the caret -- survives. A Tab or a click
- * asks for the separating space; Enter does not, which is what makes "fill, then
- * Enter" two keystrokes rather than three. The space is skipped when the text
- * already continues with whitespace, so a caret parked mid-line cannot gain a
- * second one.
+ * settled, text the reader parked after the caret -- survives. Accepting a row
+ * asks for the separating space, which is what opens the next level; the space
+ * is skipped when the text already continues with whitespace, so a caret parked
+ * mid-line cannot gain a second one.
  *
  * @param text the draft as typed
  * @param candidate the row being accepted
- * @param separator whether to append the separating space
  * @returns the new draft and the caret offset inside it
  */
-function acceptCandidate(
-  text: string,
-  candidate: ConversationCommandCandidate,
-  separator: boolean,
-): AcceptedCandidate {
+function acceptCandidate(text: string, candidate: ConversationCommandCandidate): AcceptedCandidate {
   const tail = text.slice(candidate.replaceEnd);
-  const space = separator && !/^\s/.test(tail) ? " " : "";
+  const space = /^\s/.test(tail) ? "" : " ";
   const inserted = `${candidate.insertText}${space}`;
 
   return {
@@ -589,17 +592,16 @@ export function Composer(props: ComposerProps): ReactElement {
    * Accept a row.
    *
    * The row is written over its own replacement range and the rest of the draft
-   * is kept. Tab and a click add the separating space that opens the next level;
-   * Enter does not, so the next Enter can run the word. When the text would not
-   * change -- the row is already typed -- only the caret moves, which is what
-   * keeps "fill, then Enter" from becoming a no-op rewrite.
+   * is kept. Accepting adds the separating space that opens the next level, so
+   * the reader can keep typing the argument the row began. When the text would
+   * not change -- the row is already typed -- only the caret moves, which keeps
+   * a second Tab from rewriting the word it already wrote.
    *
    * @param candidate the row to accept
-   * @param separator whether to append the separating space
    */
   const accept = useCallback(
-    (candidate: ConversationCommandCandidate, separator: boolean): void => {
-      const accepted = acceptCandidate(text, candidate, separator);
+    (candidate: ConversationCommandCandidate): void => {
+      const accepted = acceptCandidate(text, candidate);
 
       setBoostedFor(null);
       setActiveIndex(0);
@@ -642,12 +644,12 @@ export function Composer(props: ComposerProps): ReactElement {
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     if (locked) return;
 
-    // A candidate picker's Enter is not a send. Both spellings of "composing"
-    // are checked: the property is not present on every build, and the legacy
-    // keyCode reports the same state for engines that never set it. This guard
-    // runs before the menu's own keys: an IME's arrow keys move its candidate
-    // window, and moving our highlight instead would make the composition feel
-    // possessed.
+    // An IME's Enter picks a candidate and is not a send. Both spellings of
+    // "composing" are checked: the property is not present on every build, and
+    // the legacy keyCode reports the same state for engines that never set it.
+    // This guard runs before the menu's own keys: an IME's arrow keys move its
+    // candidate window, and moving our highlight instead would make the
+    // composition feel possessed.
     if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
 
     if (openMenu) {
@@ -678,21 +680,14 @@ export function Composer(props: ComposerProps): ReactElement {
         // Tab fills the word and the separating space, which is what opens the
         // next level; the list reopens on whatever the table says next.
         event.preventDefault();
-        accept(candidate, true);
+        accept(candidate);
 
         return;
       }
 
-      if (event.key === "Enter" && !event.shiftKey && candidate !== undefined && !candidate.exact) {
-        // Enter first completes the unfinished word -- without the separator, so
-        // the next Enter sees a complete word and can run it. A word that is
-        // already complete falls through to the submit below, which is the
-        // two-step the interaction spec asks for.
-        event.preventDefault();
-        accept(candidate, false);
-
-        return;
-      }
+      // Deliberately no Enter branch: the send key sends, whatever the list is
+      // showing. Accepting a row is Tab's job (and the pointer's), so a draft
+      // this list would have rewritten still reaches the page as typed.
     }
 
     if (event.key !== "Enter") return;
@@ -854,7 +849,7 @@ export function Composer(props: ComposerProps): ReactElement {
 
             if (candidate === undefined) return;
 
-            accept(candidate, true);
+            accept(candidate);
           }}
           onActivate={setActiveIndex}
           reasonText={reasonText}

@@ -195,10 +195,10 @@ export function SlashCommandMenu(props: SlashCommandMenuProps): ReactElement {
   }, []);
 
   // The list scrolls once it has more rows than fit, and the highlight can walk
-  // past the edge. Scrolling only after the fact would leave the row Enter is
-  // about to pick out of sight, so the highlighted row is kept in view whenever
-  // the highlight or the rows change. `scrollIntoView` is probed because the
-  // test DOM does not implement it.
+  // past the edge. Scrolling only after the fact would leave the row Tab is
+  // about to accept out of sight, so the highlighted row is kept in view
+  // whenever the highlight or the rows change. `scrollIntoView` is probed
+  // because the test DOM does not implement it.
   useEffect(() => {
     const active_ = list.current?.querySelector<HTMLElement>('[data-active="true"]');
 

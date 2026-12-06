@@ -126,19 +126,21 @@ describe("Composer candidate insertion", () => {
     expect(document.activeElement).toBe(input());
   });
 
-  it("fills without the separator on Enter and keeps text after the caret", () => {
+  it("submits on Enter and keeps text after the caret", () => {
     const onChange = vi.fn();
     const onSend = vi.fn();
 
     show({ value: "/compa rest", onChange, onSend });
 
     // The caret sits at the end of the word being typed, with another token
-    // parked after it. Enter fills the word, not the line, and the token survives.
+    // parked after it. Enter is the send key even so: the word is not completed,
+    // and the line reaches the page exactly as typed.
     setCaret(input(), 6);
     press("Enter");
 
-    expect(onChange).toHaveBeenCalledWith("/compact rest");
-    expect(onSend).not.toHaveBeenCalled();
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input().value).toBe("/compa rest");
   });
 
   it("keeps text after the token and places the caret after the word", () => {
@@ -203,7 +205,7 @@ describe("Composer candidate insertion", () => {
  * The flat table this composer grew up on had one level: every row replaced the
  * command word and nothing followed it. The tree adds declared children and flag
  * windows, and these cases pin the two things a list cannot guess: which token an
- * accept rewrites, and when Enter runs instead of filling.
+ * accept rewrites, and that Enter sends the line instead of filling it.
  */
 describe("Composer command tree", () => {
   it("opens the next level after a finished word and fills it with a space", () => {
@@ -248,8 +250,8 @@ describe("Composer command tree", () => {
 
     show({ value: "/context limit --override", onChange, onSend });
 
-    // The token already spells the only candidate, so Enter has nothing to fill
-    // and falls through to the submit path.
+    // The token already spells the only candidate; the list is open on it, and
+    // Enter still sends the line rather than re-writing a word it already holds.
     expect(menu()).not.toBeNull();
 
     press("Enter");

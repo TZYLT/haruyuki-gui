@@ -346,25 +346,34 @@ describe("Composer command completion", () => {
     expect(highlighted()).toBe("topic");
   });
 
-  it("picks the highlighted word on Enter without submitting", () => {
+  it("submits on Enter without writing the highlighted word", () => {
     const onSend = vi.fn();
     const onChange = vi.fn();
 
     show({ value: "/", onChange, onSend });
 
+    // The list is open on the full root list and the first row is highlighted.
+    // Enter is still the send key: the page reads `/` and answers with its own
+    // list opening, not with a word the reader never picked.
     press("Enter");
 
-    expect(onChange).toHaveBeenCalledWith("/agent");
-    expect(onSend).not.toHaveBeenCalled();
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input().value).toBe("/");
   });
 
-  it("submits on the Enter after the pick", () => {
+  it("submits on the Enter after Tab accepted a row", () => {
     const onSend = vi.fn();
+    const onChange = vi.fn();
+    const { rerender } = show({ value: "/hel", onChange, onSend });
 
-    // The pick wrote `/help` into the draft; the page hands it back, the list
+    press("Tab");
+
+    // The pick wrote `/help ` into the draft; the page hands it back, the list
     // has closed for that text, and the next Enter is an ordinary submit.
-    show({ value: "/help", onSend });
+    expect(onChange).toHaveBeenCalledWith("/help ");
 
+    rerender({ value: "/help " });
     press("Enter");
 
     expect(onSend).toHaveBeenCalledTimes(1);
@@ -425,7 +434,10 @@ describe("Composer command completion", () => {
 
     press("Enter");
 
-    expect(onChange).toHaveBeenCalledWith("/agent");
+    // The composition is over, so the same key is the send key again -- and it
+    // still does not write the highlighted row into the draft.
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("ignores the arrow keys while an IME is composing", () => {
@@ -539,14 +551,13 @@ describe("Composer command completion", () => {
 });
 
 /**
- * A finished command line is not a completion.
+ * A line the list would rewrite still reaches the page as typed.
  *
  * The failure these cases cover is the one a reader hits by writing a command
- * with an argument: the list stayed open, the highlighted row was the name
- * without the argument, and Enter wrote that row over the draft -- so the
- * argument vanished and the command ran with no argument instead of refusing it.
- * Every case below drives the keyboard, because the rewrite happened in a key
- * handler and a parser-level test would have kept passing.
+ * with an argument: the list stays open over the word being typed, and a key that
+ * rewrote the line would drop the argument before the page could refuse it. Every
+ * case below drives the keyboard, because what the box sends is decided in a key
+ * handler and a parser-level test would not see the difference.
  */
 describe("Composer command lines with arguments", () => {
   it.each(["/compact invalid-arg", "/comp foo", "/COMPACT x", "/Compact x"])(
@@ -616,24 +627,25 @@ describe("Composer command lines with arguments", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("fills the next level on Enter after a bare command and a space", () => {
+  it("submits on Enter after a bare command and a space", () => {
     const onSend = vi.fn();
     const onChange = vi.fn();
 
     // A trailing space moves the list to the next level: the word is finished and
-    // what follows it is a declared subcommand. Enter completes the highlighted
-    // one, which is the same two-step every unfinished word gets.
+    // what follows it is a declared subcommand. Enter still sends the line as it
+    // stands; the page decides that `/compact` is missing its argument.
     show({ value: "/compact ", onChange, onSend });
 
     expect(menu()).not.toBeNull();
 
     press("Enter");
 
-    expect(onChange).toHaveBeenCalledWith("/compact config");
-    expect(onSend).not.toHaveBeenCalled();
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input().value).toBe("/compact ");
   });
 
-  it("still completes a word that has no arguments yet", () => {
+  it("submits a word that has no arguments yet instead of completing it", () => {
     const onChange = vi.fn();
     const onSend = vi.fn();
 
@@ -643,9 +655,11 @@ describe("Composer command lines with arguments", () => {
 
     press("Enter");
 
-    // Unchanged behaviour for the case the list exists for.
-    expect(onChange).toHaveBeenCalledWith("/compact");
-    expect(onSend).not.toHaveBeenCalled();
+    // The list exists to offer the word, but Enter is not the key that takes it:
+    // the line goes to the page as typed.
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input().value).toBe("/compa");
   });
 
   it("does not open the /help list over a line with arguments", () => {
