@@ -190,9 +190,16 @@ export function dividersFor(
 /**
  * The topic that is still open at the end of the loaded page, if there is one.
  *
- * The newest block names a topic and nothing follows it: the conversation has
- * produced nothing since the marker was placed, which is exactly the state a
- * successful mark leaves behind. Its anchor is where the topic begins.
+ * What makes a topic current
+ *   Nothing has closed it. A block is closed when a later block exists to carry
+ *   the divider that its title names, so the open topic is the newest block with
+ *   a title and no block after it. The engine appends one **unnamed** block for
+ *   the conversation's own open edge, and that block says nothing about any
+ *   topic, so it must be skipped rather than treated as the answer: the newest
+ *   named block is the topic, whichever side of that edge it sits on.
+ *
+ *   A named block that does have a following block is not current -- it is
+ *   closed, and `dividersFor` already reports it.
  *
  * Why the anchor and not the boundary
  *   The block's `boundaryMessageId` is where its own content starts and the
@@ -204,27 +211,62 @@ export function dividersFor(
  *   A divider means the engine closed a topic. This one has only been opened, so
  *   it is reported separately and drawn as a different thing.
  *
+ * What "closed" means, and why it is read from the data rather than assumed
+ *   The index carries no explicit "this topic is finished" flag. The honest
+ *   signal is a following block whose position is on the page: later content
+ *   exists, so `dividersFor` draws that topic's divider and it is a past topic.
+ *   A candidate with no such follower -- the newest named block, or one followed
+ *   only by the unnamed edge -- has nothing after it and is still open.
+ *
  * @param blocks the engine's blocks, oldest first, as `topic_list` returned them
  * @param groups the page's groups, oldest first
- * @returns the open topic, or `null` when the newest block is unnamed or closed
+ * @returns the newest named topic that nothing has closed, or `null`
  */
 export function currentTopicFor(
   blocks: readonly TopicBoundary[],
   groups: readonly MessageGroup[],
 ): CurrentTopic | null {
-  const last = blocks[blocks.length - 1];
+  // The newest *named* block, not simply the newest block: the engine trails an
+  // unnamed block standing for the conversation's open edge, and reading that
+  // one would report "no current topic" in exactly the state a mark leaves
+  // behind -- a mark that succeeded and then drew nothing.
+  let candidate: TopicBoundary | undefined;
 
-  if (last === undefined) return null;
+  for (let position = blocks.length - 1; position >= 0; position -= 1) {
+    const block = blocks[position];
 
-  const title = last.title?.trim() ?? "";
+    if (block === undefined) continue;
+    if ((block.title?.trim() ?? "").length > 0) {
+      candidate = block;
 
-  // An unnamed newest block names no topic; the trailing block is the
-  // conversation's own edge rather than a topic somebody marked.
-  if (title.length === 0) return null;
+      break;
+    }
+  }
+
+  if (candidate === undefined) return null;
 
   const onPage = new Set(groups.map((group) => group.messageId));
-  const anchored = typeof last.anchorMessageId === "string" ? last.anchorMessageId : null;
-  const at = anchored !== null && onPage.has(anchored) ? anchored : last.boundaryMessageId;
+
+  // Closed means a divider for this title was drawn, and `dividersFor` draws one
+  // only when the block that follows has a position on this page. So the mirror
+  // of that rule is what decides this: a follower whose position is on the page
+  // ended the topic, and a follower that is the unnamed open edge never did.
+  const follower = blocks[blocks.indexOf(candidate) + 1];
+
+  if (follower !== undefined) {
+    const followerAnchor =
+      typeof follower.anchorMessageId === "string" ? follower.anchorMessageId : null;
+    const followerAt =
+      followerAnchor !== null && onPage.has(followerAnchor)
+        ? followerAnchor
+        : follower.boundaryMessageId;
+
+    if (onPage.has(followerAt)) return null;
+  }
+
+  const title = candidate.title?.trim() ?? "";
+  const anchored = typeof candidate.anchorMessageId === "string" ? candidate.anchorMessageId : null;
+  const at = anchored !== null && onPage.has(anchored) ? anchored : candidate.boundaryMessageId;
 
   // Not on this page: the topic begins somewhere the reader cannot see, which is
   // a divider's problem rather than a current-topic one.
