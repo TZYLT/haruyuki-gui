@@ -349,6 +349,21 @@ export type {
 } from "./passive-recall";
 
 /**
+ * The transcript-index build: `/recall build`.
+ *
+ * One action covers `settings.buildRecallCorpus`, the whole-store rebuild of the
+ * lexical corpus passive recall searches. It answers the engine's pass summary
+ * and is deliberately not the vector index's build, whose action lives above.
+ */
+export { createRecallCorpus, decodeRecallCorpusBuildReply } from "./recall-corpus";
+export type {
+  RecallCorpusActions,
+  RecallCorpusBuildFailure,
+  RecallCorpusBuildRequest,
+  RecallCorpusSummary,
+} from "./recall-corpus";
+
+/**
  * The vector index's stored settings: config, device, connection and profiles.
  *
  * Nine actions cover the nine registered capabilities the index lifecycle does

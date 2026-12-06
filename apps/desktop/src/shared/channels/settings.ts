@@ -13,6 +13,7 @@ import type {
   PassiveRecallNowReading,
   PassiveRecallPatch,
   PassiveRecallSnapshot,
+  RecallCorpusSummary,
 } from "@haruyuki/core";
 
 import type { RuntimeFailureKind } from "../runtime.js";
@@ -105,6 +106,20 @@ export const PASSIVE_RECALL_ACTION_NAMES = [
 export type PassiveRecallActionName = (typeof PASSIVE_RECALL_ACTION_NAMES)[number];
 
 /**
+ * The transcript-index build verb.
+ *
+ * `/recall build` rebuilds the lexical corpus passive recall searches. It is not
+ * the vector index's build (`recallBuild`, above), and it answers the engine's
+ * whole-pass summary rather than a switch state, so it is its own verb here. It
+ * rides the same settings channel, claim and generation fence as every other
+ * action on this channel.
+ */
+export const RECALL_CORPUS_ACTION_NAMES = ["recallBuildCorpus"] as const;
+
+/** One transcript-index build verb. */
+export type RecallCorpusActionName = (typeof RECALL_CORPUS_ACTION_NAMES)[number];
+
+/**
  * Every verb the settings channel accepts.
  *
  * Closed on purpose: an unknown action is refused before any engine call, so a
@@ -139,6 +154,7 @@ export const SETTINGS_ACTION_NAMES = [
   "writeCompactionSettings",
   ...EMBEDDING_SETTINGS_ACTION_NAMES,
   ...PASSIVE_RECALL_ACTION_NAMES,
+  ...RECALL_CORPUS_ACTION_NAMES,
 ] as const;
 
 /** One accepted action name. */
@@ -536,4 +552,30 @@ export interface PassiveRecallWriteRequest {
 /** What the dry-run search carries. */
 export interface PassiveRecallNowRequest {
   readonly query: string;
+}
+
+/** Why one transcript-index build produced no summary. */
+export interface RecallCorpusRouteFailure {
+  readonly code: string;
+  readonly message: string;
+}
+
+/**
+ * The answer to one transcript-index build.
+ *
+ * A successful answer is the engine's whole-pass summary: the counts, the
+ * per-conversation failures, the elapsed time and whether the budget cut the
+ * pass short. A partial pass is not a failed one, so `failures` travels as
+ * facts beside the counts rather than replacing them.
+ */
+export type RecallCorpusBuildAnswer =
+  | { readonly ok: true; readonly summary: RecallCorpusSummary }
+  | { readonly ok: false; readonly error: RecallCorpusRouteFailure };
+
+/** What one transcript-index build carries, before it reaches this process. */
+export interface RecallCorpusBuildRequest {
+  readonly scope: SettingsScope;
+  readonly generation: number;
+  /** Wall-clock budget; omitted means the engine's own default (no budget). */
+  readonly timeoutMs?: number;
 }

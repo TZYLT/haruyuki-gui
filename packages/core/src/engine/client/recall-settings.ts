@@ -579,7 +579,7 @@ export function decodeRecallStatus(data: unknown): RecallDecoded<RecallIndexStat
 /* Failures, construction --------------------------------------------------- */
 
 /** One failure value, with every display string already decided. */
-function failure(
+export function failure(
   reason: RecallSettingsFailureReason,
   message: string,
   clientCode: EngineClientErrorCode | null = null,
@@ -594,7 +594,7 @@ function invalidInput<T>(message: string): RecallSettingsResult<T> {
 }
 
 /** A reply this build could not read; never echoes the payload. */
-function malformedReply<T>(problem: RecallDecodeProblem): RecallSettingsResult<T> {
+export function malformedReply<T>(problem: RecallDecodeProblem): RecallSettingsResult<T> {
   return {
     ok: false,
     error: failure(
@@ -635,7 +635,10 @@ function noRuntimePort(
  * @param refusedMessage the sentence to use when the engine named nothing
  * @returns the classified failure
  */
-function mutationRefusal(engineText: string | null, refusedMessage: string): RecallSettingsFailure {
+export function mutationRefusal(
+  engineText: string | null,
+  refusedMessage: string,
+): RecallSettingsFailure {
   if (engineText === RECALL_NO_RUNTIME_PORT) {
     return noRuntimePort(false, engineText);
   }
@@ -703,7 +706,7 @@ type BoundScope =
  * @param scope the caller's scope
  * @returns the runtime object to send, or the failure to answer with
  */
-function bindScope(port: RecallCommandPort, scope: RecallScope): BoundScope {
+export function bindScope(port: RecallCommandPort, scope: RecallScope): BoundScope {
   const agentId = boundedId(scope.agentId, "a scope agent id");
   if (!agentId.ok) {
     return { ok: false, error: failure("invalid-input", agentId.message) };
@@ -747,7 +750,7 @@ function refusedTextOf(error: { code: string; detail: string }): string | null {
 }
 
 /** Send one request, classify a rejection and keep the port's throw contained. */
-async function sendCommand(
+export async function sendCommand(
   port: RecallCommandPort,
   request: CommandRequest,
 ): Promise<CommandOutcome> {
