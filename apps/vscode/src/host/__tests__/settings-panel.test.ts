@@ -26,12 +26,8 @@ import type { PageDefinition } from "@haruyuki/ui";
 import type { HomeSelectionOutcome } from "../controller-contract.js";
 import type { PanelLink } from "../panel.js";
 import type { ShellLog } from "../log.js";
-import {
-  createSettingsLink,
-  settingsHomeOutcomeOf,
-  settingsHomeStateOf,
-  type SettingsPanelDeps,
-} from "../settings-panel.js";
+import { createSettingsLink, type SettingsPanelDeps } from "../settings-panel.js";
+import { settingsHomeOutcomeOf, settingsHomeStateOf } from "../settings-home-view.js";
 import {
   readSettingsPanelMessage,
   readSettingsPanelRequest,

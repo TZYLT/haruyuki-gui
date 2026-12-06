@@ -43,7 +43,10 @@ import {
 } from "./compaction-settings-dispatch.js";
 import type { PanelLink } from "./panel.js";
 import type { ShellLog } from "./log.js";
+import { answerHooksConfirmation, type HooksSaveConfirmer } from "./settings-hooks-confirm.js";
+import { settingsHomeOutcomeOf, settingsHomeStateOf } from "./settings-home-view.js";
 import {
+  HOOKS_CONFIRM_SETTINGS_ACTION,
   isGenerationScopedSettingsAction,
   isNativeSettingKey,
   readSettingsPanelMessage,
@@ -52,8 +55,6 @@ import {
   SETTINGS_PANEL_MAX_MESSAGE,
   type SettingsActionName,
   type SettingsContextMessage,
-  type SettingsHomeSelectionOutcome,
-  type SettingsHomeState,
   type SettingsNativeSettingKey,
   type SettingsPanelMessage,
 } from "../shared/settings-panel.js";
@@ -186,6 +187,8 @@ export interface SettingsPanelDeps {
    * there is no silent fallback.
    */
   readonly confirmHome?: (home: string) => Promise<boolean>;
+  /** Ask the user to accept one hook layer; a test or alternate-root seam. */
+  readonly confirmHooksSave?: HooksSaveConfirmer;
   /** The diagnostic sink; never handed a directory or a message body. */
   readonly log: ShellLog;
   /**
@@ -196,53 +199,6 @@ export interface SettingsPanelDeps {
    * settings surface wired, and the page is told so explicitly.
    */
   readonly openNativeSetting?: (key: SettingsNativeSettingKey) => void;
-}
-
-/**
- * Translate the shared discovery into the webview's view.
- *
- * The discovery's `origin` fields are deliberately dropped: the page does not
- * choose by origin, and a candidate that is adoptable is offered by path. The
- * current status is kept because "the directory you are in is no longer usable"
- * is a fact the page must draw.
- *
- * @param discovery the read-only model answer
- * @returns the browser-safe state
- */
-export function settingsHomeStateOf(discovery: HomeDiscovery): SettingsHomeState {
-  const standard = discovery.standard;
-
-  return {
-    current: { path: discovery.current.path, status: discovery.current.status },
-    standard:
-      standard === null
-        ? null
-        : {
-            path: standard.path,
-            status: standard.status,
-            isCurrent: standard.isCurrent,
-            adoptable: standard.adoptable,
-          },
-  };
-}
-
-/**
- * Translate a selection outcome into the webview's answer.
- *
- * @param outcome what the controller did
- * @returns the browser-safe outcome
- */
-export function settingsHomeOutcomeOf(outcome: HomeSelectionOutcome): SettingsHomeSelectionOutcome {
-  if (outcome.kind === "adopted") {
-    return { kind: "adopted", home: outcome.home };
-  }
-
-  return {
-    kind: "kept",
-    reason: outcome.reason,
-    home: outcome.home,
-    ...(outcome.detail === undefined ? {} : { detail: outcome.detail }),
-  };
 }
 
 /** The sentence a failed action shows; fixed, so no caught error is echoed. */
@@ -543,6 +499,29 @@ export function createSettingsLink(
       }
 
       return;
+    }
+
+    // The hooks consent prompt is an editor surface, not an engine verb: it is
+    // answered here, before readiness and the child port, and never forwarded.
+    // The name is checked synchronously so every other action keeps the timing
+    // it had: a refusal answered without a host must still be posted before the
+    // caller looks.
+    if (action === HOOKS_CONFIRM_SETTINGS_ACTION) {
+      const confirmation = await answerHooksConfirmation(action, params, deps.confirmHooksSave);
+
+      if (confirmation.kind === "malformed") {
+        actionFailed(requestId, "That hooks save could not be read.");
+        return;
+      }
+
+      if (confirmation.kind === "answered") {
+        post({
+          kind: "settings.action.result",
+          requestId,
+          value: { approved: confirmation.approved },
+        });
+        return;
+      }
     }
 
     if (deps.settings === undefined) {

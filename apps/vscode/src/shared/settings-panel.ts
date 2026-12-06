@@ -201,6 +201,20 @@ export const SETTINGS_ACTION_NAMES = [
   "embeddingDeleteProfile",
   "embeddingPinProfile",
   /**
+   * The MCP server and hook configuration family. The page's own verbs travel
+   * to the core child under these names; the child owns the read-back and its
+   * sentences pass through unchanged. `confirmHooksSave` is the one exception:
+   * it is a host-native modal, answered in the extension host before anything
+   * reaches the child, because only the host may ask the user to accept an
+   * instruction the engine could later run.
+   */
+  "readMcpServers",
+  "saveMcpServers",
+  "revealMcpSecrets",
+  "readHooksConfig",
+  "saveHooksConfig",
+  "confirmHooksSave",
+  /**
    * The per-home login item. Its two verbs answer on this one family so the page
    * has one channel, but they are the extension host's own machine boundary:
    * the link answers them locally and never forwards them to the child.
@@ -239,6 +253,39 @@ export function isEmbeddingSettingsAction(
   return (EMBEDDING_SETTINGS_ACTION_NAMES as readonly string[]).includes(action);
 }
 
+/** The MCP server and hook verbs the child answers, as their own family. */
+export const MCP_HOOKS_SETTINGS_ACTION_NAMES = [
+  "readMcpServers",
+  "saveMcpServers",
+  "revealMcpSecrets",
+  "readHooksConfig",
+  "saveHooksConfig",
+] as const;
+
+/** One MCP or hook configuration verb. */
+export type McpHooksSettingsActionName = (typeof MCP_HOOKS_SETTINGS_ACTION_NAMES)[number];
+
+/**
+ * The consent verb for storing a hook layer.
+ *
+ * It is not an engine verb: the extension host answers it with its own modal, so
+ * a document can never store a hook the user was not asked about. Kept in this
+ * closed list so the page has one channel for the whole section.
+ */
+export const HOOKS_CONFIRM_SETTINGS_ACTION = "confirmHooksSave" as const;
+
+/**
+ * Whether an action belongs to the MCP and hook family.
+ *
+ * @param action the closed wire name
+ * @returns whether it is one of the five engine verbs
+ */
+export function isMcpHooksSettingsAction(
+  action: SettingsActionName,
+): action is McpHooksSettingsActionName {
+  return (MCP_HOOKS_SETTINGS_ACTION_NAMES as readonly string[]).includes(action);
+}
+
 /**
  * Whether an action is tagged with the connection generation.
  *
@@ -257,7 +304,8 @@ export function isGenerationScopedSettingsAction(action: SettingsActionName): bo
     action === "recallCancel" ||
     action === "hiddenList" ||
     action === "hiddenRead" ||
-    isEmbeddingSettingsAction(action)
+    isEmbeddingSettingsAction(action) ||
+    isMcpHooksSettingsAction(action)
   );
 }
 
