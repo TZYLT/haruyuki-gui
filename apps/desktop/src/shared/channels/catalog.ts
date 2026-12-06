@@ -33,6 +33,7 @@ import { SCHEDULE_RUN_CHANNEL } from "./schedule.js";
 import { TOPIC_LIST_CHANNEL, TOPIC_MARK_CHANNEL, TOPIC_SHOW_CHANNEL } from "./topic.js";
 import { HOME_SETTINGS_CHANNELS, PREF_CHANNEL_NAMES, SETTINGS_CHANNELS } from "./settings.js";
 import { USAGE_CHANNELS } from "./usage.js";
+import { WORKFLOW_RUNS_CHANNEL } from "./workflow.js";
 
 import { RUNTIME_CHANNELS } from "../runtime-channels.js";
 
@@ -170,6 +171,13 @@ export const CHANNEL_ALLOWLIST: readonly string[] = Object.freeze([
   // cannot find, which is what a route that works in the main process and not
   // from the page looks like.
   MESSAGE_SEARCH_CHANNEL,
+  // The conversation footer's workflow-run read: the pane claim in, the retained
+  // runs of the pair that claim was verified for out. A channel of its own rather
+  // than a frame, because the reading is a capability's answer and the renderer
+  // may not name the capability. Listed here because the preload refuses a name
+  // it cannot find, which is what a route that works in the main process and not
+  // from the page looks like.
+  WORKFLOW_RUNS_CHANNEL,
   // The memory page's one route: an operation and the pane claim that says whose
   // store it touches. One channel rather than six, because every operation shares
   // the claim and the reply's discriminator; listed here because the preload

@@ -1,5 +1,5 @@
 import { dialog, type IpcMain } from "electron";
-import type { ModCatalog } from "@haruyuki/core";
+import { createWorkflowExecutionsReader, type ModCatalog } from "@haruyuki/core";
 import type { SessionStore } from "@haruyuki/protocol";
 
 import type { CommandLifecycle } from "../command/lifecycle.js";
@@ -18,6 +18,8 @@ import { registerMaintenanceRecordsWiring } from "./maintenance-records-wiring.j
 import { registerModCommandIpc } from "./mod-command-ipc.js";
 import type { SettingsActions } from "./settings-actions.js";
 import { currentSettingsGeneration } from "./settings-actions-ipc.js";
+import { createWorkflowExecutionsSend } from "./workflow-executions-send.js";
+import { registerWorkflowRunsIpc } from "./workflow-runs-ipc.js";
 
 interface ConversationCommandRouteOptions {
   readonly ipc: IpcMain;
@@ -90,6 +92,16 @@ export function registerConversationCommandRoutes(
     dialog,
   });
 
+  // The workflow-run read: the retained runs of the conversation a pane shows.
+  // The route re-resolves the pane's claim and stamps the reading with the pair
+  // it verified; the shared read in core owns the capability, the request and the
+  // decoding, and this composition supplies only the sender over this process's
+  // command client.
+  const workflowRuns = createWorkflowExecutionsReader({
+    send: createWorkflowExecutionsSend(invoke),
+  });
+  const stopWorkflowRuns = registerWorkflowRunsIpc({ ...routes, read: workflowRuns });
+
   // The local feedback report: one file in a documented folder, written here
   // because the renderer may not touch the file system. The route re-checks the
   // pane claim and the binding, exactly as the maintenance verbs do.
@@ -144,5 +156,6 @@ export function registerConversationCommandRoutes(
     stopRecords();
     stopMods();
     stopFeedback();
+    stopWorkflowRuns();
   };
 }

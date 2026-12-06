@@ -16,6 +16,7 @@ import {
   TOPIC_MARK_CHANNEL,
   TOPIC_SHOW_CHANNEL,
 } from "../../../shared/channels/topic.js";
+import { WORKFLOW_RUNS_CHANNEL } from "../../../shared/channels/workflow.js";
 import { DREAM_RUN_CHANNEL } from "../../../shared/channels/dream.js";
 import { SCHEDULE_RUN_CHANNEL } from "../../../shared/channels/schedule.js";
 import { AUTOSTART_RUN_CHANNEL } from "../../../shared/channels/autostart.js";
@@ -147,6 +148,9 @@ describe("bridge channel names", () => {
         // One search over the pane's own scope, with the claim that makes the
         // scope the pane's rather than the payload's.
         MESSAGE_SEARCH_CHANNEL,
+        // The conversation footer's workflow-run read: the pane claim in, the
+        // retained runs of the pair that claim was verified for out.
+        WORKFLOW_RUNS_CHANNEL,
         // The memory page's one route: an operation and the claim that says whose
         // store it touches.
         MEMORY_RUN_CHANNEL,

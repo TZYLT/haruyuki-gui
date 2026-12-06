@@ -22,6 +22,7 @@ import { MESSAGE_SEARCH_CHANNEL } from "../channels/message-search.js";
 import { MOD_COMMAND_RUN_CHANNEL } from "../channels/mod-command.js";
 import { SCHEDULE_RUN_CHANNEL } from "../channels/schedule.js";
 import { TOPIC_LIST_CHANNEL, TOPIC_MARK_CHANNEL, TOPIC_SHOW_CHANNEL } from "../channels/topic.js";
+import { WORKFLOW_RUNS_CHANNEL } from "../channels/workflow.js";
 
 /** An IPC fake that records calls, so the deny path can be shown to skip them. */
 function createFakeIpc() {
@@ -276,6 +277,11 @@ describe("allowlist", () => {
       // One search over the pane's own scope, with the claim that makes the
       // scope the pane's rather than the payload's.
       MESSAGE_SEARCH_CHANNEL,
+      // The conversation footer's workflow-run read: the pane claim in, the
+      // retained runs of the pair that claim was verified for out. A channel of
+      // its own because the reading is a capability's answer and the renderer may
+      // not name the capability.
+      WORKFLOW_RUNS_CHANNEL,
       // The memory page's one route: an operation and the claim that says whose
       // store it touches, answered with that operation's reading or a refusal.
       MEMORY_RUN_CHANNEL,
