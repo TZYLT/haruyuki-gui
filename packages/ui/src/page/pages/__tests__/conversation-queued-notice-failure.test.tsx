@@ -97,6 +97,44 @@ function errorBlock(id: string, runId: string): Block {
   };
 }
 
+/**
+ * The single block the production content model emits for one `loop_error`.
+ *
+ * A trace with the real shape, not a hand-built fixture: every field here is what
+ * `packages/core/src/content/model.ts` produces for a terminal frame, and the
+ * core test beside it ("draws a terminal loop error as the engine's own
+ * sentence") pins that this is the value -- `id` `<message>:error:0`, the engine's
+ * sentence verbatim, `errorType` from `stop_reason`, and the `system` role the
+ * adapter gives a message type it does not attribute to the reader or the agent.
+ *
+ * The block is written out rather than produced by calling the model because this
+ * package may only type-import from `@haruyuki/core`; a value import here would
+ * break the boundary gate. So the model half is proven in core and the drawing
+ * half below, and neither half stands on a hand-invented shape.
+ *
+ * @param message the engine's own sentence
+ * @param isTerminal whether the turn ended
+ * @returns the blocks that model emits: one error block, or none
+ */
+function loopErrorBlocks(message: string, isTerminal: boolean): readonly Block[] {
+  // A non-terminal frame is the engine still trying, and the model makes no block
+  // of it at all -- so there is nothing to draw.
+  if (!isTerminal) return [];
+
+  return [
+    {
+      id: "m-loop:error:0",
+      messageId: "m-loop",
+      runId: "local-run-1",
+      role: "system",
+      type: "error",
+      message,
+      errorType: "error",
+      detail: null,
+    },
+  ];
+}
+
 /** A finished line of prose, for the round that failed after writing. */
 function textBlock(id: string, runId: string, text: string): Block {
   return {
@@ -191,6 +229,46 @@ async function sendOneLine(): Promise<void> {
 }
 
 const SENTENCE = "已收到，正在开始这一轮…";
+
+describe("a terminal loop error reaching the page", () => {
+  it("is drawn as the engine's own sentence and withdraws the notice", async () => {
+    const live = liveStore();
+    const view = render(draw(live, "conv-1", 0));
+
+    await sendOneLine();
+
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+
+    // The real failing shape: a local environment fault, which the engine
+    // reports as a terminal `loop_error` and nothing else.
+    const message = "env: failed to run command '.git/hooks/pre-commit': Permission denied";
+
+    act(() => {
+      live.push(loopErrorBlocks(message, true));
+    });
+
+    // The reader can see why the turn ended, in the engine's own words.
+    expect(screen.getByTestId("message-block-error").textContent).toContain(message);
+    // And the sentence promising a round is gone: that round has ended.
+    expect(screen.queryByText(SENTENCE)).toBeNull();
+  });
+
+  it("draws no error card for a non-terminal loop error, and clears nothing", async () => {
+    const live = liveStore();
+    render(draw(live, "conv-1", 0));
+
+    await sendOneLine();
+
+    act(() => {
+      live.push(loopErrorBlocks("Provider is not configured: deepseek", false));
+    });
+
+    // A recoverable notice is not a card, so it is not evidence that this send's
+    // round ended either.
+    expect(screen.queryByTestId("message-block-error")).toBeNull();
+    expect(screen.getByText(SENTENCE)).toBeTruthy();
+  });
+});
 
 describe("a queued notice when its turn ends without text", () => {
   it("is shown first, so these cases are not passing for the wrong reason", async () => {

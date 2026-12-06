@@ -690,10 +690,11 @@ describe("unknown and malformed input", () => {
 
   it("does not turn process events into unknown blocks", () => {
     const model = createContentModel();
+    // `loop_error` is not in this list: a terminal one is now drawn as an error
+    // block on purpose, and the two cases below pin both of its arms.
     const processTypes = [
       "status",
       "retry",
-      "loop_error",
       "approval_classification_end",
       "ping",
       "command_start",
@@ -710,9 +711,54 @@ describe("unknown and malformed input", () => {
 
     expect(model.stats().unknownBlocks).toBe(0);
     expect(model.stats().blocksEmitted).toBe(0);
+  });
 
-    // The observed loop error is the case that used to surface a block.
-    expect(model.ingest(final("m-loop", "loop_error", "provider not configured"))).toEqual([]);
+  it("keeps a non-terminal loop error out of the transcript", () => {
+    const model = createContentModel();
+
+    // A recoverable loop notice is the engine saying it is still trying. It
+    // must not become a card: the reader would see a failure that was already
+    // recovered from, and a retried turn would stack them.
+    expect(
+      model.ingest(
+        final("m-loop", "loop_error", {
+          message_type: "loop_error",
+          message: "Provider is not configured: deepseek",
+          stop_reason: "llm_api_error",
+          is_terminal: false,
+        }),
+      ),
+    ).toEqual([]);
+    expect(model.stats().unknownBlocks).toBe(0);
+    expect(model.stats().blocksEmitted).toBe(0);
+  });
+
+  it("draws a terminal loop error as the engine's own sentence", () => {
+    const model = createContentModel();
+    const message = "env: failed to run command '.git/hooks/pre-commit': Permission denied";
+
+    // The turn ended and this frame is the only carrier of why. Nothing else
+    // reaches the reader for a local environment fault, so dropping it leaves a
+    // failed turn with no visible reason at all.
+    const block = typed(
+      onlyBlock(
+        model.ingest(
+          final("m-loop", "loop_error", {
+            message_type: "loop_error",
+            message,
+            stop_reason: "error",
+            is_terminal: true,
+          }),
+        ),
+      ),
+      "error",
+    );
+
+    // Verbatim, and the engine's stop reason as the type: a sentence rewritten
+    // here could not be matched against a log or a report.
+    expect(block.message).toBe(message);
+    expect(block.errorType).toBe("error");
+    expect(block.id).toBe("m-loop:error:0");
     expect(model.stats().unknownBlocks).toBe(0);
   });
 

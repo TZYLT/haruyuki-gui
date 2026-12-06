@@ -365,6 +365,13 @@ function blocksForFinal(state: ModelState, message: SourceMessage): readonly Blo
       return [];
     case "error_message":
       return [errorBlockOf(message)];
+    case "loop_error":
+      // A terminal one is the turn's only account of why it ended: for a local
+      // environment fault the engine sends this frame and no error message, so
+      // dropping it leaves a failed turn with no visible reason at all. A
+      // non-terminal one is "still trying", and a card for it would show a
+      // failure the reader already recovered from.
+      return isTerminalLoopError(message) ? [terminalLoopErrorBlockOf(message)] : [];
     case "summary_message":
       // A compaction summary has its own mapping now, so it is content this
       // version does read rather than an unknown payload it preserves.
@@ -649,6 +656,56 @@ function unknownBlockOf(message: SourceMessage): UnknownBlock {
     type: "unknown",
     rawType: message.messageType.length > 0 ? message.messageType : "untyped",
     raw: message.body,
+  };
+}
+
+/**
+ * Whether a `loop_error` frame is the turn's last word.
+ *
+ * The engine marks the frame `is_terminal: true` when the turn cannot continue
+ * and `false` when it is still recovering. Absent or unreadable is treated as
+ * non-terminal: a card is the stronger claim, and only a stated terminal fact
+ * earns it.
+ *
+ * @param message the frame's source message
+ * @returns whether the frame says the turn ended
+ */
+function isTerminalLoopError(message: SourceMessage): boolean {
+  const body = recordOf(message.body);
+
+  return body !== null && body["is_terminal"] === true;
+}
+
+/**
+ * The block for a terminal `loop_error`: the engine's own sentence, its stop
+ * reason, and nothing invented.
+ *
+ * `message` is what the reader needs -- for a local fault it is the only text
+ * that says what went wrong -- and it is quoted rather than rewritten so it can
+ * be matched against the engine's log. `error_type` and `detail` are read from
+ * the same fields an `error_message` uses, so one surface draws both, and a
+ * frame that carries neither leaves them empty instead of guessing.
+ *
+ * @param message the frame's source message
+ * @returns the error block
+ */
+function terminalLoopErrorBlockOf(message: SourceMessage): ErrorBlock {
+  const body = recordOf(message.body) ?? {};
+  const nested = recordOf(body.error) ?? {};
+
+  return {
+    id: blockIdFor(message.id, "error", 0),
+    messageId: message.id,
+    runId: message.runId,
+    role: message.role,
+    type: "error",
+    message: textOf(body.message) ?? textOf(nested.message) ?? "",
+    errorType: textOf(body.stop_reason) ?? textOf(body.error_type) ?? textOf(nested.type),
+    detail:
+      textOf(body.detail) ??
+      textOf(body.description) ??
+      textOf(nested.detail) ??
+      textOf(body.stack),
   };
 }
 
