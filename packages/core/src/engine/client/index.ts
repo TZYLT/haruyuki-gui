@@ -769,3 +769,77 @@ export {
 } from "./dream";
 export { isUsableDreamId } from "./dream-protocol";
 export type { DreamLink, DreamResult, DreamScope, DreamSettingsPatch, DreamStatus } from "./dream";
+
+/* ------------------------------------------------------------------------- */
+/* MCP servers: one agent's stored server list                               */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * The stored list read and the whole-list write.
+ *
+ * A settings surface composes {@link createMcpServers} over its own channel and
+ * gets two actions: the list the engine holds for one agent, and the replacement
+ * that answers the list as stored. The decoders are exported because a host that
+ * has already received a list (from a cache, or another surface) validates it the
+ * same way this module does; the env and headers pass through untouched.
+ */
+export {
+  MCP_SERVERS_CAPABILITIES,
+  MCP_SERVERS_NAME_MAX_CHARS,
+  createMcpServers,
+  decodeMcpServers,
+  readMcpServerList,
+} from "./mcp-servers";
+export type {
+  McpRemoteServerConfig,
+  McpServerConfig,
+  McpServersActions,
+  McpServersDecoded,
+  McpServersFailure,
+  McpServersFailureCode,
+  McpServersPort,
+  McpServersResult,
+  McpStdioServerConfig,
+} from "./mcp-servers";
+
+/* ------------------------------------------------------------------------- */
+/* Hooks configuration: three stored layers, edited by scope                 */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * The layer read and the whole-layer write.
+ *
+ * A settings surface composes {@link createHooksConfig} over its own channel and
+ * gets two actions: one layer named by scope, and the replacement that answers
+ * the layer the engine read back. The scope union is the surface's only selector
+ * -- no path is accepted or produced -- and saving is configuration only, so
+ * neither action can run a hook.
+ */
+export {
+  HOOKS_CONFIG_CAPABILITIES,
+  HOOKS_CONFIG_SCOPES,
+  HOOKS_EVENT_KEYS,
+  HOOKS_SIMPLE_EVENTS,
+  HOOKS_TOOL_EVENTS,
+  createHooksConfig,
+  decodeHooksLayer,
+  isHooksConfigScope,
+  readHooksLayerConfig,
+} from "./hooks-config";
+export type {
+  HooksCommandHookConfig,
+  HooksConfigActions,
+  HooksConfigDecoded,
+  HooksConfigFailure,
+  HooksConfigFailureCode,
+  HooksConfigPort,
+  HooksConfigResult,
+  HooksConfigScope,
+  HooksEventKey,
+  HooksHookConfig,
+  HooksLayerConfig,
+  HooksLayerFailureReason,
+  HooksPromptHookConfig,
+  HooksSimpleMatcherConfig,
+  HooksToolMatcherConfig,
+} from "./hooks-config";
