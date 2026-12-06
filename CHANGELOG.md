@@ -392,6 +392,12 @@ exists for it yet.
   comes only from a conversation's own setting, the agent's model settings, or the
   model catalogue; the engine's `llm_config` default (128000) is no longer read,
   so a known window is not replaced by a number nobody set.
+- **A scheduled-task reading survives a non-English account or path.** The
+  autostart read decodes the task definition from the byte-order mark the system
+  writes instead of assuming UTF-8, so a home under an accented or CJK user-data
+  path is read back as its own registration rather than as another launcher's
+  task. A definition that cannot be decoded is reported as unreadable instead of
+  as a different account.
 - **The context page agrees with the window a turn is actually given.** The
   ceiling is now the tightest window any layer states — the conversation's own
   setting, the model catalogue, or the agent's recorded configuration — because a
