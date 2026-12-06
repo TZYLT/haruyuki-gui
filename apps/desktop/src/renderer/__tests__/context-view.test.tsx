@@ -781,12 +781,44 @@ describe("the desktop context page", () => {
     expect(screen.queryByText("999 tokens")).toBeNull();
   });
 
-  it("draws the unavailable state, with no numbers, when no conversation is bound", async () => {
+  it("draws the conversation-less arm, with no numbers, when no conversation is bound", async () => {
+    // A tab the tray opened with no conversation the window can vouch for. It has
+    // nothing to report about a conversation, so it says that rather than claiming
+    // one reported nothing, and it still draws no invented figure: there is no
+    // pressure reading, no ceiling and no usage section without an agent to
+    // attribute one to.
     mountPage();
+
+    await waitFor(() => expect(screen.getAllByTestId("context-empty")).toHaveLength(1));
+
+    // The page's own sentence for this arm, spelled out rather than looked up:
+    // this key is newer than the packages/ui copy the apps resolve through a
+    // junction in a linked worktree, and the assertion is about what is drawn.
+    expect(screen.getByText("No conversation selected")).toBeTruthy();
+    expect(screen.queryAllByTestId("context-usage-bar")).toHaveLength(0);
+    expect(screen.queryAllByTestId("context-unavailable")).toHaveLength(0);
+    // Nothing was asked of an engine for a target that names no conversation.
+    expect(requests()).toHaveLength(0);
+  });
+
+  it("still draws the unavailable state when a named conversation cannot be read at all", async () => {
+    // The arm the case above used to cover, reached the way it is now reached: a
+    // tab that does name a conversation, and a read the engine answers with
+    // `session-unavailable`. That is a surface which cannot read this, not a
+    // conversation that reported nothing, and the two must not merge.
+    publishRuntimeConversation({ agentId: "agent-a", conversationId: "conv-1" });
+
+    mountPage();
+
+    await waitFor(() => expect(requests()).toHaveLength(1));
+
+    act(() => {
+      deliverConversationFrame(viewFrame(null, 1, "conv-1", SESSION_UNAVAILABLE));
+    });
 
     await waitFor(() => expect(screen.getAllByTestId("context-unavailable")).toHaveLength(1));
 
+    expect(screen.queryByTestId("context-empty")).toBeNull();
     expect(screen.queryAllByTestId("context-usage-bar")).toHaveLength(0);
-    expect(requests()).toHaveLength(0);
   });
 });
