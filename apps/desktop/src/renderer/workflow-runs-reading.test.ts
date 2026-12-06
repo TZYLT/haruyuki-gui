@@ -201,7 +201,7 @@ describe("a successful reading", () => {
 });
 
 describe("an empty window", () => {
-  it("carries the empty reading and the window that explains it", async () => {
+  it("carries the empty reading and the window that travels with it", async () => {
     const { bridge } = fakeBridge({ answer: answerWith([]) });
     const loader = createWorkflowRunsLoader({ invoke: bridge.invoke, tabId: "instance-1" });
 
@@ -211,11 +211,12 @@ describe("an empty window", () => {
     // The empty reading still travels: a run the previous reading listed and
     // this one does not is reported as no longer listed.
     expect(load.reading?.runs).toEqual([]);
-    // ...and it carries the window, which is what the page states beside it.
+    // ...and it carries the window, which the maintenance command's output states.
     expect(load.reading?.retentionMs).toBe(300_000);
     expect(load.retentionMs).toBe(300_000);
-    expect(load.detail).toContain("the engine lists no runs for this conversation");
-    expect(load.detail).toContain("finished runs are kept for 5 minutes");
+    // No sentence: the strip draws nothing at all for an empty list, so a detail
+    // here would be a string no surface could show.
+    expect(load.detail).toBeNull();
   });
 
   it("states the window in seconds when the engine did not use whole minutes", () => {

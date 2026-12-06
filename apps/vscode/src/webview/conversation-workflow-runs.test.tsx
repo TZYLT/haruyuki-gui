@@ -21,7 +21,6 @@ import {
 import {
   CONVERSATION_WORKFLOW_RUNS_ANSWER_KIND,
   CONVERSATION_WORKFLOW_RUNS_REQUEST_KIND,
-  emptySentenceOf,
   readWorkflowRunsAnswer,
   withConversationWorkflowRuns,
   type WorkflowRunsReading,
@@ -253,8 +252,10 @@ describe("the panel's workflow reading", () => {
     deliver(answerWith(requestId, []));
 
     expect(drawn?.runs).toEqual([]);
-    // The window travels with the reading: the page states it when it explains
-    // the empty list, so it is not a number the page has to guess.
+    // The window is still decoded onto the reading the engine's answer carried --
+    // the reading type declares it, and the shared model pins it -- but the strip
+    // prints nothing for an empty list, so this is a decode fact, not a drawn
+    // sentence.
     expect(drawn?.retentionMs).toBe(300_000);
     expect(screen.getByTestId("body").getAttribute("data-runs")).toBe("0");
   });
@@ -332,13 +333,18 @@ describe("reading one answer", () => {
     expect(readWorkflowRunsAnswer("answer", PAIR, "request-1")).toBeNull();
   });
 
-  it("states the empty window without claiming a run finished", () => {
+  it("hands an empty answer over as an empty reading, with no sentence to draw", () => {
     const load = readWorkflowRunsAnswer(answerWith("request-1", []), PAIR, "request-1");
 
     expect(load?.kind).toBe("empty");
-    expect(load?.detail).toBe(emptySentenceOf(300_000));
-    expect(load?.detail).toContain("the engine lists no runs for this conversation");
-    expect(load?.detail).not.toContain("completed");
+    // The reading travels so a run the previous reading listed and this one does
+    // not is reported as no longer listed; the window travels on it as the engine
+    // reported it.
+    expect(load?.reading?.runs).toEqual([]);
+    expect(load?.reading?.retentionMs).toBe(300_000);
+    // No sentence: the strip draws nothing at all for an empty list, so a detail
+    // here would be a string no surface could show.
+    expect(load?.detail).toBeNull();
   });
 
   it("answers an unreadable reading as a stated failure", () => {

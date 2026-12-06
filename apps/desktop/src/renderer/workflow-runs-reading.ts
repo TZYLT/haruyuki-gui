@@ -30,12 +30,12 @@
  *
  * ## Why the failure and empty states are different
  *
- * An empty answer is a reading with no run in the engine's window, and the page
- * draws it as such: a run it listed before and does not list now is a run that
- * left the window, and the empty answer names the window it was told. A failed
- * read is not that reading. It carries its own sentence -- the engine's own words
- * when it refused -- and that sentence is what the page draws, because a blank
- * would read as "no runs" and turn a refusal into a false fact.
+ * An empty answer is a reading with no run in the engine's window. The page draws
+ * nothing at all for it -- no row, no sentence -- but the reading still travels,
+ * because a run it listed before and does not list now is a run that left the
+ * window. A failed read is not that reading. It carries its own sentence -- the
+ * engine's own words when it refused -- and that sentence is what the page draws,
+ * because a blank would read as "no runs" and turn a refusal into a false fact.
  *
  * ## Why the response is re-validated here
  *
@@ -111,7 +111,12 @@ export interface WorkflowRunsReading {
 export interface WorkflowRunsLoad {
   readonly kind: "reading" | "empty" | "failed" | "dropped";
   readonly reading: WorkflowRunsReading | null;
-  /** Why there is no reading to draw: the failure's sentence or the window. */
+  /**
+   * The sentence a failed read stated, or `null` for every other outcome.
+   *
+   * An empty answer carries no sentence: the page draws nothing for it, so a
+   * string here would be one no surface could show.
+   */
   readonly detail: string | null;
   /** How long a finished run stays listed, when the engine reported it. */
   readonly retentionMs: number | null;
@@ -314,8 +319,9 @@ function replyOf(
 
   if (reading === null) return null;
 
-  // The window travels beside the runs inside the reading; it explains an empty
-  // list, so it is read from the same object the runs came from.
+  // The window travels beside the runs inside the reading. The strip no longer
+  // prints it, but the maintenance command's output does, so it is still read from
+  // the same object the runs came from.
   const rawReading = isRecord(raw["reading"]) ? raw["reading"] : {};
   const retentionMs = rawReading["retentionMs"];
 
@@ -450,7 +456,11 @@ export function createWorkflowRunsLoader(options: WorkflowRunsLoaderOptions): Wo
       ? {
           kind: "empty",
           reading: { ...reply.reading, retentionMs: reply.retentionMs },
-          detail: emptySentenceOf(reply.retentionMs),
+          // An empty answer has no sentence: the page draws nothing at all for it,
+          // so composing one here would be a string no surface can show. The
+          // window still travels on the reading, which is where this shell keeps
+          // it; the maintenance command reads the window from its own reply.
+          detail: null,
           retentionMs: reply.retentionMs,
         }
       : {
@@ -476,11 +486,12 @@ function dropped(): WorkflowRunsLoad {
 }
 
 /**
- * The sentence an empty answer is explained with.
+ * The sentence an empty answer is explained with, for the maintenance command.
  *
- * The window is the engine's own report; the wording is this shell's. It is only
- * the explanation -- the reading itself still travels, so a run the previous
- * reading listed and this one does not is reported as no longer listed.
+ * The window is the engine's own report; the wording is this shell's. The strip
+ * no longer draws this sentence -- an empty list draws nothing -- so its one
+ * caller is the `/maintenance workflows` output, which states the engine's silence
+ * in text rather than as an absent section.
  *
  * @param retentionMs the window the answer carried
  * @returns the sentence

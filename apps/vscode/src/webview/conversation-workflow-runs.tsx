@@ -90,7 +90,7 @@ export interface WorkflowRunsLoad {
   readonly kind: "reading" | "empty" | "failed" | "dropped";
   /** The reading the page may draw; `null` for every outcome but a reading. */
   readonly reading: WorkflowRunsReading | null;
-  /** Why there is no reading, or the window that explains an empty one. */
+  /** The sentence a failed read stated, or `null` for every other outcome. */
   readonly detail: string | null;
   /** How long a finished run stays listed, when the host reported it. */
   readonly retentionMs: number | null;
@@ -199,36 +199,6 @@ function readingOf(
 }
 
 /**
- * How long a finished run stays listed, as one clause.
- *
- * @param retentionMs the reported window
- * @returns the clause
- */
-function retentionText(retentionMs: number): string {
-  if (retentionMs > 0 && retentionMs % 60_000 === 0) {
-    const minutes = retentionMs / 60_000;
-
-    return `finished runs are kept for ${String(minutes)} ${minutes === 1 ? "minute" : "minutes"} after they finish`;
-  }
-
-  const seconds = Math.round(retentionMs / 1000);
-
-  return `finished runs are kept for ${String(seconds)} ${seconds === 1 ? "second" : "seconds"} after they finish`;
-}
-
-/**
- * The sentence an empty reading is explained with.
- *
- * @param retentionMs the window the answer carried
- * @returns the sentence
- */
-export function emptySentenceOf(retentionMs: number | null): string {
-  return retentionMs === null
-    ? "the engine lists no runs for this conversation"
-    : `the engine lists no runs for this conversation; ${retentionText(retentionMs)}`;
-}
-
-/**
  * Read one host answer against the pair this page is drawing.
  *
  * @param raw the untrusted answer
@@ -295,7 +265,11 @@ export function readWorkflowRunsAnswer(
     ? {
         kind: "empty",
         reading: decoded.reading,
-        detail: emptySentenceOf(decoded.retentionMs),
+        // An empty answer has no sentence: the strip draws nothing at all for it,
+        // so composing one here would be a string no surface can show. The window
+        // still travels on the reading, which is where the reading type declares
+        // it; this pane draws nothing from it.
+        detail: null,
         retentionMs: decoded.retentionMs,
       }
     : {
