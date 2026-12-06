@@ -222,6 +222,15 @@ export {
   type TranscriptState,
 } from "./subagent/index.js";
 export { TopicDivider, type TopicDividerProps } from "./topic/index.js";
+export {
+  ConversationReminderSurface,
+  ReminderPreferenceProvider,
+  SystemReminderPreference,
+  type ConversationReminderSurfaceProps,
+  type ReminderPreferenceProviderProps,
+  type ReminderPreferenceReading,
+  type SystemReminderPreferenceProps,
+} from "./pages/system-reminder.js";
 export { parseCompactionEntry, type CompactionEntry } from "./pages/compaction-entry.js";
 export {
   COMPACTION_PANEL_LAYER,

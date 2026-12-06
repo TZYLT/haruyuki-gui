@@ -75,7 +75,7 @@ import { ConversationReadingLayout } from "./conversation-reading-layout.js";
 import type { WorkflowRunsReading, WorkflowRunsScope } from "./conversation-workflow-runs.js";
 import { ConversationWorkflowRuns } from "./conversation-workflow-runs-section.js";
 import { QueuedLine } from "./queued-line.js";
-import { SystemReminders, type ConversationReminder } from "./system-reminder.js";
+import { ConversationReminderSurface, type ConversationReminder } from "./system-reminder.js";
 import { createToolCallLookup, NO_TOOL_CALLS } from "./tool-call-lookup.js";
 
 /** The footer's one column: bars, panel, feedback, composer, context reading. */
@@ -739,12 +739,12 @@ function ConversationPage(props: ConversationPageProps) {
       />
     );
 
-  // The newest turn's reminders, drawn only because the host read the preference
-  // on: the page never asks for the text, so an absent prop is the whole gate.
-  const reminderBlocks =
-    props.reminders === undefined || props.reminders.length === 0 ? null : (
-      <SystemReminders reminders={props.reminders} show />
-    );
+  // The newest turn's reminders, plus the switch the mounting host offers.
+  const reminderSurface = (
+    <ConversationReminderSurface
+      {...(props.reminders === undefined ? {} : { reminders: props.reminders })}
+    />
+  );
 
   // The same facts go to the one pane every host draws. The values are one
   // object rather than an inline prop list because the pane's props and the
@@ -806,7 +806,7 @@ function ConversationPage(props: ConversationPageProps) {
               the box is busy. It draws itself only when it has something the
               engine reported, and it never offers a control. */}
           {workflowStrip}
-          {reminderBlocks}
+          {reminderSurface}
           {/* The compaction panel sits directly above the box, and below the bars:
               a preview is a decision about this conversation's history, so it
               belongs next to the control that asked for it, and a waiting request

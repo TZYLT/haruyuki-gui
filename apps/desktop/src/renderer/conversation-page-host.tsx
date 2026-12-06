@@ -27,6 +27,7 @@ import {
 
 import {
   conversationPage as sharedConversationPage,
+  ReminderPreferenceProvider,
   type DockPageDefinition,
   type PageProps,
 } from "@haruyuki/ui";
@@ -37,7 +38,10 @@ import {
   consumeTransientConversationParams,
 } from "./stores.js";
 import { ConversationMessageReveal } from "./open-at-message.js";
-import { useConversationReminders } from "./conversation-reminders-reading.js";
+import {
+  useConversationReminders,
+  useReminderPreference,
+} from "./conversation-reminders-reading.js";
 import { useConversationWorkflowRuns, type WorkflowRunsReading } from "./workflow-runs-reading.js";
 import type { WorkspaceConversationPair } from "./workspace-agent-layout.js";
 import {
@@ -149,6 +153,11 @@ function DesktopConversationPage(props: PageProps): ReactElement {
   // on, which is also when the text is fetched at all.
   const reminders = useConversationReminders(pair);
 
+  // The switch that decides whether those blocks are drawn at all. It is handed
+  // over even while the preference is off and no block exists, because it is the
+  // only way back from the default.
+  const reminderPreference = useReminderPreference();
+
   // The page's own effect answers a host request from its params (a preview the
   // context page asked for). The request is one-shot: once this page has run its
   // effect with it, the live document must stop carrying it, or a remount, an
@@ -205,12 +214,17 @@ function DesktopConversationPage(props: PageProps): ReactElement {
           root={host}
         />
       )}
-      <SharedConversationPage
-        {...shared}
-        workflowRuns={workflow.reading}
-        workflowRunsFailure={workflow.failure}
-        {...(reminders === undefined ? {} : { reminders })}
-      />
+      {/* The switch reaches the page through the provider rather than a prop:
+          the page draws it in its footer, and every layer between here and there
+          would only be forwarding a value it never reads. */}
+      <ReminderPreferenceProvider value={reminderPreference}>
+        <SharedConversationPage
+          {...shared}
+          workflowRuns={workflow.reading}
+          workflowRunsFailure={workflow.failure}
+          {...(reminders === undefined ? {} : { reminders })}
+        />
+      </ReminderPreferenceProvider>
     </div>
   );
 }

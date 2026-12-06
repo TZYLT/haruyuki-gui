@@ -35,7 +35,14 @@
  *   for a change; it never persists anything itself.
  */
 
-import { useState, type CSSProperties, type ReactElement } from "react";
+import {
+  createContext,
+  useContext,
+  useState,
+  type CSSProperties,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
 import { Switch } from "../../components/index.js";
 import { useT } from "../../i18n/index.js";
@@ -298,5 +305,113 @@ export function SystemReminderPreference({
         </p>
       )}
     </div>
+  );
+}
+
+/** The switch's state, as the host read it back. */
+export interface ReminderPreferenceReading {
+  /** Whether reminders are currently shown, as the host read it back. */
+  readonly show: boolean;
+  /** Whether {@link show} is a value the host stated rather than the build default. */
+  readonly known: boolean;
+  /** The host's sentence for a write it could not store, or `null`. */
+  readonly failure: string | null;
+  /** Ask the host to store the requested state. */
+  readonly onChange: (show: boolean) => void;
+}
+
+/**
+ * The reminder switch the host that mounted this page offers.
+ *
+ * `undefined` is the documented "no switch" state: a host with no preference
+ * store, or one whose channel is unavailable, draws no control rather than one
+ * whose click would go nowhere.
+ */
+const ReminderPreferenceContext = createContext<ReminderPreferenceReading | undefined>(undefined);
+
+/** Props of {@link ReminderPreferenceProvider}. */
+export interface ReminderPreferenceProviderProps {
+  /** The switch reading the host paints, or `undefined` when it offers none. */
+  readonly value: ReminderPreferenceReading | undefined;
+  /** The subtree the switch belongs to. */
+  readonly children: ReactNode;
+}
+
+/**
+ * Offer one host's reminder switch to the conversation page it mounts.
+ *
+ * Why a provider and not a prop
+ *   The page already receives the reminder blocks as a prop; the switch is the
+ *   host's control around them, and a host that mounts the shared page should not
+ *   have to forward a second prop through every layer that does not read it. The
+ *   feed and live store reach the page the same way.
+ *
+ * @param props the reading and the subtree
+ * @returns the subtree, with the reading reachable
+ */
+export function ReminderPreferenceProvider({
+  value,
+  children,
+}: ReminderPreferenceProviderProps): ReactElement {
+  return (
+    <ReminderPreferenceContext.Provider value={value}>
+      {children}
+    </ReminderPreferenceContext.Provider>
+  );
+}
+
+/** @returns the switch the mounting host offered, or `undefined` when it offered none */
+export function useReminderPreferenceReading(): ReminderPreferenceReading | undefined {
+  return useContext(ReminderPreferenceContext);
+}
+
+/** Props of {@link ConversationReminderSurface}. */
+export interface ConversationReminderSurfaceProps {
+  /**
+   * The reminders the newest turn carried.
+   *
+   * Absent means the host read the preference as off, or that turn carried none.
+   */
+  readonly reminders?: readonly ConversationReminder[];
+}
+
+/**
+ * The reminder surface: the switch that says whether engine context is drawn,
+ * and the blocks it draws.
+ *
+ * Why the two are one component
+ *   The switch and the blocks answer one question, and the switch has to exist
+ *   even when there is nothing to draw: the default is off, so a host on the
+ *   default hands over no reminders at all, and a control gated on a drawn block
+ *   would leave the reader with no way to turn the drawing back on.
+ *
+ * Why absence is the whole "no control" case
+ *   A page whose host offers no preference draws no switch. An inert one would
+ *   claim a setting exists and then do nothing when it is used.
+ *
+ * @param props the host's reading and the reminders it carried
+ * @returns the switch and the blocks, or `null` when the host offers neither
+ */
+export function ConversationReminderSurface({
+  reminders,
+}: ConversationReminderSurfaceProps): ReactElement | null {
+  const preference = useReminderPreferenceReading();
+  const blocks =
+    reminders === undefined || reminders.length === 0 ? null : (
+      <SystemReminders reminders={reminders} show />
+    );
+
+  if (preference === undefined) return blocks;
+
+  return (
+    <>
+      <SystemReminderPreference
+        show={preference.show}
+        known={preference.known}
+        onChange={preference.onChange}
+        failure={preference.failure}
+      />
+      {blocks}
+    </>
   );
 }

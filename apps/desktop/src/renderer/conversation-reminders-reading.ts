@@ -39,7 +39,11 @@
 import { useEffect, useState } from "react";
 
 import { reportDiagnostic } from "./diagnostics.js";
-import { createPrefsSystemReminderPort } from "./system-reminder-preference.js";
+import {
+  createPrefsSystemReminderPort,
+  createSystemReminderPreference,
+  type SystemReminderPreference,
+} from "./system-reminder-preference.js";
 import { BRIDGE_CHANNEL_NAMES } from "../shared/bridge.js";
 import {
   CONVERSATION_HISTORY_CHANNEL,
@@ -337,4 +341,86 @@ export function useConversationReminders(
   }, [agentId, conversationId]);
 
   return reminders;
+}
+
+/** The switch a conversation page draws, as the host paints it. */
+export interface ReminderPreferenceReading {
+  /** The state the host last read back, or the build's default before one arrived. */
+  readonly show: boolean;
+  /** Whether {@link show} is a value the host stated rather than the default. */
+  readonly known: boolean;
+  /** The host's sentence for a refused write, or `null`. */
+  readonly failure: string | null;
+  /** Ask the host to store one value. The drawn value waits for its answer. */
+  readonly onChange: (show: boolean) => void;
+}
+
+/**
+ * The reminder switch for one pane, or `undefined` when the host has no store.
+ *
+ * Why the page is handed the read-back rather than the store
+ *   A control that painted the value a click asked for would announce a change
+ *   that was never saved. `createSystemReminderPreference` already paints only
+ *   what the host read back, carries a refusal beside the drawn value and drops
+ *   an answer that a later request replaced; this hook only subscribes to it.
+ *
+ * Why `undefined` is the whole "no control" case
+ *   A page with no bridge cannot read, write or confirm anything, and a switch
+ *   whose click went nowhere is worse than no switch. Absence draws nothing.
+ *
+ * @returns the reading the page draws, or `undefined` before a host is available
+ */
+export function useReminderPreference(): ReminderPreferenceReading | undefined {
+  const [preference, setPreference] = useState<SystemReminderPreference | undefined>(undefined);
+  const [reading, setReading] = useState<ReminderPreferenceReading | undefined>(undefined);
+
+  useEffect(() => {
+    const bridge = conversationRemindersBridge();
+
+    if (bridge === null) {
+      setPreference(undefined);
+      setReading(undefined);
+
+      return;
+    }
+
+    const created = createSystemReminderPreference({
+      port: createPrefsSystemReminderPort({
+        invoke: (channel, payload) => bridge.invoke(channel, payload),
+      }),
+      // The preference's sink carries a string detail; the diagnostic sink here
+      // takes a structured record, so the message travels as one field.
+      log: (code, detail) => {
+        reportDiagnostic(code, detail === undefined ? undefined : { message: detail });
+      },
+    });
+
+    /** Paint what the host has said, never what a click asked for. */
+    const paint = (): void => {
+      setReading({
+        show: created.show,
+        known: created.known,
+        failure: created.failure,
+        onChange: (next) => {
+          void created.set(next);
+        },
+      });
+    };
+
+    const unsubscribe = created.subscribe(paint);
+
+    setPreference(created);
+    paint();
+    void created.open();
+
+    return () => {
+      unsubscribe();
+      created.dispose();
+      setPreference(undefined);
+    };
+  }, []);
+
+  // `preference` is read so a disposed handle cannot leave a stale reading drawn:
+  // both are cleared together in the effect above.
+  return preference === undefined ? undefined : reading;
 }
