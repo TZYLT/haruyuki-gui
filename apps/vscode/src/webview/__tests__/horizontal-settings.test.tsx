@@ -43,6 +43,21 @@ interface DocumentDouble {
 }
 
 /**
+ * The drawing this shell is expected to produce.
+ *
+ * The editor injects the hook configuration group (and the MCP server group,
+ * which the navigation reader does not count), so its workspace column offers
+ * one more route than the shared drawing the desktop bridge still produces. The
+ * delta is written out here rather than folded into the shared expectation,
+ * because the shared value is the desktop shell's until its own bridge injects
+ * the same groups; every other field is still read from it.
+ */
+const EDITOR_DRAWING = {
+  ...SETTINGS_HORIZONTAL_DRAWING,
+  workspaceRoutes: [...SETTINGS_HORIZONTAL_DRAWING.workspaceRoutes, "Hooks"],
+};
+
+/**
  * Mount the real wrapper over a webview double and answer its first read.
  *
  * @returns the document recorder
@@ -125,7 +140,7 @@ describe("the editor shell's grouped settings entry", () => {
       expect(screen.getByTestId("settings-main-provider-fixture-stored")).toBeTruthy();
     });
 
-    expect(readSettingsDrawing(globalThis.document.body)).toEqual(SETTINGS_HORIZONTAL_DRAWING);
+    expect(readSettingsDrawing(globalThis.document.body)).toEqual(EDITOR_DRAWING);
 
     // The engine-home route body is the one place this shell contributes native
     // controls, and it is not drawn beside the provider route.

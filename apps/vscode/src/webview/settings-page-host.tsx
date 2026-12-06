@@ -67,6 +67,7 @@ import {
 import { webviewApi } from "./bridge.js";
 import { readAutostartReading } from "../shared/autostart.js";
 import { embeddingActionsOf } from "./settings-embedding-actions.js";
+import { hooksActionsOf, mcpServersActionsOf } from "./settings-mcp-hooks-actions.js";
 import {
   readSettingsPanelMessage,
   type SettingsActionName,
@@ -491,6 +492,11 @@ export function useSettingsBridge(): SettingsBridge {
       // read-back, so this half only carries the page's request with the
       // connection it was drawn under.
       embedding: embeddingActionsOf(call, () => generationRef.current),
+      // The MCP server and hook groups: the child owns the five verbs and their
+      // read-back. The section stamps each request with the connection drawn
+      // here, and the hooks save asks the host's native modal first.
+      mcpServers: mcpServersActionsOf(call, () => generationRef.current),
+      hooks: hooksActionsOf(call, () => generationRef.current),
       recall: {
         read: async (scope, generation) => {
           if (generation !== generationRef.current) {
@@ -581,6 +587,11 @@ export function useSettingsBridge(): SettingsBridge {
       actions,
       scope: context?.scope ?? null,
       generation: context?.generation ?? 0,
+      // No `hooksLayers` is injected: the child cannot state a layer's
+      // writability before the engine tries, because the read reply carries no
+      // access field. Every layer is therefore offered as writable, and the
+      // engine's classified `unwritable` refusal is what the section shows while
+      // it keeps the reader's draft.
       ...(context?.compactionScope === undefined
         ? {}
         : { compactionScope: context.compactionScope }),
