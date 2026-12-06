@@ -13,10 +13,9 @@
  * not Electron. The page is mounted through the shared `PageHost`, because the
  * seam being proved is the one `DesktopPageScope` assembles around it.
  *
- * The usage section is asserted absent on purpose. The core's aggregate reader
- * exists but is not mounted into the session store, so this build has no figure
- * to draw; the page's contract says that state is `hidden` -- no section, no
- * zero, no placeholder.
+ * The usage channel answers `usage-unavailable` by default, which the page now
+ * states as "the engine did not answer this read" instead of drawing a zero. The
+ * cases that need a figure set the channel's answer explicitly.
  */
 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -473,11 +472,17 @@ describe("the desktop context page", () => {
     expect(screen.getAllByTestId("context-parts")).toHaveLength(1);
     expect(screen.getByText("System (including memory)")).toBeTruthy();
 
-    // This test leaves the usage channel answering a refusal, so the section
-    // stays hidden rather than drawing zeroes. The compaction entry is a
-    // capability this shell has: it opens the conversation page with the
-    // request in that page's params.
-    expect(screen.queryByText(en["page.context.usage.heading"])).toBeNull();
+    // This test leaves the usage channel answering "no capability", so the
+    // section states that the engine did not answer this read instead of drawing
+    // zeroes. The compaction entry is a capability this shell has: it opens the
+    // conversation page with the request in that page's params.
+    await waitFor(() => expect(screen.getByTestId("context-usage-error")).toBeTruthy());
+    expect(screen.getByText(en["page.context.usage.heading"])).toBeTruthy();
+    expect(
+      screen.getByText(
+        "The engine did not answer this usage read: this build has no usage capability.",
+      ),
+    ).toBeTruthy();
     expect(screen.getByText(en["page.context.compaction.heading"])).toBeTruthy();
   });
 

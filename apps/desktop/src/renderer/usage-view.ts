@@ -12,23 +12,28 @@
  * the shared `usage-presentation` module both shells consume, beside the
  * narrowing every shell applies to the payload it receives.
  *
- * ## Which refusals hide the section, and which become an error
+ * ## Which refusals hide the section, and which become a stated error
  *
- * The section belongs on the page only when the capability exists. A shell with
- * no usage channel -- a preload without it, an allowlist that omits it, or a main
- * process that has not built the contact yet -- is therefore `null`, hidden, and
- * the page looks exactly as it did before the section landed.
+ * A shell with no usage channel -- a preload without it, an allowlist that omits
+ * it, or a window that has not watched an agent -- is `null`, hidden, and the
+ * page looks exactly as it did before the section landed. Nothing is asked and
+ * nothing is claimed, which is also why this is the only hide left: the section
+ * never advertises a capability the window cannot reach.
  *
- * A refusal from a channel that does exist is not that. A request this window
- * could not bind, a payload the main process judged malformed, a transport that
- * threw and a failed send are verdicts about one attempt, not statements about
- * the capability -- and hiding on them would remove the section with no way
- * back, because the store re-asks only when the agent changes, which is not
- * something the reader can do. They are mapped to the page's error arm, which
- * the shared presentation already draws with a retry, and they carry the
- * engine's or the transport's own sentence where one was given. Only a
- * `usage-unavailable` refusal keeps `hidden`, because that is the one answer
- * that says the capability itself is not there.
+ * A refusal from a channel that does exist is stated instead. A request this
+ * window could not bind, a payload the main process judged malformed, a
+ * transport that threw and a failed send are verdicts about one attempt, not
+ * statements about the capability -- and hiding on them would remove the section
+ * with no way back, because the store re-asks only when the agent changes, which
+ * is not something the reader can do. They are mapped to the page's error arm,
+ * which the shared presentation already draws with a retry, and they carry the
+ * engine's or the transport's own sentence where one was given.
+ *
+ * A `usage-unavailable` refusal is the runtime saying it has no usage capability
+ * to answer with. It is not a zero reading and not a reason to hide: the reader
+ * reached an authorized page and asked, so the page states that the engine did
+ * not answer this read because the build has no such capability. The sentence
+ * names the reason, and no figure is drawn beside it.
  *
  * ## Why nothing is cached across agents
  *
@@ -40,9 +45,11 @@
  * ## Why the store starts hidden
  *
  * A page that mounts before the first answer must not draw a skeleton in a
- * section whose capability may not exist at all. `hidden` until a reading
- * arrives is the page contract's own treatment for "not ready", and it means a
- * shell without this channel looks exactly as it did before.
+ * section whose capability may not exist at all. `hidden` until the first ask is
+ * answered is the page contract's own treatment for "not ready", and it means a
+ * shell without this channel looks exactly as it did before. The first answer
+ * then decides: a reading, a stated refusal, or -- for the capability itself --
+ * the sentence below.
  */
 
 import {
@@ -79,6 +86,19 @@ function refusalCodeOf(reply: unknown): string | null {
  * be the zero this store exists to avoid.
  */
 const UNREADABLE_USAGE = "The shell answered the usage read without a reading.";
+
+/**
+ * The sentence for a building without the usage capability at runtime.
+ *
+ * `usage-unavailable` is the main process saying it has no contact to answer
+ * with -- not that this agent used nothing. The page must state that the read
+ * went unanswered and why, so the sentence names the missing capability; a zero
+ * here would be the one claim the section exists to avoid. The editor panel
+ * states the same sentence for the same refusal, so a reader of either shell
+ * reads one fact in one wording.
+ */
+const USAGE_CAPABILITY_UNAVAILABLE =
+  "The engine did not answer this usage read: this build has no usage capability.";
 
 /**
  * The sentence the page draws for a refusal that carried none of its own.
@@ -148,7 +168,7 @@ export interface UsageViewStoreOptions {
 
 /** The store the context page host reads and mounts. */
 export interface UsageViewStore {
-  /** The arm the page draws; `hidden` until a reading exists or when the capability is absent. */
+  /** The arm the page draws; `hidden` only before the first ask and with no channel. */
   get(): UsageState;
   /** Subscribe to changes of that arm. */
   subscribe(listener: () => void): () => void;
@@ -254,12 +274,12 @@ export function createUsageViewStore(options: UsageViewStoreOptions): UsageViewS
 
       const code = refusalCodeOf(reply);
 
-      // The capability's own absence is the one refusal this store hides for: a
-      // shell without a usage channel must look exactly as it did before this
-      // section existed.
+      // The runtime's own absence is stated, not hidden: the page was reached
+      // through the normal entry and the read was asked, so the honest answer is
+      // "the engine did not answer this read", with the missing capability named.
       if (code === "usage-unavailable") {
         log("usage.state.unavailable");
-        set(null);
+        set(failedSnapshot(target, USAGE_CAPABILITY_UNAVAILABLE));
         return;
       }
 
@@ -334,10 +354,11 @@ export function createUsageViewStore(options: UsageViewStoreOptions): UsageViewS
 
           const code = refusalCodeOf(reply);
 
-          // The same rule as the read: only "the capability is not here" hides.
+          // The same rule as the read: the capability's absence is a stated
+          // sentence, not a hidden section and never a zero.
           if (code === "usage-unavailable") {
             log("usage.refresh.unavailable");
-            set(null);
+            set(failedSnapshot(target, USAGE_CAPABILITY_UNAVAILABLE));
             return;
           }
 

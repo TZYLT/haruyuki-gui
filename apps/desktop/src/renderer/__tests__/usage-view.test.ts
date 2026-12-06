@@ -166,6 +166,57 @@ describe("the usage view store", () => {
     await vi.waitFor(() => expect(store.get()).toEqual(READY));
   });
 
+  it("keeps an all-zero reading as a measured zero, never as the missing capability", async () => {
+    const bridge = new FakeBridge();
+
+    bridge.replies.set(USAGE_CHANNELS.state, {
+      ok: true,
+      state: readState("agent-a", {
+        prompt: 0,
+        cachedInput: 0,
+        cacheWrite: 0,
+        completion: 0,
+        reasoning: 0,
+        cost: null,
+      }),
+    });
+
+    const store = storeOf(bridge);
+
+    store.watch("agent-a");
+
+    // The engine answered and reported zeros: that is a measurement, so the page
+    // draws figures. It is not the sentence a missing capability produces.
+    await vi.waitFor(() =>
+      expect(store.get()).toEqual({
+        status: "ready",
+        total: 0,
+        includesPerRun: null,
+        buckets: { prompt: 0, cachedInput: 0, cacheWrite: 0, completion: 0 },
+        cost: null,
+      }),
+    );
+  });
+
+  it("keeps an unauthorized read's own sentence distinct from the missing capability", async () => {
+    const bridge = new FakeBridge();
+
+    bridge.replies.set(USAGE_CHANNELS.state, { ok: false, code: "usage-untrusted-sender" });
+
+    const store = storeOf(bridge);
+
+    store.watch("agent-a");
+
+    // The request was refused because this window is not one the shell tracks.
+    // That is not "the build has no capability", and the page says which happened.
+    await vi.waitFor(() =>
+      expect(store.get()).toEqual({
+        status: "error",
+        detail: "The shell did not recognize the window that asked for this usage.",
+      }),
+    );
+  });
+
   it("draws a failed state's sentence and offers the retry path", async () => {
     const bridge = new FakeBridge();
 
@@ -188,7 +239,7 @@ describe("the usage view store", () => {
     );
   });
 
-  it("hides the section only when the capability is not there", async () => {
+  it("states the missing capability instead of hiding it or drawing a zero", async () => {
     const bridge = new FakeBridge();
 
     bridge.replies.set(USAGE_CHANNELS.state, { ok: false, code: "usage-unavailable" });
@@ -197,10 +248,15 @@ describe("the usage view store", () => {
 
     store.watch("agent-a");
 
-    // A shell without the capability looks exactly as it did before this section
-    // existed; that is the one refusal that may hide it.
-    await vi.waitFor(() => expect(bridge.calls).toHaveLength(1));
-    expect(store.get()).toEqual({ status: "hidden" });
+    // The reader reached the page and the read was answered with "this runtime
+    // has no usage capability". That is a fact to state, and never a zero.
+    await vi.waitFor(() =>
+      expect(store.get()).toEqual({
+        status: "error",
+        detail: "The engine did not answer this usage read: this build has no usage capability.",
+      }),
+    );
+    expect(bridge.calls).toHaveLength(1);
   });
 
   it("draws a refused read as a retryable error instead of losing the section", async () => {
@@ -236,9 +292,7 @@ describe("the usage view store", () => {
 
     store.watch("agent-a");
 
-    await vi.waitFor(() =>
-      expect(store.get()).toEqual({ status: "error", detail: "ipc failed" }),
-    );
+    await vi.waitFor(() => expect(store.get()).toEqual({ status: "error", detail: "ipc failed" }));
   });
 
   it("draws an unreadable answer as an error rather than as a zero", async () => {
@@ -336,7 +390,14 @@ describe("the usage view store", () => {
 
     store.retry();
 
-    await vi.waitFor(() => expect(store.get()).toEqual({ status: "hidden" }));
+    // The same rule as the read: the refresh states the missing capability
+    // rather than dropping the section the reader is looking at.
+    await vi.waitFor(() =>
+      expect(store.get()).toEqual({
+        status: "error",
+        detail: "The engine did not answer this usage read: this build has no usage capability.",
+      }),
+    );
 
     // Any other refusal keeps the retry, for the reason the read's own refusal
     // does: the reader has to be able to ask again.
