@@ -26,6 +26,50 @@ release needs.
 Work already on the line since the `0.1.0` summary below. No tag or download
 exists for it yet.
 
+- **The model control reports the model the engine actually runs.** The picker below
+  the composer shows the engine's own reading after a change settles, so what it
+  displays is what the next turn will use, and the same holds after the tab is
+  reopened. A disagreement is now two different sentences: one for an answer that
+  really names another model (it names that model), and nothing left over from an
+  earlier read once a newer read succeeded. Changing an agent's model lives here and
+  only here: the settings page lists each agent's model as a read-only fact.
+
+- **An early provider failure no longer leaves "received, starting the turn" on
+  screen.** When a turn fails on the provider before any text arrives, the queued
+  notice for that send is withdrawn. A failure that belongs to another turn leaves
+  it alone, and a message the engine reported as queued keeps the queue as its
+  terminal.
+
+- **`/recall status` reads the engine's answer.** The recall settings read, the
+  status read and the switch, build and cancel receipts no longer report an
+  unreadable answer for a reply the engine accepted; the engine's own refusal still
+  survives as a refusal.
+
+- **A conversation's workflow runs can be dismissed one row at a time.** Closing a
+  row hides it on this page only: nothing is sent to the engine, and reopening the
+  conversation shows the run again. An empty workflow-run list no longer prints a
+  line saying the engine lists no runs, nor the retention window beside it; the
+  strip draws nothing, the same as before the engine has answered. A run that left
+  the list is still named under "No longer listed", and a read that failed still
+  draws its own sentence.
+
+- **The conversation page states what an engine reminder is and offers the switch.**
+  The reminders the engine injects into the turn it sends to the agent are drawn only
+  when the reader asks; the page says they are injected and that the switch changes
+  only what the window shows, reports the off-by-default value the host stored (or
+  says the host has not answered yet), and puts the switch beside the composer in
+  both shells instead of leaving it to a typed command.
+
+- **The sidebar's context row opens the conversation this window can vouch for.**
+  The context entry opens on the most recent conversation under the same home and
+  agent that this window already opened and the host verified. With none, the page
+  shows the cost figure alone and names no conversation, in both shells.
+
+- **A topic divider no longer disappears in the editor shell.** The editor host
+  handed the page the engine's topic blocks already shifted, so the page paired them
+  twice: the same conversation could lose a separator or place it a turn late. The
+  host now passes the blocks unchanged and both shells mark the same messages.
+
 - **`/search` runs in both shells.** The conversation command `/search <query>` now
   searches this conversation's agent's messages by text and date range, drawing
   the engine's matches or an honest empty answer. A bare `/search` prints its
