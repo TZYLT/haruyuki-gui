@@ -276,6 +276,45 @@ export type {
 } from "./usage-aggregate";
 
 /**
+ * The workflow execution list.
+ *
+ * One read answers the engine's retained runs for one confirmed
+ * `(agent, conversation)` pair: the run list, its phases and log tail, and the
+ * retention window every reply carries. The empty state travels as a reading with
+ * `runs: []` and the window beside it, because "the registry lists nothing now"
+ * is a different fact from "nothing ever ran here"; a refusal keeps the engine's
+ * own sentence and is never decoded into that reading. The pair is required, and
+ * the module refuses a read that names neither id rather than guessing at the
+ * missing half.
+ */
+export {
+  WORKFLOW_AGENT_STATUSES,
+  WORKFLOW_EXECUTIONS_MAX_ID_CHARS,
+  WORKFLOW_EXECUTIONS_MAX_RUNS,
+  WORKFLOW_RUN_STATUSES,
+  createWorkflowExecutionsReader,
+  decodeWorkflowExecutionsReply,
+  describeWorkflowExecutionsEmpty,
+  workflowRetentionSentence,
+} from "./workflow-executions";
+export type {
+  WorkflowAgentStatus,
+  WorkflowExecutionsDecodeProblem,
+  WorkflowExecutionsDecoded,
+  WorkflowExecutionsFailure,
+  WorkflowExecutionsFailureCode,
+  WorkflowExecutionsPorts,
+  WorkflowExecutionsReader,
+  WorkflowExecutionsReading,
+  WorkflowExecutionsScope,
+  WorkflowExecutionsSettled,
+  WorkflowRunAgentReading,
+  WorkflowRunPhaseReading,
+  WorkflowRunReading,
+  WorkflowRunStatus,
+} from "./workflow-executions";
+
+/**
  * The vector recall index.
  *
  * Four actions cover the five registered capabilities: reading the status,

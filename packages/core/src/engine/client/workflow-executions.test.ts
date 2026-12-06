@@ -1,0 +1,463 @@
+/**
+ * The workflow execution read: the request it builds, and the reply it accepts.
+ *
+ * Every test drives fake ports rather than a socket: the module's contract is
+ * "one request in, one reading-or-failure out", and a fake port is the only
+ * place the two halves can be observed together without an engine.
+ */
+
+import { describe, expect, it } from "vitest";
+
+import type { CommandRequest, CommandResult } from "./types.js";
+import {
+  createWorkflowExecutionsReader,
+  decodeWorkflowExecutionsReply,
+  describeWorkflowExecutionsEmpty,
+  workflowRetentionSentence,
+  WORKFLOW_EXECUTIONS_MAX_RUNS,
+  type WorkflowExecutionsScope,
+} from "./workflow-executions.js";
+
+/** The pair every test reads for. */
+const SCOPE: WorkflowExecutionsScope = {
+  agentId: "agent-a",
+  conversationId: "conversation-c",
+};
+
+/** One wire agent, as the engine sends it. */
+function wireAgent(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    call_index: 0,
+    label: "reviewer",
+    phase: "review",
+    status: "done",
+    detail: "reviewed two files",
+    duration_ms: 1500,
+    total_tokens: 640,
+    ...overrides,
+  };
+}
+
+/** One wire phase. */
+function wirePhase(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return { title: "review", agents: [wireAgent()], ...overrides };
+}
+
+/** One wire run, as the engine sends it. */
+function wireRun(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    task_id: "task-1",
+    name: "review the change",
+    description: "three reviewers over one diff",
+    status: "running",
+    started_at_ms: 1_700_000_000_000,
+    finished_at_ms: null,
+    duration_ms: 4200,
+    agents_total: 3,
+    agents_done: 1,
+    agents_failed: 0,
+    agents_running: 2,
+    total_tokens: 1200,
+    execution_dir: "C:/engine/workflow/task-1",
+    output_file: "C:/engine/workflow/task-1/output.log",
+    error: null,
+    phases: [wirePhase()],
+    logs: ["started", "reviewer launched"],
+    ...overrides,
+  };
+}
+
+/** One successful reply carrying the runs given. */
+function wireReply(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return { success: true, runs: [wireRun()], retention_ms: 300_000, ...overrides };
+}
+
+/** A reader over a port that answers one fixed payload and records the request. */
+function readerAnswering(payload: unknown): {
+  readonly read: ReturnType<typeof createWorkflowExecutionsReader>["read"];
+  readonly requests: CommandRequest[];
+} {
+  const requests: CommandRequest[] = [];
+  const reader = createWorkflowExecutionsReader({
+    send: async (request) => {
+      requests.push(request);
+      return { ok: true, data: payload, raw: payload };
+    },
+  });
+
+  return { read: reader.read, requests };
+}
+
+describe("the workflow execution read request", () => {
+  it("sends the confirmed pair as the runtime scope, with no body fields", async () => {
+    const { read, requests } = readerAnswering(wireReply());
+    const settled = await read(SCOPE);
+
+    expect(settled.ok).toBe(true);
+    expect(requests).toHaveLength(1);
+
+    const request = requests[0];
+
+    expect(request?.capability).toBe("workflow.executionsList");
+    expect(request?.runtime).toEqual({
+      agent_id: "agent-a",
+      conversation_id: "conversation-c",
+    });
+    expect(request?.body).toEqual({});
+    // The family's ceiling is attached by the sender, not inherited from the
+    // channel default: a read that waited forever would pin an in-flight entry.
+    expect(typeof request?.timeoutMs).toBe("number");
+  });
+
+  it("refuses a read that names no usable pair, and sends nothing", async () => {
+    const { read, requests } = readerAnswering(wireReply());
+    for (const scope of [
+      { agentId: "", conversationId: "c" },
+      { agentId: "a", conversationId: "   " },
+      { agentId: "a" },
+      null,
+      "pair",
+    ]) {
+      const settled = await read(scope as unknown as WorkflowExecutionsScope);
+
+      expect(settled.ok).toBe(false);
+      if (!settled.ok) expect(settled.failure.code).toBe("invalid-request");
+    }
+
+    expect(requests).toHaveLength(0);
+  });
+});
+
+describe("decoding a successful answer", () => {
+  it("decodes every run member into the reading", async () => {
+    const { read } = readerAnswering(wireReply());
+    const settled = await read(SCOPE);
+
+    expect(settled.ok).toBe(true);
+    if (!settled.ok) return;
+
+    expect(settled.value.retentionMs).toBe(300_000);
+    expect(settled.value.empty).toBe(false);
+
+    const run = settled.value.runs[0];
+
+    expect(run).toEqual({
+      taskId: "task-1",
+      name: "review the change",
+      description: "three reviewers over one diff",
+      status: "running",
+      startedAtMs: 1_700_000_000_000,
+      finishedAtMs: null,
+      durationMs: 4200,
+      agentsTotal: 3,
+      agentsDone: 1,
+      agentsFailed: 0,
+      agentsRunning: 2,
+      totalTokens: 1200,
+      executionDir: "C:/engine/workflow/task-1",
+      outputFile: "C:/engine/workflow/task-1/output.log",
+      error: null,
+      phases: [
+        {
+          title: "review",
+          agents: [
+            {
+              callIndex: 0,
+              label: "reviewer",
+              phase: "review",
+              status: "done",
+              detail: "reviewed two files",
+              durationMs: 1500,
+              totalTokens: 640,
+            },
+          ],
+        },
+      ],
+      logs: ["started", "reviewer launched"],
+    });
+  });
+
+  it("keeps a terminal run's finish time, failure sentence and empty phase list", async () => {
+    const reply = wireReply({
+      runs: [
+        wireRun({
+          status: "failed",
+          finished_at_ms: 1_700_000_004_200,
+          error: "reviewer 2 exited 1",
+          phases: [],
+          logs: [],
+        }),
+      ],
+    });
+    const { read } = readerAnswering(reply);
+    const settled = await read(SCOPE);
+
+    expect(settled.ok).toBe(true);
+    if (!settled.ok) return;
+
+    const run = settled.value.runs[0];
+
+    expect(run?.status).toBe("failed");
+    expect(run?.finishedAtMs).toBe(1_700_000_004_200);
+    expect(run?.error).toBe("reviewer 2 exited 1");
+    expect(run?.phases).toEqual([]);
+    expect(run?.logs).toEqual([]);
+  });
+
+  it("ignores unknown members on the reply and inside a run", async () => {
+    const reply = wireReply({
+      schema_version: 9,
+      runs: [wireRun({ unseen: { nested: true }, phases: [wirePhase({ extra: 1 })] })],
+    });
+    const { read } = readerAnswering(reply);
+    const settled = await read(SCOPE);
+
+    expect(settled.ok).toBe(true);
+    if (!settled.ok) return;
+
+    expect(settled.value.runs[0]?.taskId).toBe("task-1");
+    expect(settled.value.runs[0]?.phases[0]?.title).toBe("review");
+  });
+
+  it("reports an empty list as a successful, empty reading with its window", async () => {
+    const { read } = readerAnswering(wireReply({ runs: [] }));
+    const settled = await read(SCOPE);
+
+    expect(settled.ok).toBe(true);
+    if (!settled.ok) return;
+
+    expect(settled.value.runs).toEqual([]);
+    expect(settled.value.empty).toBe(true);
+    expect(settled.value.retentionMs).toBe(300_000);
+  });
+
+  it("refuses an answer carrying more runs than one reading may hold", async () => {
+    const runs = Array.from({ length: WORKFLOW_EXECUTIONS_MAX_RUNS + 1 }, (_value, index) =>
+      wireRun({ task_id: `task-${String(index)}` }),
+    );
+    const { read } = readerAnswering(wireReply({ runs }));
+    const settled = await read(SCOPE);
+
+    expect(settled.ok).toBe(false);
+    if (settled.ok) return;
+    expect(settled.failure.code).toBe("unreadable-answer");
+  });
+});
+
+describe("a refusal is a refusal, never an empty list", () => {
+  it("keeps the engine's own sentence when it refused the read", async () => {
+    const reply = {
+      success: false,
+      runs: [],
+      retention_ms: 300_000,
+      error: "the workflow registry is unavailable right now",
+    };
+    const { read } = readerAnswering(reply);
+    const settled = await read(SCOPE);
+
+    expect(settled.ok).toBe(false);
+    if (settled.ok) return;
+
+    expect(settled.failure.code).toBe("refused");
+    expect(settled.failure.message).toBe("the workflow registry is unavailable right now");
+    expect(settled.failure.engineText).toBe("the workflow registry is unavailable right now");
+  });
+
+  it("keeps the engine's sentence even when the reply carried no window", async () => {
+    // The flag decides the arm, so a refusal is the sentence it wrote. Reading a
+    // member a refusal does not need must not turn that sentence into an
+    // unreadable answer.
+    const { read } = readerAnswering({
+      success: false,
+      runs: [],
+      error: "the workflow registry is unavailable right now",
+    });
+
+    const settled = await read(SCOPE);
+
+    expect(settled.ok).toBe(false);
+    if (settled.ok) return;
+    expect(settled.failure.code).toBe("refused");
+    expect(settled.failure.message).toBe("the workflow registry is unavailable right now");
+  });
+
+  it("states a refusal that carried no sentence, instead of reading it as empty", async () => {
+    const { read } = readerAnswering({ success: false, runs: [], retention_ms: 300_000 });
+
+    const settled = await read(SCOPE);
+
+    expect(settled.ok).toBe(false);
+    if (settled.ok) return;
+
+    expect(settled.failure.code).toBe("refused");
+    expect(settled.failure.message).not.toBe("");
+    expect(settled.failure.engineText).toBeNull();
+  });
+});
+
+describe("an unreadable answer", () => {
+  it("refuses a payload that is not a record", () => {
+    for (const payload of [null, [], "reply", 7]) {
+      const decoded = decodeWorkflowExecutionsReply(payload);
+
+      expect(decoded.ok).toBe(false);
+    }
+  });
+
+  it("refuses a reply whose success flag is missing or not a boolean", () => {
+    // The flag is the one member that decides the arm, so a reply without it has
+    // no arm at all rather than a default of success.
+    for (const success of [undefined, "true", 1, null]) {
+      const decoded = decodeWorkflowExecutionsReply({ runs: [], retention_ms: 300_000, success });
+
+      expect(decoded.ok).toBe(false);
+      if (decoded.ok) continue;
+      expect("problem" in decoded && decoded.problem).toBe("success");
+    }
+  });
+
+  it("refuses a reply with no readable retention window", () => {
+    for (const retention of [undefined, -1, "300000", Number.NaN]) {
+      const decoded = decodeWorkflowExecutionsReply({
+        success: true,
+        runs: [],
+        retention_ms: retention,
+      });
+
+      expect(decoded.ok).toBe(false);
+      if (decoded.ok) continue;
+      expect("problem" in decoded && decoded.problem).toBe("retention");
+    }
+  });
+
+  it("refuses a reply whose runs member is missing or not a list", () => {
+    for (const runs of [undefined, null, {}, "runs"]) {
+      const decoded = decodeWorkflowExecutionsReply({ success: true, runs, retention_ms: 300_000 });
+
+      expect(decoded.ok).toBe(false);
+      if (decoded.ok) continue;
+      expect("problem" in decoded && decoded.problem).toBe("runs");
+    }
+  });
+
+  it("refuses the whole list when one run cannot be read", () => {
+    const broken = [
+      wireRun({ task_id: "" }),
+      wireRun({ task_id: 7 }),
+      wireRun({ status: "paused" }),
+      wireRun({ started_at_ms: "now" }),
+      wireRun({ duration_ms: -1 }),
+      wireRun({ agents_total: 1.5 }),
+      wireRun({ finished_at_ms: "later" }),
+      wireRun({ phases: "phases" }),
+      wireRun({ phases: [wirePhase({ agents: "agents" })] }),
+      wireRun({ phases: [wirePhase({ agents: [wireAgent({ status: "lost" })] })] }),
+      wireRun({ phases: [wirePhase({ agents: [wireAgent({ call_index: -1 })] })] }),
+      wireRun({ logs: ["fine", 7] }),
+      wireRun({ output_file: 7 }),
+      wireRun({ error: { text: "failed" } }),
+    ];
+
+    for (const run of broken) {
+      const decoded = decodeWorkflowExecutionsReply({
+        success: true,
+        runs: [run],
+        retention_ms: 300_000,
+      });
+
+      expect(decoded.ok).toBe(false);
+      if (decoded.ok) continue;
+      expect("problem" in decoded && decoded.problem).toBe("run");
+    }
+  });
+
+  it("answers unreadable-answer, and never ok, through the action", async () => {
+    const { read } = readerAnswering({ success: true, runs: [] });
+    const settled = await read(SCOPE);
+
+    expect(settled.ok).toBe(false);
+    if (settled.ok) return;
+    expect(settled.failure.code).toBe("unreadable-answer");
+    expect(settled.failure.message).not.toBe("");
+  });
+});
+
+describe("transport failures", () => {
+  it("passes one classified engine error through unchanged", async () => {
+    const reader = createWorkflowExecutionsReader({
+      send: async () =>
+        ({
+          ok: false,
+          error: {
+            code: "TIMEOUT",
+            detail: "the read timed out after 10000 ms",
+            engineText: "deadline exceeded",
+          },
+        }) satisfies CommandResult,
+    });
+
+    const settled = await reader.read(SCOPE);
+
+    expect(settled.ok).toBe(false);
+    if (settled.ok) return;
+
+    expect(settled.failure.code).toBe("TIMEOUT");
+    expect(settled.failure.message).toBe("deadline exceeded");
+    expect(settled.failure.engineText).toBe("deadline exceeded");
+  });
+
+  it("turns a port that throws into a stated failure", async () => {
+    const reader = createWorkflowExecutionsReader({
+      send: async () => {
+        throw new Error("the port exploded");
+      },
+    });
+
+    const settled = await reader.read(SCOPE);
+
+    expect(settled.ok).toBe(false);
+    if (settled.ok) return;
+    expect(settled.failure.code).toBe("SEND_FAILED");
+    expect(settled.failure.message).not.toContain("exploded");
+  });
+
+  it("turns a port answer that is not an answer into a stated failure", async () => {
+    const reader = createWorkflowExecutionsReader({
+      send: async () => undefined as unknown as CommandResult,
+    });
+
+    const settled = await reader.read(SCOPE);
+
+    expect(settled.ok).toBe(false);
+    if (settled.ok) return;
+    expect(settled.failure.code).toBe("MALFORMED_RESPONSE");
+  });
+});
+
+describe("the retention wording", () => {
+  it("states the reported window in the unit it was given in", () => {
+    expect(workflowRetentionSentence(300_000)).toBe(
+      "finished runs are kept for 5 minutes after they finish",
+    );
+    expect(workflowRetentionSentence(60_000)).toBe(
+      "finished runs are kept for 1 minute after they finish",
+    );
+    expect(workflowRetentionSentence(90_000)).toBe(
+      "finished runs are kept for 90 seconds after they finish",
+    );
+    expect(workflowRetentionSentence(30_000)).toBe(
+      "finished runs are kept for 30 seconds after they finish",
+    );
+  });
+
+  it("explains an empty window without claiming a run finished", () => {
+    const text = describeWorkflowExecutionsEmpty(300_000);
+
+    expect(text).toContain("the engine lists no runs for this conversation");
+    expect(text).toContain("finished runs are kept for 5 minutes");
+    // The empty window cannot tell a finish from a run that never happened, so
+    // the sentence must not claim either.
+    expect(text).not.toContain("completed");
+    expect(text).not.toContain("failed");
+  });
+});
