@@ -73,6 +73,12 @@ export const pageCommand = {
   "page.command.gitCheckoutBranch.desc": "Check out a git branch, optionally creating it",
   "page.command.gitSearchBranches.label": "Search branches",
   "page.command.gitSearchBranches.desc": "Search branch names by substring",
+  "page.command.hooksConfigGet.label": "Read hooks layer",
+  "page.command.hooksConfigGet.desc":
+    "Read one hooks layer by scope, resolved by the engine and running no hook",
+  "page.command.hooksConfigSet.label": "Save hooks layer",
+  "page.command.hooksConfigSet.desc":
+    "Replace one whole hooks layer by scope; saving runs nothing and a refused write stores nothing",
   "page.command.memoryCommitDiff.label": "Memory commit diff",
   "page.command.memoryCommitDiff.desc": "Read the diff of one memory commit",
   "page.command.memoryDeleteFile.label": "Delete memory file",
@@ -161,6 +167,9 @@ export const pageCommand = {
   "page.command.settingsBuildRecall.label": "Build recall index",
   "page.command.settingsBuildRecall.desc":
     "Rebuild the vector recall index, incrementally or in full",
+  "page.command.settingsBuildRecallCorpus.label": "Build transcript index",
+  "page.command.settingsBuildRecallCorpus.desc":
+    "Rebuild the lexical transcript index passive recall searches, one sidecar per conversation",
   "page.command.settingsCancelRecall.label": "Cancel recall build",
   "page.command.settingsCancelRecall.desc":
     "Ask the running recall build to stop at its next checkpoint",
@@ -199,10 +208,19 @@ export const pageCommand = {
   "page.command.settingsGetReflection.desc": "Read the reflection switches",
   "page.command.settingsListRecallProfiles.label": "List recall profiles",
   "page.command.settingsListRecallProfiles.desc": "List the stored vector index profiles",
+  "page.command.settingsMcpServersGet.label": "Read MCP servers",
+  "page.command.settingsMcpServersGet.desc":
+    "List one agent's stored MCP servers in the order the engine stores them",
+  "page.command.settingsMcpServersSet.label": "Save MCP servers",
+  "page.command.settingsMcpServersSet.desc":
+    "Replace one agent's whole MCP server list; the reply is the list as stored",
   "page.command.settingsPinRecallProfile.label": "Pin recall profile",
   "page.command.settingsPinRecallProfile.desc": "Pin or unpin one stored vector index profile",
   "page.command.settingsRecallNow.label": "Recall now",
   "page.command.settingsRecallNow.desc": "Run one vector recall query and return its passages",
+  "page.command.settingsResetRecallSpace.label": "Reset recall space",
+  "page.command.settingsResetRecallSpace.desc":
+    "Delete the stored vector spaces a target matches, after a preview you confirm",
   "page.command.settingsSelectRecallProfile.label": "Select recall profile",
   "page.command.settingsSelectRecallProfile.desc":
     "Make one stored vector index profile the active one",
@@ -245,6 +263,9 @@ export const pageCommand = {
   "page.command.usageAggregate.desc": "Aggregate usage ledger rows",
   "page.command.usageChatgpt.label": "ChatGPT usage",
   "page.command.usageChatgpt.desc": "Read the ChatGPT subscription windows",
+  "page.command.workflowExecutionsList.label": "List workflow runs",
+  "page.command.workflowExecutionsList.desc":
+    "List the retained workflow runs of one conversation, oldest first",
   "page.command.workspaceCwdMap.label": "Working directories",
   "page.command.workspaceCwdMap.desc": "Read per-conversation working directories",
   "page.command.workspaceGrep.label": "Search in files",
@@ -264,6 +285,7 @@ export const pageCommand = {
   "page.command.device.name": "Device",
   "page.command.file.name": "Files",
   "page.command.git.name": "Git",
+  "page.command.hooks.name": "Hooks",
   "page.command.memory.name": "Memory",
   "page.command.message.name": "Messages",
   "page.command.model.name": "Models",
@@ -277,5 +299,6 @@ export const pageCommand = {
   "page.command.toolset.name": "Toolset",
   "page.command.topic.name": "Topics",
   "page.command.usage.name": "Usage",
+  "page.command.workflow.name": "Workflows",
   "page.command.workspace.name": "Workspace",
 };
