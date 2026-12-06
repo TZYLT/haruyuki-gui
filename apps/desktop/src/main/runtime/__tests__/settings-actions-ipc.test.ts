@@ -128,6 +128,15 @@ function fakeActions(): SettingsActions {
         },
       })),
     })),
+    mcpServers: {
+      readServers: vi.fn(async () => ({ ok: true as const, value: [] })),
+      saveServers: vi.fn(async () => ({ ok: true as const, value: [] })),
+      revealSecrets: vi.fn(async () => ({ ok: true as const, value: [] })),
+    },
+    hooks: {
+      readConfig: vi.fn(async () => ({ ok: true as const, value: {} })),
+      saveConfig: vi.fn(async () => ({ ok: true as const, value: {} })),
+    },
   } as unknown as SettingsActions;
 }
 
@@ -769,5 +778,75 @@ describe("the transcript-index build route", () => {
       });
       expect(agents).toEqual([]);
     }
+  });
+});
+
+describe("the MCP-server and hooks family", () => {
+  /** The new verbs, with the spies kept beside the full action set. */
+  function mcpHooksActions() {
+    const spies = {
+      readServers: vi.fn(async () => ({ ok: true as const, value: [] })),
+      saveServers: vi.fn(async () => ({ ok: true as const, value: [] })),
+      revealSecrets: vi.fn(async () => ({ ok: true as const, value: [] })),
+      readConfig: vi.fn(async () => ({ ok: true as const, value: {} })),
+      saveConfig: vi.fn(async () => ({ ok: true as const, value: {} })),
+    };
+    const actions = {
+      ...fakeActions(),
+      mcpServers: {
+        readServers: spies.readServers,
+        saveServers: spies.saveServers,
+        revealSecrets: spies.revealSecrets,
+      },
+      hooks: { readConfig: spies.readConfig, saveConfig: spies.saveConfig },
+    } as unknown as SettingsActions;
+
+    return { actions, spies };
+  }
+
+  it("routes a list read with the pair and generation it decoded", async () => {
+    const { actions, spies } = mcpHooksActions();
+    const { ipc } = mount(actions);
+
+    const reply = await ipc.invoke({
+      action: "mcpReadServers",
+      request: { scope: SCOPE, generation: 3 },
+    });
+
+    expect(reply).toEqual({ ok: true, value: [] });
+    expect(spies.readServers).toHaveBeenCalledExactlyOnceWith(SCOPE, 3, undefined);
+  });
+
+  it("routes a whole-list save and a reveal with the same pair", async () => {
+    const { actions, spies } = mcpHooksActions();
+    const { ipc } = mount(actions);
+    const servers = [
+      { name: "local-tools", transport: "stdio", command: "node", env: { TOKEN: "stored" } },
+    ];
+
+    await ipc.invoke({
+      action: "mcpSaveServers",
+      request: { scope: SCOPE, generation: 3, servers },
+    });
+    await ipc.invoke({
+      action: "mcpRevealSecrets",
+      request: { scope: SCOPE, generation: 3, server: "local-tools" },
+    });
+
+    expect(spies.saveServers).toHaveBeenCalledExactlyOnceWith(SCOPE, servers, 3, undefined);
+    expect(spies.revealSecrets).toHaveBeenCalledExactlyOnceWith(SCOPE, "local-tools", 3, undefined);
+  });
+
+  it("refuses a hooks layer that is a path before any verb", async () => {
+    const { actions, spies } = mcpHooksActions();
+    const { ipc } = mount(actions);
+
+    const reply = await ipc.invoke({
+      action: "hooksReadConfig",
+      request: { scope: SCOPE, generation: 3, layer: "/home/someone/settings.json" },
+    });
+
+    expect(reply).toMatchObject({ ok: false, failure: { phase: "read" } });
+    expect(spies.readConfig).not.toHaveBeenCalled();
   });
 });

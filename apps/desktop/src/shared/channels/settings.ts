@@ -10,6 +10,9 @@
 
 import type {
   HomeDiscovery,
+  HooksConfigScope,
+  HooksLayerConfig,
+  McpServerConfig,
   PassiveRecallNowReading,
   PassiveRecallPatch,
   PassiveRecallSnapshot,
@@ -120,6 +123,41 @@ export const RECALL_CORPUS_ACTION_NAMES = ["recallBuildCorpus"] as const;
 export type RecallCorpusActionName = (typeof RECALL_CORPUS_ACTION_NAMES)[number];
 
 /**
+ * The MCP-server settings verbs.
+ *
+ * The list belongs to one agent, and the store keys it by name with no
+ * per-entry identity, so the write is the whole list and the read is the list
+ * the engine holds. The reveal is a display verb, not a second read: the list
+ * already carries `env` and `headers` verbatim, so asking the engine again
+ * would be a second answer to a question this connection has already asked.
+ *
+ * They ride the same settings channel, pair and generation fence as every other
+ * verb here, and a request names only the pair -- never a filesystem path,
+ * because no path belongs on this surface.
+ */
+export const MCP_SETTINGS_ACTION_NAMES = [
+  "mcpReadServers",
+  "mcpSaveServers",
+  "mcpRevealSecrets",
+] as const;
+
+/** One MCP-server settings verb. */
+export type McpSettingsActionName = (typeof MCP_SETTINGS_ACTION_NAMES)[number];
+
+/**
+ * The hooks-configuration settings verbs.
+ *
+ * A hooks layer is one object inside one of the engine's three settings files,
+ * and the engine owns which file that is. The request therefore names the layer
+ * and never a location: a client cannot aim a hook write at a directory it does
+ * not own, and there is deliberately no field here for one.
+ */
+export const HOOKS_SETTINGS_ACTION_NAMES = ["hooksReadConfig", "hooksSaveConfig"] as const;
+
+/** One hooks-configuration settings verb. */
+export type HooksSettingsActionName = (typeof HOOKS_SETTINGS_ACTION_NAMES)[number];
+
+/**
  * Every verb the settings channel accepts.
  *
  * Closed on purpose: an unknown action is refused before any engine call, so a
@@ -155,6 +193,8 @@ export const SETTINGS_ACTION_NAMES = [
   ...EMBEDDING_SETTINGS_ACTION_NAMES,
   ...PASSIVE_RECALL_ACTION_NAMES,
   ...RECALL_CORPUS_ACTION_NAMES,
+  ...MCP_SETTINGS_ACTION_NAMES,
+  ...HOOKS_SETTINGS_ACTION_NAMES,
 ] as const;
 
 /** One accepted action name. */
@@ -634,4 +674,88 @@ export interface RecallCorpusBuildRequest {
   readonly generation: number;
   /** Wall-clock budget; omitted means the engine's own default (no budget). */
   readonly timeoutMs?: number;
+}
+
+/* ------------------------------------------------------------------------- */
+/* MCP servers and hooks configuration                                       */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * One MCP list read.
+ *
+ * The pair and the generation are the same fence every settings verb carries;
+ * the claim, when the page has one, travels beside the action in the request
+ * envelope rather than in this body, exactly as it does for the rest of the
+ * channel.
+ */
+export interface McpReadServersRequest {
+  readonly scope: SettingsScope;
+  readonly generation: number;
+}
+
+/**
+ * One whole-list save.
+ *
+ * The list is sent complete because the store has no per-entry identity to
+ * merge on. It carries `env` and `headers` exactly as they were read: masking is
+ * the page's display rule, and a masked value returned here would overwrite a
+ * stored secret the reader never touched.
+ */
+export interface McpSaveServersRequest {
+  readonly scope: SettingsScope;
+  readonly generation: number;
+  readonly servers: readonly McpServerConfig[];
+}
+
+/**
+ * One reveal of a stored server's secret values.
+ *
+ * This asks the connection for the values its own read already carried, so it
+ * costs no engine call. `server` is the stored name, which is the list's only
+ * identity.
+ */
+export interface McpRevealSecretsRequest {
+  readonly scope: SettingsScope;
+  readonly generation: number;
+  readonly server: string;
+}
+
+/**
+ * One secret pair as a reveal answers it.
+ *
+ * The value is the stored one, untouched: it is the value the read carried, and
+ * hiding it is a decision the surface makes while drawing.
+ */
+export interface SettingsRevealedSecret {
+  /** The environment variable or header name. */
+  readonly key: string;
+  /** The stored value, exactly as the engine answered it. */
+  readonly value: string;
+}
+
+/**
+ * One hooks-layer read.
+ *
+ * `layer` is the only selector this surface has: the engine resolves the file
+ * from its own home and its own working directory, so the request names which
+ * settings layer, never where it lives. There is no path field, by design.
+ */
+export interface HooksReadConfigRequest {
+  readonly scope: SettingsScope;
+  readonly generation: number;
+  readonly layer: HooksConfigScope;
+}
+
+/**
+ * One whole-layer save.
+ *
+ * The layer is replaced whole, and the request names it by scope for the same
+ * reason the read does: a client cannot choose a file, only one of the engine's
+ * three layers.
+ */
+export interface HooksSaveConfigRequest {
+  readonly scope: SettingsScope;
+  readonly generation: number;
+  readonly layer: HooksConfigScope;
+  readonly hooks: HooksLayerConfig;
 }

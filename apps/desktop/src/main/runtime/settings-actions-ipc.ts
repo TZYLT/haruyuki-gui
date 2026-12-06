@@ -59,6 +59,10 @@ import {
   isEmbeddingSettingsAction,
   runEmbeddingSettingsAction,
 } from "./settings-actions-embedding-ipc.js";
+import {
+  isMcpHooksSettingsAction,
+  runMcpHooksSettingsAction,
+} from "./settings-actions-mcp-hooks-ipc.js";
 
 function isSettingsAction(value: unknown): value is SettingsActionName {
   return typeof value === "string" && (SETTINGS_ACTION_NAMES as readonly string[]).includes(value);
@@ -543,6 +547,18 @@ async function dispatch(
       current,
       verified,
       serving,
+    );
+  }
+
+  // The MCP-server and hooks-configuration family. Its payload is read by its own
+  // helper -- the hooks request names a layer, never a path -- and the verbs it
+  // calls apply the same pair and generation fence before any engine call.
+  if (isMcpHooksSettingsAction(action)) {
+    return await runMcpHooksSettingsAction(
+      { mcpServers: actions.mcpServers, hooks: actions.hooks },
+      action,
+      request,
+      verified,
     );
   }
 
