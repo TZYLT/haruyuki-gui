@@ -80,6 +80,24 @@ autostart status` and the settings switch now quote the scheduled task's own
   and an out-of-bounds value are refused before anything is sent. The word no
   longer claims to open a settings section, because there is none to open.
 
+- **The memory page draws this agent's memory graph.** `/memory palace` opens the
+  memory page and draws the agent's memory files with the links the engine itself
+  resolved between them: nodes are the listing's entries, edges are the
+  references the engine returned for them, and a node opens the file through the
+  page's own reader. The graph is only built from an answer read with the
+  references asked for, so an answer that states no links is reported as
+  unreadable rather than drawn as a store with none, and a referenced file that
+  is not in the listing is reported instead of being invented as a node. A
+  partial answer, a refused path or a truncated listing is stated rather than
+  drawn as a complete graph.
+- **A page opened from a conversation keeps that conversation.** A domain page
+  opened from a conversation tab now presents the pair it was opened for instead
+  of the window's, which names no conversation while a non-conversation tab is in
+  front; the claim is still issued by the main process from a real bind, so a pair
+  that no longer binds draws the reason rather than another scope's files. A tab
+  that carries only half a pair falls back to the window as a whole and never
+  mixes the two.
+
 ### Added
 
 - **Desktop autostart switch.** Settings offers a per-home autostart switch for
