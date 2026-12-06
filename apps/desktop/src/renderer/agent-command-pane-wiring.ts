@@ -36,6 +36,7 @@ import { buildFeedbackCommandSection } from "./feedback-command.js";
 import { buildMaintenanceWorkflowsSection } from "./maintenance-command-workflows.js";
 import { buildMaintenanceRecordsSection } from "./maintenance-records-commands.js";
 import { buildRecallCommandSection } from "./recall-commands.js";
+import { buildRecallEmbeddingCommandSection } from "./recall-command-embedding.js";
 import { buildScheduleCommandSection } from "./schedule-commands.js";
 import { buildSettingsMcpHooksCommandSection } from "./settings-mcp-hooks-commands.js";
 import { createSystemReminderCommand } from "./system-reminder-command.js";
@@ -219,6 +220,23 @@ export function buildPaneCommandTransports(
       input.bridge === null
       ? undefined
       : buildRecallCommandSection({
+          bridge: input.bridge,
+          binding: { agentId, conversationId, generation },
+          claim: input.claim,
+        }),
+    /**
+     * The vector-index words (`/recall embedding …`): the index's own status,
+     * lifecycle, config, device and stored spaces. They need the same confirmed
+     * binding and the same claim as the lexical half, and they reach the engine
+     * through the vector-index routes the settings page already mounts.
+     */
+    agentId === null ||
+      conversationId === null ||
+      home === null ||
+      generation === null ||
+      input.bridge === null
+      ? undefined
+      : buildRecallEmbeddingCommandSection({
           bridge: input.bridge,
           binding: { agentId, conversationId, generation },
           claim: input.claim,

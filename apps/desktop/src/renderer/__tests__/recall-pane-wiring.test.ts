@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 
 import { buildPaneCommandTransports } from "../agent-command-pane-wiring.js";
 import { RECALL_COMMAND_PATHS } from "../recall-commands.js";
+import { EMBEDDING_COMMAND_PATHS } from "../recall-command-embedding.js";
 
 const BINDING = {
   agentId: "agent-ada",
@@ -40,10 +41,19 @@ describe("buildPaneCommandTransports", () => {
     }
   });
 
+  it("offers the vector-index family on the same bound pane", () => {
+    const slot = buildPaneCommandTransports(inputOf());
+
+    for (const path of Object.values(EMBEDDING_COMMAND_PATHS)) {
+      expect(slot?.supports(path), path).toBe(true);
+    }
+  });
+
   it("does not offer it without a bridge", () => {
     const slot = buildPaneCommandTransports(inputOf({ bridge: null }));
 
     expect(slot?.supports(RECALL_COMMAND_PATHS.status)).not.toBe(true);
+    expect(slot?.supports(EMBEDDING_COMMAND_PATHS.status)).not.toBe(true);
   });
 
   it("does not offer it without a confirmed binding", () => {

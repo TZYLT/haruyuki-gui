@@ -60,6 +60,24 @@ const SNAPSHOT = {
 /** The vector index's two knobs, as the route reports them beside the values. */
 const VECTOR = { enabled: false, weight: 0.5, candidateDepth: 20 };
 
+/** The resolved index config one connect read-back carries. */
+const CONFIG = {
+  enabled: true,
+  backend: "builtin",
+  model: "bge-m3",
+  endpoint: null,
+  weight: 0.5,
+  candidateDepth: 20,
+  chunkTarget: 512,
+  chunkMax: 1024,
+  chunkOverlap: 64,
+  maxChunksPerMessage: 8,
+  threads: 0,
+  gpu: "auto",
+  quantization: "int8",
+  keepSpaces: 2,
+} as const;
+
 /** One successful read answer. */
 const READ: PassiveRecallReadAnswer = {
   ok: true,
@@ -303,7 +321,9 @@ describe("the config word", () => {
     for (const key of RECALL_CONFIG_KEYS) expect(result.output).toContain(key);
     expect(result.output).toMatch(/weight\s+0\.5/u);
     expect(result.output).toMatch(/depth\s+20/u);
-    expect(result.output).toContain("vector-owned");
+    expect(result.output).toContain("lexical keys");
+    expect(result.output).toContain("weight and depth belong to the vector index");
+    expect(result.output).toContain("written through its connect patch");
   });
 
   it("prints one key on request", async () => {
@@ -315,16 +335,80 @@ describe("the config word", () => {
     expect(result.output).toContain(`recall config limit for ${SCOPE_TEXT}: 3`);
   });
 
-  it("refuses a vector-owned write without sending, and names the owner", async () => {
-    for (const word of ["weight 0.5", "depth 50"]) {
-      const { run, invoke } = sectionOf([]);
-      const result = await run("recall config", word);
+  it("writes weight through the vector connect patch and prints the read-back", async () => {
+    const { run, calls } = sectionOf([
+      {
+        ok: true,
+        value: {
+          config: { ...CONFIG, weight: 0.8 },
+          keys: [],
+          requiresRebuild: false,
+          spaceId: "space-1",
+        },
+      },
+    ]);
 
-      expect(result.kind).toBe("refused");
-      if (result.kind !== "refused") continue;
-      expect(result.reason).toContain("vector index");
-      expect(invoke).not.toHaveBeenCalled();
+    const result = await run("recall config", "weight 0.5");
+
+    expect(calls.map((call) => call.action)).toEqual(["embeddingConnect"]);
+    expect(calls[0]?.request).toMatchObject({ patch: { weight: 0.5 } });
+
+    if (result.kind !== "completed") throw new Error("the write was not completed");
+
+    // The engine kept 0.8: the receipt prints the read-back, never the request.
+    expect(result.output).toContain("read the vector weight back as 0.8");
+    expect(result.output).toContain("the requested weight was 0.5");
+    expect(result.output).toContain("weight and depth belong to the vector index");
+  });
+
+  it("writes depth through the vector connect patch and prints the read-back", async () => {
+    const { run, calls } = sectionOf([
+      {
+        ok: true,
+        value: {
+          config: { ...CONFIG, candidateDepth: 50 },
+          keys: [],
+          requiresRebuild: false,
+          spaceId: null,
+        },
+      },
+    ]);
+
+    const result = await run("recall config", "depth 50");
+
+    expect(calls.map((call) => call.action)).toEqual(["embeddingConnect"]);
+    expect(calls[0]?.request).toMatchObject({ patch: { candidateDepth: 50 } });
+
+    if (result.kind !== "completed") throw new Error("the write was not completed");
+
+    expect(result.output).toContain("read the candidate depth back as 50");
+    expect(result.output).not.toContain("the requested depth was");
+  });
+
+  it("refuses an out-of-range vector value without sending", async () => {
+    const { run, invoke } = sectionOf([]);
+
+    for (const word of ["weight 1.4", "weight -0.1", "depth 0", "depth 1.5", "depth many"]) {
+      expect((await run("recall config", word)).kind, word).toBe("refused");
     }
+
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("does not paint a failed vector write as applied", async () => {
+    // The connect route's refusal: the receipt on screen must be the refusal, and
+    // no line of it may claim the engine read a value back.
+    const { run, calls } = sectionOf([
+      { ok: false, error: { code: "refused", message: "the engine refused the connect patch" } },
+    ]);
+
+    const result = await run("recall config", "weight 0.5");
+
+    expect(calls.map((call) => call.action)).toEqual(["embeddingConnect"]);
+    expect(result).toEqual({
+      kind: "refused",
+      reason: "the engine refused the connect patch",
+    });
   });
 
   it("writes a lexical key and prints the value the engine read back", async () => {

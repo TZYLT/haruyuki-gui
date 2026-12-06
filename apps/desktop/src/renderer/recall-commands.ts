@@ -9,8 +9,11 @@
  *   write verbs, with the engine's dry run as the `now` word. The vector
  *   index's status, switch and build are a different feature with its own
  *   capabilities; nothing here presents one as the other. `weight` and `depth`
- *   are printed beside the ten values because the terminal prints them too, but
- *   they belong to the index: this section reads them and never writes them.
+ *   are printed beside the ten values because the terminal prints them too, and
+ *   they belong to the index: reading them is this section's business, and
+ *   writing them is the vector connect patch's, which the sibling
+ *   `recall-command-embedding.ts` owns. The `config` word therefore splits its
+ *   write by key owner instead of refusing the two it cannot send lexically.
  *
  * Why one route and not a second one
  *   The settings page already mounts the shared actions over the settings
@@ -18,8 +21,8 @@
  *   generation the main process re-checks. A command that reached the engine by
  *   another path would be a second answer to the same question, and the first one
  *   to disagree would be the one on screen. This section therefore composes the
- *   page's own `passiveRecall` adapter over the pane's bridge; it adds no
- *   main-process verb of its own and caches no reading.
+ *   page's own `passiveRecall` and `embedding` adapters over the pane's bridge; it
+ *   adds no main-process verb of its own and caches no reading.
  *
  * Why the receipt is composed here and not translated
  *   The shared toolbar draws a receipt verbatim, and the maintenance section
@@ -54,6 +57,7 @@ import {
   type DomainAction,
   type DomainActionCatalog,
   type DomainActionGroup,
+  type EmbeddingConnectReadingView,
   type ReloadCommandResult,
 } from "@haruyuki/ui";
 
@@ -78,6 +82,7 @@ import {
   domainActionSection,
   type PaneCommandSection,
 } from "./conversation-command-composition.js";
+import { isVectorOwnedKey, parseVectorKnob } from "./recall-command-embedding.js";
 
 /** The canonical paths, in the spellings the command tree declares. */
 export const RECALL_COMMAND_PATHS = Object.freeze({
@@ -261,7 +266,7 @@ export function recallConfigReceipt(
     return [
       `recall config ${key} for ${scope}: ${rows[key]}`,
       key === "weight" || key === "depth"
-        ? "  this key belongs to the vector index; the lexical settings write does not accept it"
+        ? "  this key belongs to the vector index; it is written through the vector connect patch: /recall config weight <0..1> | /recall config depth <n>"
         : `  set it with /recall config ${key} <value>`,
     ].join("\n");
   }
@@ -270,8 +275,57 @@ export function recallConfigReceipt(
     `recall config for ${scope}`,
     ...RECALL_CONFIG_KEYS.map((name) => `  ${name.padEnd(10)} ${rows[name]}`),
     ...(reading.vectorUnavailable === null ? [] : [`  ${reading.vectorUnavailable}`]),
-    "  set one with /recall config <key> <value>; weight and depth are vector-owned and read-only here",
+    "  lexical keys: timeout, dedup, limit, excerpt, chars, ratio, diversity, display; weight and depth belong to the vector index and are written through its connect patch",
+    "  set one with /recall config <key> <value>",
   ].join("\n");
+}
+
+/**
+ * The receipt for one vector-owned tuning write (`/recall config weight|depth`).
+ *
+ * The value belongs to the index, so the write goes through the connect patch and
+ * the index's route reads the config back afterwards. The receipt prints that
+ * read-back, names the two knobs beside it, and says which keys stay lexical.
+ *
+ * @param path the canonical path the reader typed
+ * @param key the vector-owned tuning key
+ * @param label the knob's name, for the sentence
+ * @param request the validated patch the reader asked for
+ * @param reading the connect route's read-back
+ * @param scope the agent and conversation the write was filed under
+ * @returns the run's completed arm
+ */
+export function vectorKnobReceipt(
+  path: string,
+  key: "weight" | "depth",
+  label: string,
+  request: { readonly weight?: number; readonly candidateDepth?: number },
+  reading: EmbeddingConnectReadingView,
+  scope: string,
+): ReloadCommandResult {
+  const readBack = key === "weight" ? reading.config.weight : reading.config.candidateDepth;
+  const requested = key === "weight" ? request.weight : request.candidateDepth;
+
+  const lines = [
+    `${path} ${key} for ${scope}: the vector connect patch read the ${label} back as ${readBack}`,
+    `  vector index ${reading.config.enabled ? "on" : "off"} · weight ${reading.config.weight} · depth ${reading.config.candidateDepth}`,
+  ];
+
+  if (requested !== undefined && requested !== readBack) {
+    lines.push(
+      `  the requested ${key} was ${requested}; the read-back is the state the engine keeps`,
+    );
+  }
+
+  if (reading.requiresRebuild) {
+    lines.push("  the read-back asks for a rebuild: /recall embedding build --full");
+  }
+
+  lines.push(
+    "  weight and depth belong to the vector index; timeout, dedup, limit, excerpt, chars, ratio, diversity and display belong to lexical recall",
+  );
+
+  return { kind: "completed", output: lines.join("\n") };
 }
 
 /** The receipt for one accepted config write. */
@@ -402,7 +456,7 @@ async function sendRecallBuild(
 
 /** The sentence a value this family cannot write is refused with. */
 const VECTOR_OWNED =
-  "weight and depth belong to the vector index; the lexical settings write does not accept them, and this build has no wired vector-connect command to write them";
+  "weight and depth belong to the vector index: the lexical settings write does not accept them, and the command writes them through the vector connect patch instead. This refusal is only reached when that route was skipped.";
 
 /**
  * A key's value written through the lexical settings verb.
@@ -572,6 +626,7 @@ export function buildRecallCommandSection(
     },
   };
   const passiveRecall = createDesktopSettingsActions(settingsBridge, () => undefined).passiveRecall;
+  const embedding = createDesktopSettingsActions(settingsBridge, () => undefined).embedding;
 
   /** The sentence a pane without a verified claim is refused with. */
   const claimReason = "this pane has no verified claim yet, so the recall request was not sent.";
@@ -697,6 +752,21 @@ export function buildRecallCommandSection(
         kind: "completed",
         output: recallConfigReceipt(reading, scopeText, key),
       };
+    }
+
+    // `weight` and `depth` belong to the vector index: the lexical settings
+    // verb does not accept them and the index's config verb does not carry
+    // them, so they are written through the index's connect patch and the
+    // receipt prints the config that patch read back.
+    if (isVectorOwnedKey(key)) {
+      const knob = parseVectorKnob(key, words.slice(1));
+      if (!knob.ok) return { kind: "refused", reason: knob.detail };
+
+      const answer = await embedding.connect(scope, knob.patch, binding.generation);
+
+      if (!answer.ok) return failure(answer);
+
+      return vectorKnobReceipt(path, key, knob.label, knob.patch, answer.value, scopeText);
     }
 
     const patch = configPatchOf(key, words.slice(1));
