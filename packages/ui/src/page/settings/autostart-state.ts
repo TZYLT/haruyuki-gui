@@ -44,6 +44,20 @@
 export const AUTOSTART_STATE_LAYER = "page/settings/autostart-state" as const;
 
 /**
+ * The machine's own verdict about one home's scheduled task.
+ *
+ * `enabled` is the answer a switch draws, and `false` covers three different
+ * answers: the query found no task (`absent`), the name is taken by another
+ * launcher (`stale`), and the query itself failed (`unknown`). A surface that
+ * has to say which one it is -- a command receipt, which cannot draw a reason
+ * beside a checkbox -- reads this instead of inferring it from a bool.
+ *
+ * The words are the core plan's own and keep its meaning: `registered` is this
+ * home's task, read back and proven to reference its launcher.
+ */
+export type AutostartMachineState = "registered" | "absent" | "stale" | "unknown";
+
+/**
  * One home's autostart facts, as the host read them.
  *
  * The shape mirrors the desktop main-process answer field for field. It is
@@ -58,6 +72,15 @@ export interface AutostartReading {
   readonly home: string;
   /** False only on a platform the host does not implement. */
   readonly supported: boolean;
+  /**
+   * The machine's own verdict, when the host can state one.
+   *
+   * Optional because a host that cannot state it (an older port, a platform with
+   * no implementation, a home the plan could not turn into an identity) is not
+   * reporting `absent` for it. A surface that needs the three answers the switch
+   * cannot draw reads this, and treats a missing one as unknown.
+   */
+  readonly state?: AutostartMachineState;
   /** The host's own explanation, when the state needs one. Quoted, never edited. */
   readonly reason?: string;
 }

@@ -3,8 +3,9 @@
  *
  * The catalogue composes this table into the one command tree; this module owns
  * only the declaration, so a change to the schedule family does not touch the
- * families beside it. `autostart` keeps its own barrier: the page data plane this
- * build mounts has no autostart control, so the word is declared but not run.
+ * families beside it. `autostart` is declared here and run by each shell: the
+ * word reads the same login item the settings page's autostart switch reads, and
+ * the receipt it answers with is the shared schedule-autostart vocabulary.
  */
 
 import { command, type ConversationCommandNode } from "./conversation-command-nodes.js";
@@ -37,6 +38,5 @@ export const SCHEDULE_CHILDREN: readonly ConversationCommandNode[] = [
   command("autostart", "Operating-system autostart", {
     usage: "on|off|status",
     options: ["on", "off", "status"],
-    barrier: "not-wired",
   }),
 ];

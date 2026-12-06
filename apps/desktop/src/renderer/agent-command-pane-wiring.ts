@@ -32,6 +32,7 @@ import {
 } from "./agent-command-transport-wiring.js";
 import { composePaneCommands, sectionOf } from "./conversation-command-composition.js";
 import { buildDreamCommandSection } from "./dream-commands.js";
+import { buildAutostartCommandSection } from "./autostart-commands.js";
 import { buildFeedbackCommandSection } from "./feedback-command.js";
 import { buildMaintenanceWorkflowsSection } from "./maintenance-command-workflows.js";
 import { buildMaintenanceRecordsSection } from "./maintenance-records-commands.js";
@@ -208,6 +209,14 @@ export function buildPaneCommandTransports(
      * the window draws is a decision a reader can take first.
      */
     input.bridge === null ? undefined : createSystemReminderCommand({ bridge: input.bridge }),
+    /**
+     * The Windows login item (`/schedule autostart on|off|status`). It is a fact
+     * about this machine and the home the runtime published, not about one
+     * conversation, so it needs only the preload bridge: the section drives the
+     * same route and the same main-process host the settings page's autostart
+     * switch drives, and therefore adds no verb and no second reading.
+     */
+    input.bridge === null ? undefined : buildAutostartCommandSection({ bridge: input.bridge }),
     // The recall family needs the same confirmed binding the maintenance half
     // does -- an agent, a conversation, the home they belong to and its
     // activation -- plus the pane's claim, which the settings route re-checks.

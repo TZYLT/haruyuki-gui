@@ -162,7 +162,12 @@ export {
   type EmbeddingSelectReadingView,
   type EmbeddingTestReadingView,
 } from "./embedding-state.js";
-export type { AutostartActions, AutostartReading, AutostartState } from "./autostart-state.js";
+export type {
+  AutostartActions,
+  AutostartMachineState,
+  AutostartReading,
+  AutostartState,
+} from "./autostart-state.js";
 export { normalizeGeneration } from "./contract.js";
 export type { SettingsPageActions, SettingsPageInjection } from "./contract.js";
 
@@ -174,6 +179,8 @@ export type { SettingsPageActions, SettingsPageInjection } from "./contract.js";
 export type {
   AgentCreateReply,
   AgentCreateRequest,
+  AgentModelReading,
+  AgentModelWriteRequest,
   AgentPersonality,
   AgentRow,
   AllowAllNoticeState,

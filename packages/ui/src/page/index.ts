@@ -423,10 +423,13 @@ export {
   useSettingsPageInjection,
   type AgentCreateReply,
   type AgentCreateRequest,
+  type AgentModelReading,
+  type AgentModelWriteRequest,
   type AgentPersonality,
   type AgentRow,
   type AllowAllNoticeState,
   type AutostartActions,
+  type AutostartMachineState,
   type AutostartReading,
   type AutostartSectionProps,
   type AutostartState,
@@ -522,6 +525,19 @@ export {
   type ToolsetChoice,
   type ToolsetList,
 } from "./settings/index.js";
+export {
+  autostartStateText,
+  autostartStatusOutcome,
+  autostartWriteOutcome,
+  readScheduleAutostartPlan,
+  SCHEDULE_AUTOSTART_PATH,
+  SCHEDULE_AUTOSTART_USAGE,
+} from "./schedule-autostart-command.js";
+export type {
+  ScheduleAutostartOutcome,
+  ScheduleAutostartPlan,
+  ScheduleAutostartWord,
+} from "./schedule-autostart-command.js";
 export type {
   PageDefinition,
   PageExtension,

@@ -389,10 +389,7 @@ describe("the draft reading", () => {
     // The words this build cannot run are barred, so their own reason is
     // answered first; the shape of the line's arguments cannot turn it into a
     // malformed command.
-    const cases: readonly (readonly [string, string])[] = [
-      ["/schedule autostart on", "schedule autostart"],
-      ["/dream config", "dream config"],
-    ];
+    const cases: readonly (readonly [string, string])[] = [["/dream config", "dream config"]];
 
     for (const [line, path] of cases) {
       expect(readConversationCommand(line, NOTHING), line).toEqual({
@@ -709,7 +706,6 @@ describe("the paths the command matrix exercises", () => {
 
   it("names the deepest declared path even for a family that is not wired", () => {
     const cases: readonly (readonly [string, string])[] = [
-      ["/schedule autostart on", "schedule autostart"],
       ["/memory remote status", "memory remote"],
     ];
 

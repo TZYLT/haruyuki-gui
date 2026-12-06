@@ -346,6 +346,8 @@ describe("the VS Code autostart port", () => {
     const deniedReading = await hostOf(denied, { home: HOME_A }).actions.readAutostartState();
 
     expect(deniedReading.enabled).toBe(false);
+    // A failed query is its own state, not the ordinary off answer.
+    expect(deniedReading.state).toBe("unknown");
     expect(deniedReading.reason).toContain("refused access");
 
     const unexplained = machine();
@@ -359,6 +361,7 @@ describe("the VS Code autostart port", () => {
     }).actions.readAutostartState();
 
     expect(unexplainedReading.enabled).toBe(false);
+    expect(unexplainedReading.state).toBe("unknown");
     expect(unexplainedReading.reason).toContain("cannot tell whether the task exists");
     expect(unexplainedReading.reason).not.toBe(deniedReading.reason);
     expect(denied.writes).toHaveLength(0);

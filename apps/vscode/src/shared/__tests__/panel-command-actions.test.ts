@@ -108,6 +108,7 @@ const ADDED_WHITELIST = [
   "topic list",
   "topic search",
   "topic mark",
+  "schedule autostart",
 ] as const;
 
 /**

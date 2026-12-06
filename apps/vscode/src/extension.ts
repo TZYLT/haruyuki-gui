@@ -32,14 +32,11 @@ import {
 } from "./host/agent-command-assembly.js";
 import type { AgentCommandConfirmation } from "./host/agent-command-dispatch.js";
 import { installVSCodeAutostart } from "./host/autostart-wiring.js";
-import { createConfigCommandOwners } from "./host/config-command-owners.js";
 import { createController, type ControllerEditor } from "./host/controller.js";
 import { createConversationTree } from "./host/conversation-tree.js";
 import { registerDomainCommands } from "./host/domain-commands.js";
-import { createDreamCommandOwner } from "./host/dream-command-dispatch.js";
 import { createDreamCommand } from "./host/dream-command.js";
 import { createVSCodeEngineSettings } from "./host/engine-source.js";
-import { createFeedbackCommandOwner } from "./host/feedback-command-owner.js";
 import { createVSCodeHomeSettings } from "./host/home-settings.js";
 import { createLifecycle, type Lifecycle, type LifecycleCoreHost } from "./host/lifecycle.js";
 import { createShellLog, type ShellLog } from "./host/log.js";
@@ -59,10 +56,9 @@ import {
   type RecallCommandDispatch,
 } from "./host/recall-command-dispatch.js";
 import { createPanelActionEditor } from "./host/panel-action-editor.js";
-import { createScheduleCommandOwner } from "./host/schedule-command-dispatch.js";
+import { createPanelCommandOwnerList } from "./host/panel-command-owners.js";
 import { createSearchCommand } from "./host/search-command.js";
 import { createStatusBar, type StatusBar } from "./host/status.js";
-import { createTopicCommandOwner } from "./host/topic-command-wiring.js";
 import { createWorkspaceFeature } from "./host/workspace-feature.js";
 import { createConversationTreeCommands } from "./host/workspace-conversation-tree-commands.js";
 import {
@@ -895,23 +891,19 @@ export function activate(context: vscode.ExtensionContext): void {
     source: controller.workspace,
     log: report,
   });
-  const topicCommand = createTopicCommandOwner({ source: controller.workspace });
-
   // One channel, three named owners and the registered domains; the session and
   // maintenance owners are readers, so a link built before activation still works.
   panelCommandDispatch = createPanelCommandChain({
     agent: agentCommandAssembly.dispatch,
     session: sessionPanelCommands,
     maintenance: maintenancePanelCommands,
-    owners: [
-      { owner: "recall", current: () => recallCommandDispatch },
-      topicCommand,
-      createFeedbackCommandOwner({ source: controller.workspace, context, log }),
-      createDreamCommandOwner({ source: controller.workspace, log: report }),
-      createScheduleCommandOwner({ source: controller.workspace, log: report }),
-      // The `/config` owners: the reminder switch and the MCP and hooks words.
-      ...createConfigCommandOwners(context, controller.workspace, report),
-    ],
+    owners: createPanelCommandOwnerList({
+      source: controller.workspace,
+      context,
+      log,
+      report,
+      recall: () => recallCommandDispatch,
+    }),
   });
 
   const tree = createConversationTree({

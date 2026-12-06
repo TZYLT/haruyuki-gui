@@ -99,7 +99,7 @@ describe("the vector-recall words", () => {
   it("still states the reasons of the families this build does not answer", () => {
     const rows = rowMap();
 
-    for (const path of ["memory init", "search", "schedule autostart"]) {
+    for (const path of ["memory init", "search"]) {
       expect(rows.get(path)?.unavailableReason, path).toBe("not-wired");
     }
   });

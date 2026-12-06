@@ -43,14 +43,12 @@ const WIRED = {
     "schedule resume",
     "schedule delete",
     "schedule logs",
+    "schedule autostart",
   ],
 } as const;
 
 /** The one word each family leaves for a later change, and its reason. */
-const BARRED = [
-  ["dream config", "not-wired"],
-  ["schedule autostart", "not-wired"],
-] as const;
+const BARRED = [["dream config", "not-wired"]] as const;
 
 describe("the dream and schedule families", () => {
   it("offers both hubs and every wired word without a reason", () => {
@@ -77,7 +75,12 @@ describe("the dream and schedule families", () => {
     // A barred child does not bar its hub, and a wired sibling still runs.
     expect(reading("/dream config")).toMatchObject({ kind: "unavailable" });
     expect(reading("/dream status")).toMatchObject({ kind: "command", path: "dream status" });
-    expect(reading("/schedule autostart on")).toMatchObject({ kind: "unavailable" });
+    expect(reading("/schedule autostart on")).toEqual({
+      kind: "command",
+      path: "schedule autostart",
+      args: ["on"],
+      rawArgs: "on",
+    });
     expect(reading("/schedule list")).toMatchObject({ kind: "command", path: "schedule list" });
   });
 

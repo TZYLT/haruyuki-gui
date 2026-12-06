@@ -226,7 +226,7 @@ describe("reading the current home", () => {
 
     const state = await rig.host.readAutostartState();
 
-    expect(state).toEqual({ enabled: false, home: HOME_A, supported: true });
+    expect(state).toEqual({ enabled: false, home: HOME_A, supported: true, state: "absent" });
     expect(rig.scheduler.tasks.size).toBe(0);
     expect(rig.scheduler.launcherWrites).toHaveLength(0);
     expect(rig.scheduler.createRuns()).toHaveLength(0);
@@ -254,7 +254,7 @@ describe("changing the registration", () => {
 
     const state = await rig.host.setAutostart(true);
 
-    expect(state).toEqual({ enabled: true, home: HOME_A, supported: true });
+    expect(state).toEqual({ enabled: true, home: HOME_A, supported: true, state: "registered" });
     expect(rig.scheduler.launcherWrites).toHaveLength(1);
     expect(rig.scheduler.launcherWrites[0]?.path).toBe(identity.launcherPath);
 
@@ -297,7 +297,7 @@ describe("changing the registration", () => {
 
     const state = await rig.host.setAutostart(false);
 
-    expect(state).toEqual({ enabled: false, home: HOME_A, supported: true });
+    expect(state).toEqual({ enabled: false, home: HOME_A, supported: true, state: "absent" });
     expect(rig.scheduler.deleteRuns()).toHaveLength(1);
     expect(rig.scheduler.tasks.size).toBe(0);
     const reread = await rig.host.readAutostartState();
@@ -321,7 +321,12 @@ describe("changing the registration", () => {
 
     rig.setHome(HOME_B);
     const forSecondHome = await rig.host.readAutostartState();
-    expect(forSecondHome).toEqual({ enabled: false, home: HOME_B, supported: true });
+    expect(forSecondHome).toEqual({
+      enabled: false,
+      home: HOME_B,
+      supported: true,
+      state: "absent",
+    });
 
     const enabledForSecondHome = await rig.host.setAutostart(true);
     expect(enabledForSecondHome.enabled).toBe(true);
@@ -407,11 +412,14 @@ describe("failures keep their original words", () => {
     const rig = makeRig({ scheduler: { denyQueries: true } });
     const reading = await rig.host.readAutostartState();
     expect(reading.enabled).toBe(false);
+    // The failed query is its own state, not a missing task.
+    expect(reading.state).toBe("unknown");
     expect(reading.reason).toContain("Access is denied");
 
     const state = await rig.host.setAutostart(true);
 
     expect(state.enabled).toBe(false);
+    expect(state.state).toBe("unknown");
     expect(state.reason).toBe(reading.reason);
     expect(rig.scheduler.createRuns()).toHaveLength(0);
     expect(rig.scheduler.launcherWrites).toHaveLength(0);

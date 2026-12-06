@@ -68,6 +68,7 @@ export type PanelCommandOwner =
   | "feedback"
   | "dream"
   | "schedule"
+  | "autostart"
   | "config"
   | "settings";
 
@@ -356,6 +357,11 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
       { action: "resume", kind: "write", path: "schedule resume", owner: "schedule" },
       { action: "delete", kind: "write", path: "schedule delete", owner: "schedule" },
       { action: "logs", kind: "read", path: "schedule logs", owner: "schedule" },
+      // The Windows login item is a fact about this machine, not about the
+      // engine connection the rest of the family needs, so it has its own owner.
+      // `on` and `off` register or remove a scheduled task, which is the stronger
+      // effect of the two branches; the gate names that, not every branch.
+      { action: "autostart", kind: "write", path: "schedule autostart", owner: "autostart" },
     ],
   },
   {

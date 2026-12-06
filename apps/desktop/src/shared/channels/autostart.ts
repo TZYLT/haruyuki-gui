@@ -50,6 +50,16 @@ export const AUTOSTART_RUN_OPERATIONS = ["read", "set"] as const;
 export type AutostartRunOperation = (typeof AUTOSTART_RUN_OPERATIONS)[number];
 
 /**
+ * The machine's own verdict about one home's scheduled task.
+ *
+ * The words are the core plan's own. `enabled` folds `absent`, `stale` and
+ * `unknown` into `false`; a command receipt that has to say which one it is reads
+ * this instead. Optional on the reading, because a host that cannot state one is
+ * not reporting `absent` for it.
+ */
+export type AutostartMachineState = "registered" | "absent" | "stale" | "unknown";
+
+/**
  * One home's login-item facts, as the main process read them.
  *
  * The shape mirrors the host's answer field for field. It is restated here
@@ -64,6 +74,8 @@ export interface AutostartReading {
   readonly home: string;
   /** False only on a platform the host does not implement. */
   readonly supported: boolean;
+  /** The machine's own verdict, when the host can state one. */
+  readonly state?: AutostartMachineState;
   /** The host's own explanation, when the state needs one. Quoted, never edited. */
   readonly reason?: string;
 }
@@ -205,15 +217,30 @@ export function decodeAutostartRunRequest(value: unknown): AutostartRunRequestDe
 export function decodeAutostartReading(value: unknown): AutostartReading | null {
   if (!isRecord(value)) return null;
 
-  const { enabled, home, supported, reason } = value;
+  const { enabled, home, supported, reason, state } = value;
 
   if (typeof enabled !== "boolean" || typeof home !== "string" || typeof supported !== "boolean") {
     return null;
   }
 
   if (reason !== undefined && typeof reason !== "string") return null;
+  if (state !== undefined && !isMachineState(state)) return null;
 
-  return reason === undefined ? { enabled, home, supported } : { enabled, home, supported, reason };
+  return {
+    enabled,
+    home,
+    supported,
+    ...(state === undefined ? {} : { state }),
+    ...(reason === undefined ? {} : { reason }),
+  };
+}
+
+/** @param value any value @returns whether it is one of the machine's words */
+function isMachineState(value: unknown): value is AutostartMachineState {
+  return (
+    typeof value === "string" &&
+    (["registered", "absent", "stale", "unknown"] as readonly string[]).includes(value)
+  );
 }
 
 /** @param value any value @returns whether it is one of the failure codes above */

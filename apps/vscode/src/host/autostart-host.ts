@@ -191,16 +191,21 @@ export function createAutostartHost(deps: AutostartHostDeps): AutostartActions {
     const current = await readAutostartStatus(plan, identity);
 
     if (current.state === "registered") {
-      return view(identity.home, true, noteFor(current));
+      return view(identity.home, true, noteFor(current), current.state);
     }
 
     if (current.state === "unknown") {
-      return view(identity.home, false, joinReasons(current.detail, noteFor(current)));
+      return view(
+        identity.home,
+        false,
+        joinReasons(current.detail, noteFor(current)),
+        current.state,
+      );
     }
 
     const entry = await deps.engineEntryOf();
 
-    if (!entry.ok) return view(identity.home, false, entry.detail);
+    if (!entry.ok) return view(identity.home, false, entry.detail, current.state);
 
     if (!(await confirmFor(identity, true))) return cancelled(identity.home, current);
 
@@ -214,6 +219,7 @@ export function createAutostartHost(deps: AutostartHostDeps): AutostartActions {
       identity.home,
       isRegistered(result.status),
       joinReasons(result.detail, noteFor(result.status)),
+      result.status?.state,
     );
   }
 
@@ -221,12 +227,19 @@ export function createAutostartHost(deps: AutostartHostDeps): AutostartActions {
   async function disable(identity: AutostartIdentity): Promise<AutostartReading> {
     const current = await readAutostartStatus(plan, identity);
 
-    if (current.state === "absent") return view(identity.home, false, noteFor(current));
+    if (current.state === "absent") {
+      return view(identity.home, false, noteFor(current), current.state);
+    }
 
     // `stale` and `unknown` are refusals, and discovery is enough to answer:
     // running the plan's delete path would only re-read what is already known.
     if (current.state !== "registered") {
-      return view(identity.home, false, joinReasons(current.detail, noteFor(current)));
+      return view(
+        identity.home,
+        false,
+        joinReasons(current.detail, noteFor(current)),
+        current.state,
+      );
     }
 
     if (!(await confirmFor(identity, false))) return cancelled(identity.home, current);
@@ -237,6 +250,7 @@ export function createAutostartHost(deps: AutostartHostDeps): AutostartActions {
       identity.home,
       isRegistered(result.status ?? null),
       joinReasons(result.detail, noteFor(result.status ?? null)),
+      (result.status ?? null)?.state,
     );
   }
 
@@ -263,12 +277,21 @@ export function createAutostartHost(deps: AutostartHostDeps): AutostartActions {
 // ── Views ──────────────────────────────────────────────────────────
 
 /** Build a supported answer, with the reason only when there is one. */
-function view(home: string, enabled: boolean, reason?: string): AutostartReading {
+function view(
+  home: string,
+  enabled: boolean,
+  reason?: string,
+  state?: AutostartReading["state"],
+): AutostartReading {
   const detail = (reason ?? "").trim();
 
-  return detail.length === 0
-    ? { enabled, home, supported: true }
-    : { enabled, home, supported: true, reason: detail };
+  return {
+    enabled,
+    home,
+    supported: true,
+    ...(state === undefined ? {} : { state }),
+    ...(detail.length === 0 ? {} : { reason: detail }),
+  };
 }
 
 /** No implementation on this platform; nothing was read, written or removed. */
@@ -294,16 +317,23 @@ function noHome(): AutostartReading {
 
 /** The machine holds the state the reader left it in, because they dismissed. */
 function cancelled(home: string, status: AutostartStatus): AutostartReading {
-  return view(home, status.state === "registered", joinReasons(CANCELLED_NOTE, noteFor(status)));
+  return view(
+    home,
+    status.state === "registered",
+    joinReasons(CANCELLED_NOTE, noteFor(status)),
+    status.state,
+  );
 }
 
 /** Turn a read-back into the settings answer, keeping the plan's detail verbatim. */
 function statusView(identity: AutostartIdentity, status: AutostartStatus): AutostartReading {
-  if (status.state === "registered") return view(identity.home, true, noteFor(status));
+  if (status.state === "registered") {
+    return view(identity.home, true, noteFor(status), status.state);
+  }
 
   // `absent` is the ordinary off answer; `stale` and `unknown` carry the plan's
   // explanation of what it saw and why it will not touch it.
-  return view(identity.home, false, joinReasons(status.detail, noteFor(status)));
+  return view(identity.home, false, joinReasons(status.detail, noteFor(status)), status.state);
 }
 
 /** The fixed-name observation, when there is one to explain. */

@@ -52,6 +52,7 @@ import {
   type AutostartRegisterResult,
   type AutostartRemoveResult,
   type AutostartRunner,
+  type AutostartState,
   type AutostartStatus,
 } from "@haruyuki/core/supervision";
 
@@ -79,6 +80,15 @@ export interface AutostartView {
   readonly home: string;
   /** False only on a platform this module does not implement. */
   readonly supported: boolean;
+  /**
+   * The machine's own verdict, when one was read.
+   *
+   * `enabled` is the switch's answer and folds `absent`, `stale` and `unknown`
+   * into `false`; a surface that has to say which one it is (a command receipt)
+   * reads this. Absent for the two answers that are not a machine reading at all
+   * -- an unsupported platform and an unusable home.
+   */
+  readonly state?: AutostartState;
   /** Present when the answer needs an explanation; `enabled` alone is not it. */
   readonly reason?: string;
 }
@@ -219,8 +229,12 @@ export function createAutostartHost(deps: AutostartHostDeps): AutostartHost {
    */
   async function enable(identity: AutostartIdentity): Promise<AutostartView> {
     const current = await readAutostartStatus(plan, identity);
-    if (current.state === "registered") return view(identity.home, true);
-    if (current.state === "unknown") return view(identity.home, false, current.detail);
+    if (current.state === "registered") {
+      return view(identity.home, true, undefined, current.state);
+    }
+    if (current.state === "unknown") {
+      return view(identity.home, false, current.detail, current.state);
+    }
 
     const result = await registerAutostart(plan, identity, {
       home: identity.home,
@@ -245,10 +259,19 @@ export function createAutostartHost(deps: AutostartHostDeps): AutostartHost {
 // ── Views ──────────────────────────────────────────────────────────
 
 /** Build the supported answer, with the reason only when there is one. */
-function view(home: string, enabled: boolean, reason?: string): AutostartView {
-  return reason === undefined || reason.length === 0
-    ? { enabled, home, supported: true }
-    : { enabled, home, supported: true, reason };
+function view(
+  home: string,
+  enabled: boolean,
+  reason?: string,
+  state?: AutostartState,
+): AutostartView {
+  return {
+    enabled,
+    home,
+    supported: true,
+    ...(state === undefined ? {} : { state }),
+    ...(reason === undefined || reason.length === 0 ? {} : { reason }),
+  };
 }
 
 /** No implementation on this platform; nothing was read, written or removed. */
@@ -283,25 +306,25 @@ function statusView(
   status: AutostartStatus,
   preferenceEnabled: boolean,
 ): AutostartView {
-  if (status.state === "registered") return view(identity.home, true);
+  if (status.state === "registered") return view(identity.home, true, undefined, status.state);
   if (status.state === "absent") {
     return preferenceEnabled
-      ? view(identity.home, false, DRIFT_REASON)
-      : view(identity.home, false);
+      ? view(identity.home, false, DRIFT_REASON, status.state)
+      : view(identity.home, false, undefined, status.state);
   }
 
   // `stale` and `unknown` both carry the plan's explanation of what it saw.
-  return view(identity.home, false, status.detail);
+  return view(identity.home, false, status.detail, status.state);
 }
 
 /** A registration attempt: enabled only when the read-back proves ownership. */
 function registerView(identity: AutostartIdentity, result: AutostartRegisterResult): AutostartView {
-  return view(identity.home, isRegistered(result.status), result.detail);
+  return view(identity.home, isRegistered(result.status), result.detail, result.status?.state);
 }
 
 /** A removal attempt: a failed delete leaves the task registered, and says so. */
 function removeView(identity: AutostartIdentity, result: AutostartRemoveResult): AutostartView {
-  return view(identity.home, isRegistered(result.status), result.detail);
+  return view(identity.home, isRegistered(result.status), result.detail, result.status?.state);
 }
 
 /** Whether a read-back proves this home's own registration. */

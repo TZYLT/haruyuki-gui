@@ -1,0 +1,70 @@
+/**
+ * The domain owners one activation registers on the panel command channel.
+ *
+ * Why this list is its own module
+ *   The activation file is at its size limit, and this list is the one part of it
+ *   that is data rather than an act: every canonical path already names its owner
+ *   in the panel action table, and this module joins the dispatchers those owners
+ *   name. Keeping the list out of the activation means a new domain is registered
+ *   beside the others instead of growing the file that starts a shell; nothing
+ *   any owner answers changes.
+ *
+ * Why the recall owner is a reader
+ *   The activation assigns its dispatcher after this list is built, so the entry
+ *   reads that cell at run time -- the same arrangement it had while the list
+ *   lived in the activation.
+ */
+
+import type * as vscode from "vscode";
+
+import type { AgentCommandSource } from "./agent-command-owner.js";
+import { createAutostartCommandOwner } from "./autostart-command-dispatch.js";
+import { createConfigCommandOwners, type ConfigCommandWorkspace } from "./config-command-owners.js";
+import { createDreamCommandOwner } from "./dream-command-dispatch.js";
+import { createFeedbackCommandOwner } from "./feedback-command-owner.js";
+import type { ShellLog } from "./log.js";
+import type { PanelCommandChainDispatch, PanelCommandChainOwner } from "./panel-command-chain.js";
+import { createScheduleCommandOwner } from "./schedule-command-dispatch.js";
+import { createTopicCommandOwner } from "./topic-command-wiring.js";
+
+/** What one activation supplies to the list. */
+export interface PanelCommandOwnerListDeps {
+  /**
+   * The live runtime slice every domain dispatcher reads.
+   *
+   * The `/config` owners read two more members of the same object (a session
+   * request and the frame pipe), so the type names both halves rather than
+   * widening one of them.
+   */
+  readonly source: AgentCommandSource & ConfigCommandWorkspace;
+  /** The extension context the config owners read. */
+  readonly context: vscode.ExtensionContext;
+  /** The shell's log handle; codes only, never a page's own text. */
+  readonly log: ShellLog;
+  /** The activation's event sink, for the owners that take one. */
+  readonly report: (code: string, detail?: Record<string, unknown>) => void;
+  /** The recall dispatcher, assigned after this list is built. */
+  readonly recall: () => PanelCommandChainDispatch | undefined;
+}
+
+/**
+ * Build the domain owners the panel command channel consults.
+ *
+ * @param deps the live runtime, the context, the sinks and the recall reader
+ * @returns the owner entries, one per domain the action table declares
+ */
+export function createPanelCommandOwnerList(
+  deps: PanelCommandOwnerListDeps,
+): readonly PanelCommandChainOwner[] {
+  return [
+    { owner: "recall", current: deps.recall },
+    createTopicCommandOwner({ source: deps.source }),
+    createFeedbackCommandOwner({ source: deps.source, context: deps.context, log: deps.log }),
+    createDreamCommandOwner({ source: deps.source, log: deps.report }),
+    createScheduleCommandOwner({ source: deps.source, log: deps.report }),
+    // The Windows login item, on the port the settings link installed: it needs
+    // no engine connection, so it is not a branch of the schedule owner.
+    createAutostartCommandOwner(),
+    ...createConfigCommandOwners(deps.context, deps.source, deps.report),
+  ];
+}

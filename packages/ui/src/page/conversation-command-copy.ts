@@ -388,7 +388,6 @@ const COMMAND_BARRIERS: Readonly<
   "memory palace": "not-wired",
   "memory config": "not-wired",
   search: "not-wired",
-  "schedule autostart": "not-wired",
   "dream config": "not-wired",
 };
 

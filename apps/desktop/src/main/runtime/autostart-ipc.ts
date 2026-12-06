@@ -134,10 +134,13 @@ function answerOf(operation: AutostartRunOperation, view: AutostartView): Autost
   if (!view.supported) return refusal("unsupported", reasonOr(view, UNSUPPORTED_DETAIL));
   if (view.home.trim() === "") return refusal("no-home", reasonOr(view, NO_HOME_DETAIL));
 
-  const reading: AutostartReading =
-    view.reason === undefined || view.reason.length === 0
-      ? { enabled: view.enabled, home: view.home, supported: true }
-      : { enabled: view.enabled, home: view.home, supported: true, reason: view.reason };
+  const reading: AutostartReading = {
+    enabled: view.enabled,
+    home: view.home,
+    supported: true,
+    ...(view.state === undefined ? {} : { state: view.state }),
+    ...(view.reason === undefined || view.reason.length === 0 ? {} : { reason: view.reason }),
+  };
 
   return { ok: true, operation, reading };
 }
