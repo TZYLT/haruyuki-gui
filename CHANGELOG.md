@@ -292,6 +292,12 @@ exists for it yet.
   and says so when the window does not move.
 - Free text that contains flag-shaped words, such as `--force` in a sentence, is
   no longer rejected as an unknown flag; declared options are still validated.
+- **The queued notice clears when the turn really ends.** "Received, starting this
+  turn" used to stay on screen after a turn that failed before its first token,
+  because the only thing that cleared it was the text growing a streaming block.
+  It now clears when the engine reports that conversation's queue is empty, so a
+  failure, a late failure from an earlier turn, and a history page load no longer
+  leave it behind.
 - **`/topic list`, `/topic search` and `/topic mark` run.** The three words were
   declared but refused; they now read this conversation's topic markers, search
   every topic the agent has recorded, and write the signed `/topic <title>
