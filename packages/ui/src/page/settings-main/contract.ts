@@ -226,35 +226,6 @@ export interface AgentCreateReply {
   readonly name: string | null;
 }
 
-/**
- * One agent's model change: which agent, and one handle from the catalogue.
- *
- * The handle is the engine's own spelling from {@link ModelEntry} and is never
- * composed here. A page that answered with a model nobody listed would be
- * choosing a model on the engine's behalf.
- */
-export interface AgentModelWriteRequest {
-  /** The listed agent whose model changes. */
-  readonly agentId: string;
-  /** The catalogue handle to put in force, verbatim. */
-  readonly modelHandle: string;
-}
-
-/**
- * One agent's model as the engine named it after the write.
- *
- * This is the applied value, not an echo of the request: the host re-reads the
- * agent after the write and reports what the record now says. A handle the
- * engine normalized therefore arrives in the engine's own spelling, and a write
- * the engine declined arrives as the handle that is still in force.
- */
-export interface AgentModelReading {
-  /** The agent the reading describes. */
-  readonly agentId: string;
-  /** The handle the engine's re-read names, or `null` when it named none. */
-  readonly model: string | null;
-}
-
 /* ------------------------------------------------------------------------- */
 /* Session settings                                                          */
 /* ------------------------------------------------------------------------- */
@@ -452,22 +423,6 @@ export interface SettingsMainActions {
   /** Create one agent from an explicit preset and answer with its id. */
   readonly createAgent: (request: AgentCreateRequest) => Promise<Settled<AgentCreateReply>>;
   /**
-   * Change one listed agent's model and answer with the engine's own re-read.
-   *
-   * The answer is the reading, not the request: a host re-reads the agent after
-   * the write, so the page can put on screen what the record now says instead of
-   * what the reader just picked. A refusal keeps the previous handle on screen and
-   * carries the host's own words in its failure detail.
-   *
-   * Optional until every host wires it, like the tier editor: a body mounted with
-   * an action object that predates this verb draws each row's handle read only,
-   * exactly as it did before, rather than offering a control whose click would go
-   * nowhere.
-   */
-  readonly writeAgentModel?: (
-    request: AgentModelWriteRequest,
-  ) => Promise<Settled<AgentModelReading>>;
-  /**
    * Read whether this agent's allow-everything notice was already closed.
    *
    * The host owns the record. A renderer body that kept it in memory would show
@@ -597,12 +552,6 @@ export interface SettingsMainCopy {
   readonly modelsEmpty: string;
   /** No agents exist yet. */
   readonly agentsEmpty: string;
-  /** The label of one agent row's model switch. */
-  readonly agentModelLabel: string;
-  /** Changing one agent's model. */
-  readonly agentModelApply: string;
-  /** Changing one agent's model while the write travels. */
-  readonly agentModelApplying: string;
   /** The model row's "chosen" marker. */
   readonly chosen: string;
   /** The preset personality field's label. */

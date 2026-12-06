@@ -493,8 +493,6 @@ export {
   useSettingsPageInjection,
   type AgentCreateReply,
   type AgentCreateRequest,
-  type AgentModelReading,
-  type AgentModelWriteRequest,
   type AgentPersonality,
   type AgentRow,
   type AllowAllNoticeState,

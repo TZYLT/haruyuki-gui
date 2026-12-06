@@ -165,7 +165,6 @@ export const SETTINGS_ACTION_NAMES = [
   "readModels",
   "readAgents",
   "createAgent",
-  "writeAgentModel",
   "readAllowAllNotice",
   "dismissAllowAllNotice",
   "readSession",

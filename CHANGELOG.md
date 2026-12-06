@@ -390,12 +390,6 @@ autostart status` and the settings switch now quote the scheduled task's own
   and says so when the window does not move.
 - Free text that contains flag-shaped words, such as `--force` in a sentence, is
   no longer rejected as an unknown flag; declared options are still validated.
-- **An agent's model can be chosen from its settings row.** The row already showed
-  which model the agent runs; it now also offers the engine's catalogue, writes
-  the choice through the engine, and shows the value the engine read back, so a
-  reader who connected a provider can see and change what the conversation will
-  actually use. A failed write keeps the previous value and shows the host's own
-  sentence.
 - **`/schedule autostart on`, `off` and `status` run.** The word was declared but
   refused. It now reads the login item, registers it, or removes it, through the
   same host the settings page uses, and reports the host's own three states

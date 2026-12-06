@@ -18,8 +18,6 @@
 import type {
   AgentCreateReply,
   AgentCreateRequest,
-  AgentModelReading,
-  AgentModelWriteRequest,
   AllowAllNoticeState,
   EmbeddingConfigReadingView,
   EmbeddingConfigWriteReadingView,
@@ -360,8 +358,6 @@ export function createDesktopSettingsActions(
     readAgents: () => settledCall(bridge, "readAgents", undefined, "read"),
     createAgent: (requestBody: AgentCreateRequest) =>
       settledCall<AgentCreateReply>(bridge, "createAgent", requestBody, "save"),
-    writeAgentModel: (requestBody: AgentModelWriteRequest) =>
-      settledCall<AgentModelReading>(bridge, "writeAgentModel", requestBody, "save"),
     readAllowAllNotice: (requestBody: { readonly agentId: string }) =>
       settledCall<AllowAllNoticeState>(bridge, "readAllowAllNotice", requestBody, "read"),
     dismissAllowAllNotice: (requestBody: { readonly agentId: string }) =>

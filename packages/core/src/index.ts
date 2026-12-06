@@ -139,7 +139,6 @@ export {
 } from "./conversation/session-write-calls.js";
 export * from "./conversation/agent-command-actions.js";
 export * from "./conversation/agent-extension-actions.js";
-export * from "./conversation/agent-model-write.js";
 export * from "./conversation/mod-command-actions.js";
 export * from "./conversation/maintenance-command-actions.js";
 

@@ -65,8 +65,6 @@ export { SETTINGS_MAIN_STYLE_ELEMENT_ID, ensureSettingsMainStyles } from "./styl
 
 export type {
   AgentCreateRequest,
-  AgentModelReading,
-  AgentModelWriteRequest,
   AgentRow,
   CredentialField,
   ModelEntry,

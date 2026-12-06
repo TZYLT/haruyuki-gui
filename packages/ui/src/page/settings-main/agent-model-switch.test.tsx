@@ -22,19 +22,14 @@ import { describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider } from "../../i18n/index.js";
 
-import type { AgentModelReading, AgentRow, ModelEntry, SettingsMainActions } from "./contract.js";
+import type { AgentRow, ModelEntry, SettingsMainActions } from "./contract.js";
 import { SettingsBody } from "./settings-body.js";
 import { actions, copy, ok, scope } from "./test-fixtures.js";
 
+/** The catalogue entry both routes read. */
 const LOCAL: ModelEntry = {
   handle: "ollama/qwen3.5:9b-q4_K_M",
   label: "Qwen 3.5 9B",
-  description: null,
-};
-
-const HOSTED: ModelEntry = {
-  handle: "deepseek/deepseek-flash",
-  label: "DeepSeek Flash",
   description: null,
 };
 
@@ -49,7 +44,7 @@ function renderAgents(actionSet: SettingsMainActions): ReturnType<typeof render>
 
 /** One listed agent, plus the catalogue the body reads. */
 function agentAt(model: string | null): SettingsMainActions {
-  const readModels = vi.fn(async () => ok([LOCAL, HOSTED] as readonly ModelEntry[]));
+  const readModels = vi.fn(async () => ok([LOCAL] as readonly ModelEntry[]));
   const readAgents = vi.fn(async () =>
     ok([{ id: "agent-1", name: "Haru", model }] as readonly AgentRow[]),
   );
@@ -69,15 +64,13 @@ describe("the settings agents route draws agent model facts", () => {
   });
 
   it("offers no control that changes an agent's model", async () => {
-    const writeAgentModel = vi.fn(async () =>
-      ok<AgentModelReading>({ agentId: "agent-1", model: HOSTED.handle }),
-    );
-
-    renderAgents({ ...agentAt(LOCAL.handle), writeAgentModel });
+    renderAgents(agentAt(LOCAL.handle));
 
     // The fact is still drawn...
     expect(await screen.findByTestId("settings-main-agents")).toBeDefined();
-    expect(await screen.findByTestId("settings-main-agent-model-agent-1")).toBeDefined();
+    const drawn = await screen.findByTestId("settings-main-agent-model-agent-1");
+
+    expect(drawn.textContent).toBe(LOCAL.handle);
 
     // ...but nothing on the route offers to change it. Asserted by role and name
     // as well as by the test ids, so re-adding the switch fails even if it is
@@ -85,9 +78,9 @@ describe("the settings agents route draws agent model facts", () => {
     expect(screen.queryByTestId("settings-main-agent-model-select-agent-1")).toBeNull();
     expect(screen.queryByTestId("settings-main-agent-model-apply-agent-1")).toBeNull();
     expect(screen.queryByTestId("settings-main-agent-model-kept-agent-1")).toBeNull();
-    expect(screen.queryByRole("button", { name: copy.agentModelApply })).toBeNull();
-    expect(screen.queryByLabelText(copy.agentModelLabel)).toBeNull();
-    expect(screen.queryByRole("combobox", { name: copy.agentModelLabel })).toBeNull();
-    expect(writeAgentModel).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Use this model" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Model this agent runs" })).toBeNull();
+    // The handle is followed by no form control at all.
+    expect(drawn.querySelector("select, button, input, textarea")).toBeNull();
   });
 });

@@ -180,8 +180,6 @@ export type { SettingsPageActions, SettingsPageInjection } from "./contract.js";
 export type {
   AgentCreateReply,
   AgentCreateRequest,
-  AgentModelReading,
-  AgentModelWriteRequest,
   AgentPersonality,
   AgentRow,
   AllowAllNoticeState,
