@@ -17,7 +17,13 @@
  *   widening the shared page's signed props.
  */
 
-import { useEffect, useRef, type ComponentProps, type ReactElement } from "react";
+import {
+  useEffect,
+  useRef,
+  type ComponentProps,
+  type ComponentType,
+  type ReactElement,
+} from "react";
 
 import {
   conversationPage as sharedConversationPage,
@@ -31,6 +37,7 @@ import {
   consumeTransientConversationParams,
 } from "./stores.js";
 import { ConversationMessageReveal } from "./open-at-message.js";
+import { useConversationWorkflowRuns, type WorkflowRunsReading } from "./workflow-runs-reading.js";
 import type { WorkspaceConversationPair } from "./workspace-agent-layout.js";
 import {
   recallScroll,
@@ -46,13 +53,28 @@ const SCROLLER_SELECTOR = '[data-testid="conversation-scroller"]';
 type SharedPageProps = ComponentProps<typeof sharedConversationPage.component>;
 
 /**
+ * The page's props plus the host extras this wrapper hands it.
+ *
+ * The definition erases the page's declared extras (`workflowRuns` and the other
+ * host-supplied readings) to the frame's open-record contract, and the package
+ * publishes no type for them. The wrapper already states one seam between the two
+ * contracts; this names the one prop it contributes to it, so the rest of the file
+ * stays typed.
+ */
+type SharedPageWithWorkflowProps = SharedPageProps & {
+  readonly workflowRuns?: WorkflowRunsReading | null;
+  readonly workflowRunsFailure?: string | null;
+};
+
+/**
  * The shared page component, mounted as-is.
  *
  * A module-level binding rather than one rebuilt per render: a component identity
  * that changed on every render would remount the page, and with it the scroller
  * whose position this host exists to keep.
  */
-const SharedConversationPage = sharedConversationPage.component;
+const SharedConversationPage =
+  sharedConversationPage.component as unknown as ComponentType<SharedPageWithWorkflowProps>;
 
 /**
  * The conversation this page instance shows.
@@ -103,6 +125,13 @@ function DesktopConversationPage(props: PageProps): ReactElement {
   const pair = conversationPairOf(props);
   const memoryKey = pair === null ? null : scrollMemoryKey(runtimeDraftHome?.home ?? null, pair);
   const request = props.params["compaction"];
+
+  // The workflow strip's reading for this pane. The reading is stamped by the
+  // main process with the pair it read for, and the shared section drops one that
+  // does not name the conversation on screen, so a pane that moved cannot draw
+  // its predecessor's runs. A pair the page names none of draws nothing. A failed
+  // read travels as its stated sentence, never as an empty list.
+  const workflow = useConversationWorkflowRuns(pair, props.instanceId);
 
   // The page's own effect answers a host request from its params (a preview the
   // context page asked for). The request is one-shot: once this page has run its
@@ -160,7 +189,11 @@ function DesktopConversationPage(props: PageProps): ReactElement {
           root={host}
         />
       )}
-      <SharedConversationPage {...shared} />
+      <SharedConversationPage
+        {...shared}
+        workflowRuns={workflow.reading}
+        workflowRunsFailure={workflow.failure}
+      />
     </div>
   );
 }
