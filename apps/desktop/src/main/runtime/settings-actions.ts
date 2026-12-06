@@ -204,7 +204,7 @@ export interface SettingsActions extends CorpusVerbSet {
   ) => Promise<RecallAck>;
   readonly recallBuild: (
     scope: RecallScope,
-    full: boolean,
+    request: { readonly full: boolean; readonly keepAfterExit?: boolean },
     generation: number,
     verified?: SettingsActionScope,
   ) => Promise<RecallAck>;
@@ -827,14 +827,14 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
         : { ok: false, error: { code: result.error.reason, message: result.error.message } };
     },
 
-    async recallBuild(scope, full, generation, verified) {
+    async recallBuild(scope, request, generation, verified) {
       if (!scopeIsCurrent(scope, verified) || !generationIsCurrent(generation)) {
         return { ok: false, error: { code: "invalid-scope", message: "another session is shown" } };
       }
 
       const actions = recall(scope.agentId);
 
-      const result = await actions.build(scope, { full });
+      const result = await actions.build(scope, request);
 
       return result.ok
         ? {

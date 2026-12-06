@@ -341,14 +341,62 @@ describe("the build word", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("refuses --keep-after-exit with the contract reason and starts nothing", async () => {
-    const { run, invoke } = sectionOf([]);
+  it("carries --full --keep-after-exit through the build verb in one request", async () => {
+    const { run, calls } = sectionOf([
+      { ok: true, started: true },
+      { ok: true, status: STATUS },
+    ]);
+
+    const result = await run("recall embedding build", "--full --keep-after-exit");
+
+    expect(calls.map((call) => call.action)).toEqual(["recallBuild", "recallRead"]);
+    expect(calls[0]?.request).toMatchObject({
+      full: true,
+      keepAfterExit: true,
+      generation: BINDING.generation,
+    });
+
+    if (result.kind !== "completed") throw new Error("the build was not completed");
+
+    // The engine accepted the request; its acknowledgement does not echo the
+    // opt-in, so the receipt states the request and does not claim the outcome.
+    expect(result.output).toContain("accepted the build request");
+    expect(result.output).toContain("the request carried keep_after_exit");
+    expect(result.output).toContain("does not claim");
+  });
+
+  it("writes no detach field for a plain build", async () => {
+    const { run, calls } = sectionOf([
+      { ok: true, started: true },
+      { ok: true, status: STATUS },
+    ]);
+
+    await run("recall embedding build", "--full");
+
+    expect(Object.hasOwn(calls[0]?.request ?? {}, "keepAfterExit")).toBe(false);
+  });
+
+  it("does not paint a declined build as a kept one when the flag was requested", async () => {
+    const { run } = sectionOf([
+      { ok: true, started: false, reason: "a build is already running" },
+      { ok: true, status: STATUS },
+    ]);
+
     const result = await run("recall embedding build", "--keep-after-exit");
+
+    if (result.kind !== "completed") throw new Error("the declined build was not answered");
+    expect(result.output).toContain("declined to start a build");
+    expect(result.output).toContain("was not applied");
+  });
+
+  it("refuses --cancel together with --keep-after-exit before any send", async () => {
+    const { run, invoke } = sectionOf([]);
+
+    const result = await run("recall embedding build", "--cancel --keep-after-exit");
 
     expect(result.kind).toBe("refused");
     if (result.kind !== "refused") throw new Error("unreachable");
-
-    expect(result.reason).toContain("--keep-after-exit");
+    expect(result.reason).toContain("cannot be combined");
     expect(invoke).not.toHaveBeenCalled();
   });
 

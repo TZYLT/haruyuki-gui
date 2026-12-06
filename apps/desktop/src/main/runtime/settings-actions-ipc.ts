@@ -740,9 +740,28 @@ async function dispatch(
 
       if (action === "recallBuild") {
         const full = record?.["full"];
+        const keep = record?.["keepAfterExit"];
+
+        // The detach opt-in is optional, but a present value is judged here: the
+        // body the core action receives is typed, so a stray string cannot reach
+        // the wire as a truthy flag.
+        if (keep !== undefined && typeof keep !== "boolean") {
+          return {
+            ok: false,
+            error: {
+              code: "invalid-request",
+              message: "the keep-after-exit option must be a boolean",
+            },
+          };
+        }
 
         return typeof full === "boolean"
-          ? actions.recallBuild(scope, full, generation, ...access)
+          ? actions.recallBuild(
+              scope,
+              keep === true ? { full, keepAfterExit: true } : { full },
+              generation,
+              ...access,
+            )
           : {
               ok: false,
               error: { code: "invalid-request", message: "a build option is required" },

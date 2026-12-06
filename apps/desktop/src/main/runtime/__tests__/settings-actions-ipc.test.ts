@@ -781,6 +781,52 @@ describe("the transcript-index build route", () => {
   });
 });
 
+describe("the vector-index build route", () => {
+  /** The request a pane sends: the pair, the activation and one build option. */
+  const request = (extra: Record<string, unknown> = {}) => ({
+    scope: SCOPE,
+    generation: 3,
+    full: true,
+    ...extra,
+  });
+
+  it("carries the detach opt-in only when the pane asked for it", async () => {
+    const actions = fakeActions();
+    const { ipc } = mount(actions);
+
+    await ipc.invoke({ action: "recallBuild", request: request({ keepAfterExit: true }) });
+    await ipc.invoke({ action: "recallBuild", request: request() });
+
+    // The first call carries both fields; the second omits the key entirely,
+    // because writing `false` would restate the engine's own default.
+    expect(actions.recallBuild).toHaveBeenNthCalledWith(
+      1,
+      SCOPE,
+      { full: true, keepAfterExit: true },
+      3,
+    );
+    expect(actions.recallBuild).toHaveBeenNthCalledWith(2, SCOPE, { full: true }, 3);
+  });
+
+  it("refuses a present non-boolean opt-in before the action", async () => {
+    for (const keepAfterExit of ["true", 1, {}]) {
+      const actions = fakeActions();
+      const { ipc } = mount(actions);
+
+      const reply = await ipc.invoke({
+        action: "recallBuild",
+        request: request({ keepAfterExit }),
+      });
+
+      expect(reply, String(keepAfterExit)).toMatchObject({
+        ok: false,
+        error: { code: "invalid-request" },
+      });
+      expect(actions.recallBuild).not.toHaveBeenCalled();
+    }
+  });
+});
+
 describe("the MCP-server and hooks family", () => {
   /** The new verbs, with the spies kept beside the full action set. */
   function mcpHooksActions() {

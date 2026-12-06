@@ -300,15 +300,29 @@ export function embeddingSwitchReceipt(
  * The build route answers whether a build started and the engine's reason when it
  * declined; the status read that follows is the state a reader may act on, so the
  * receipt prints both and never calls the request a finished build.
+ *
+ * `keepAfterExit` is the reader's request, not the engine's answer: the build
+ * acknowledgement has no field that repeats the opt-in, so the receipt states
+ * what was asked and does not paint it as applied. A declined build states that
+ * the option was not applied at all.
  */
 export function embeddingBuildReceipt(
   ack: RecallAck,
   status: RecallStatusView,
   scope: string,
+  keepAfterExit: boolean,
 ): string {
   const lines = [
     `recall embedding build for ${scope}: the engine ${ack.started === false ? "declined to start a build" : "accepted the build request"}`,
   ];
+
+  if (keepAfterExit) {
+    lines.push(
+      ack.started === false
+        ? "  the request carried keep_after_exit, and the engine declined the build, so that option was not applied"
+        : "  the request carried keep_after_exit; the build acknowledgement has no field that repeats it, so this receipt does not claim the build outlives this window",
+    );
+  }
 
   if (ack.reason !== undefined && ack.reason !== null) {
     lines.push(`  engine reason: ${oneLine(ack.reason)}`);

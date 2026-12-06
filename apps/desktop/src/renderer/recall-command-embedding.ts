@@ -144,10 +144,6 @@ export const EMBEDDING_COMMAND_CATALOG: DomainActionCatalog = createDomainAction
 const DELETE_REFUSED =
   "deleting a stored vector space is destructive, and this build does not wire it yet: /recall embedding model lists the spaces, and the settings page's vector-index section removes one.";
 
-/** The sentence `--keep-after-exit` is refused with. */
-const KEEP_AFTER_EXIT_REFUSED =
-  "this build's build capability carries the mode and nothing else, so --keep-after-exit cannot reach the engine; the terminal offers it, the signed client contract does not carry it yet. Nothing was started.";
-
 /** The sentence a bare `connect` is answered with. */
 const CONNECT_USAGE =
   "this shell has no connect wizard: the settings page's vector-index section chooses a backend, a model or an endpoint. The index's own knobs are writable here: /recall embedding connect --weight <0..1> --depth <n>.";
@@ -324,15 +320,17 @@ export function buildRecallEmbeddingCommandSection(
 
     if (json && parsed.build.cancel) return { kind: "refused", reason: CANCEL_JSON_REFUSED };
 
-    if (parsed.build.keepAfterExit) return { kind: "refused", reason: KEEP_AFTER_EXIT_REFUSED };
-
     if (parsed.build.cancel) {
       const ack = await recall.cancel(scope, binding.generation);
 
       return ack.ok ? completed(embeddingCancelReceipt(path, scopeText)) : ackFailure(ack);
     }
 
-    const ack = await recall.build(scope, { full: parsed.build.full }, binding.generation);
+    const ack = await recall.build(
+      scope,
+      { full: parsed.build.full, ...(parsed.build.keepAfterExit ? { keepAfterExit: true } : {}) },
+      binding.generation,
+    );
 
     if (!ack.ok) return ackFailure(ack);
 
@@ -342,7 +340,9 @@ export function buildRecallEmbeddingCommandSection(
     if ("kind" in statusNow) return statusNow;
 
     return completed(
-      json ? jsonAnswer(withoutEnvelope(ack)) : embeddingBuildReceipt(ack, statusNow, scopeText),
+      json
+        ? jsonAnswer(withoutEnvelope(ack))
+        : embeddingBuildReceipt(ack, statusNow, scopeText, parsed.build.keepAfterExit),
     );
   };
 

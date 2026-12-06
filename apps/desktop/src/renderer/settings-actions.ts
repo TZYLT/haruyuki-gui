@@ -246,10 +246,27 @@ async function fallibleCall<T>(
   }
 }
 
+/**
+ * The lifecycle verbs, with the build option this host's own route carries.
+ *
+ * The page's `RecallActions.build` names the option the settings page offers.
+ * This host's build route is the settings channel's `recallBuild` verb, which
+ * also carries the engine's detach opt-in, so the pane's own command section can
+ * ask for it. A host whose route cannot carry the option does not state this
+ * type, and therefore never offers the flag.
+ */
+export type DesktopRecallActions = Omit<RecallActions, "build"> & {
+  readonly build: (
+    scope: RecallScope,
+    options: { readonly full: boolean; readonly keepAfterExit?: boolean },
+    generation: number,
+  ) => Promise<RecallAck>;
+};
+
 /** What the host needs on top of the page's action set. */
 export interface DesktopSettingsActions {
   readonly main: SettingsMainActions;
-  readonly recall: RecallActions;
+  readonly recall: DesktopRecallActions;
   readonly hidden: HiddenRecordsActions;
   /**
    * The agent-secrets verbs, when the engine capability is reachable.
@@ -358,7 +375,7 @@ export function createDesktopSettingsActions(
     },
   };
 
-  const recall: RecallActions = {
+  const recall: DesktopRecallActions = {
     read: (scope: RecallScope, generation: number) =>
       fallibleCall<RecallReadResult>(bridge, "recallRead", { scope, generation }, (detail) => ({
         ok: false,
@@ -374,11 +391,18 @@ export function createDesktopSettingsActions(
           error: { code: "transport", message: detail },
         }),
       ),
-    build: (scope: RecallScope, options: { readonly full: boolean }, generation: number) =>
+    build: (scope: RecallScope, options, generation) =>
       fallibleCall<RecallAck>(
         bridge,
         "recallBuild",
-        { scope, full: options.full, generation },
+        {
+          scope,
+          full: options.full,
+          // The opt-in travels only when the caller asked for it. An explicit
+          // `false` would restate the engine's default, so the key is omitted.
+          ...(options.keepAfterExit === true ? { keepAfterExit: true } : {}),
+          generation,
+        },
         (detail) => ({
           ok: false,
           error: { code: "transport", message: detail },
