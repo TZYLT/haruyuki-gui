@@ -198,6 +198,22 @@ describe("buildMaintenanceWorkflowsSection", () => {
     });
   });
 
+  it("states a failed read in the engine's words, where the footer no longer does", async () => {
+    // The conversation footer shows actual runs only, so a failed read is no
+    // longer drawn there -- this command is the surface that states it. The
+    // sentence is the engine's own, not a blank and not an empty list.
+    const { section } = sectionOf({
+      ok: false,
+      code: "unavailable",
+      detail: "the engine has not become ready",
+    });
+
+    await expect(section.run?.(MAINTENANCE_WORKFLOWS_PATH, "")).resolves.toEqual({
+      kind: "refused",
+      reason: "the engine has not become ready",
+    });
+  });
+
   it("never draws a reading made for another conversation", async () => {
     const other = {
       ok: true,

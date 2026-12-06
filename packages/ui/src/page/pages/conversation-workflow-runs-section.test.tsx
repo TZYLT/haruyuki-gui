@@ -464,40 +464,53 @@ describe("a conversation the engine lists nothing for", () => {
 });
 
 describe("a read that failed", () => {
-  it("draws the sentence the read layer carried", () => {
-    render(pageElement(null, CONVERSATION_ID, undefined, "The workflow runs could not be read."));
+  it("draws nothing at all in the footer", () => {
+    // The real-machine shape: the engine has not become ready, so there is no
+    // reading and no run, and the read layer stated the reason. The strip used to
+    // draw its heading above that sentence -- two lines of chrome in a footer for
+    // a conversation with nothing run in it. The footer shows actual runs, so it
+    // draws nothing; the sentence is stated by `/maintenance workflows`, which
+    // reports a refused read in the engine's own words.
+    render(pageElement(null, CONVERSATION_ID, undefined, "the engine has not become ready"));
 
-    const drawn = strip();
-
-    expect(drawn).not.toBeNull();
-    expect(drawn?.getAttribute("data-state")).toBe("failed");
-    expect(screen.getByTestId("conversation-workflow-runs-failure").textContent).toBe(
-      "The workflow runs could not be read.",
-    );
-    // Never dressed as an empty reading: the two facts look different.
-    expect(screen.queryByTestId("conversation-workflow-runs-empty")).toBeNull();
+    expect(strip()).toBeNull();
+    expect(screen.queryByText("Workflow runs in this conversation")).toBeNull();
+    expect(screen.queryByText("the engine has not become ready")).toBeNull();
     expect(rows()).toHaveLength(0);
   });
 
-  it("draws the engine's own refusal words when it wrote them", () => {
-    render(pageElement(null, CONVERSATION_ID, undefined, "the workflow registry is unavailable"));
+  it("draws nothing for a classified sentence either", () => {
+    render(pageElement(null, CONVERSATION_ID, undefined, "The workflow runs could not be read."));
 
-    expect(screen.getByTestId("conversation-workflow-runs-failure").textContent).toBe(
-      "the workflow registry is unavailable",
-    );
+    expect(strip()).toBeNull();
+    expect(screen.queryByText("The workflow runs could not be read.")).toBeNull();
   });
 
-  it("does not draw a failure sentence over rows that were read", () => {
+  it("still draws the rows when a stale failure sentence arrives with them", () => {
+    // A reading and a failure are never both this page's answer, but a host that
+    // hands over a sentence anyway must not have the footer hide real runs for it
+    // -- and the sentence does not appear over rows it did not produce.
     render(pageElement(reading([run("wf-1")]), CONVERSATION_ID, undefined, "a stale sentence"));
 
     expect(rows()).toHaveLength(1);
-    expect(screen.queryByTestId("conversation-workflow-runs-failure")).toBeNull();
+    expect(screen.queryByText("a stale sentence")).toBeNull();
   });
 
   it("draws nothing when neither an answer nor a failure arrived", () => {
     render(pageElement(null));
 
     expect(strip()).toBeNull();
+  });
+
+  it("keeps the heading when the strip still has a row to head", () => {
+    // The heading is owed to a list, so it comes back with one.
+    render(pageElement(reading([run("wf-1")])));
+
+    const drawn = strip();
+
+    expect(screen.getByText("Workflow runs in this conversation")).toBeDefined();
+    expect(drawn?.getAttribute("data-state")).toBe("listed");
+    expect(rows()).toHaveLength(1);
   });
 });
 

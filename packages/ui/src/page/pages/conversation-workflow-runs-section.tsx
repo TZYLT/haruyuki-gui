@@ -179,10 +179,12 @@ export interface ConversationWorkflowRunsProps {
   /**
    * The sentence a failed read stated, or nothing when the read did not fail.
    *
-   * The read layer keeps the engine's own words when it refused and its own
-   * classified sentence otherwise; the strip draws that sentence as it arrived
-   * and never converts the failure into an empty reading. Null and undefined both
-   * mean "no failure to report".
+   * The footer does not draw it. The strip shows actual runs, and a sentence about
+   * a read that failed would need a heading over nothing; it is stated instead by
+   * the workflow-inspection command (`/maintenance workflows`), which reports a
+   * refused read in the engine's own words. The prop stays accepted because the
+   * page still hands it over, and a host-side error surface is where it belongs.
+   * Null and undefined both mean "no failure to report".
    */
   readonly failure?: string | null;
   /** The pair this page instance draws, as the page's params name it. */
@@ -285,12 +287,13 @@ export function ConversationWorkflowRuns(
     setDismissals((held) => dismissWorkflowRun(held, conversation, processId));
   };
 
-  // A failure is drawn only when there is no reading of this conversation's own:
-  // a sentence about a read that failed must not sit under rows it did not
-  // produce. Blank counts as no sentence, so a host that lost the text still gets
-  // no invented one.
-  const failureText = typeof props.failure === "string" ? props.failure.trim() : "";
-  const failureLine = reading === null && failureText !== "" ? failureText : null;
+  // A failure is not drawn here. The footer shows actual runs, and a sentence
+  // about a read that failed is not one: above it the strip could only draw a
+  // heading over nothing, which is the chrome the reader is being spared. The
+  // read layer's sentence is still reachable -- `/maintenance workflows` states a
+  // refused read in the engine's own words -- so nothing is swallowed by leaving
+  // it out of the footer. The prop stays accepted because the page still hands it
+  // over, and a host-side error surface is the ruling's home for it, not this one.
 
   // The strip draws nothing at all when there is nothing to report: no row, no
   // sentence, no heading. An empty run list is not news -- a footer line saying
@@ -307,11 +310,14 @@ export function ConversationWorkflowRuns(
   // filter that produced it.
   const hasVisibleNews = visibleRuns.length > 0 || memory.vanished.length > 0;
 
-  if ((!hasNews || !hasVisibleNews) && failureLine === null) {
+  if (!hasNews || !hasVisibleNews) {
     return null;
   }
 
-  const state = failureLine !== null ? "failed" : "listed";
+  // The heading is owed to a list, so it is drawn only over rows. A vanished run
+  // carries its own heading below, and the reader who is owed nothing gets the
+  // whole strip absent rather than a title over an empty column.
+  const state = "listed";
 
   return (
     <section
@@ -324,11 +330,8 @@ export function ConversationWorkflowRuns(
       data-generation={reading?.generation ?? null}
       style={SECTION_STYLE}
     >
-      <p style={HEADING_STYLE}>{copy["page.conversation.workflowRunsTitle"]}</p>
-      {failureLine === null ? null : (
-        <p data-testid="conversation-workflow-runs-failure" style={LINE_STYLE}>
-          {failureLine}
-        </p>
+      {visibleRuns.length === 0 ? null : (
+        <p style={HEADING_STYLE}>{copy["page.conversation.workflowRunsTitle"]}</p>
       )}
       {visibleRuns.length === 0 ? null : (
         <ul style={LIST_STYLE}>
