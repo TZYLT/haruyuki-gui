@@ -100,8 +100,41 @@ function row(path: string): unknown {
   return { path, isSystem: false, description: null, sizeBytes: 12, kind: "markdown" };
 }
 
-/** One finished listing the host could send. */
-function listAnswer(requestId: string, paths: readonly string[], overrides = {}): unknown {
+/** One graph the host could send beside a listing. */
+function graphOf(
+  nodes: readonly string[],
+  links: readonly (readonly [string, string])[] = [],
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    kind: "graph",
+    graph: {
+      nodes: nodes.map((path) => ({ path, isSystem: false, description: null, kind: "markdown" })),
+      links: links.map(([from, to]) => ({ from, to })),
+      partial: false,
+      total: nodes.length,
+      refused: [],
+      missing: [],
+      ...overrides,
+    },
+  };
+}
+
+/**
+ * One finished listing the host could send.
+ *
+ * @param requestId the request this answers
+ * @param paths the folder's paths
+ * @param overrides fields of the frame this case changes
+ * @param readingOverrides fields of the reading this case changes
+ * @returns the frame
+ */
+function listAnswer(
+  requestId: string,
+  paths: readonly string[],
+  overrides = {},
+  readingOverrides: Record<string, unknown> = {},
+): unknown {
   return {
     kind: "memory.page.list",
     requestId,
@@ -112,6 +145,7 @@ function listAnswer(requestId: string, paths: readonly string[], overrides = {})
       total: paths.length,
       memfsEnabled: true,
       memfsInitialized: true,
+      ...readingOverrides,
     },
     ...overrides,
   };
@@ -186,6 +220,68 @@ describe("the memory page with a confirmed scope", () => {
     expect(screen.getByTestId("memory-file-row").getAttribute("data-path")).toBe("notes.md");
     expect(screen.getByTestId("memory-scope").textContent).toContain("agent-a");
     expect(screen.queryByTestId("memory-disconnected")).toBeNull();
+  });
+
+  it("draws the graph the host shaped, from the same answer as the folder", () => {
+    const channel = recordingPort();
+
+    render(<MemoryPageContainer t={t} port={channel.port} />);
+
+    act(() => {
+      channel.deliver({ kind: "memory.page.binding", scope: SCOPE });
+    });
+
+    act(() => {
+      channel.deliver(
+        listAnswer(
+          "list-1",
+          ["today.md", "plan.md"],
+          {},
+          {
+            graph: graphOf(["today.md", "plan.md"], [["today.md", "plan.md"]]),
+          },
+        ),
+      );
+    });
+
+    const drawing = screen.getByTestId("memory-graph-drawing");
+
+    expect(drawing.getAttribute("data-nodes")).toBe("2");
+    expect(drawing.getAttribute("data-links")).toBe("1");
+  });
+
+  it("says the graph could not be read when the frame states no links", () => {
+    const channel = recordingPort();
+
+    render(<MemoryPageContainer t={t} port={channel.port} />);
+
+    act(() => {
+      channel.deliver({ kind: "memory.page.binding", scope: SCOPE });
+    });
+
+    act(() => {
+      channel.deliver(listAnswer("list-1", ["notes.md"]));
+    });
+
+    expect(screen.getByTestId("memory-graph-unreadable")).toBeDefined();
+    expect(screen.queryByTestId("memory-graph-no-links")).toBeNull();
+  });
+
+  it("says files link to nothing when the frame stated empty links", () => {
+    const channel = recordingPort();
+
+    render(<MemoryPageContainer t={t} port={channel.port} />);
+
+    act(() => {
+      channel.deliver({ kind: "memory.page.binding", scope: SCOPE });
+    });
+
+    act(() => {
+      channel.deliver(listAnswer("list-1", ["notes.md"], {}, { graph: graphOf(["notes.md"]) }));
+    });
+
+    expect(screen.getByTestId("memory-graph-no-links")).toBeDefined();
+    expect(screen.queryByTestId("memory-graph-unreadable")).toBeNull();
   });
 
   it("states the same scope twice without re-reading", () => {

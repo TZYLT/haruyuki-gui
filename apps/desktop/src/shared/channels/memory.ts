@@ -142,6 +142,15 @@ export type MemoryRunPayload =
 /** One successful listing, in the shape the route forwards. */
 export interface MemoryListRunReading {
   readonly entries: readonly unknown[];
+  /**
+   * The graph this answer states, shaped by the main process.
+   *
+   * It rides the listing rather than a second request because it is derived
+   * from this exact answer: the entries' resolved references are decoded in the
+   * main process, which is the side allowed to import the engine client. The
+   * renderer decodes this value and never resolves a link itself.
+   */
+  readonly graph: MemoryGraphRunReading;
   readonly total: number;
   /** `null` when the answer did not state it. */
   readonly memfsEnabled: boolean | null;
@@ -152,6 +161,58 @@ export interface MemoryListRunReading {
   /** The tree answered with nothing and nothing was cut. */
   readonly empty: boolean;
 }
+
+/**
+ * One node of the graph a listing states.
+ *
+ * These are restated rather than imported for the reason above: this module may
+ * not depend on the Node package that owns the store, and the route's test
+ * compares the two surfaces so an added member cannot be handed over silently.
+ */
+export interface MemoryGraphRunNode {
+  readonly path: string;
+  readonly isSystem: boolean;
+  readonly description: string | null;
+  readonly kind: "markdown" | "image" | null;
+}
+
+/** One link of a listing's graph: a reference the engine resolved. */
+export interface MemoryGraphRunLink {
+  readonly from: string;
+  readonly to: string;
+}
+
+/** A path the memory route's own check refused, with the host's sentence. */
+export interface MemoryGraphRunRefusal {
+  readonly path: string;
+  readonly message: string;
+}
+
+/** A referenced path that is not an entry of the listing. */
+export interface MemoryGraphRunMissing {
+  readonly path: string;
+  readonly from: string;
+}
+
+/** The graph a listing states. */
+export interface MemoryGraphRun {
+  readonly nodes: readonly MemoryGraphRunNode[];
+  readonly links: readonly MemoryGraphRunLink[];
+  readonly partial: boolean;
+  readonly total: number | null;
+  readonly refused: readonly MemoryGraphRunRefusal[];
+  readonly missing: readonly MemoryGraphRunMissing[];
+}
+
+/**
+ * What a listing states about the graph.
+ *
+ * `unreadable` is not an empty graph: the engine omits the reference field
+ * unless the read asked for it, so an answer that states no file's links says
+ * nothing about this agent's links.
+ */
+export type MemoryGraphRunReading =
+  { readonly kind: "unreadable" } | { readonly kind: "graph"; readonly graph: MemoryGraphRun };
 
 /** One successful file read. */
 export interface MemoryFileRunReading {

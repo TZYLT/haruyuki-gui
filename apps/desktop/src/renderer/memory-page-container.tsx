@@ -170,7 +170,10 @@ export function useMemoryPageController(options: MemoryPageContainerOptions): Me
           : previous,
       );
 
-      void transport.list().then(
+      // Ask for the resolved references: the graph section is derived from
+      // this answer, and without the flag the answer states no file's links at
+      // all -- which the page draws as "unreadable", never as "no links".
+      void transport.list({ include_references: true }).then(
         (reply) => {
           if (token !== listToken.current) return;
           if (memoryScopeKeyOf(scopeRef.current) !== key) return;

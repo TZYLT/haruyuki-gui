@@ -37,6 +37,12 @@ import type {
   MemoryFileEntry,
   MemoryFileResult,
   MemoryFileState,
+  MemoryGraph,
+  MemoryGraphLink,
+  MemoryGraphMissing,
+  MemoryGraphNode,
+  MemoryGraphReading,
+  MemoryGraphRefusal,
   MemoryHistoryState,
   MemoryLink,
   MemoryListReading,
@@ -238,9 +244,13 @@ export function memoryDeleteAckOf(reading: unknown): MemoryAck | null {
  * Read one list entry the action decoded.
  *
  * The action's view is engine-shaped: `size` is a byte count and `kind` is the
- * word the engine used. `mimeType` and the entry's body are deliberately not
- * carried: the page draws the authoritative file read, and a list snapshot is
- * not that read.
+ * word the engine used. `mimeType` and the entry's body are not carried: the
+ * page draws the authoritative file read, and a list snapshot is not that read.
+ * The entry's resolved `references` are not carried either, and that one has a
+ * live consumer: {@link memoryListReadingOf} reads the graph the main process
+ * shaped from those same references, so a link reaches this page as a graph
+ * edge (with its target checked against the answer) rather than as a raw field
+ * each shell would have to interpret.
  *
  * @param value the action's entry
  * @returns the page's entry, or `null` when the shape is not one
@@ -261,6 +271,135 @@ function memoryFileEntryOf(value: unknown): MemoryFileEntry | null {
   if (kind !== "markdown" && kind !== "image" && kind !== null) return null;
 
   return { path, isSystem, description, sizeBytes: size, kind };
+}
+
+/** @param value any value @returns the node, or `null` when it is not one */
+function memoryGraphNodeOf(value: unknown): MemoryGraphNode | null {
+  if (!isRecord(value)) return null;
+
+  const path = value["path"];
+  const isSystem = value["isSystem"];
+  const description = value["description"];
+  const kind = value["kind"];
+
+  if (typeof path !== "string" || path === "") return null;
+  if (typeof isSystem !== "boolean") return null;
+  if (description !== null && typeof description !== "string") return null;
+  if (kind !== null && kind !== "markdown" && kind !== "image") return null;
+
+  return { path, isSystem, description, kind };
+}
+
+/** @param value any value @returns the link, or `null` when it is not one */
+function memoryGraphLinkOf(value: unknown): MemoryGraphLink | null {
+  if (!isRecord(value)) return null;
+
+  const from = value["from"];
+  const to = value["to"];
+
+  if (typeof from !== "string" || from === "") return null;
+  if (typeof to !== "string" || to === "") return null;
+
+  return { from, to };
+}
+
+/** @param value any value @returns the refusal, or `null` when it is not one */
+function memoryGraphRefusalOf(value: unknown): MemoryGraphRefusal | null {
+  if (!isRecord(value)) return null;
+
+  const path = value["path"];
+  const message = value["message"];
+
+  if (typeof path !== "string" || path === "") return null;
+  if (typeof message !== "string") return null;
+
+  return { path, message };
+}
+
+/** @param value any value @returns the missing reference, or `null` when it is not one */
+function memoryGraphMissingOf(value: unknown): MemoryGraphMissing | null {
+  if (!isRecord(value)) return null;
+
+  const path = value["path"];
+  const from = value["from"];
+
+  if (typeof path !== "string" || path === "") return null;
+  if (typeof from !== "string" || from === "") return null;
+
+  return { path, from };
+}
+
+/**
+ * Read one of a graph's row lists, refusing the whole list on a bad row.
+ *
+ * A row this surface cannot read is not skipped: a graph that quietly dropped a
+ * node would draw a smaller store than the answer stated, which is exactly the
+ * claim this section must not make. One unreadable row therefore makes the graph
+ * unreadable, and the page says so.
+ *
+ * @param value the row list
+ * @param read the row reader
+ * @returns the rows, or `null` when any row is unreadable
+ */
+function memoryGraphRowsOf<Row>(
+  value: unknown,
+  read: (row: unknown) => Row | null,
+): readonly Row[] | null {
+  if (!Array.isArray(value)) return null;
+
+  const rows: Row[] = [];
+
+  for (const raw of value) {
+    const row = read(raw);
+
+    if (row === null) return null;
+
+    rows.push(row);
+  }
+
+  return rows;
+}
+
+/**
+ * Read one graph out of the route's list reading.
+ *
+ * The graph is the route's decode of the answer's resolved references, so this
+ * function validates a shape rather than deriving one: a `references` field is
+ * never seen here, and no link is resolved a second time. A reading that does
+ * not carry the graph at all is `unreadable` -- the answer did not state any
+ * file's links, which is not the same claim as "this store has no links".
+ *
+ * @param value the route's `graph` member
+ * @returns the graph reading
+ */
+function memoryGraphReadingOf(value: unknown): MemoryGraphReading {
+  if (!isRecord(value)) return { kind: "unreadable" };
+
+  const kind = value["kind"];
+  if (kind === "unreadable") return { kind: "unreadable" };
+  if (kind !== "graph") return { kind: "unreadable" };
+
+  const raw = value["graph"];
+  if (!isRecord(raw)) return { kind: "unreadable" };
+
+  const nodes = memoryGraphRowsOf(raw["nodes"], memoryGraphNodeOf);
+  const links = memoryGraphRowsOf(raw["links"], memoryGraphLinkOf);
+  const refused = memoryGraphRowsOf(raw["refused"], memoryGraphRefusalOf);
+  const missing = memoryGraphRowsOf(raw["missing"], memoryGraphMissingOf);
+  const partial = raw["partial"];
+  const total = raw["total"];
+
+  if (nodes === null || links === null || refused === null || missing === null) {
+    return { kind: "unreadable" };
+  }
+  if (typeof partial !== "boolean") return { kind: "unreadable" };
+  if (total !== null && (typeof total !== "number" || !Number.isFinite(total) || total < 0)) {
+    return { kind: "unreadable" };
+  }
+
+  const graph: MemoryGraph = { nodes, links, partial, total, refused, missing };
+
+  return { kind: "graph", graph };
 }
 
 /**
@@ -321,6 +460,11 @@ export function memoryListReadingOf(reading: unknown): MemoryListReading | null 
     // left unstated stays `null`; an empty folder is never taken as proof that
     // the memory store is uninitialized.
     memfsInitialized: typeof memfsInitialized === "boolean" ? memfsInitialized : null,
+    // The graph is decoded, not derived: the main process shaped it from the
+    // same answer, whose entries carried the resolved references. Deriving it
+    // again here would need the field the projection beside this one drops, and
+    // would be a second resolver for the engine's own link rules.
+    graph: memoryGraphReadingOf(reading["graph"]),
   };
 }
 

@@ -93,6 +93,7 @@ import {
 } from "@haruyuki/ui";
 
 import { webviewApi } from "./bridge.js";
+import { readMemoryGraphReading } from "./memory-graph-reading.js";
 import { useMemoryLifecycleChannel } from "./memory-lifecycle-channel.js";
 
 /* ------------------------------------------------------------------------- */
@@ -339,6 +340,9 @@ function readListReading(value: unknown): MemoryListReading | null {
     total: total === null ? null : readCount(total),
     memfsEnabled,
     memfsInitialized,
+    // The graph the host shaped from the same answer; absent means the frame
+    // stated no file's links, which the body draws as unreadable.
+    graph: readMemoryGraphReading(record["graph"]),
   };
 }
 

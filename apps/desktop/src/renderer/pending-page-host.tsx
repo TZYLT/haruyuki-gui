@@ -71,6 +71,7 @@ import {
   type DomainPagePane,
 } from "./domain-page-mounts.js";
 import { holdMessageAnchor, openAtMessage, type SearchHitOpenOutcome } from "./open-at-message.js";
+import { pinnedPairOf, type PageParams } from "./page-pins.js";
 import { claimPane, releasePane } from "./reload-command.js";
 import { engineReady } from "./runtime-wiring.js";
 import { useWorkspaceSelection } from "./workspace-selection.js";
@@ -91,7 +92,11 @@ interface DesktopDomainHost {
 /**
  * The claim one page instance holds, or `null` while it holds none.
  *
- * The pair is the window's verified selection, never a value the page named. An
+ * The pair is the one {@link useDesktopDomainHost} resolved -- a pair the tab
+ * pinned, or the window's verified selection when it pinned none -- but it is
+ * never a value taken on trust: the main process issues the token only for a
+ * pair it can bind, so a page opened for a conversation that has since gone
+ * holds no claim and draws the reason rather than another scope's files. An
  * engine restart revokes every claim the main process recorded without moving the
  * pane, so the readiness flag is a dependency: a pane that kept a dead token
  * would refuse work it could still do.
@@ -163,23 +168,42 @@ function useDesktopDomainClaim(options: {
 /**
  * Read the window facts one domain page instance draws for.
  *
- * The workspace selection answers which agent and conversation the reader is
- * looking at; the layout fence answers the activation generation a read belongs
- * to; the engine store answers whether a link is up at all. A page with no
- * verified claim is told the link is down and given its reason, so the container
- * draws that fact instead of an empty surface.
+ * The layout fence answers the activation generation a read belongs to and the
+ * engine store answers whether a link is up at all. A page with no verified claim
+ * is told the link is down and given its reason, so the container draws that fact
+ * instead of an empty surface.
+ *
+ * ## Which pair the page presents
+ *
+ * A domain page can be opened from a conversation -- the memory page's graph word
+ * is one such entry -- and such a tab carries the pair it was opened for. While
+ * that tab is the active one the window names no conversation, because the active
+ * tab is not a conversation tab; a page that read only the window would then hold
+ * no claim and draw its disconnected surface for a conversation that is open and
+ * readable. So a tab that pins both halves is presented, and only a tab that pins
+ * neither follows the window.
+ *
+ * Pinning is not trusting. The pinned pair is what the page *asks* to present; the
+ * main process still issues the claim from a real bind, and a pair that no longer
+ * binds leaves the page claim-less and drawing the reason. Nothing here invents a
+ * conversation, borrows the window's pair for a pinned tab, or promotes half a
+ * pair into a whole one.
  *
  * @param instanceId the page instance's identity
+ * @param params the params the page pinned, when this host reads them; a host
+ *   that omits them follows the window's selection exactly as before
  * @returns the bridge, the pane facts and the claim provider
  */
-function useDesktopDomainHost(instanceId: string): DesktopDomainHost {
+function useDesktopDomainHost(instanceId: string, params?: PageParams): DesktopDomainHost {
   const t = useT();
   const selection = useWorkspaceSelection();
   const fence = workspaceAgentLayoutFence();
   const ready = useSyncExternalStore(engineReady.subscribe, engineReady.get, engineReady.get);
 
-  const agentId = selection.agentId ?? fence.agentId;
-  const conversationId = selection.conversationId;
+  const pinned = params === undefined ? null : pinnedPairOf(params);
+
+  const agentId = pinned?.agentId ?? selection.agentId ?? fence.agentId;
+  const conversationId = pinned?.conversationId ?? selection.conversationId;
 
   const claim = useDesktopDomainClaim({
     instanceId,
@@ -368,7 +392,7 @@ function DesktopSchedulePage(props: PageProps): ReactElement {
  * @returns the mounted page
  */
 function DesktopMemoryPage(props: PageProps): ReactElement {
-  const host = useDesktopDomainHost(props.instanceId);
+  const host = useDesktopDomainHost(props.instanceId, props.params);
 
   return <MemoryDomainPageMount bridge={host.bridge} pane={host.pane} claimOf={host.claimOf} />;
 }

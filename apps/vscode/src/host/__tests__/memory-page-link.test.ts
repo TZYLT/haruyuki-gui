@@ -158,9 +158,11 @@ describe("the memory page's engine port", () => {
     });
 
     // The scope is the host's, never the frame's: the request named no agent.
+    // The references are asked for, because the graph is derived from this same
+    // answer and the engine omits the field entirely unless it is asked.
     expect(test.calls[0]).toEqual({
       capability: "memory.list",
-      body: { agent_id: PAIR.agentId },
+      body: { agent_id: PAIR.agentId, include_references: true },
       runtime: { agent_id: PAIR.agentId, conversation_id: PAIR.conversationId },
     });
 
@@ -178,8 +180,62 @@ describe("the memory page's engine port", () => {
         total: 1,
         memfsEnabled: true,
         memfsInitialized: true,
+        // This answer states no entry's links, so the graph is unreadable. It is
+        // not an empty graph: "no links stated" and "no links" are two facts.
+        graph: { kind: "unreadable" },
       },
     });
+  });
+
+  it("shapes the graph from the references the answer resolved", async () => {
+    const test = harness({
+      reply: () =>
+        answered(
+          listAnswer({
+            entries: [
+              {
+                relative_path: "today.md",
+                is_system: false,
+                description: null,
+                content: "",
+                size: 12,
+                kind: "markdown",
+                references: ["plan.md", "gone.md"],
+              },
+              {
+                relative_path: "plan.md",
+                is_system: false,
+                description: null,
+                content: "",
+                size: 9,
+                kind: "markdown",
+                references: [],
+              },
+            ],
+            total: 2,
+          }),
+        ),
+    });
+
+    test.link.receive(request());
+
+    await vi.waitFor(() => {
+      expect(test.posted).toHaveLength(1);
+    });
+
+    const reading = test.posted[0]?.["reading"] as Record<string, unknown>;
+    const graph = reading["graph"] as { kind: string; graph: Record<string, unknown> };
+
+    expect(graph.kind).toBe("graph");
+    // The target the listing states is a node and an edge; the target it does
+    // not state is noted as missing and is never drawn as a fifth file.
+    expect(graph.graph["links"]).toEqual([{ from: "today.md", to: "plan.md" }]);
+    expect(graph.graph["missing"]).toEqual([{ path: "gone.md", from: "today.md" }]);
+    expect(graph.graph["partial"]).toBe(true);
+    expect((graph.graph["nodes"] as readonly { path: string }[]).map((node) => node.path)).toEqual([
+      "today.md",
+      "plan.md",
+    ]);
   });
 
   it("marks a listing the engine had not finished as partial", async () => {

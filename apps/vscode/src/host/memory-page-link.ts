@@ -68,6 +68,7 @@
 
 import {
   createMemoryActions,
+  memoryGraphOf,
   type CommandCall,
   type CommandReply,
   type EngineClientError,
@@ -326,8 +327,11 @@ function readRequest(raw: unknown): RequestRead | null {
 /**
  * Project one list entry onto the row the body draws.
  *
- * The entry's body, mime type and resolved references are deliberately dropped:
- * the reader shows the authoritative file read, and a list snapshot is not it.
+ * The entry's body and mime type are not carried: the reader shows the
+ * authoritative file read, and a list snapshot is not it. The entry's resolved
+ * `references` are consumed by {@link listReadingOf} into the graph, not carried
+ * as a raw field: a link reaches the webview as a checked graph edge, and the
+ * engine's own resolution rules stay in one place.
  *
  * @param entry the action's row
  * @returns the page's row
@@ -360,6 +364,11 @@ function listReadingOf(reading: MemoryListReading): PageListReading {
     total: reading.total,
     memfsEnabled: reading.memfsEnabled,
     memfsInitialized: reading.memfsInitialized,
+    // Shaped from this same reading, whose entries carry the resolved
+    // references the read asked for. An answer read without the flag states no
+    // entry's links, and the reader reports that as unreadable rather than as a
+    // store with no links.
+    graph: memoryGraphOf(reading),
   };
 }
 
@@ -656,7 +665,12 @@ export function createMemoryPageLink(deps: MemoryPageLinkDeps): MemoryPageLink {
     binding: TrustedBinding,
     scope: MemoryScope,
   ): Promise<void> {
-    const settled = await actionsFor(binding).list({ agentId: binding.agentId });
+    // Ask for the resolved references: the graph is derived from this answer,
+    // and without the flag the answer states no file's links at all.
+    const settled = await actionsFor(binding).list({
+      agentId: binding.agentId,
+      includeReferences: true,
+    });
 
     if (!settled.ok) {
       answerFailure(requestId, scope, settled.failure);

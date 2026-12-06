@@ -162,6 +162,12 @@ describe("registerMemoryTopicWiring", () => {
         memfsInitialized: null,
         truncated: false,
         empty: true,
+        // Zero entries, so the graph the route shaped from this answer is a real
+        // empty store: nothing to draw, and not a read that failed.
+        graph: {
+          kind: "graph",
+          graph: { nodes: [], links: [], partial: false, total: 0, refused: [], missing: [] },
+        },
       },
     });
   });

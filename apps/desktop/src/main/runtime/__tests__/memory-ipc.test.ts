@@ -63,6 +63,12 @@ const EMPTY_LIST_VALUE = {
   empty: true,
 } as const;
 
+/** The graph zero entries produce: an honest empty store, not a failure. */
+const EMPTY_GRAPH = {
+  kind: "graph",
+  graph: { nodes: [], links: [], partial: false, total: 0, refused: [], missing: [] },
+} as const;
+
 /** One file answer. */
 const FILE_VALUE = { path: "notes/one.md", encoding: "utf8", content: "hello" } as const;
 
@@ -386,7 +392,10 @@ describe("the memory route", () => {
     await expect(harness.send(payload({ include_references: true }))).resolves.toEqual({
       ok: true,
       operation: "list",
-      reading: LIST_VALUE,
+      // The route shapes the graph from the same answer. This fake entry states
+      // no references at all, so the reading is "unreadable" rather than an
+      // empty graph -- the distinction the page draws differently.
+      reading: { ...LIST_VALUE, graph: { kind: "unreadable" } },
     });
 
     // The scope is the verified claim, not a field the page stated.
@@ -399,7 +408,9 @@ describe("the memory route", () => {
     await expect(harness.send(payload())).resolves.toEqual({
       ok: true,
       operation: "list",
-      reading: EMPTY_LIST_VALUE,
+      // Zero entries is a real, empty graph: there is nothing to draw, and that
+      // is a fact about the store rather than a failure to read it.
+      reading: { ...EMPTY_LIST_VALUE, graph: EMPTY_GRAPH },
     });
   });
 
@@ -411,7 +422,7 @@ describe("the memory route", () => {
     await expect(uninitialized.send(payload())).resolves.toEqual({
       ok: true,
       operation: "list",
-      reading: { ...LIST_VALUE, memfsInitialized: false },
+      reading: { ...LIST_VALUE, memfsInitialized: false, graph: { kind: "unreadable" } },
     });
 
     // An action that leaves the initialization flag out still yields an
@@ -436,6 +447,7 @@ describe("the memory route", () => {
         memfsInitialized: null,
         truncated: false,
         empty: true,
+        graph: EMPTY_GRAPH,
       },
     });
 
@@ -820,7 +832,7 @@ describe("registerMemoryIpc", () => {
     await expect(listener?.({ sender: {} }, payload())).resolves.toEqual({
       ok: true,
       operation: "list",
-      reading: LIST_VALUE,
+      reading: { ...LIST_VALUE, graph: { kind: "unreadable" } },
     });
 
     dispose();

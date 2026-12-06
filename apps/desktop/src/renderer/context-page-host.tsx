@@ -105,37 +105,13 @@ import {
   IMPLICIT_CONVERSATION_ID,
 } from "./context-view.js";
 import { reportDiagnostic } from "./diagnostics.js";
+import { pinnedAgentOf, pinnedConversationOf } from "./page-pins.js";
 import { createUsageViewStore } from "./usage-view.js";
 import {
   runtimeConversationIdentity,
   subscribeConversationFrames,
   subscribeRuntimeConversation,
 } from "./stores.js";
-
-/**
- * The id of a conversation this instance pins, or `null` when it follows the
- * window.
- *
- * @param params the instance's persisted params
- * @returns the pinned conversation id, or `null`
- */
-function pinnedConversationOf(params: Readonly<Record<string, unknown>>): string | null {
-  const named = params["conversationId"];
-
-  return typeof named === "string" && named !== "" ? named : null;
-}
-
-/**
- * The agent this instance's params name, or `null` when they name none.
- *
- * @param params the instance's persisted params
- * @returns the pinned agent id, or `null`
- */
-function pinnedAgentOf(params: Readonly<Record<string, unknown>>): string | null {
-  const named = params["agentId"];
-
-  return typeof named === "string" && named !== "" ? named : null;
-}
 
 /** One context tab's scope: the conversation it reads and, when known, its owner. */
 export interface ContextScope {

@@ -18,6 +18,8 @@
  * way and no module needs the route that calls it.
  */
 
+import { memoryGraphOf, type MemoryGraphReading } from "@haruyuki/core";
+
 /** The two encodings the file commands accept. */
 export type MemoryEncoding = "utf8" | "base64";
 
@@ -70,6 +72,16 @@ export interface MemoryFileAtRefActionRequest {
 export interface MemoryListReadingView {
   /** Passed through undecoded: the action owns the entries' shape. */
   readonly entries: readonly unknown[];
+  /**
+   * The graph this answer states, derived here from the same value.
+   *
+   * It is shaped in the main process because the answer's entries carry the
+   * resolved references, and the renderer may not value-import the engine
+   * client that knows how to read them. The renderer therefore decodes a
+   * reading it can prove, rather than resolving a second time from a
+   * projection that has already dropped the field.
+   */
+  readonly graph: MemoryGraphReading;
   readonly total: number;
   /** `null` when the answer did not state it. */
   readonly memfsEnabled: boolean | null;
@@ -212,6 +224,9 @@ function readListReading(value: unknown): MemoryListReadingView | null {
 
   return {
     entries,
+    // The graph is a reading of this same answer, and only of this answer: the
+    // entries above still carry the resolved references the action decoded.
+    graph: memoryGraphOf(value),
     total,
     memfsEnabled: typeof memfsEnabled === "boolean" ? memfsEnabled : null,
     memfsInitialized: typeof memfsInitialized === "boolean" ? memfsInitialized : null,
