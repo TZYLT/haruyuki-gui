@@ -36,14 +36,7 @@ import { ErrorState } from "../../components/ErrorState.js";
 import { useT } from "../../i18n/index.js";
 
 import { AGENT_PERSONALITIES } from "./contract.js";
-import type {
-  AgentModelReading,
-  AgentRow,
-  ModelEntry,
-  SettingsMainActions,
-  SettingsMainCopy,
-} from "./contract.js";
-import { AgentModelControl } from "./agent-model-control.js";
+import type { AgentRow, ModelEntry, SettingsMainActions, SettingsMainCopy } from "./contract.js";
 import { shownAgentModel } from "./agent-model-state.js";
 import { FailureDetail, failureDetailProps } from "./failure-detail.js";
 import { failureSentence } from "./failure-copy.js";
@@ -142,20 +135,6 @@ export function AgentSection({
   useEffect(() => {
     setDraft((current) => foldReads(current, models, agents));
   }, [agents, models]);
-
-  // The handle each row draws, once a write has been applied. It is filled only
-  // from a host answer that re-read the agent, and dropped whenever a fresh
-  // agents reading arrives: that read is the engine speaking again, so an answer
-  // this component kept must not outrank it.
-  const [applied, setApplied] = useState<Readonly<Record<string, string | null>>>({});
-
-  useEffect(() => {
-    setApplied({});
-  }, [agents]);
-
-  const onApplied = useCallback((reading: AgentModelReading) => {
-    setApplied((current) => ({ ...current, [reading.agentId]: reading.model }));
-  }, []);
 
   const plan = planAgentCreate(draft);
   const entries = draft.models.state === "ready" ? draft.models.value : null;
@@ -286,11 +265,11 @@ export function AgentSection({
       ) : (
         <ul className="hz-settings-main__list">
           {existing.map((row) => {
-            // The engine's reading, or the applied answer a previous write
-            // brought back. Never the pick: see agent-model-state.
-            const model =
-              row.id in applied ? (applied[row.id] ?? null) : shownAgentModel(row.model);
-            const writer = actions.writeAgentModel;
+            // The engine's own reading of the model this agent runs. It is a
+            // fact the row prints, not a draft and not a switch: changing an
+            // agent's model happens in the composer, so this route draws what is
+            // configured and offers no second place that writes it.
+            const model = shownAgentModel(row.model);
 
             return (
               <li className="hz-settings-main__choice" key={row.id}>
@@ -309,7 +288,8 @@ export function AgentSection({
                 {/* The handle, not a label: it is the engine's own name for the
                     model, so a reader can compare it with the one connected
                     provider. An agent that names no model draws nothing rather
-                    than a sentence claiming one. */}
+                    than a sentence claiming one. Plain text, because this route
+                    does not change it. */}
                 {model === null ? null : (
                   <span
                     className="hz-settings-main__choice-handle"
@@ -317,19 +297,6 @@ export function AgentSection({
                   >
                     {model}
                   </span>
-                )}
-                {/* The switch, only where a host wired one and a catalogue was
-                    read: nowhere else is a model offered, and a control whose
-                    click went nowhere would be a form that lies. */}
-                {writer === undefined || entries === null || entries.length === 0 ? null : (
-                  <AgentModelControl
-                    agentId={row.id}
-                    currentModel={model}
-                    entries={entries}
-                    write={writer}
-                    copy={copy}
-                    onApplied={onApplied}
-                  />
                 )}
               </li>
             );
