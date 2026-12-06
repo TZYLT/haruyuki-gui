@@ -392,6 +392,15 @@ exists for it yet.
   comes only from a conversation's own setting, the agent's model settings, or the
   model catalogue; the engine's `llm_config` default (128000) is no longer read,
   so a known window is not replaced by a number nobody set.
+- **The context page agrees with the window a turn is actually given.** The
+  ceiling is now the tightest window any layer states — the conversation's own
+  setting, the model catalogue, or the agent's recorded configuration — because a
+  turn cannot be given more than the smallest of them; for a local endpoint the
+  engine computes it as the smaller of the configured window and the served one.
+  The source row names the layer that supplied the number. Where the agent's
+  record said 128000 while every turn was served 4096, the page used to draw an
+  exceeded turn as a quarter of a window it never had. Where no layer states a
+  window, the page still says the limit is unknown rather than inventing one.
 - **Provider changes refresh the model list.** Connect, disconnect, or replace a key
   in Settings to see the updated model list without reopening the window.
 - **Opening a first conversation in Desktop** handles the initial connection delay
