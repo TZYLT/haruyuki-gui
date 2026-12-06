@@ -21,7 +21,6 @@
  *   that secret, and this module never logs, caches or persists the request.
  */
 
-import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -78,6 +77,12 @@ import {
   createEmbeddingSettingsVerbs,
   type EmbeddingVerbSet,
 } from "./settings-actions-embedding.js";
+import {
+  createMcpHooksVerbs,
+  type HooksVerbSet,
+  type McpServerVerbSet,
+} from "./settings-actions-mcp-hooks.js";
+import { createNoticeStore } from "./settings-actions-notices.js";
 import {
   createPassiveRecallVerbs,
   type PassiveRecallVerbs,
@@ -262,6 +267,20 @@ export interface SettingsActions extends CorpusVerbSet {
    */
   readonly embedding: EmbeddingVerbSet;
   /**
+   * The per-agent MCP server verbs.
+   *
+   * The list is read whole and written whole; a reveal answers the values the
+   * read already carried, so no verb here asks the engine a second question.
+   */
+  readonly mcpServers: McpServerVerbSet;
+  /**
+   * The per-layer hooks configuration verbs.
+   *
+   * A layer is named by one of the engine's three scopes, never by a path, and a
+   * save stores configuration only: it runs, tests and previews nothing.
+   */
+  readonly hooks: HooksVerbSet;
+  /**
    * The passive-recall verbs: the lexical `recall_settings_*` family a turn
    * consults, never the vector index's switch or build.
    */
@@ -316,13 +335,6 @@ function resultOf(reply: CommandReply): CommandResult {
   };
 }
 
-/** Whether a value is a plain record. */
-function recordOf(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 /** Map the shared provider catalogue rows onto the page's rows. */
 function providerRowsOf(rows: readonly ProviderRowSource[]): readonly ProviderRow[] {
   return rows.map((row) => ({
@@ -357,91 +369,6 @@ function fieldOf(fields: Readonly<Record<string, string>>, key: string): string 
   const value = fields[key];
 
   return typeof value === "string" && value.trim() !== "" ? value : null;
-}
-
-/**
- * The per-agent notice record.
- *
- * It is a reader acknowledgement, not a permission fact, so it is kept beside
- * the app's other settings rather than in the engine's home. The file holds only
- * agent ids; a malformed file is reported as `unreadable` instead of being
- * treated as empty, because "could not read" must not redraw a notice the
- * reader already closed.
- */
-function createNoticeStore(file: string) {
-  let cache: Set<string> | null = null;
-  let unreadable = false;
-  let writing: Promise<void> = Promise.resolve();
-
-  async function load(): Promise<Set<string> | null> {
-    if (cache !== null) return cache;
-    if (unreadable) return null;
-
-    try {
-      const raw = JSON.parse(await readFile(file, "utf8")) as unknown;
-      const record = recordOf(raw);
-      const dismissed = record?.["dismissed"];
-
-      if (!Array.isArray(dismissed) || dismissed.some((id) => typeof id !== "string")) {
-        unreadable = true;
-        return null;
-      }
-
-      cache = new Set(dismissed as string[]);
-      return cache;
-    } catch (error: unknown) {
-      const code = recordOf(error)?.["code"];
-
-      if (code === "ENOENT") {
-        cache = new Set();
-        return cache;
-      }
-
-      unreadable = true;
-      return null;
-    }
-  }
-
-  return {
-    async read(agentId: string): Promise<AllowAllNoticeState> {
-      const known = await load();
-
-      if (known === null) return "unreadable";
-
-      return known.has(agentId) ? "dismissed" : "open";
-    },
-
-    async dismiss(agentId: string): Promise<AllowAllNoticeState> {
-      const known = await load();
-
-      if (known === null) return "unreadable";
-
-      known.add(agentId);
-
-      writing = writing
-        .catch(() => undefined)
-        .then(async () => {
-          await writeFile(
-            file,
-            JSON.stringify({ dismissed: [...known].sort() }, null, 2) + "\n",
-            "utf8",
-          );
-        });
-
-      try {
-        await writing;
-      } catch {
-        // The in-memory acknowledgement stays for this process; the next read
-        // reports the file's truth. A failed write is not a permission change,
-        // so the caller is told the notice could not be recorded rather than
-        // being shown a false "dismissed".
-        known.delete(agentId);
-        return "unreadable";
-      }
-
-      return "dismissed";
-    },
-  };
 }
 
 /** Map the shared recall phase onto the four phases the panel draws. */
@@ -621,6 +548,15 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
   /** The vector-index verbs, fenced on the same pair and connection. */
   const embedding = createEmbeddingSettingsVerbs({
     actionsFor: (agentId) => createEmbeddingSettingsActions({ agentId, send: port.send }),
+    generation: deps.generation,
+    currentScope: deps.currentScope,
+  });
+
+  // The MCP-server and hooks-configuration verbs, over the same connection and
+  // behind the same pair/generation fence. The helper keeps the list a read
+  // carried, so a reveal is a display step and not a second engine call.
+  const { mcpServers, hooks } = createMcpHooksVerbs({
+    send: port.send,
     generation: deps.generation,
     currentScope: deps.currentScope,
   });
@@ -979,6 +915,9 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
     ...advancedVerbs,
 
     embedding,
+
+    mcpServers,
+    hooks,
 
     passiveRecall,
     recallCorpus: (agentId) => createRecallCorpusVerbs({ agentId, send: port.send }),
