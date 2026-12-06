@@ -37,6 +37,12 @@
  * whose query fails with anything but "not found" is `unknown`, and removal
  * refuses just the same.
  *
+ * The same payload also states which account the task runs as, which trigger it
+ * uses and whether its definition is enabled. Those facts are read by
+ * `./task-xml` and reported through {@link AutostartStatus.registration}; they
+ * never decide ownership, because a task under our name that names another
+ * launcher is `stale` no matter which account or period it also carries.
+ *
  * The launcher is VBScript encoded as UTF-16LE with a byte-order mark. Two
  * reasons: `wscript.exe` is a GUI-subsystem host, so the every-minute tick
  * opens no console window (the engine reached the same conclusion), and a
@@ -48,6 +54,12 @@
 
 import { createHash } from "node:crypto";
 import { win32 } from "node:path";
+
+import {
+  describeScheduledTaskRegistration,
+  parseScheduledTaskRegistration,
+  type ScheduledTaskRegistration,
+} from "./task-xml";
 
 /** Shared prefix of every name this module derives. */
 export const AUTOSTART_TASK_NAME_PREFIX = "Haruyuki Schedule Tick";
@@ -162,6 +174,18 @@ export type AutostartState = "registered" | "absent" | "stale" | "unknown";
 /** Read-only observation of the engine's fixed-name task. */
 export type FixedNameTaskState = "present" | "absent" | "unknown";
 
+/**
+ * The task under this name, as the status report states it.
+ *
+ * The structured fields are the parsed definition; `summary` is one English
+ * sentence naming the action, the run-as account and the stored period, so a
+ * surface can show what was read without re-deriving it from the XML.
+ */
+export interface AutostartRegistration extends ScheduledTaskRegistration {
+  /** One sentence naming the action, the account and the period. */
+  summary: string;
+}
+
 /** Full status of one home's registration. */
 export interface AutostartStatus {
   state: AutostartState;
@@ -173,6 +197,16 @@ export interface AutostartStatus {
   owned: boolean;
   /** The engine's fixed-name task; observed, never modified. */
   fixedNameTask: FixedNameTaskState;
+  /**
+   * What the task XML states the task really is: action, run-as account, stored
+   * trigger and definition switch, plus one sentence saying them.
+   *
+   * Present for `registered` and for `stale` -- a same-named task that runs
+   * another launcher is still a definition worth reporting. `null` for `absent`
+   * and for both kinds of `unknown`, because a failed query or an unreadable
+   * payload must never be presented as a task definition.
+   */
+  registration: AutostartRegistration | null;
   /** Actionable English for a human; empty when nothing needs doing. */
   detail: string;
 }
@@ -375,38 +409,21 @@ export function buildSchtasksDeleteArguments(taskName: string): readonly string[
 
 // ── Task XML ───────────────────────────────────────────────────────
 
-/** One executable action as Task Scheduler stored it. */
-export interface ScheduledTaskAction {
-  command: string;
-  arguments: string;
-  /** Launcher path the action references, or `null` when nothing readable. */
-  launcher: string | null;
-}
-
 /**
- * Read the first executable action out of a `/Query /XML` response.
- *
- * Task Scheduler stores `wscript.exe` and the quoted launcher path in
- * `<Command>`/`<Arguments>`. A task registered by an older build may carry the
- * whole path in `<Command>`; the arguments win when both are present, which is
- * the shape every registration since the engine's launcher existed uses.
+ * The reading itself lives in `./task-xml`, next to the rest of the schema it
+ * interprets; it is re-exported here so the supervision entry keeps one name
+ * for the whole autostart surface and existing importers do not move.
  */
-export function parseScheduledTaskXml(xml: string): ScheduledTaskAction | null {
-  const commandMatch = /<Command>([\s\S]*?)<\/Command>/i.exec(xml);
-  const argumentsMatch = /<Arguments>([\s\S]*?)<\/Arguments>/i.exec(xml);
-
-  const command = commandMatch === null ? "" : decodeXmlEntities(commandMatch[1] ?? "").trim();
-  const args = argumentsMatch === null ? "" : decodeXmlEntities(argumentsMatch[1] ?? "").trim();
-
-  if (command.length === 0 && args.length === 0) return null;
-
-  const referenced = args.length > 0 ? args : command;
-  return {
-    command,
-    arguments: args,
-    launcher: firstCommandLineToken(referenced),
-  };
-}
+export {
+  describeScheduledTaskRegistration,
+  parseScheduledTaskRegistration,
+  parseScheduledTaskXml,
+  type ScheduledTaskAction,
+  type ScheduledTaskPrincipal,
+  type ScheduledTaskRegistration,
+  type ScheduledTaskRepetition,
+  type ScheduledTaskTrigger,
+} from "./task-xml";
 
 // ── Reading the registration ───────────────────────────────────────
 
@@ -436,6 +453,7 @@ export async function readAutostartStatus(
       registeredLauncher: null,
       owned: false,
       fixedNameTask,
+      registration: null,
       detail: "",
     };
   }
@@ -448,12 +466,13 @@ export async function readAutostartStatus(
       registeredLauncher: null,
       owned: false,
       fixedNameTask,
+      registration: null,
       detail: own.detail,
     };
   }
 
-  const action = parseScheduledTaskXml(own.xml);
-  if (action === null) {
+  const parsed = parseScheduledTaskRegistration(own.xml);
+  if (parsed === null) {
     return {
       state: "unknown",
       taskName: identity.taskName,
@@ -461,9 +480,16 @@ export async function readAutostartStatus(
       registeredLauncher: null,
       owned: false,
       fixedNameTask,
+      registration: null,
       detail: `Task "${identity.taskName}" exists but its XML has no executable action, so the shell cannot tell which script it runs. Nothing was changed.`,
     };
   }
+
+  const action = parsed.action;
+  const registration: AutostartRegistration = {
+    ...parsed,
+    summary: describeScheduledTaskRegistration(parsed),
+  };
 
   const owned = action.launcher !== null && sameWindowsPath(action.launcher, identity.launcherPath);
   if (owned) {
@@ -474,6 +500,7 @@ export async function readAutostartStatus(
       registeredLauncher: action.launcher,
       owned: true,
       fixedNameTask,
+      registration,
       detail: "",
     };
   }
@@ -485,6 +512,7 @@ export async function readAutostartStatus(
     registeredLauncher: action.launcher,
     owned: false,
     fixedNameTask,
+    registration,
     detail: `Task "${identity.taskName}" runs "${action.launcher ?? "(no readable launcher)"}" instead of "${identity.launcherPath}". The shell will not delete a task it cannot prove it wrote; remove it by hand if it is stale.`,
   };
 }
@@ -681,20 +709,9 @@ function commandFailureDetail(
   return `${action} failed with exit code ${result.code} when the shell ran ${formatCommand(args)}.${suffix}`;
 }
 
-/** First token of a stored command line; quoted tokens keep their spaces. */
-function firstCommandLineToken(value: string): string | null {
-  const trimmed = value.trim();
-  if (trimmed.length === 0) return null;
-
-  if (trimmed.startsWith('"')) {
-    const closing = trimmed.indexOf('"', 1);
-    const token = closing === -1 ? trimmed.slice(1) : trimmed.slice(1, closing);
-    return stripOuterQuotes(token).trim();
-  }
-
-  const whitespace = trimmed.search(/\s/u);
-  const token = whitespace === -1 ? trimmed : trimmed.slice(0, whitespace);
-  return stripOuterQuotes(token).trim();
+/** VBScript string literal: a quote is escaped by doubling it. */
+function vbString(value: string): string {
+  return `"${value.replaceAll('"', '""')}"`;
 }
 
 function stripOuterQuotes(value: string): string {
@@ -703,20 +720,6 @@ function stripOuterQuotes(value: string): string {
     return trimmed.slice(1, -1);
   }
   return trimmed;
-}
-
-/** VBScript string literal: a quote is escaped by doubling it. */
-function vbString(value: string): string {
-  return `"${value.replaceAll('"', '""')}"`;
-}
-
-function decodeXmlEntities(value: string): string {
-  return value
-    .replaceAll("&quot;", '"')
-    .replaceAll("&apos;", "'")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&amp;", "&");
 }
 
 function formatCommand(args: readonly string[]): string {

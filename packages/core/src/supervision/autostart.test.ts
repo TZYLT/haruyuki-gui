@@ -109,6 +109,53 @@ function taskXml(commandLine: string): string {
   ].join("");
 }
 
+/**
+ * One task definition in the shape `schtasks /Query /XML` returns for the
+ * registration this shell creates: a one-minute repetition that runs one
+ * launcher as one stored account, with the definition switched on.
+ */
+function registeredTaskXml(
+  launcherPath: string,
+  options: { runAs?: string; interval?: string; enabled?: boolean } = {},
+): string {
+  const runAs = options.runAs ?? "CONTOSO\\example";
+  const interval = options.interval ?? "PT1M";
+  const enabled = options.enabled ?? true;
+
+  return [
+    '<?xml version="1.0" encoding="UTF-16"?>',
+    '<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">',
+    "<Principals>",
+    '<Principal id="Author">',
+    `<UserId>${xmlEscape(runAs)}</UserId>`,
+    "<LogonType>InteractiveToken</LogonType>",
+    "<RunLevel>LeastPrivilege</RunLevel>",
+    "</Principal>",
+    "</Principals>",
+    "<Triggers>",
+    "<TimeTrigger>",
+    "<Repetition>",
+    `<Interval>${interval}</Interval>`,
+    "<Duration>P1D</Duration>",
+    "<StopAtDurationEnd>false</StopAtDurationEnd>",
+    "</Repetition>",
+    "<StartBoundary>2026-01-05T09:00:00</StartBoundary>",
+    "<Enabled>true</Enabled>",
+    "</TimeTrigger>",
+    "</Triggers>",
+    "<Settings>",
+    `<Enabled>${enabled ? "true" : "false"}</Enabled>`,
+    "</Settings>",
+    '<Actions Context="Author">',
+    "<Exec>",
+    `<Command>${xmlEscape("wscript.exe")}</Command>`,
+    `<Arguments>${xmlEscape(`"${launcherPath}"`)}</Arguments>`,
+    "</Exec>",
+    "</Actions>",
+    "</Task>",
+  ].join("");
+}
+
 function missingTask(taskName: string): AutostartRunResult {
   return {
     code: 1,
@@ -570,6 +617,119 @@ describe("ownership refusal", () => {
     expect(result.outcome).toBe("failed");
     expect(result.status?.state).toBe("unknown");
     expect(result.detail).toMatch(/reported success/u);
+  });
+});
+
+// ── The registered task's identity ─────────────────────────────────
+
+describe("the registered task's identity", () => {
+  it("reports the action, the run-as account and the period the task really has", async () => {
+    const identity = identityFor(HOME_WITH_SPACES);
+    const fake = createFakeScheduler({
+      tasks: {
+        [identity.taskName]: registeredTaskXml(identity.launcherPath, {
+          runAs: "CONTOSO\\example",
+        }),
+      },
+    });
+
+    const status = await readAutostartStatus(fake.deps, identity);
+
+    // The pre-existing fields keep their meaning: state, ownership, the launcher
+    // the task references and an empty detail for a healthy registration.
+    expect(status.state).toBe("registered");
+    expect(status.owned).toBe(true);
+    expect(status.registeredLauncher).toBe(identity.launcherPath);
+    expect(status.detail).toBe("");
+
+    expect(status.registration?.action.command).toBe("wscript.exe");
+    expect(status.registration?.action.launcher).toBe(identity.launcherPath);
+    expect(status.registration?.principal.runAs).toBe("CONTOSO\\example");
+    expect(status.registration?.principal.logonType).toBe("InteractiveToken");
+    expect(status.registration?.trigger?.kind).toBe("TimeTrigger");
+    expect(status.registration?.trigger?.repetition).toEqual({
+      interval: "PT1M",
+      duration: "P1D",
+      stopAtDurationEnd: false,
+    });
+    expect(status.registration?.definitionEnabled).toBe(true);
+
+    const summary = status.registration?.summary ?? "";
+    expect(summary).toContain("CONTOSO\\example");
+    expect(summary).toContain("repeats every PT1M");
+    expect(summary).toContain("The task definition is enabled.");
+  });
+
+  it("reports a stale task's account and period and still refuses to delete it", async () => {
+    const identity = identityFor(HOME_WITH_SPACES);
+    const foreignLauncher = "D:\\Old\\autostart\\deadbeef.vbs";
+    const fake = createFakeScheduler({
+      tasks: {
+        [identity.taskName]: registeredTaskXml(foreignLauncher, {
+          runAs: "CONTOSO\\other",
+          interval: "PT5M",
+        }),
+      },
+    });
+
+    const status = await readAutostartStatus(fake.deps, identity);
+
+    expect(status.state).toBe("stale");
+    expect(status.owned).toBe(false);
+    expect(status.registration?.principal.runAs).toBe("CONTOSO\\other");
+    expect(status.registration?.trigger?.repetition?.interval).toBe("PT5M");
+    expect(status.detail).toMatch(/by hand/u);
+
+    const removed = await removeAutostart(fake.deps, identity);
+    expect(removed.outcome).toBe("refused");
+    expect(fake.deleteRuns()).toHaveLength(0);
+  });
+
+  it("does not present an absent task or a failed query as a definition", async () => {
+    const identity = identityFor(HOME_WITH_SPACES);
+
+    const absent = createFakeScheduler();
+    expect((await readAutostartStatus(absent.deps, identity)).registration).toBeNull();
+
+    const refused = createFakeScheduler({
+      failQuery: () => ({ code: 1, stdout: "", stderr: "ERROR: Access is denied." }),
+    });
+    const status = await readAutostartStatus(refused.deps, identity);
+    expect(status.state).toBe("unknown");
+    expect(status.registration).toBeNull();
+  });
+
+  it("treats an unreadable payload as unknown rather than as a definition", async () => {
+    const identity = identityFor(HOME_WITH_SPACES);
+    const fake = createFakeScheduler({
+      tasks: { [identity.taskName]: "<Task><Actions /></Task>" },
+    });
+
+    const status = await readAutostartStatus(fake.deps, identity);
+
+    expect(status.state).toBe("unknown");
+    expect(status.registration).toBeNull();
+  });
+
+  it("says a registered task's account and period are unstated when its XML omits them", async () => {
+    const identity = identityFor(HOME_WITH_SPACES);
+    const fake = createFakeScheduler();
+
+    // The fake's own `/Create` stores only the action, which is the minimum a
+    // task definition may carry; the identity facts are then unstated, not absent.
+    await registerAutostart(fake.deps, identity, launcherInput(identity.home));
+
+    const status = await readAutostartStatus(fake.deps, identity);
+
+    expect(status.state).toBe("registered");
+    expect(status.registration?.principal.runAs).toBeNull();
+    expect(status.registration?.trigger).toBeNull();
+    expect(status.registration?.definitionEnabled).toBeNull();
+
+    const summary = status.registration?.summary ?? "";
+    expect(summary).toContain("does not state which account");
+    expect(summary).toContain("stores no trigger");
+    expect(summary).toContain("does not state whether the task definition is enabled");
   });
 });
 
