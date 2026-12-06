@@ -577,10 +577,11 @@ describe("the context page's states", () => {
     expect(screen.getByText(en["page.context.costOnly.description"])).toBeTruthy();
     expect(screen.getByTestId("context-usage-cost")).toBeTruthy();
     expect(screen.getByText(en["page.context.usage.cost"])).toBeTruthy();
-    // Nothing about a conversation: no pressure reading, no ceiling, and not the
-    // sentence that says this conversation reported nothing. The tokens the
-    // section prints are its own agent-scoped total, which needs no conversation.
+    // Nothing about a conversation: neither sentence of the other arm, no
+    // pressure reading and no ceiling. The tokens the section prints are its own
+    // agent-scoped total, which needs no conversation.
     expect(screen.queryByText(en["page.context.empty.title"])).toBeNull();
+    expect(screen.queryByText(en["page.context.empty.description"])).toBeNull();
     expect(screen.queryByText(en["page.context.ratio.heading"])).toBeNull();
     expect(screen.queryByRole("meter")).toBeNull();
   });
@@ -598,7 +599,11 @@ describe("the context page's states", () => {
     );
 
     expect(screen.getByText(en["page.context.empty.title"])).toBeTruthy();
+    expect(screen.getByText(en["page.context.empty.description"])).toBeTruthy();
+    // Neither sentence of the conversation-less arm, and no cost section: the tab
+    // names a conversation, so its figures are that conversation's question.
     expect(screen.queryByText(en["page.context.costOnly.title"])).toBeNull();
+    expect(screen.queryByText(en["page.context.costOnly.description"])).toBeNull();
     expect(screen.queryByTestId("context-usage-cost")).toBeNull();
   });
 

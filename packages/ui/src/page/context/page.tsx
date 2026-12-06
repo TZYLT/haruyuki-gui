@@ -375,15 +375,21 @@ function EmptyBody({
   // The cost-only arm is the one with no conversation to report on. A tab that is
   // told it names one says so even when its reading is empty, so the sentence
   // keeps pointing at that conversation.
+  //
+  // Both sentences are chosen here rather than inline in the JSX: the i18n gate
+  // reads references from literal `t("key")` calls, so a key computed inside the
+  // element is a key it cannot see and reports as unused.
   const costOnly = conversation === "none";
+  const title = costOnly ? t("page.context.costOnly.title") : t("page.context.empty.title");
+  const description = costOnly
+    ? t("page.context.costOnly.description")
+    : t("page.context.empty.description");
 
   return (
     <div className="hz-context">
       <EmptyState
-        title={t(costOnly ? "page.context.costOnly.title" : "page.context.empty.title")}
-        description={t(
-          costOnly ? "page.context.costOnly.description" : "page.context.empty.description",
-        )}
+        title={title}
+        description={description}
         icon="clock"
         data-testid="context-empty"
       />
