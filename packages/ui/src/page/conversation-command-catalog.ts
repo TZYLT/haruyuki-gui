@@ -316,13 +316,11 @@ const MEMORY_CHILDREN: readonly ConversationCommandNode[] = [
   command("memfs", "Manage the filesystem-backed memory", {
     usage: "[enable|disable|sync|reset]",
     options: ["enable", "disable", "sync", "reset"],
-    barrier: "not-wired",
   }),
   command("remote", "Push this agent's memory repo to another git remote", {
     usage: "<set|unset|status|push> [url]",
     options: ["set", "unset", "status", "push"],
     textArg: true,
-    barrier: "not-wired",
   }),
   command("palace", "Open the memory graph in the memory page", { barrier: "not-wired" }),
   command("config", "Sleep-time reflection triggers and limits", { barrier: "not-wired" }),

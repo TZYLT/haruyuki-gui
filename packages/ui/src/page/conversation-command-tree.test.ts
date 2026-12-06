@@ -159,10 +159,13 @@ describe("the candidate list", () => {
     const refused = completeConversationCommand("/dream", 6, NO_PERMISSION);
     expect(candidate(refused, "/dream")?.unavailableReason).toBe("no-permission");
 
-    // `/memory memfs` is the family's barred word: nothing can run it in this
-    // build, so the candidate states the tree's own reason.
+    // `/dream config` is a declared word this build cannot run, so the candidate
+    // states the tree's own reason.
     const declared = completeConversationCommand("/memory ", 8, NOTHING);
-    expect(candidate(declared, "memfs")?.unavailableReason).toBe(
+    expect(candidate(declared, "init")?.unavailableReason).toBeUndefined();
+
+    const barred = completeConversationCommand("/dream ", 7, NOTHING);
+    expect(candidate(barred, "config")?.unavailableReason).toBe(
       COMMAND_UNAVAILABLE_REASONS.notWired,
     );
 
@@ -708,7 +711,7 @@ describe("the paths the command matrix exercises", () => {
 
   it("names the deepest declared path even for a family that is not wired", () => {
     const cases: readonly (readonly [string, string])[] = [
-      ["/memory remote status", "memory remote"],
+      ["/maintenance install-github-app --repo owner/name", "maintenance install-github-app"],
     ];
 
     for (const [draft, path] of cases) {
@@ -946,7 +949,7 @@ describe("the help surface", () => {
     expect(rows.get("memory")?.unavailableReason).toBeUndefined();
     expect(rows.get("recall")?.unavailableReason).toBeUndefined();
 
-    for (const path of ["memory memfs", "memory remote", "memory palace", "memory config"]) {
+    for (const path of ["memory palace", "memory config"]) {
       expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
     }
 

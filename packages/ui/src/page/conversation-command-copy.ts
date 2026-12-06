@@ -382,8 +382,6 @@ export function commandOptionCopyOf(path: string, flag: string): string | undefi
 const COMMAND_BARRIERS: Readonly<
   Partial<Record<ConversationCommandCopyPath, ConversationCommandBarrier>>
 > = {
-  "memory memfs": "not-wired",
-  "memory remote": "not-wired",
   "memory palace": "not-wired",
   "memory config": "not-wired",
   "dream config": "not-wired",

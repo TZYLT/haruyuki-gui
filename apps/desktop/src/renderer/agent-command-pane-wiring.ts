@@ -36,6 +36,7 @@ import { buildAutostartCommandSection } from "./autostart-commands.js";
 import { buildFeedbackCommandSection } from "./feedback-command.js";
 import { buildMaintenanceWorkflowsSection } from "./maintenance-command-workflows.js";
 import { buildMaintenanceRecordsSection } from "./maintenance-records-commands.js";
+import { buildMemoryStoreCommandSection } from "./memory-command.js";
 import { buildRecallCommandSection } from "./recall-commands.js";
 import { buildRecallEmbeddingCommandSection } from "./recall-command-embedding.js";
 import { buildScheduleCommandSection } from "./schedule-commands.js";
@@ -383,6 +384,21 @@ export function buildPaneCommandTransports(
       : buildSettingsMcpHooksCommandSection({
           bridge: input.bridge,
           binding: { agentId, conversationId, generation },
+          claim: input.claim,
+        }),
+    /**
+     * The two memory-store words (`/memory memfs …`, `/memory remote …`). They
+     * drive the same lifecycle wire the memory page mounts -- the page's own
+     * transport, its own answer decoder and its own receipts -- under this pane's
+     * claim, so the store has one route in this shell and not two. A write asks
+     * the window's native question first, in the page's own words; a bare word is
+     * answered with its usage line and sends nothing.
+     */
+    input.bridge === null || agentId === null || conversationId === null
+      ? undefined
+      : buildMemoryStoreCommandSection({
+          bridge: input.bridge,
+          binding: { agentId, conversationId },
           claim: input.claim,
         }),
   );

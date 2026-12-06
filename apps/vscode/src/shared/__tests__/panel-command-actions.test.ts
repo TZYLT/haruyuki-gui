@@ -14,8 +14,10 @@ import { describe, expect, it } from "vitest";
 import { AGENT_COMMAND_PATHS } from "../../host/agent-command-dispatch.js";
 import { FEEDBACK_COMMAND_ACTION_PATHS } from "../../host/feedback-command-dispatch.js";
 import { MAINTENANCE_COMMAND_ACTION_PATHS } from "../../host/maintenance-command-dispatch.js";
+import { MEMORY_COMMAND_ACTION_PATHS } from "../../host/memory-command-store.js";
 import { RECALL_COMMAND_ACTION_PATHS } from "../../host/recall-command-dispatch.js";
 import { SEARCH_COMMAND_ACTION_PATHS } from "../../host/search-command-dispatch.js";
+import { MEMORY_CONFIG_PATH } from "../../host/memory-config-command.js";
 import { SETTINGS_MCP_HOOKS_COMMAND_ACTION_PATHS } from "../../host/settings-mcp-hooks-command.js";
 import { SYSTEM_REMINDER_COMMAND_ACTION_PATHS } from "../../host/system-reminder-command.js";
 import { TOPIC_COMMAND_ACTION_PATHS } from "../../host/topic-command-dispatch.js";
@@ -112,6 +114,9 @@ const ADDED_WHITELIST = [
   "schedule autostart",
   "search",
   "memory init",
+  "memory memfs",
+  "memory remote",
+  "memory config",
 ] as const;
 
 /**
@@ -210,6 +215,14 @@ describe("the panel command action table", () => {
 
   it("keeps the search row on the search dispatcher's own path table", () => {
     expect(pathsOf("search")).toEqual(sorted(SEARCH_COMMAND_ACTION_PATHS));
+  });
+
+  it("keeps every memory store row on the memory dispatcher's own path table", () => {
+    expect(pathsOf("memory")).toEqual(sorted(MEMORY_COMMAND_ACTION_PATHS));
+  });
+
+  it("keeps the reflection row on the memory-config dispatcher's own path", () => {
+    expect(pathsOf("memory-config")).toEqual([MEMORY_CONFIG_PATH]);
   });
 
   it("keeps every config row on the reminder command's own path table", () => {

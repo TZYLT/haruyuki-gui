@@ -60,6 +60,12 @@ import {
  * - `search` is the message-search word: it sends one query on the panel's own
  *   confirmed pair and opens no page, so it is its own owner rather than a branch
  *   of a family that navigates.
+ * - `memory` is the memory store's two words: the same lifecycle verbs the memory
+ *   page mounts, carried under the panel's confirmed pair, so the store has one
+ *   route in this shell and no second reading of it.
+ * - `memory-config` is the sleep-time reflection record: a bare word reads it and a
+ *   keyed word writes one value, over the panel's live command route rather than a
+ *   page's lifecycle, so it is its own owner.
  */
 export type PanelCommandOwner =
   | "agent"
@@ -74,7 +80,9 @@ export type PanelCommandOwner =
   | "autostart"
   | "config"
   | "settings"
-  | "search";
+  | "search"
+  | "memory"
+  | "memory-config";
 
 /** One row of the channel's table. */
 export interface PanelCommandAction extends DomainActionEntry {
@@ -393,6 +401,23 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
     // beyond it, so the row carries no widening of its own.
     domain: "search",
     actions: [{ action: "run", kind: "read", path: "search", owner: "search" }],
+  },
+  {
+    // The memory store's two words, each a verb window of its own: `memfs` can
+    // enable, disable, validate or replace the store, and `remote` can store,
+    // clear, read or push a remote. The gate is the strongest effect either word
+    // can have -- a replaced store, a push -- so a read through the same path
+    // passes it, which is the safe direction.
+    domain: "memory",
+    actions: [
+      { action: "memfs", kind: "write", path: "memory memfs", owner: "memory" },
+      { action: "remote", kind: "write", path: "memory remote", owner: "memory" },
+      // The sleep-time reflection record: the bare word reads it and a keyed word
+      // writes one value, so the gate is `write`. Its owner is its own row rather
+      // than the store's, because it drives two command-layer capabilities rather
+      // than the memory page's lifecycle.
+      { action: "config", kind: "write", path: "memory config", owner: "memory-config" },
+    ],
   },
 ] as const satisfies readonly PanelCommandDomain[]);
 
