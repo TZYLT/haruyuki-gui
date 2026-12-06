@@ -141,8 +141,8 @@ function valueOf(replies: readonly CoreSettingsReply[]): unknown {
 }
 
 describe("the child's vector-index action table", () => {
-  it("accepts the nine names the page sends", async () => {
-    expect(EMBEDDING_SETTINGS_ACTION_NAMES).toHaveLength(9);
+  it("accepts the names the page sends", async () => {
+    expect(EMBEDDING_SETTINGS_ACTION_NAMES).toHaveLength(10);
 
     for (const name of EMBEDDING_SETTINGS_ACTION_NAMES) {
       const test = harness(async () => answered({ success: true, profiles: [] }));
@@ -393,5 +393,143 @@ describe("an action outside the family", () => {
 
     expect(test.calls.map(({ capability }) => capability)).toEqual(["model.list"]);
     expect(valueOf(test.replies)).toMatchObject({ ok: true });
+  });
+});
+
+describe("the space reset", () => {
+  /** One reset reply, in the contract's spelling. */
+  function resetReply(overrides: Record<string, unknown> = {}) {
+    return answered({
+      success: true,
+      matched: [{ space_id: "space-a", model: "mock-embedding-v1" }],
+      removed_spaces: 0,
+      failed_spaces: 0,
+      failed_space_ids: [],
+      nothing_deleted: true,
+      remaining_spaces: 1,
+      current_space_exists: true,
+      requires_rebuild: false,
+      requires_confirmation: true,
+      preview: "1 stored space would be removed.",
+      ...overrides,
+    });
+  }
+
+  it("sends a preview with no confirmation and no ids", async () => {
+    const test = harness(async () => resetReply());
+
+    test.handle("embeddingResetSpace", {
+      scope: SCOPE,
+      generation: GENERATION,
+      target: "current",
+    });
+    await until(() => test.replies.length > 0);
+
+    expect(test.calls).toHaveLength(1);
+    expect(test.calls[0]?.capability).toBe("settings.resetRecallSpace");
+    expect(test.calls[0]?.body).toEqual({ target: "current" });
+    expect(valueOf(test.replies)).toEqual({
+      ok: true,
+      value: {
+        matched: [{ spaceId: "space-a", model: "mock-embedding-v1" }],
+        removedSpaces: 0,
+        failedSpaces: 0,
+        failedSpaceIds: [],
+        nothingDeleted: true,
+        remainingSpaces: 1,
+        currentSpaceExists: true,
+        requiresRebuild: false,
+        requiresConfirmation: true,
+        preview: "1 stored space would be removed.",
+      },
+    });
+  });
+
+  it("sends exactly the ids the page captured for a confirm", async () => {
+    const test = harness(async () =>
+      resetReply({
+        removed_spaces: 1,
+        nothing_deleted: false,
+        remaining_spaces: 0,
+        current_space_exists: false,
+        requires_rebuild: true,
+      }),
+    );
+
+    test.handle("embeddingResetSpace", {
+      scope: SCOPE,
+      generation: GENERATION,
+      target: "all",
+      confirm: true,
+      expectedSpaces: ["space-b", "space-a"],
+    });
+    await until(() => test.replies.length > 0);
+
+    expect(test.calls[0]?.body).toEqual({
+      target: "all",
+      confirm: true,
+      expected_spaces: ["space-b", "space-a"],
+    });
+  });
+
+  it("keeps the changed-target ids in their own arm", async () => {
+    const test = harness(async () =>
+      resetReply({
+        success: false,
+        error: "embedding_space_reset_target_changed",
+        matched: [],
+        removed_spaces: 0,
+        expected_spaces: ["space-a"],
+        current_spaces: ["space-a", "space-b"],
+      }),
+    );
+
+    test.handle("embeddingResetSpace", {
+      scope: SCOPE,
+      generation: GENERATION,
+      target: "all",
+      confirm: true,
+      expectedSpaces: ["space-a"],
+    });
+    await until(() => test.replies.length > 0);
+
+    expect(valueOf(test.replies)).toEqual({
+      ok: false,
+      kind: "target-changed",
+      expectedSpaces: ["space-a"],
+      currentSpaces: ["space-a", "space-b"],
+      message:
+        "the target changed between the preview and the confirm; nothing was deleted, so preview it again",
+    });
+  });
+
+  it("refuses a confirm whose ids are not strings, before any command", async () => {
+    const test = harness(async () => resetReply());
+
+    test.handle("embeddingResetSpace", {
+      scope: SCOPE,
+      generation: GENERATION,
+      target: "all",
+      confirm: true,
+      expectedSpaces: [7],
+    });
+    await until(() => test.replies.length > 0);
+
+    expect(test.calls).toHaveLength(0);
+    expect(valueOf(test.replies)).toMatchObject({ ok: false, error: { code: "invalid-request" } });
+  });
+
+  it("refuses another pair before any command", async () => {
+    const test = harness(async () => resetReply());
+
+    test.handle("embeddingResetSpace", {
+      scope: { agentId: "agent-b", conversationId: "conversation-a" },
+      generation: GENERATION,
+      target: "all",
+    });
+    await until(() => test.replies.length > 0);
+
+    expect(test.calls).toHaveLength(0);
+    expect(valueOf(test.replies)).toMatchObject({ ok: false, error: { code: "invalid-scope" } });
   });
 });

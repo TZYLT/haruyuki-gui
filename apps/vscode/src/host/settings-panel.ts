@@ -44,6 +44,7 @@ import {
 import type { PanelLink } from "./panel.js";
 import type { ShellLog } from "./log.js";
 import { answerHooksConfirmation, type HooksSaveConfirmer } from "./settings-hooks-confirm.js";
+import { spaceResetConsentOf, type SpaceResetConfirmer } from "./settings-space-reset-confirm.js";
 import { settingsHomeOutcomeOf, settingsHomeStateOf } from "./settings-home-view.js";
 import {
   HOOKS_CONFIRM_SETTINGS_ACTION,
@@ -189,6 +190,8 @@ export interface SettingsPanelDeps {
   readonly confirmHome?: (home: string) => Promise<boolean>;
   /** Ask the user to accept one hook layer; a test or alternate-root seam. */
   readonly confirmHooksSave?: HooksSaveConfirmer;
+  /** Ask the user to accept one vector-space reset; a test or alternate-root seam. */
+  readonly confirmSpaceReset?: SpaceResetConfirmer;
   /** The diagnostic sink; never handed a directory or a message body. */
   readonly log: ShellLog;
   /**
@@ -506,6 +509,22 @@ export function createSettingsLink(
     // The name is checked synchronously so every other action keeps the timing
     // it had: a refusal answered without a host must still be posted before the
     // caller looks.
+    // The reset's consent prompt is an editor surface, like the hooks question:
+    // answered before readiness and the child port, never forwarded.
+    const resetConsent = spaceResetConsentOf(
+      action,
+      params,
+      deps.confirmSpaceReset,
+      (value) => post({ kind: "settings.action.result", requestId, value }),
+      (sentence) => actionFailed(requestId, sentence),
+    );
+
+    if (resetConsent !== null) {
+      await resetConsent;
+
+      return;
+    }
+
     if (action === HOOKS_CONFIRM_SETTINGS_ACTION) {
       const confirmation = await answerHooksConfirmation(action, params, deps.confirmHooksSave);
 

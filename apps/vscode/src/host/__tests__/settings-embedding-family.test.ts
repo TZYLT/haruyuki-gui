@@ -102,8 +102,8 @@ function forwarded(settings: ReturnType<typeof backend>): Record<string, unknown
 }
 
 describe("the vector-index vocabulary", () => {
-  it("puts the nine verbs on the wire and recognises them as one family", () => {
-    expect(EMBEDDING_SETTINGS_ACTION_NAMES).toHaveLength(9);
+  it("puts the family's verbs on the wire and recognises them as one family", () => {
+    expect(EMBEDDING_SETTINGS_ACTION_NAMES).toHaveLength(10);
 
     for (const name of EMBEDDING_SETTINGS_ACTION_NAMES) {
       expect(SETTINGS_ACTION_NAMES).toContain(name);

@@ -39,6 +39,7 @@
 
 import {
   createEmbeddingSettingsActions,
+  createEmbeddingSpaceResetActions,
   type EmbeddingCommandPort,
   type EmbeddingConnectPatch,
   type EmbeddingDeleteRequest,
@@ -46,6 +47,9 @@ import {
   type EmbeddingProfileDeleteScope,
   type EmbeddingResult,
   type EmbeddingSettingsActions,
+  type EmbeddingSpaceResetActions,
+  type EmbeddingSpaceResetAnswer,
+  type EmbeddingSpaceResetRequest,
   type RecallIndexCalibration,
 } from "@haruyuki/core";
 import type {
@@ -58,6 +62,8 @@ import type {
   EmbeddingProfileTargetView,
   EmbeddingProfileView,
   EmbeddingRead,
+  EmbeddingResetRead,
+  EmbeddingResetRequestView,
   EmbeddingSelectReadingView,
   EmbeddingTestReadingView,
 } from "@haruyuki/ui";
@@ -73,6 +79,7 @@ export const EMBEDDING_SETTINGS_ACTION_NAMES = [
   "embeddingSelectProfile",
   "embeddingDeleteProfile",
   "embeddingPinProfile",
+  "embeddingResetSpace",
 ] as const;
 
 /** One vector-index verb this module answers. */
@@ -186,6 +193,71 @@ function targetOf(record: Record<string, unknown>): EmbeddingProfileTargetView {
   return target;
 }
 
+/** Project one reset reading onto the page's spelling. */
+function resetReadingOf(reading: {
+  readonly matched: readonly { readonly spaceId: string; readonly model: string | null }[];
+  readonly removedSpaces: number;
+  readonly failedSpaces: number;
+  readonly failedSpaceIds: readonly string[];
+  readonly nothingDeleted: boolean;
+  readonly remainingSpaces: number;
+  readonly currentSpaceExists: boolean;
+  readonly requiresRebuild: boolean;
+  readonly requiresConfirmation: boolean;
+  readonly preview: string | null;
+}) {
+  return {
+    matched: reading.matched.map((fact) => ({ spaceId: fact.spaceId, model: fact.model })),
+    removedSpaces: reading.removedSpaces,
+    failedSpaces: reading.failedSpaces,
+    failedSpaceIds: [...reading.failedSpaceIds],
+    nothingDeleted: reading.nothingDeleted,
+    remainingSpaces: reading.remainingSpaces,
+    currentSpaceExists: reading.currentSpaceExists,
+    requiresRebuild: reading.requiresRebuild,
+    requiresConfirmation: reading.requiresConfirmation,
+    preview: reading.preview,
+  };
+}
+
+/**
+ * Project one reset answer.
+ *
+ * The changed-target arm keeps both id sets: the engine deleted nothing there,
+ * and the page has to be able to say so and offer a fresh preview.
+ */
+function resetAnswerOf(answer: EmbeddingSpaceResetAnswer): EmbeddingResetRead {
+  if (answer.ok) return { ok: true, value: resetReadingOf(answer.value) };
+
+  if (answer.kind === "target-changed") {
+    return {
+      ok: false,
+      kind: "target-changed",
+      expectedSpaces: [...answer.expectedSpaces],
+      currentSpaces: [...answer.currentSpaces],
+      message: answer.message,
+    };
+  }
+
+  return {
+    ok: false,
+    kind: "failed",
+    error: { code: answer.error.reason, message: answer.error.message },
+  };
+}
+
+/** One reset request, as the shared action takes it; absent fields stay absent. */
+function resetRequestOf(request: EmbeddingResetRequestView): EmbeddingSpaceResetRequest {
+  return {
+    target: request.target,
+    ...(request.model === undefined ? {} : { model: request.model }),
+    ...(request.confirm === undefined ? {} : { confirm: request.confirm }),
+    ...(request.expectedSpaces === undefined
+      ? {}
+      : { expectedSpaces: [...request.expectedSpaces] }),
+  };
+}
+
 /** The delete scopes the shared action accepts, as a runtime list. */
 const DELETE_SCOPES: readonly EmbeddingProfileDeleteScope[] = ["current", "all", "model"];
 
@@ -199,10 +271,13 @@ export interface EmbeddingSettingsRunnerDeps {
   readonly scope: () => { readonly agentId: string; readonly conversationId: string } | null;
 }
 
+/** The shared actions one agent's verbs need: the nine settings verbs and the reset. */
+export type EmbeddingSharedActions = EmbeddingSettingsActions & EmbeddingSpaceResetActions;
+
 /** What one action run needs: the per-agent verbs plus the child's identity facts. */
 export interface EmbeddingActionDeps {
   /** The shared actions for one agent. */
-  readonly actionsFor: (agentId: string) => EmbeddingSettingsActions;
+  readonly actionsFor: (agentId: string) => EmbeddingSharedActions;
   /** The connection generation this child serves. */
   readonly generation: () => number;
   /** The pair this document is bound to, or `null` before one is confirmed. */
@@ -223,15 +298,18 @@ export interface EmbeddingActionDeps {
 export function createEmbeddingSettingsRunner(
   deps: EmbeddingSettingsRunnerDeps,
 ): (action: string, params: unknown) => Promise<unknown | undefined> {
-  const byAgent = new Map<string, EmbeddingSettingsActions>();
+  const byAgent = new Map<string, EmbeddingSharedActions>();
 
   /** The shared actions for one agent, built on first use. */
-  const actionsFor = (agentId: string): EmbeddingSettingsActions => {
+  const actionsFor = (agentId: string): EmbeddingSharedActions => {
     const existing = byAgent.get(agentId);
 
     if (existing !== undefined) return existing;
 
-    const actions = createEmbeddingSettingsActions({ agentId, send: deps.send });
+    const actions = {
+      ...createEmbeddingSettingsActions({ agentId, send: deps.send }),
+      ...createEmbeddingSpaceResetActions({ agentId, send: deps.send }),
+    };
 
     byAgent.set(agentId, actions);
 
@@ -369,6 +447,54 @@ export async function runEmbeddingSettingsAction(
       if (typeof confirm === "boolean") request.confirm = confirm;
 
       return relayed<EmbeddingDeleteReadingView>(await actions.deleteProfile(scope, request));
+    }
+
+    case "embeddingResetSpace": {
+      const target = record["target"];
+
+      if (typeof target !== "string") {
+        return refusal("a reset target is current, model or all");
+      }
+
+      const model = record["model"];
+      const confirm = record["confirm"];
+      const expectedSpaces = record["expectedSpaces"];
+
+      if (model !== undefined && typeof model !== "string") {
+        return refusal("a model id is required");
+      }
+
+      if (confirm !== undefined && typeof confirm !== "boolean") {
+        return refusal("the confirmation flag takes a boolean");
+      }
+
+      let ids: readonly string[] | undefined;
+
+      if (expectedSpaces !== undefined) {
+        if (!Array.isArray(expectedSpaces)) {
+          return refusal("the expected spaces are a list of space ids");
+        }
+
+        if (!expectedSpaces.every((entry) => typeof entry === "string")) {
+          return refusal("every expected space id is a string");
+        }
+
+        ids = expectedSpaces as readonly string[];
+      }
+
+      // The ids travel as the page captured them: this reader types the payload
+      // and the shared action re-validates it, but neither rebuilds the set.
+      return resetAnswerOf(
+        await actions.resetSpace(
+          scope,
+          resetRequestOf({
+            target: target as EmbeddingResetRequestView["target"],
+            ...(model === undefined ? {} : { model }),
+            ...(confirm === undefined ? {} : { confirm }),
+            ...(ids === undefined ? {} : { expectedSpaces: ids }),
+          }),
+        ),
+      );
     }
 
     case "embeddingPinProfile": {

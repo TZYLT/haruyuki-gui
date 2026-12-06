@@ -35,6 +35,10 @@ import type {
   EmbeddingProfileTargetView,
   EmbeddingProfileView,
   EmbeddingRead,
+  EmbeddingResetConfirmRequestView,
+  EmbeddingResetRead,
+  EmbeddingResetReadingView,
+  EmbeddingResetRequestView,
   EmbeddingScope,
   EmbeddingSelectReadingView,
   EmbeddingTestReadingView,
@@ -60,6 +64,16 @@ function transportFailure<T>(): EmbeddingRead<T> {
 /** One refusal, in the group's own shape. */
 function staleFailure<T>(): EmbeddingRead<T> {
   return { ok: false, error: { code: "invalid-scope", message: STALE_SENTENCE } };
+}
+
+/** The reset's failure arm for a rejected transport. */
+function resetTransportFailure(): EmbeddingResetRead {
+  return { ok: false, kind: "failed", error: { code: "transport", message: ACTION_FAILED } };
+}
+
+/** The reset's failure arm for a connection this document no longer draws. */
+function resetStaleFailure(): EmbeddingResetRead {
+  return { ok: false, kind: "failed", error: { code: "invalid-scope", message: STALE_SENTENCE } };
 }
 
 /**
@@ -165,5 +179,56 @@ export function embeddingActionsOf(
             ...body,
           })
         : Promise.resolve(staleFailure()),
+
+    resetSpace: async (
+      scope: EmbeddingScope,
+      body: EmbeddingResetRequestView,
+      generation: number,
+    ): Promise<EmbeddingResetRead> => {
+      if (!current(generation)) return resetStaleFailure();
+
+      try {
+        return (await call("embeddingResetSpace", {
+          scope,
+          generation,
+          target: body.target,
+          ...(body.model === undefined ? {} : { model: body.model }),
+          ...(body.confirm === undefined ? {} : { confirm: body.confirm }),
+          // The page's captured set, verbatim; this adapter adds and removes
+          // nothing, so the confirmed ids stay the drawn ids.
+          ...(body.expectedSpaces === undefined
+            ? {}
+            : { expectedSpaces: [...body.expectedSpaces] }),
+        })) as EmbeddingResetRead;
+      } catch {
+        return resetTransportFailure();
+      }
+    },
+
+    confirmResetSpace: async (
+      scope: EmbeddingScope,
+      body: EmbeddingResetConfirmRequestView,
+      generation: number,
+    ): Promise<boolean> => {
+      if (!current(generation)) return false;
+
+      try {
+        // The host raises the editor's own modal. Anything that is not an
+        // explicit approval is a refusal: no answer is not consent.
+        const answer = await call("confirmEmbeddingSpaceReset", {
+          scope,
+          generation,
+          target: body.target,
+          model: body.model,
+          matched: body.matched.map((fact) => ({ spaceId: fact.spaceId, model: fact.model })),
+        });
+
+        return typeof answer === "object" && answer !== null && "approved" in answer
+          ? (answer as { readonly approved?: unknown }).approved === true
+          : false;
+      } catch {
+        return false;
+      }
+    },
   };
 }

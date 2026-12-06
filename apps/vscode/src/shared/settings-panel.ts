@@ -200,6 +200,13 @@ export const SETTINGS_ACTION_NAMES = [
   "embeddingSelectProfile",
   "embeddingDeleteProfile",
   "embeddingPinProfile",
+  "embeddingResetSpace",
+  /**
+   * The reset's own native confirmation. Like the hooks consent question this
+   * is an editor surface, not an engine verb: the host raises one modal and
+   * answers it here, and nothing is forwarded to the child.
+   */
+  "confirmEmbeddingSpaceReset",
   /**
    * The MCP server and hook configuration family. The page's own verbs travel
    * to the core child under these names; the child owns the read-back and its
@@ -236,6 +243,7 @@ export const EMBEDDING_SETTINGS_ACTION_NAMES = [
   "embeddingSelectProfile",
   "embeddingDeleteProfile",
   "embeddingPinProfile",
+  "embeddingResetSpace",
 ] as const;
 
 /** One vector-index verb. */
@@ -251,6 +259,20 @@ export function isEmbeddingSettingsAction(
   action: SettingsActionName,
 ): action is EmbeddingSettingsActionName {
   return (EMBEDDING_SETTINGS_ACTION_NAMES as readonly string[]).includes(action);
+}
+
+/**
+ * The consent verb for a vector-space reset.
+ *
+ * It is not an engine verb: the extension host answers it with its own modal, so
+ * a document can never delete stored spaces the user was not asked about. Kept
+ * outside the embedding list so the child never receives it.
+ */
+export const SPACE_RESET_CONFIRM_SETTINGS_ACTION = "confirmEmbeddingSpaceReset" as const;
+
+/** Whether an action is the reset's native confirmation. */
+export function isSpaceResetConfirmationAction(action: string): boolean {
+  return action === SPACE_RESET_CONFIRM_SETTINGS_ACTION;
 }
 
 /** The MCP server and hook verbs the child answers, as their own family. */
