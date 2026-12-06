@@ -23,8 +23,24 @@
  * 3. **A failure is never an empty list.** The engine answers `success: false`
  *    with `runs: []` and its error, so the flag decides the arm: a refusal keeps
  *    the engine's sentence, and it is never decoded into a reading that says
- *    nothing ran. A reply whose flag or members cannot be read is this module's
- *    own `unreadable-answer`, because an unreadable answer is not a fact.
+ *    nothing ran. A member that cannot be read is this module's own
+ *    `unreadable-answer`, because an unreadable answer is not a fact.
+ * 3b. **The flag is optional on the decoded body, and absent is not suspicious.**
+ *    The production frame reader settles the verdict itself and strips
+ *    `success` (and the correlation id and the type) from the payload it hands a
+ *    decoder, because a frame the engine marks unsuccessful becomes a classified
+ *    error before any decoder runs. So the body this module actually receives on
+ *    a real answer is `{runs, retention_ms}` and an absent flag is the ordinary
+ *    shape of that answer - requiring it declared every real reply unreadable.
+ *    A flag that *is* present is still authoritative: `success: false` is a
+ *    refusal, and a present non-boolean is an unreadable answer. This is a
+ *    statement about this module only; other decoders in this directory decide
+ *    the absent flag for themselves.
+ * 3c. **A stated error and a reading are mutually exclusive.** The engine's own
+ *    non-empty `error` sentence is a refusal on its own, even when `runs` and
+ *    `retention_ms` are present and well formed: drawing the list beside the
+ *    engine's stated failure would report a failure as a reading. So an answer
+ *    with no flag and a non-empty `error` is refuse-decoded, never read.
  * 4. **Unknown members are ignored.** The engine may add a field before this
  *    build knows it; a decoder that refused one would turn a forward-compatible
  *    addition into a broken panel. A *known* member that cannot be read refuses
@@ -616,10 +632,12 @@ export function describeWorkflowExecutionsEmpty(retentionMs: number): string {
 /**
  * Decode one response body.
  *
- * `data` is the payload the transport answered with - the frame minus its
- * envelope members, so `{ success, runs, retention_ms, error? }`. A caller that
- * passes the whole frame still decodes: the members this module reads are the
- * same either way, and unknown members are ignored.
+ * `data` is the payload the transport answered with. On the real path that is
+ * the frame **minus** its envelope members, because the channel's frame reader
+ * consumes the correlation id, the type and the verdict: `{ runs, retention_ms }`.
+ * A caller that passes the whole frame still decodes, because a present `success`
+ * is read and an absent one means "the reader already accepted this answer" - see
+ * fact 3b in the module header.
  *
  * @param data the reply payload as sent
  * @returns the reading, the engine's refusal, or the member that could not be read
@@ -634,16 +652,26 @@ export function decodeWorkflowExecutionsReply(data: unknown): WorkflowExecutions
 
     const success = payload["success"];
 
-    if (typeof success !== "boolean") {
+    // The flag is optional because the frame reader strips it from a successful
+    // reply. It is never ignored: an explicit `false` is the engine refusing, and
+    // a present value that is not a boolean is not a verdict this build can read.
+    if (success !== undefined && typeof success !== "boolean") {
       return { ok: false, problem: "success" };
     }
 
-    // The flag decides the arm before any other member is read: a refusal is the
-    // engine's sentence, and reading a member a refusal does not need must not
-    // turn that sentence into an unreadable answer.
-    if (!success) {
-      const rawError = payload["error"];
-      const engineText = typeof rawError === "string" && rawError.trim() !== "" ? rawError : null;
+    const rawError = payload["error"];
+    const engineText = typeof rawError === "string" && rawError.trim() !== "" ? rawError : null;
+
+    // A refusal and a reading are mutually exclusive, and the engine's own error
+    // sentence is a refusal whatever the flag says. Two shapes reach this point
+    // with no `success` member -- the ordinary one the frame reader produces,
+    // and an answer that carries the engine's failure sentence -- and they are
+    // told apart by the sentence: an answer with a non-empty `error` is refused
+    // even when `runs` and `retention_ms` are present and well formed, because
+    // drawing a list beside the engine's stated failure would report the failure
+    // as a reading. The flag is only read for the shape the reader did not settle
+    // (a synthetic port forwarding a whole frame).
+    if (success === false || (success === undefined && engineText !== null)) {
       const message = engineText ?? REFUSAL_FALLBACK_TEXT;
 
       return {

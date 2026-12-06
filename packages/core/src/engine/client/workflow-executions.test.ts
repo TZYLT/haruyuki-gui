@@ -8,6 +8,8 @@
 
 import { describe, expect, it } from "vitest";
 
+import { replyWireOf } from "./capability-names.js";
+import { createFrameReader } from "./frame-reader.js";
 import type { CommandRequest, CommandResult } from "./types.js";
 import {
   createWorkflowExecutionsReader,
@@ -86,6 +88,51 @@ function readerAnswering(payload: unknown): {
   });
 
   return { read: reader.read, requests };
+}
+
+/**
+ * A reader whose port runs each answer through the production frame reader.
+ *
+ * This is the seam the shells actually have: the channel's reader settles the
+ * verdict and hands the decoder the frame minus its envelope members. Driving
+ * only `readerAnswering` would hide the difference between "the engine's whole
+ * frame" and "the payload a decoder really receives", which is the difference
+ * the case at the end of this file pins.
+ */
+function readerThroughFrameReader(
+  frame: unknown,
+): ReturnType<typeof createWorkflowExecutionsReader>["read"] {
+  const reader = createFrameReader();
+  const port = createWorkflowExecutionsReader({
+    send: async () => {
+      const decoded = reader.responseOf(frame);
+
+      if (decoded === undefined) {
+        throw new Error("the fixture frame is not a reply");
+      }
+
+      return decoded.ok
+        ? { ok: true as const, data: decoded.data, raw: frame }
+        : { ok: false as const, error: decoded.error };
+    },
+  });
+
+  return port.read;
+}
+
+/**
+ * One reply frame the way the engine writes one: the verdict sits on the frame
+ * beside the payload, and the frame's type comes from the capability table
+ * rather than being spelled here.
+ */
+function wireFrame(payload: Record<string, unknown>): unknown {
+  const frameType = replyWireOf("workflow.executionsList");
+
+  if (frameType === undefined) {
+    throw new Error("the workflow run list has no reply frame");
+  }
+
+  return { type: frameType, request_id: "wire-request-1", success: true, ...payload };
 }
 
 describe("the workflow execution read request", () => {
@@ -304,10 +351,11 @@ describe("an unreadable answer", () => {
     }
   });
 
-  it("refuses a reply whose success flag is missing or not a boolean", () => {
-    // The flag is the one member that decides the arm, so a reply without it has
-    // no arm at all rather than a default of success.
-    for (const success of [undefined, "true", 1, null]) {
+  it("refuses a reply whose success flag is present but not a boolean", () => {
+    // A present flag is the engine's verdict and must be a real boolean. An
+    // absent flag is not suspicious: the production frame reader settles the
+    // verdict and strips it, so the real body a decoder sees carries none.
+    for (const success of ["true", 1, null, {}]) {
       const decoded = decodeWorkflowExecutionsReply({ runs: [], retention_ms: 300_000, success });
 
       expect(decoded.ok).toBe(false);
@@ -459,5 +507,95 @@ describe("the retention wording", () => {
     // the sentence must not claim either.
     expect(text).not.toContain("completed");
     expect(text).not.toContain("failed");
+  });
+});
+
+/* ------------------------------------------------------------------------- */
+/* The production frame contract                                             */
+/* ------------------------------------------------------------------------- */
+
+describe("the answer the pinned engine actually sends", () => {
+  /**
+   * The exact body the 0.7.0 bundle answered an isolated home with, for the one
+   * pair it was asked about: the verdict and the correlation id sat on the frame,
+   * and the body was `{"runs":[],"retention_ms":300000}`. The frame's own type is
+   * assembled from the capability table rather than spelled here, so this file
+   * stays inside the client's no-wire-literal rule.
+   */
+  function engineEmptyAnswer(): unknown {
+    return wireFrame({ runs: [], retention_ms: 300_000 });
+  }
+
+  it("reads an empty run list as a successful empty reading through the frame reader", async () => {
+    // Red when: the decoder requires the `success` member. The production reader
+    // settles the verdict and strips it, so the decoder received `{runs: [],
+    // retention_ms: 300000}` and declared every real answer unreadable - which is
+    // the reported defect: the footer said the list could not be read even when
+    // the engine answered a clean, successful empty window.
+    const read = readerThroughFrameReader(engineEmptyAnswer());
+    const settled = await read(SCOPE);
+
+    expect(settled.ok).toBe(true);
+    if (!settled.ok) return;
+
+    expect(settled.value.runs).toEqual([]);
+    expect(settled.value.empty).toBe(true);
+    expect(settled.value.retentionMs).toBe(300_000);
+  });
+
+  it("reads a listed run through the frame reader", async () => {
+    const read = readerThroughFrameReader(wireFrame({ runs: [wireRun()], retention_ms: 300_000 }));
+    const settled = await read(SCOPE);
+
+    expect(settled.ok).toBe(true);
+    if (!settled.ok) return;
+
+    expect(settled.value.empty).toBe(false);
+    expect(settled.value.runs[0]?.taskId).toBe("task-1");
+  });
+
+  it("keeps the engine's sentence when the frame itself is a refusal", async () => {
+    // A frame the engine marks unsuccessful never reaches the decoder: the reader
+    // classifies it as an error first. The sentence travels on that error, and
+    // the read reports the engine's own words rather than "unreadable".
+    const read = readerThroughFrameReader({
+      type: replyWireOf("workflow.executionsList"),
+      request_id: "wire-request-2",
+      success: false,
+      runs: [],
+      retention_ms: 300_000,
+      error: "the workflow registry is unavailable right now",
+    });
+    const settled = await read(SCOPE);
+
+    expect(settled.ok).toBe(false);
+    if (settled.ok) return;
+
+    expect(settled.failure.code).toBe("REJECTED");
+    expect(settled.failure.message).toContain("the workflow registry is unavailable right now");
+  });
+
+  it("still reads a whole frame a synthetic port forwarded unchanged", () => {
+    // The leniency is about where the flag sits, not about trusting it blindly: a
+    // caller that hands over the frame decodes too, because a present flag is
+    // read. `success: false` stays a refusal either way.
+    const listed = decodeWorkflowExecutionsReply({
+      success: true,
+      runs: [wireRun()],
+      retention_ms: 300_000,
+    });
+
+    expect(listed.ok).toBe(true);
+
+    const refused = decodeWorkflowExecutionsReply({
+      success: false,
+      runs: [],
+      retention_ms: 300_000,
+      error: "nope",
+    });
+
+    expect(refused.ok).toBe(false);
+    if (refused.ok) return;
+    expect("refused" in refused && refused.refused.code).toBe("refused");
   });
 });
