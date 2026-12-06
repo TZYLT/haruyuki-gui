@@ -221,30 +221,6 @@ function withoutEnvelope(answer: RecallAck): Record<string, unknown> {
   }
 }
 
-/**
- * Write the index's arm weight and candidate depth through the connect patch.
- *
- * Exported because the lexical section answers `/recall config weight|depth` with
- * it: the lexical settings verb does not accept those two keys and the index's
- * config verb does not carry them, so the connect patch is the only route. The
- * value handed back is the config the route read after the write, never the
- * patch.
- *
- * @param actions the pane's vector-index actions
- * @param scope the confirmed pair
- * @param generation the activation the pane serves
- * @param patch the validated knobs
- * @returns the connect reading, or the route's failure
- */
-export async function writeVectorKnobs(
-  actions: ReturnType<typeof createDesktopSettingsActions>["embedding"],
-  scope: { readonly agentId: string; readonly conversationId: string },
-  generation: number,
-  patch: { readonly weight?: number; readonly candidateDepth?: number },
-): Promise<Awaited<ReturnType<typeof actions.connect>>> {
-  return await actions.connect(scope, patch, generation);
-}
-
 function claimOf(
   input: RecallCommandSectionInput,
   agentId: string,

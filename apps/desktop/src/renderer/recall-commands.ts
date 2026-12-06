@@ -82,7 +82,7 @@ import {
   domainActionSection,
   type PaneCommandSection,
 } from "./conversation-command-composition.js";
-import { isVectorOwnedKey, parseVectorKnob } from "./recall-command-embedding.js";
+import { isVectorOwnedKey, parseVectorKnob } from "./recall-command-embedding-receipts.js";
 
 /** The canonical paths, in the spellings the command tree declares. */
 export const RECALL_COMMAND_PATHS = Object.freeze({
