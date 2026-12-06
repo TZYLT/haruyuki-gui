@@ -78,6 +78,7 @@ export type LocalCommandAction =
   | "context-limit"
   | "context-page"
   | "context-pending"
+  | "memory-page"
   | "settings-page"
   | "usage-section";
 
@@ -282,6 +283,8 @@ export function pageTargetOf(action: LocalCommandAction): CommandPageTarget | nu
   switch (action) {
     case "context-page":
       return { pageId: "context", section: null };
+    case "memory-page":
+      return { pageId: "memory", section: null };
     case "settings-page":
       return { pageId: "settings", section: null };
     case "usage-section":

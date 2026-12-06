@@ -21,6 +21,10 @@ export { MemoryPage, type MemoryPageProps } from "./memory-page.js";
 
 export { MemoryLifecyclePanel, type MemoryLifecyclePanelProps } from "./lifecycle-panel.js";
 
+export { MemoryGraphPanel } from "./graph-panel.js";
+
+export { memoryGraphStateOf, type MemoryGraphState } from "./graph-state.js";
+
 export { memoryLifecycleStateOf } from "./lifecycle-state.js";
 
 export {
@@ -99,6 +103,12 @@ export type {
   MemoryFileContent,
   MemoryFileEntry,
   MemoryFileState,
+  MemoryGraph,
+  MemoryGraphLink,
+  MemoryGraphMissing,
+  MemoryGraphNode,
+  MemoryGraphReading,
+  MemoryGraphRefusal,
   MemoryHistoryState,
   MemoryLink,
   MemoryListReading,

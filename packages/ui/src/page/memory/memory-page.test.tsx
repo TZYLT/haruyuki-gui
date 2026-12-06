@@ -19,8 +19,10 @@ import {
   memoryCommitFixture,
   memoryEntryFixture,
   memoryFileFixture,
+  memoryGraphFixture,
   memoryInjectionFixture,
   memoryListFixture,
+  memoryListWithGraphFixture,
   memoryReadingsFixture,
   memoryScopeFixture,
 } from "./test-fixtures.js";
@@ -118,6 +120,35 @@ describe("memory page", () => {
 
     expect(screen.getByTestId("memory-list-empty")).toBeTruthy();
     expect(screen.getByText("No memory files")).toBeTruthy();
+  });
+
+  it("draws the graph above the folder, naming the agent it belongs to", () => {
+    const graph = memoryGraphFixture({ links: [{ from: "notes/today.md", to: "notes/plan.md" }] });
+
+    draw(
+      memoryInjectionFixture({
+        readings: memoryReadingsFixture({
+          list: { kind: "ready", reading: memoryListWithGraphFixture(graph) },
+        }),
+      }),
+    );
+
+    const section = screen.getByTestId("memory-graph");
+
+    expect(section.getAttribute("data-agent")).toBe(memoryScopeFixture().agentId);
+    expect(screen.getByTestId("memory-graph-drawing").getAttribute("data-links")).toBe("1");
+    // Above the folder: a reader who opened the page for the graph does not have
+    // to scroll past a full-height file column to find it.
+    const layout = screen.getByTestId("memory-layout");
+    expect(section.compareDocumentPosition(layout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("draws no graph for a pane with no agent, and none for a dropped link", () => {
+    draw(memoryInjectionFixture({ scope: memoryScopeFixture({ agentId: "" }) }));
+    expect(screen.queryByTestId("memory-graph")).toBeNull();
+
+    draw(memoryInjectionFixture({ link: { status: "disconnected", reason: "the link is gone" } }));
+    expect(screen.queryByTestId("memory-graph")).toBeNull();
   });
 
   it("names a memory store the engine reports as off rather than as empty", () => {

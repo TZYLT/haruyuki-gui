@@ -322,7 +322,10 @@ const MEMORY_CHILDREN: readonly ConversationCommandNode[] = [
     options: ["set", "unset", "status", "push"],
     textArg: true,
   }),
-  command("palace", "Open the memory graph in the memory page", { barrier: "not-wired" }),
+  // The memory page draws this agent's memory files and the links the engine
+  // resolved between them; a node opens the file through the page's own reader.
+  // It is not the engine's terminal memory viewer, which is a different surface.
+  command("palace", "Draw this agent's memory files and their links"),
   // A bare word reads the record; every change names the key it changes, so no
   // word of this command can change a stored value by accident.
   command("config", "Sleep-time reflection triggers and limits", {

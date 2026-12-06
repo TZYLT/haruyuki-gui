@@ -203,9 +203,9 @@ describe("the help surface", () => {
     expect(rows.get("memory")?.unavailableReason).toBeUndefined();
     expect(rows.get("recall")?.unavailableReason).toBeUndefined();
 
-    for (const path of ["memory palace"]) {
-      expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
-    }
+    // `/memory palace` opens the memory page, which draws this agent's memory
+    // files and the links between them, so the word carries no reason either.
+    expect(rows.get("memory palace")?.unavailableReason).toBeUndefined();
 
     // The reflection record runs in both shells: the bare word reads it and a
     // keyed word writes one value, so the word carries no reason of its own.

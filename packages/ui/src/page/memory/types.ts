@@ -114,6 +114,89 @@ export interface MemoryFileEntry {
 }
 
 /**
+ * One node of this agent's memory graph.
+ *
+ * A node exists because the answer carried an entry for it, and for no other
+ * reason: no synthetic root, no directory, no node for a link target that is
+ * not itself an entry. `path` is the engine's own spelling, because it is also
+ * the argument the page hands its existing `openFile`.
+ */
+export interface MemoryGraphNode {
+  /** The entry's path as the listing spelled it. */
+  readonly path: string;
+  /** Whether the engine marks this file as part of the system set. */
+  readonly isSystem: boolean;
+  /** The entry's description, or `null` when the engine reported none. */
+  readonly description: string | null;
+  /** What the engine says the entry is, or `null` when it did not say. */
+  readonly kind: "markdown" | "image" | null;
+}
+
+/**
+ * One link: a reference one entry stated, already resolved by the engine.
+ *
+ * The page draws this pair and never re-resolves it. The engine's target rules
+ * (`system/` prefixing, a `.md` suffix, a dropped `|label`) are its own, and a
+ * second resolver here would disagree with it.
+ */
+export interface MemoryGraphLink {
+  /** The path of the entry that stated the reference. */
+  readonly from: string;
+  /** The referenced path, as the listing stated it. */
+  readonly to: string;
+}
+
+/** A path the existing scope check refused, with the host's own sentence. */
+export interface MemoryGraphRefusal {
+  /** The path the listing or a reference named. */
+  readonly path: string;
+  /** The host's refusal sentence, drawn unchanged. */
+  readonly message: string;
+}
+
+/** A referenced path that is not an entry of the listing: never drawn as a node. */
+export interface MemoryGraphMissing {
+  /** The referenced path the listing stated. */
+  readonly path: string;
+  /** The entry that referenced it. */
+  readonly from: string;
+}
+
+/**
+ * One graph, as the listing states it.
+ *
+ * `partial` is the listing's own incompleteness: a cut-short read, a link the
+ * graph could not draw, or an answer that stated links for only some entries.
+ * The page draws a partial graph and says so; it never presents one as the whole
+ * store.
+ */
+export interface MemoryGraph {
+  /** One node per entry the listing carried, in the engine's order. */
+  readonly nodes: readonly MemoryGraphNode[];
+  /** One link per stated reference whose target is a node, deduplicated. */
+  readonly links: readonly MemoryGraphLink[];
+  /** The listing was cut short, or a stated link could not be drawn. */
+  readonly partial: boolean;
+  /** The listing's own entry count, or `null` when it reported none. */
+  readonly total: number | null;
+  /** References the scope check refused; their paths are not drawn. */
+  readonly refused: readonly MemoryGraphRefusal[];
+  /** References whose target is not a node; their paths are not drawn. */
+  readonly missing: readonly MemoryGraphMissing[];
+}
+
+/**
+ * What this listing states about the graph.
+ *
+ * `unreadable` is not an empty graph: the engine omits `references` unless the
+ * read asked for them, so an answer with entries and no stated links says
+ * nothing about this agent's links. `graph` with zero nodes is the opposite
+ * case — a real, empty memory store.
+ */
+export type MemoryGraphReading =
+  { readonly kind: "unreadable" } | { readonly kind: "graph"; readonly graph: MemoryGraph };
+
+/**
  * One completed or in-progress `memory.list` reading.
  *
  * `done` is the stream's own completion flag: the engine sends the entries in
@@ -135,6 +218,15 @@ export interface MemoryListReading {
   readonly memfsEnabled: boolean | null;
   /** `memfs_initialized` from the list output, or `null` when not reported. */
   readonly memfsInitialized: boolean | null;
+  /**
+   * The graph this listing states, or that it states none.
+   *
+   * It travels with the reading rather than as a second request: it is derived
+   * from this exact answer, so it belongs to the same scope and is cleared by
+   * the same rule. A host that never asks for references leaves it `unreadable`
+   * instead of claiming an empty graph.
+   */
+  readonly graph: MemoryGraphReading;
 }
 
 /** The list as the page draws it. */

@@ -169,4 +169,19 @@ export const pageMemory = {
   "page.memory.lifecycleFailureUnknown": "请求失败，未给出原因。",
   "page.memory.lifecycleTargetChanged":
     "确认后记忆存储已发生变化，因此未执行重置。请重新打开确认以查看当前存储。",
+  "page.memory.graphTitle": "记忆图谱",
+  "page.memory.graphAgentTitle": "该 Agent 的记忆图谱",
+  "page.memory.graphIdle": "记忆图谱尚未读取。",
+  "page.memory.graphLoading": "正在读取记忆图谱…",
+  "page.memory.graphFailed": "记忆图谱无法读取。",
+  "page.memory.graphUnreadableTitle": "未说明记忆文件之间的链接",
+  "page.memory.graphUnreadableBody":
+    "本次读取未说明任何文件的链接，因此无法绘制图谱。绘制空图谱会声称该 agent 的记忆没有任何链接，而引擎并未这样说。",
+  "page.memory.graphEmpty": "该 agent 的记忆还没有任何文件，因此没有可链接的内容。",
+  "page.memory.graphNoLinks": "这些文件之间目前没有链接。",
+  "page.memory.graphFilesLabel": "文件",
+  "page.memory.graphLinksLabel": "链接",
+  "page.memory.graphPartial": "此图谱并非整个存储：列表被截断，或其中声明的某个链接无法绘制。",
+  "page.memory.graphRefusedBody": "以下被引用的路径被打开文件时所用的同一项检查拒绝，因此不绘制：",
+  "page.memory.graphMissingBody": "以下引用未指向本次列表中的任何文件，因此不绘制为文件：",
 };

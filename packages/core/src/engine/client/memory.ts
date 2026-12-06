@@ -340,7 +340,7 @@ function readOptionalPath(value: unknown): MemoryBuild<string | null> {
   const read = readMemoryPath(value);
   return read.ok
     ? { ok: true, body: read.path }
-    : { ok: false, failure: pathFailure(read.problem) };
+    : { ok: false, failure: memoryPathFailure(read.problem) };
 }
 
 /**
@@ -373,8 +373,13 @@ const TRANSPORT_FAILED_TEXT = "The memory request could not be sent.";
 const BINARY_TEXT = "The memory file is binary; read it with base64 encoding.";
 const ENCODING_MISMATCH_TEXT = "The engine answered a memory read in a different encoding.";
 
-/** The failure for one refused path problem. */
-function pathFailure(problem: MemoryPathProblem): MemoryFailure {
+/**
+ * The failure for one refused path problem.
+ *
+ * Exported so a sibling module that applies the same path rule (the memory
+ * graph's reader) relays the same sentence instead of writing a second one.
+ */
+export function memoryPathFailure(problem: MemoryPathProblem): MemoryFailure {
   switch (problem) {
     case "absolute":
       return { code: "outside-root", message: ABSOLUTE_PATH_TEXT };
@@ -418,7 +423,7 @@ export function buildMemoryReadFileBody(
   const path = readMemoryPath(request.path);
   const encoding = request.encoding ?? "utf8";
   if (agentId === null) return buildFailure("invalid-request", AGENT_TEXT);
-  if (!path.ok) return { ok: false, failure: pathFailure(path.problem) };
+  if (!path.ok) return { ok: false, failure: memoryPathFailure(path.problem) };
   if (readEncoding(encoding) === null) return buildFailure("invalid-request", ENCODING_TEXT);
   return { ok: true, body: { agent_id: agentId, path: path.path, encoding } };
 }
@@ -437,7 +442,7 @@ export function buildMemoryWriteFileBody(
   const encoding = request.encoding ?? "utf8";
   const commitMessage = readCommitMessage(request.commitMessage);
   if (agentId === null) return buildFailure("invalid-request", AGENT_TEXT);
-  if (!path.ok) return { ok: false, failure: pathFailure(path.problem) };
+  if (!path.ok) return { ok: false, failure: memoryPathFailure(path.problem) };
   if (readEncoding(encoding) === null) return buildFailure("invalid-request", ENCODING_TEXT);
   if (typeof request.content !== "string") return buildFailure("invalid-request", CONTENT_TEXT);
   if (encoding === "base64" && !MEMORY_BASE64_PATTERN.test(request.content)) {
@@ -464,7 +469,7 @@ export function buildMemoryDeleteFileBody(
   const path = readMemoryPath(request.path);
   const commitMessage = readCommitMessage(request.commitMessage);
   if (agentId === null) return buildFailure("invalid-request", AGENT_TEXT);
-  if (!path.ok) return { ok: false, failure: pathFailure(path.problem) };
+  if (!path.ok) return { ok: false, failure: memoryPathFailure(path.problem) };
   if (!commitMessage.ok) return buildFailure("invalid-request", COMMIT_MESSAGE_TEXT);
   return {
     ok: true,
@@ -504,7 +509,7 @@ export function buildMemoryFileAtRefBody(
   const filePath = readMemoryPath(request.path);
   const ref = readRef(request.ref);
   if (agentId === null) return buildFailure("invalid-request", AGENT_TEXT);
-  if (!filePath.ok) return { ok: false, failure: pathFailure(filePath.problem) };
+  if (!filePath.ok) return { ok: false, failure: memoryPathFailure(filePath.problem) };
   if (ref === null) return buildFailure("invalid-request", REF_TEXT);
   return { ok: true, body: { agent_id: agentId, file_path: filePath.path, ref } };
 }

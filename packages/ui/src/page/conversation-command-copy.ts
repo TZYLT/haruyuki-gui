@@ -102,7 +102,7 @@ const COMMAND_DETAIL_ZH = {
   "memory init": "初始化（或重新初始化）这个 Agent 的记忆",
   "memory memfs": "管理文件系统承载的记忆",
   "memory remote": "把这个 Agent 的记忆仓库推送到另一个 git 远端",
-  "memory palace": "在记忆页面打开记忆图谱",
+  "memory palace": "绘制这个 Agent 的记忆文件与它们之间的链接",
   "memory config": "睡时反思的触发条件与上限",
   search: "搜索本会话所属 Agent 的消息",
   recall: "配置对早期会话与记忆的被动召回",
@@ -244,7 +244,7 @@ const COMMAND_DETAIL_EN: Readonly<Record<ConversationCommandCopyPath, string>> =
   "memory init": "Initialize (or re-initialize) this agent's memory",
   "memory memfs": "Manage the filesystem-backed memory",
   "memory remote": "Push this agent's memory repo to another git remote",
-  "memory palace": "Open the memory graph in the memory page",
+  "memory palace": "Draw this agent's memory files and their links",
   "memory config": "Sleep-time reflection triggers and limits",
   search: "Search the messages of the agent this conversation belongs to",
   recall: "Configure passive recall of earlier conversations and memory",
@@ -379,16 +379,16 @@ export function commandOptionCopyOf(path: string, flag: string): string | undefi
  * paths are affected. A path absent here is offered as runnable, which is why
  * the test compares this table with the catalogue instead of trusting it.
  *
- * The table itself stays: a word that loses its action again belongs here, and
- * the test fails the moment the catalogue grows a barrier this table does not
- * name. The hidden GitHub-app word is not part of it, because a hidden word is
- * accepted as input but never taught as a command.
+ * The table is empty because no offered path carries a barrier in this build:
+ * the one word that still does (`maintenance install-github-app`) is hidden, and
+ * a hidden word is accepted as input but never taught as a command, so it is not
+ * part of the copy table at all. The table itself stays: a word that loses its
+ * action again belongs here, and the test fails the moment the catalogue grows a
+ * barrier this table does not name.
  */
 const COMMAND_BARRIERS: Readonly<
   Partial<Record<ConversationCommandCopyPath, ConversationCommandBarrier>>
-> = {
-  "memory palace": "not-wired",
-};
+> = {};
 
 /**
  * One sentence per barrier code, in each language.

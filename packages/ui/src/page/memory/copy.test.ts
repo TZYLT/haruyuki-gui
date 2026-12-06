@@ -54,6 +54,20 @@ describe("memory copy", () => {
     expect(t("page.memory.save")).toBe(DEFAULT_MEMORY_COPY["page.memory.save"]);
   });
 
+  it("keeps four different sentences for the four ways a graph can say nothing", () => {
+    const sentences = [
+      DEFAULT_MEMORY_COPY["page.memory.graphEmpty"],
+      DEFAULT_MEMORY_COPY["page.memory.graphNoLinks"],
+      DEFAULT_MEMORY_COPY["page.memory.graphUnreadableTitle"],
+      DEFAULT_MEMORY_COPY["page.memory.graphFailed"],
+    ];
+
+    // An empty store, files that link nowhere, an answer that stated no links and
+    // a read that failed are four different facts. One sentence for any two of
+    // them would tell a reader their memory has no links when it does.
+    expect(new Set(sentences).size).toBe(sentences.length);
+  });
+
   it("keeps an explicit empty override rather than treating it as absent", () => {
     const t = createMemoryTranslator({ "page.memory.readOnly": "" });
 

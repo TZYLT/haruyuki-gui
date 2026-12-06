@@ -103,9 +103,9 @@ describe("the vector-recall words", () => {
     // reason here; a barrier on the search word would hide a wired action.
     expect(rows.get("search")?.unavailableReason).toBeUndefined();
 
-    // `/memory memfs`, `/memory remote` and `/memory init` are answered in both
-    // shells now, so only `/memory palace` keeps a reason here.
-    expect(rows.get("memory palace")?.unavailableReason).toBe("not-wired");
+    // `/memory memfs`, `/memory remote`, `/memory init` and `/memory palace` are
+    // answered in both shells now, so none of the memory words keeps a reason.
+    expect(rows.get("memory palace")?.unavailableReason).toBeUndefined();
     expect(rows.get("memory init")?.unavailableReason).toBeUndefined();
   });
 

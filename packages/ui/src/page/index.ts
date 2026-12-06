@@ -320,7 +320,9 @@ export {
 
 export {
   createMemoryTranslator,
+  MemoryGraphPanel,
   MemoryPage,
+  memoryGraphStateOf,
   memoryFileStateOf,
   memoryHistoryStateOf,
   memoryLifecycleFactsOf,
@@ -335,6 +337,13 @@ export {
   type MemoryFileEntry,
   type MemoryFileResult,
   type MemoryFileState,
+  type MemoryGraph,
+  type MemoryGraphLink,
+  type MemoryGraphMissing,
+  type MemoryGraphNode,
+  type MemoryGraphReading,
+  type MemoryGraphRefusal,
+  type MemoryGraphState,
   type MemoryHistoryResult,
   type MemoryHistoryState,
   type MemoryLink,

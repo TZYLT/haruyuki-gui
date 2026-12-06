@@ -35,6 +35,21 @@
  * a history drawn from an answer that stated nothing is never marked as cut
  * short.
  *
+ * ## Why the graph is the first block
+ *
+ * `/memory palace` opens this page to show one thing, and a section below a
+ * full-height folder column would be off the first screen on most windows --
+ * the reader would land on a page that appears not to have a graph at all. The
+ * graph therefore sits directly under the toolbar, above the store's status
+ * strip and above the folder: opening the page for the command puts the picture
+ * (or the honest state standing in for it) where the reader is already looking.
+ * Nothing switches pages and nothing scrolls itself, so a reader who came for
+ * the files loses no position they had.
+ *
+ * It is drawn only in the page's ready arm: a disconnected pane, an unbound
+ * agent or a cleared scope has no answer to draw a graph from, and those states
+ * already name themselves in place of the folder.
+ *
  * ## One scroll axis
  *
  * The body is drawn inside `PageSurface` with `scroll="surface"`, and no rule in
@@ -70,6 +85,8 @@ import type {
   MemoryReadActions,
 } from "./types.js";
 import { MemoryLifecyclePanel } from "./lifecycle-panel.js";
+import { MemoryGraphPanel } from "./graph-panel.js";
+import { memoryGraphStateOf } from "./graph-state.js";
 import { memoryLifecycleStateOf } from "./lifecycle-state.js";
 import {
   useMemoryActions,
@@ -804,6 +821,7 @@ export function MemoryPage({ injection }: MemoryPageProps): ReactElement {
       facts: lifecycleFacts,
     });
   const block: MemoryBlock = memoryBlockOf(injection.scope, injection.link, injection.readings);
+  const graphState = memoryGraphStateOf(injection.readings.list);
   const selectedPath = memoryFileSelectionOf(injection.readings.file);
   const reloadList = injection.actions?.reloadList;
   const working = controller.busy !== null;
@@ -839,6 +857,15 @@ export function MemoryPage({ injection }: MemoryPageProps): ReactElement {
         </header>
 
         {controller.notice === null ? null : noticeBlock(controller.notice, controller, t)}
+
+        {block.kind === "ready" ? (
+          <MemoryGraphPanel
+            state={graphState}
+            actions={injection.actions}
+            agentId={injection.scope.agentId}
+            t={t}
+          />
+        ) : null}
 
         <MemoryLifecyclePanel
           injection={injection}

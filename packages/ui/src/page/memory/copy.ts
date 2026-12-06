@@ -180,6 +180,20 @@ export const MEMORY_COPY_KEYS = [
   "page.memory.lifecycleBackupUnreadable",
   "page.memory.lifecycleTargetChanged",
   "page.memory.lifecycleFailureUnknown",
+  "page.memory.graphTitle",
+  "page.memory.graphAgentTitle",
+  "page.memory.graphIdle",
+  "page.memory.graphLoading",
+  "page.memory.graphFailed",
+  "page.memory.graphUnreadableTitle",
+  "page.memory.graphUnreadableBody",
+  "page.memory.graphEmpty",
+  "page.memory.graphNoLinks",
+  "page.memory.graphFilesLabel",
+  "page.memory.graphLinksLabel",
+  "page.memory.graphPartial",
+  "page.memory.graphRefusedBody",
+  "page.memory.graphMissingBody",
 ] as const;
 
 /** One key this module draws. */
@@ -372,6 +386,25 @@ export const DEFAULT_MEMORY_COPY: MemoryCopy = Object.freeze({
   "page.memory.lifecycleTargetChanged":
     "The memory store changed after the confirmation, so nothing was reset. Open the confirmation again to see the current store.",
   "page.memory.lifecycleFailureUnknown": "The request failed without a stated reason.",
+  "page.memory.graphTitle": "Memory graph",
+  "page.memory.graphAgentTitle": "Memory graph of this agent",
+  "page.memory.graphIdle": "The memory graph has not been read yet.",
+  "page.memory.graphLoading": "Reading the memory graph…",
+  "page.memory.graphFailed": "The memory graph could not be read.",
+  "page.memory.graphUnreadableTitle": "The links between memory files are not stated",
+  "page.memory.graphUnreadableBody":
+    "This read did not state any file's links, so no graph can be drawn. An empty graph would claim this agent's memory has no links, and the engine did not say that.",
+  "page.memory.graphEmpty":
+    "This agent's memory has no files yet, so there is nothing to link between them.",
+  "page.memory.graphNoLinks": "These files link to nothing yet.",
+  "page.memory.graphFilesLabel": "Files",
+  "page.memory.graphLinksLabel": "Links",
+  "page.memory.graphPartial":
+    "This graph is not the whole store: the listing was cut short, or a stated link could not be drawn from it.",
+  "page.memory.graphRefusedBody":
+    "These referenced paths were refused by the same check that guards opening a file, so they are not drawn:",
+  "page.memory.graphMissingBody":
+    "These references name no file in this listing, so they are not drawn as files:",
 });
 
 /**

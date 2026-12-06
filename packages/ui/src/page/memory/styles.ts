@@ -272,6 +272,78 @@ export const MEMORY_PAGE_CSS = `
   overflow-wrap: anywhere;
 }
 
+.hz-memory__graph {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-2);
+  min-width: var(--ui-space-0);
+}
+
+.hz-memory__graph-drawing {
+  display: block;
+  width: 100%;
+  max-width: 34rem;
+  height: auto;
+  align-self: flex-start;
+}
+
+.hz-memory__graph-link {
+  stroke: var(--ui-color-neutral-3);
+  stroke-width: 1.5;
+}
+
+.hz-memory__graph-node-dot {
+  fill: var(--ui-color-neutral-2);
+  stroke: var(--ui-color-neutral-1);
+  stroke-width: 1;
+}
+
+.hz-memory__graph-node-dot[data-system="true"] {
+  fill: var(--ui-color-accent-1);
+}
+
+.hz-memory__graph-node-label {
+  fill: var(--ui-color-neutral-2);
+  font-family: var(--ui-font-family-code);
+}
+
+.hz-memory__graph-node {
+  cursor: pointer;
+  outline: none;
+}
+
+.hz-memory__graph-node:focus-visible .hz-memory__graph-node-dot {
+  stroke: var(--ui-color-accent-1);
+  stroke-width: 3;
+}
+
+.hz-memory__graph-node--static {
+  cursor: default;
+}
+
+.hz-memory__graph-note-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+  margin: var(--ui-space-0);
+  padding: var(--ui-space-0);
+  list-style: none;
+}
+
+.hz-memory__graph-path {
+  display: block;
+  font-family: var(--ui-font-family-code);
+  font-size: var(--ui-font-size-1);
+  overflow-wrap: anywhere;
+}
+
+.hz-memory__graph-note {
+  display: block;
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 720px) {
   .hz-memory__layout {
     grid-template-columns: minmax(0, 1fr);

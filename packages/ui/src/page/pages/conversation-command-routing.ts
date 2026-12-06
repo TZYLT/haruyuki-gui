@@ -8,6 +8,7 @@ const localActions = new Map<string, LocalCommandAction>([
   ["context limit", "context-limit"],
   ["context pending", "context-pending"],
   ["help", "command-list"],
+  ["memory palace", "memory-page"],
   ["settings", "settings-page"],
   ["usage", "usage-section"],
 ]);

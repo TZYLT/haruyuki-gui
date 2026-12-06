@@ -311,6 +311,20 @@ const MEMORY_KEYS = [
   "page.memory.lifecycleBackupUnreadable",
   "page.memory.lifecycleFailureUnknown",
   "page.memory.lifecycleTargetChanged",
+  "page.memory.graphTitle",
+  "page.memory.graphAgentTitle",
+  "page.memory.graphIdle",
+  "page.memory.graphLoading",
+  "page.memory.graphFailed",
+  "page.memory.graphUnreadableTitle",
+  "page.memory.graphUnreadableBody",
+  "page.memory.graphEmpty",
+  "page.memory.graphNoLinks",
+  "page.memory.graphFilesLabel",
+  "page.memory.graphLinksLabel",
+  "page.memory.graphPartial",
+  "page.memory.graphRefusedBody",
+  "page.memory.graphMissingBody",
 ] as const satisfies readonly MessageKey[];
 
 /** The topics body's keys. */

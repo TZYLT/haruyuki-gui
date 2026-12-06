@@ -612,6 +612,24 @@ export type {
 } from "./memory";
 
 /**
+ * The memory graph, shaped from one `memory.list` answer read with
+ * `include_references`.
+ *
+ * A shell calls {@link memoryGraphOf} on the answer its own route already
+ * holds, so the surface never re-reads the store and never resolves a link
+ * itself: the engine's resolved references are the only edges there are.
+ */
+export { memoryGraphOf } from "./memory-graph";
+export type {
+  MemoryGraph,
+  MemoryGraphLink,
+  MemoryGraphMissing,
+  MemoryGraphNode,
+  MemoryGraphReading,
+  MemoryGraphRefusal,
+} from "./memory-graph";
+
+/**
  * The memory store's lifecycle, and the reset that backs it up first.
  *
  * A shell composes {@link createMemoryLifecycleActions} over the same sender its

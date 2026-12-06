@@ -11,6 +11,9 @@ import type {
   MemoryCommit,
   MemoryFileContent,
   MemoryFileEntry,
+  MemoryGraph,
+  MemoryGraphNode,
+  MemoryGraphReading,
   MemoryListReading,
   MemoryPageInjection,
   MemoryReadings,
@@ -57,8 +60,70 @@ export function memoryListFixture(overrides: Partial<MemoryListReading> = {}): M
     total: 1,
     memfsEnabled: true,
     memfsInitialized: true,
+    // A listing read without the references flag: the graph says so rather than
+    // claiming this file links nowhere. A test that draws a graph supplies one.
+    graph: { kind: "unreadable" },
     ...overrides,
   };
+}
+
+/**
+ * One graph with no links: the ordinary shape of a store nothing links in.
+ *
+ * @param overrides fields to replace
+ * @returns the graph
+ */
+export function memoryGraphFixture(overrides: Partial<MemoryGraph> = {}): MemoryGraph {
+  return {
+    nodes: [
+      memoryGraphNodeFixture(),
+      memoryGraphNodeFixture({ path: "notes/plan.md", description: "Plan" }),
+    ],
+    links: [],
+    partial: false,
+    total: 2,
+    refused: [],
+    missing: [],
+    ...overrides,
+  };
+}
+
+/**
+ * One graph node.
+ *
+ * @param overrides fields to replace
+ * @returns the node
+ */
+export function memoryGraphNodeFixture(overrides: Partial<MemoryGraphNode> = {}): MemoryGraphNode {
+  return {
+    path: "notes/today.md",
+    isSystem: false,
+    description: null,
+    kind: "markdown",
+    ...overrides,
+  };
+}
+
+/**
+ * One listing that carries a graph.
+ *
+ * @param graph the graph it states
+ * @param overrides fields to replace
+ * @returns the listing
+ */
+export function memoryListWithGraphFixture(
+  graph: MemoryGraph,
+  overrides: Partial<MemoryListReading> = {},
+): MemoryListReading {
+  const entries = graph.nodes.map((node) => memoryEntryFixture({ path: node.path }));
+  const reading: MemoryGraphReading = { kind: "graph", graph };
+
+  return memoryListFixture({
+    entries,
+    total: entries.length,
+    graph: reading,
+    ...overrides,
+  });
 }
 
 /**

@@ -364,6 +364,10 @@ describe("the page a reading command opens", () => {
     expect(pageTargetOf("usage-section")).toEqual({ pageId: "context", section: "usage" });
   });
 
+  it("sends /memory palace to the memory page, where the graph is drawn first", () => {
+    expect(pageTargetOf("memory-page")).toEqual({ pageId: "memory", section: null });
+  });
+
   it("names the page by its catalogue id", () => {
     // The destination above is a literal, so this is what keeps it honest when
     // the catalogue is the thing that changes.
