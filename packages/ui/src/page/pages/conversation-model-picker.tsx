@@ -47,19 +47,34 @@ export function ConversationModelPicker({ model, legacy, locked, request }: Prop
   const [readRevision, setReadRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const listTicket = useRef(0);
+  // Which piece of knowledge is newest: every read and every write's answer
+  // takes the next number, so an answer that began earlier can be recognised as
+  // older and dropped rather than painted over the newer fact.
+  const generation = useRef(0);
+  // Whether the reader has changed the panel's own picks since it opened. A
+  // reading that lands while they have not yet chosen seeds the panel; one that
+  // lands after they have must not overwrite their intent.
+  const draftTouched = useRef(false);
   const lastRequest = useRef(request);
   const activeRequest = useRef<Props["request"]>(null);
 
   useEffect(() => {
     let live = true;
-    let ticket = 0;
     const refresh = () => {
-      const readTicket = ++ticket;
+      const readGeneration = ++generation.current;
       if (model.isWriting()) return;
       void model.read().then((reply) => {
-        if (!live || readTicket !== ticket) return;
+        if (!live || readGeneration !== generation.current) return;
         setReadError(reply.ok ? null : reply.reason);
-        if (reply.ok) setCurrent(reply.value);
+        if (!reply.ok) return;
+        setCurrent(reply.value);
+        // The panel opened before this answer arrived holds no selection. Now
+        // that the engine has spoken, the panel shows it -- unless the reader
+        // has already picked something of their own.
+        if (!draftTouched.current) {
+          setHandle(reply.value.handle ?? "");
+          setEffort(reply.value.effort);
+        }
       });
     };
     refresh();
@@ -134,6 +149,7 @@ export function ConversationModelPicker({ model, legacy, locked, request }: Prop
   }, [model]);
 
   const showPicker = useCallback(() => {
+    draftTouched.current = false;
     setHandle(current?.handle ?? "");
     setEffort(current?.effort ?? null);
     setOpen(true);
@@ -155,6 +171,10 @@ export function ConversationModelPicker({ model, legacy, locked, request }: Prop
     setError(null);
     try {
       const reply = await model.write(selected);
+      // The answer describes the engine after the write. Any reading that began
+      // before it is older knowledge, so it is retired rather than allowed to
+      // paint over what the engine now holds.
+      generation.current += 1;
       if (!reply.ok) {
         setError(reply.reason);
         return;
@@ -245,6 +265,7 @@ export function ConversationModelPicker({ model, legacy, locked, request }: Prop
                   onChange={(event) => {
                     const next = event.currentTarget.value;
                     const options = modelRows.get(next) ?? [];
+                    draftTouched.current = true;
                     setHandle(next);
                     setEffort((options.find((row) => row.isDefault) ?? options[0])?.effort ?? null);
                   }}
@@ -266,6 +287,7 @@ export function ConversationModelPicker({ model, legacy, locked, request }: Prop
                   disabled={locked || pending || availableEfforts.length < 2}
                   onChange={(event) => {
                     const value = event.currentTarget.value;
+                    draftTouched.current = true;
                     setEffort(availableEfforts.find((option) => option === value) ?? null);
                   }}
                 >
