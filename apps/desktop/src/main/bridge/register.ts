@@ -37,8 +37,10 @@ import {
   type PrefsStateReply,
 } from "../../shared/bridge.js";
 import {
+  readPrefSystemReminders,
   readRailScope,
   readRailVisibility,
+  type PrefsSystemReminders,
   type RailPreferenceScope,
   type RailVisibility,
 } from "../../shared/channels/settings.js";
@@ -67,6 +69,15 @@ export const PREFS_SAVE = BRIDGE_CHANNEL_NAMES.prefsSave;
 
 /** The refusal when the preferences store has not been assembled. */
 export const PREFS_UNAVAILABLE = "PREFS_UNAVAILABLE" as const;
+
+/**
+ * The sentence a refused reminder write carries back to the renderer.
+ *
+ * The shell owns the wording because only the shell knows which arm refused; the
+ * renderer draws whatever sentence it is given, so a channel that never answered
+ * and a file that could not be written do not have to look the same.
+ */
+export const PREFS_WRITE_REFUSED_MESSAGE = "Your reminder setting could not be saved." as const;
 
 /** The refusal for a malformed IPC payload. */
 export const BAD_PAYLOAD = "BAD_PAYLOAD" as const;
@@ -111,6 +122,21 @@ export interface PrefsChannelLike {
   rails?(scope?: RailPreferenceScope): RailVisibility;
   /** Store one rail arrangement for the pair a request names. */
   setRails?(value: RailVisibility, scope?: RailPreferenceScope): Promise<boolean>;
+  /**
+   * The stored reminder switch, or `null` when nothing usable is stored.
+   *
+   * Optional like the rail pair, and for the same reason: the handler's deps are
+   * the store's surface, and a store assembled without this preference must
+   * refuse the write explicitly instead of accepting one that goes nowhere.
+   */
+  systemReminders?(): PrefsSystemReminders | null;
+  /**
+   * Store one reminder switch and answer what the store reads back.
+   *
+   * `null` means the write did not land: the previous value is what the next
+   * read returns, and the renderer must keep showing it.
+   */
+  setSystemReminders?(show: boolean): Promise<PrefsSystemReminders | null>;
 }
 
 /** What the preferences registrar takes. */
@@ -247,6 +273,7 @@ export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
       "rails" in request &&
       request.rails === true;
     const rails = wantsRails ? prefs.rails?.(readRailScope(request)) : undefined;
+    const systemReminders = prefs.systemReminders?.() ?? null;
 
     // An absent field rather than `"m"` or `"light"`: the defaults are the token
     // layer's, and a second copy here would be a default that drifts from the
@@ -256,11 +283,33 @@ export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
       ...(fontScale === null ? {} : { fontScale }),
       ...(theme === null ? {} : { theme }),
       ...(rails === undefined ? {} : { rails }),
+      ...(systemReminders === null ? {} : { systemReminders }),
     };
   });
 
   ipc.handle(PREFS_SAVE, (_event, request): PrefsSaveReply | Promise<PrefsSaveReply> => {
     if (prefs === null) return { ok: false, code: PREFS_UNAVAILABLE };
+
+    if (typeof request === "object" && request !== null && "systemReminders" in request) {
+      const reminder = readPrefSystemReminders(request.systemReminders);
+
+      // One body per concern, as with rails: a payload that names the display
+      // pair or the rails beside the switch is refused rather than half-applied,
+      // because a write that means two things cannot be read back as one.
+      if (reminder === null || "fontScale" in request || "theme" in request || "rails" in request) {
+        return { ok: false, code: BAD_PAYLOAD };
+      }
+
+      const write = prefs.setSystemReminders;
+
+      if (write === undefined) return { ok: false, code: PREFS_UNAVAILABLE };
+
+      return write(reminder.show).then((stored): PrefsSaveReply =>
+        stored === null
+          ? { ok: false, code: "PREFS_WRITE_FAILED", message: PREFS_WRITE_REFUSED_MESSAGE }
+          : { ok: true, systemReminders: stored },
+      );
+    }
 
     if (typeof request === "object" && request !== null && "rails" in request) {
       const rails = readRailVisibility(request.rails);

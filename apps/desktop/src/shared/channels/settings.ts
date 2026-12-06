@@ -464,6 +464,7 @@ export type PrefsStateReply =
       readonly fontScale?: PrefFontScale;
       readonly theme?: PrefTheme;
       readonly rails?: RailVisibility;
+      readonly systemReminders?: PrefsSystemReminders;
     }
   | { readonly ok: false; readonly code: string };
 
@@ -482,7 +483,62 @@ export interface PrefsSaveRequest {
 }
 
 /** The reply to a preferences write; `ok:false` is a refusal, never a silent success. */
-export type PrefsSaveReply = { readonly ok: true } | { readonly ok: false; readonly code: string };
+export type PrefsSaveReply =
+  | { readonly ok: true; readonly systemReminders?: PrefsSystemReminders }
+  | { readonly ok: false; readonly code: string; readonly message?: string };
+
+/**
+ * Whether the window draws the engine's own system reminders.
+ *
+ * A preference of its own rather than a fourth display axis, for two reasons
+ * worth keeping in view. The display pair is written as a whole because its two
+ * halves describe one painted state; this switch has no second half to be
+ * consistent with, so a write that named only it is complete. And the reminder
+ * blocks are the conversation's content, not the window's appearance: a reader
+ * may want reminders in one window and not another, and a value stored beside
+ * the theme would suggest it belonged to the same decision.
+ *
+ * The engine never consults this value. It is injected into the turn before the
+ * window draws anything, so the switch changes only what a reader sees; that is
+ * why it lives in the shell's preferences rather than in any engine call.
+ */
+export interface PrefsSystemReminders {
+  /** Whether reminders are drawn. */
+  readonly show: boolean;
+}
+
+/** The store key the switch is persisted under. */
+export const PREF_SYSTEM_REMINDERS_KEY = "systemReminders.show" as const;
+
+/**
+ * Read one reminder switch out of a stored value or a channel body.
+ *
+ * The same reader on the way in and the way out: a value the renderer sends and
+ * a value the file already holds are held to one rule, so a reply can never
+ * describe a shape a write would have refused.
+ *
+ * @param value an untrusted value
+ * @returns the switch, or `null` when the value is not one
+ */
+export function readPrefSystemReminders(value: unknown): PrefsSystemReminders | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const show = (value as { readonly show?: unknown }).show;
+
+  return typeof show === "boolean" ? { show } : null;
+}
+
+/**
+ * The body a reminder write carries.
+ *
+ * Deliberately its own request shape rather than an optional field on
+ * {@link PrefsSaveRequest}: the display pair is written together because it
+ * describes one painted state, and a write that had to name the theme to change
+ * a reminder would rewrite a value the page may not even watch.
+ */
+export interface PrefsSystemRemindersSaveRequest {
+  readonly systemReminders: PrefsSystemReminders;
+}
 
 /**
  * Why one passive-recall verb produced no value.

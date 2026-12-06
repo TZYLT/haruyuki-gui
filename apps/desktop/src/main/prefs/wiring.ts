@@ -33,6 +33,10 @@ import {
   asPrefThemeMode,
   isPrefFontScale,
 } from "../../shared/bridge.js";
+import {
+  PREF_SYSTEM_REMINDERS_KEY,
+  type PrefsSystemReminders,
+} from "../../shared/channels/settings.js";
 import { DEFAULT_RAIL_VISIBILITY, type RailVisibility } from "../../shared/channels/settings.js";
 import type { RailPreferenceScope } from "../../shared/channels/settings.js";
 import { registerPrefsIpc, type IpcMainLike, type PrefsChannelLike } from "../bridge/register.js";
@@ -79,6 +83,15 @@ export interface PrefsWiring extends PrefsChannelLike {
   migrateRails(value: Partial<RailVisibility>, scope?: RailPreferenceScope): Promise<boolean>;
   /** The boot URL parameters this preference contributes, or none. */
   bootParams(): Record<string, string>;
+  /** The stored reminder switch, or `null` when nothing usable is stored. */
+  systemReminders(): PrefsSystemReminders | null;
+  /**
+   * Store one reminder switch and answer what the store read back.
+   *
+   * `null` means the write did not land; the previous value was restored, so the
+   * next read (and the next launch) report it.
+   */
+  setSystemReminders(show: boolean): Promise<PrefsSystemReminders | null>;
   /** Remove the handlers, then land a pending write and refuse later ones. */
   close(): Promise<void>;
 }
@@ -105,11 +118,73 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
   await store.load();
 
   let railWrites = Promise.resolve();
+  let reminderWrites = Promise.resolve();
   let closed = false;
   const readRail = (key: string): boolean | undefined => {
     const value = store.get(key);
     return typeof value === "boolean" ? value : undefined;
   };
+
+  /**
+   * The stored reminder switch, or `null` when nothing usable is stored.
+   *
+   * The key holds a bare boolean rather than an object: it is one switch, and a
+   * wrapper would invite a second field the channel does not carry.
+   *
+   * @returns the switch, or `null` for a missing or unusable value
+   */
+  const systemReminders = (): PrefsSystemReminders | null => {
+    const stored = store.get(PREF_SYSTEM_REMINDERS_KEY);
+
+    return typeof stored === "boolean" ? { show: stored } : null;
+  };
+
+  /**
+   * Write one reminder switch and answer what the store reads back.
+   *
+   * The answer is a read-back, not an echo of the request: the value is set,
+   * flushed, and then read from the store again, so a write the file refused
+   * cannot be reported as stored. A failure restores the value the store held
+   * before the attempt, which is the one the window and the next launch already
+   * agree on.
+   *
+   * Writes are serialized for the same reason the rail pair's are: two fast
+   * toggles must not interleave a flush, and the second one's "previous value"
+   * has to be the first one's outcome.
+   *
+   * @param show the requested state
+   * @returns the stored state, or `null` when the write did not land
+   */
+  function persistSystemReminders(show: boolean): Promise<PrefsSystemReminders | null> {
+    if (closed) return Promise.resolve(null);
+
+    const result = reminderWrites.then(async (): Promise<PrefsSystemReminders | null> => {
+      const previous = store.get(PREF_SYSTEM_REMINDERS_KEY);
+
+      store.set(PREF_SYSTEM_REMINDERS_KEY, show);
+
+      const landed = await store.flushPersisted();
+
+      if (!landed) {
+        if (typeof previous === "boolean") {
+          store.set(PREF_SYSTEM_REMINDERS_KEY, previous);
+        } else {
+          store.delete(PREF_SYSTEM_REMINDERS_KEY);
+        }
+
+        return null;
+      }
+
+      return systemReminders();
+    });
+
+    reminderWrites = result.then(
+      () => undefined,
+      () => undefined,
+    );
+
+    return result;
+  }
   /**
    * The key one agent's rail side is stored under, in the shape a build before
    * the home split wrote.
@@ -317,6 +392,8 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
       store.set(PREF_THEME_MODE_KEY, value.mode);
       store.set(PREF_THEME_CONTRAST_KEY, value.contrast);
     },
+    systemReminders,
+    setSystemReminders: persistSystemReminders,
   };
 
   const disposeIpc = registerPrefsIpc({ ipc: options.ipc, prefs });
@@ -330,6 +407,8 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
     setFontScale: prefs.setFontScale,
     theme: prefs.theme,
     setTheme: prefs.setTheme,
+    systemReminders,
+    setSystemReminders: persistSystemReminders,
     bootParams() {
       const stored = prefs.fontScale();
       const theme = prefs.theme();
@@ -354,6 +433,7 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
       disposeIpc();
 
       await railWrites;
+      await reminderWrites;
       await store.close();
     },
   };
