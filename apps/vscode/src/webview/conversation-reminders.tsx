@@ -31,9 +31,22 @@
 
 import { useEffect, useRef, useState, type ComponentType, type ReactElement } from "react";
 
-import { useConversationTransport, type PageDefinition, type PageProps } from "@haruyuki/ui";
+import {
+  ReminderPreferenceProvider,
+  useConversationTransport,
+  type PageDefinition,
+  type PageProps,
+} from "@haruyuki/ui";
 
 import { webviewApi } from "./bridge.js";
+
+/**
+ * The sentence drawn when the editor could not confirm the switch.
+ *
+ * The command's refusal usually carries its own words; this is the fallback for
+ * one that carries none, and it says only what is certainly true.
+ */
+export const REMINDER_SWITCH_REFUSED = "Your reminder setting could not be saved.";
 
 /** Document to host: read the reminders of the conversation this document shows. */
 export const CONVERSATION_REMINDERS_REQUEST_KIND = "conversation.reminders.request";
@@ -65,12 +78,23 @@ export interface ConversationRemindersLoad {
   readonly kind: "reading" | "empty" | "disabled" | "failed" | "dropped";
   /** The latest turn's reminders, in message order; empty for every other kind. */
   readonly reminders: readonly ConversationReminderReading[];
+  /**
+   * The switch the host read, or `null` when this load is not an answer.
+   *
+   * The panel draws the switch from this rather than from a click, so a write
+   * the editor refused cannot move it.
+   */
+  readonly show: boolean | null;
+  /** Whether {@link show} is a stored value rather than the build's default. */
+  readonly known: boolean;
 }
 
 /** The load a page that has not asked yet holds. */
 export const NO_CONVERSATION_REMINDERS_LOAD: ConversationRemindersLoad = Object.freeze({
   kind: "dropped",
   reminders: Object.freeze([]) as readonly ConversationReminderReading[],
+  show: null,
+  known: false,
 });
 
 /** @param value any value @returns whether it is a non-array object */
@@ -115,8 +139,15 @@ export function readConversationRemindersAnswer(
 
   // The switch is the host's, and it is authoritative in both directions: an
   // answer that says off draws nothing whatever else it carries.
+  // The switch travels on every answer, refusal included: a page that learned
+  // "off" only from a successful reading would look unread while it is off.
+  const show = typeof raw["enabled"] === "boolean" ? raw["enabled"] : null;
+  // Absent means the store answered; only an explicit `false` says the drawn
+  // value is the build's default.
+  const known = raw["known"] !== false;
+
   if (raw["enabled"] === false) {
-    return { kind: "disabled", reminders: [] };
+    return { kind: "disabled", reminders: [], show, known };
   }
 
   if (raw["enabled"] !== true) return null;
@@ -124,37 +155,39 @@ export function readConversationRemindersAnswer(
   const error = raw["error"];
 
   if (typeof error === "string" && error !== "") {
-    return { kind: "failed", reminders: [] };
+    return { kind: "failed", reminders: [], show, known };
   }
 
   const stampAgent = raw["agentId"];
   const stampConversation = raw["conversationId"];
 
   if (typeof stampAgent !== "string" || typeof stampConversation !== "string") {
-    return { kind: "failed", reminders: [] };
+    return { kind: "failed", reminders: [], show, known };
   }
 
   // The stamp is the host's attribution; a reading that names another pair is not
   // this page's answer, whatever it says.
   if (pair === null || stampAgent !== pair.agentId || stampConversation !== pair.conversationId) {
-    return { kind: "dropped", reminders: [] };
+    return { kind: "dropped", reminders: [], show, known };
   }
 
   const rawReminders = raw["reminders"];
 
-  if (!Array.isArray(rawReminders)) return { kind: "failed", reminders: [] };
+  if (!Array.isArray(rawReminders)) return { kind: "failed", reminders: [], show, known };
 
   const reminders: ConversationReminderReading[] = [];
 
   for (const entry of rawReminders) {
     const reminder = reminderOf(entry);
 
-    if (reminder === null) return { kind: "failed", reminders: [] };
+    if (reminder === null) return { kind: "failed", reminders: [], show, known };
 
     reminders.push(reminder);
   }
 
-  return reminders.length === 0 ? { kind: "empty", reminders: [] } : { kind: "reading", reminders };
+  return reminders.length === 0
+    ? { kind: "empty", reminders: [], show, known }
+    : { kind: "reading", reminders, show, known };
 }
 
 /**
@@ -165,6 +198,7 @@ export function readConversationRemindersAnswer(
  */
 export function useConversationReminders(
   pair: ConversationRemindersScope | null,
+  reload = 0,
 ): ConversationRemindersLoad {
   const agentId = pair?.agentId ?? null;
   const conversationId = pair?.conversationId ?? null;
@@ -215,9 +249,65 @@ export function useConversationReminders(
       live = false;
       globalThis.removeEventListener?.("message", onMessage);
     };
-  }, [agentId, conversationId]);
+  }, [agentId, conversationId, reload]);
 
   return load;
+}
+
+/**
+ * The reminder switch this panel draws, or `undefined` when it cannot offer one.
+ *
+ * Why the drawn value is the load's and not the click's
+ *   A toggle is a request. The editor may refuse it, and a switch painted from
+ *   the request would announce a change the store never took. The write therefore
+ *   runs the command the panel already carries, asks the host to read the page
+ *   again, and the switch moves only when that reading says it moved.
+ *
+ * @param load the reminders reading this page drew
+ * @param onWritten called after a write so the panel can re-read
+ * @returns the switch reading, or `undefined` when there is none to draw
+ */
+export function useReminderSwitch(
+  load: ConversationRemindersLoad,
+  onWritten: () => void,
+):
+  | {
+      readonly show: boolean;
+      readonly known: boolean;
+      readonly failure: string | null;
+      readonly onChange: (show: boolean) => void;
+    }
+  | undefined {
+  const transport = useConversationTransport();
+  const [failure, setFailure] = useState<string | null>(null);
+  const commands = transport.commands;
+
+  if (load.show === null || commands === undefined) return undefined;
+
+  return {
+    show: load.show,
+    known: load.known,
+    failure,
+    onChange: (show) => {
+      setFailure(null);
+
+      void commands.run("config system-reminders", show ? "on" : "off").then((reply) => {
+        if (reply.kind === "refused") {
+          setFailure(reply.reason ?? REMINDER_SWITCH_REFUSED);
+
+          return;
+        }
+
+        if (reply.kind === "unknown") {
+          setFailure(REMINDER_SWITCH_REFUSED);
+
+          return;
+        }
+
+        onWritten();
+      });
+    },
+  };
 }
 
 /**
@@ -249,9 +339,17 @@ export function withConversationSystemReminders(shared: PageDefinition): PageDef
     const agentId = transport.agentId ?? null;
     const conversationId = transport.conversationId ?? null;
     const pair = agentId === null || conversationId === null ? null : { agentId, conversationId };
-    const load = useConversationReminders(pair);
+    const [readAgain, setReadAgain] = useState(0);
+    const load = useConversationReminders(pair, readAgain);
+    const preference = useReminderSwitch(load, () => {
+      setReadAgain((asked) => asked + 1);
+    });
 
-    return <Body {...props} {...(load.kind === "reading" ? { reminders: load.reminders } : {})} />;
+    return (
+      <ReminderPreferenceProvider value={preference}>
+        <Body {...props} {...(load.kind === "reading" ? { reminders: load.reminders } : {})} />
+      </ReminderPreferenceProvider>
+    );
   }
 
   return { ...shared, component: ConversationSystemRemindersPage };

@@ -292,3 +292,46 @@ describe("the reminder answer", () => {
     expect(answers(rig.posted)).toEqual([]);
   });
 });
+
+/** Bind a store that reports whether it actually holds a value. */
+function preferenceStorageWith(show: boolean, known: boolean): void {
+  bindSystemReminderPreference({
+    read: () => show,
+    write: () => Promise.resolve({ ok: true, show }),
+    known,
+  });
+}
+
+describe("the switch the answer reports", () => {
+  it("says the drawn value is the default when the store holds nothing", async () => {
+    // A host that knows it has stored nothing says so, so the panel can explain
+    // the default instead of drawing an off switch as the reader's own choice.
+    preferenceStorageWith(false, false);
+
+    const rig = createRig(PAGE);
+
+    await rig.resolveEngine();
+    rig.answerReminders("ask-default");
+
+    const answer = await answerOf(rig);
+
+    expect(answer.enabled).toBe(false);
+    expect(answer.known).toBe(false);
+  });
+
+  it("says nothing about a default when the store answered", async () => {
+    // Absent is "the store answered", which is what every answer said before this
+    // field existed. A build that does not distinguish must not claim a default.
+    preferenceStorageWith(true, true);
+
+    const rig = createRig(PAGE);
+
+    await rig.resolveEngine();
+    rig.answerReminders("ask-stated");
+
+    const answer = await answerOf(rig);
+
+    expect(answer.enabled).toBe(true);
+    expect("known" in answer).toBe(false);
+  });
+});

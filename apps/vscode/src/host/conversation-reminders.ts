@@ -64,6 +64,16 @@ export interface ConversationRemindersPublished {
   readonly requestId: string;
   /** Whether the reader's stored preference is on. */
   readonly enabled: boolean;
+  /**
+   * Present only when {@link enabled} is the build's default, not a stored value.
+   *
+   * Absent means the store answered, which is what every answer said before this
+   * field existed; `false` says nothing was ever stored, so the switch the panel
+   * draws is the default rather than a choice the reader made. Omitted rather
+   * than sent as `true` for the same reason the other readings omit what they do
+   * not have: an absent member is "no news", not a claim.
+   */
+  readonly known?: false;
   /** The agent the reading was made for, or `null` when none was known. */
   readonly agentId: string | null;
   /** The conversation the reading was made for, or `null` when none was known. */
@@ -107,6 +117,21 @@ export function bindSystemReminderPreference(host: SystemReminderPreferenceHost 
  */
 export function systemRemindersShown(): boolean {
   return boundPreference?.read() ?? false;
+}
+
+/**
+ * Whether the store behind {@link systemRemindersShown} answered with a value.
+ *
+ * Read immediately after that call: `read` is what tells the host the store was
+ * consulted, so asking this first would report the state before the question.
+ *
+ * @returns whether the switch is a stored value rather than the default
+ */
+export function systemRemindersKnown(): boolean {
+  // A host that does not distinguish a stored value from its default is read as
+  // having stated its answer, which is what its `read` meant before this field
+  // existed. Only an explicit `false` says the value is the default.
+  return boundPreference?.known !== false;
 }
 
 /**
@@ -171,6 +196,7 @@ export function conversationRemindersAnswer(
     kind: CONVERSATION_REMINDERS_ANSWER_KIND,
     requestId,
     enabled: true,
+    ...(systemRemindersKnown() ? {} : { known: false as const }),
     agentId: pair?.agentId ?? null,
     conversationId: pair?.conversationId ?? null,
     reminders: reply.error === null ? latestReminderGroup(reply.reminders ?? []) : [],
@@ -193,6 +219,7 @@ export function conversationRemindersDisabled(
     kind: CONVERSATION_REMINDERS_ANSWER_KIND,
     requestId,
     enabled: false,
+    ...(systemRemindersKnown() ? {} : { known: false as const }),
     agentId: pair?.agentId ?? null,
     conversationId: pair?.conversationId ?? null,
     reminders: [],
