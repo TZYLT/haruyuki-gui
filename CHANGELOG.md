@@ -292,6 +292,11 @@ exists for it yet.
   and says so when the window does not move.
 - Free text that contains flag-shaped words, such as `--force` in a sentence, is
   no longer rejected as an unknown flag; declared options are still validated.
+- Enter in the message box sends the message instead of accepting the highlighted
+  completion, in a command name, after a command and a space, or anywhere else.
+  Tab, a click, or the arrow keys followed by an explicit accept still complete,
+  Shift+Enter still starts a newline, and Enter during an input-method
+  composition still belongs to the input method.
 - A settings page opened from a conversation keeps answering for that
   conversation after a window reload or when the reader switches between open
   conversations, instead of falling back to the window's own conversation.
