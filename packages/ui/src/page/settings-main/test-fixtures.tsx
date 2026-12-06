@@ -50,6 +50,9 @@ export const copy: SettingsMainCopy = {
   providersEmpty: "No providers listed",
   modelsEmpty: "No models listed",
   agentsEmpty: "No agents yet",
+  agentModelLabel: "Model this agent runs",
+  agentModelApply: "Use this model",
+  agentModelApplying: "Applying",
   chosen: "chosen",
   personalityLabel: "Preset",
   personalityLabels: {

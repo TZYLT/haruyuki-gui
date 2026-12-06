@@ -40,6 +40,7 @@ import {
   useT,
   type AgentCreateReply,
   type AgentCreateRequest,
+  type AgentModelReading,
   type AgentRow,
   type AllowAllNoticeState,
   type AutostartActions,
@@ -412,6 +413,7 @@ export function useSettingsBridge(): SettingsBridge {
       readAgents: () => settled<readonly AgentRow[]>("readAgents", null),
       createAgent: (request: AgentCreateRequest) =>
         settled<AgentCreateReply>("createAgent", request),
+      writeAgentModel: (request) => settled<AgentModelReading>("writeAgentModel", request),
       readAllowAllNotice: (request) => settled<AllowAllNoticeState>("readAllowAllNotice", request),
       dismissAllowAllNotice: (request) =>
         settled<AllowAllNoticeState>("dismissAllowAllNotice", request),

@@ -94,6 +94,9 @@ function mainCopy(t: Translator, editor: boolean): SettingsMainCopy {
     modelsEmpty: t("page.settings.model.empty"),
     agentTitle: t("page.settings.agent.title"),
     agentsEmpty: t("page.settings.agent.empty"),
+    agentModelLabel: t("page.settings.agent.modelLabel"),
+    agentModelApply: t("page.settings.agent.modelApply"),
+    agentModelApplying: t("page.settings.agent.modelApplying"),
     chosen: t("page.settings.agent.chosen"),
     personalityLabel: t("page.settings.agent.personalityLabel"),
     personalityLabels: {

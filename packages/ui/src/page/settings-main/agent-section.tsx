@@ -36,7 +36,15 @@ import { ErrorState } from "../../components/ErrorState.js";
 import { useT } from "../../i18n/index.js";
 
 import { AGENT_PERSONALITIES } from "./contract.js";
-import type { AgentRow, ModelEntry, SettingsMainActions, SettingsMainCopy } from "./contract.js";
+import type {
+  AgentModelReading,
+  AgentRow,
+  ModelEntry,
+  SettingsMainActions,
+  SettingsMainCopy,
+} from "./contract.js";
+import { AgentModelControl } from "./agent-model-control.js";
+import { shownAgentModel } from "./agent-model-state.js";
 import { FailureDetail, failureDetailProps } from "./failure-detail.js";
 import { failureSentence } from "./failure-copy.js";
 import {
@@ -134,6 +142,20 @@ export function AgentSection({
   useEffect(() => {
     setDraft((current) => foldReads(current, models, agents));
   }, [agents, models]);
+
+  // The handle each row draws, once a write has been applied. It is filled only
+  // from a host answer that re-read the agent, and dropped whenever a fresh
+  // agents reading arrives: that read is the engine speaking again, so an answer
+  // this component kept must not outrank it.
+  const [applied, setApplied] = useState<Readonly<Record<string, string | null>>>({});
+
+  useEffect(() => {
+    setApplied({});
+  }, [agents]);
+
+  const onApplied = useCallback((reading: AgentModelReading) => {
+    setApplied((current) => ({ ...current, [reading.agentId]: reading.model }));
+  }, []);
 
   const plan = planAgentCreate(draft);
   const entries = draft.models.state === "ready" ? draft.models.value : null;
@@ -263,34 +285,55 @@ export function AgentSection({
         <EmptyState title={copy.agentsEmpty} />
       ) : (
         <ul className="hz-settings-main__list">
-          {existing.map((row) => (
-            <li className="hz-settings-main__choice" key={row.id}>
-              <label>
-                <input
-                  type="radio"
-                  name="settings-main-agent"
-                  value={row.id}
-                  checked={draft.chosenAgentId === row.id}
-                  onChange={() => {
-                    setDraft((current) => chooseAgent(current, row.id));
-                  }}
-                />{" "}
-                {row.name ?? row.id}
-              </label>
-              {/* The handle, not a label: it is the engine's own name for the
-                  model, so a reader can compare it with the one connected
-                  provider. An agent that names no model draws nothing rather
-                  than a sentence claiming one. */}
-              {typeof row.model === "string" && row.model !== "" ? (
-                <span
-                  className="hz-settings-main__choice-handle"
-                  data-testid={`settings-main-agent-model-${row.id}`}
-                >
-                  {row.model}
-                </span>
-              ) : null}
-            </li>
-          ))}
+          {existing.map((row) => {
+            // The engine's reading, or the applied answer a previous write
+            // brought back. Never the pick: see agent-model-state.
+            const model =
+              row.id in applied ? (applied[row.id] ?? null) : shownAgentModel(row.model);
+            const writer = actions.writeAgentModel;
+
+            return (
+              <li className="hz-settings-main__choice" key={row.id}>
+                <label>
+                  <input
+                    type="radio"
+                    name="settings-main-agent"
+                    value={row.id}
+                    checked={draft.chosenAgentId === row.id}
+                    onChange={() => {
+                      setDraft((current) => chooseAgent(current, row.id));
+                    }}
+                  />{" "}
+                  {row.name ?? row.id}
+                </label>
+                {/* The handle, not a label: it is the engine's own name for the
+                    model, so a reader can compare it with the one connected
+                    provider. An agent that names no model draws nothing rather
+                    than a sentence claiming one. */}
+                {model === null ? null : (
+                  <span
+                    className="hz-settings-main__choice-handle"
+                    data-testid={`settings-main-agent-model-${row.id}`}
+                  >
+                    {model}
+                  </span>
+                )}
+                {/* The switch, only where a host wired one and a catalogue was
+                    read: nowhere else is a model offered, and a control whose
+                    click went nowhere would be a form that lies. */}
+                {writer === undefined || entries === null || entries.length === 0 ? null : (
+                  <AgentModelControl
+                    agentId={row.id}
+                    currentModel={model}
+                    entries={entries}
+                    write={writer}
+                    copy={copy}
+                    onApplied={onApplied}
+                  />
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
 

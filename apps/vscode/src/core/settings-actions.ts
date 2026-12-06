@@ -61,6 +61,7 @@ import type { CommandCall } from "@haruyuki/core";
 import type {
   AgentCreateReply,
   AgentCreateRequest,
+  AgentModelReading,
   AgentRow,
   AllowAllNoticeState,
   HiddenConversationRecord,
@@ -88,6 +89,7 @@ export const CORE_SETTINGS_ACTIONS = [
   "readModels",
   "readAgents",
   "createAgent",
+  "writeAgentModel",
   "readAllowAllNotice",
   "dismissAllowAllNotice",
   "readSession",
@@ -624,6 +626,51 @@ export function createCoreSettingsHost(options: CoreSettingsOptions): CoreSettin
           return result.ok
             ? { ok: true, value: { agentId: result.value.agentId, name: result.value.name } }
             : failed<AgentCreateReply>("save", result.error.message);
+        }
+
+        case "writeAgentModel": {
+          const agentId = record === null ? null : idOf(record["agentId"]);
+          const modelHandle = record === null ? null : record["modelHandle"];
+
+          if (agentId === null) return failed<AgentModelReading>("save", "An agent is required.");
+          if (
+            typeof modelHandle !== "string" ||
+            modelHandle.trim() === "" ||
+            modelHandle.length > MAX_ID
+          ) {
+            return failed<AgentModelReading>("save", "A model from the catalogue is required.");
+          }
+
+          // The engine's agent patch. This route owns the capability, so the call
+          // goes through the child's own command port rather than a new wire name.
+          const written = await options.invoke({
+            capability: "agent.update",
+            body: { agent_id: agentId, body: { model: modelHandle } },
+          });
+
+          if (!written.ok) {
+            return failed<AgentModelReading>(
+              "save",
+              written.engineText ?? written.detail ?? `The command was refused (${written.code}).`,
+            );
+          }
+
+          // The applied value is a reading, not an echo: this is the same agent
+          // read the page's list uses, so a row draws what the record now names.
+          const reread = await provider.listAgents();
+
+          if (!reread.ok) return failed<AgentModelReading>("effect", reread.error.message);
+
+          const rereadRow = reread.value.find((agent) => agent.id === agentId);
+
+          if (rereadRow === undefined) {
+            return failed<AgentModelReading>("effect", "The engine no longer lists that agent.");
+          }
+
+          return {
+            ok: true,
+            value: { agentId, model: rereadRow.model === "" ? null : rereadRow.model },
+          };
         }
 
         case "readAllowAllNotice": {

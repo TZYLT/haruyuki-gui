@@ -58,12 +58,15 @@
 export const SETTINGS_MAIN_LAYER = "page/settings-main" as const;
 
 export { FIRST_RUN_STATE_LAYER } from "./first-run.js";
+export { AGENT_MODEL_STATE_LAYER } from "./agent-model-state.js";
 export { MODE_EDITOR_STATE_LAYER } from "./mode-editor-state.js";
 export { SESSION_SETTINGS_STATE_LAYER } from "./session-state.js";
 export { SETTINGS_MAIN_STYLE_ELEMENT_ID, ensureSettingsMainStyles } from "./styles.js";
 
 export type {
   AgentCreateRequest,
+  AgentModelReading,
+  AgentModelWriteRequest,
   AgentRow,
   CredentialField,
   ModelEntry,

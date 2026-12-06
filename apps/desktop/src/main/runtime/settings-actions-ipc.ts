@@ -300,6 +300,9 @@ function readRecallScope(value: unknown): RecallScope | null {
 /** Longest secret name this boundary accepts, matching the shared action. */
 const MAX_SECRET_NAME = 256;
 
+/** Longest model handle this boundary carries to the engine. */
+const MAX_MODEL_HANDLE = 1024;
+
 /** Longest secret value this boundary will carry to the engine. */
 const MAX_SECRET_VALUE = 16_384;
 
@@ -601,6 +604,27 @@ async function dispatch(
       return typed === null
         ? refusal("save", "the agent creation request is malformed")
         : actions.createAgent(typed);
+    }
+
+    case "writeAgentModel": {
+      const record = recordOf(request);
+      const agentId = record === null ? null : idOf(record["agentId"]);
+      const modelHandle = record === null ? null : record["modelHandle"];
+
+      if (agentId === null) return refusal("save", "an agent id is required");
+
+      // The handle is the engine's own spelling from the catalogue this page
+      // read. This boundary checks that it is one bounded non-empty string and
+      // leaves the engine to say whether it names a model.
+      if (typeof modelHandle !== "string" || modelHandle.trim() === "") {
+        return refusal("save", "a model from the catalogue is required");
+      }
+
+      if (modelHandle.length > MAX_MODEL_HANDLE) {
+        return refusal("save", "the model handle is longer than this page accepts");
+      }
+
+      return actions.writeAgentModel({ agentId, modelHandle });
     }
 
     case "readAllowAllNotice":

@@ -492,3 +492,60 @@ describe("the child's advanced settings verbs", () => {
     });
   });
 });
+
+describe("changing a listed agent's model", () => {
+  it("writes through the agent patch and answers with the re-read row", async () => {
+    const test = harness(async (call) => {
+      if (call.capability === "agent.update") return { ok: true, completion: "accepted" };
+
+      return answered({
+        agents: [{ id: "agent-a", name: "Haru", model: "ollama/qwen3.5:9b-q4_K_M" }],
+      });
+    });
+
+    test.handle("writeAgentModel", {
+      agentId: "agent-a",
+      modelHandle: "deepseek/deepseek-flash",
+    });
+    await until(() => test.replies.length === 1);
+
+    expect(test.calls.map((call) => call.capability)).toEqual(["agent.update", "agent.list"]);
+    expect(test.calls[0]?.body).toEqual({
+      agent_id: "agent-a",
+      body: { model: "deepseek/deepseek-flash" },
+    });
+    // The value is the record's, not the request's: a row draws this handle.
+    expect(test.replies[0]).toMatchObject({
+      value: {
+        ok: true,
+        value: { agentId: "agent-a", model: "ollama/qwen3.5:9b-q4_K_M" },
+      },
+    });
+  });
+
+  it("refuses an empty handle without sending a command", async () => {
+    const test = harness();
+
+    test.handle("writeAgentModel", { agentId: "agent-a", modelHandle: "  " });
+    await until(() => test.replies.length === 1);
+
+    expect(test.calls).toHaveLength(0);
+    expect(test.replies[0]).toMatchObject({ value: { ok: false, failure: { phase: "save" } } });
+  });
+
+  it("quotes the engine when the patch is refused, and keeps the previous handle", async () => {
+    const test = harness(async () => ({
+      ok: false,
+      code: "REJECTED",
+      detail: "the engine refused request req-1: unknown model",
+      engineText: "unknown model",
+    }));
+
+    test.handle("writeAgentModel", { agentId: "agent-a", modelHandle: "nope/nope" });
+    await until(() => test.replies.length === 1);
+
+    expect(test.replies[0]).toMatchObject({
+      value: { ok: false, failure: { phase: "save", detail: "unknown model" } },
+    });
+  });
+});

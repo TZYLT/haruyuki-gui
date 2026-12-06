@@ -48,6 +48,8 @@ import type {
 import type {
   AgentCreateReply,
   AgentCreateRequest,
+  AgentModelReading,
+  AgentModelWriteRequest,
   AgentRow,
   AllowAllNoticeState,
   HiddenConversationRecord,
@@ -73,6 +75,7 @@ import type {
 
 import type { SettingsContext, SettingsScope } from "../../shared/bridge.js";
 import { discardCreatedAgent } from "../command/settings-cleanup.js";
+import { writeAgentModel } from "./agent-model-actions.js";
 import { createAdvancedSettingsActions } from "./settings-advanced-actions.js";
 import {
   createEmbeddingSettingsVerbs,
@@ -167,6 +170,16 @@ export interface SettingsActions extends CorpusVerbSet {
   readonly readModels: () => Promise<Settled<readonly ModelEntry[]>>;
   readonly readAgents: () => Promise<Settled<readonly AgentRow[]>>;
   readonly createAgent: (request: AgentCreateRequest) => Promise<Settled<AgentCreateReply>>;
+  /**
+   * Change one listed agent's model and answer with the engine's own re-read.
+   *
+   * The write is the engine's agent patch; the answer is a second read of the
+   * agent list this page draws, so the handle that reaches the page is the one
+   * the record names after the write rather than the one the page asked for.
+   */
+  readonly writeAgentModel: (
+    request: AgentModelWriteRequest,
+  ) => Promise<Settled<AgentModelReading>>;
   readonly readAllowAllNotice: (
     agentId: string,
     verified?: SettingsActionScope,
@@ -714,6 +727,10 @@ export function createSettingsActions(deps: SettingsActionDeps): SettingsActions
           name: result.value.name,
         },
       };
+    },
+
+    writeAgentModel(request: AgentModelWriteRequest) {
+      return writeAgentModel({ invoke: deps.invoke, reads }, request);
     },
 
     async readAllowAllNotice(agentId, verified) {
