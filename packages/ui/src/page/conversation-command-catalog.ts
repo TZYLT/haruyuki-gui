@@ -96,13 +96,15 @@ const EMBEDDING_CONFIG_KEYS = [
  *
  * `--json` reprints the engine's own structured answer for the word instead of
  * the receipt sentence. It is declared on the words whose route returns one; the
- * two words whose answer this build carries as prose only (`build --cancel`'s
- * acknowledgement and `--keep-after-exit`, which the signed build capability does
- * not carry) state that refusal instead of inventing a document.
+ * one answer this build carries as prose only (`build --cancel`'s
+ * acknowledgement) states that instead of inventing a document.
  *
  * `model --delete` is declared because the terminal has the word, and refused at
- * run time: deleting stored vectors is destructive and waits for the signed
- * reset contract. `reset` is not declared at all for the same reason.
+ * run time: removing one stored space by row belongs to the settings page's
+ * stored-spaces section. The `reset` word below is the command surface of the
+ * signed reset capability: both shells preview it, ask their own native
+ * confirmation, and only then send the destructive call, which is why the tree
+ * declares it here rather than barring it.
  */
 const EMBEDDING_CHILDREN: readonly ConversationCommandNode[] = [
   command("on", "Enable vector recall; an unconfigured index is refused, not started", {
@@ -139,6 +141,11 @@ const EMBEDDING_CHILDREN: readonly ConversationCommandNode[] = [
   command("device", "Show the build device, or measure it read-only", {
     usage: "[--test] [--json]",
     options: ["--test", "--json"],
+  }),
+  command("reset", "Preview, then delete stored vector spaces (destructive)", {
+    usage: "[current|model|all] [--model <id>] [--confirm] [--json]",
+    options: ["current", "model", "all", "--model", "--confirm", "--json"],
+    textArg: true,
   }),
 ];
 
@@ -184,11 +191,15 @@ const RECALL_CHILDREN: readonly ConversationCommandNode[] = [
       textArg: true,
     },
   ),
-  command("embedding", "Vector recall: status, on, off, connect, model, build, config, device", {
-    usage: "[command]",
-    defaultAction: { kind: "help" },
-    children: EMBEDDING_CHILDREN,
-  }),
+  command(
+    "embedding",
+    "Vector recall: status, on, off, connect, model, reset, build, config, device",
+    {
+      usage: "[command]",
+      defaultAction: { kind: "help" },
+      children: EMBEDDING_CHILDREN,
+    },
+  ),
 ];
 
 /**

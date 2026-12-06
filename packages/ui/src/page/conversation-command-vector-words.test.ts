@@ -30,6 +30,7 @@ const WIRED = [
   "recall embedding build",
   "recall embedding connect",
   "recall embedding model",
+  "recall embedding reset",
   "recall embedding config",
   "recall embedding device",
   "memory recall embedding status",
@@ -38,6 +39,7 @@ const WIRED = [
   "memory recall embedding build",
   "memory recall embedding connect",
   "memory recall embedding model",
+  "memory recall embedding reset",
   "memory recall embedding config",
   "memory recall embedding device",
 ] as const;
@@ -50,6 +52,7 @@ const WINDOWS: readonly (readonly [string, readonly string[]])[] = [
   ["recall embedding build", ["--full", "--cancel", "--keep-after-exit", "--json"]],
   ["recall embedding connect", ["--weight", "--depth", "--json"]],
   ["recall embedding model", ["--select", "--pin", "--unpin", "--delete", "--json"]],
+  ["recall embedding reset", ["current", "model --model bge-m3", "all --confirm", "--json"]],
   ["recall embedding config", ["chunk-target", "chunk-target 512", "--json"]],
   ["recall embedding device", ["--test", "--json"]],
 ];
@@ -101,19 +104,27 @@ describe("the vector-recall words", () => {
     }
   });
 
-  it("does not offer the destructive reset word at all", () => {
-    // `reset` deletes stored vectors; this build waits for the signed reset
-    // contract, so the tree neither offers the word nor accepts it.
+  it("offers the reset word in both spellings, with its preview and confirm windows", () => {
+    // `reset` deletes stored vectors; both dispatchers answer it (preview by
+    // default, the destructive call only after their own confirmation), so the
+    // tree offers the word and accepts the target, model and confirm windows.
     const rows = rowMap();
 
-    expect(rows.has("recall embedding reset")).toBe(false);
-    expect(rows.has("memory recall embedding reset")).toBe(false);
-    // The tree names the hub and then refuses the undeclared child, so the word
-    // is never dispatched.
-    expect(readConversationCommand("/recall embedding reset", NOTHING).kind).not.toBe("command");
-    expect(readConversationCommand("/memory recall embedding reset", NOTHING).kind).not.toBe(
-      "command",
-    );
+    for (const path of ["recall embedding reset", "memory recall embedding reset"]) {
+      expect(rows.has(path), path).toBe(true);
+      expect(rows.get(path)?.unavailableReason, path).toBeUndefined();
+      expect(readConversationCommand(`/${path}`, NOTHING), path).toMatchObject({
+        kind: "command",
+        path,
+        args: [],
+      });
+
+      for (const words of ["current", "model --model bge-m3", "all --confirm"]) {
+        expect(readConversationCommand(`/${path} ${words}`, NOTHING).kind, `${path} ${words}`).toBe(
+          "command",
+        );
+      }
+    }
   });
 
   it("offers the six config keys as completions", () => {

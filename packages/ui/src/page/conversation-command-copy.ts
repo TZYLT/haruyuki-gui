@@ -89,7 +89,7 @@ const COMMAND_DETAIL_ZH = {
   "memory recall now": "试运行一次检索，显示真实回合会注入的段落",
   "memory recall config":
     "调优项：timeout、dedup、limit、excerpt、chars、ratio、diversity、display（weight 与 depth 属向量侧，经向量连接补丁写入）",
-  "memory recall embedding": "向量召回：状态、开启、关闭、连接、模型、构建、配置、设备",
+  "memory recall embedding": "向量召回：状态、开启、关闭、连接、模型、重置、构建、配置、设备",
   "memory recall embedding on": "启用向量召回；索引未配置时会被拒绝，不会启动",
   "memory recall embedding off": "停用向量召回；已保存的向量仍留在磁盘",
   "memory recall embedding status": "后端、空间、覆盖率、设备、校准与构建状态",
@@ -98,6 +98,7 @@ const COMMAND_DETAIL_ZH = {
   "memory recall embedding build": "构建或刷新向量索引；--cancel 可中止",
   "memory recall embedding config": "索引随存的六个构建项；读取或写入其中一个",
   "memory recall embedding device": "查看构建设备，或以只读方式测速",
+  "memory recall embedding reset": "预览后按确认删除已保存的向量空间（破坏性）",
   "memory init": "初始化（或重新初始化）这个 Agent 的记忆",
   "memory memfs": "管理文件系统承载的记忆",
   "memory remote": "把这个 Agent 的记忆仓库推送到另一个 git 远端",
@@ -112,7 +113,7 @@ const COMMAND_DETAIL_ZH = {
   "recall now": "试运行一次检索，显示真实回合会注入的段落",
   "recall config":
     "调优项：timeout、dedup、limit、excerpt、chars、ratio、diversity、display（weight 与 depth 属向量侧，经向量连接补丁写入）",
-  "recall embedding": "向量召回：状态、开启、关闭、连接、模型、构建、配置、设备",
+  "recall embedding": "向量召回：状态、开启、关闭、连接、模型、重置、构建、配置、设备",
   "recall embedding on": "启用向量召回；索引未配置时会被拒绝，不会启动",
   "recall embedding off": "停用向量召回；已保存的向量仍留在磁盘",
   "recall embedding status": "后端、空间、覆盖率、设备、校准与构建状态",
@@ -121,6 +122,7 @@ const COMMAND_DETAIL_ZH = {
   "recall embedding build": "构建或刷新向量索引；--cancel 可中止",
   "recall embedding config": "索引随存的六个构建项；读取或写入其中一个",
   "recall embedding device": "查看构建设备，或以只读方式测速",
+  "recall embedding reset": "预览后按确认删除已保存的向量空间（破坏性）",
   cd: "切换工作目录",
   resume: "恢复之前的会话",
   new: "开始新会话，同时保留 Agent 记忆",
@@ -227,7 +229,7 @@ const COMMAND_DETAIL_EN: Readonly<Record<ConversationCommandCopyPath, string>> =
   "memory recall config":
     "Tuning keys: timeout, dedup, limit, excerpt, chars, ratio, diversity, display (weight and depth are vector-owned and written through the vector connect patch)",
   "memory recall embedding":
-    "Vector recall: status, on, off, connect, model, build, config, device",
+    "Vector recall: status, on, off, connect, model, reset, build, config, device",
   "memory recall embedding on":
     "Enable vector recall; an unconfigured index is refused, not started",
   "memory recall embedding off": "Disable vector recall; stored vectors stay on disk",
@@ -238,6 +240,7 @@ const COMMAND_DETAIL_EN: Readonly<Record<ConversationCommandCopyPath, string>> =
   "memory recall embedding build": "Build or refresh the vector index; --cancel stops it",
   "memory recall embedding config": "The six build keys stored with the index; read or write one",
   "memory recall embedding device": "Show the build device, or measure it read-only",
+  "memory recall embedding reset": "Preview, then delete stored vector spaces (destructive)",
   "memory init": "Initialize (or re-initialize) this agent's memory",
   "memory memfs": "Manage the filesystem-backed memory",
   "memory remote": "Push this agent's memory repo to another git remote",
@@ -252,7 +255,8 @@ const COMMAND_DETAIL_EN: Readonly<Record<ConversationCommandCopyPath, string>> =
   "recall now": "Dry-run a search and show the passages a turn would inject",
   "recall config":
     "Tuning keys: timeout, dedup, limit, excerpt, chars, ratio, diversity, display (weight and depth are vector-owned and written through the vector connect patch)",
-  "recall embedding": "Vector recall: status, on, off, connect, model, build, config, device",
+  "recall embedding":
+    "Vector recall: status, on, off, connect, model, reset, build, config, device",
   "recall embedding on": "Enable vector recall; an unconfigured index is refused, not started",
   "recall embedding off": "Disable vector recall; stored vectors stay on disk",
   "recall embedding status": "Backend, space, coverage, device, calibration and build state",
@@ -261,6 +265,7 @@ const COMMAND_DETAIL_EN: Readonly<Record<ConversationCommandCopyPath, string>> =
   "recall embedding build": "Build or refresh the vector index; --cancel stops it",
   "recall embedding config": "The six build keys stored with the index; read or write one",
   "recall embedding device": "Show the build device, or measure it read-only",
+  "recall embedding reset": "Preview, then delete stored vector spaces (destructive)",
   cd: "Change the working directory",
   resume: "Resume a previous conversation",
   new: "Start a new conversation, keeping agent memory",
