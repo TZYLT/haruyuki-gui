@@ -211,6 +211,51 @@ describe("hooks configuration read", () => {
     });
   });
 
+  it("keeps an omitted optional field absent, rather than present and undefined", async () => {
+    const engine = createFakeEngine();
+    engine.answer = () =>
+      okReply({
+        success: true,
+        scope: "user",
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: "Bash",
+              // The first hook's optionals were omitted on the wire; the second
+              // states `quiet: false`, which is a value and has to survive.
+              hooks: [
+                { type: "command", command: "printf bare" },
+                { type: "command", command: "printf loud", quiet: false },
+              ],
+            },
+          ],
+          Stop: [{ hooks: [{ type: "prompt", prompt: "Summarise", model: "synthetic-model" }] }],
+        },
+      });
+
+    const actions = createHooksConfig(engine.port);
+    const result = await actions.read("user");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    // `toStrictEqual`, not `toEqual`: only the strict form fails on a key whose
+    // value is `undefined`, which is the difference an omitted optional field has
+    // to keep. A decoder that always wrote `timeout`/`quiet` is red here.
+    expect(result.value).toStrictEqual({
+      PreToolUse: [
+        {
+          matcher: "Bash",
+          hooks: [
+            { type: "command", command: "printf bare" },
+            { type: "command", command: "printf loud", quiet: false },
+          ],
+        },
+      ],
+      Stop: [{ hooks: [{ type: "prompt", prompt: "Summarise", model: "synthetic-model" }] }],
+    });
+  });
+
   it.each([
     ["hooks that are not an object", "none"],
     ["an unknown event key", { PreTooluse: [] }],

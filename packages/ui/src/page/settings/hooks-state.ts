@@ -302,28 +302,43 @@ function timeoutOf(text: string): number | undefined {
   return Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
-/** One draft hook as the stored shape. */
+/** One command hook with its `readonly` markers removed, for field-by-field building. */
+type MutableCommandItem = { -readonly [K in keyof HooksCommandItem]: HooksCommandItem[K] };
+
+/** One prompt hook with its `readonly` markers removed. */
+type MutablePromptItem = { -readonly [K in keyof HooksPromptItem]: HooksPromptItem[K] };
+
+/**
+ * One draft hook as the stored shape.
+ *
+ * Each required field is named in the literal that carries `type`, and the
+ * optional fields are applied afterwards. A spread inside that literal is a
+ * shape the frame gate reads as an envelope whose channel it cannot resolve,
+ * while a hook type is not a frame type at all. Writing `timeout: undefined` or
+ * `quiet: undefined` in the literal instead would change the value this returns:
+ * the key would be present, so `"timeout" in hook`, `Object.keys(hook)` and every
+ * `toStrictEqual` comparison would see a field the stored layer does not have.
+ *
+ * @param draft the hook being edited
+ * @returns the stored hook
+ */
 export function hookItemOfDraft(draft: HooksHookDraft): HooksHookItem {
   const timeout = timeoutOf(draft.timeoutText);
 
   if (draft.type === "command") {
-    return {
-      type: "command",
-      command: draft.command.trim(),
-      ...(timeout === undefined ? {} : { timeout }),
-      ...(draft.quiet ? { quiet: true } : {}),
-    };
+    const item: MutableCommandItem = { type: "command", command: draft.command.trim() };
+    if (timeout !== undefined) item.timeout = timeout;
+    if (draft.quiet) item.quiet = true;
+    return item;
   }
 
   const model = draft.model.trim();
 
-  return {
-    type: "prompt",
-    prompt: draft.prompt.trim(),
-    ...(model === "" ? {} : { model }),
-    ...(timeout === undefined ? {} : { timeout }),
-    ...(draft.quiet ? { quiet: true } : {}),
-  };
+  const item: MutablePromptItem = { type: "prompt", prompt: draft.prompt.trim() };
+  if (model !== "") item.model = model;
+  if (timeout !== undefined) item.timeout = timeout;
+  if (draft.quiet) item.quiet = true;
+  return item;
 }
 
 /**

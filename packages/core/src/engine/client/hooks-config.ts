@@ -125,6 +125,21 @@ export interface HooksPromptHookConfig {
 /** One stored hook. */
 export type HooksHookConfig = HooksCommandHookConfig | HooksPromptHookConfig;
 
+/**
+ * A hook with its `readonly` markers removed, so the decoder can state one field
+ * at a time.
+ *
+ * The decoder names the required field in the literal that carries the hook's
+ * `type` and applies the optional fields afterwards. A spread in that literal is
+ * the shape the frame gate cannot read: a literal `type` beside a spread looks
+ * like a frame envelope whose channel is unknown, while a hook type is not a
+ * frame type at all. Emitting `timeout: undefined` in the literal instead would
+ * change the decoded shape, because a field the wire omitted must stay absent.
+ * The mapped type keeps this description derived from {@link HooksHookConfig}
+ * rather than a hand-written second copy of it.
+ */
+type MutableHook<H> = { -readonly [K in keyof H]: H[K] };
+
 /** One matcher entry for a tool event. */
 export interface HooksToolMatcherConfig {
   /** A tool-name pattern; the empty string matches every tool. */
@@ -286,11 +301,6 @@ function decodeHook(value: unknown, where: string): HooksConfigDecoded<HooksHook
   const timeout = readTimeout(record["timeout"], where);
   if (!timeout.ok) return timeout;
 
-  const optional = {
-    ...(timeout.value === undefined ? {} : { timeout: timeout.value }),
-    ...(quiet.value === undefined ? {} : { quiet: quiet.value }),
-  };
-
   const type = record["type"];
 
   if (type === "command") {
@@ -298,7 +308,10 @@ function decodeHook(value: unknown, where: string): HooksConfigDecoded<HooksHook
     if (typeof command !== "string" || command === "") {
       return { ok: false, field: `${where}.command` };
     }
-    return { ok: true, value: { type: "command", command, ...optional } };
+    const hook: MutableHook<HooksCommandHookConfig> = { type: "command", command };
+    if (timeout.value !== undefined) hook.timeout = timeout.value;
+    if (quiet.value !== undefined) hook.quiet = quiet.value;
+    return { ok: true, value: hook };
   }
 
   if (type === "prompt") {
@@ -310,15 +323,11 @@ function decodeHook(value: unknown, where: string): HooksConfigDecoded<HooksHook
     if (model !== undefined && typeof model !== "string") {
       return { ok: false, field: `${where}.model` };
     }
-    return {
-      ok: true,
-      value: {
-        type: "prompt",
-        prompt,
-        ...(model === undefined ? {} : { model }),
-        ...optional,
-      },
-    };
+    const hook: MutableHook<HooksPromptHookConfig> = { type: "prompt", prompt };
+    if (model !== undefined) hook.model = model;
+    if (timeout.value !== undefined) hook.timeout = timeout.value;
+    if (quiet.value !== undefined) hook.quiet = quiet.value;
+    return { ok: true, value: hook };
   }
 
   return { ok: false, field: `${where}.type` };
