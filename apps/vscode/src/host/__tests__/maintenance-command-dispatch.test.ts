@@ -89,6 +89,7 @@ function dispatcherOf(options: {
   readonly confirm?: MaintenanceNativeConfirm;
   readonly refresh?: () => void;
   readonly log?: MaintenanceCommandDispatchDeps["log"];
+  readonly workflows?: MaintenanceCommandDispatchDeps["workflows"];
 }): MaintenanceCommandDispatch {
   return createMaintenanceCommandDispatch({
     source: options.child.source,
@@ -97,6 +98,7 @@ function dispatcherOf(options: {
     ...(options.confirm === undefined ? {} : { confirm: options.confirm }),
     ...(options.refresh === undefined ? {} : { refresh: options.refresh }),
     ...(options.log === undefined ? {} : { log: options.log }),
+    ...(options.workflows === undefined ? {} : { workflows: options.workflows }),
   });
 }
 
@@ -117,6 +119,7 @@ describe("maintenanceCommandOfPath", () => {
     expect(maintenanceCommandOfPath("recompile")).toBe("recompile");
     expect(maintenanceCommandOfPath("maintenance bg")).toBe("bg");
     expect(maintenanceCommandOfPath("maintenance sessions")).toBe("sessions");
+    expect(maintenanceCommandOfPath("maintenance workflows")).toBe("workflows");
     expect(maintenanceCommandOfPath("help")).toBeNull();
     expect(maintenanceCommandOfPath("reflect ")).toBeNull();
   });
@@ -128,6 +131,7 @@ describe("maintenanceCommandOfPath", () => {
       "recompile",
       "maintenance bg",
       "maintenance sessions",
+      "maintenance workflows",
     ]);
   });
 });
@@ -139,7 +143,84 @@ describe("createMaintenanceCommandDispatch", () => {
     expect(dispatch.handles("doctor")).toBe(true);
     expect(dispatch.handles("reflect")).toBe(true);
     expect(dispatch.handles("recompile")).toBe(true);
+    expect(dispatch.handles("maintenance workflows")).toBe(true);
     expect(dispatch.handles("help")).toBe(false);
+  });
+
+  it("runs the workflow view for the pair the panel verified, reading no slash command", async () => {
+    const child = childOf();
+    const scopes: { readonly agentId: string; readonly conversationId: string }[] = [];
+    const dispatch = dispatcherOf({
+      child,
+      workflows: {
+        read: {
+          read: async (scope) => {
+            scopes.push(scope);
+
+            return {
+              ok: true,
+              value: {
+                retentionMs: 300_000,
+                runs: [
+                  {
+                    taskId: "workflow_1",
+                    name: "Review the diff",
+                    description: "read the changed files",
+                    status: "completed",
+                    startedAtMs: 1_700_000_000_000,
+                    finishedAtMs: 1_700_000_300_000,
+                    durationMs: 300_000,
+                    agentsTotal: 1,
+                    agentsDone: 1,
+                    agentsFailed: 0,
+                    agentsRunning: 0,
+                    totalTokens: 7,
+                    error: null,
+                    phases: [
+                      { title: "Analyse", agents: [{ label: scope.agentId, status: "done" }] },
+                    ],
+                  },
+                ],
+              },
+            };
+          },
+        },
+        currentGeneration: () => GENERATION,
+      },
+    });
+
+    const reply = await dispatch.run(SCOPE, "maintenance workflows", "");
+
+    expect(reply.ok).toBe(true);
+    // The read is scoped by the pair the panel channel verified, never by a pair
+    // a page can name.
+    expect(scopes).toEqual([SCOPE]);
+
+    if (reply.ok && reply.completion === "answered") {
+      const output = (reply.data as { readonly output: string }).output;
+
+      expect(output).toContain("1 workflow run for agent-ada/conv-1");
+      expect(output).toContain("[completed] Review the diff");
+      expect(output).toContain("  phases: Analyse (1/1)");
+    }
+
+    // The view is a read of the workflow family, not a slash command: nothing was
+    // sent to the child's command route.
+    expect(child.sent).toHaveLength(0);
+  });
+
+  it("refuses the workflow view when this shell has no workflow read", async () => {
+    const child = childOf();
+    const dispatch = dispatcherOf({ child });
+
+    const reply = await dispatch.run(SCOPE, "maintenance workflows", "");
+
+    expect(reply.ok).toBe(false);
+
+    if (!reply.ok) {
+      expect(reply.code).toBe("COMMAND_CAPABILITY_UNAVAILABLE");
+      expect(reply.detail).toContain("no workflow read");
+    }
   });
 
   it("answers an unknown path without touching the child", async () => {

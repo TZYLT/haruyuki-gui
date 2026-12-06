@@ -159,6 +159,11 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
         page: "settings",
         owner: "maintenance",
       },
+      // The workflow view is a read of the engine's retained runs: it prints the
+      // list the conversation footer already mounts, and the engine's workflow
+      // family offers no word that would act on a run. Its gate is `read` for
+      // that reason, in this shell and in the desktop one.
+      { action: "workflows", kind: "read", path: "maintenance workflows", owner: "maintenance" },
       // The local diagnostics export. It is its own owner because it writes a
       // file under this extension's storage and reveals that folder through the
       // editor's own command; the maintenance dispatcher runs engine slash

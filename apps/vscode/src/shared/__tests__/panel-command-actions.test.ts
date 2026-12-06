@@ -57,6 +57,7 @@ const PREVIOUS_WHITELIST = [
   "recompile",
   "maintenance bg",
   "maintenance sessions",
+  "maintenance workflows",
   "maintenance feedback",
   "session id",
   "messages history",

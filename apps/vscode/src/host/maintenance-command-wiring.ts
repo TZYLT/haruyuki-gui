@@ -51,6 +51,7 @@ import type {
   CommandReply,
   MaintenanceConversationState,
 } from "@haruyuki/core";
+import { createWorkflowExecutionsReader } from "@haruyuki/core";
 
 import {
   createMaintenanceCommandDispatch,
@@ -58,7 +59,10 @@ import {
   type MaintenanceCommandConfirmation,
   type MaintenanceCommandDispatch,
   type MaintenanceNativeConfirm,
+  type MaintenanceWorkflowsHostPorts,
 } from "./maintenance-command-dispatch.js";
+import { maintenanceWorkflowsCommandOfPath } from "./maintenance-command-workflows.js";
+import { createWorkflowExecutionsSend } from "./workflow-runs-read.js";
 import {
   describeEnding,
   maintenanceRecordsCommandOfPath,
@@ -554,12 +558,35 @@ export function createMaintenanceCommandWiring(
     ...(deps.log === undefined ? {} : { log: deps.log }),
   };
 
+  // The workflow receipt reads the engine's retained runs through the same
+  // shared read the conversation footer mounts, over this host's command route.
+  // Nothing here names the capability or builds a request: the read does, and
+  // this seam only hands it the live home at the moment it is asked. The
+  // generation is read after the answer rather than captured now, so a home move
+  // during the read is caught by the receipt instead of drawn as current.
+  const workflows: MaintenanceWorkflowsHostPorts = {
+    read: createWorkflowExecutionsReader({
+      send: createWorkflowExecutionsSend((call) => {
+        const connection = deps.source.connection();
+
+        return deps.source.invoke(connection.home, call);
+      }),
+    }),
+    currentGeneration: () => {
+      const live = liveConnectionOf(deps.source);
+
+      return live === null ? -1 : live.generation;
+    },
+    ...(deps.log === undefined ? {} : { log: deps.log }),
+  };
+
   const dispatch: MaintenanceCommandDispatch = createMaintenanceCommandDispatch({
     source: deps.source,
     commandsOf: (agentId) => readings.commandsOf(agentId),
     conversation: (agentId, conversationId) => readings.conversation(agentId, conversationId),
     ...(deps.confirm === undefined ? {} : { confirm: deps.confirm }),
     records,
+    workflows,
     ...(deps.refresh === undefined ? {} : { refresh: deps.refresh }),
     ...(deps.log === undefined ? {} : { log: deps.log }),
   });
@@ -591,10 +618,14 @@ export function createMaintenanceCommandWiring(
         };
       }
 
-      // The record paths read a device frame or open a page this shell already
-      // draws. The two readings below are the engine slash commands' gates, and
-      // asking for them here would only delay a command that never consults them.
-      if (maintenanceRecordsCommandOfPath(path) === null) {
+      // The record and workflow paths read a device frame, open a page this
+      // shell already draws, or print the shared workflow reading. The two
+      // readings below are the engine slash commands' gates, and asking for them
+      // here would only delay a command that never consults them.
+      if (
+        maintenanceRecordsCommandOfPath(path) === null &&
+        maintenanceWorkflowsCommandOfPath(path) === null
+      ) {
         try {
           await refresh({ agentId: scope.agentId, conversationId: scope.conversationId });
         } catch {

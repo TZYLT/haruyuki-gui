@@ -84,6 +84,11 @@ import {
   type MaintenanceRecordsName,
   type MaintenanceRecordsPorts,
 } from "./maintenance-records-command.js";
+import {
+  MAINTENANCE_WORKFLOWS_PATH,
+  runMaintenanceWorkflowsCommand,
+  type MaintenanceWorkflowsPorts,
+} from "./maintenance-command-workflows.js";
 
 /** Every canonical tree path this dispatcher carries, by verb. */
 export const MAINTENANCE_COMMAND_PATHS = Object.freeze({
@@ -92,13 +97,29 @@ export const MAINTENANCE_COMMAND_PATHS = Object.freeze({
   recompile: "recompile",
   bg: MAINTENANCE_RECORDS_PATHS.bg,
   sessions: MAINTENANCE_RECORDS_PATHS.sessions,
+  workflows: MAINTENANCE_WORKFLOWS_PATH,
 } as const);
 
 /** One verb this dispatcher carries. */
 export type MaintenanceCommandName = keyof typeof MAINTENANCE_COMMAND_PATHS;
 
-/** One verb the shared maintenance module runs; the record paths are its own. */
-export type SharedMaintenanceCommandName = Exclude<MaintenanceCommandName, MaintenanceRecordsName>;
+/**
+ * One verb the shared maintenance module runs.
+ *
+ * The record paths and the workflow receipt are the host's own: they read a
+ * device frame, open a page this shell draws, or print the shared workflow
+ * reading, and none of them is an engine slash command with a shared verb.
+ */
+export type SharedMaintenanceCommandName = Exclude<
+  MaintenanceCommandName,
+  MaintenanceRecordsName | "workflows"
+>;
+
+/** The ports the workflow receipt needs, minus the target the dispatcher stamps. */
+export type MaintenanceWorkflowsHostPorts = Omit<
+  MaintenanceWorkflowsPorts,
+  "agentId" | "conversationId" | "generation"
+>;
 
 /** The path-to-verb lookup, built once because every run checks it once. */
 const MAINTENANCE_COMMANDS_BY_PATH: ReadonlyMap<string, MaintenanceCommandName> = new Map(
@@ -181,6 +202,14 @@ export interface MaintenanceCommandDispatchDeps {
    * only the ports and not a target.
    */
   readonly records?: MaintenanceRecordsHostPorts | undefined;
+  /**
+   * The workflow receipt's ports.
+   *
+   * The shared workflow read is the one the conversation footer mounts; this
+   * dispatcher stamps it with the pair and the generation it verified, so the
+   * caller supplies only the read and its late-answer guard.
+   */
+  readonly workflows?: MaintenanceWorkflowsHostPorts | undefined;
   /**
    * Called after a command the engine answered, so a surface that draws the
    * conversation can re-read. It never fabricates a message: doctor's answer is
@@ -457,6 +486,29 @@ export function createMaintenanceCommandDispatch(
         };
 
         return await runMaintenanceRecordsCommand(name, ports, args);
+      }
+
+      // The workflow view is the host's too, and it is a read: the shared read
+      // answers the engine's retained runs for the pair this run stamped. It adds
+      // no verb the engine does not implement, and it offers no word that would
+      // start, stop or delete a run.
+      if (name === "workflows") {
+        const workflows = deps.workflows;
+
+        if (workflows === undefined) {
+          return unavailable(
+            "this shell has no workflow read, so the workflow runs were not read.",
+          );
+        }
+
+        const ports: MaintenanceWorkflowsPorts = {
+          ...workflows,
+          agentId: target.agentId,
+          conversationId: target.conversationId,
+          generation: live.generation,
+        };
+
+        return await runMaintenanceWorkflowsCommand(ports, args);
       }
 
       if (name === "recompile") {

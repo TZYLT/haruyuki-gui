@@ -217,13 +217,80 @@ describe("createMaintenanceCommandWiring", () => {
     expect(source).toBeDefined();
   });
 
-  it("handles the three canonical paths only", () => {
+  it("handles the four canonical paths only", () => {
     const { wiring } = wiringOf();
 
     expect(wiring.handles("doctor")).toBe(true);
     expect(wiring.handles("reflect")).toBe(true);
     expect(wiring.handles("recompile")).toBe(true);
+    expect(wiring.handles("maintenance workflows")).toBe(true);
     expect(wiring.handles("help")).toBe(false);
+
+    wiring.dispose();
+  });
+
+  it("prints the workflow receipt from the one shared read, over the live home", async () => {
+    const { wiring, child } = wiringOf(
+      childOf({
+        answer: {
+          ok: true,
+          completion: "answered",
+          data: {
+            success: true,
+            retention_ms: 300_000,
+            runs: [
+              {
+                task_id: "workflow_1",
+                name: "Review the diff",
+                description: "read the changed files and report",
+                status: "completed",
+                started_at_ms: 1_700_000_000_000,
+                finished_at_ms: 1_700_000_300_000,
+                duration_ms: 300_000,
+                agents_total: 1,
+                agents_done: 1,
+                agents_failed: 0,
+                agents_running: 0,
+                total_tokens: 7,
+                execution_dir: "/tmp/executions/1",
+                output_file: "/tmp/executions/1/output.md",
+                error: null,
+                phases: [
+                  {
+                    title: "Analyse",
+                    agents: [{ call_index: 0, label: "reader", status: "done" }],
+                  },
+                ],
+                logs: [],
+              },
+            ],
+          },
+        },
+      }),
+    );
+
+    const reply = await run(wiring, "maintenance workflows", "");
+
+    expect(reply.ok).toBe(true);
+
+    if (reply.ok && reply.completion === "answered") {
+      const output = (reply.data as { readonly output: string }).output;
+
+      expect(output).toBe(
+        [
+          "1 workflow run for agent-ada/conv-1",
+          "- [completed] Review the diff: started 2023-11-14T22:13:20.000Z, finished 2023-11-14T22:18:20.000Z, 7 tokens",
+          "  phases: Analyse (1/1)",
+          "finished runs are kept for 5 minutes after they finish",
+        ].join("\n"),
+      );
+    }
+
+    // The view takes no readings from the child's selectors: it is not a slash
+    // command, so nothing was asked of the supported-command or guard stores.
+    expect(child.sent).toHaveLength(0);
+    expect(child.invocations).toHaveLength(1);
+    expect(child.invocations[0]?.home).toBe(HOME);
 
     wiring.dispose();
   });
