@@ -68,3 +68,44 @@ export function TopicDivider({ title }: TopicDividerProps): ReactElement {
     </p>
   );
 }
+
+/** Props of {@link TopicCurrent}. */
+export interface TopicCurrentProps {
+  /**
+   * The name the engine gave the topic that begins where this turn begins.
+   *
+   * Passed through unchanged, for the same reason {@link TopicDivider} does:
+   * which titles are worth drawing is the placement rule's decision.
+   */
+  readonly title: string;
+}
+
+/**
+ * Draw the topic that has begun and has not been closed.
+ *
+ * Why this is not a divider
+ *   A divider says a topic ended: the engine has indexed a following block, and
+ *   the line sits above the turn that begins it. A topic a reader has just marked
+ *   has no following block -- the conversation has produced nothing since -- so
+ *   drawing a divider for it would claim an end that has not happened, and drawing
+ *   nothing at all (what the page did before) hid a write the engine had accepted.
+ *   This mark says only what is true: the topic is current, and where it begins.
+ *
+ * Why the copy carries no past tense
+ *   "Current topic" describes an opening, not a closing. Any wording about
+ *   finishing would be a claim about a boundary the engine has not placed.
+ *
+ * @param props the name the engine gave the topic that begins here
+ * @returns the current-topic line
+ */
+export function TopicCurrent({ title }: TopicCurrentProps): ReactElement {
+  ensureTopicStyles();
+
+  const t = useT();
+
+  return (
+    <p className="hz-topic-current" data-testid="topic-current" data-topic-state="open">
+      {t("component.message.topicCurrentTitle", { title })}
+    </p>
+  );
+}

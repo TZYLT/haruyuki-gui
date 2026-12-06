@@ -38,9 +38,15 @@ export const TOPIC_STYLE_ELEMENT_ID = "haruyuki-ui-page-topic";
 /**
  * The divider's rules.
  *
- * One class and one rule: the mark has no states -- it is not collapsible, not
- * pending and not treated by outcome -- so a selector on a data attribute would
- * describe a second state that cannot occur.
+ * Two marks, two classes. `.hz-topic-divider` names a topic that ended and is
+ * drawn as a full-width rule above the turn that begins the next one.
+ * `.hz-topic-current` names the topic that is still open: it carries a leading
+ * rule instead of a full-width one, so the two are told apart by shape as well as
+ * by label -- a reader who has just marked a topic must not mistake the opening
+ * mark for the closing one.
+ *
+ * Neither has a state attribute worth styling on: the divider is not collapsible
+ * or pending, and the current mark exists in exactly one state.
  */
 export const TOPIC_CSS = `
 .hz-topic-divider {
@@ -51,6 +57,23 @@ export const TOPIC_CSS = `
   padding-block-start: var(--ui-space-2);
   padding-block-end: var(--ui-space-2);
   border-block-start: 1px solid var(--ui-color-neutral-3);
+  color: var(--ui-color-neutral-2);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-1);
+  font-weight: var(--ui-font-weight-2);
+  line-height: var(--ui-font-lineHeight-2);
+  overflow-wrap: anywhere;
+}
+
+.hz-topic-current {
+  display: block;
+  box-sizing: border-box;
+  min-width: var(--ui-space-0);
+  margin: var(--ui-space-0);
+  padding-block-start: var(--ui-space-2);
+  padding-block-end: var(--ui-space-2);
+  border-inline-start: 2px solid var(--ui-color-neutral-3);
+  padding-inline-start: var(--ui-space-2);
   color: var(--ui-color-neutral-2);
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-1);

@@ -40,6 +40,7 @@ export const component = {
   "component.message.approvalConfirm": "确定",
   "component.message.approvalCancel": "取消",
   "component.message.topicDividerTitle": "话题：{title}",
+  "component.message.topicCurrentTitle": "当前话题：{title}",
   "component.message.subagentAnchor": "已委派 → {total} 个子任务 · {running} 个运行中",
   "component.message.subagentAnchorIdle": "已委派 → {total} 个子任务 · 全部结束",
   "component.transcript.title": "子任务记录",

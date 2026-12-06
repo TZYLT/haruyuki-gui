@@ -23,8 +23,8 @@
 /** Identifies the topic page in diagnostics. */
 export const TOPIC_LAYER = "page/topic" as const;
 
-export { TopicDivider } from "./divider.js";
-export type { TopicDividerProps } from "./divider.js";
+export { TopicCurrent, TopicDivider } from "./divider.js";
+export type { TopicCurrentProps, TopicDividerProps } from "./divider.js";
 
 export { ensureTopicStyles, TOPIC_CSS, TOPIC_STYLE_ELEMENT_ID } from "./styles.js";
 

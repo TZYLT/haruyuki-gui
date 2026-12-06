@@ -631,11 +631,10 @@ function ConversationPage(props: ConversationPageProps) {
 
   // The topic dividers this page can honestly draw. `dividersFor` pairs each
   // named block with the group it ends at; a boundary whose message is not on
-  // this page is skipped there rather than clamped to an edge here.
-  //
-  // Both halves are computed from `live.blocks`, so a divider moves with the
-  // content instead of being pinned to an index. No memo: the grouped list is
-  // rebuilt on every render anyway, and a memo keyed on it would never hit.
+  // this page is skipped there rather than clamped to an edge here. Both halves
+  // come from `live.blocks`, so a divider moves with the content rather than
+  // being pinned to an index. No memo: the grouped list is rebuilt on every
+  // render anyway, and a memo keyed on it would never hit.
   const topicDividers =
     topicBoundaries === undefined ? [] : dividersFor(topicBoundaries, groupByMessage(live.blocks));
   const dividerBefore = new Map(
@@ -755,6 +754,7 @@ function ConversationPage(props: ConversationPageProps) {
     hasMore: feed.hasMore,
     blocks: live.blocks,
     dividerBefore,
+    ...(topicBoundaries === undefined ? {} : { topicBoundaries }),
     compactionCuts,
     expandedMessageIds: expandedMessages,
     onToggleExpanded,

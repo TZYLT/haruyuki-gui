@@ -50,6 +50,7 @@ export const component = {
   "component.message.approvalConfirm": "Confirm",
   "component.message.approvalCancel": "Cancel",
   "component.message.topicDividerTitle": "Topic: {title}",
+  "component.message.topicCurrentTitle": "Current topic: {title}",
   "component.message.subagentAnchor": "Delegated → {total} subagent runs · {running} running",
   "component.message.subagentAnchorIdle": "Delegated → {total} subagent runs · all finished",
   "component.transcript.title": "Subagent transcript",

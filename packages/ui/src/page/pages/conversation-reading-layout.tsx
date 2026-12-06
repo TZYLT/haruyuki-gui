@@ -64,12 +64,12 @@ import { Button, EmptyState, ErrorState, Skeleton } from "../../components/index
 import { useT } from "../../i18n/index.js";
 import type { ConversationFeedValue } from "../conversation-feed.js";
 import { CompactionBoundary } from "../message/compaction-boundary.js";
-import { groupByMessage } from "../message/grouping.js";
+import { currentTopicFor, groupByMessage, type TopicBoundary } from "../message/grouping.js";
 import { MessageBlockList } from "../message/index.js";
 import type { ExpandedMessageIds } from "../message/index.js";
 import { createDomSelectionPort, useSelectionAnchor } from "../message/use-selection-anchor.js";
 import { SubagentAnchor } from "../subagent/index.js";
-import { TopicDivider } from "../topic/index.js";
+import { TopicCurrent, TopicDivider } from "../topic/index.js";
 
 // The reading column's measure and the turn stack. The scroll policy, the
 // alignment and the floating control stay inline above: they are this pane's own
@@ -186,6 +186,18 @@ export interface ConversationReadingPaneProps {
    * the page keeps between an empty list and a missing one.
    */
   readonly dividerBefore?: ReadonlyMap<string, string> | undefined;
+  /**
+   * The engine's whole topic index, when the host named one.
+   *
+   * The pane keeps the index rather than a precomputed open topic because it is
+   * already the place that groups the blocks: pairing a block with its successor
+   * (a divider) and noticing the newest block has no successor (the open topic)
+   * are two readings of the same array, and splitting them across layers would
+   * make one of them re-group the page.
+   *
+   * Absent means the host has not said, which draws no mark.
+   */
+  readonly topicBoundaries?: readonly TopicBoundary[] | undefined;
   /** The message ids where a compaction folded the history. */
   readonly compactionCuts?: ReadonlySet<string> | undefined;
   /** The long answers this pane has opened. */
@@ -327,6 +339,8 @@ function messageTurns(
   content: RefObject<HTMLDivElement | null>,
 ): ReactElement {
   const groups = groupByMessage(props.blocks);
+  const openTopic =
+    props.topicBoundaries === undefined ? null : currentTopicFor(props.topicBoundaries, groups);
 
   // Nothing to group and nothing to mark: the list is drawn empty rather than
   // omitted, so a pane that has finished reading and holds no blocks keeps the
@@ -348,6 +362,7 @@ function messageTurns(
         const role = group.blocks[0]?.role ?? "assistant";
         const title =
           props.dividerBefore === undefined ? undefined : props.dividerBefore.get(group.messageId);
+        const openTitle = openTopic?.atMessageId === group.messageId ? openTopic.title : undefined;
 
         return (
           <div
@@ -367,6 +382,7 @@ function messageTurns(
                 boundary inside that. */}
             {props.compactionCuts?.has(group.messageId) === true ? <CompactionBoundary /> : null}
             {title === undefined ? null : <TopicDivider title={title} />}
+            {openTitle === undefined ? null : <TopicCurrent title={openTitle} />}
             <MessageBlockList
               blocks={group.blocks}
               expandedMessageIds={props.expandedMessageIds}

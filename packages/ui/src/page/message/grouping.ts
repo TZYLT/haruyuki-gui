@@ -103,15 +103,38 @@ export interface GroupDivider {
   /** The topic that ends where this group starts. */
   readonly title: string;
 } /**
- * Decide which group each named topic ends at.
+ * A named topic the engine accepted that no following block has closed yet.
+ *
+ * This is what a mark looks like the moment it succeeds: the engine has recorded
+ * the anchor, and the conversation has produced nothing after it, so there is no
+ * boundary for a divider to sit above. The topic has begun and is still open.
+ */
+export interface CurrentTopic {
+  /** The group the topic begins at: the anchor the engine confirmed. */
+  readonly atMessageId: string;
+  /** The topic's title. */
+  readonly title: string;
+}
+
+/**
+ * Decide which group each named topic ends at, and which topic is still open.
  *
  * Walks the engine's blocks in order and pairs each named block with the *next*
- * block's boundary. A named block with no following block ends the loaded page,
- * so its divider has no group to sit above and is skipped.
+ * block's boundary. A named block with no following block ends the loaded page:
+ * its divider has no group to sit above, so it is skipped **as a divider** -- but
+ * it is not nothing. That block is the topic the engine accepted most recently,
+ * which is the ordinary state right after a successful mark, so it is reported
+ * as the open topic instead.
+ *
+ * The two answers stay separate on purpose. A divider says "a topic ended here";
+ * reporting the open topic as a divider would claim the engine closed a topic it
+ * has only opened, and moving the end boundary back to the topic's own start
+ * would draw a line above a turn that has not finished.
  *
  * @param blocks the engine's blocks, oldest first, as `topic_list` returned them
  * @param groups the page's groups, oldest first
- * @returns one divider per named topic whose end is on this page
+ * @returns one divider per named topic whose end is on this page, and the topic
+ *          that is still open when the newest one names itself and has no next
  */
 export function dividersFor(
   blocks: readonly TopicBoundary[],
@@ -162,6 +185,52 @@ export function dividersFor(
   }
 
   return dividers;
+}
+
+/**
+ * The topic that is still open at the end of the loaded page, if there is one.
+ *
+ * The newest block names a topic and nothing follows it: the conversation has
+ * produced nothing since the marker was placed, which is exactly the state a
+ * successful mark leaves behind. Its anchor is where the topic begins.
+ *
+ * Why the anchor and not the boundary
+ *   The block's `boundaryMessageId` is where its own content starts and the
+ *   anchor is where the reader placed the marker; when both are present the page
+ *   already treats the anchor as the honest position. Falling back to the
+ *   boundary keeps a topic visible for a marker whose anchor is not on this page.
+ *
+ * Why this is not a divider
+ *   A divider means the engine closed a topic. This one has only been opened, so
+ *   it is reported separately and drawn as a different thing.
+ *
+ * @param blocks the engine's blocks, oldest first, as `topic_list` returned them
+ * @param groups the page's groups, oldest first
+ * @returns the open topic, or `null` when the newest block is unnamed or closed
+ */
+export function currentTopicFor(
+  blocks: readonly TopicBoundary[],
+  groups: readonly MessageGroup[],
+): CurrentTopic | null {
+  const last = blocks[blocks.length - 1];
+
+  if (last === undefined) return null;
+
+  const title = last.title?.trim() ?? "";
+
+  // An unnamed newest block names no topic; the trailing block is the
+  // conversation's own edge rather than a topic somebody marked.
+  if (title.length === 0) return null;
+
+  const onPage = new Set(groups.map((group) => group.messageId));
+  const anchored = typeof last.anchorMessageId === "string" ? last.anchorMessageId : null;
+  const at = anchored !== null && onPage.has(anchored) ? anchored : last.boundaryMessageId;
+
+  // Not on this page: the topic begins somewhere the reader cannot see, which is
+  // a divider's problem rather than a current-topic one.
+  if (!onPage.has(at)) return null;
+
+  return { atMessageId: at, title };
 }
 
 /**
