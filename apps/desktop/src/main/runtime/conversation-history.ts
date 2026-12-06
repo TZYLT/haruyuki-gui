@@ -137,11 +137,18 @@ export function readHistoryRequest(raw: unknown): ConversationHistoryRequest | n
 
   if (limit !== undefined && !isPageLimit(limit)) return null;
 
+  const includeReminders = raw["includeReminders"];
+
+  // A flag that is not a boolean is not "off": reading it as off would hide a
+  // page the caller asked to see, so the request is refused instead.
+  if (includeReminders !== undefined && typeof includeReminders !== "boolean") return null;
+
   return {
     agentId,
     conversationId,
     ...(before === undefined ? {} : { before }),
     ...(limit === undefined ? {} : { limit }),
+    ...(includeReminders === undefined ? {} : { includeReminders }),
   };
 }
 
@@ -187,13 +194,26 @@ export async function readConversationHistoryPage(
   if (reply.completion !== "answered") return refused("the engine sent no message page");
 
   try {
-    const page = mapMessageListPage(reply.data);
+    const page = mapMessageListPage(
+      reply.data,
+      request.includeReminders === true ? { includeReminders: true } : {},
+    );
 
     return {
       blocks: page.blocks,
       hasMore: page.hasMore,
       cursor: page.cursor,
       error: null,
+      // Only the opt-in reply carries a reading. A request that did not ask keeps
+      // the shape it always had, so a renderer reading it sees nothing new.
+      ...(page.reminders === undefined
+        ? {}
+        : {
+            reminders: page.reminders.map((reminder) => ({
+              messageId: reminder.messageId,
+              text: reminder.text,
+            })),
+          }),
     };
   } catch (error) {
     return refused(messageOf(error, "the message page could not be read"));

@@ -43,6 +43,7 @@ import {
   type MementoLike,
   type SystemReminderPreferenceHost,
 } from "./system-reminder-preference.js";
+import { bindSystemReminderPreference } from "./conversation-reminders.js";
 
 /** The canonical path the shared command tree declares under `/config`. */
 export const SYSTEM_REMINDER_COMMAND_PATH = "config system-reminders";
@@ -178,6 +179,12 @@ export function createSystemReminderCommandDispatch(
   deps: SystemReminderCommandDispatchDeps,
 ): SystemReminderCommandDispatch {
   const host: SystemReminderPreferenceHost = createSystemReminderPreferenceHost(deps.state);
+
+  // The panel's conversation link reads the same stored switch through this
+  // binding: a reminder block is drawn in a document only when the reader turned
+  // it on, and the link never asks for the text while the switch is off. The
+  // binding happens here because this module is the one that owns the switch.
+  bindSystemReminderPreference(host);
 
   /** @param code the diagnostic code @param detail optional structured fields */
   function report(code: string, detail?: Record<string, unknown>): void {

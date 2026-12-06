@@ -59,6 +59,7 @@ import {
   type ConversationRevealMessage,
 } from "../shared/conversation-reveal-messages.js";
 import { webviewApi } from "./bridge.js";
+import { withConversationSystemReminders } from "./conversation-reminders.js";
 import { withConversationWorkflowRuns } from "./conversation-workflow-runs.js";
 
 /** The attribute the shared reading layout puts on one message's turn. */
@@ -353,7 +354,7 @@ export function ConversationReveal({ pair }: ConversationRevealProps): ReactElem
  * @returns the definition whose component is the panel's conversation host
  */
 export function withConversationRevealHost(shared: PageDefinition): PageDefinition {
-  const Hosted = withConversationWorkflowRuns(shared);
+  const Hosted = withConversationSystemReminders(withConversationWorkflowRuns(shared));
   const Body = Hosted.component;
 
   function ConversationRevealPage(props: PageProps): ReactElement {

@@ -2,10 +2,17 @@
  * The conversation feed's half of the panel channel.
  *
  * The channel already carries several message families (frames, command replies,
- * status, the display preference), and this module adds two more rather than a
+ * status, the display preference), and this module adds three more rather than a
  * second channel: a webview has exactly one inbound edge and one outbound handle,
- * and a parallel wire would be a second handshake to keep in step. The two new
- * kinds are the identity the panel should show and one page of history.
+ * and a parallel wire would be a second handshake to keep in step. The three new
+ * kinds are the identity the panel should show, one page of history, and the
+ * reminders of the conversation it is showing.
+ *
+ * Why the reminder reading is answered here
+ *   It is one more question about the same binding: the feed is the link's own, the
+ *   switch is the shell's stored display preference, and both are already in reach
+ *   of this module. A separate family would need the same feed and the same switch
+ *   passed to it a second time.
  *
  * Why the identity is published from two places
  *   A resolution can settle while the document is listening (the first run: the
@@ -25,6 +32,13 @@
 
 import type { ConversationFeed, ConversationHistoryReply } from "./conversation-feed.js";
 import {
+  conversationRemindersAnswer,
+  conversationRemindersDisabled,
+  readConversationRemindersRequest,
+  systemRemindersShown,
+  type ConversationRemindersPublished,
+} from "./conversation-reminders.js";
+import {
   conversationHistoryRequestOf,
   conversationIdentityMessage,
   type ConversationHistoryPublished,
@@ -34,7 +48,7 @@ import {
 
 /** One message this family posts into the panel. */
 export type ConversationChannelMessage =
-  ConversationIdentityPublished | ConversationHistoryPublished;
+  ConversationIdentityPublished | ConversationHistoryPublished | ConversationRemindersPublished;
 
 /** What the composition root needs from one document's channel. */
 export interface ConversationChannel {
@@ -127,12 +141,59 @@ export function createConversationChannel(options: {
     deliver({ kind: "conversation.history", requestId, ...reply });
   }
 
+  /**
+   * Read the newest page's reminders and answer the id that asked for them.
+   *
+   * The stored switch is read first: when it is off nothing is fetched, and the
+   * answer says so -- which is what lets the document tell "the reader has this
+   * off" from "this turn carried no reminder". The pair is the binding at the
+   * moment of the request; the feed itself refuses a read whose binding moved
+   * before the answer landed, and the document drops any answer that names
+   * another pair.
+   *
+   * @param requestId the document's correlation id
+   */
+  async function answerReminders(requestId: string): Promise<void> {
+    const pair = options.feed.identity;
+
+    if (!systemRemindersShown()) {
+      deliver(conversationRemindersDisabled(requestId, pair));
+
+      return;
+    }
+
+    let reply: ConversationHistoryReply;
+
+    try {
+      reply = await options.feed.history(null, null, { includeReminders: true });
+    } catch (error) {
+      // The feed promises a failure arm rather than a rejection; if that ever
+      // regresses, the document still gets an answer instead of a request that
+      // never settles.
+      reply = {
+        blocks: [],
+        hasMore: false,
+        cursor: null,
+        error: error instanceof Error ? error.message : "the reminders could not be read",
+      };
+    }
+
+    deliver(conversationRemindersAnswer(requestId, pair, reply));
+  }
+
   function receive(raw: unknown): void {
     if (disposed) return;
 
     const reading = conversationHistoryRequestOf(raw);
 
-    if (reading === null) return;
+    if (reading === null) {
+      // Not a history request. The reminder question is the other family this
+      // channel answers; every other message is somebody else's and is ignored,
+      // because guessing at another module's kind is how two readers disagree.
+      receiveReminders(raw);
+
+      return;
+    }
 
     if (reading.kind === "refused") {
       log("PANEL_CONVERSATION_HISTORY_REFUSED", { reason: reading.reason });
@@ -152,6 +213,14 @@ export function createConversationChannel(options: {
     }
 
     void answer(reading.requestId, reading.before, reading.conversationId);
+  }
+
+  function receiveReminders(raw: unknown): void {
+    const request = readConversationRemindersRequest(raw);
+
+    if (request === null) return;
+
+    void answerReminders(request.requestId);
   }
 
   // A settlement that lands while this document is listening is posted at once;

@@ -85,6 +85,41 @@ export interface ConversationHistoryReply {
   readonly cursor: string | null;
   /** Why the page could not be read, or `null` when it could. */
   readonly error: string | null;
+  /**
+   * The page's reminders, only when the read asked for them.
+   *
+   * Absent is "this read did not look", which is every request the page's own feed
+   * makes: a reminder is the agent's context and the blocks never hold one. A read
+   * that opted in gains this beside the blocks, and an empty array is its other
+   * answer -- the page was read and carried none.
+   */
+  readonly reminders?: readonly ConversationReminderReading[];
+}
+
+/**
+ * One reminder, anchored to the message that carried it.
+ *
+ * The blocks cannot produce it: the text was cleaned out of them before they were
+ * built. `messageId` is the id that message's blocks carry, so a surface can put
+ * the reminder beside its turn rather than at the end of the conversation.
+ */
+export interface ConversationReminderReading {
+  /** The message the reminder arrived in. */
+  readonly messageId: string;
+  /** The reminder's text, trimmed and decoded once; never the markers. */
+  readonly text: string;
+}
+
+/** What one history read may additionally ask for. */
+export interface ConversationHistoryReadOptions {
+  /**
+   * Read the page's reminders as well.
+   *
+   * Off by default. The blocks are the same whatever this says: turning it on adds
+   * {@link ConversationHistoryReply.reminders} beside them and never puts a
+   * reminder into a block.
+   */
+  readonly includeReminders?: boolean;
 }
 
 /** One command, as this host issues it. The pipe answers failures as values. */
@@ -142,9 +177,14 @@ export interface ConversationFeed {
    *   cannot be read -- showing the reader the conversation they were already
    *   reading and calling it the subagent's would be a quieter lie than an
    *   error, and the two are indistinguishable on screen.
+   * @param options what the read additionally wants; blocks alone by default
    * @returns the page, or a refusal carrying the reason
    */
-  history(before: string | null, conversationId?: string | null): Promise<ConversationHistoryReply>;
+  history(
+    before: string | null,
+    conversationId?: string | null,
+    options?: ConversationHistoryReadOptions,
+  ): Promise<ConversationHistoryReply>;
 
   /**
    * Observe settlements.
@@ -286,6 +326,7 @@ export function createConversationFeed(options: {
   async function history(
     before: string | null,
     conversationId: string | null = null,
+    readOptions: ConversationHistoryReadOptions = {},
   ): Promise<ConversationHistoryReply> {
     if (!settled) return refused("the conversation is not known yet");
 
@@ -331,7 +372,10 @@ export function createConversationFeed(options: {
     if (reply.completion !== "answered") return refused("the engine sent no message page");
 
     try {
-      const page = mapMessageListPage(reply.data);
+      const page = mapMessageListPage(
+        reply.data,
+        readOptions.includeReminders === true ? { includeReminders: true } : {},
+      );
 
       // What the page is about to draw, by length rather than by text: a reader
       // seeing doubled words needs to know whether this process produced them or
@@ -344,7 +388,22 @@ export function createConversationFeed(options: {
         ),
       });
 
-      return { blocks: page.blocks, hasMore: page.hasMore, cursor: page.cursor, error: null };
+      return {
+        blocks: page.blocks,
+        hasMore: page.hasMore,
+        cursor: page.cursor,
+        error: null,
+        // Only the opt-in read gains a reading; a read that did not ask keeps the
+        // reply shape it always had.
+        ...(page.reminders === undefined
+          ? {}
+          : {
+              reminders: page.reminders.map((reminder) => ({
+                messageId: reminder.messageId,
+                text: reminder.text,
+              })),
+            }),
+      };
     } catch (error) {
       return refused(messageOf(error, "the message page could not be read"));
     }

@@ -228,3 +228,65 @@ describe("registerConversationHistoryIpc", () => {
     expect(() => dispose()).not.toThrow();
   });
 });
+
+/** One page whose older message carries one whole reminder, newest first like the wire. */
+const REMINDER_PAGE = {
+  messages: [
+    { id: "m2", message_type: "assistant_message", role: "assistant", content: "hi" },
+    {
+      id: "m1",
+      message_type: "user_message",
+      role: "user",
+      content: [{ type: "text", text: "<system-reminder>\ncontext\n</system-reminder>" }],
+    },
+  ],
+  has_more: false,
+  next_before: "m1",
+};
+
+describe("the reminder opt-in", () => {
+  it("accepts the flag and refuses a value that is not a boolean", () => {
+    expect(readHistoryRequest({ ...REQUEST, includeReminders: true })).toEqual({
+      ...REQUEST,
+      includeReminders: true,
+    });
+    expect(readHistoryRequest({ ...REQUEST, includeReminders: false })).toEqual({
+      ...REQUEST,
+      includeReminders: false,
+    });
+    expect(readHistoryRequest({ ...REQUEST, includeReminders: "yes" })).toBeNull();
+  });
+
+  it("returns the page's reminders only when the request asked for them", async () => {
+    const asked = await readConversationHistoryPage(
+      vi.fn(() => Promise.resolve(answered(REMINDER_PAGE))),
+      { ...REQUEST, includeReminders: true },
+    );
+
+    expect(asked.error).toBeNull();
+    expect(asked.reminders).toEqual([{ messageId: "m1", text: "context" }]);
+    // The reminder never comes back inside the blocks, even on this path.
+    expect(JSON.stringify(asked.blocks)).not.toContain("system-reminder");
+
+    const plain = await readConversationHistoryPage(
+      vi.fn(() => Promise.resolve(answered(REMINDER_PAGE))),
+      REQUEST,
+    );
+
+    expect("reminders" in plain).toBe(false);
+    expect(JSON.stringify(plain.blocks)).not.toContain("system-reminder");
+  });
+
+  it("still sends the same message.list request when the reminders are asked for", async () => {
+    const invoke = vi.fn(() => Promise.resolve(answered(REMINDER_PAGE)));
+
+    await readConversationHistoryPage(invoke, { ...REQUEST, includeReminders: true });
+
+    // The flag is a reading choice, not a wider request: the engine is asked for
+    // exactly the same page.
+    expect(bodyOf(invoke)).toEqual({
+      conversation_id: "conversation-1",
+      query: { agent_id: "agent-1", limit: HISTORY_PAGE_LIMIT, order: "desc" },
+    });
+  });
+});

@@ -37,6 +37,7 @@ import {
   consumeTransientConversationParams,
 } from "./stores.js";
 import { ConversationMessageReveal } from "./open-at-message.js";
+import { useConversationReminders } from "./conversation-reminders-reading.js";
 import { useConversationWorkflowRuns, type WorkflowRunsReading } from "./workflow-runs-reading.js";
 import type { WorkspaceConversationPair } from "./workspace-agent-layout.js";
 import {
@@ -64,6 +65,15 @@ type SharedPageProps = ComponentProps<typeof sharedConversationPage.component>;
 type SharedPageWithWorkflowProps = SharedPageProps & {
   readonly workflowRuns?: WorkflowRunsReading | null;
   readonly workflowRunsFailure?: string | null;
+  /**
+   * The reminders of the newest turn that carried any, when the reader's stored
+   * display preference said on.
+   *
+   * Structural rather than imported from the shared page's own prop type: the
+   * reading the wrapper hands over is its own, and the page's prop is checked at
+   * this call. Absent means the preference is off or no turn carried a reminder.
+   */
+  readonly reminders?: readonly { readonly text: string }[];
 };
 
 /**
@@ -133,6 +143,12 @@ function DesktopConversationPage(props: PageProps): ReactElement {
   // read travels as its stated sentence, never as an empty list.
   const workflow = useConversationWorkflowRuns(pair, props.instanceId);
 
+  // The reminder blocks for this pane. The reading is made for this pair and is
+  // dropped when the pair moves, so a pane that shifted cannot draw the previous
+  // conversation's context. It is absent unless the reader's stored preference is
+  // on, which is also when the text is fetched at all.
+  const reminders = useConversationReminders(pair);
+
   // The page's own effect answers a host request from its params (a preview the
   // context page asked for). The request is one-shot: once this page has run its
   // effect with it, the live document must stop carrying it, or a remount, an
@@ -193,6 +209,7 @@ function DesktopConversationPage(props: PageProps): ReactElement {
         {...shared}
         workflowRuns={workflow.reading}
         workflowRunsFailure={workflow.failure}
+        {...(reminders === undefined ? {} : { reminders })}
       />
     </div>
   );

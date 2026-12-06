@@ -109,6 +109,31 @@ export interface ConversationHistoryRequest {
   readonly before?: string;
   /** How many messages one page carries; absent uses the main process's page size. */
   readonly limit?: number;
+  /**
+   * Whether the page should also carry the engine's reminders.
+   *
+   * Absent is off, which is what every caller that only draws the conversation
+   * asks for: a reminder is the agent's context, and the page's blocks never hold
+   * one. A reader that turned the display preference on asks for them here, and
+   * the reply gains `reminders` beside its blocks. The flag never changes how many
+   * messages are read, so a page that opts in costs the same request.
+   */
+  readonly includeReminders?: boolean;
+}
+
+/**
+ * One reminder the page carried, as it crosses to the renderer.
+ *
+ * The blocks are display text and have already had their reminders cleaned out,
+ * so the text cannot be recovered from them: it travels as its own reading. The
+ * pair names the message the reminder arrived in, which is the same id that
+ * message's blocks carry, so a surface can show the reminder beside its turn.
+ */
+export interface ConversationReminderReading {
+  /** The message the reminder arrived in. */
+  readonly messageId: string;
+  /** The reminder's text, trimmed and decoded once; never the markers. */
+  readonly text: string;
 }
 
 /**
@@ -133,6 +158,15 @@ export interface ConversationHistoryReply {
   readonly cursor: string | null;
   /** Why no page could be read, or `null` when one was. */
   readonly error: string | null;
+  /**
+   * The page's reminders, only when the request asked for them.
+   *
+   * Absent is "this reply did not read them", which is the answer to every request
+   * that did not set `includeReminders`. An empty array is the opt-in's other
+   * answer: the page was read and carried none. A refusal carries no reading, so
+   * the field stays absent beside a non-null `error`.
+   */
+  readonly reminders?: readonly ConversationReminderReading[];
 }
 
 /**
