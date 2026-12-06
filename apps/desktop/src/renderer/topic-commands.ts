@@ -127,6 +127,15 @@ export interface TopicCommandSectionInput {
   readonly binding: TopicCommandBinding | null;
   /** The pane claim, read at press time: a re-bind replaces the token. */
   readonly claim: () => string | null;
+  /**
+   * Ask the page to re-read its topic index, once a mark has been accepted.
+   *
+   * Called only after the engine confirmed the marker and its read-back, never
+   * before: a refusal must not cost a read, and a refresh that raced the write
+   * would repaint the index from before the mark and make a successful mark look
+   * lost.
+   */
+  readonly onMarked?: () => void;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -812,6 +821,11 @@ export function buildTopicCommandSection(
     if (receipt === null) return { kind: "refused", reason: UNREADABLE_MARK };
 
     const readBack = await confirmMark(receipt.markerId, token);
+
+    // The write is stored and confirmed; the page's own index still predates it,
+    // so ask for a fresh read. This is what makes the new block exist for the
+    // page to draw, rather than the receipt being the only visible result.
+    input.onMarked?.();
 
     return {
       kind: "completed",

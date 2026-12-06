@@ -346,6 +346,11 @@ function ConversationFeedBoundary({
   // published table the transcript draws instead of opening a second one.
   const readSubagents = useCallback(() => subagents.get(), [subagents]);
 
+  // The window's topic index, re-read on demand. A successful `/topic mark` is a
+  // write to the engine's own index, and the page draws that index rather than its
+  // own copy, so the store has to be asked again for the new block to exist.
+  const refreshTopics = useCallback(() => topics.refresh(), [topics]);
+
   return (
     <ConversationFeedHost bridge={shellBridge ?? null} identity={ready ? resolved : undefined}>
       {/* Inside the feed, so both read the same resolved identity: a page whose
@@ -375,6 +380,7 @@ function ConversationFeedBoundary({
                   sessionCommands={sessionCommands}
                   supportedCommands={supportedCommands}
                   subagents={readSubagents}
+                  refreshTopics={refreshTopics}
                   focusToolset={focusToolset}
                 >
                   <DraftScopeSweep agentId={resolved?.agentId ?? null} />

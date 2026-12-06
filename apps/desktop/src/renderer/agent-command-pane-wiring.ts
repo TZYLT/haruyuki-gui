@@ -85,6 +85,16 @@ export interface PaneCommandInput {
    * no subagent command instead of drawing an invented list.
    */
   readonly subagents?: (conversationId: string) => readonly SubagentEntity[] | null;
+  /**
+   * Ask the window to re-read its topic index for one conversation.
+   *
+   * A mark is a write, and the page's blocks come from a separate read: without
+   * this the index the page draws would still be the one from before the mark, so
+   * a topic the engine accepted would have no block to appear in. Absent when the
+   * window has no topic store, in which case a mark still reports its own receipt
+   * and the page simply draws nothing new.
+   */
+  readonly refreshTopics?: (conversationId: string) => void;
   /** Open the settings page at its toolset control, when the window can navigate. */
   readonly focusToolset?: () => void;
   /**
@@ -313,6 +323,9 @@ export function buildPaneCommandTransports(
           bridge: input.bridge,
           binding: { agentId: input.agentId, conversationId: input.conversationId },
           claim: input.claim,
+          ...(input.refreshTopics === undefined
+            ? {}
+            : { onMarked: () => input.refreshTopics?.(input.conversationId ?? "") }),
         }),
     /**
      * The search word: one query, sent through the route the search page already

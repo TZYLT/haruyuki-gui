@@ -135,13 +135,13 @@ export interface ConversationTransportHostProps {
    * This pane's reading of the remote commands its runtime advertised.
    *
    * Absent is a real state: a window mounted outside its composition root has no
-   * such subscription, and the maintenance commands are then not wired at all --
-   * the page draws its own "not wired" sentence instead of running a command the
-   * window cannot prove the runtime advertised.
+   * such subscription, so the maintenance commands are not wired at all and the
+   * page draws its own "not wired" sentence.
    */
   readonly supportedCommands?: WorkspaceSupportedCommands | null;
-  /** The runtime's published subagent runs for one conversation, when read. */
+  /** The runtime's subagent runs; and the topic re-read a stored mark asks for. */
   readonly subagents?: PaneCommandInput["subagents"];
+  readonly refreshTopics?: PaneCommandInput["refreshTopics"];
   /** Open the settings page at its toolset control, when the window can. */
   readonly focusToolset?: () => void;
   /** The page subtree. */
@@ -929,6 +929,7 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
     modCommandView,
     sections: commandSections,
     ...(props.subagents === undefined ? {} : { subagents: props.subagents }),
+    ...(props.refreshTopics === undefined ? {} : { refreshTopics: props.refreshTopics }),
     ...(props.focusToolset === undefined ? {} : { focusToolset: props.focusToolset }),
     ...(agentDirectorySink === null ? {} : { onDirectory: agentDirectorySink }),
   });
@@ -938,8 +939,8 @@ export function ConversationTransportHost(props: ConversationTransportHostProps)
    *
    * With no scope yet the page keys its draft the way it always did; the main
    * process refuses to store an unscoped request, and the scope arrives with the
-   * first ready status. Once it does, the key names the home and the activation,
-   * so two homes' slots and a reloaded home's slots are three different things.
+   * first ready status. Once it does, the key names the home and activation, so
+   * two homes' slots and a reloaded home's slots are three different things.
    */
   const draftKeyOf = useMemo(
     () =>

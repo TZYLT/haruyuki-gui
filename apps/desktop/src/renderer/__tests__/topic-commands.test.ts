@@ -130,7 +130,11 @@ function sectionOf(
     readonly list?: unknown;
     readonly mark?: unknown;
   } = {},
-  options: { readonly claim?: string | null; readonly binding?: TopicCommandBinding | null } = {},
+  options: {
+    readonly claim?: string | null;
+    readonly binding?: TopicCommandBinding | null;
+    readonly onMarked?: () => void;
+  } = {},
 ): {
   readonly section: ReturnType<typeof buildTopicCommandSection>;
   readonly carried: Carried[];
@@ -155,6 +159,7 @@ function sectionOf(
     bridge: { invoke },
     binding: options.binding === undefined ? BINDING : options.binding,
     claim: () => (options.claim === undefined ? "claim-1" : options.claim),
+    ...(options.onMarked === undefined ? {} : { onMarked: options.onMarked }),
   });
 
   return { section, carried };
@@ -669,5 +674,59 @@ describe("reading one preview", () => {
     expect(topicShowViewOf(null)).toBeNull();
     expect(topicShowViewOf({ target: { markerNumber: 3 } })).toBeNull();
     expect(topicShowViewOf({ target: { markerNumber: 3 }, body: "", truncated: "no" })).toBeNull();
+  });
+});
+
+describe("the index the page draws is asked again after a mark", () => {
+  it("refreshes once the write and its read-back both succeeded", async () => {
+    const onMarked = vi.fn();
+    const { section } = sectionOf({}, { onMarked });
+
+    const result = await section?.run?.(TOPIC_COMMAND_PATHS.mark, "Release notes");
+
+    expect(result?.kind).toBe("completed");
+    expect(onMarked).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not refresh when the write was refused", async () => {
+    // A refusal wrote nothing, so a read would repaint the same index and cost a
+    // request for no new information.
+    const onMarked = vi.fn();
+    const { section } = sectionOf(
+      {
+        mark: {
+          ok: false,
+          code: "refused",
+          detail: "the engine said no",
+          engineText: "Hidden conversations do not accept topic markers.",
+        },
+      },
+      { onMarked },
+    );
+
+    const result = await section?.run?.(TOPIC_COMMAND_PATHS.mark, "Release notes");
+
+    expect(result?.kind).toBe("refused");
+    expect(onMarked).not.toHaveBeenCalled();
+  });
+
+  it("does not refresh when the title names nothing", async () => {
+    const onMarked = vi.fn();
+    const { section } = sectionOf({}, { onMarked });
+
+    const result = await section?.run?.(TOPIC_COMMAND_PATHS.mark, "   ");
+
+    expect(result?.kind).toBe("refused");
+    expect(onMarked).not.toHaveBeenCalled();
+  });
+
+  it("still reports the mark when no index is watched", async () => {
+    // A window without a topic store offers no refresh; the mark's own receipt is
+    // still true, and this must not become a refusal for want of a sink.
+    const { section } = sectionOf();
+
+    const result = await section?.run?.(TOPIC_COMMAND_PATHS.mark, "Release notes");
+
+    expect(result?.kind).toBe("completed");
   });
 });
