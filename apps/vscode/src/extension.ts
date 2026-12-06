@@ -32,6 +32,7 @@ import {
 } from "./host/agent-command-assembly.js";
 import type { AgentCommandConfirmation } from "./host/agent-command-dispatch.js";
 import { installVSCodeAutostart } from "./host/autostart-wiring.js";
+import { createConfigCommandOwners } from "./host/config-command-owners.js";
 import { createController, type ControllerEditor } from "./host/controller.js";
 import { createConversationTree } from "./host/conversation-tree.js";
 import { registerDomainCommands } from "./host/domain-commands.js";
@@ -61,7 +62,6 @@ import { createPanelActionEditor } from "./host/panel-action-editor.js";
 import { createScheduleCommandOwner } from "./host/schedule-command-dispatch.js";
 import { createSearchCommand } from "./host/search-command.js";
 import { createStatusBar, type StatusBar } from "./host/status.js";
-import { createSystemReminderCommandOwner } from "./host/system-reminder-command.js";
 import { createTopicCommandOwner } from "./host/topic-command-wiring.js";
 import { createWorkspaceFeature } from "./host/workspace-feature.js";
 import { createConversationTreeCommands } from "./host/workspace-conversation-tree-commands.js";
@@ -909,7 +909,8 @@ export function activate(context: vscode.ExtensionContext): void {
       createFeedbackCommandOwner({ source: controller.workspace, context, log }),
       createDreamCommandOwner({ source: controller.workspace, log: report }),
       createScheduleCommandOwner({ source: controller.workspace, log: report }),
-      createSystemReminderCommandOwner({ state: context.globalState, log: report }),
+      // The `/config` owners: the reminder switch and the MCP and hooks words.
+      ...createConfigCommandOwners(context, controller.workspace, report),
     ],
   });
 

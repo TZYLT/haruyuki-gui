@@ -15,6 +15,7 @@ import { AGENT_COMMAND_PATHS } from "../../host/agent-command-dispatch.js";
 import { FEEDBACK_COMMAND_ACTION_PATHS } from "../../host/feedback-command-dispatch.js";
 import { MAINTENANCE_COMMAND_ACTION_PATHS } from "../../host/maintenance-command-dispatch.js";
 import { RECALL_COMMAND_ACTION_PATHS } from "../../host/recall-command-dispatch.js";
+import { SETTINGS_MCP_HOOKS_COMMAND_ACTION_PATHS } from "../../host/settings-mcp-hooks-command.js";
 import { SYSTEM_REMINDER_COMMAND_ACTION_PATHS } from "../../host/system-reminder-command.js";
 import { TOPIC_COMMAND_ACTION_PATHS } from "../../host/topic-command-dispatch.js";
 import {
@@ -95,6 +96,14 @@ const PREVIOUS_WHITELIST = [
   "config system-reminders",
 ] as const;
 
+/**
+ * The paths added after the table replaced the hand-written list.
+ *
+ * The record above stays the historical list; a later row belongs here, so the
+ * exact-set assertion below can still prove the table carries nothing else.
+ */
+const ADDED_WHITELIST = ["config mcp", "config hooks"] as const;
+
 /** Every declared row, flattened. */
 const ROWS: readonly PanelCommandAction[] = PANEL_COMMAND_ACTION_DECLARATIONS.flatMap(
   (domain) => domain.actions,
@@ -113,9 +122,11 @@ function sorted(values: readonly string[]): string[] {
 }
 
 describe("the panel command action table", () => {
-  it("carries exactly the paths the transport carried before", () => {
-    expect(sorted(PANEL_COMMAND_ACTIONS)).toEqual(sorted(PREVIOUS_WHITELIST));
-    expect(PANEL_COMMAND_ACTIONS).toHaveLength(PREVIOUS_WHITELIST.length);
+  it("carries exactly the paths the transport carried before, plus the added rows", () => {
+    const expected = [...PREVIOUS_WHITELIST, ...ADDED_WHITELIST];
+
+    expect(sorted(PANEL_COMMAND_ACTIONS)).toEqual(sorted(expected));
+    expect(PANEL_COMMAND_ACTIONS).toHaveLength(expected.length);
   });
 
   it("answers the whitelist question from the same rows", () => {
@@ -162,6 +173,10 @@ describe("the panel command action table", () => {
 
   it("keeps every config row on the reminder command's own path table", () => {
     expect(pathsOf("config")).toEqual(sorted(SYSTEM_REMINDER_COMMAND_ACTION_PATHS));
+  });
+
+  it("keeps every settings row on the settings dispatcher's own path table", () => {
+    expect(pathsOf("settings")).toEqual(sorted(SETTINGS_MCP_HOOKS_COMMAND_ACTION_PATHS));
   });
 
   it("keeps every session row on the session verbs' path table", () => {

@@ -55,6 +55,8 @@ import {
  * - `config` is the display-preference owner: its one row toggles a value the
  *   editor persists for this shell, so it needs no engine connection and no
  *   binding the page could name.
+ * - `settings` is the MCP and hooks owner: its two rows are the settings page's
+ *   own verbs, carried by the extension host under the live connection.
  */
 export type PanelCommandOwner =
   | "agent"
@@ -66,7 +68,8 @@ export type PanelCommandOwner =
   | "feedback"
   | "dream"
   | "schedule"
-  | "config";
+  | "config"
+  | "settings";
 
 /** One row of the channel's table. */
 export interface PanelCommandAction extends DomainActionEntry {
@@ -186,6 +189,17 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
         path: "config system-reminders",
         owner: "config",
       },
+    ],
+  },
+  {
+    // The MCP and hooks configuration words. The page's own settings verbs back
+    // them -- a whole-list save for MCP, a whole-layer save for hooks -- so the
+    // gate is `write`, the strongest effect either word has; a listing still passes
+    // a write gate, which is the safe direction for a gate to be wrong in.
+    domain: "settings",
+    actions: [
+      { action: "mcp", kind: "write", path: "config mcp", owner: "settings" },
+      { action: "hooks", kind: "write", path: "config hooks", owner: "settings" },
     ],
   },
   {
