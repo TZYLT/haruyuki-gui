@@ -82,6 +82,49 @@ describe("the default", () => {
     expect(preference.show).toBe(false);
     expect(preference.failure).toBeNull();
   });
+
+  it("is marked as not the reader's choice until a read states one", async () => {
+    // The surface has to be able to say "off by default" instead of drawing an
+    // off switch that reads as a stored setting, so the handle reports whether
+    // the value it draws was ever stated by the host.
+    const preference = createSystemReminderPreference({ port: portFrom([]) });
+
+    expect(preference.known).toBe(false);
+
+    await preference.open();
+
+    // The read answered nothing usable, which is not an answer.
+    expect(preference.known).toBe(false);
+  });
+
+  it("is marked as a stated value once a read answers", async () => {
+    const preference = createSystemReminderPreference({
+      port: portFrom([{ ok: true, show: false }]),
+    });
+
+    await preference.open();
+
+    // The value did not change -- off either way -- but it is now a fact rather
+    // than a default, so the explanation has to stop.
+    expect(preference.show).toBe(false);
+    expect(preference.known).toBe(true);
+  });
+
+  it("republishes when a read confirms the default", async () => {
+    const preference = createSystemReminderPreference({
+      port: portFrom([{ ok: true, show: false }]),
+    });
+    const listener = vi.fn();
+
+    preference.subscribe(listener);
+
+    await preference.open();
+
+    // A surface listening for the change from "default" to "stated" must be told
+    // even though `show` itself never moved.
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(preference.snapshot()).toEqual({ show: false, failure: null });
+  });
 });
 
 describe("reading at page open", () => {

@@ -106,6 +106,8 @@ export interface SystemReminderSnapshot {
  * paint -- not `next`.
  */
 export interface SystemReminderPreference extends SystemReminderSnapshot {
+  /** Whether the drawn value is one the host stated. */
+  readonly known: boolean;
   /** Be told when `show` or `failure` changes; returns the unsubscribe. */
   subscribe(listener: () => void): () => void;
   /** The drawn pair, stable until one of the two facts changes. */
@@ -160,6 +162,7 @@ export function createSystemReminderPreference(
   const listeners = new Set<() => void>();
 
   let show = DEFAULT_SHOW_SYSTEM_REMINDERS;
+  let known = false;
   let failure: string | null = null;
   let disposed = false;
 
@@ -188,11 +191,22 @@ export function createSystemReminderPreference(
 
     // A reply that states nothing usable is not a preference: keeping the value
     // in hand is the only honest reading, and it is what the page already shows.
+    // It is also not an answer, so `known` stays as it was.
     if (stored === null) return;
 
-    if (stored === show) return;
+    // The value matched the default, but that is now a stated fact rather than a
+    // guess: the surface stops explaining the default even though nothing moved.
+    if (stored === show) {
+      if (known) return;
+
+      known = true;
+      publish();
+
+      return;
+    }
 
     show = stored;
+    known = true;
     publish();
   }
 
@@ -213,6 +227,10 @@ export function createSystemReminderPreference(
   return {
     get show(): boolean {
       return show;
+    },
+
+    get known(): boolean {
+      return known;
     },
 
     get failure(): string | null {

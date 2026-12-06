@@ -67,6 +67,18 @@ export interface SystemReminderPreferenceHost {
   /** The stored switch, read at panel open. Synchronous, like the memento. */
   read(): boolean;
   /**
+   * Whether the store actually holds a switch.
+   *
+   * `false` means {@link read} is answering
+   * {@link DEFAULT_SHOW_SYSTEM_REMINDERS} because nothing was ever stored, not
+   * because the reader chose it. A surface that stated the default will then say
+   * so instead of drawing an off switch that reads as their own setting.
+   *
+   * Optional: a host that does not distinguish the two is read as having stated
+   * its answer, which is the contract {@link read} had before this field existed.
+   */
+  readonly known?: boolean;
+  /**
    * Store one switch and answer what the store reads back.
    *
    * @param show the requested state
@@ -91,14 +103,23 @@ function sentenceFor(error: unknown): string {
 export function createSystemReminderPreferenceHost(
   state: MementoLike,
 ): SystemReminderPreferenceHost {
+  /** Whether the store holds a boolean right now; recomputed on every read. */
+  let known = false;
+
   /** Read the stored value; anything that is not a boolean is "nothing stored". */
   function read(): boolean {
     const stored = state.get<unknown>(SYSTEM_REMINDER_STATE_KEY, undefined);
+
+    known = typeof stored === "boolean";
 
     return typeof stored === "boolean" ? stored : DEFAULT_SHOW_SYSTEM_REMINDERS;
   }
 
   return {
+    get known(): boolean {
+      return known;
+    },
+
     read,
 
     async write(show: boolean): Promise<SystemReminderWriteAnswer> {

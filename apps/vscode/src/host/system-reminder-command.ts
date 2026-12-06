@@ -101,15 +101,27 @@ export function systemReminderWordOf(args: string): SystemReminderWord | null {
 }
 
 /**
+ * The sentence that states the build's default when no stored value was read.
+ *
+ * Worded identically to the desktop window's, so a reader who uses both shells
+ * reads one sentence rather than two versions of the same fact.
+ */
+export const SYSTEM_REMINDER_DEFAULT_NOTE =
+  "No stored setting has been read yet, so this is the default (off), not a choice you made.";
+
+/**
  * The receipt for one status reading.
  *
- * @param show the value the host read
+ * @param show the value the host read, or the default before one was read
+ * @param known whether {@link show} is a value the host stated
  * @returns the line the panel draws
  */
-export function systemReminderStatusReceipt(show: boolean): string {
-  return show
+export function systemReminderStatusReceipt(show: boolean, known = true): string {
+  const state = show
     ? `System reminders are shown; ${SYSTEM_REMINDER_DISPLAY_NOTE}`
     : `System reminders are hidden; ${SYSTEM_REMINDER_DISPLAY_NOTE} Use /${SYSTEM_REMINDER_COMMAND_PATH} on to show them.`;
+
+  return known ? state : `${state} ${SYSTEM_REMINDER_DEFAULT_NOTE}`;
 }
 
 /**
@@ -206,7 +218,11 @@ export function createSystemReminderCommandDispatch(
 
     if (word === null) return answered(SYSTEM_REMINDER_USAGE);
 
-    if (word === "status") return answered(systemReminderStatusReceipt(host.read()));
+    if (word === "status") {
+      const show = host.read();
+
+      return answered(systemReminderStatusReceipt(show, host.known ?? true));
+    }
 
     const written = await host.write(word === "on");
 

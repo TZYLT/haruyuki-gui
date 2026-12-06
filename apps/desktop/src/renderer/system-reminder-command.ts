@@ -92,15 +92,28 @@ export function systemReminderWordOf(args: string): SystemReminderWord | null {
 }
 
 /**
+ * The sentence that states the build's default when no stored value was read.
+ *
+ * Only drawn while the drawn value is the default rather than an answer: naming a
+ * default beside a value the host just stated would describe a choice that is not
+ * in force any more.
+ */
+export const SYSTEM_REMINDER_DEFAULT_NOTE =
+  "No stored setting has been read yet, so this is the default (off), not a choice you made.";
+
+/**
  * The receipt for one status reading.
  *
- * @param show the value the host read back
+ * @param show the value the host read back, or the default before one arrived
+ * @param known whether {@link show} is a value the host stated
  * @returns the line the input area draws
  */
-export function systemReminderStatusReceipt(show: boolean): string {
-  return show
+export function systemReminderStatusReceipt(show: boolean, known = true): string {
+  const state = show
     ? `System reminders are shown; ${SYSTEM_REMINDER_DISPLAY_NOTE}`
     : `System reminders are hidden; ${SYSTEM_REMINDER_DISPLAY_NOTE} Use /${SYSTEM_REMINDER_COMMAND_PATH} on to show them.`;
+
+  return known ? state : `${state} ${SYSTEM_REMINDER_DEFAULT_NOTE}`;
 }
 
 /**
@@ -130,7 +143,7 @@ export function systemReminderFailureReceipt(show: boolean, failure: string): st
 /** The slice of the committed controller this command uses. */
 export type SystemReminderCommandPreference = Pick<
   SystemReminderPreference,
-  "open" | "set" | "snapshot"
+  "open" | "set" | "snapshot" | "known"
 >;
 
 /** What {@link buildSystemReminderCommandSection} needs. */
@@ -163,7 +176,10 @@ async function runSystemReminderWord(
   if (word === "status") {
     await preference.open();
 
-    return { kind: "completed", output: systemReminderStatusReceipt(preference.snapshot().show) };
+    return {
+      kind: "completed",
+      output: systemReminderStatusReceipt(preference.snapshot().show, preference.known),
+    };
   }
 
   const show = await preference.set(word === "on");
