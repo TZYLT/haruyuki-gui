@@ -28,7 +28,7 @@
  *   the same slot helper keys every collection that answers "which document".
  */
 
-import { readMessageAttachments } from "@haruyuki/core";
+import { createWorkflowExecutionsReader, readMessageAttachments } from "@haruyuki/core";
 import type { ConversationTarget, MessageAttachments } from "@haruyuki/core";
 import type { PageId, SendOutcome } from "@haruyuki/ui";
 
@@ -68,6 +68,8 @@ import type { PanelModelSync } from "./model-sync.js";
 import { reloadStateOf, type PanelReloadSync } from "./reload-sync.js";
 import type { TopicPageSaveFile } from "./topic-page-export.js";
 import { isKind, readSendCallId, readSendRequest } from "./chat-messages.js";
+import { createWorkflowExecutionsSend } from "./workflow-runs-read.js";
+import { createWorkflowRunsChannel } from "./workflow-runs.js";
 
 /** What the assembly hands over; none of it belongs to one page. */
 export interface PageLinkDeps {
@@ -367,6 +369,24 @@ export function createPageLink(
   // 4. The conversation feed: the identity it resolved and one page per request.
   const conversationChannel = createConversationChannel({
     feed: deps.conversation,
+    post,
+    log: pathLog,
+  });
+
+  // 4b. The workflow-run read. A request names no pair: the channel answers from
+  //     the binding this link confirmed, and drops an answer whose binding or
+  //     activation moved while the read was in flight. The shared read in core
+  //     owns the capability and the decoding; this link supplies the sender over
+  //     the child's command route and the document's own post function. The
+  //     activation is the one number this link already carries -- the draft
+  //     activation's generation, which a home move clears -- and a legacy build
+  //     without one treats every document as current.
+  const workflowRunsChannel = createWorkflowRunsChannel({
+    binding: () => deps.conversation.identity,
+    generation: () => deps.draftActivation?.()?.generation ?? 0,
+    read: createWorkflowExecutionsReader({
+      send: createWorkflowExecutionsSend((call) => deps.core.invoke(call)),
+    }),
     post,
     log: pathLog,
   });
@@ -817,6 +837,11 @@ export function createPageLink(
       // A page asks for its conversation's history; the channel answers its kind.
       conversationChannel.receive(raw);
 
+      // A page asks for its conversation's retained workflow runs -- the footer
+      // strip's reading. The request names no pair, so this answer is about the
+      // binding above and nothing else.
+      workflowRunsChannel.receive(raw);
+
       // A page asks for session state it is not being pushed: the request goes to
       // the child, and the answer comes back as a frame through the forwarder.
       sessionChannel.receive(raw);
@@ -917,6 +942,7 @@ export function createPageLink(
       forwarder.dispose();
       commandPath.dispose();
       conversationChannel.dispose();
+      workflowRunsChannel.dispose();
       unstatus?.();
       sessionChannel.dispose();
       modelChannel?.dispose();
