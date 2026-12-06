@@ -77,6 +77,27 @@ describe("the topic family", () => {
     });
   });
 
+  it("hands the signed title form to the hub, which owns the title/summary split", () => {
+    // The signed spelling is `/topic <title> [summary]`. The tree has no rule that
+    // separates a title from a summary, so it forwards the whole line to the hub
+    // action as free text; the assertion stops at that boundary on purpose, so a
+    // build that starts marking must state its own split rather than inherit one
+    // invented here.
+    expect(reading("/topic Release notes")).toEqual({
+      kind: "command",
+      path: "topic",
+      args: ["Release", "notes"],
+      rawArgs: "Release notes",
+    });
+
+    expect(reading("/topic Release notes a summary of it")).toEqual({
+      kind: "command",
+      path: "topic",
+      args: ["Release", "notes", "a", "summary", "of", "it"],
+      rawArgs: "Release notes a summary of it",
+    });
+  });
+
   it("bars the words this build cannot run, with their own reason", () => {
     for (const line of ["/topic list", "/topic search release", "/topic mark Release notes"]) {
       expect(reading(line), line).toMatchObject({ kind: "unavailable", reason: "not-wired" });
