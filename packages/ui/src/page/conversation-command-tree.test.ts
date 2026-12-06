@@ -710,9 +710,9 @@ describe("the paths the command matrix exercises", () => {
 
   it("names the deepest declared path even for a family that is not wired", () => {
     const cases: readonly (readonly [string, string])[] = [
-      ["/recall embedding config chunk-target 512", "recall embedding config"],
+      ["/topic list --all", "topic list"],
       ["/schedule autostart on", "schedule autostart"],
-      ["/memory recall embedding config chunk-target 512", "memory recall embedding config"],
+      ["/memory remote status", "memory remote"],
     ];
 
     for (const [draft, path] of cases) {
@@ -742,6 +742,7 @@ describe("the paths the command matrix exercises", () => {
       "max-chunks",
       "threads",
       "gpu",
+      "--json",
     ]);
 
     const autostart = "/schedule autostart ";
@@ -818,17 +819,16 @@ describe("the recall family", () => {
     });
   });
 
-  it("still bars the vector-recall words this build has no action for", () => {
+  it("runs the vector-recall words this build wires", () => {
+    // The two spellings are the same family: the tree offers each word under both
+    // hubs, and both reach an action instead of a barrier. The rest of the family
+    // is covered where the section is tested.
     for (const path of ["recall embedding status", "memory recall embedding build"]) {
-      expect(readConversationCommand(`/${path}`, NOTHING), path).toEqual({
-        kind: "unavailable",
-        path,
-        reason: COMMAND_UNAVAILABLE_REASONS.notWired,
-      });
+      expect(readConversationCommand(`/${path}`, NOTHING).kind, path).toBe("command");
     }
 
-    // The barred embedding hub still renders its own help: a reader asking what
-    // the family offers gets the list and each child's reason, not silence.
+    // The embedding hub still renders its own help: a reader asking what the
+    // family offers gets the list, not silence.
     for (const path of ["recall embedding", "memory recall embedding"]) {
       expect(readConversationCommand(`/${path}`, NOTHING), path).toEqual({
         kind: "command",
@@ -951,8 +951,6 @@ describe("the help surface", () => {
       "memory remote",
       "memory palace",
       "memory config",
-      "recall embedding",
-      "memory recall embedding",
     ]) {
       expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
     }
@@ -964,6 +962,7 @@ describe("the help surface", () => {
       "recall build",
       "recall now",
       "recall config",
+      "recall embedding",
       "memory recall",
       "memory recall status",
       "memory recall on",

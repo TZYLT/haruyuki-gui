@@ -91,29 +91,54 @@ const EMBEDDING_CONFIG_KEYS = [
   "gpu",
 ] as const;
 
-/** The words below `/recall embedding`. */
+/**
+ * The words below `/recall embedding`.
+ *
+ * `--json` reprints the engine's own structured answer for the word instead of
+ * the receipt sentence. It is declared on the words whose route returns one; the
+ * two words whose answer this build carries as prose only (`build --cancel`'s
+ * acknowledgement and `--keep-after-exit`, which the signed build capability does
+ * not carry) state that refusal instead of inventing a document.
+ *
+ * `model --delete` is declared because the terminal has the word, and refused at
+ * run time: deleting stored vectors is destructive and waits for the signed
+ * reset contract. `reset` is not declared at all for the same reason.
+ */
 const EMBEDDING_CHILDREN: readonly ConversationCommandNode[] = [
-  command("on", "Enable vector recall; unconfigured opens the connect step"),
-  command("off", "Disable vector recall; stored vectors stay on disk"),
-  command("status", "Backend, space, coverage, device, calibration and build state"),
-  command("connect", "Connect a vector source: model, endpoint, precision, build"),
-  command("model", "Choose, delete or pin a stored model", {
-    usage: "[--select|--delete|--pin|--unpin <n>] [--confirm] [--json]",
-    options: ["--select", "--delete", "--pin", "--unpin", "--confirm", "--json"],
+  command("on", "Enable vector recall; an unconfigured index is refused, not started", {
+    usage: "[--json]",
+    options: ["--json"],
+  }),
+  command("off", "Disable vector recall; stored vectors stay on disk", {
+    usage: "[--json]",
+    options: ["--json"],
+  }),
+  command("status", "Backend, space, coverage, device, calibration and build state", {
+    usage: "[--json]",
+    options: ["--json"],
+  }),
+  command("connect", "Write the vector index's own knobs: --weight <0..1>, --depth <n>", {
+    usage: "[--weight <0..1>] [--depth <n>] [--json]",
+    options: ["--weight", "--depth", "--json"],
+    textArg: true,
+  }),
+  command("model", "List stored vector spaces; select, pin or unpin one", {
+    usage: "[--select|--pin|--unpin <n>] [--json]",
+    options: ["--select", "--pin", "--unpin", "--delete", "--json"],
     textArg: true,
   }),
   command("build", "Build or refresh the vector index; --cancel stops it", {
-    usage: "[--full] [--keep-after-exit] [--cancel]",
-    options: ["--full", "--keep-after-exit", "--cancel"],
+    usage: "[--full] [--cancel] [--keep-after-exit] [--json]",
+    options: ["--full", "--cancel", "--keep-after-exit", "--json"],
   }),
-  command("config", "Build keys: chunk-target, chunk-max, chunk-overlap, max-chunks, threads", {
-    usage: "[<key> [value]]",
-    options: EMBEDDING_CONFIG_KEYS,
+  command("config", "The six build keys stored with the index; read or write one", {
+    usage: "[<key> [value]] [--json]",
+    options: [...EMBEDDING_CONFIG_KEYS, "--json"],
     textArg: true,
   }),
   command("device", "Show the build device, or measure it read-only", {
-    usage: "[--test]",
-    options: ["--test"],
+    usage: "[--test] [--json]",
+    options: ["--test", "--json"],
   }),
 ];
 
@@ -126,12 +151,18 @@ const EMBEDDING_CHILDREN: readonly ConversationCommandNode[] = [
  * (`recall_settings_get` / `recall_settings_set` / `recall_now`), or rebuild the
  * transcript index that record's search reads (`recall_build`). The vector
  * index's own switch, status and build are a different family — they live under
- * `/recall embedding`, whose words are not wired here.
+ * `/recall embedding`, which this build runs over the index's own capabilities.
  *
  * `build` is the lexical corpus, not the vector index: one sidecar per
  * conversation, keyed by transcript, which is why the description names the
  * corpus rather than saying "the index". Its argument window is empty: the pass
  * is whole-store by design, so no flag selects a subset.
+ *
+ * The `config` word prints ten keys, and they have two owners: the eight lexical
+ * ones are written through the passive-recall settings verb, while `weight` and
+ * `depth` belong to the vector index and are written through its connect patch.
+ * The description says so, because a reader who typed one of those two at the
+ * lexical verb would otherwise be told the word does not exist.
  */
 const RECALL_CHILDREN: readonly ConversationCommandNode[] = [
   command("status", "The passive recall switch and its tuning values"),
@@ -146,7 +177,7 @@ const RECALL_CHILDREN: readonly ConversationCommandNode[] = [
   }),
   command(
     "config",
-    "Tuning keys: timeout, dedup, limit, excerpt, chars, ratio, diversity, display (weight and depth are vector-owned)",
+    "Tuning keys: timeout, dedup, limit, excerpt, chars, ratio, diversity, display (weight and depth are vector-owned and written through the vector connect patch)",
     {
       usage: "[<key> [value]]",
       options: RECALL_CONFIG_KEYS,
@@ -157,7 +188,6 @@ const RECALL_CHILDREN: readonly ConversationCommandNode[] = [
     usage: "[command]",
     defaultAction: { kind: "help" },
     children: EMBEDDING_CHILDREN,
-    barrier: "not-wired",
   }),
 ];
 
