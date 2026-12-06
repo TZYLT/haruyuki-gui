@@ -102,7 +102,13 @@ const PREVIOUS_WHITELIST = [
  * The record above stays the historical list; a later row belongs here, so the
  * exact-set assertion below can still prove the table carries nothing else.
  */
-const ADDED_WHITELIST = ["config mcp", "config hooks"] as const;
+const ADDED_WHITELIST = [
+  "config mcp",
+  "config hooks",
+  "topic list",
+  "topic search",
+  "topic mark",
+] as const;
 
 /**
  * The vector-index words the panel's recall owner carries.

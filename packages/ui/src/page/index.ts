@@ -88,6 +88,30 @@ export type {
 export { conversationCommandScopeKey } from "./pages/conversation-command-run.js";
 export type { ConversationCommandScope } from "./pages/conversation-command-run.js";
 export {
+  TOPIC_COMMAND_USAGE,
+  TOPIC_LIST_USAGE,
+  TOPIC_MARK_USAGE,
+  TOPIC_SEARCH_USAGE,
+  parseTopicCommandArgs,
+  readTopicListArguments,
+  readTopicMarkArguments,
+  readTopicSearchKeyword,
+  topicListHeading,
+  topicListReceipt,
+  topicDegradationCaveats,
+  topicMarkMissingTitle,
+  topicMarkReceipt,
+  topicReceiptRowLine,
+  topicSearchReceipt,
+} from "./conversation-command-topic.js";
+export type {
+  TopicCommandListMode,
+  TopicListArgumentReading,
+  TopicMarkArguments,
+  TopicMarkReadBack,
+  TopicReceiptRow,
+} from "./conversation-command-topic.js";
+export {
   createDomainActionCatalog,
   DOMAIN_ACTION_KINDS,
   readDomainAction,

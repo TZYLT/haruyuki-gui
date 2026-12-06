@@ -12,14 +12,13 @@
  * assembles the span -- so this module builds the same five ports over the host's
  * own command invoker and nothing else.
  *
- * ## Why two of the ports refuse
+ * ## Why every port is real
  *
- * `/topic show` needs three of them: the registered list capability, the
- * transcript pages and the title index. The write port and the agent-wide
- * enumerator belong to words this dispatcher does not carry, so they answer a
- * refusal naming that instead of pretending to be a list or a mark. A port that
- * silently answered empty would let a future caller believe a read had found
- * nothing.
+ * The four topic words need four of the five ports: the registered list
+ * capability, the write, the agent-wide enumerator and the preview's two
+ * readers. The write and the enumerator are imported from the page link rather
+ * than written a second time, so a command and the page cannot disagree about
+ * how a marker is sent or which conversations an agent-wide read covers.
  *
  * ## Why a command failure becomes a client failure here
  *
@@ -42,6 +41,8 @@ import {
   type TopicPorts,
   type TopicService,
 } from "@haruyuki/core";
+
+import { createConversationEnumerator, createMarkPort } from "./topic-page-link.js";
 
 /** What this module needs from the extension host. */
 export interface TopicCommandDataDeps {
@@ -86,12 +87,6 @@ function failureOf(reply: Extract<CommandReply, { readonly ok: false }>): Engine
   }
 }
 
-/** The failure a port answers when the question is not one this command carries. */
-const NOT_A_TOPIC_SHAPE: EngineClientError = {
-  code: "REJECTED",
-  detail: "this command reads one topic's text; it does not list or write topics",
-};
-
 /** The failure for a command layer that accepted a request and answered nothing. */
 const NO_ANSWER: EngineClientError = {
   code: "MALFORMED_RESPONSE",
@@ -134,16 +129,17 @@ export function createTopicCommandService(deps: TopicCommandDataDeps): TopicServ
   };
 
   /**
-   * The ports this command does not carry.
+   * The ports every topic word shares.
    *
-   * Both refuse with the reason instead of answering an empty shape: a caller that
-   * reached them has asked a different question than the one this module was built
-   * for, and an empty answer is the one reply it could not tell apart from success.
+   * The write port and the agent-wide enumerator are the page link's own, reused
+   * rather than rebuilt: the page writes markers and fans a read out over the
+   * same listing helper, and a second copy here is how a command and the page
+   * would come to disagree about which conversations a reading covers.
    */
   const service = createTopicService({
     send,
-    mark: async () => ({ ok: false, error: NOT_A_TOPIC_SHAPE }),
-    listConversations: async () => ({ ok: false, error: NOT_A_TOPIC_SHAPE }),
+    mark: createMarkPort(deps.invoke),
+    listConversations: createConversationEnumerator(deps.invoke),
     readTranscriptPage: createTopicTranscriptReader(send),
     readTitleIndex: createTopicTitleIndexReader(send),
   });

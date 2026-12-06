@@ -390,8 +390,6 @@ describe("the draft reading", () => {
     // answered first; the shape of the line's arguments cannot turn it into a
     // malformed command.
     const cases: readonly (readonly [string, string])[] = [
-      ["/topic mark --release notes", "topic mark"],
-      ["/topic list --all", "topic list"],
       ["/schedule autostart on", "schedule autostart"],
       ["/dream config", "dream config"],
     ];
@@ -531,7 +529,7 @@ describe("the draft reading", () => {
 
   it("lets a bare family whose only meaning is help stay runnable while barred", () => {
     expect(expectCommand(readConversationCommand("/topic", NOTHING)).path).toBe("topic");
-    expect(readConversationCommand("/topic mark Release notes", NOTHING).kind).toBe("unavailable");
+    expect(readConversationCommand("/dream config", NOTHING).kind).toBe("unavailable");
   });
 
   it("reaches the two maintenance surfaces this build answers", () => {
@@ -654,9 +652,10 @@ describe("the retired tables", () => {
       rawArgs: "128k --override",
     });
     expect(readConversationCommand("/topics --all", NOTHING)).toEqual({
-      kind: "unavailable",
+      kind: "command",
       path: "topic list",
-      reason: COMMAND_UNAVAILABLE_REASONS.notWired,
+      args: ["--all"],
+      rawArgs: "--all",
     });
   });
 
@@ -710,7 +709,6 @@ describe("the paths the command matrix exercises", () => {
 
   it("names the deepest declared path even for a family that is not wired", () => {
     const cases: readonly (readonly [string, string])[] = [
-      ["/topic list --all", "topic list"],
       ["/schedule autostart on", "schedule autostart"],
       ["/memory remote status", "memory remote"],
     ];
@@ -933,14 +931,14 @@ describe("the help surface", () => {
     expect(rows.get("dream")?.unavailableReason).toBeUndefined();
     expect(rows.get("schedule")?.unavailableReason).toBeUndefined();
 
-    // The topic hub is offered because one of its words runs; the words this
-    // build cannot run keep their own reason rather than inheriting one.
-    for (const path of ["topic list", "topic search", "topic mark"]) {
-      expect(rows.get(path)?.unavailableReason, path).toBe(COMMAND_UNAVAILABLE_REASONS.notWired);
-    }
-
+    // The topic family is wired word by word, so the hub and all four words it
+    // offers are runnable and none of them inherits a reason from a neighbour.
     expect(rows.get("topic")?.unavailableReason).toBeUndefined();
     expect(rows.get("topic show")?.unavailableReason).toBeUndefined();
+
+    for (const path of ["topic list", "topic search", "topic mark"]) {
+      expect(rows.get(path)?.unavailableReason, path).toBeUndefined();
+    }
 
     expect(rows.get("memory")?.unavailableReason).toBeUndefined();
     expect(rows.get("recall")?.unavailableReason).toBeUndefined();

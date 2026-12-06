@@ -72,6 +72,40 @@ const EXPORT_REPLY = {
   },
 } as const;
 
+/** What the fake route answers for one write. */
+const MARK_REPLY = {
+  ok: true,
+  receipt: {
+    markerId: "marker-3",
+    anchorMessageId: "message-2",
+    contextMessageCount: 9,
+    turnsSincePrevious: 2,
+    conversationId: "conv-1",
+  },
+} as const;
+
+/** What the fake route answers for one list read; the write is read back through it. */
+const LIST_READING = {
+  ok: true,
+  reading: {
+    mode: "context",
+    conversationId: "conv-1",
+    contextMessageCount: 9,
+    markers: [
+      {
+        number: 3,
+        id: "marker-3",
+        title: "Deploy notes",
+        createdBy: "user",
+        createdAt: "2026-12-01T09:00:00.000Z",
+        anchorMessageId: "message-2",
+        anchorIndex: 2,
+        summary: "what changed",
+      },
+    ],
+  },
+} as const;
+
 /** One invocation the fake bridge carried. */
 interface Carried {
   readonly channel: string;
@@ -81,11 +115,11 @@ interface Carried {
 /**
  * The section over a fake bridge.
  *
- * The show request and the export request travel on the same channel, so the fake
- * answers by the payload's `operation`: that is exactly how the main process tells
- * the two apart, and it keeps the test honest about using one route.
+ * Every route is told apart by the channel (and, on the show route, by the
+ * payload's `operation`), which is exactly how the main process tells them apart,
+ * so the test exercises the same dispatch the page does.
  *
- * @param answers what the show and the export request answer
+ * @param answers what each route answers
  * @param options the claim and the binding
  * @returns the section and what the bridge carried
  */
@@ -93,6 +127,8 @@ function sectionOf(
   answers: {
     readonly show?: unknown;
     readonly export?: unknown;
+    readonly list?: unknown;
+    readonly mark?: unknown;
   } = {},
   options: { readonly claim?: string | null; readonly binding?: TopicCommandBinding | null } = {},
 ): {
@@ -106,6 +142,9 @@ function sectionOf(
       typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {};
 
     carried.push({ channel, payload: record });
+
+    if (channel === "bridge:control.topic.mark") return answers.mark ?? MARK_REPLY;
+    if (channel === "bridge:control.topic.list") return answers.list ?? LIST_READING;
 
     return record["operation"] === "export"
       ? (answers.export ?? EXPORT_REPLY)
@@ -122,15 +161,20 @@ function sectionOf(
 }
 
 describe("the advertised paths", () => {
-  it("are the show word and the hub, and nothing else", () => {
+  it("are the four words and the hub, and nothing else", () => {
     const { section } = sectionOf();
 
     expect(DESKTOP_TOPIC_COMMAND_CATALOG.actions.map((action) => action.path)).toEqual([
       TOPIC_COMMAND_PATHS.show,
+      TOPIC_COMMAND_PATHS.mark,
+      TOPIC_COMMAND_PATHS.list,
+      TOPIC_COMMAND_PATHS.search,
       TOPIC_COMMAND_PATHS.hub,
     ]);
     expect(section?.supports?.(TOPIC_COMMAND_PATHS.show)).toBe(true);
-    expect(section?.supports?.("topic list")).toBe(false);
+    expect(section?.supports?.(TOPIC_COMMAND_PATHS.mark)).toBe(true);
+    expect(section?.supports?.(TOPIC_COMMAND_PATHS.list)).toBe(true);
+    expect(section?.supports?.(TOPIC_COMMAND_PATHS.search)).toBe(true);
     expect(section?.supports?.("topic export")).toBe(false);
   });
 
@@ -294,13 +338,219 @@ describe("the body receipt", () => {
     });
   });
 
-  it("refuses the hub's ordinary prose with the usage line", async () => {
+  it("treats the hub's prose as the signed title form and records a marker", async () => {
     const { section, carried } = sectionOf();
 
-    const result = await section?.run?.(TOPIC_COMMAND_PATHS.hub, "Release notes");
+    const result = await section?.run?.(TOPIC_COMMAND_PATHS.hub, '"Release notes" what changed');
 
-    expect(result).toEqual({ kind: "refused", reason: expect.stringContaining("/topic show") });
+    expect(carried[0]).toEqual({
+      channel: "bridge:control.topic.mark",
+      payload: {
+        title: "Release notes",
+        summary: "what changed",
+        claim: {
+          token: "claim-1",
+          agentId: BINDING.agentId,
+          conversationId: BINDING.conversationId,
+        },
+      },
+    });
+
+    const output = result?.kind === "completed" ? (result.output ?? "") : "";
+    expect(output).toContain("Topic marker recorded.");
+    expect(output).toContain("marker #3 is in this conversation's list.");
+  });
+
+  it("answers a bare hub with the family's usage and sends nothing", async () => {
+    const { section, carried } = sectionOf();
+
+    const result = await section?.run?.(TOPIC_COMMAND_PATHS.hub, "");
+
+    expect(result?.kind).toBe("completed");
+    const output = result?.kind === "completed" ? (result.output ?? "") : "";
+    expect(output).toContain("/topic <title> [summary]");
     expect(carried).toHaveLength(0);
+  });
+});
+
+describe("the signed title form", () => {
+  it("writes the whole unquoted line as the title and reads it back", async () => {
+    const { section, carried } = sectionOf();
+
+    const result = await section?.run?.(TOPIC_COMMAND_PATHS.mark, "Release notes");
+
+    expect(carried.map((entry) => entry.channel)).toEqual([
+      "bridge:control.topic.mark",
+      "bridge:control.topic.list",
+    ]);
+    expect(carried[0]?.payload).toEqual({
+      title: "Release notes",
+      claim: {
+        token: "claim-1",
+        agentId: BINDING.agentId,
+        conversationId: BINDING.conversationId,
+      },
+    });
+    // The read-back reads this conversation's markers under the same claim.
+    expect(carried[1]?.payload).toEqual({
+      mode: "context",
+      claim: {
+        token: "claim-1",
+        agentId: BINDING.agentId,
+        conversationId: BINDING.conversationId,
+      },
+    });
+
+    const output = result?.kind === "completed" ? (result.output ?? "") : "";
+    expect(output).toContain("title:    Release notes");
+    expect(output).toContain("id:       marker-3");
+    expect(output).toContain("marker #3 is in this conversation's list.");
+  });
+
+  it("says the write is not confirmed when the read-back does not show it", async () => {
+    const { section } = sectionOf({
+      list: {
+        ok: true,
+        reading: { mode: "context", conversationId: "conv-1", contextMessageCount: 9, markers: [] },
+      },
+    });
+
+    const result = await section?.run?.(TOPIC_COMMAND_PATHS.mark, "Release notes");
+
+    const output = result?.kind === "completed" ? (result.output ?? "") : "";
+    expect(output).toContain("is NOT in the list this scope read");
+  });
+
+  it("says the write is not confirmed when the read-back could not be read", async () => {
+    const { section } = sectionOf({
+      list: { ok: true, reading: { mode: "context" } },
+    });
+
+    const result = await section?.run?.(TOPIC_COMMAND_PATHS.mark, "Release notes");
+
+    const output = result?.kind === "completed" ? (result.output ?? "") : "";
+    expect(output).toContain("could not be read");
+    expect(output).toContain("not confirmed");
+  });
+
+  it("refuses an empty title without sending anything", async () => {
+    const { section, carried } = sectionOf();
+
+    for (const line of ["", '"" just a summary']) {
+      await expect(section?.run?.(TOPIC_COMMAND_PATHS.mark, line)).resolves.toEqual({
+        kind: "refused",
+        reason: expect.stringContaining("a topic title is required"),
+      });
+    }
+
+    expect(carried).toHaveLength(0);
+  });
+
+  it("keeps the host's own words when the write is refused", async () => {
+    const { section } = sectionOf({
+      mark: {
+        ok: false,
+        code: "refused",
+        detail: "the engine said no",
+        engineText: "Hidden conversations do not accept topic markers.",
+      },
+    });
+
+    await expect(section?.run?.(TOPIC_COMMAND_PATHS.mark, "Release notes")).resolves.toEqual({
+      kind: "refused",
+      reason: "Hidden conversations do not accept topic markers.",
+    });
+  });
+
+  it("refuses without a claim and sends nothing", async () => {
+    const { section, carried } = sectionOf({}, { claim: null });
+
+    const result = await section?.run?.(TOPIC_COMMAND_PATHS.mark, "Release notes");
+
+    expect(result?.kind).toBe("refused");
+    expect(carried).toHaveLength(0);
+  });
+});
+
+describe("the list and search words", () => {
+  it("reads the default shape and prints the markers it was handed", async () => {
+    const { section, carried } = sectionOf();
+
+    const result = await section?.run?.(TOPIC_COMMAND_PATHS.list, "--context");
+
+    expect(carried[0]?.payload["mode"]).toBe("context");
+    const output = result?.kind === "completed" ? (result.output ?? "") : "";
+    expect(output).toContain("topic list agent-ada/conv-1 (context)");
+    expect(output).toContain("#3 Deploy notes by user at 2026-12-01T09:00:00.000Z");
+  });
+
+  it("refuses an unknown list word without asking the engine", async () => {
+    const { section, carried } = sectionOf();
+
+    const result = await section?.run?.(TOPIC_COMMAND_PATHS.list, "--bogus");
+
+    expect(result?.kind).toBe("refused");
+    expect(carried).toHaveLength(0);
+  });
+
+  it("keeps the host's own words when the list is refused", async () => {
+    const { section } = sectionOf({
+      list: {
+        ok: false,
+        code: "unavailable",
+        detail: "the agent-wide topic fan-out is not wired in this build",
+        engineText: null,
+      },
+    });
+
+    await expect(section?.run?.(TOPIC_COMMAND_PATHS.list, "--all")).resolves.toEqual({
+      kind: "refused",
+      reason: "the agent-wide topic fan-out is not wired in this build",
+    });
+  });
+
+  it("searches the agent-wide reading by title and summary", async () => {
+    const { section, carried } = sectionOf();
+
+    const result = await section?.run?.(TOPIC_COMMAND_PATHS.search, "deploy");
+
+    expect(carried[0]?.payload["mode"]).toBe("all");
+    const output = result?.kind === "completed" ? (result.output ?? "") : "";
+    expect(output).toContain('topics matching "deploy"');
+    expect(output).toContain("1 match:");
+    expect(output).toContain("Deploy notes");
+  });
+
+  it("prints no match instead of an empty success", async () => {
+    const { section } = sectionOf();
+
+    const result = await section?.run?.(TOPIC_COMMAND_PATHS.search, "vector");
+
+    const output = result?.kind === "completed" ? (result.output ?? "") : "";
+    expect(output).toContain('no topic title or first line matches "vector"');
+  });
+
+  it("carries the agent-wide caveats rather than presenting a complete sweep", async () => {
+    const { section } = sectionOf({
+      list: {
+        ok: true,
+        reading: {
+          mode: "all",
+          agentId: "agent-ada",
+          markers: [],
+          degradation: {
+            reasons: ["no-agent-wide-wire"],
+            unreadableConversations: [],
+            capped: false,
+          },
+        },
+      },
+    });
+
+    const result = await section?.run?.(TOPIC_COMMAND_PATHS.search, "");
+
+    const output = result?.kind === "completed" ? (result.output ?? "") : "";
+    expect(output).toContain("note: the engine has no agent-wide topic index");
   });
 });
 

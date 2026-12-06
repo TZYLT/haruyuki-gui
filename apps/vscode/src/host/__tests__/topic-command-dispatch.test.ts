@@ -138,10 +138,41 @@ function indexAnswer(title: string): unknown {
   };
 }
 
+/** One successful write answer, in the engine's spelling. */
+function markAnswer(): unknown {
+  return {
+    success: true,
+    conversation_id: PAIR.conversationId,
+    marker_id: "marker-9",
+    anchor_message_id: "message-4",
+    context_message_count: 10,
+    turns_since_previous: 1,
+  };
+}
+
+/** A list answer whose rows carry the marker the write answered with. */
+function listWithWritten(): unknown {
+  return {
+    success: true,
+    conversation_id: PAIR.conversationId,
+    context_message_count: 10,
+    markers: [marker("marker-9", "Release notes", "user", "2026-01-03T00:00:00.000Z", "message-4")],
+    blocks: [],
+  };
+}
+
+/** One conversation listing page, so the agent-wide fan-out can enumerate. */
+function conversationListAnswer(): unknown {
+  return {
+    conversations: [{ id: PAIR.conversationId, agent_id: PAIR.agentId, title: "One" }],
+  };
+}
+
 /** What one harness records. */
 interface Harness {
   readonly run: (args: string) => Promise<CommandReply>;
   readonly runHub: (args: string) => Promise<CommandReply>;
+  readonly runAt: (path: string, args: string) => Promise<CommandReply>;
   readonly calls: CommandCall[];
   readonly confirmations: TopicCommandConfirmRequest[];
   readonly replacements: TopicCommandConfirmRequest[];
@@ -182,6 +213,8 @@ function harnessOf(options: HarnessOptions = {}): Harness {
       if (options.reply !== undefined) return options.reply(call);
 
       if (call.capability === "message.list") return answered(TRANSCRIPT);
+      if (call.capability === "topic.mark") return answered(markAnswer());
+      if (call.capability === "conversation.list") return answered(conversationListAnswer());
 
       return answered(listAnswer());
     },
@@ -226,6 +259,7 @@ function harnessOf(options: HarnessOptions = {}): Harness {
   return {
     run: (args) => dispatch.run(scope, TOPIC_COMMAND_PATHS.show, args),
     runHub: (args) => dispatch.run(scope, TOPIC_COMMAND_PATHS.hub, args),
+    runAt: (path, args) => dispatch.run(scope, path, args),
     calls,
     confirmations,
     replacements,
@@ -243,21 +277,187 @@ function outputOf(reply: CommandReply): string {
 }
 
 describe("the advertised paths", () => {
-  it("carries the show word and the hub, and nothing else", () => {
-    expect(topicCommandCarries(TOPIC_COMMAND_PATHS.show)).toBe(true);
-    expect(topicCommandCarries(TOPIC_COMMAND_PATHS.hub)).toBe(true);
-    expect(topicCommandCarries("topic list")).toBe(false);
+  it("carries the four words and the hub, and nothing else", () => {
+    for (const path of Object.values(TOPIC_COMMAND_PATHS)) {
+      expect(topicCommandCarries(path), path).toBe(true);
+    }
+
     expect(topicCommandCarries("topic export")).toBe(false);
   });
 
-  it("refuses the hub's prose with the usage line and sends nothing", async () => {
+  it("treats the hub's prose as the signed title form and writes a marker", async () => {
+    const test = harnessOf({
+      reply: (call) =>
+        call.capability === "topic.list" ? answered(listWithWritten()) : answered(markAnswer()),
+    });
+
+    const reply = await test.runHub('"Release notes" what changed');
+
+    expect(reply).toMatchObject({ ok: true, completion: "answered" });
+    expect(test.calls[0]).toEqual({
+      capability: "topic.mark",
+      body: {
+        conversation_id: PAIR.conversationId,
+        agent_id: PAIR.agentId,
+        title: "Release notes",
+        summary: "what changed",
+      },
+    });
+
+    const output = outputOf(reply);
+    expect(output).toContain("Topic marker recorded.");
+    expect(output).toContain("marker #1 is in this conversation's list.");
+  });
+
+  it("answers a bare hub with the family's usage and sends nothing", async () => {
     const test = harnessOf();
 
-    const reply = await test.runHub("Release notes");
+    const reply = await test.runHub("");
+
+    expect(outputOf(reply)).toContain("/topic <title> [summary]");
+    expect(test.calls).toHaveLength(0);
+  });
+});
+
+describe("the signed title form", () => {
+  it("writes the whole unquoted line as the title and reads it back", async () => {
+    const test = harnessOf({
+      reply: (call) =>
+        call.capability === "topic.list" ? answered(listWithWritten()) : answered(markAnswer()),
+    });
+
+    const reply = await test.runAt(TOPIC_COMMAND_PATHS.mark, "Release notes");
+
+    expect(test.calls.map((call) => call.capability)).toEqual(["topic.mark", "topic.list"]);
+    expect(test.calls[0]?.body).toEqual({
+      conversation_id: PAIR.conversationId,
+      agent_id: PAIR.agentId,
+      title: "Release notes",
+    });
+    expect(test.calls[1]?.body).toMatchObject({
+      conversation_id: PAIR.conversationId,
+      agent_id: PAIR.agentId,
+    });
+
+    const output = outputOf(reply);
+    expect(output).toContain("title:    Release notes");
+    expect(output).toContain("id:       marker-9");
+    // The read-back is this conversation's marker list, and the row the write
+    // named is in it.
+    expect(output).toContain("marker #1 is in this conversation's list.");
+  });
+
+  it("says the write is not confirmed when the read-back does not show it", async () => {
+    const test = harnessOf();
+
+    const reply = await test.runAt(TOPIC_COMMAND_PATHS.mark, "Release notes");
+
+    expect(outputOf(reply)).toContain("is NOT in the list this scope read");
+  });
+
+  it("refuses an empty title without sending anything", async () => {
+    const test = harnessOf();
+
+    for (const line of ["", '"" a summary']) {
+      const reply = await test.runAt(TOPIC_COMMAND_PATHS.mark, line);
+
+      expect(reply).toMatchObject({ ok: false, code: "REJECTED" });
+      expect(String((reply as { detail: string }).detail)).toContain("a topic title is required");
+    }
+
+    expect(test.calls).toHaveLength(0);
+  });
+
+  it("keeps the engine's own words when the write is refused", async () => {
+    const test = harnessOf({
+      reply: (call) =>
+        call.capability === "topic.mark"
+          ? {
+              ok: false,
+              code: "REJECTED",
+              detail: "refused",
+              engineText: "This conversation is read-only.",
+            }
+          : answered(listAnswer()),
+    });
+
+    const reply = await test.runAt(TOPIC_COMMAND_PATHS.mark, "Release notes");
+
+    expect(reply).toMatchObject({
+      ok: false,
+      code: "REJECTED",
+      detail: "This conversation is read-only.",
+    });
+  });
+
+  it("refuses a page stamped under a dead activation without sending anything", async () => {
+    const test = harnessOf();
+
+    test.live.generation = 2;
+
+    const reply = await test.runAt(TOPIC_COMMAND_PATHS.mark, "Release notes");
 
     expect(reply).toMatchObject({ ok: false, code: "REJECTED" });
-    expect(String((reply as { detail: string }).detail)).toContain("/topic show");
     expect(test.calls).toHaveLength(0);
+  });
+});
+
+describe("the list and search words", () => {
+  it("reads this conversation's markers and prints them", async () => {
+    const test = harnessOf();
+
+    const reply = await test.runAt(TOPIC_COMMAND_PATHS.list, "--context");
+
+    expect(test.calls.map((call) => call.capability)).toEqual(["topic.list"]);
+    const output = outputOf(reply);
+    expect(output).toContain("topic list agent-a/conv-1 (context)");
+    expect(output).toContain("#2 Build the page by agent at 2026-01-02T00:00:00.000Z");
+  });
+
+  it("refuses an unknown list word without asking the engine", async () => {
+    const test = harnessOf();
+
+    const reply = await test.runAt(TOPIC_COMMAND_PATHS.list, "--bogus");
+
+    expect(reply).toMatchObject({ ok: false, code: "REJECTED" });
+    expect(test.calls).toHaveLength(0);
+  });
+
+  it("fans a search out over the agent's conversations and keeps the caveats", async () => {
+    const test = harnessOf();
+
+    const reply = await test.runAt(TOPIC_COMMAND_PATHS.search, "build");
+
+    expect(test.calls.map((call) => call.capability)).toEqual(["conversation.list", "topic.list"]);
+
+    const output = outputOf(reply);
+    expect(output).toContain('topics matching "build"');
+    expect(output).toContain("1 match:");
+    expect(output).toContain("Build the page");
+    // The agent-wide reading is a fan-out; the receipt says so instead of
+    // presenting it as one engine snapshot.
+    expect(output).toContain("note:");
+  });
+
+  it("prints no match instead of an empty success", async () => {
+    const test = harnessOf();
+
+    const reply = await test.runAt(TOPIC_COMMAND_PATHS.search, "vector");
+
+    expect(outputOf(reply)).toContain('no topic title or first line matches "vector"');
+  });
+
+  it("keeps the host's own words when the read is refused", async () => {
+    const test = harnessOf({
+      reply: (call) =>
+        call.capability === "conversation.list"
+          ? { ok: false, code: "REJECTED", detail: "the listing is unavailable" }
+          : answered(listAnswer()),
+    });
+
+    const reply = await test.runAt(TOPIC_COMMAND_PATHS.search, "build");
+
+    expect(reply).toMatchObject({ ok: false, code: "REJECTED" });
   });
 });
 

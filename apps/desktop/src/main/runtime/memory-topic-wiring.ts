@@ -57,8 +57,9 @@
  *   export is the host's flow (`topic-export.ts`): it names the absolute target,
  *   the overwrite and the byte count in a native confirmation, writes the
  *   complete text the data plane rebuilt, and reports the bytes actually on disk.
- *   The closed client code set has no "not wired" member, so `UNKNOWN_COMMAND`
- *   carries the one gap and the sentence names it.
+ *   The agent-wide reading enumerates the agent's conversations through the
+ *   listing helper the conversation feed already uses, so it is a real fan-out
+ *   and never a silently empty answer.
  *
  * What a failure keeps
  *   The routes classify a failed command answer through the shared actions, and
@@ -75,14 +76,17 @@
  */
 
 import {
+  TOPIC_ALL_MAX_CONVERSATIONS,
   TOPIC_MARK_CAPABILITY,
   createMemoryActions,
   createTopicService,
   createTopicTitleIndexReader,
   createTopicTranscriptReader,
+  listConversationPage,
+  type CommandCall,
   type CommandReply,
-  type EngineClientError,
   type MemoryPorts,
+  type TopicConversationsRead,
   type TopicMarkBody,
   type TopicMarkSent,
 } from "@haruyuki/core";
@@ -105,16 +109,59 @@ export interface MemoryTopicWiringOptions {
   readonly log?: (code: string, detail?: Record<string, unknown>) => void;
 }
 
+/** How many conversation-listing pages the agent-wide fan-out walks, at most. */
+const MAX_ENUMERATION_PAGES = 10;
+
 /**
- * The refusal for a reader this build does not host.
+ * Enumerate one agent's conversations for the agent-wide topic reading.
  *
- * The message is the fact a surface shows, so it names the gap instead of
- * reporting an engine behaviour that did not happen.
+ * The listing helper is the one the conversation feed uses: the same question,
+ * the same hidden-conversation rule and the same paging cursor, so a conversation
+ * absent from the sidebar is absent from this fan-out too. The walk stops at the
+ * data plane's own bound and reports that it did, so the reading carries its
+ * truncation instead of claiming a complete sweep.
+ *
+ * @param invoke one command, answered by the live child
+ * @returns the port the agent-wide reading enumerates with
  */
-const NO_CONVERSATION_ENUMERATOR: EngineClientError = {
-  code: "UNKNOWN_COMMAND",
-  detail: "the agent-wide topic fan-out is not wired in this build",
-};
+function conversationEnumerator(
+  invoke: (call: CommandCall) => Promise<CommandReply>,
+): (agentId: string) => Promise<TopicConversationsRead> {
+  return async (agentId: string): Promise<TopicConversationsRead> => {
+    const ids: string[] = [];
+    const cursors = new Set<string>();
+    let after: string | null = null;
+    let complete = true;
+
+    for (let page = 0; page < MAX_ENUMERATION_PAGES; page += 1) {
+      const listed = await listConversationPage(invoke, { agentId }, after);
+
+      if (!listed.ok) {
+        // The shared listing helper reports one sentence and no client code, so
+        // the sentence becomes the failure's detail; the data plane keeps it as
+        // the message a surface draws.
+        return { ok: false, error: { code: "REJECTED", detail: listed.reason } };
+      }
+
+      for (const row of listed.rows) {
+        if (!ids.includes(row.conversationId)) ids.push(row.conversationId);
+      }
+
+      if (listed.next === null) return { ok: true, ids, complete };
+
+      // A cursor the engine repeats would page forever; stopping with
+      // `complete: false` is the honest report that this walk did not finish.
+      if (cursors.has(listed.next)) return { ok: true, ids, complete: false };
+
+      cursors.add(listed.next);
+      after = listed.next;
+
+      if (ids.length >= TOPIC_ALL_MAX_CONVERSATIONS) return { ok: true, ids, complete: false };
+    }
+
+    return { ok: true, ids, complete };
+  };
+}
 
 /**
  * Build the topic write port over the shared sender.
@@ -170,7 +217,7 @@ export function registerMemoryTopicWiring(
   const topic = createTopicService({
     send,
     mark: markPortOf(send),
-    listConversations: () => Promise.resolve({ ok: false, error: NO_CONVERSATION_ENUMERATOR }),
+    listConversations: conversationEnumerator((call) => command.invoke(call)),
     // The preview's two readers are the shared ones. They ask the registered
     // capabilities through the same sender, so the transcript's `before` cursor
     // and the index's own cursor are read by exactly one rule in both shells.

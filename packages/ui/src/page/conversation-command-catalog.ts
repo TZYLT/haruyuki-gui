@@ -229,16 +229,16 @@ const TOPIC_SHOW_OPTIONS: readonly ConversationCommandOptionSpec[] = [
   { flag: "--out", value: { kind: "text" } },
 ];
 
-/** The flags `/topic mark` accepts. */
-const TOPIC_MARK_OPTIONS: readonly ConversationCommandOptionSpec[] = [
-  { flag: "--summary", value: { kind: "boolean" } },
-];
-
 /**
- * The words below `/topic`. A bare first word is a title, not a subcommand.
- * `show` is the one word this build runs; the export form is its `--out` flag
- * rather than a second word. The rest keep their own reason, because the hub is
- * offered and a reader asking what the family does gets each child's reason.
+ * The words below `/topic`. A bare first word is a title, not a subcommand, so
+ * a title that collides with one of these words has to be quoted.
+ *
+ * `show` reads one marker back and its export form is the `--out` flag rather
+ * than a second word. `list` and `search` read the markers this conversation
+ * defines and every topic this agent has recorded. `mark` is the explicit
+ * spelling of the same write a bare title performs, and it takes the terminal's
+ * title/summary line: an unquoted line is the title, and a quoted title may be
+ * followed by a summary. That summary is positional text, not a flag.
  */
 const TOPIC_CHILDREN: readonly ConversationCommandNode[] = [
   command("list", "Open the topic blocks this conversation defines", {
@@ -246,12 +246,10 @@ const TOPIC_CHILDREN: readonly ConversationCommandNode[] = [
     options: optionFlags(TOPIC_LIST_OPTIONS),
     optionSpecs: TOPIC_LIST_OPTIONS,
     positionals: { maximum: 0 },
-    barrier: "not-wired",
   }),
   command("search", "Search every topic this agent has recorded", {
-    usage: "<kw>",
+    usage: "<keyword>",
     textArg: true,
-    barrier: "not-wired",
   }),
   command("show", "Read one topic back, complete text on request", {
     usage: "<#n|title> [--full] [--out <path>]",
@@ -261,12 +259,9 @@ const TOPIC_CHILDREN: readonly ConversationCommandNode[] = [
     positionals: { required: 1 },
   }),
   command("mark", "Mark a topic boundary in this conversation", {
-    usage: "<title> [--summary]",
-    options: optionFlags(TOPIC_MARK_OPTIONS),
-    optionSpecs: TOPIC_MARK_OPTIONS,
+    usage: "<title> [summary]",
     textArg: true,
     positionals: { required: 1 },
-    barrier: "not-wired",
   }),
 ];
 

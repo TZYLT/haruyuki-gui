@@ -361,12 +361,15 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
   {
     // The topic words this build runs. `show` is declared as a write because its
     // `--out` form writes a file; the gate is the strongest effect an action can
-    // have, not a description of every branch. The hub row carries the prose a
-    // reader types after `/topic`, and its answer is the usage line.
+    // have, not a description of every branch. `mark` and the hub -- the bare
+    // title form -- are writes for the same reason. `list` and `search` read.
     domain: "topic",
     actions: [
       { action: "show", kind: "write", path: "topic show", owner: "topic" },
-      { action: "hub", kind: "read", path: "topic", owner: "topic" },
+      { action: "mark", kind: "write", path: "topic mark", owner: "topic" },
+      { action: "list", kind: "read", path: "topic list", owner: "topic" },
+      { action: "search", kind: "read", path: "topic search", owner: "topic" },
+      { action: "hub", kind: "write", path: "topic", owner: "topic" },
     ],
   },
 ] as const satisfies readonly PanelCommandDomain[]);

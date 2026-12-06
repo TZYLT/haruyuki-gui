@@ -1,16 +1,27 @@
 /**
- * The topic family's reachability: the one word this build runs, and the words
- * beside it that stay barred.
+ * The topic family: what the tree lets through, and what the terminal's
+ * title/summary rule makes of the line that arrives.
  *
- * The cases read the tree rather than a second hand-written list, so a barrier
- * that moves, a child that disappears or an export word that reappears turns this
- * file red with the path name in the assertion message. The submit-path assertions
- * are the ones a command section would see: the path, the words after it, and the
- * line they came from.
+ * The parse cases are transcribed from the terminal's own tests, so a change to
+ * the rule shows up here as a failing line rather than as two shells drifting
+ * apart. The tree cases read the catalogue rather than a second hand-written
+ * list, so a barrier that comes back or a word that disappears turns this file
+ * red with the path in the assertion message.
  */
 
 import { describe, expect, it } from "vitest";
 
+import {
+  TOPIC_LIST_USAGE,
+  TOPIC_MARK_USAGE,
+  parseTopicCommandArgs,
+  readTopicListArguments,
+  readTopicMarkArguments,
+  readTopicSearchKeyword,
+  topicListReceipt,
+  topicMarkReceipt,
+  topicSearchReceipt,
+} from "./conversation-command-topic.js";
 import {
   listConversationCommands,
   readConversationCommand,
@@ -25,25 +36,153 @@ function reading(line: string): ConversationCommandReading {
   return readConversationCommand(line, NOTHING);
 }
 
-describe("the topic family", () => {
-  it("runs the show word and leaves its selector and flags to the action", () => {
+describe("the title/summary rule", () => {
+  it("joins unquoted words into the title", () => {
+    expect(parseTopicCommandArgs(["a", "b", "c"])).toEqual({ title: "a b c" });
+    expect(parseTopicCommandArgs(["solo"])).toEqual({ title: "solo" });
+    expect(parseTopicCommandArgs([])).toEqual({ title: "" });
+  });
+
+  it("splits a quoted title from the summary after it", () => {
+    expect(parseTopicCommandArgs(['"T"', "s"])).toEqual({ title: "T", summary: "s" });
+    expect(parseTopicCommandArgs(['"T"'])).toEqual({ title: "T" });
+    expect(parseTopicCommandArgs(['""', "s"])).toEqual({ title: "", summary: "s" });
+    expect(parseTopicCommandArgs(['"T"', "a", "multi", "word", "summary"])).toEqual({
+      title: "T",
+      summary: "a multi word summary",
+    });
+  });
+
+  it("falls back to the whole line on an unbalanced quote", () => {
+    expect(parseTopicCommandArgs(['"T', "s"])).toEqual({ title: '"T s' });
+  });
+
+  it("reads one line the way the tree split it", () => {
+    expect(readTopicMarkArguments("Release notes")).toEqual({ title: "Release notes" });
+    expect(readTopicMarkArguments('"Release notes" what changed')).toEqual({
+      title: "Release notes",
+      summary: "what changed",
+    });
+    expect(readTopicMarkArguments("")).toEqual({ title: "" });
+    expect(readTopicMarkArguments("部署 与 发布 说明")).toEqual({ title: "部署 与 发布 说明" });
+  });
+
+  it("does not treat --summary as a flag", () => {
+    // The signed syntax is `/topic <title> [summary]`, and the summary is the
+    // positional text after a quoted title. A `--summary` word is text, exactly
+    // as the terminal reads it.
+    expect(readTopicMarkArguments("Release notes --summary")).toEqual({
+      title: "Release notes --summary",
+    });
+    expect(readTopicMarkArguments('"Release notes" --summary')).toEqual({
+      title: "Release notes",
+      summary: "--summary",
+    });
+  });
+});
+
+describe("the list and search lines", () => {
+  it("reads the three list shapes and refuses anything else", () => {
+    expect(readTopicListArguments("")).toEqual({ ok: true, mode: "blocks" });
+    expect(readTopicListArguments("--all")).toEqual({ ok: true, mode: "all" });
+    expect(readTopicListArguments("--context")).toEqual({ ok: true, mode: "context" });
+
+    for (const line of ["--bogus", "--all --context", "extra", "--all extra"]) {
+      const refused = readTopicListArguments(line);
+
+      expect(refused.ok, line).toBe(false);
+      expect(refused.ok ? "" : refused.reason, line).toContain(TOPIC_LIST_USAGE);
+    }
+  });
+
+  it("keeps the search keyword as one phrase, empty meaning every topic", () => {
+    expect(readTopicSearchKeyword("  ")).toBe("");
+    expect(readTopicSearchKeyword("deploy")).toBe("deploy");
+    expect(readTopicSearchKeyword(" release   notes ")).toBe("release notes");
+  });
+});
+
+describe("the receipts", () => {
+  it("prints the list it was handed and never invents a row", () => {
+    const empty = topicListReceipt([], "context", "agent-a/conv-1");
+
+    expect(empty).toContain("no topic marker was reported");
+    expect(empty).not.toContain("#");
+
+    const filled = topicListReceipt(
+      [{ number: 2, title: "Deploy", createdBy: "user", createdAt: "2026-01-02" }],
+      "context",
+      "agent-a/conv-1",
+    );
+
+    expect(filled).toContain("#2 Deploy by user at 2026-01-02");
+  });
+
+  it("names the keyword a search used and counts its matches", () => {
+    const one = topicSearchReceipt("deploy", [{ number: 2, title: "Deploy" }], "agent-a/conv-1");
+
+    expect(one).toContain('topics matching "deploy"');
+    expect(one).toContain("1 match:");
+
+    expect(topicSearchReceipt("vector", [], "agent-a/conv-1")).toContain(
+      'no topic title or first line matches "vector"',
+    );
+    expect(topicSearchReceipt("", [], "agent-a/conv-1")).toContain("every topic");
+  });
+
+  it("states the read-back instead of calling the write recorded", () => {
+    const args = { title: "Deploy", summary: "what changed" };
+    const receipt = { markerId: "marker-9", anchorMessageId: "message-4", contextMessageCount: 7 };
+
+    expect(
+      topicMarkReceipt(args, receipt, "agent-a/conv-1", { kind: "listed", number: 3 }),
+    ).toContain("marker #3 is in this conversation's list.");
+    expect(topicMarkReceipt(args, receipt, "agent-a/conv-1", { kind: "absent" })).toContain(
+      "is NOT in the list",
+    );
+    expect(
+      topicMarkReceipt(args, receipt, "agent-a/conv-1", {
+        kind: "unreadable",
+        reason: "the engine refused",
+      }),
+    ).toContain("not confirmed");
+  });
+});
+
+describe("the topic family in the tree", () => {
+  it("runs show, list, search and mark, and nothing is barred", () => {
+    expect(reading("/topic list")).toEqual({
+      kind: "command",
+      path: "topic list",
+      args: [],
+      rawArgs: "",
+    });
+    expect(reading("/topic list --context")).toMatchObject({ path: "topic list" });
+    expect(reading("/topic search release notes")).toEqual({
+      kind: "command",
+      path: "topic search",
+      args: ["release", "notes"],
+      rawArgs: "release notes",
+    });
+    expect(reading("/topic mark Release notes")).toEqual({
+      kind: "command",
+      path: "topic mark",
+      args: ["Release", "notes"],
+      rawArgs: "Release notes",
+    });
+
+    for (const line of ["/topic list", "/topic search x", "/topic mark x", "/topic show x"]) {
+      expect(reading(line).kind, line).toBe("command");
+    }
+  });
+
+  it("keeps show working, including its selector and flags", () => {
     expect(reading("/topic show #3")).toEqual({
       kind: "command",
       path: "topic show",
       args: ["#3"],
       rawArgs: "#3",
     });
-
-    // A title is free text, so a flag-shaped word stays the reader's text: the
-    // action decides what `--full` and `--out` mean, and the tree only refuses a
-    // flag it did not declare as an option of its own.
-    expect(reading("/topic show Release notes --full")).toEqual({
-      kind: "command",
-      path: "topic show",
-      args: ["Release", "notes", "--full"],
-      rawArgs: "Release notes --full",
-    });
-
     expect(reading("/topic show #3 --out /tmp/topic.md")).toEqual({
       kind: "command",
       path: "topic show",
@@ -52,57 +191,42 @@ describe("the topic family", () => {
     });
   });
 
-  it("no longer declares an export word beside it", () => {
-    // The export is the show word's `--out` flag, not a second canonical path, so
-    // the hub treats the word as its own free text and the menu never offers it.
-    expect(listConversationCommands().some((row) => row.path === "topic export")).toBe(false);
-
-    expect(reading("/topic export --out /tmp/topic.md")).toEqual({
-      kind: "command",
-      path: "topic",
-      args: ["export", "--out", "/tmp/topic.md"],
-      rawArgs: "export --out /tmp/topic.md",
-    });
-  });
-
-  it("leaves the missing selector to the action's own refusal", () => {
-    // The tree reads a declared window's required positionals in the argument
-    // reader, not on the submit path: a bare word reaches the action, which is the
-    // layer that knows the selector is required and why.
-    expect(reading("/topic show")).toEqual({
-      kind: "command",
-      path: "topic show",
-      args: [],
-      rawArgs: "",
-    });
-  });
-
-  it("hands the signed title form to the hub, which owns the title/summary split", () => {
-    // The signed spelling is `/topic <title> [summary]`. The tree has no rule that
-    // separates a title from a summary, so it forwards the whole line to the hub
-    // action as free text; the assertion stops at that boundary on purpose, so a
-    // build that starts marking must state its own split rather than inherit one
-    // invented here.
+  it("hands the bare title form to the hub, which owns the split", () => {
+    // A first word that is not a declared subcommand is prose: the hub action
+    // reads the whole line with the terminal's rule.
     expect(reading("/topic Release notes")).toEqual({
       kind: "command",
       path: "topic",
       args: ["Release", "notes"],
       rawArgs: "Release notes",
     });
-
-    expect(reading("/topic Release notes a summary of it")).toEqual({
-      kind: "command",
-      path: "topic",
-      args: ["Release", "notes", "a", "summary", "of", "it"],
-      rawArgs: "Release notes a summary of it",
-    });
+    expect(reading("/topic")).toEqual({ kind: "command", path: "topic", args: [], rawArgs: "" });
   });
 
-  it("bars the words this build cannot run, with their own reason", () => {
-    for (const line of ["/topic list", "/topic search release", "/topic mark Release notes"]) {
-      expect(reading(line), line).toMatchObject({ kind: "unavailable", reason: "not-wired" });
-    }
+  it("quotes a title that collides with a reserved word", () => {
+    // `list`, `search`, `show` and `mark` are subcommands, so the quoted word is
+    // the only way the same word can be a title. The split sees the quotes; the
+    // tree only sees that the first word is not a bare subcommand.
+    expect(reading('/topic "list" rest')).toMatchObject({
+      path: "topic",
+      args: ['"list"', "rest"],
+    });
+    expect(reading('/topic "show" rest')).toMatchObject({ path: "topic" });
+    expect(reading('/topic "search" rest')).toMatchObject({ path: "topic" });
+    expect(reading('/topic "mark" rest')).toMatchObject({ path: "topic" });
 
-    expect(reading("/topic")).toEqual({ kind: "command", path: "topic", args: [], rawArgs: "" });
+    expect(readTopicMarkArguments('"list" rest')).toEqual({ title: "list", summary: "rest" });
+  });
+
+  it("offers every word the family runs", () => {
+    const offered = listConversationCommands()
+      .filter((row) => row.path.startsWith("topic"))
+      .map((row) => row.path);
+
+    expect(offered).toEqual(["topic", "topic list", "topic search", "topic show", "topic mark"]);
+  });
+
+  it("repeats the usage line a title-less mark is refused with", () => {
+    expect(TOPIC_MARK_USAGE).toBe("usage: /topic <title> [summary]");
   });
 });

@@ -25,7 +25,21 @@
  *   the host's own sentence, never as a success.
  */
 
-import type { CommandReply, TopicShowReading } from "@haruyuki/core";
+import type { CommandReply, TopicListReading, TopicShowReading } from "@haruyuki/core";
+import {
+  readTopicListArguments,
+  readTopicMarkArguments,
+  topicDegradationCaveats,
+  readTopicSearchKeyword,
+  topicListReceipt,
+  topicMarkMissingTitle,
+  topicMarkReceipt,
+  topicSearchReceipt,
+  TOPIC_COMMAND_USAGE,
+  type TopicCommandListMode,
+  type TopicMarkReadBack,
+  type TopicReceiptRow,
+} from "@haruyuki/ui";
 
 import type { PanelCommandDispatch, PanelCommandScope } from "../shared/panel-command-messages.js";
 import type { AgentCommandSource } from "./agent-command-owner.js";
@@ -40,6 +54,9 @@ import {
 export const TOPIC_COMMAND_PATHS = Object.freeze({
   hub: "topic",
   show: "topic show",
+  list: "topic list",
+  search: "topic search",
+  mark: "topic mark",
 } as const);
 
 /** The paths the panel's whitelist must carry for these commands to arrive. */
@@ -52,15 +69,17 @@ export const TOPIC_COMMAND_ACTION_PATHS: readonly string[] = Object.freeze(
  * @returns whether this dispatcher carries it
  */
 export function topicCommandCarries(path: string): boolean {
-  return path === TOPIC_COMMAND_PATHS.show || path === TOPIC_COMMAND_PATHS.hub;
+  return (Object.values(TOPIC_COMMAND_PATHS) as readonly string[]).includes(path);
 }
 
-/** The usage line every refusal repeats. */
+/** The usage line every show refusal repeats. */
 const USAGE = "usage: /topic show <#n|title> [--full] [--out <path>]";
 
-/** The sentence the hub answers with, before the usage line. */
-const HUB_REFUSAL =
-  "topic marking, listing and searching are not connected in this build yet. The one word that runs is show.";
+/** The sentence for a list answer whose reading could not be built. */
+const UNREADABLE_LIST = "the topic list answer could not be read.";
+
+/** The sentence for a write answer that named no marker. */
+const UNREADABLE_MARK = "the topic write answer named no marker, so the write is not confirmed.";
 
 /** The sentence a build with no file writer answers an export with. */
 const NO_WRITER = "this build has no file writer for a topic export, so nothing was written.";
@@ -307,6 +326,70 @@ export function topicExportCancelledReceipt(selector: string, scope: string): st
 }
 
 /* ------------------------------------------------------------------------- */
+/* The rows a list or search receipt prints                                  */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * Narrow one list reading to the rows the receipt prints.
+ *
+ * The three shapes carry different rows -- blocks have titles but no marker
+ * number, the other two carry markers, and only the agent-wide one names the
+ * conversation -- so the mode is read off the reading rather than guessed from
+ * the request.
+ *
+ * @param reading the data plane's reading
+ * @returns the rows, in the reading's own order
+ */
+function receiptRowsOf(reading: TopicListReading): readonly TopicReceiptRow[] {
+  if (reading.mode === "blocks") {
+    return reading.blocks.map((block) => ({
+      number: null,
+      title: block.title ?? "",
+      ...(block.createdBy === null ? {} : { createdBy: block.createdBy }),
+      ...(block.taggedAt === null ? {} : { createdAt: block.taggedAt }),
+      ...(block.summary === null ? {} : { excerpt: block.summary }),
+    }));
+  }
+
+  if (reading.mode === "context") {
+    return reading.markers.map((marker) => ({
+      number: marker.number,
+      title: marker.title,
+      createdBy: marker.createdBy,
+      createdAt: marker.createdAt,
+      ...(marker.summary === undefined ? {} : { excerpt: marker.summary }),
+    }));
+  }
+
+  return reading.markers.map((marker) => ({
+    number: marker.number,
+    title: marker.title,
+    conversationId: marker.conversationId,
+    createdBy: marker.createdBy,
+    createdAt: marker.createdAt,
+    ...(marker.summary === undefined ? {} : { excerpt: marker.summary }),
+  }));
+}
+
+/**
+ * The caveats an agent-wide reading carries.
+ *
+ * A per-conversation reading has none; the agent-wide one reports why it is not
+ * one engine snapshot, and those reasons travel with the rows.
+ *
+ * @param reading the data plane's reading
+ * @returns the sentences the receipt prints
+ */
+function caveatsOf(reading: TopicListReading): readonly string[] {
+  if (reading.mode !== "all") return [];
+
+  return topicDegradationCaveats(
+    reading.degradation.reasons,
+    reading.degradation.unreadableConversations.length,
+  );
+}
+
+/* ------------------------------------------------------------------------- */
 /* The dispatcher                                                            */
 /* ------------------------------------------------------------------------- */
 
@@ -488,6 +571,165 @@ export function createTopicCommandDispatch(deps: TopicCommandDispatchDeps): Topi
     return written.ok ? completed(`${body}\n\n${written.line}`) : written.reply;
   };
 
+  /**
+   * Turn a failed read into the panel's reply.
+   *
+   * A list or a search changes nothing, so the host's own sentence is the answer
+   * the reader acts on: the line stays in front of them and the reading is never
+   * invented as empty. Only an answer that broke its own shape is unknown.
+   *
+   * @param failure the data plane's failure
+   * @returns the reply the run ends with
+   */
+  const listedFailure = (failure: {
+    readonly code: string;
+    readonly message: string;
+  }): CommandReply =>
+    failure.code === "unreadable-answer"
+      ? { ok: false, code: "TIMEOUT", detail: failure.message }
+      : refused(failure.message);
+
+  /**
+   * Read the marker list back after a write and say what it established.
+   *
+   * @param scope the pair the write was filed under
+   * @param markerId the marker the write answered with
+   * @returns what the read established
+   */
+  const confirmMark = async (
+    scope: PanelCommandScope,
+    markerId: string,
+  ): Promise<TopicMarkReadBack> => {
+    const settled = await service.list({
+      agentId: scope.agentId,
+      conversationId: scope.conversationId,
+      mode: "context",
+    });
+
+    if (!settled.ok) {
+      return { kind: "unreadable", reason: settled.failure.message };
+    }
+
+    if (settled.value.mode !== "context") {
+      return { kind: "unreadable", reason: UNREADABLE_LIST };
+    }
+
+    for (const marker of settled.value.markers) {
+      if (marker.id === markerId) return { kind: "listed", number: marker.number };
+    }
+
+    return { kind: "absent" };
+  };
+
+  /** Record one marker for the title the reader typed, then read it back. */
+  const mark = async (scope: PanelCommandScope, args: string): Promise<CommandReply> => {
+    const parsed = readTopicMarkArguments(args);
+
+    if (parsed.title === "") return refused(topicMarkMissingTitle());
+
+    const stale = staleReason(scope);
+
+    if (stale !== null) return refused(stale);
+
+    log("topic.command", { verb: "mark" });
+
+    const settled = await service.mark({
+      agentId: scope.agentId,
+      conversationId: scope.conversationId,
+      title: parsed.title,
+      ...(parsed.summary === undefined ? {} : { summary: parsed.summary }),
+    });
+
+    if (!settled.ok) return listedFailure(settled.failure);
+
+    const receipt = settled.value;
+
+    if (receipt.markerId === "") return refused(UNREADABLE_MARK);
+
+    const readBack = await confirmMark(scope, receipt.markerId);
+
+    return completed(
+      topicMarkReceipt(
+        parsed,
+        {
+          markerId: receipt.markerId,
+          anchorMessageId: receipt.anchorMessageId,
+          contextMessageCount: receipt.contextMessageCount,
+          conversationId: receipt.conversationId,
+        },
+        `${scope.agentId}/${scope.conversationId}`,
+        readBack,
+      ),
+    );
+  };
+
+  /** Read one of the three list shapes and print its rows. */
+  const list = async (scope: PanelCommandScope, args: string): Promise<CommandReply> => {
+    const parsed = readTopicListArguments(args);
+
+    if (!parsed.ok) return refused(parsed.reason);
+
+    const stale = staleReason(scope);
+
+    if (stale !== null) return refused(stale);
+
+    log("topic.command", { verb: "list", mode: parsed.mode });
+
+    const mode: TopicCommandListMode = parsed.mode;
+    const settled = await service.list(
+      mode === "all"
+        ? { agentId: scope.agentId, mode }
+        : { agentId: scope.agentId, conversationId: scope.conversationId, mode },
+    );
+
+    if (!settled.ok) return listedFailure(settled.failure);
+
+    return completed(
+      topicListReceipt(
+        receiptRowsOf(settled.value),
+        mode,
+        `${scope.agentId}/${scope.conversationId}`,
+        caveatsOf(settled.value),
+      ),
+    );
+  };
+
+  /** Search every topic this agent has recorded, by title or summary. */
+  const search = async (scope: PanelCommandScope, args: string): Promise<CommandReply> => {
+    const stale = staleReason(scope);
+
+    if (stale !== null) return refused(stale);
+
+    const keyword = readTopicSearchKeyword(args);
+
+    log("topic.command", { verb: "search" });
+
+    // The agent-wide read is the only shape that sees every conversation, so the
+    // search reads it once and filters the rows this panel was handed. The wire
+    // rows carry the title and the summary; the terminal also matches the
+    // section's first line, which this build's reading does not carry.
+    const settled = await service.list({ agentId: scope.agentId, mode: "all" });
+
+    if (!settled.ok) return listedFailure(settled.failure);
+
+    const needle = keyword.toLowerCase();
+    const rows = receiptRowsOf(settled.value).filter(
+      (row) =>
+        needle === "" ||
+        row.title.toLowerCase().includes(needle) ||
+        (row.excerpt?.toLowerCase().includes(needle) ?? false),
+    );
+
+    return completed(
+      topicSearchReceipt(
+        keyword,
+        rows,
+        `${scope.agentId}/${scope.conversationId}`,
+        caveatsOf(settled.value),
+      ),
+    );
+  };
+
   return {
     handles(path: string): boolean {
       return topicCommandCarries(path);
@@ -502,9 +744,18 @@ export function createTopicCommandDispatch(deps: TopicCommandDispatchDeps): Topi
         };
       }
 
-      if (path === TOPIC_COMMAND_PATHS.hub) return refused(`${HUB_REFUSAL} ${USAGE}`);
-
-      return show(scope, args);
+      switch (path) {
+        case TOPIC_COMMAND_PATHS.hub:
+          return args.trim() === "" ? completed(TOPIC_COMMAND_USAGE) : mark(scope, args);
+        case TOPIC_COMMAND_PATHS.list:
+          return list(scope, args);
+        case TOPIC_COMMAND_PATHS.search:
+          return search(scope, args);
+        case TOPIC_COMMAND_PATHS.mark:
+          return mark(scope, args);
+        default:
+          return show(scope, args);
+      }
     },
   };
 }

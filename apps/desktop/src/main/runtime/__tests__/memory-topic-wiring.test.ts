@@ -305,20 +305,42 @@ describe("registerMemoryTopicWiring", () => {
     });
   });
 
-  it("reports the agent-wide list as unavailable while no fan-out reader is hosted", async () => {
+  it("enumerates the agent's conversations for the agent-wide list", async () => {
     const { ipc, handlers } = createFakeIpc();
-    const { command, calls } = createCommand(() => answered({}));
+    const { command, calls } = createCommand((call) =>
+      call.capability === "conversation.list"
+        ? answered({
+            conversations: [{ id: BINDING.conversationId, agent_id: BINDING.agentId, title: "A" }],
+          })
+        : answered({
+            success: true,
+            conversation_id: BINDING.conversationId,
+            context_message_count: 3,
+            markers: [
+              {
+                id: "marker-1",
+                title: "One",
+                created_by: "user",
+                anchor_message_id: "message-1",
+                anchor_index: 0,
+                created_at: "2026-01-01T00:00:00.000Z",
+              },
+            ],
+            blocks: [],
+          }),
+    );
 
     registerMemoryTopicWiring(ipc, command, createBindings(BINDING), LEDGER);
 
     const handler = handlers.get(TOPIC_LIST_CHANNEL);
     const reply = await handler?.({ sender: {} }, { mode: "all", claim: CLAIM });
 
-    // No empty list is invented: an empty agent-wide reading would claim the
-    // engine has no topics, which is a different fact from "this build cannot
-    // enumerate the agent's conversations".
-    expect(calls).toEqual([]);
-    expect(reply).toMatchObject({ ok: false, code: "unavailable" });
+    // The reading is a real fan-out over the listing helper, not an empty list
+    // and not a "this build cannot enumerate" refusal: both would state a fact
+    // about the agent's topics that nobody read.
+    expect(calls.map((call) => call.capability)).toEqual(["conversation.list", "topic.list"]);
+    expect(calls[0]?.body).toMatchObject({ query: { agent_id: BINDING.agentId } });
+    expect(reply).toMatchObject({ ok: true, reading: { mode: "all" } });
   });
 
   it("locates a title through the agent's index, sent for the verified agent", async () => {

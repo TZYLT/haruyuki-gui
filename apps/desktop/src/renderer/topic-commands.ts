@@ -1,6 +1,15 @@
 /**
- * The topic family's command section: `/topic show`, read through the data plane
- * the topic page already mounts, and its export form `--out`.
+ * The topic family's command section: `/topic show`, the signed title form,
+ * `list` and `search`, all read through the data plane the topic page already
+ * mounts.
+ *
+ * ## Where the title/summary split comes from
+ *
+ * The split is not decided here. It is the terminal application's own rule,
+ * transcribed into the shared command module both shells read, so a line typed in
+ * this window and the same line typed in the terminal record the same marker. The
+ * summary is the positional text after a quoted title; `--summary` is not a flag
+ * and this shell does not invent one.
  *
  * ## Why the section drives the page's own transport
  *
@@ -38,16 +47,27 @@
 
 import {
   createDomainActionCatalog,
+  readTopicListArguments,
+  readTopicMarkArguments,
+  readTopicSearchKeyword,
+  topicListReceipt,
+  topicMarkMissingTitle,
+  topicMarkReceipt,
+  topicSearchReceipt,
+  TOPIC_COMMAND_USAGE,
   type DomainAction,
   type DomainActionCatalog,
   type DomainActionGroup,
   type ReloadCommandResult,
+  type TopicMarkReadBack,
+  type TopicReceiptRow,
 } from "@haruyuki/ui";
 
 import {
   domainActionSection,
   type PaneCommandSection,
 } from "./conversation-command-composition.js";
+import { isRecord, listViewOf, markReplyOf, numberOf, textOf } from "./topic-command-answer.js";
 import {
   createTopicTransport,
   TOPIC_TRANSPORT_CHANNELS,
@@ -59,9 +79,12 @@ import {
 export const TOPIC_COMMAND_PATHS = Object.freeze({
   hub: "topic",
   show: "topic show",
+  list: "topic list",
+  search: "topic search",
+  mark: "topic mark",
 } as const);
 
-/** The one word this build runs, and the hub that explains the rest. */
+/** The words this build runs, and the hub that explains the family. */
 const TOPIC_ACTIONS: DomainActionGroup = {
   domain: "topic",
   actions: [
@@ -69,7 +92,12 @@ const TOPIC_ACTIONS: DomainActionGroup = {
     // it can need: a write. A read-only show still passes a write gate, which is
     // the safe direction for a gate to be wrong in.
     { action: "show", kind: "write", path: TOPIC_COMMAND_PATHS.show },
-    { action: "hub", kind: "read", path: TOPIC_COMMAND_PATHS.hub },
+    // The same reasoning holds for `mark`: the write is the whole action.
+    { action: "mark", kind: "write", path: TOPIC_COMMAND_PATHS.mark },
+    { action: "list", kind: "read", path: TOPIC_COMMAND_PATHS.list },
+    { action: "search", kind: "read", path: TOPIC_COMMAND_PATHS.search },
+    // The hub is the bare title form; its write passes the same gate as `mark`.
+    { action: "hub", kind: "write", path: TOPIC_COMMAND_PATHS.hub },
   ],
 };
 
@@ -247,21 +275,6 @@ export function readTopicShowArguments(raw: string): TopicShowArgumentReading {
 /* ------------------------------------------------------------------------- */
 /* Reading the answers                                                       */
 /* ------------------------------------------------------------------------- */
-
-/** @param value any value @returns whether it is a plain record */
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** @param value any value @returns the finite number, or `null` */
-function numberOf(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
-
-/** @param value any value @returns the non-blank string, or `null` */
-function textOf(value: unknown): string | null {
-  return typeof value === "string" && value !== "" ? value : null;
-}
 
 /** Every fact the receipt prints, taken from the reading unchanged. */
 export interface TopicShowView {
@@ -507,12 +520,14 @@ export function topicExportCancelledReceipt(selector: string, scope: string): st
 /* The section                                                               */
 /* ------------------------------------------------------------------------- */
 
-/** The sentence the hub repeats when a word it does not run is typed. */
-const HUB_REFUSAL =
-  "topic marking, listing and searching are not connected in this build yet. The one word that runs is show.";
-
 /** The sentence a pane without a claim is refused with. */
 const NO_CLAIM = "this pane has no verified claim yet, so the topic request was not sent.";
+
+/** The sentence for an answer whose list rows could not be read. */
+const UNREADABLE_LIST = "the topic list answer could not be read.";
+
+/** The sentence for a write answer that carried no marker id. */
+const UNREADABLE_MARK = "the topic write answer named no marker, so the write is not confirmed.";
 
 /** The sentence for a show answer that could not be read as a preview. */
 const UNREADABLE_SHOW = "the topic preview answer could not be read.";
@@ -706,17 +721,196 @@ export function buildTopicCommandSection(
   };
 
   /**
+   * Build the transport a request is sent through, with the claim this pane holds
+   * right now.
+   *
+   * Every verb re-reads the claim instead of reusing one from an earlier step: a
+   * pane that re-bound between two requests must not send the second one under a
+   * token the host has already replaced.
+   *
+   * @param token the claim the request presents
+   * @returns the transport for that claim
+   */
+  const transportFor = (token: string): ReturnType<typeof createTopicTransport> =>
+    createTopicTransport({
+      bridge,
+      claim: {
+        token,
+        agentId: binding.agentId,
+        conversationId: binding.conversationId,
+      },
+    });
+
+  /**
+   * Read the list back after a write and say what it established.
+   *
+   * The write's own answer is the engine's word; the list is this pane's. A marker
+   * the engine named but the list does not show is reported as absent, never as
+   * recorded, because the reader acts on the row they can see.
+   *
+   * @param markerId the marker the write answered with
+   * @param token the claim the read is filed under
+   * @returns what the read-back established
+   */
+  const confirmMark = async (markerId: string, token: string): Promise<TopicMarkReadBack> => {
+    const reply = await transportFor(token).list({ mode: "context" });
+
+    if (!reply.ok) {
+      return { kind: "unreadable", reason: reply.engineText ?? reply.detail };
+    }
+
+    const markers = reply.reading["markers"];
+
+    if (!Array.isArray(markers)) {
+      return { kind: "unreadable", reason: UNREADABLE_LIST };
+    }
+
+    for (const marker of markers) {
+      if (isRecord(marker) && marker["id"] === markerId) {
+        return { kind: "listed", number: numberOf(marker["number"]) };
+      }
+    }
+
+    return { kind: "absent" };
+  };
+
+  /**
+   * Turn a failed read into the run's arm.
+   *
+   * A list or a search changes nothing, so every classified answer is the host's
+   * own sentence about the question; the reader keeps their line and the reading
+   * is never invented as empty. The one unreadable answer is the shape check,
+   * which no classification covers.
+   *
+   * @param failure the route's classified refusal, or `null` for an unreadable answer
+   * @returns the arm the run ends with
+   */
+  const listFailure = (failure: TopicCommandFailure | null): ReloadCommandResult =>
+    failure === null
+      ? { kind: "unknown" }
+      : { kind: "refused", reason: failure.engineText ?? failure.detail };
+
+  /** Record one marker for the title the reader typed, then read it back. */
+  const mark = async (args: string): Promise<ReloadCommandResult> => {
+    const parsed = readTopicMarkArguments(args);
+
+    if (parsed.title === "") return { kind: "refused", reason: topicMarkMissingTitle() };
+
+    const token = presentedClaim();
+
+    if (typeof token !== "string") return token;
+
+    const reply = await transportFor(token).mark({
+      title: parsed.title,
+      ...(parsed.summary === undefined ? {} : { summary: parsed.summary }),
+    });
+
+    if (!reply.ok) return readFailure(reply);
+
+    const receipt = markReplyOf(reply.receipt);
+
+    if (receipt === null) return { kind: "refused", reason: UNREADABLE_MARK };
+
+    const readBack = await confirmMark(receipt.markerId, token);
+
+    return {
+      kind: "completed",
+      output: topicMarkReceipt(
+        parsed,
+        {
+          markerId: receipt.markerId,
+          anchorMessageId: receipt.anchorMessageId,
+          contextMessageCount: receipt.contextMessageCount,
+          conversationId: receipt.conversationId,
+        },
+        scopeText,
+        readBack,
+      ),
+    };
+  };
+
+  /** Read one of the three list shapes and print its rows. */
+  const list = async (args: string): Promise<ReloadCommandResult> => {
+    const parsed = readTopicListArguments(args);
+
+    if (!parsed.ok) return { kind: "refused", reason: parsed.reason };
+
+    const token = presentedClaim();
+
+    if (typeof token !== "string") return token;
+
+    const reply = await transportFor(token).list({ mode: parsed.mode });
+
+    if (!reply.ok) return listFailure(reply);
+
+    const view = listViewOf(reply.reading);
+
+    if (view === null) return { kind: "refused", reason: UNREADABLE_LIST };
+
+    return {
+      kind: "completed",
+      output: topicListReceipt(view.rows, parsed.mode, scopeText, view.caveats),
+    };
+  };
+
+  /** Search every topic this agent has recorded, by title or summary. */
+  const search = async (args: string): Promise<ReloadCommandResult> => {
+    const keyword = readTopicSearchKeyword(args);
+    const token = presentedClaim();
+
+    if (typeof token !== "string") return token;
+
+    // The agent-wide read is the only shape that sees every conversation, so the
+    // search reads it once and filters the rows this pane was handed. The wire
+    // rows carry the title and the summary; the terminal also matches the
+    // section's first line, which this build's reading does not carry.
+    const reply = await transportFor(token).list({ mode: "all" });
+
+    if (!reply.ok) return listFailure(reply);
+
+    const view = listViewOf(reply.reading);
+
+    if (view === null) return { kind: "refused", reason: UNREADABLE_LIST };
+
+    const needle = keyword.toLowerCase();
+    const rows =
+      needle === ""
+        ? view.rows
+        : view.rows.filter(
+            (row) =>
+              row.title.toLowerCase().includes(needle) ||
+              (row.excerpt?.toLowerCase().includes(needle) ?? false),
+          );
+
+    return {
+      kind: "completed",
+      output: topicSearchReceipt(keyword, rows, scopeText, view.caveats),
+    };
+  };
+
+  /**
    * Run one declared action for this pane.
    *
    * The verb is read off the typed action rather than the raw path, so the
    * declaration and its handler cannot disagree about which word was declared.
+   * The hub is the bare title form: a word after `/topic` is the signed write,
+   * and a bare `/topic` is the usage answer.
    */
   const run = (action: DomainAction, args: string): Promise<ReloadCommandResult> => {
-    if (action.action === "hub") {
-      return Promise.resolve({ kind: "refused", reason: `${HUB_REFUSAL} ${TOPIC_SHOW_USAGE}` });
+    switch (action.action) {
+      case "hub":
+        return args.trim() === ""
+          ? Promise.resolve({ kind: "completed", output: TOPIC_COMMAND_USAGE })
+          : mark(args);
+      case "list":
+        return list(args);
+      case "search":
+        return search(args);
+      case "mark":
+        return mark(args);
+      default:
+        return show(args);
     }
-
-    return show(args);
   };
 
   return domainActionSection({ catalog: DESKTOP_TOPIC_COMMAND_CATALOG, run });

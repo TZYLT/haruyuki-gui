@@ -383,7 +383,7 @@ function createSendPort(invoke: (call: CommandCall) => Promise<CommandReply>): T
  * @param invoke the command route to the child
  * @returns the port the topic write sends through
  */
-function createMarkPort(
+export function createMarkPort(
   invoke: (call: CommandCall) => Promise<CommandReply>,
 ): (body: TopicMarkBody) => Promise<TopicMarkSent> {
   return async (body) => {
@@ -409,7 +409,7 @@ function createMarkPort(
  * @param invoke the command route to the child
  * @returns the port the agent-wide reading enumerates with
  */
-function createConversationEnumerator(
+export function createConversationEnumerator(
   invoke: (call: CommandCall) => Promise<CommandReply>,
 ): TopicPorts["listConversations"] {
   return async (agentId: string): Promise<TopicConversationsRead> => {

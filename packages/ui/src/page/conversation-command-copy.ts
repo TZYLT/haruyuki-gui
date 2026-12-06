@@ -348,7 +348,6 @@ const COMMAND_OPTION_DETAIL_EN: Readonly<Record<string, string>> = {
   "topic list --context": "List only this conversation's topic blocks",
   "topic show --full": "Read the topic's complete text instead of an excerpt",
   "topic show --out": "Write the topic text to this file path",
-  "topic mark --summary": "Store a short summary with the topic marker",
 };
 
 /** The option slots this module describes, as `path flag`, in declaration order. */
@@ -391,9 +390,6 @@ const COMMAND_BARRIERS: Readonly<
   search: "not-wired",
   "schedule autostart": "not-wired",
   "dream config": "not-wired",
-  "topic list": "not-wired",
-  "topic search": "not-wired",
-  "topic mark": "not-wired",
 };
 
 /**

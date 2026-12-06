@@ -222,7 +222,7 @@ describe("the /topic flag windows", () => {
     });
   });
 
-  it("reads the show and mark titles with their flags", () => {
+  it("reads the show title with its flags", () => {
     expect(
       parsed(
         readConversationCommandArguments("topic show", ["#3", "--full", "--out", "/tmp/topic.txt"]),
@@ -232,14 +232,16 @@ describe("the /topic flag windows", () => {
       positionals: ["#3"],
       options: { "--full": true, "--out": "/tmp/topic.txt" },
     });
+  });
 
-    expect(
-      parsed(readConversationCommandArguments("topic mark", ["Release", "notes", "--summary"])),
-    ).toEqual({
-      kind: "parsed",
-      positionals: ["Release", "notes"],
-      options: { "--summary": true },
+  it("leaves the mark window to the action that owns the title/summary split", () => {
+    // `/topic mark` takes the signed title/summary line as free text and declares
+    // no flag, so this reader has nothing to add for it: `--summary` is text and
+    // the split is the shared parse rule's job.
+    expect(readConversationCommandArguments("topic mark", ["Release", "notes"])).toEqual({
+      kind: "not-declared",
     });
+    expect(readConversationCommandArguments("topic mark", [])).toEqual({ kind: "not-declared" });
   });
 
   it("refuses a positional the list window does not take", () => {
@@ -249,18 +251,10 @@ describe("the /topic flag windows", () => {
     });
   });
 
-  it("requires the title a show or mark line was declared to carry", () => {
+  it("requires the title a show line was declared to carry", () => {
     expect(errorOf(readConversationCommandArguments("topic show", []))).toEqual({
       kind: "missing-argument",
       expected: "<#n|title> [--full] [--out <path>]",
-    });
-    expect(errorOf(readConversationCommandArguments("topic mark", []))).toEqual({
-      kind: "missing-argument",
-      expected: "<title> [--summary]",
-    });
-    expect(errorOf(readConversationCommandArguments("topic mark", ["--summary"]))).toEqual({
-      kind: "missing-argument",
-      expected: "<title> [--summary]",
     });
   });
 
@@ -290,7 +284,6 @@ describe("the declaration is the single source", () => {
       "search",
       "topic list",
       "topic show",
-      "topic mark",
     ]);
   });
 
@@ -312,11 +305,12 @@ describe("the declaration is the single source", () => {
     }
   });
 
-  it("resolves the topic words that stay barred as their own paths", () => {
+  it("resolves the topic words to their own paths", () => {
     expect(readConversationCommand("/topic mark Release notes", NOTHING)).toEqual({
-      kind: "unavailable",
+      kind: "command",
       path: "topic mark",
-      reason: "not-wired",
+      args: ["Release", "notes"],
+      rawArgs: "Release notes",
     });
     expect(offered("topic")).toEqual(expect.arrayContaining(["mark", "list", "show"]));
   });
@@ -340,8 +334,9 @@ describe("the declaration is the single source", () => {
   });
 
   it("exposes the same specs through the path lookup", () => {
-    expect(conversationCommandOptionSpecs("topic mark")).toEqual([
-      { flag: "--summary", value: { kind: "boolean" } },
+    expect(conversationCommandOptionSpecs("topic list")).toEqual([
+      { flag: "--all", value: { kind: "boolean" } },
+      { flag: "--context", value: { kind: "boolean" } },
     ]);
     expect(conversationCommandOptionSpecs("topic search")).toBeUndefined();
     expect(conversationCommandOptionSpecs("not-a-path")).toBeUndefined();
