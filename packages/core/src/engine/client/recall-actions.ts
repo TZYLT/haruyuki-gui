@@ -26,6 +26,7 @@
 
 import type { CapabilityInput } from "@haruyuki/protocol";
 
+import { recallBuildBody } from "./recall-build-options.js";
 import {
   RECALL_MAX_BUILD_ID_CHARS,
   asRecord,
@@ -58,6 +59,14 @@ import { gateMessage, recallActionAvailability } from "./recall-state.js";
 export interface RecallBuildRequest {
   /** Omitted means `incremental`, and the body states that explicitly. */
   readonly mode?: RecallBuildMode;
+  /**
+   * Ask the engine to keep the detached build running after this client exits.
+   *
+   * The wire's `embedding_build` declares the field; the signed capability input
+   * does not, so the body carries it explicitly. Absent keeps the engine's own
+   * default, and only an explicit `true` is ever written.
+   */
+  readonly keepAfterExit?: boolean;
 }
 
 /** One cancel request, in product terms. */
@@ -444,8 +453,10 @@ async function startBuild(
   const gate = requireGate("build", current);
   if (!gate.ok) return { ok: false, failure: gate.failure };
 
-  const body: CapabilityInput<"settings.buildRecall"> = { mode: mode.value };
-  const reply = await sendOnce(transport, { capability: "settings.buildRecall", body });
+  const body = recallBuildBody(mode.value, request);
+  if (!body.ok) return { ok: false, failure: invalidInputValue(body.detail) };
+
+  const reply = await sendOnce(transport, { capability: "settings.buildRecall", body: body.value });
   if (!reply.ok) return { ok: false, failure: reply.failure };
 
   return decodeBuildReceipt(reply.response);

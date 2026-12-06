@@ -23,6 +23,7 @@
 import type { CapabilityInput } from "@haruyuki/protocol";
 
 import type { EngineClientErrorCode } from "./errors.js";
+import { recallBuildBody } from "./recall-build-options.js";
 import {
   asRecord,
   decodeCalibration,
@@ -273,6 +274,8 @@ export interface RecallCancelAck extends RecallReceipt {
 export interface RecallBuildRequest {
   /** Start from scratch instead of resuming a checkpoint; defaults to `false`. */
   readonly full?: boolean;
+  /** Keep the detached build running after this client exits; absent keeps the engine's default. */
+  readonly keepAfterExit?: boolean;
 }
 
 /** Options for one cancel. */
@@ -955,12 +958,12 @@ export function createRecallSettingsActions(port: RecallCommandPort): RecallSett
         return { ok: false, error: bound.error };
       }
 
-      const body: CapabilityInput<"settings.buildRecall"> = {
-        mode: request?.full === true ? "full" : "incremental",
-      };
+      const built = recallBuildBody(request?.full === true ? "full" : "incremental", request);
+      if (!built.ok) return { ok: false, error: failure("invalid-input", built.detail) };
+
       const outcome = await sendCommand(port, {
         capability: "settings.buildRecall",
-        body,
+        body: built.value,
         runtime: bound.runtime,
       });
       return outcome.ok ? decodeBuildAck(outcome.data) : { ok: false, error: outcome.error };
