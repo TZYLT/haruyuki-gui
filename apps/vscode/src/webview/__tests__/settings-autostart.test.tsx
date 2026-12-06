@@ -39,6 +39,14 @@ const provider: ProviderRow = {
 
 const agent: AgentRow = { id: "agent-a", name: "Memo" };
 
+/** The plan's sentence for a query that failed, quoted from the core module. */
+const QUERY_FAILED =
+  'The task query for "Haruyuki Schedule Tick 0123" failed with exit code 1 and the shell cannot tell whether the task exists. The command reported: Access is denied.';
+
+/** The plan's sentence for a same-name task that runs another launcher. */
+const FOREIGN =
+  'Task "Haruyuki Schedule Tick 0123" runs "C:\\old\\launcher.vbs" instead of "C:\\new\\launcher.vbs". The shell will not delete a task it cannot prove it wrote; remove it by hand if it is stale.';
+
 /** The engine actions the page's default route reads. */
 function mainActions(): SettingsMainActions {
   const unused = async () => {
@@ -134,6 +142,7 @@ describe("the settings page's autostart switch", () => {
       enabled: false,
       home: "C:\\engine\\home",
       supported: true,
+      state: "absent",
     });
 
     expect(await screen.findByTestId("settings-autostart-state")).toBeTruthy();
@@ -159,6 +168,7 @@ describe("the settings page's autostart switch", () => {
       enabled: true,
       home: "C:\\engine\\home",
       supported: true,
+      state: "registered",
     });
 
     await waitFor(() => {
@@ -166,6 +176,55 @@ describe("the settings page's autostart switch", () => {
         "the task for this home is registered",
       );
     });
+  });
+
+  it("carries the machine state across the wire and does not draw a failed query as a missing task", async () => {
+    const document = documentDouble();
+    document.mount();
+
+    await document.answer("readAgents", { ok: true, value: [agent] });
+    await document.answer("readProviders", { ok: true, value: [{ ...provider }] });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Engine home" }));
+
+    await document.answer("readAutostartState", {
+      enabled: false,
+      home: "C:\\engine\\home",
+      supported: true,
+      state: "unknown",
+      reason: QUERY_FAILED,
+    });
+
+    const meta = await screen.findByTestId("settings-autostart-state");
+
+    expect(meta.getAttribute("data-state")).toBe("unknown");
+    expect(meta.textContent).not.toContain("no task is registered");
+    expect(meta.textContent).toContain("cannot tell whether the task is registered");
+    expect(screen.getByTestId("settings-autostart-reason").textContent).toContain(QUERY_FAILED);
+  });
+
+  it("draws a stale same-name task as not this home's registration", async () => {
+    const document = documentDouble();
+    document.mount();
+
+    await document.answer("readAgents", { ok: true, value: [agent] });
+    await document.answer("readProviders", { ok: true, value: [{ ...provider }] });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Engine home" }));
+
+    await document.answer("readAutostartState", {
+      enabled: false,
+      home: "C:\\engine\\home",
+      supported: true,
+      state: "stale",
+      reason: FOREIGN,
+    });
+
+    const meta = await screen.findByTestId("settings-autostart-state");
+
+    expect(meta.getAttribute("data-state")).toBe("stale");
+    expect(meta.textContent).toContain("runs another launcher");
+    expect(meta.textContent).not.toContain("no task is registered");
   });
 
   it("draws the host's unsupported answer without offering the switch", async () => {

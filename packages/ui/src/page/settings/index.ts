@@ -164,6 +164,7 @@ export {
 } from "./embedding-state.js";
 export type {
   AutostartActions,
+  AutostartDrawnState,
   AutostartMachineState,
   AutostartReading,
   AutostartState,

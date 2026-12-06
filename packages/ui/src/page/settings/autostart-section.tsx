@@ -41,6 +41,7 @@ import { ensureSettingsGapStyles } from "./settings-gap-styles.js";
 import {
   autostartCanToggle,
   autostartChecked,
+  autostartDrawnState,
   autostartReason,
   beginAutostartRead,
   beginAutostartToggle,
@@ -51,6 +52,7 @@ import {
   settleAutostartToggle,
   writeAutostart,
   type AutostartActions,
+  type AutostartDrawnState,
   type AutostartNotice,
   type AutostartState,
 } from "./autostart-state.js";
@@ -73,6 +75,32 @@ function noticeText(notice: AutostartNotice, t: ReturnType<typeof useT>): string
   return notice.kind === "confirmed"
     ? t("page.settings.autostart.confirmed")
     : t("page.settings.autostart.changeFailed");
+}
+
+/**
+ * The sentence that states what the machine is in.
+ *
+ * One arm per word {@link autostartDrawnState} can return, so a state the host
+ * can name is never silently drawn as another one. `unstated` exists because a
+ * host that published no verdict has not said the task is missing.
+ *
+ * @param drawn the state the reading is in
+ * @param t the catalogue
+ * @returns the sentence beside the switch
+ */
+function stateText(drawn: AutostartDrawnState, t: ReturnType<typeof useT>): string {
+  switch (drawn) {
+    case "registered":
+      return t("page.settings.autostart.enabledNote");
+    case "absent":
+      return t("page.settings.autostart.disabledNote");
+    case "stale":
+      return t("page.settings.autostart.staleNote");
+    case "unknown":
+      return t("page.settings.autostart.unknownNote");
+    default:
+      return t("page.settings.autostart.unstatedNote");
+  }
 }
 
 /**
@@ -141,6 +169,7 @@ export function AutostartSection({ actions, scopeKey = "" }: AutostartSectionPro
   const view = state.view;
   const reason = autostartReason(state);
   const canToggle = autostartCanToggle(state);
+  const drawn = autostartDrawnState(state);
   const notice = state.notice;
 
   return (
@@ -192,10 +221,12 @@ export function AutostartSection({ actions, scopeKey = "" }: AutostartSectionPro
                   disabled={!canToggle}
                   data-testid="settings-autostart-toggle"
                 />
-                <p className="hz-gap-panel__row-meta" data-testid="settings-autostart-state">
-                  {view.enabled
-                    ? t("page.settings.autostart.enabledNote")
-                    : t("page.settings.autostart.disabledNote")}
+                <p
+                  className="hz-gap-panel__row-meta"
+                  data-testid="settings-autostart-state"
+                  data-state={drawn}
+                >
+                  {stateText(drawn, t)}
                 </p>
                 {view.home === "" ? null : (
                   <dl className="hz-gap-panel__scope">

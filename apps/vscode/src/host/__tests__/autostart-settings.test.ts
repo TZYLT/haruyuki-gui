@@ -151,6 +151,47 @@ describe("the autostart wire", () => {
     expect(readAutostartReading(null)).toBeNull();
   });
 
+  it("carries the machine's own state instead of flattening it into the switch answer", () => {
+    // A failed query and a missing task both answer `enabled: false`; this field
+    // is the only thing that keeps them apart once the reading crosses the wire.
+    expect(
+      readAutostartReading({
+        enabled: false,
+        home: "C:\\engine\\home",
+        supported: true,
+        state: "unknown",
+        reason: "the query failed",
+      }),
+    ).toEqual({
+      enabled: false,
+      home: "C:\\engine\\home",
+      supported: true,
+      state: "unknown",
+      reason: "the query failed",
+    });
+
+    for (const state of ["registered", "absent", "stale", "unknown"] as const) {
+      expect(
+        readAutostartReading({ enabled: false, home: "C:\\engine\\home", supported: true, state })
+          ?.state,
+      ).toBe(state);
+    }
+  });
+
+  it("refuses a state word this page does not draw", () => {
+    expect(
+      readAutostartReading({
+        enabled: false,
+        home: "",
+        supported: true,
+        state: "probably-absent",
+      }),
+    ).toBeNull();
+    expect(
+      readAutostartReading({ enabled: false, home: "", supported: true, state: 3 }),
+    ).toBeNull();
+  });
+
   it("classifies only its own action names", () => {
     expect(isAutostartSettingsAction("readAutostartState")).toBe(true);
     expect(isAutostartSettingsAction("setAutostart")).toBe(true);

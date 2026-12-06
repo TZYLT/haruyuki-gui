@@ -21,7 +21,7 @@
  *   the wire, not a machine boundary and not a renderer.
  */
 
-import type { AutostartReading } from "@haruyuki/ui";
+import type { AutostartMachineState, AutostartReading } from "@haruyuki/ui";
 
 /**
  * The two action names this switch sends.
@@ -84,6 +84,12 @@ export function readAutostartSetParams(value: unknown): AutostartSetParams | nul
  * Only the declared members are checked: an extra field is ignored, because a
  * host that adds one is still answering the question this build asked.
  *
+ * `state` is carried rather than dropped: `enabled` folds a missing task, a task
+ * owned by another launcher and a failed query into the same `false`, so a page
+ * that only saw the boolean would have to pick one of the three and be wrong
+ * about the other two. A word this page does not draw is refused, like any other
+ * unreadable member, so the section's failure arm speaks instead of a guess.
+ *
  * @param value the untrusted answer
  * @returns the reading, or `null` when the shape is not one this page draws
  */
@@ -95,17 +101,33 @@ export function readAutostartReading(value: unknown): AutostartReading | null {
   const home = record["home"];
   const supported = record["supported"];
   const reason = record["reason"];
+  const state = record["state"];
 
   if (typeof enabled !== "boolean" || typeof supported !== "boolean") return null;
   if (typeof home !== "string" || home.length > AUTOSTART_MAX_HOME) return null;
   if (reason !== undefined) {
     if (typeof reason !== "string" || reason.length > AUTOSTART_MAX_REASON) return null;
   }
+  if (state !== undefined && !isAutostartMachineState(state)) return null;
 
   return {
     enabled,
     home,
     supported,
+    ...(state === undefined ? {} : { state }),
     ...(reason === undefined ? {} : { reason }),
   };
+}
+
+/**
+ * Whether a value is one of the machine's own words.
+ *
+ * @param value any value from the wire
+ * @returns whether the shared section can draw it
+ */
+function isAutostartMachineState(value: unknown): value is AutostartMachineState {
+  return (
+    typeof value === "string" &&
+    (["registered", "absent", "stale", "unknown"] as readonly string[]).includes(value)
+  );
 }

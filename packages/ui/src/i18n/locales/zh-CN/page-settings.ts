@@ -102,6 +102,12 @@ export const pageSettings = {
   "page.settings.autostart.working": "正在保存…",
   "page.settings.autostart.enabledNote": "已读回：该 Home 的任务已注册。",
   "page.settings.autostart.disabledNote": "已读回：该 Home 未注册任务。",
+  "page.settings.autostart.staleNote":
+    "已读回：与该 Home 同名的任务运行的是另一个启动器，因此该 Home 未注册。",
+  "page.settings.autostart.unknownNote":
+    "已读回：任务计划程序查询失败，因此本外壳无法判断该任务是否已注册。",
+  "page.settings.autostart.unstatedNote":
+    "已读回：宿主没有报告机器状态，因此本外壳无法判断该任务是否已注册。",
   "page.settings.autostart.reasonLabel": "宿主报告：{detail}",
   "page.settings.autostart.changeFailed": "更改未生效。",
   "page.settings.autostart.confirmed": "已保存，并已读回状态。",

@@ -21,7 +21,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider, type PageProps } from "@haruyuki/ui";
 
-import type { AutostartActions } from "@haruyuki/ui";
+import type { AutostartActions, AutostartReading } from "@haruyuki/ui";
 
 const wire = vi.hoisted(() => ({ invoke: vi.fn(), on: vi.fn(() => () => undefined) }));
 
@@ -108,6 +108,14 @@ async function openEngineRoute(): Promise<void> {
   await userEvent.setup().click(within(nav).getByRole("button", { name: "Engine home" }));
 }
 
+/** The plan's sentence for a query that failed, quoted from the core module. */
+const QUERY_FAILED =
+  'The task query for "Haruyuki Schedule Tick 0123" failed with exit code 1 and the shell cannot tell whether the task exists. The command reported: Access is denied.';
+
+/** The plan's sentence for a same-name task that runs another launcher. */
+const FOREIGN =
+  'Task "Haruyuki Schedule Tick 0123" runs "C:\\old\\launcher.vbs" instead of "C:\\new\\launcher.vbs". The shell will not delete a task it cannot prove it wrote; remove it by hand if it is stale.';
+
 beforeEach(() => {
   wire.invoke.mockReset();
   wire.on.mockClear();
@@ -115,6 +123,90 @@ beforeEach(() => {
 });
 
 describe("the desktop settings host's autostart seam", () => {
+  it("draws a registered task as registered", async () => {
+    mountPage(
+      host({
+        readAutostartState: vi.fn(async (): Promise<AutostartReading> => ({
+          enabled: true,
+          home: HOME,
+          supported: true,
+          state: "registered",
+        })),
+      }),
+    );
+    await openEngineRoute();
+
+    const meta = await screen.findByTestId("settings-autostart-state");
+
+    expect(meta.getAttribute("data-state")).toBe("registered");
+    expect(meta.textContent).toBe("Read back: the task for this home is registered.");
+    expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("draws an absent task as not registered", async () => {
+    mountPage(
+      host({
+        readAutostartState: vi.fn(async (): Promise<AutostartReading> => ({
+          enabled: false,
+          home: HOME,
+          supported: true,
+          state: "absent",
+        })),
+      }),
+    );
+    await openEngineRoute();
+
+    const meta = await screen.findByTestId("settings-autostart-state");
+
+    expect(meta.getAttribute("data-state")).toBe("absent");
+    expect(meta.textContent).toBe("Read back: no task is registered for this home.");
+  });
+
+  it("does not draw a failed query as a missing task", async () => {
+    mountPage(
+      host({
+        readAutostartState: vi.fn(async (): Promise<AutostartReading> => ({
+          enabled: false,
+          home: HOME,
+          supported: true,
+          state: "unknown",
+          reason: QUERY_FAILED,
+        })),
+      }),
+    );
+    await openEngineRoute();
+
+    const meta = await screen.findByTestId("settings-autostart-state");
+
+    expect(meta.getAttribute("data-state")).toBe("unknown");
+    // The switch is off for a missing task and for a failed query alike; the
+    // sentence beside it is the only place the difference can be seen.
+    expect(meta.textContent).not.toContain("no task is registered");
+    expect(meta.textContent).toContain("cannot tell whether the task is registered");
+    expect(screen.getByText(`The host reported: ${QUERY_FAILED}`)).toBeTruthy();
+  });
+
+  it("draws a stale same-name task as not this home's registration", async () => {
+    mountPage(
+      host({
+        readAutostartState: vi.fn(async (): Promise<AutostartReading> => ({
+          enabled: false,
+          home: HOME,
+          supported: true,
+          state: "stale",
+          reason: FOREIGN,
+        })),
+      }),
+    );
+    await openEngineRoute();
+
+    const meta = await screen.findByTestId("settings-autostart-state");
+
+    expect(meta.getAttribute("data-state")).toBe("stale");
+    expect(meta.textContent).toContain("runs another launcher");
+    expect(meta.textContent).not.toContain("no task is registered");
+  });
+
   it("draws the host's reading on the engine route", async () => {
     const autostart = host();
     mountPage(autostart);
@@ -132,7 +224,7 @@ describe("the desktop settings host's autostart seam", () => {
   it("draws the unsupported reason and no switch", async () => {
     mountPage(
       host({
-        readAutostartState: vi.fn(async () => ({
+        readAutostartState: vi.fn(async (): Promise<AutostartReading> => ({
           enabled: false,
           home: "",
           supported: false,

@@ -76,6 +76,14 @@ function draw(actions: AutostartActions, scopeKey = "home-a") {
   );
 }
 
+/** The plan's sentence for a query that failed, quoted from the core module. */
+const QUERY_FAILED =
+  'The task query for "Haruyuki Schedule Tick 0123" failed with exit code 1 and the shell cannot tell whether the task exists. The command reported: Access is denied.';
+
+/** The plan's sentence for a same-name task that runs another launcher. */
+const FOREIGN =
+  'Task "Haruyuki Schedule Tick 0123" runs "C:\\old\\launcher.vbs" instead of "C:\\new\\launcher.vbs". The shell will not delete a task it cannot prove it wrote; remove it by hand if it is stale.';
+
 describe("the autostart section", () => {
   it("draws a loading state until the host answers", async () => {
     const answer = deferred<AutostartReading>();
@@ -104,6 +112,62 @@ describe("the autostart section", () => {
     expect(screen.getByTestId("settings-autostart-state").textContent).toBe(
       "Read back: the task for this home is registered.",
     );
+  });
+
+  it("draws an absent task as not registered", async () => {
+    draw(host({ readAutostartState: vi.fn(async () => reading(false, { state: "absent" })) }));
+
+    const meta = await screen.findByTestId("settings-autostart-state");
+
+    expect(meta.getAttribute("data-state")).toBe("absent");
+    expect(meta.textContent).toBe("Read back: no task is registered for this home.");
+  });
+
+  it("does not draw a failed query as a missing task", async () => {
+    draw(
+      host({
+        readAutostartState: vi.fn(async () =>
+          reading(false, { state: "unknown", reason: QUERY_FAILED }),
+        ),
+      }),
+    );
+
+    const meta = await screen.findByTestId("settings-autostart-state");
+
+    expect(meta.getAttribute("data-state")).toBe("unknown");
+    // The switch answer is `false` for both a missing task and a failed query;
+    // this is the case that keeps the second from being drawn as the first.
+    expect(meta.textContent).not.toContain("no task is registered");
+    expect(meta.textContent).toContain("cannot tell whether the task is registered");
+    // The plan's own sentence is quoted, not summarised.
+    expect(screen.getByText(`The host reported: ${QUERY_FAILED}`)).toBeTruthy();
+  });
+
+  it("draws a stale same-name task as not this home's registration", async () => {
+    draw(
+      host({
+        readAutostartState: vi.fn(async () => reading(false, { state: "stale", reason: FOREIGN })),
+      }),
+    );
+
+    const meta = await screen.findByTestId("settings-autostart-state");
+
+    expect(meta.getAttribute("data-state")).toBe("stale");
+    expect(meta.textContent).toContain("runs another launcher");
+    expect(meta.textContent).not.toContain("no task is registered");
+    expect(screen.getByText(`The host reported: ${FOREIGN}`)).toBeTruthy();
+  });
+
+  it("does not draw a host that stated no machine state as an absent task", async () => {
+    // An older port, an unusable home and a platform with no implementation all
+    // answer without a state; none of them proved the task is missing.
+    draw(host({ readAutostartState: vi.fn(async () => reading(false)) }));
+
+    const meta = await screen.findByTestId("settings-autostart-state");
+
+    expect(meta.getAttribute("data-state")).toBe("unstated");
+    expect(meta.textContent).not.toContain("no task is registered");
+    expect(meta.textContent).toContain("reported no machine state");
   });
 
   it("draws the unsupported reason and no switch at all", async () => {

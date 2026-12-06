@@ -106,6 +106,12 @@ export const pageSettings = {
   "page.settings.autostart.working": "Saving…",
   "page.settings.autostart.enabledNote": "Read back: the task for this home is registered.",
   "page.settings.autostart.disabledNote": "Read back: no task is registered for this home.",
+  "page.settings.autostart.staleNote":
+    "Read back: a task with this home's name runs another launcher, so this home is not registered.",
+  "page.settings.autostart.unknownNote":
+    "Read back: the Task Scheduler query failed, so this shell cannot tell whether the task is registered.",
+  "page.settings.autostart.unstatedNote":
+    "Read back: the host reported no machine state, so this shell cannot tell whether the task is registered.",
   "page.settings.autostart.reasonLabel": "The host reported: {detail}",
   "page.settings.autostart.changeFailed": "The change was not made.",
   "page.settings.autostart.confirmed": "Saved. The state was read back.",

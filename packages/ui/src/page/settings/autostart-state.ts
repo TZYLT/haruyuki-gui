@@ -228,6 +228,41 @@ export function autostartChecked(state: AutostartState): boolean {
 }
 
 /**
+ * What the section says the machine is in.
+ *
+ * `AutostartMachineState` is the plan's own four words. `unstated` is not a fifth
+ * machine state: it is the arm where the host published no verdict, which the
+ * plan's own receipt keeps apart from `unknown` as well. Both mean "cannot tell",
+ * but only one of them is a failed query, and a page that named the wrong one
+ * would blame a query that never ran.
+ */
+export type AutostartDrawnState = AutostartMachineState | "unstated";
+
+/**
+ * The state the section draws for the current reading.
+ *
+ * The switch answer is not enough: `enabled` is `false` for a missing task, a
+ * task owned by another launcher and a query that failed alike, so a surface that
+ * only reads it has to choose one of the three and is wrong about the other two.
+ *
+ * `enabled: true` is a proven registration, so a host that stated no state but
+ * answered `true` is still drawn as registered -- that is the existing contract
+ * kept intact. Only the `false` answer is ambiguous, and it is drawn as the host
+ * left it: `absent` when the host said so, `unstated` when it said nothing.
+ *
+ * @param state the state to inspect
+ * @returns the drawn state, or `unstated` before the first reading
+ */
+export function autostartDrawnState(state: AutostartState): AutostartDrawnState {
+  const view = state.view;
+
+  if (view === null) return "unstated";
+  if (view.state !== undefined) return view.state;
+
+  return view.enabled ? "registered" : "unstated";
+}
+
+/**
  * The host's explanation for the current reading, when it gave one.
  *
  * @param state the state to inspect

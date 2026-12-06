@@ -131,6 +131,32 @@ export type {
   SearchCommandText,
 } from "./conversation-command-search.js";
 export {
+  MEMORY_MEMFS_COMMAND_PATH,
+  MEMORY_MEMFS_USAGE,
+  MEMORY_MEMFS_WORDS,
+  MEMORY_REMOTE_COMMAND_PATH,
+  MEMORY_REMOTE_NOT_STORED,
+  MEMORY_REMOTE_USAGE,
+  MEMORY_REMOTE_WORDS,
+  MEMORY_STORE_COMMAND_PATHS,
+  MEMORY_STORE_CONFIRMED_KINDS,
+  isMemoryMemfsWord,
+  isMemoryRemoteWord,
+  memoryStoreCommandLabel,
+  memoryStoreConfirmationOf,
+  memoryStoreDeclinedReceipt,
+  memoryStorePlanNeedsConfirmation,
+  memoryStoreReceipt,
+  readMemoryStoreCommandArguments,
+} from "./conversation-command-memory-store.js";
+export type {
+  MemoryMemfsWord,
+  MemoryRemoteWord,
+  MemoryStoreCommandReading,
+  MemoryStoreConfirmationFacts,
+  MemoryStorePlan,
+} from "./conversation-command-memory-store.js";
+export {
   createDomainActionCatalog,
   DOMAIN_ACTION_KINDS,
   readDomainAction,
@@ -448,6 +474,7 @@ export {
   type AgentRow,
   type AllowAllNoticeState,
   type AutostartActions,
+  type AutostartDrawnState,
   type AutostartMachineState,
   type AutostartReading,
   type AutostartSectionProps,

@@ -65,6 +65,32 @@ describe("reading the current home", () => {
     expect(calls).toEqual([{ channel: AUTOSTART_RUN_CHANNEL, payload: { operation: "read" } }]);
   });
 
+  it("keeps the machine's own state instead of flattening it into the switch answer", async () => {
+    // A missing task and a failed query both answer `enabled: false`. The state
+    // is what keeps the settings page from drawing the second as the first, so
+    // the wire must hand it over untouched.
+    const { surface } = bridge(() => ({
+      ok: true,
+      operation: "read",
+      reading: {
+        enabled: false,
+        home: "C:\\home",
+        supported: true,
+        state: "unknown",
+        reason: "The task query failed with exit code 1.",
+      },
+    }));
+    const transport = createAutostartTransport({ invoke: surface.invoke });
+
+    expect(await transport.readAutostartState()).toEqual({
+      enabled: false,
+      home: "C:\\home",
+      supported: true,
+      state: "unknown",
+      reason: "The task query failed with exit code 1.",
+    });
+  });
+
   it("turns an unsupported answer back into the host's reading", async () => {
     const { surface } = bridge(() => ({
       ok: false,

@@ -17,6 +17,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   autostartCanToggle,
   autostartChecked,
+  autostartDrawnState,
   autostartReason,
   beginAutostartRead,
   beginAutostartToggle,
@@ -40,6 +41,10 @@ const OFF: AutostartReading = {
 
 /** The same home, on. */
 const ON: AutostartReading = { ...OFF, enabled: true };
+
+/** The plan's sentence for a query that failed, quoted from the core module. */
+const QUERY_FAILED =
+  'The task query for "Haruyuki Schedule Tick 0123" failed with exit code 1 and the shell cannot tell whether the task exists. The command reported: Access is denied.';
 
 /** A ready state drawn from one reading. */
 function ready(view: AutostartReading, scope = "home-a"): AutostartState {
@@ -178,6 +183,37 @@ describe("the autostart state machine", () => {
     expect(autostartReason(ready({ ...OFF, reason: "   " }))).toBeNull();
     expect(autostartReason(ready({ ...OFF, reason: "the task reads as unknown" }))).toBe(
       "the task reads as unknown",
+    );
+  });
+
+  it("names the four machine states a reading can be in", () => {
+    const replaced = (state: NonNullable<AutostartReading["state"]>): AutostartState =>
+      ready({ ...OFF, state, ...(state === "registered" ? { enabled: true } : {}) });
+
+    expect(autostartDrawnState(replaced("registered"))).toBe("registered");
+    expect(autostartDrawnState(replaced("absent"))).toBe("absent");
+    expect(autostartDrawnState(replaced("stale"))).toBe("stale");
+    expect(autostartDrawnState(replaced("unknown"))).toBe("unknown");
+  });
+
+  it("does not read a failed query as an absent task", () => {
+    // The switch answer is the same `false` either way; the state is the only
+    // place the difference survives, which is what the section draws from.
+    const failed = ready({ ...OFF, state: "unknown", reason: QUERY_FAILED });
+    const missing = ready({ ...OFF, state: "absent" });
+
+    expect(autostartChecked(failed)).toBe(false);
+    expect(autostartChecked(missing)).toBe(false);
+    expect(autostartDrawnState(failed)).toBe("unknown");
+    expect(autostartDrawnState(missing)).toBe("absent");
+  });
+
+  it("draws a host that published no state as unstated rather than absent", () => {
+    // An older port, an unusable home and a platform with no implementation all
+    // answer without a machine state; none of them proved the task is missing.
+    expect(autostartDrawnState(ready(OFF))).toBe("unstated");
+    expect(autostartDrawnState(ready({ enabled: false, home: "", supported: true }))).toBe(
+      "unstated",
     );
   });
 
