@@ -278,6 +278,19 @@ describe("decoding a successful answer", () => {
     expect(settled.value.retentionMs).toBe(300_000);
   });
 
+  it("reads an empty window from the stripped body the frame reader really sends", async () => {
+    // "The engine says nothing ran" is `runs: []` **plus** the window it was told,
+    // and it is a reading. It is not the same answer as "this build could not read
+    // the reply", which has no window to explain the absence. This case pins the
+    // first fact at the payload level, so the two can never collapse.
+    const decoded = decodeWorkflowExecutionsReply({ runs: [], retention_ms: 300_000 });
+
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    expect(decoded.value.empty).toBe(true);
+    expect(decoded.value.retentionMs).toBe(300_000);
+  });
+
   it("refuses an answer carrying more runs than one reading may hold", async () => {
     const runs = Array.from({ length: WORKFLOW_EXECUTIONS_MAX_RUNS + 1 }, (_value, index) =>
       wireRun({ task_id: `task-${String(index)}` }),
@@ -340,6 +353,43 @@ describe("a refusal is a refusal, never an empty list", () => {
     expect(settled.failure.message).not.toBe("");
     expect(settled.failure.engineText).toBeNull();
   });
+
+  it("refuses a stripped body that carries an error sentence, even when every reading member is there", async () => {
+    // The shape the frame reader produces for a refusal body would be exactly the
+    // reading's own members plus the engine's sentence. An answer that says it
+    // failed is not read as a list: drawing rows beside the engine's stated error
+    // would report the failure as a reading. Red when: the arm is decided by the
+    // absent flag alone and `error` is only consulted for `success: false`.
+    const decoded = decodeWorkflowExecutionsReply({
+      error: "the workflow registry is unavailable right now",
+      runs: [wireRun()],
+      retention_ms: 300_000,
+    });
+
+    expect(decoded.ok).toBe(false);
+    if (decoded.ok) return;
+    expect("refused" in decoded).toBe(true);
+    if (!("refused" in decoded)) return;
+    expect(decoded.refused.code).toBe("refused");
+    expect(decoded.refused.message).toBe("the workflow registry is unavailable right now");
+  });
+
+  it("refuses an empty window that carries an error sentence, as a refusal rather than as nothing ran", async () => {
+    // The empty-shape version of the same rule: `runs: []` beside the engine's
+    // failure sentence must not become "the engine lists no runs".
+    const { read } = readerAnswering({
+      error: "the workflow registry is unavailable right now",
+      runs: [],
+      retention_ms: 300_000,
+    });
+
+    const settled = await read(SCOPE);
+
+    expect(settled.ok).toBe(false);
+    if (settled.ok) return;
+    expect(settled.failure.code).toBe("refused");
+    expect(settled.failure.message).toBe("the workflow registry is unavailable right now");
+  });
 });
 
 describe("an unreadable answer", () => {
@@ -376,6 +426,38 @@ describe("an unreadable answer", () => {
       if (decoded.ok) continue;
       expect("problem" in decoded && decoded.problem).toBe("retention");
     }
+  });
+
+  it("tells an unreadable window apart from the engine reporting no runs", () => {
+    // Two answers that both carry `runs: []`, and they are not the same fact:
+    //   - `retention_ms` present  -> the engine answered successfully with an
+    //                               empty window, which is a reading;
+    //   - `retention_ms` absent   -> this build cannot explain the absence, and
+    //                               the answer is `unreadable-answer`.
+    // Red when: a missing window is defaulted, or the empty reading is reached
+    // without the window that is its whole explanation.
+    const emptyWindow = decodeWorkflowExecutionsReply({ runs: [], retention_ms: 300_000 });
+
+    expect(emptyWindow.ok).toBe(true);
+
+    const unreadable = decodeWorkflowExecutionsReply({ runs: [] });
+
+    expect(unreadable.ok).toBe(false);
+    if (unreadable.ok) return;
+    expect("problem" in unreadable && unreadable.problem).toBe("retention");
+    // A problem is not a refusal: the engine did not say no, this build could not
+    // read what it said, and the surfaces draw those as different sentences.
+    expect("refused" in unreadable).toBe(false);
+  });
+
+  it("answers unreadable-answer, never an empty list, when the window is missing through the action", async () => {
+    const { read } = readerAnswering({ runs: [] });
+    const settled = await read(SCOPE);
+
+    expect(settled.ok).toBe(false);
+    if (settled.ok) return;
+    expect(settled.failure.code).toBe("unreadable-answer");
+    expect(settled.failure.engineText).toBeNull();
   });
 
   it("refuses a reply whose runs member is missing or not a list", () => {
