@@ -371,6 +371,15 @@ autostart status` and the settings switch now quote the scheduled task's own
   quoting the host's sentence beside it. `enabled` is unchanged for callers that
   still read it.
 
+- **A page refilled for another conversation now reads that conversation.** In the
+  editor, a page panel refilled with a different conversation's parameters kept the
+  directions it built when it was first opened, so a page opened for one
+  conversation and then for another kept reading and stamping the first one --
+  the memory page drew the first conversation's agent and graph with no warning.
+  A refill that changes the pair a page presents now replaces those directions
+  before the reloaded document is announced, and a refill inside the same
+  conversation keeps them.
+
 ### Fixed
 
 - Commands typed in a pinned conversation act on that conversation. Rename,
