@@ -30,11 +30,13 @@ import { fork, type ChildProcess } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import {
   entryDoubleSource,
+  exitOf,
   startForkedCore,
   type Arrival,
   type EntryDoubleOptions,
   type RunningCore,
 } from "./support/entry-harness.js";
+import { awaitRelease, RELOAD_SELECTOR } from "./support/release-barrier.js";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -246,14 +248,30 @@ beforeAll(() => {
   );
 });
 
-afterAll(() => {
+afterAll(async () => {
   for (const child of children) {
     children.delete(child);
 
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    // A polite `shutdown` first, so the child removes its own token file and
+    // stops the engine it spawned; `exitOf` kills only when that is ignored.
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        child.send({ kind: "shutdown" });
+      } catch {
+        // The pipe was already closed: the child is on its way out and the exit
+        // wait below is still what decides the teardown.
+      }
+    }
+
+    await exitOf(child);
   }
 
-  if (root !== "") rmSync(root, { recursive: true, force: true });
+  if (root === "") return;
+
+  // The tree is removed only after every child above has exited. A failure here
+  // is reported rather than swallowed: a leftover directory means a handle was
+  // still open, which is the defect this ordering exists to prevent.
+  rmSync(root, { recursive: true, force: true });
 });
 
 /**
@@ -285,9 +303,6 @@ function initMessage(
     },
   };
 }
-
-/** The internal selector the reload advertisement is read with. */
-const RELOAD_SELECTOR = "view.reloadAvailability";
 
 /** The agent every reload case subscribes for. */
 const AGENT = "agent-a";
@@ -769,6 +784,12 @@ describe("the core child entry", () => {
     const from = core.sent.length;
 
     core.child.send(unsubscribeRequest("reload-mirror-a", "r-12"));
+
+    // Same ordering as the last release below: the release has to be handled
+    // before the marker makes the sockets close, or the child can see a loss for
+    // an interest the host has already released and ask once more for it.
+    await awaitRelease(core, "r-12-barrier", AGENT);
+
     writeFileSync(mirrorMarker, "", "utf8");
 
     await core.nextFrameAfter(
@@ -803,6 +824,12 @@ describe("the core child entry", () => {
     // so a background retry would leave a trace in the log; silence here is the
     // proof that no interest survives the release.
     core.child.send(unsubscribeRequest("reload-mirror-b", "r-13"));
+
+    // Ordered before the marker write below, because the release travels on IPC
+    // and the marker on the filesystem: without this the child may see the
+    // socket close first and legitimately ask again for an interest it had not
+    // been told to drop yet.
+    await awaitRelease(core, "r-13-barrier", AGENT);
 
     // Rewriting the marker closes the sockets once more: with no interest left,
     // that must not produce another device-status request.

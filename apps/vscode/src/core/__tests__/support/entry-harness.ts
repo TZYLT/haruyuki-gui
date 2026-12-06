@@ -1,6 +1,6 @@
 /**
- * The child half of the entry test: bundle, fork, doubles, and the helpers
- * that read what comes back.
+ * The child half of the entry test: bundle, fork, doubles, the waits that read
+ * what comes back, and the wait that lets one child go.
  *
  * Why this is a module of its own
  *   The entry test grades the shipped bundle by forking it, so its harness is
@@ -11,9 +11,12 @@
  *   case asserts; the cases and their reasons stay in the test file.
  *
  * What it deliberately does not own
- *   Directories, roots and lifetimes. The caller builds the tree, keeps the set
- *   of children alive, and hands both in, so this module can be used by a second
- *   test file without owning a process lifetime it did not create.
+ *   Directories, roots and the decision that a child should go. The caller
+ *   builds the tree, keeps the set of children alive, and hands both in, so this
+ *   module can be used by a second test file without owning a process lifetime
+ *   it did not create. The teardown wait at the bottom is the same shape: it
+ *   takes the child it is given, asks nothing of the caller's bookkeeping, and
+ *   never closes a child on its own initiative before the caller says so.
  */
 
 import { fork, type ChildProcess } from "node:child_process";
@@ -366,4 +369,66 @@ export function startForkedCore(options: StartCoreOptions): RunningCore {
         waiters.push({ kind, resolve, timer });
       }),
   };
+}
+
+/**
+ * How long a finished child is given to leave on its own before it is killed.
+ *
+ * `kill` is a request, not a completed teardown: on Windows the process object
+ * is reaped before every handle its tree opened is closed, so a `rmSync` issued
+ * in the same tick as the kill fails with `EPERM` on the directory the child was
+ * working in. Waiting for the exit event is what makes the removal reliable.
+ */
+export const CHILD_EXIT_BUDGET_MS = 5_000;
+
+/**
+ * How long a killed child is given to report that it is gone.
+ *
+ * A second budget rather than one: the first covers an orderly `shutdown`, and a
+ * process that ignores `SIGKILL` is a different problem. Exceeding this one
+ * fails the caller with the process ids that survived, because a removal that
+ * proceeds anyway is exactly the silent leftover this ordering exists to stop.
+ */
+export const CHILD_KILL_BUDGET_MS = 5_000;
+
+/**
+ * Resolve once one child really has no running process behind it.
+ *
+ * The child is the caller's: this only waits for it and kills it as a last
+ * resort, so a caller that sends a polite `shutdown` first gets the kill only
+ * when the child ignored it.
+ *
+ * @param child the process to wait for, already asked to leave
+ * @returns a promise that rejects with the surviving pid rather than resolving
+ */
+export function exitOf(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+
+  return new Promise<void>((resolve, reject) => {
+    const killed = setTimeout(() => {
+      // The kill is the last resort: a child that ignored `shutdown` must not
+      // hold the test open, and its exit is still awaited below.
+      child.kill("SIGKILL");
+
+      const gone = setTimeout(() => {
+        reject(
+          new Error(
+            `core child ${String(child.pid)} was still running ${String(
+              CHILD_KILL_BUDGET_MS,
+            )}ms after SIGKILL; refusing to remove the tree it may still hold`,
+          ),
+        );
+      }, CHILD_KILL_BUDGET_MS);
+
+      child.once("exit", () => {
+        clearTimeout(gone);
+        resolve();
+      });
+    }, CHILD_EXIT_BUDGET_MS);
+
+    child.once("exit", () => {
+      clearTimeout(killed);
+      resolve();
+    });
+  });
 }
