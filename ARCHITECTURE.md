@@ -232,7 +232,6 @@ to run the gate set and what a contributor owes it.
 
 This is a description of the structure that exists, not a promise that every
 surface is finished. The three-state status list in the READMEs is the
-authoritative answer to "can a user reach this"; the page samples, the missing
-settings page and the un-wired top-bar update entry are known and recorded
-there. When the code and this document disagree, the code wins and this
-document is the defect.
+authoritative answer to "can a user reach this"; the page samples and the
+un-wired top-bar update entry are known and recorded there. When the code and
+this document disagree, the code wins and this document is the defect.
