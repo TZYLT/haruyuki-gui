@@ -2,9 +2,9 @@
  * The `/config` owners the activation registers.
  *
  * The cases pin the composition the activation depends on: two owner entries in
- * the order the panel chain routes, both words reachable through the chain, the
- * reminder word still answered by its own owner, and a teardown the extension
- * context's own subscription list carries.
+ * the order the panel chain routes, all three configuration words reachable
+ * through the chain, each answered by the dispatcher that owns it, and a teardown
+ * the extension context's own subscription list carries.
  */
 
 import { describe, expect, it } from "vitest";
@@ -13,7 +13,9 @@ import type { Settled } from "@haruyuki/ui";
 
 import { createPanelCommandChain } from "../panel-command-chain.js";
 import { createConfigCommandOwners } from "../config-command-owners.js";
+import { RENDER_MATH_COMMAND_PATH } from "../render-math-command.js";
 import type { SettingsCommandCaller } from "../settings-command-client.js";
+import { SYSTEM_REMINDER_COMMAND_PATH } from "../system-reminder-command.js";
 
 /** The live connection every request is filed under. */
 const CONNECTION = { home: "home-a", generation: 2, phase: "connected" } as const;
@@ -63,7 +65,7 @@ function ownersOf(call: SettingsCommandCaller) {
 }
 
 describe("createConfigCommandOwners", () => {
-  it("registers the reminder owner and the settings owner, in that order", () => {
+  it("registers the display switches and the settings owner, in that order", () => {
     const { owners, subscriptions } = ownersOf(callerOf(() => ({ ok: true, value: [] })));
 
     expect(owners.map((entry) => entry.owner)).toEqual(["config", "settings"]);
@@ -73,14 +75,15 @@ describe("createConfigCommandOwners", () => {
     expect(typeof subscriptions[0]?.dispose).toBe("function");
   });
 
-  it("routes both configuration words through the chain", async () => {
+  it("routes every configuration word through the chain", async () => {
     const requests: string[] = [];
     const { owners } = ownersOf(callerOf(() => ({ ok: true, value: [] }), requests));
     const chain = createPanelCommandChain({ owners });
 
     expect(chain.handles("config mcp")).toBe(true);
     expect(chain.handles("config hooks")).toBe(true);
-    expect(chain.handles("config system-reminders")).toBe(true);
+    expect(chain.handles(SYSTEM_REMINDER_COMMAND_PATH)).toBe(true);
+    expect(chain.handles(RENDER_MATH_COMMAND_PATH)).toBe(true);
 
     const reply = await chain.run(SCOPE, "config mcp", "");
 
@@ -88,14 +91,16 @@ describe("createConfigCommandOwners", () => {
     expect(requests).toEqual(["readMcpServers"]);
   });
 
-  it("answers the reminder word from its own owner", async () => {
+  it("answers each display switch from the dispatcher that owns it", async () => {
     const requests: string[] = [];
     const { owners } = ownersOf(callerOf(() => ({ ok: true, value: [] }), requests));
     const chain = createPanelCommandChain({ owners });
 
-    const reply = await chain.run(SCOPE, "config system-reminders", "status");
+    const reminder = await chain.run(SCOPE, SYSTEM_REMINDER_COMMAND_PATH, "status");
+    const renderMath = await chain.run(SCOPE, RENDER_MATH_COMMAND_PATH, "status");
 
-    expect(reply.ok).toBe(true);
+    expect(reminder.ok).toBe(true);
+    expect(renderMath.ok).toBe(true);
     expect(requests).toHaveLength(0);
   });
 

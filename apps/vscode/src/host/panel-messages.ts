@@ -28,6 +28,12 @@ import {
 } from "@haruyuki/ui";
 import type { Block } from "@haruyuki/protocol";
 
+import type {
+  RenderMathPreferenceHost,
+  RenderMathPreferenceReading,
+} from "./render-math-preference.js";
+import { RENDER_MATH_SAVE_FAILED } from "./render-math-preference.js";
+
 import type { RuntimeFailure } from "../core/ipc.js";
 import type { ConversationIdentity } from "./conversation-feed.js";
 import type { PanelPrefsStore } from "./prefs.js";
@@ -92,12 +98,30 @@ export const DISPLAY_PREF_KEYS = {
 } as const;
 
 /**
+ * The formula-rendering switch, as this host states it.
+ *
+ * `known` travels beside the value for the same reason it does on the reminder
+ * answer: the switch's default is on, so a document that never received a stored
+ * value would otherwise draw a switch that reads as the reader's own choice.
+ * `failure` is only ever set on the answer to a write this host refused; a
+ * publish that states the stored value carries `null`.
+ */
+export interface RenderMathPublished {
+  /** Whether formulas are currently typeset. */
+  readonly render: boolean;
+  /** Whether {@link render} is a stored value rather than the build default. */
+  readonly known: boolean;
+  /** The host's sentence for a write it could not store, or `null`. */
+  readonly failure: string | null;
+}
+
+/**
  * The message this host posts to a panel when it knows the stored preference.
  *
- * Both axes are optional because the host publishes what the file holds. Filling
- * an absent axis with a default here would be this file deciding a theme the
- * user never chose, and it would override the editor's own theme in a panel that
- * has never been configured.
+ * Every axis is optional because the host publishes what it holds. Filling an
+ * absent axis with a default here would be this file deciding a theme the user
+ * never chose, and it would override the editor's own theme in a panel that has
+ * never been configured.
  */
 export interface DisplayPrefsPublished {
   readonly kind: "display.prefs";
@@ -105,10 +129,67 @@ export interface DisplayPrefsPublished {
   readonly theme?: ThemeAttrs;
   /** The stored density, when it is one of the three steps. */
   readonly fontScale?: FontScale;
+  /** The formula switch, when this build stores one. */
+  readonly renderMath?: RenderMathPublished;
+}
+
+/**
+ * Webview to host: state the display preference this document should draw.
+ *
+ * The host also publishes on every announcement, so a panel that reloaded hears
+ * it without asking. This request exists for the first mount, which can run
+ * before the announcement round trip: the document then paints the stored value
+ * in its first frames instead of the build default until something else moves.
+ */
+export const DISPLAY_PREFS_REQUEST_KIND = "display.prefs.request";
+
+/**
+ * @param raw one message from the panel
+ * @returns whether it asks for the settled display preference
+ */
+export function isDisplayPrefsRequest(raw: unknown): boolean {
+  if (typeof raw !== "object" || raw === null) return false;
+
+  return (raw as Record<string, unknown>)["kind"] === DISPLAY_PREFS_REQUEST_KIND;
 }
 
 /** One diagnostic sink, as the readers below take it. */
 export type PanelMessageLog = (code: string, detail?: Record<string, unknown>) => void;
+
+/**
+ * The formula preference store this host currently answers from.
+ *
+ * Bound by the `/config render-math` owner, which is the module that owns where
+ * the switch lives and how a refused write is answered. `null` is a build with no
+ * store: the publish then carries no `renderMath` entry at all, so the shared
+ * page keeps drawing its own default and no control can claim a setting that
+ * would not survive a click.
+ *
+ * Read at the moment a message is produced, never captured, for the same reason
+ * the page link reads the reminder switch when a document asks.
+ */
+let boundRenderMath: RenderMathPreferenceHost | null = null;
+
+/**
+ * Hand this vocabulary the store the formula switch lives in.
+ *
+ * @param host the store the command owner built, or `null` to unbind
+ */
+export function bindRenderMathPreference(host: RenderMathPreferenceHost | null): void {
+  boundRenderMath = host;
+}
+
+/**
+ * @param reading the store's answer
+ * @param failure the host's sentence for a refused write, or `null`
+ * @returns the entry a display publish carries
+ */
+export function renderMathPublished(
+  reading: RenderMathPreferenceReading,
+  failure: string | null = null,
+): RenderMathPublished {
+  return { render: reading.render, known: reading.known, failure };
+}
 
 /**
  * Read the panel's announcement out of one message.
@@ -204,16 +285,38 @@ export function storedDisplayPrefs(read: (key: string) => unknown): DisplayPrefs
     read(DISPLAY_PREF_KEYS.themeContrast),
   );
   const fontScale = scaleOf(read(DISPLAY_PREF_KEYS.fontScale));
+  const renderMath = storedRenderMath();
 
   return {
     kind: "display.prefs",
     ...(theme === null ? {} : { theme }),
     ...(fontScale === null ? {} : { fontScale }),
+    ...(renderMath === null ? {} : { renderMath }),
   };
 }
 
 /**
+ * The formula switch as the publish carries it, or `null` when no store is bound.
+ *
+ * The reading travels whole, `known` included: a store that holds nothing still
+ * answers the shared page's default, and the page states that default from the
+ * same field. A build with no store at all carries no entry, so the page keeps
+ * its own default and draws no switch.
+ */
+function storedRenderMath(): RenderMathPublished | null {
+  const reading = boundRenderMath?.read();
+
+  return reading === undefined ? null : renderMathPublished(reading);
+}
+
+/**
  * The outcome of reading one message as a display-preference change.
+ *
+ * A message may name one axis, the other, or both: the two controls live on
+ * different pages, and a page that moved one should not have to restate the
+ * other. A field is `null` when the message did not name it. A message that names
+ * neither is `refused` rather than `null`, because it addressed this family and
+ * says nothing this host can act on.
  *
  * `null` means "not this family" and is the answer for every other message a
  * panel sends. A named value this build cannot paint is `refused` rather than
@@ -221,13 +324,21 @@ export function storedDisplayPrefs(read: (key: string) => unknown): DisplayPrefs
  * not addressed to this handler and one that was and is wrong.
  */
 export type DisplayPrefsChangeReading =
-  { readonly kind: "change"; readonly prefs: DisplayPrefs } | { readonly kind: "refused" } | null;
+  | {
+      readonly kind: "change";
+      /** The theme pair the message named, or `null` when it named only the switch. */
+      readonly prefs: DisplayPrefs | null;
+      /** The formula switch the message named, or `null` when it named only the pair. */
+      readonly renderMath: boolean | null;
+    }
+  | { readonly kind: "refused" }
+  | null;
 
 /**
- * Read one message as the pair a page's display controls produced.
+ * Read one message as the display choices a page's controls produced.
  *
  * @param raw one message from the panel
- * @returns the validated pair, a refusal, or `null` when it is another family
+ * @returns the validated choices, a refusal, or `null` when it is another family
  */
 export function displayPrefsChangeOf(raw: unknown): DisplayPrefsChangeReading {
   if (typeof raw !== "object" || raw === null) return null;
@@ -236,15 +347,34 @@ export function displayPrefsChangeOf(raw: unknown): DisplayPrefsChangeReading {
 
   if (record["kind"] !== "display.prefs.set") return null;
 
+  const named = ["theme", "fontScale", "renderMath"].some((key) => record[key] !== undefined);
+
+  if (!named) return { kind: "refused" };
+
+  const renderMath = record["renderMath"];
+
+  if (renderMath !== undefined && typeof renderMath !== "boolean") return { kind: "refused" };
+
+  // The pair is validated when either of its halves is named: a message that
+  // carried one axis alone cannot be completed from the other, and accepting it
+  // would paint a combination nobody sent.
+  const namedPair = record["theme"] !== undefined || record["fontScale"] !== undefined;
   const theme = record["theme"];
   const wire =
     typeof theme === "object" && theme !== null ? (theme as Record<string, unknown>) : null;
   const combination = wire === null ? null : combinationOf(wire["mode"], wire["contrast"]);
   const fontScale = scaleOf(record["fontScale"]);
 
-  if (combination === null || fontScale === null) return { kind: "refused" };
+  if (namedPair && (combination === null || fontScale === null)) return { kind: "refused" };
 
-  return { kind: "change", prefs: { theme: combination, fontScale } };
+  return {
+    kind: "change",
+    prefs:
+      namedPair && combination !== null && fontScale !== null
+        ? { theme: combination, fontScale }
+        : null,
+    renderMath: typeof renderMath === "boolean" ? renderMath : null,
+  };
 }
 
 /**
@@ -266,23 +396,45 @@ export function storeDisplayPrefs(store: Pick<PanelPrefsStore, "set">, prefs: Di
 }
 
 /**
- * Apply one panel message as a display-preference change.
+ * Apply the display choices one panel message named.
  *
  * Total, like the readers: a message from another family changes nothing, and a
  * value the token layer cannot paint is logged rather than stored. Writing it
- * would be worse than dropping it -- the next panel would boot into an
- * appearance no build assembled, and the evidence would be one line in a log
- * that was never written.
+ * would be worse than dropping it -- the next panel would boot into an appearance
+ * no build assembled, and the evidence would be one line in a log that was never
+ * written.
+ *
+ * The pair lands in the file this host owns through a synchronous store. The
+ * formula switch lives in the editor's own state and is written through the store
+ * the command owner bound, so that half is confirmed rather than applied here:
+ * `update` resolving is not evidence of what a later read returns, and the answer
+ * the page is told is the value the store read back. A refused write is answered
+ * to the document that asked with the host's own sentence instead of being
+ * dropped, because the page keeps the state it already painted.
  *
  * @param raw one message from the panel
  * @param store the panel's preference store
+ * @param publish re-post the settled preferences to every open document
+ * @param post answer this document
  * @param log the diagnostic sink
  */
 export function applyDisplayPrefsChange(
   raw: unknown,
   store: Pick<PanelPrefsStore, "set">,
+  publish: () => void,
+  post: (message: DisplayPrefsPublished) => void,
   log: PanelMessageLog,
 ): void {
+  // A document asks to be told the settled preference again. Its first mount can
+  // run before the announcement's answer arrives, and answering with the same
+  // publish the announcement triggers is what lets it paint the stored value
+  // instead of the build default until something else moves.
+  if (isDisplayPrefsRequest(raw)) {
+    publish();
+
+    return;
+  }
+
   const reading = displayPrefsChangeOf(raw);
 
   if (reading === null) return;
@@ -293,7 +445,69 @@ export function applyDisplayPrefsChange(
     return;
   }
 
-  storeDisplayPrefs(store, reading.prefs);
+  if (reading.prefs !== null) storeDisplayPrefs(store, reading.prefs);
+
+  if (reading.renderMath === null) return;
+
+  void writeRenderMath(reading.renderMath, publish, post, log);
+}
+
+/**
+ * Store one formula switch and answer what the store read back.
+ *
+ * An accepted write is published to every open document, which is how a second
+ * panel showing the same conversation follows a switch flipped in the first. A
+ * refused write answers only the document that asked, because a failure sentence
+ * belongs to the request that earned it.
+ *
+ * @param render the state the click asked for
+ * @param publish re-post the settled preferences to every open document
+ * @param post answer the document that asked
+ * @param log the diagnostic sink
+ */
+async function writeRenderMath(
+  render: boolean,
+  publish: () => void,
+  post: (message: DisplayPrefsPublished) => void,
+  log: PanelMessageLog,
+): Promise<void> {
+  const host = boundRenderMath;
+
+  if (host === null) {
+    // The switch is advertised only when a store is bound, so a document that
+    // names it belongs to a build that has none. Saying so is better than
+    // dropping the click: the page would otherwise keep the value it painted.
+    log("PANEL_RENDER_MATH_REFUSED");
+    post(renderMathAnswer(RENDER_MATH_SAVE_FAILED));
+
+    return;
+  }
+
+  const written = await host.write(render);
+
+  if (!written.ok) {
+    log("PANEL_RENDER_MATH_REFUSED");
+    post(renderMathAnswer(written.message));
+
+    return;
+  }
+
+  publish();
+}
+
+/**
+ * @param failure the host's sentence for a refused write
+ * @returns the one-message answer to a switch click that could not be stored
+ */
+function renderMathAnswer(failure: string): DisplayPrefsPublished {
+  const reading = boundRenderMath?.read();
+
+  return {
+    kind: "display.prefs",
+    ...(reading === undefined
+      ? {}
+      : { renderMath: { render: reading.render, known: reading.known, failure } }),
+  };
 }
 
 /**

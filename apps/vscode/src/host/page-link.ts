@@ -203,14 +203,28 @@ export type ConversationPageLinkDeps = Pick<
   | "commands"
 >;
 
-/** The two message readers this module needs, injected for the same reason. */
+/**
+ * The two message readers this module needs, injected for the same reason.
+ */
 export interface PageLinkReaders {
   /** Read the announcement a document posts after every `boot`. */
   readonly announcementOf: (raw: unknown) => { appVersion: string; bridgeVersion: string } | null;
-  /** Apply a display preference change the reader validated. */
+  /**
+   * Apply one display-preference message the reader validated.
+   *
+   * Two messages of one family arrive here: a document asking for the settled
+   * preference re-publishes it, and a document naming a change has it applied.
+   * The pair lands in a file this host owns through a synchronous store, while
+   * the formula switch lives in the editor's state and its write is confirmed
+   * before it is answered -- which is why the two callbacks travel with the call:
+   * the publish is what tells every open document, and the post is what answers
+   * the one that asked.
+   */
   readonly applyDisplayPrefsChange: (
     raw: unknown,
     prefs: PageLinkDeps["prefs"],
+    publish: () => void,
+    post: (message: DisplayPrefsPublished) => void,
     log: (code: string, detail?: Record<string, unknown>) => void,
   ) => void;
   /** Read the action a message names, when it names one. */
@@ -830,9 +844,10 @@ export function createPageLink(
         schedulePage?.publishBinding();
       }
 
-      // The one message here that changes a file this host owns: the reader
-      // validates it and refuses a value this build cannot paint.
-      readers.applyDisplayPrefsChange(raw, deps.prefs, pathLog);
+      // The one family here that changes what this host stores. The pair lands in
+      // the file this host owns; the formula switch is written by the owner that
+      // holds it and answers the value the store read back.
+      readers.applyDisplayPrefsChange(raw, deps.prefs, deps.publishDisplayPrefs, post, pathLog);
 
       // A page asks for its conversation's history; the channel answers its kind.
       conversationChannel.receive(raw);

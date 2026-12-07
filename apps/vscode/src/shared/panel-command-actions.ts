@@ -52,8 +52,8 @@ import {
  * - `feedback` is the third: its one verb writes a local diagnostics report under
  *   this extension's own storage, so it is composed with the activation's storage
  *   root and revealed by the editor's own command.
- * - `config` is the display-preference owner: its one row toggles a value the
- *   editor persists for this shell, so it needs no engine connection and no
+ * - `config` is the display-preference owner: each of its two rows toggles a value
+ *   the editor persists for this shell, so it needs no engine connection and no
  *   binding the page could name.
  * - `settings` is the MCP and hooks owner: its two rows are the settings page's
  *   own verbs, carried by the extension host under the live connection.
@@ -197,10 +197,11 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
     ],
   },
   {
-    // The display preference behind `/config system-reminders`. It is a write
-    // because it changes what the editor stores; the reading form is the same
-    // word's default, not a second row. The owner is this shell's own state, not
-    // an engine connection, which is why the row names a domain of its own.
+    // The display preferences behind `/config system-reminders` and
+    // `/config render-math`. Both are writes because they change what the editor
+    // stores; the reading form is the same word's default, not a second row. The
+    // owner is this shell's own state, not an engine connection, which is why the
+    // rows name a domain of its own.
     domain: "config",
     actions: [
       {
@@ -209,6 +210,7 @@ export const PANEL_COMMAND_ACTION_DECLARATIONS: readonly PanelCommandDomain[] = 
         path: "config system-reminders",
         owner: "config",
       },
+      { action: "render-math", kind: "write", path: "config render-math", owner: "config" },
     ],
   },
   {

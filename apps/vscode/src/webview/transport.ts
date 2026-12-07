@@ -59,10 +59,26 @@ import { faultOf, type ShellFaultAction, type FaultInput } from "./errors/fault.
 import { readPanelVisibility } from "./panel-visibility.js";
 
 /**
+ * The formula switch as the host states it, or `undefined` when it offers none.
+ *
+ * `known` travels beside the value because the shared default is on: a document
+ * that never received a stored value still draws a switch, and it has to be able
+ * to say that the state it is drawing is nobody's choice yet.
+ */
+export interface RenderMathMessage {
+  /** Whether formulas are currently typeset, as the host read it back. */
+  readonly render: boolean;
+  /** Whether {@link render} is a stored value rather than the build default. */
+  readonly known: boolean;
+  /** The host's sentence for a write it could not store, or `null`. */
+  readonly failure: string | null;
+}
+
+/**
  * Host to webview: the display preference this panel already had stored.
  *
- * Both axes are optional because the host publishes what the file holds. An axis
- * it does not name was never chosen, and the document has to keep following the
+ * Every axis is optional because the host publishes what it holds. An axis it
+ * does not name was never chosen, and the document has to keep following the
  * editor for it -- a publisher that filled the gap with a default would make the
  * panel boot in light/normal over a dark editor.
  */
@@ -72,15 +88,26 @@ export interface DisplayPrefsMessage {
   readonly theme?: ThemeAttrs;
   /** The stored density, when one was stored and is usable. */
   readonly fontScale?: FontScale;
+  /** The stored formula switch, when this build has a store for it. */
+  readonly renderMath?: RenderMathMessage;
 }
 
-/** Webview to host: the display preference a page's control chose. */
+/**
+ * Webview to host: the display preference a page's control chose.
+ *
+ * The pair is always named; the formula switch only when the click that produced
+ * this message moved it. Absent is "no news", so a message about the theme never
+ * restates a switch the reader did not touch -- and a host that stores one cannot
+ * mistake the absence for a request to reset it.
+ */
 export interface DisplayPrefsChangeMessage {
   readonly kind: "display.prefs.set";
   /** The theme the user is looking at. */
   readonly theme: ThemeAttrs;
   /** The density the user is looking at. */
   readonly fontScale: FontScale;
+  /** The formula switch the user just moved, when this change is about it. */
+  readonly renderMath?: boolean;
 }
 
 /**
@@ -114,6 +141,31 @@ function narrowFontScale(value: unknown): FontScale | null {
 }
 
 /**
+ * @param value one untrusted formula reading
+ * @returns the reading, or `null` when it is not one this build can draw
+ */
+function narrowRenderMath(value: unknown): RenderMathMessage | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const record = value as Record<string, unknown>;
+  const render = record["render"];
+
+  if (typeof render !== "boolean") return null;
+
+  // A host that never stored a value says so; a host that stored one may omit
+  // the field, which reads as "the store answered" for the same reason on the
+  // reminder answer.
+  const known = record["known"] !== false;
+  const failure = record["failure"];
+
+  return {
+    render,
+    known,
+    failure: typeof failure === "string" && failure !== "" ? failure : null,
+  };
+}
+
+/**
  * Read one host message as a display preference.
  *
  * A named axis that is not one the token layer defines refuses the whole message
@@ -134,13 +186,16 @@ export function readDisplayPrefs(raw: unknown): DisplayPrefsMessage | null {
   const theme = record["theme"] === undefined ? undefined : narrowTheme(record["theme"]);
   const fontScale =
     record["fontScale"] === undefined ? undefined : narrowFontScale(record["fontScale"]);
+  const renderMath =
+    record["renderMath"] === undefined ? undefined : narrowRenderMath(record["renderMath"]);
 
-  if (theme === null || fontScale === null) return null;
+  if (theme === null || fontScale === null || renderMath === null) return null;
 
   return {
     kind: "display.prefs",
     ...(theme === undefined ? {} : { theme }),
     ...(fontScale === undefined ? {} : { fontScale }),
+    ...(renderMath === undefined ? {} : { renderMath }),
   };
 }
 
@@ -289,11 +344,29 @@ import {
 } from "./conversation-store.js";
 import type { ConversationFeedStore } from "./conversation-store.js";
 
+/*
+ * The formula switch lives next door too: it is one reading with one verb, and
+ * this module only hands the host's message to it. Imported rather than built
+ * here so the store's own rules -- the default it starts from, what a refusal
+ * means -- stay in one file a reader can hold.
+ */
+import {
+  createRenderMathStore,
+  INITIAL_RENDER_MATH,
+  type RenderMathStore,
+  type RenderMathSnapshot,
+} from "./render-math-store.js";
+
+export { INITIAL_RENDER_MATH };
+export type { RenderMathStore, RenderMathSnapshot };
+
 /** What a caller may observe about the session the transport owns. */
 export interface WebviewTransport {
   readonly bridge: WebviewBridge;
   /** The display preference the pages read, and the two ways it changes. */
   readonly displayPrefs: DisplayPrefsStore;
+  /** The formula switch the conversation page draws, and the way it asks. */
+  readonly renderMath: RenderMathStore;
   /** The conversation history a page reads, and the way it asks for more. */
   readonly conversation: ConversationFeedStore;
   /**
@@ -396,6 +469,23 @@ export function createTransport(options: WebviewTransportOptions = {}): WebviewT
     }
   });
 
+  /** One message out, whichever family it belongs to; a closed panel drops it. */
+  const post = (message: unknown): void => {
+    const handle = page();
+
+    if (handle === null) return;
+
+    try {
+      handle.postMessage(message);
+    } catch {
+      // A disposed panel is the normal reason this throws. The switch is not moved
+      // locally, so losing the write leaves the page drawing what the host last
+      // stated, which is the honest state.
+    }
+  };
+
+  const renderMath = createRenderMathStore(post);
+
   const router = createTerminalRouter({
     ack: (ack) => {
       bridge.ackTerminal(ack);
@@ -435,6 +525,11 @@ export function createTransport(options: WebviewTransportOptions = {}): WebviewT
       // it does not know as a malformed frame.
       displayPrefs.adopt(published);
 
+      // The pair and the switch travel on one message but live in two stores: a
+      // document draws both, and a family that dropped the halved value would
+      // leave one of them reading the build default forever.
+      if (published.renderMath !== undefined) renderMath.adopt(published.renderMath);
+
       return;
     }
 
@@ -466,6 +561,7 @@ export function createTransport(options: WebviewTransportOptions = {}): WebviewT
   return {
     bridge,
     displayPrefs,
+    renderMath,
     conversation,
 
     onFrame(listener: (frame: RoutedFrame) => void): () => void {
@@ -534,6 +630,26 @@ export function useDisplayPrefsState(session: WebviewTransport): DisplayPrefs {
   const store = session.displayPrefs;
 
   return useSyncExternalStore<DisplayPrefs>(store.subscribe, store.getSnapshot, store.getSnapshot);
+}
+
+/**
+ * Read the formula switch in a component, as the host last stated it.
+ *
+ * The store notifies on a change and caches its snapshot between changes, so a
+ * React consumer re-renders once per observable change rather than once per
+ * message.
+ *
+ * @param session the transport this component reads through
+ * @returns the reading the page draws, including the host's refusal sentence
+ */
+export function useRenderMathReading(session: WebviewTransport): RenderMathSnapshot {
+  const store = session.renderMath;
+
+  return useSyncExternalStore<RenderMathSnapshot>(
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot,
+  );
 }
 
 /**

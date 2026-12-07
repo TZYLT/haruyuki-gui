@@ -283,6 +283,10 @@ function context(): {
   subscriptions: { dispose(): void }[];
   extensionUri: { fsPath: string; toString(): string };
   globalStorageUri: { fsPath: string; toString(): string };
+  globalState: {
+    get<T>(key: string, defaultValue?: T): T | undefined;
+    update(key: string, value: unknown): Promise<void>;
+  };
   secrets: {
     get(key: string): Promise<string | undefined>;
     store(key: string, value: string): Promise<void>;
@@ -295,6 +299,9 @@ function context(): {
     subscriptions: [],
     extensionUri: { fsPath: "/extension", toString: () => "file:///extension" },
     globalStorageUri: { fsPath: "/storage", toString: () => "file:///storage" },
+    // The display switches live in this memento; nothing stored is the state a
+    // fresh editor has, and a publish must read it without throwing.
+    globalState: { get: () => undefined, update: async () => undefined },
     secrets: {
       get: async () => undefined,
       store: async () => undefined,

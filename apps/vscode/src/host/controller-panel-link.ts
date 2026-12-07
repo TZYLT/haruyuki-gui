@@ -204,7 +204,11 @@ export function createControllerPanelLink(options: ControllerPanelLinkOptions): 
           ? {}
           : { memoryResetBackup: options.memoryResetBackup }),
       },
-      { announcementOf: bridgeAnnouncementOf, applyDisplayPrefsChange, actionOf },
+      {
+        announcementOf: bridgeAnnouncementOf,
+        applyDisplayPrefsChange,
+        actionOf,
+      },
       concrete as never,
       pageId,
       instanceKey,

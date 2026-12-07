@@ -209,6 +209,8 @@ function context(): Record<string, unknown> {
     subscriptions: [],
     extensionUri: { fsPath: "/extension", toString: () => "file:///extension" },
     globalStorageUri: { fsPath: "/storage", toString: () => "file:///storage" },
+    // The display switches live in this memento; see the domain-commands fixture.
+    globalState: { get: () => undefined, update: async () => undefined },
     secrets: {
       get: async () => undefined,
       store: async () => undefined,

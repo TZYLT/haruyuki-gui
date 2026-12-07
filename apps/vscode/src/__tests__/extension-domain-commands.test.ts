@@ -193,6 +193,10 @@ function context(): Record<string, unknown> {
     subscriptions: [],
     extensionUri: { fsPath: "/extension", toString: () => "file:///extension" },
     globalStorageUri: { fsPath: "/storage", toString: () => "file:///storage" },
+    // The display switches live in this memento. Activation binds it, and a
+    // publish reads it, so a context without one is not a context this code can
+    // run against; nothing stored is the state a fresh editor has.
+    globalState: { get: () => undefined, update: async () => undefined },
     secrets: {
       get: async () => undefined,
       store: async () => undefined,

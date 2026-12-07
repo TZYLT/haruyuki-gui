@@ -18,6 +18,7 @@ import { MEMORY_COMMAND_ACTION_PATHS } from "../../host/memory-command-store.js"
 import { RECALL_COMMAND_ACTION_PATHS } from "../../host/recall-command-dispatch.js";
 import { SEARCH_COMMAND_ACTION_PATHS } from "../../host/search-command-dispatch.js";
 import { MEMORY_CONFIG_PATH } from "../../host/memory-config-command.js";
+import { RENDER_MATH_COMMAND_ACTION_PATHS } from "../../host/render-math-command.js";
 import { SETTINGS_MCP_HOOKS_COMMAND_ACTION_PATHS } from "../../host/settings-mcp-hooks-command.js";
 import { SYSTEM_REMINDER_COMMAND_ACTION_PATHS } from "../../host/system-reminder-command.js";
 import { TOPIC_COMMAND_ACTION_PATHS } from "../../host/topic-command-dispatch.js";
@@ -108,6 +109,7 @@ const PREVIOUS_WHITELIST = [
 const ADDED_WHITELIST = [
   "config mcp",
   "config hooks",
+  "config render-math",
   "topic list",
   "topic search",
   "topic mark",
@@ -226,8 +228,10 @@ describe("the panel command action table", () => {
     expect(pathsOf("memory-config")).toEqual([MEMORY_CONFIG_PATH]);
   });
 
-  it("keeps every config row on the reminder command's own path table", () => {
-    expect(pathsOf("config")).toEqual(sorted(SYSTEM_REMINDER_COMMAND_ACTION_PATHS));
+  it("keeps every config row on a display-switch command's own path table", () => {
+    expect(pathsOf("config")).toEqual(
+      sorted([...SYSTEM_REMINDER_COMMAND_ACTION_PATHS, ...RENDER_MATH_COMMAND_ACTION_PATHS]),
+    );
   });
 
   it("keeps every settings row on the settings dispatcher's own path table", () => {

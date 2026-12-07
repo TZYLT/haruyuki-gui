@@ -167,9 +167,19 @@ async function chooseFile(user: ReturnType<typeof userEvent.setup>): Promise<voi
   });
 }
 
-/** Confirm the text attachment's previewed body. */
+/**
+ * Confirm the text attachment's previewed body.
+ *
+ * The tray's own checkbox, named by its container: the footer now draws a display
+ * switch as well, and a bare `input[type="checkbox"]` would confirm that one
+ * instead of the tray.
+ */
 async function confirmFile(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  await user.click(root.querySelector<HTMLElement>('input[type="checkbox"]') ?? root);
+  const confirm = root.querySelector<HTMLElement>(".hz-attachment-tray__confirm input");
+
+  if (confirm === null) throw new Error("the attachment confirmation was not drawn");
+
+  await user.click(confirm);
 }
 
 beforeAll(async () => {

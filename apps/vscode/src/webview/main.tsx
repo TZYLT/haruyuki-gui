@@ -43,10 +43,12 @@ import {
   DisplayPrefsProvider,
   LiveFeedProvider,
   LocaleProvider,
+  RenderMathProvider,
   useT,
   type ConversationFeedValue,
   type DisplayPrefs,
   type LiveFeedValue,
+  type RenderMathReading,
 } from "@haruyuki/ui";
 
 // Before the page's own stylesheet, so the shell's fill rules are in place for
@@ -81,6 +83,7 @@ import {
   sendShellFaultAction,
   useBridgeNotice,
   useDisplayPrefsState,
+  useRenderMathReading,
   useShellFault,
   webviewTransport,
   type ConversationFeedState,
@@ -150,6 +153,59 @@ export interface DisplayPrefsShellProps {
   readonly session: WebviewTransport;
   /** The subtree whose display controls read and change the pair. */
   readonly children: ReactNode;
+}
+
+/** Props of {@link RenderMathShell}. */
+export interface RenderMathShellProps {
+  /**
+   * The session this shell talks through.
+   *
+   * A prop rather than the shared singleton so a test can mount this one seam
+   * over a transport of its own, exactly like the display pair next door.
+   */
+  readonly session: WebviewTransport;
+  /** The subtree whose pages may read the formula switch. */
+  readonly children: ReactNode;
+}
+
+/**
+ * Provide the formula switch to the pages in the panel.
+ *
+ * The host owns the value: this shell asks for it once on mount and binds the one
+ * verb a page has. A page outside this provider still renders -- the shared hook
+ * falls back to the build default rather than throwing, because "drawn outside a
+ * shell that stores the preference" is a state the page draws, not a defect.
+ *
+ * The ask on mount is what keeps the first frame honest. The host also publishes
+ * on every announcement, but a document can paint before that answer arrives, and
+ * it would then show the default until something unrelated moved.
+ *
+ * @param props the session and the subtree
+ * @returns the provider the page is drawn inside
+ */
+export function RenderMathShell({ session, children }: RenderMathShellProps): ReactElement {
+  const reading = useRenderMathReading(session);
+
+  const onChange = useCallback(
+    (next: boolean) => {
+      session.renderMath.choose(next);
+    },
+    [session],
+  );
+
+  useEffect(() => {
+    session.renderMath.request();
+  }, [session]);
+
+  // A new object only when the reading moved: the provider hands its value to
+  // every page that reads it, and a fresh identity per render would re-render the
+  // conversation page for unrelated frames.
+  const value = useMemo<RenderMathReading>(
+    () => ({ render: reading.render, known: reading.known, failure: reading.failure, onChange }),
+    [reading, onChange],
+  );
+
+  return <RenderMathProvider value={value}>{children}</RenderMathProvider>;
 }
 
 /**
@@ -642,130 +698,132 @@ export function WebviewApp({ locale, pageId, restore, skills }: WebviewAppProps)
 
   return (
     <LocaleProvider locale={locale}>
-      <DisplayPrefsShell session={transport}>
-        {/*
-          The fault page and the panel are composed, not substituted. The page is
-          rendered either way and its params are never touched here: a fault owns
-          the state area and leaves the page in place, so a reconnect finds it
-          exactly as it was. That is the difference between this and an error
-          screen that replaces the workspace.
-        */}
-        {fault === undefined ? null : (
-          <ShellFault failure={fault} onAction={(action) => sendShellFaultAction(action)} />
-        )}
-        {/*
-          The bridge notice keeps its old meaning: the frame is usable, something
-          it was handed was not. Without the frame there is no banner slot, so it
-          is drawn above the page rather than inside it -- a notice that replaced
-          the page would be a shell that hid the user's content to describe a
-          problem.
-        */}
-        {banner === undefined ? null : (
-          <div className="hz-panel-notice">
-            <Banner {...banner} />
-          </div>
-        )}
-        {/*
-          A restore identity that could not be applied keeps the page on its
-          skeleton and offers the two recovery actions the host already answers:
-          reconnect this panel, or start a new conversation. The notice never
-          replaces the page for the same reason the bridge notice does not: a tab
-          that was refused should still be able to show where it is.
-        */}
-        {restoreState.refused ? (
-          <div
-            className="hz-panel-notice"
-            data-testid="restore-notice"
-            data-reason={restoreState.reason ?? undefined}
-          >
-            <Banner tone="warning" message={restoreNotice(restoreState.reason, t)} />
-            <div style={RESTORE_ACTIONS_STYLE}>
-              {restoreState.actions.includes("reconnect") ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => recovery.send("reconnect")}
-                  data-testid="restore-reconnect"
-                >
-                  {t("page.workspace.restore.reconnect")}
-                </Button>
-              ) : null}
-              {restoreState.actions.includes("newConversation") ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => recovery.send("newConversation")}
-                  data-testid="restore-new-conversation"
-                >
-                  {t("page.workspace.newConversation")}
-                </Button>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
-        <ConversationFeedShell session={transport}>
+      <RenderMathShell session={transport}>
+        <DisplayPrefsShell session={transport}>
           {/*
-            No `setTitle` is wired past the document and no `close` disposes a
-            panel: both are verbs the extension host owns, and this build answers
-            them locally (see `page-host.tsx`). They are passed as nothing rather
-            than as empty callbacks so the seam is visible where a later change
-            fills it in. `openPage` is wired: a page's request for another page
-            leaves as a message and the host answers it with its page command.
+            The fault page and the panel are composed, not substituted. The page is
+            rendered either way and its params are never touched here: a fault owns
+            the state area and leaves the page in place, so a reconnect finds it
+            exactly as it was. That is the difference between this and an error
+            screen that replaces the workspace.
           */}
-          <PanelTransportHost
-            agentId={agentId}
-            conversationId={transport.conversation.identity()?.conversationId ?? null}
-            sessionViews={sessionViews}
-            modCommandsView={modCommands}
-            skillsStateView={skillsState}
-          >
-            {/* The live half, inside both, so a frame and a send agree about
-                which conversation the page is showing. */}
-            <PanelLiveBoundary live={liveFeed}>
-              {/* Outside the page box, because the set is the agent's rather
-                  than one instance's: the same requests are waiting whichever
-                  page of that agent is on screen. */}
-              <PanelApprovalsHost
-                views={sessionViews}
-                agentId={agentId}
-                conversationId={conversationId}
-                liveFeed={liveFeed}
-              >
-                {/* Inside it and outside the page, because the count is the
-                    conversation's: the line reports the queue this panel is
-                    showing, whichever instance draws it. */}
-                <PanelQueueCountHost views={sessionViews} conversationId={conversationId}>
-                  {/* The context page's figures are the conversation's, and only
-                      that page reads them: the provider is mounted around the
-                      host so a context tab and a conversation tab both render,
-                      and only the context body consumes it. */}
-                  <PanelContextReadingHost
-                    views={sessionViews}
-                    conversationId={conversationId}
-                    agentId={agentId}
-                    usage={panelUsage}
-                    params={params}
-                    openPage={openPage}
+          {fault === undefined ? null : (
+            <ShellFault failure={fault} onAction={(action) => sendShellFaultAction(action)} />
+          )}
+          {/*
+            The bridge notice keeps its old meaning: the frame is usable, something
+            it was handed was not. Without the frame there is no banner slot, so it
+            is drawn above the page rather than inside it -- a notice that replaced
+            the page would be a shell that hid the user's content to describe a
+            problem.
+          */}
+          {banner === undefined ? null : (
+            <div className="hz-panel-notice">
+              <Banner {...banner} />
+            </div>
+          )}
+          {/*
+            A restore identity that could not be applied keeps the page on its
+            skeleton and offers the two recovery actions the host already answers:
+            reconnect this panel, or start a new conversation. The notice never
+            replaces the page for the same reason the bridge notice does not: a tab
+            that was refused should still be able to show where it is.
+          */}
+          {restoreState.refused ? (
+            <div
+              className="hz-panel-notice"
+              data-testid="restore-notice"
+              data-reason={restoreState.reason ?? undefined}
+            >
+              <Banner tone="warning" message={restoreNotice(restoreState.reason, t)} />
+              <div style={RESTORE_ACTIONS_STYLE}>
+                {restoreState.actions.includes("reconnect") ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => recovery.send("reconnect")}
+                    data-testid="restore-reconnect"
                   >
-                    <PageHost
-                      pageId={page}
-                      instanceId={page}
-                      params={params}
-                      registry={registry}
-                      onTitle={applyDocumentTitle}
-                      onOpenPage={openPage}
+                    {t("page.workspace.restore.reconnect")}
+                  </Button>
+                ) : null}
+                {restoreState.actions.includes("newConversation") ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => recovery.send("newConversation")}
+                    data-testid="restore-new-conversation"
+                  >
+                    {t("page.workspace.newConversation")}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+          <ConversationFeedShell session={transport}>
+            {/*
+              No `setTitle` is wired past the document and no `close` disposes a
+              panel: both are verbs the extension host owns, and this build answers
+              them locally (see `page-host.tsx`). They are passed as nothing rather
+              than as empty callbacks so the seam is visible where a later change
+              fills it in. `openPage` is wired: a page's request for another page
+              leaves as a message and the host answers it with its page command.
+            */}
+            <PanelTransportHost
+              agentId={agentId}
+              conversationId={transport.conversation.identity()?.conversationId ?? null}
+              sessionViews={sessionViews}
+              modCommandsView={modCommands}
+              skillsStateView={skillsState}
+            >
+              {/* The live half, inside both, so a frame and a send agree about
+                  which conversation the page is showing. */}
+              <PanelLiveBoundary live={liveFeed}>
+                {/* Outside the page box, because the set is the agent's rather
+                    than one instance's: the same requests are waiting whichever
+                    page of that agent is on screen. */}
+                <PanelApprovalsHost
+                  views={sessionViews}
+                  agentId={agentId}
+                  conversationId={conversationId}
+                  liveFeed={liveFeed}
+                >
+                  {/* Inside it and outside the page, because the count is the
+                      conversation's: the line reports the queue this panel is
+                      showing, whichever instance draws it. */}
+                  <PanelQueueCountHost views={sessionViews} conversationId={conversationId}>
+                    {/* The context page's figures are the conversation's, and only
+                        that page reads them: the provider is mounted around the
+                        host so a context tab and a conversation tab both render,
+                        and only the context body consumes it. */}
+                    <PanelContextReadingHost
                       views={sessionViews}
                       conversationId={conversationId}
                       agentId={agentId}
-                      conversation={transport.conversation}
-                    />
-                  </PanelContextReadingHost>
-                </PanelQueueCountHost>
-              </PanelApprovalsHost>
-            </PanelLiveBoundary>
-          </PanelTransportHost>
-        </ConversationFeedShell>
-      </DisplayPrefsShell>
+                      usage={panelUsage}
+                      params={params}
+                      openPage={openPage}
+                    >
+                      <PageHost
+                        pageId={page}
+                        instanceId={page}
+                        params={params}
+                        registry={registry}
+                        onTitle={applyDocumentTitle}
+                        onOpenPage={openPage}
+                        views={sessionViews}
+                        conversationId={conversationId}
+                        agentId={agentId}
+                        conversation={transport.conversation}
+                      />
+                    </PanelContextReadingHost>
+                  </PanelQueueCountHost>
+                </PanelApprovalsHost>
+              </PanelLiveBoundary>
+            </PanelTransportHost>
+          </ConversationFeedShell>
+        </DisplayPrefsShell>
+      </RenderMathShell>
     </LocaleProvider>
   );
 }
