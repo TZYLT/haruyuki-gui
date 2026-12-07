@@ -169,9 +169,29 @@ function sameBoundaries(a: TopicBoundariesReading, b: TopicBoundariesReading): b
     return (
       other !== undefined &&
       boundary.boundaryMessageId === other.boundaryMessageId &&
+      boundary.anchorMessageId === other.anchorMessageId &&
       boundary.title === other.title
     );
   });
+}
+
+type TopicInvalidationListener = (conversationId: string | null) => void;
+const topicInvalidationListeners = new Set<TopicInvalidationListener>();
+
+/** Notify every mounted topic-boundary store that markers changed. */
+export function notifyTopicBoundariesChanged(conversationId: string | null = null): void {
+  for (const listener of topicInvalidationListeners) {
+    listener(conversationId);
+  }
+}
+
+/** Subscribe to renderer-wide topic-boundary invalidations. */
+export function subscribeTopicBoundariesChanged(listener: TopicInvalidationListener): () => void {
+  topicInvalidationListeners.add(listener);
+
+  return () => {
+    topicInvalidationListeners.delete(listener);
+  };
 }
 
 /**

@@ -49,11 +49,12 @@ import {
   FrameSessionFactsProvider,
   hasInFlightTools,
   sessionFactsOf,
+  useConversationFeed,
   useLiveFeed,
 } from "@haruyuki/ui";
 
 import type { SubagentsStore } from "./subagents.js";
-import type { TopicBoundariesStore } from "./topics.js";
+import { subscribeTopicBoundariesChanged, type TopicBoundariesStore } from "./topics.js";
 import { TranscriptHost, type TranscriptBridge } from "./transcript-host.js";
 
 /** Props of {@link SessionFactsHost}. */
@@ -133,19 +134,54 @@ export function SessionFactsHost({
   // Both halves are read from the same live feed the page draws from, so this
   // cannot disagree with what is on screen.
   const { streaming, blocks } = useLiveFeed();
+  const feed = useConversationFeed();
   const busy = streaming || hasInFlightTools(blocks);
   const wasBusy = useRef(busy);
+  const lastLiveCount = useRef(blocks.length);
+  const summaryKey = feed.blocks
+    .filter((block) => block.type === "summary")
+    .map((block) => block.id)
+    .join("\u0000");
+  const lastSummaryKey = useRef(summaryKey);
+
+  useEffect(() => {
+    if (!known) return;
+
+    return subscribeTopicBoundariesChanged((changedConversationId) => {
+      if (changedConversationId === null || changedConversationId === conversationId) {
+        topics.refresh();
+      }
+    });
+  }, [known, conversationId, topics]);
+
+  useEffect(() => {
+    if (lastSummaryKey.current === summaryKey) return;
+    lastSummaryKey.current = summaryKey;
+    if (known && summaryKey !== "") {
+      topics.refresh();
+    }
+  }, [known, summaryKey, topics]);
 
   useEffect(() => {
     const ended = wasBusy.current && !busy;
+    const settledWithoutEdge =
+      !busy && !wasBusy.current && blocks.length > lastLiveCount.current && blocks.length > 0;
 
     wasBusy.current = busy;
+    lastLiveCount.current = blocks.length;
 
-    if (!ended || !known) return;
+    if ((!ended && !settledWithoutEdge) || !known) return;
 
     subagents.refresh();
     topics.refresh();
-  }, [known, busy, subagents, topics]);
+    void feed.reload?.();
+
+    const timer = setTimeout(() => {
+      topics.refresh();
+    }, 800);
+
+    return () => clearTimeout(timer);
+  }, [known, busy, blocks.length, subagents, topics, feed.reload]);
 
   const openId = useTranscriptSelection(reading === null ? null : reading, conversationId);
 

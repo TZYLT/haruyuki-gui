@@ -513,26 +513,12 @@ function ConversationPage(props: ConversationPageProps) {
     props;
   const { subagents, topicBoundaries, onOpenTranscript, transcript } = props;
 
-  /*
-   * Re-read the history once a compaction has landed.
-   *
-   * A commit folds messages on disk and the engine pushes nothing afterwards --
-   * not a content frame, not a topic frame -- so a page that waited to be told
-   * would keep drawing a stream that no longer exists until the reader reloaded
-   * the whole window. The receipt is the only signal there is, which is why this
-   * effect watches it rather than a transport event.
-   *
-   * "Exactly once" is the receipt object, not the phase name. The store publishes
-   * one phase instance per transition and drops a repeat, so holding the receipt
-   * here and comparing by identity is enough to keep a re-render, a changed verb
-   * or an unrelated frame from asking again; the next compaction produces a
-   * different receipt and is read then.
-   *
-   * A commit that executed nothing wrote nothing, so there is nothing to re-read:
-   * the reader gets one request fewer and, more to the point, cannot be shown an
-   * error about a refresh of history that did not change.
-   */
   const reloadedFrom = useRef<CompactionPhase | null>(null);
+  const [pendingRetirement, setPendingRetirement] = useState<{
+    readonly seq: number;
+    readonly before: string;
+    readonly settled: boolean;
+  } | null>(null);
 
   useEffect(() => {
     const phase = compaction.phase;
@@ -543,32 +529,32 @@ function ConversationPage(props: ConversationPageProps) {
 
     if (!phase.receipt.executed) return;
 
-    // The feed owns the failure: it never rejects, and a refusal arrives as the
-    // error state the page already draws, with the blocks that were read kept
-    // beside it.
     const read = feedNow.current;
     const before = read.blocks.map((block) => block.id).join("\u0000");
     const seq = readSeq.current + 1;
 
     readSeq.current = seq;
+    setPendingRetirement({ seq, before, settled: false });
 
     void feed.reload().then(() => {
-      // A newer read started while this one was in flight: it owns the answer.
       if (seq !== readSeq.current) return;
-
-      const now = feedNow.current;
-
-      // A failed read left the list as it was; the snapshot stays armed so the
-      // retry's answer is the one that applies it.
-      if (now.status === "error") return;
-
-      // The feed can answer without asking -- one request at a time -- and a
-      // fresh array of the same blocks is not a new page.
-      if (now.blocks.map((block) => block.id).join("\u0000") === before) return;
-
-      setAuthoritativeRead(seq);
+      setPendingRetirement((current) =>
+        current !== null && current.seq === seq ? { ...current, settled: true } : current,
+      );
     });
   }, [compaction.phase, feed.reload]);
+
+  useEffect(() => {
+    if (pendingRetirement === null || !pendingRetirement.settled) return;
+    if (pendingRetirement.seq !== readSeq.current || feed.status === "error") {
+      setPendingRetirement(null);
+      return;
+    }
+    const after = feed.blocks.map((block) => block.id).join("\u0000");
+    if (after === pendingRetirement.before) return;
+    setAuthoritativeRead(pendingRetirement.seq);
+    setPendingRetirement(null);
+  }, [pendingRetirement, feed.status, feed.blocks]);
 
   /*
    * Give the keyboard back when the compaction surface leaves.

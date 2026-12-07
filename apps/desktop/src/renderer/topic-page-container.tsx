@@ -41,6 +41,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { TopicListMode } from "./topic-transport.js";
+import { notifyTopicBoundariesChanged } from "./topics.js";
 import {
   canReadTopics,
   checkTopicPageMarkTitle,
@@ -339,6 +340,10 @@ export function useTopicPageContainer(options: TopicPageContainerOptions): Topic
         }
 
         const receipt = topicPageMarkReceiptOf(reply.receipt);
+
+        if (receipt !== null) {
+          notifyTopicBoundariesChanged(scopeConversationId);
+        }
 
         apply(
           receipt === null

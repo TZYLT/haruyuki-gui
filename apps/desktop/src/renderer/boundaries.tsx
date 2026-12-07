@@ -50,7 +50,7 @@ import { createReloadAvailabilityStore } from "./reload-availability.js";
 import { createWorkspaceSupportedCommands } from "./workspace-supported-commands.js";
 import { SessionFactsHost } from "./session-facts-host.js";
 import { createSubagentsStore } from "./subagents.js";
-import { createTopicBoundariesStore } from "./topics.js";
+import { createTopicBoundariesStore, notifyTopicBoundariesChanged } from "./topics.js";
 import {
   createWorkspaceModCommandWiring,
   WorkspaceModCommandsProvider,
@@ -349,7 +349,13 @@ function ConversationFeedBoundary({
   // The window's topic index, re-read on demand. A successful `/topic mark` is a
   // write to the engine's own index, and the page draws that index rather than its
   // own copy, so the store has to be asked again for the new block to exist.
-  const refreshTopics = useCallback(() => topics.refresh(), [topics]);
+  const refreshTopics = useCallback(() => {
+    if (resolved?.conversationId !== undefined) {
+      notifyTopicBoundariesChanged(resolved.conversationId);
+    } else {
+      topics.refresh();
+    }
+  }, [topics, resolved?.conversationId]);
 
   return (
     <ConversationFeedHost bridge={shellBridge ?? null} identity={ready ? resolved : undefined}>

@@ -53,7 +53,7 @@ import {
   SUBAGENTS_INSTANCE_ID,
   type SubagentsBridgeSurface,
 } from "../subagents.js";
-import { createTopicBoundariesStore } from "../topics.js";
+import { createTopicBoundariesStore, notifyTopicBoundariesChanged } from "../topics.js";
 
 /** The identity the boundary is handed. */
 const AGENT = "agent-local-1";
@@ -732,5 +732,48 @@ describe("the turn-end edge when a tool is still running", () => {
     rerender(tree(false));
 
     await waitFor(() => expect(topicReads()).toBe(2));
+  });
+
+  it("reloads history on turn end and refreshes topics on cross-pane notification", async () => {
+    const bridge = fakeBridge();
+    const subagents = createSubagentsStore({ bridge, instanceId: SUBAGENTS_INSTANCE_ID });
+    const topics = createTopicBoundariesStore({ bridge });
+    const reload = vi.fn(async () => undefined);
+
+    const tree = (streaming: boolean): ReactElement => (
+      <LocaleProvider locale="en">
+        <FrameHostProvider value={hostOf(sampleRegistry())}>
+          <LiveFeedProvider value={live(streaming)}>
+            <ConversationFeedProvider value={{ ...FEED, reload }}>
+              <SessionFactsHost
+                bridge={bridge}
+                subagents={subagents}
+                topics={topics}
+                agentId={AGENT}
+                conversationId={CONVERSATION}
+              >
+                <PageHost {...panelProps("probe", "probe-1")} />
+              </SessionFactsHost>
+            </ConversationFeedProvider>
+          </LiveFeedProvider>
+        </FrameHostProvider>
+      </LocaleProvider>
+    );
+
+    const topicReads = (): number =>
+      bridge.invoke.mock.calls.filter((call) => call[0] === BRIDGE_CHANNEL_NAMES.topicBoundaries)
+        .length;
+
+    const { rerender } = render(tree(true));
+    await waitFor(() => expect(topicReads()).toBe(1));
+
+    rerender(tree(false));
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(topicReads()).toBe(2));
+
+    act(() => {
+      notifyTopicBoundariesChanged(CONVERSATION);
+    });
+    await waitFor(() => expect(topicReads()).toBe(3));
   });
 });
