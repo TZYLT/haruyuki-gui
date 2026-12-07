@@ -382,6 +382,11 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
     // overlay leave once the reads say the gap closed -- one event, not a poll.
     runtimeGate.refreshFirstRun();
 
+    // Move the window and agent layout to the bound agent before opening its
+    // conversation tab so a newly created agent does not open inside a
+    // previously selected agent's workspace.
+    selectAgentRef.current(startRequest.agentId);
+
     // A named conversation is one the reader already has: the bind returned its
     // pair, and opening it is the whole request. Creating here would replace a
     // conversation the reader picked with a different, empty one.

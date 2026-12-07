@@ -297,18 +297,21 @@ export class RuntimeController implements RuntimeChannelHost {
     }
 
     let starter: ConversationStarter;
+    const isDefaultTarget =
+      known === null ||
+      (known.conversationId === "default" &&
+        (target === undefined ||
+          (target.agentId === primary?.agentId &&
+            target.conversationId === primary.conversationId)));
 
-    if (
-      target === undefined ||
-      (target.agentId === primary?.agentId && target.conversationId === primary.conversationId)
-    ) {
+    if (isDefaultTarget) {
       this.starter ??= createConversationStarter({ invoke });
       starter = this.starter;
     } else {
-      const key = JSON.stringify([target.agentId, target.conversationId]);
+      const key = JSON.stringify([known.agentId, known.conversationId]);
       starter =
         this.selectedStarters.get(key) ??
-        createConversationStarter({ invoke, conversationId: target.conversationId });
+        createConversationStarter({ invoke, conversationId: known.conversationId });
       this.selectedStarters.set(key, starter);
     }
 

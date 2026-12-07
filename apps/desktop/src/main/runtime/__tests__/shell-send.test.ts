@@ -17,7 +17,7 @@ import type { CommandCall, CommandReply } from "@haruyuki/core";
 
 import { RUNTIME_CHANGED_CHANNEL } from "../../../shared/runtime-channels.js";
 import type { RuntimeConversation } from "../../../shared/runtime.js";
-import type { ConversationCommandInvoker } from "../conversation.js";
+import { rememberShellConversation, type ConversationCommandInvoker } from "../conversation.js";
 import type { RuntimeLayout } from "../layout.js";
 import { RuntimeController, type RuntimeShellDeps } from "../shell.js";
 import type { EngineHost } from "../../supervision/engine-host.js";
@@ -327,6 +327,39 @@ describe("RuntimeController.send", () => {
 
     // Pushed and asked are one shape: the payload is the status the channel returns.
     await expect(controller.status()).resolves.toEqual(last?.payload);
+  });
+
+  it("keeps a non-default primary conversation id when sending to a newly created agent", async () => {
+    const invoke = vi.fn(async (call: CommandCall): Promise<CommandReply> => {
+      if (call.capability === "conversation.switch") {
+        return answered({ runtime: call.runtime });
+      }
+      if (call.capability === "message.send") {
+        return answered({ accepted: true, disposition: "started" });
+      }
+
+      return answered({});
+    });
+    const controller = new RuntimeController(LAYOUT, depsFor(invoke));
+    const createdPair = { agentId: "agent-new", conversationId: "conv-1" };
+
+    rememberShellConversation(createdPair);
+    try {
+      await expect(controller.send("hello first turn", createdPair)).resolves.toEqual({
+        ok: true,
+        disposition: "started",
+      });
+    } finally {
+      rememberShellConversation(null);
+    }
+
+    const calls = invoke.mock.calls.map(([call]) => call as CommandCall);
+    expect(
+      calls.filter((call) => call.capability === "conversation.switch").map((call) => call.runtime),
+    ).toEqual([{ agent_id: "agent-new", conversation_id: "conv-1" }]);
+    expect(
+      calls.filter((call) => call.capability === "message.send").map((call) => call.runtime),
+    ).toEqual([{ agent_id: "agent-new", conversation_id: "conv-1" }]);
   });
 
   it("does not push a status while the runtime is not ready", async () => {
