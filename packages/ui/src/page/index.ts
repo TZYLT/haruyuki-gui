@@ -236,6 +236,7 @@ export {
   ConversationReminderSurface,
   ReminderPreferenceProvider,
   SystemReminderPreference,
+  useReminderPreferenceReading,
   type ConversationReminderSurfaceProps,
   type ReminderPreferenceProviderProps,
   type ReminderPreferenceReading,

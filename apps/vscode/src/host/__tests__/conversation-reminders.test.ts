@@ -194,7 +194,7 @@ describe("the reminder answer", () => {
     expect(rig.asked).toEqual(["message.list"]);
   });
 
-  it("keeps only the newest message's group", async () => {
+  it("keeps reminders across all messages in page order", async () => {
     preferenceStorage(true);
 
     const rig = createRig({
@@ -220,7 +220,10 @@ describe("the reminder answer", () => {
     await rig.resolveEngine();
     rig.answerReminders("ask-2");
 
-    expect((await answerOf(rig)).reminders).toEqual([{ messageId: "m-3", text: "newest context" }]);
+    expect((await answerOf(rig)).reminders).toEqual([
+      { messageId: "m-1", text: "old context" },
+      { messageId: "m-3", text: "newest context" },
+    ]);
   });
 
   it("says the switch is off without asking the engine at all", async () => {

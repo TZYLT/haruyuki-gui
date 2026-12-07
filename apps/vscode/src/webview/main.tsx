@@ -73,6 +73,7 @@ import { PanelContextReadingHost } from "./context-page-host.js";
 import { PanelQueueCountHost } from "./queue-count-host.js";
 import { PanelTransportHost } from "./panel-transport-host.js";
 import { createPanelLiveFeed, type PanelLiveFeedStore } from "./panel-live-feed.js";
+import { SystemReminderShell } from "./conversation-reminders.js";
 import { createSessionViews } from "./session-views.js";
 import { createModCommandsView } from "./mod-commands-view.js";
 import { createSkillsStateView, type SkillsStateView } from "./skills-state-view.js";
@@ -804,18 +805,20 @@ export function WebviewApp({ locale, pageId, restore, skills }: WebviewAppProps)
                       params={params}
                       openPage={openPage}
                     >
-                      <PageHost
-                        pageId={page}
-                        instanceId={page}
-                        params={params}
-                        registry={registry}
-                        onTitle={applyDocumentTitle}
-                        onOpenPage={openPage}
-                        views={sessionViews}
-                        conversationId={conversationId}
-                        agentId={agentId}
-                        conversation={transport.conversation}
-                      />
+                      <SystemReminderShell>
+                        <PageHost
+                          pageId={page}
+                          instanceId={page}
+                          params={params}
+                          registry={registry}
+                          onTitle={applyDocumentTitle}
+                          onOpenPage={openPage}
+                          views={sessionViews}
+                          conversationId={conversationId}
+                          agentId={agentId}
+                          conversation={transport.conversation}
+                        />
+                      </SystemReminderShell>
                     </PanelContextReadingHost>
                   </PanelQueueCountHost>
                 </PanelApprovalsHost>

@@ -15,6 +15,7 @@ export const pageSettings = {
   "page.settings.desktop.providers": "Providers",
   "page.settings.desktop.engine": "Engine home",
   "page.settings.desktop.agents": "Manage agents",
+  "page.settings.desktop.display": "Display",
   "page.settings.desktop.recall": "Memory index",
   "page.settings.desktop.records": "Hidden records",
   "page.settings.desktop.execution": "Execution",

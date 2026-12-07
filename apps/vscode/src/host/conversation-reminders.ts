@@ -199,7 +199,7 @@ export function conversationRemindersAnswer(
     ...(systemRemindersKnown() ? {} : { known: false as const }),
     agentId: pair?.agentId ?? null,
     conversationId: pair?.conversationId ?? null,
-    reminders: reply.error === null ? latestReminderGroup(reply.reminders ?? []) : [],
+    reminders: reply.error === null ? (reply.reminders ?? []) : [],
     error: reply.error,
   };
 }

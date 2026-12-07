@@ -29,11 +29,19 @@
  * rather than silently posting a message nobody reads.
  */
 
-import { useEffect, useRef, useState, type ComponentType, type ReactElement } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
 import {
   ReminderPreferenceProvider,
   useConversationTransport,
+  useReminderPreferenceReading,
   type PageDefinition,
   type PageProps,
 } from "@haruyuki/ui";
@@ -318,8 +326,26 @@ export function useReminderSwitch(
  * inferred from a component type the package does not publish.
  */
 type ReminderPageProps = PageProps & {
-  readonly reminders?: readonly { readonly text: string }[];
+  readonly reminders?: readonly ConversationReminderReading[];
 };
+
+/**
+ * Provide the system-reminder display switch to every page in the webview panel
+ * (both Settings and Conversation).
+ */
+export function SystemReminderShell({ children }: { readonly children: ReactNode }): ReactElement {
+  const transport = useConversationTransport();
+  const agentId = transport.agentId ?? null;
+  const conversationId = transport.conversationId ?? null;
+  const pair = agentId === null || conversationId === null ? null : { agentId, conversationId };
+  const [readAgain, setReadAgain] = useState(0);
+  const load = useConversationReminders(pair, readAgain);
+  const preference = useReminderSwitch(load, () => {
+    setReadAgain((asked) => asked + 1);
+  });
+
+  return <ReminderPreferenceProvider value={preference}>{children}</ReminderPreferenceProvider>;
+}
 
 /**
  * Wrap one conversation page definition with this panel's reminder reading.
@@ -336,14 +362,19 @@ export function withConversationSystemReminders(shared: PageDefinition): PageDef
 
   function ConversationSystemRemindersPage(props: PageProps): ReactElement {
     const transport = useConversationTransport();
+    const existingPreference = useReminderPreferenceReading();
     const agentId = transport.agentId ?? null;
     const conversationId = transport.conversationId ?? null;
     const pair = agentId === null || conversationId === null ? null : { agentId, conversationId };
     const [readAgain, setReadAgain] = useState(0);
-    const load = useConversationReminders(pair, readAgain);
-    const preference = useReminderSwitch(load, () => {
+    const load = useConversationReminders(
+      pair,
+      readAgain + (existingPreference?.show === true ? 1000 : 0),
+    );
+    const localPreference = useReminderSwitch(load, () => {
       setReadAgain((asked) => asked + 1);
     });
+    const preference = existingPreference ?? localPreference;
 
     return (
       <ReminderPreferenceProvider value={preference}>

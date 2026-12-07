@@ -15,6 +15,7 @@ export const pageSettings = {
   "page.settings.desktop.providers": "供应商",
   "page.settings.desktop.engine": "引擎目录",
   "page.settings.desktop.agents": "管理 Agent",
+  "page.settings.desktop.display": "显示",
   "page.settings.desktop.recall": "记忆索引",
   "page.settings.desktop.records": "隐藏记录",
   "page.settings.desktop.execution": "会话执行",

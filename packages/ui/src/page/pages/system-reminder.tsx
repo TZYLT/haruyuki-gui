@@ -56,6 +56,8 @@ import { useT } from "../../i18n/index.js";
  * reminder answer can be handed in without this layer importing a Node module.
  */
 export interface ConversationReminder {
+  /** The message id this reminder arrived in, when known. */
+  readonly messageId?: string;
   /** The reminder's text, exactly as the classifier exposed it. */
   readonly text: string;
 }

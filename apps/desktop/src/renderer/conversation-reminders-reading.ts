@@ -260,12 +260,10 @@ export function createConversationRemindersReader(
         return NO_CONVERSATION_REMINDERS;
       }
 
-      const latest = latestReminderGroup(reminders);
-
       return {
-        kind: latest.length === 0 ? "empty" : "reading",
+        kind: reminders.length === 0 ? "empty" : "reading",
         scope,
-        reminders: latest,
+        reminders,
       };
     },
 
@@ -301,6 +299,7 @@ export function conversationRemindersBridge(): ConversationRemindersBridge | nul
  */
 export function useConversationReminders(
   pair: ConversationRemindersScope | null,
+  enabled?: boolean,
 ): readonly ConversationReminderReading[] | undefined {
   const agentId = pair?.agentId ?? null;
   const conversationId = pair?.conversationId ?? null;
@@ -309,9 +308,10 @@ export function useConversationReminders(
   );
 
   useEffect(() => {
-    // A pair change retires the previous reading before the next one is asked
-    // for: the footer must not keep describing the conversation the pane left.
+    // A pair change or disabling the preference retires the previous reading immediately.
     setReminders(undefined);
+
+    if (enabled === false) return;
 
     const bridge = conversationRemindersBridge();
 
@@ -338,7 +338,7 @@ export function useConversationReminders(
       live = false;
       reader.cancel();
     };
-  }, [agentId, conversationId]);
+  }, [agentId, conversationId, enabled]);
 
   return reminders;
 }

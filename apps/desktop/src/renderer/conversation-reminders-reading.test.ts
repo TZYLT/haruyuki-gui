@@ -130,7 +130,7 @@ describe("the reader", () => {
     ]);
   });
 
-  it("keeps only the newest message's group when several messages carried reminders", async () => {
+  it("keeps reminders across all messages in order with their message ids", async () => {
     const bridge = fakeBridge({
       show: true,
       answer: replyWith([
@@ -144,6 +144,7 @@ describe("the reader", () => {
 
     expect(load.kind).toBe("reading");
     expect(load.reminders).toEqual([
+      { messageId: "m1", text: "older" },
       { messageId: "m3", text: "newest first" },
       { messageId: "m3", text: "newest second" },
     ]);

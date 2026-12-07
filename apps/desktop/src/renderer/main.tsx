@@ -38,6 +38,7 @@ import { createRoot } from "react-dom/client";
 import { boot, container, shellBridge } from "./boot.js";
 import { DisplayPrefsHost } from "./display-prefs-host.js";
 import { RenderMathHost } from "./render-math-host.js";
+import { SystemReminderHost } from "./system-reminder-host.js";
 // Imported for the side effect alone: the bridge subscriptions have to be installed
 // before the first render, so no page definition ever sees a half-wired shell.
 import "./terminal-wiring.js";
@@ -64,7 +65,9 @@ createRoot(container).render(
        * at open confirms it.
        */}
       <RenderMathHost bridge={shellBridge ?? null} initial={boot.renderMath}>
-        <Shell />
+        <SystemReminderHost>
+          <Shell />
+        </SystemReminderHost>
       </RenderMathHost>
     </DisplayPrefsHost>
   </StrictMode>,

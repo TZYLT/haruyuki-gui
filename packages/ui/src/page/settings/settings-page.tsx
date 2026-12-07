@@ -87,6 +87,11 @@
 import { useMemo, type ReactElement, type ReactNode } from "react";
 
 import { useT } from "../../i18n/index.js";
+import { RenderMathPreference, useRenderMathPreference } from "../render-math.js";
+import {
+  SystemReminderPreference,
+  useReminderPreferenceReading,
+} from "../pages/system-reminder.js";
 import { PageSurface } from "../PageSurface.js";
 import type { PageDefinition, PageProps } from "../types.js";
 import { SettingsBody } from "../settings-main/index.js";
@@ -422,12 +427,35 @@ export function SettingsPage({ params, visible = true }: SettingsPageInput = {})
       </>
     );
 
+  const reminderPreference = useReminderPreferenceReading();
+  const renderMathPreference = useRenderMathPreference();
+  const displayOffered = reminderPreference !== undefined || renderMathPreference !== undefined;
+
   // An omitted key is a route this host cannot offer; a `null` value is an
   // offered route that has nothing to draw until a pair is bound. The layout
   // hides the first and says so about the second.
   const pages: SettingsLayoutPages = {
     providers: <SettingsBody key={`providers-${generation}`} {...pair} view="providers" />,
     agents: <SettingsBody key={`agents-${generation}`} {...pair} view="agents" />,
+    ...(displayOffered
+      ? {
+          display: (
+            <div style={{ display: "flex", flexDirection: "column", gap: "var(--ui-space-4)" }}>
+              {reminderPreference === undefined ? null : (
+                <SystemReminderPreference
+                  show={reminderPreference.show}
+                  known={reminderPreference.known}
+                  onChange={reminderPreference.onChange}
+                  failure={reminderPreference.failure}
+                />
+              )}
+              {renderMathPreference === undefined ? null : (
+                <RenderMathPreference reading={renderMathPreference} />
+              )}
+            </div>
+          ),
+        }
+      : {}),
     execution:
       scope === null ? null : (
         <SettingsBody

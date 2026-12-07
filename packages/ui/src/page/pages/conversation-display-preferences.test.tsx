@@ -1,41 +1,29 @@
 // @vitest-environment jsdom
 /**
- * The footer's display preferences: the reminder rows and the formula switch.
- *
- * Every case mounts the real page and reads the real footer, so what is protected
- * is the registration rather than either component: the page draws the panel, the
- * panel draws both rows, and each row honours its own provider.
- *
- * - **the panel draws both rows** is the composition rule. A page that mounted
- *   only the reminder surface would pass the reminder cases and fail these.
- * - **the formula switch appears without any reminder** is the property that makes
- *   the two preferences independent: the reminder default is off, so a footer that
- *   gated the formula row on a drawn reminder would never reach it on a fresh
- *   profile.
- * - **no provider draws no switch** is the "no host store" case. The page must not
- *   invent an inert control for a window that cannot read, write or confirm it.
- * - **a default reading says so** is the sentence a reader needs before the stored
- *   choice arrives; it must disappear once it has.
+ * Display preferences: system-reminder and render-math switches live in Settings
+ * under the Display route and are not rendered in the conversation page footer.
  */
 
-import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { createTranslator, LocaleProvider } from "../../i18n/index.js";
 import { ConversationFeedProvider, type ConversationFeedValue } from "../conversation-feed.js";
 import { RenderMathProvider, type RenderMathReading } from "../render-math.js";
+import { SettingsPageProvider, settingsPage } from "../settings/index.js";
 import type { PageProps } from "../types.js";
 
-import { ReminderPreferenceProvider } from "./system-reminder.js";
-
+import { ReminderPreferenceProvider, type ReminderPreferenceReading } from "./system-reminder.js";
 import { conversationPage, type ConversationPageProps } from "./conversation.js";
+
+afterEach(cleanup);
 
 const t = createTranslator("en");
 const SHOW_REMINDERS = t("page.conversation.systemReminder.show");
 const SHOW_MATH = t("page.conversation.renderMath.show");
 const DEFAULT_NOTE = t("page.conversation.renderMath.defaultOn");
+const DISPLAY_ROUTE = t("page.settings.desktop.display");
 
-/** The props every page needs; none of these cases drive a host verb. */
 const PAGE_PROPS: PageProps = {
   instanceId: "instance-1",
   params: {},
@@ -47,12 +35,11 @@ const PAGE_PROPS: PageProps = {
   close: () => undefined,
 };
 
-/** The page as the host mounts it, with the readings this file varies. */
-const Page = conversationPage.component as unknown as (
+const Conversation = conversationPage.component as unknown as (
   props: ConversationPageProps,
 ) => React.ReactElement;
+const Settings = settingsPage.component as unknown as (props: PageProps) => React.ReactElement;
 
-/** A feed with nothing in it, as a conversation that just started. */
 const FEED: ConversationFeedValue = {
   status: "ready",
   blocks: [],
@@ -62,7 +49,23 @@ const FEED: ConversationFeedValue = {
   error: null,
 };
 
-/** One reading of the formula switch, as a host that read one would hand it over. */
+const EMPTY_SETTINGS_ACTIONS = {
+  main: {
+    readProviders: async () => ({ ok: true as const, value: [] }),
+    readAgents: async () => ({ ok: true as const, value: [] }),
+    readSession: async () => ({
+      ok: true as const,
+      value: {
+        permissionLevel: "default" as const,
+        rules: [],
+        workingDirectory: null,
+        toolset: null,
+        locked: false,
+      },
+    }),
+  },
+};
+
 function mathReading(overrides: Partial<RenderMathReading> = {}): RenderMathReading {
   return {
     render: true,
@@ -73,90 +76,100 @@ function mathReading(overrides: Partial<RenderMathReading> = {}): RenderMathRead
   };
 }
 
-/**
- * Mount the page with the two readings a host may offer.
- *
- * @param math the formula reading, or `undefined` when the host offers none
- * @returns the render result
- */
-function draw(math: RenderMathReading | undefined) {
+function reminderReading(
+  overrides: Partial<ReminderPreferenceReading> = {},
+): ReminderPreferenceReading {
+  return {
+    show: false,
+    known: true,
+    failure: null,
+    onChange: () => undefined,
+    ...overrides,
+  };
+}
+
+function drawSettings(
+  math: RenderMathReading | undefined,
+  reminder: ReminderPreferenceReading | undefined,
+) {
   return render(
     <LocaleProvider locale="en">
       <RenderMathProvider value={math}>
-        <ReminderPreferenceProvider
-          value={{ show: false, known: true, failure: null, onChange: () => undefined }}
-        >
-          <ConversationFeedProvider value={FEED}>
-            <Page {...PAGE_PROPS} />
-          </ConversationFeedProvider>
+        <ReminderPreferenceProvider value={reminder}>
+          <SettingsPageProvider
+            value={{
+              actions: EMPTY_SETTINGS_ACTIONS as never,
+              scope: null,
+              generation: 0,
+            }}
+          >
+            <Settings {...PAGE_PROPS} />
+          </SettingsPageProvider>
         </ReminderPreferenceProvider>
       </RenderMathProvider>
     </LocaleProvider>,
   );
 }
 
-describe("a footer whose host offers both readings", () => {
-  it("draws the reminder switch and the formula switch side by side", () => {
-    draw(mathReading());
+describe("conversation page does not render display preference switches", () => {
+  it("keeps both switches out of the conversation footer", () => {
+    render(
+      <LocaleProvider locale="en">
+        <RenderMathProvider value={mathReading()}>
+          <ReminderPreferenceProvider value={reminderReading()}>
+            <ConversationFeedProvider value={FEED}>
+              <Conversation {...PAGE_PROPS} />
+            </ConversationFeedProvider>
+          </ReminderPreferenceProvider>
+        </RenderMathProvider>
+      </LocaleProvider>,
+    );
 
-    expect(screen.getByRole("switch", { name: SHOW_REMINDERS })).toBeTruthy();
-    expect(screen.getByRole("switch", { name: SHOW_MATH })).toBeTruthy();
-  });
-
-  it("draws the formula switch even though no reminder was read", () => {
-    // The reminder default is off, so a host on the default hands over no block at
-    // all. The formula switch is a separate preference and must still be there.
-    draw(mathReading());
-
-    expect(screen.queryByTestId("conversation-system-reminders")).toBeNull();
-    expect(screen.getByTestId("conversation-render-math-switch")).toBeTruthy();
-  });
-
-  it("asks the host for the formula change without painting it", () => {
-    const asked: boolean[] = [];
-
-    draw(mathReading({ onChange: (next) => asked.push(next) }));
-
-    const control = screen.getByRole("switch", { name: SHOW_MATH });
-
-    fireEvent.click(control);
-
-    expect(asked).toEqual([false]);
-    // Controlled: the drawn value is the reading, not the click.
-    expect(control.getAttribute("aria-checked")).toBe("true");
-  });
-
-  it("says the value is the default until the host has read one", () => {
-    draw(mathReading({ known: false }));
-
-    expect(screen.getByTestId("conversation-render-math-default").textContent).toBe(DEFAULT_NOTE);
-  });
-
-  it("drops the default note once a stored value arrived", () => {
-    draw(mathReading({ render: false }));
-
-    expect(screen.queryByTestId("conversation-render-math-default")).toBeNull();
-    expect(screen.getByTestId("conversation-render-math-explanation")).toBeTruthy();
-  });
-
-  it("draws the host's failure sentence beside the formula switch", () => {
-    draw(mathReading({ failure: "Your formula setting could not be saved." }));
-
-    expect(screen.getByRole("alert").textContent).toBe("Your formula setting could not be saved.");
+    expect(screen.queryByRole("switch", { name: SHOW_REMINDERS })).toBeNull();
+    expect(screen.queryByRole("switch", { name: SHOW_MATH })).toBeNull();
   });
 });
 
-describe("a footer whose host offers no formula reading", () => {
-  it("draws no formula switch at all", () => {
-    draw(undefined);
+describe("settings page display section", () => {
+  it("draws both switches under the Display route and forwards controlled updates", () => {
+    const askedMath: boolean[] = [];
+    const askedReminder: boolean[] = [];
 
-    expect(screen.queryByTestId("conversation-render-math-preference")).toBeNull();
-    expect(screen.queryByRole("switch", { name: SHOW_MATH })).toBeNull();
+    drawSettings(
+      mathReading({ onChange: (next) => askedMath.push(next) }),
+      reminderReading({ onChange: (next) => askedReminder.push(next) }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: DISPLAY_ROUTE }));
+
+    const reminderSwitch = screen.getByRole("switch", { name: SHOW_REMINDERS });
+    const mathSwitch = screen.getByRole("switch", { name: SHOW_MATH });
+
+    fireEvent.click(reminderSwitch);
+    fireEvent.click(mathSwitch);
+
+    expect(askedReminder).toEqual([true]);
+    expect(askedMath).toEqual([false]);
+    expect(reminderSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(mathSwitch.getAttribute("aria-checked")).toBe("true");
   });
 
-  it("still draws the reminder switch", () => {
-    draw(undefined);
+  it("shows default notes and failure alerts in the Display route", () => {
+    drawSettings(
+      mathReading({ known: false, failure: "Your formula setting could not be saved." }),
+      reminderReading({ known: false }),
+    );
 
-    expect(screen.getByRole("switch", { name: SHOW_REMINDERS })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: DISPLAY_ROUTE }));
+
+    expect(screen.getByTestId("conversation-render-math-default").textContent).toBe(DEFAULT_NOTE);
+    expect(screen.getByTestId("conversation-system-reminder-default")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("Your formula setting could not be saved.");
+  });
+
+  it("omits the Display route when neither preference is offered by the host", () => {
+    drawSettings(undefined, undefined);
+
+    expect(screen.queryByRole("button", { name: DISPLAY_ROUTE })).toBeNull();
   });
 });

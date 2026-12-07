@@ -27,7 +27,7 @@ import {
 
 import {
   conversationPage as sharedConversationPage,
-  ReminderPreferenceProvider,
+  useReminderPreferenceReading,
   type DockPageDefinition,
   type PageProps,
 } from "@haruyuki/ui";
@@ -38,10 +38,7 @@ import {
   consumeTransientConversationParams,
 } from "./stores.js";
 import { ConversationMessageReveal } from "./open-at-message.js";
-import {
-  useConversationReminders,
-  useReminderPreference,
-} from "./conversation-reminders-reading.js";
+import { useConversationReminders } from "./conversation-reminders-reading.js";
 import { useConversationWorkflowRuns, type WorkflowRunsReading } from "./workflow-runs-reading.js";
 import type { WorkspaceConversationPair } from "./workspace-agent-layout.js";
 import {
@@ -147,16 +144,8 @@ function DesktopConversationPage(props: PageProps): ReactElement {
   // read travels as its stated sentence, never as an empty list.
   const workflow = useConversationWorkflowRuns(pair, props.instanceId);
 
-  // The reminder blocks for this pane. The reading is made for this pair and is
-  // dropped when the pair moves, so a pane that shifted cannot draw the previous
-  // conversation's context. It is absent unless the reader's stored preference is
-  // on, which is also when the text is fetched at all.
-  const reminders = useConversationReminders(pair);
-
-  // The switch that decides whether those blocks are drawn at all. It is handed
-  // over even while the preference is off and no block exists, because it is the
-  // only way back from the default.
-  const reminderPreference = useReminderPreference();
+  const reminderPreference = useReminderPreferenceReading();
+  const reminders = useConversationReminders(pair, reminderPreference?.show);
 
   // The page's own effect answers a host request from its params (a preview the
   // context page asked for). The request is one-shot: once this page has run its
@@ -214,17 +203,12 @@ function DesktopConversationPage(props: PageProps): ReactElement {
           root={host}
         />
       )}
-      {/* The switch reaches the page through the provider rather than a prop:
-          the page draws it in its footer, and every layer between here and there
-          would only be forwarding a value it never reads. */}
-      <ReminderPreferenceProvider value={reminderPreference}>
-        <SharedConversationPage
-          {...shared}
-          workflowRuns={workflow.reading}
-          workflowRunsFailure={workflow.failure}
-          {...(reminders === undefined ? {} : { reminders })}
-        />
-      </ReminderPreferenceProvider>
+      <SharedConversationPage
+        {...shared}
+        workflowRuns={workflow.reading}
+        workflowRunsFailure={workflow.failure}
+        {...(reminders === undefined ? {} : { reminders })}
+      />
     </div>
   );
 }

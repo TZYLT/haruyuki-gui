@@ -75,8 +75,7 @@ import { ConversationReadingLayout } from "./conversation-reading-layout.js";
 import type { WorkflowRunsReading, WorkflowRunsScope } from "./conversation-workflow-runs.js";
 import { ConversationWorkflowRuns } from "./conversation-workflow-runs-section.js";
 import { QueuedLine } from "./queued-line.js";
-import type { ConversationReminder } from "./system-reminder.js";
-import { ConversationDisplayPreferences } from "./display-preferences.js";
+import { useReminderPreferenceReading, type ConversationReminder } from "./system-reminder.js";
 import { createToolCallLookup, NO_TOOL_CALLS } from "./tool-call-lookup.js";
 
 /** The footer's one column: bars, panel, feedback, composer, context reading. */
@@ -725,8 +724,13 @@ function ConversationPage(props: ConversationPageProps) {
       />
     );
 
-  // The newest turn's reminders, plus the switches the mounting host offers.
-  const displayPreferences = <ConversationDisplayPreferences reminders={props.reminders} />;
+  const reminderPreference = useReminderPreferenceReading();
+  const visibleReminders =
+    reminderPreference?.show === false ||
+    props.reminders === undefined ||
+    props.reminders.length === 0
+      ? undefined
+      : props.reminders;
 
   // The same facts go to the one pane every host draws. The values are one
   // object rather than an inline prop list because the pane's props and the
@@ -744,6 +748,7 @@ function ConversationPage(props: ConversationPageProps) {
     loadingOlder,
     onLoadOlder: requestOlder,
     ...(subagents === undefined ? {} : { subagents }),
+    ...(visibleReminders === undefined ? {} : { reminders: visibleReminders }),
     ...(onOpenTranscript === undefined ? {} : { onOpenTranscript }),
     following: live.following,
     onJumpToLatest: live.jumpToLatest,
@@ -789,7 +794,6 @@ function ConversationPage(props: ConversationPageProps) {
               the box is busy. It draws itself only when it has something the
               engine reported, and it never offers a control. */}
           {workflowStrip}
-          {displayPreferences}
           {/* The compaction panel sits directly above the box, and below the bars:
               a preview is a decision about this conversation's history, so it
               belongs next to the control that asked for it, and a waiting request

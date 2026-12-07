@@ -71,6 +71,7 @@ import type { ExpandedMessageIds } from "../message/index.js";
 import { createDomSelectionPort, useSelectionAnchor } from "../message/use-selection-anchor.js";
 import { SubagentAnchor } from "../subagent/index.js";
 import { TopicCurrent, TopicDivider } from "../topic/index.js";
+import { SystemReminders, type ConversationReminder } from "./system-reminder.js";
 
 // The reading column's measure and the turn stack. The scroll policy, the
 // alignment and the floating control stay inline above: they are this pane's own
@@ -211,6 +212,8 @@ export interface ConversationReadingPaneProps {
   readonly onLoadOlder: () => void;
   /** The delegation runs the engine attached to this conversation, when known. */
   readonly subagents?: readonly SubagentEntity[] | undefined;
+  /** Engine-injected system reminders to render inline with their turns when enabled. */
+  readonly reminders?: readonly ConversationReminder[] | undefined;
   /** Open one run's read-only transcript. */
   readonly onOpenTranscript?: ((subagentId: string) => void) | undefined;
   /**
@@ -349,12 +352,36 @@ function messageTurns(
   // column to measure, so none is drawn.
   if (groups.length === 0) {
     return (
-      <MessageBlockList
-        blocks={props.blocks}
-        expandedMessageIds={props.expandedMessageIds}
-        onToggleExpanded={props.onToggleExpanded}
-      />
+      <>
+        <MessageBlockList
+          blocks={props.blocks}
+          expandedMessageIds={props.expandedMessageIds}
+          onToggleExpanded={props.onToggleExpanded}
+        />
+        {props.reminders !== undefined && props.reminders.length > 0 ? (
+          <SystemReminders reminders={props.reminders} show />
+        ) : null}
+      </>
     );
+  }
+
+  const groupIds = new Set(groups.map((group) => group.messageId));
+  const remindersByMessage = new Map<string, ConversationReminder[]>();
+  const unattachedReminders: ConversationReminder[] = [];
+
+  if (props.reminders !== undefined) {
+    for (const reminder of props.reminders) {
+      if (reminder.messageId !== undefined && groupIds.has(reminder.messageId)) {
+        const list = remindersByMessage.get(reminder.messageId);
+        if (list !== undefined) {
+          list.push(reminder);
+        } else {
+          remindersByMessage.set(reminder.messageId, [reminder]);
+        }
+      } else {
+        unattachedReminders.push(reminder);
+      }
+    }
   }
 
   return (
@@ -364,6 +391,7 @@ function messageTurns(
         const title =
           props.dividerBefore === undefined ? undefined : props.dividerBefore.get(group.messageId);
         const openTitle = openTopic?.atMessageId === group.messageId ? openTopic.title : undefined;
+        const turnReminders = remindersByMessage.get(group.messageId);
 
         return (
           <div
@@ -384,6 +412,9 @@ function messageTurns(
             {props.compactionCuts?.has(group.messageId) === true ? <CompactionBoundary /> : null}
             {title === undefined ? null : <TopicDivider title={title} />}
             {openTitle === undefined ? null : <TopicCurrent title={openTitle} />}
+            {turnReminders !== undefined && turnReminders.length > 0 ? (
+              <SystemReminders reminders={turnReminders} show />
+            ) : null}
             <MessageBlockList
               blocks={group.blocks}
               expandedMessageIds={props.expandedMessageIds}
@@ -392,6 +423,9 @@ function messageTurns(
           </div>
         );
       })}
+      {unattachedReminders.length > 0 ? (
+        <SystemReminders reminders={unattachedReminders} show />
+      ) : null}
     </div>
   );
 }
