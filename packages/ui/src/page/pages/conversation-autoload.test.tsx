@@ -44,8 +44,7 @@ function text(id: string, body: string): Block {
     type: "text",
     flavor: "markdown",
     text: body,
-    streaming: false,
-    raw: { id, message_type: "assistant_message", content: body },
+    status: "complete",
   };
 }
 
@@ -71,10 +70,11 @@ describe("scroll-to-top auto-load of older messages", () => {
       hasMore: true,
       error: null,
       loadOlder,
+      reload: async () => undefined,
     };
 
     render(
-      <LocaleProvider initial="en">
+      <LocaleProvider locale="en">
         <ConversationFeedProvider value={feed}>
           <Page {...PAGE_PROPS} />
         </ConversationFeedProvider>
@@ -99,10 +99,11 @@ describe("scroll-to-top auto-load of older messages", () => {
       hasMore: false,
       error: null,
       loadOlder,
+      reload: async () => undefined,
     };
 
     render(
-      <LocaleProvider initial="en">
+      <LocaleProvider locale="en">
         <ConversationFeedProvider value={feed}>
           <Page {...PAGE_PROPS} />
         </ConversationFeedProvider>

@@ -51,8 +51,7 @@ const USER_BLOCK: Block = {
   type: "text",
   flavor: "markdown",
   text: "Hello",
-  streaming: false,
-  raw: { id: "m-1", message_type: "user_message", content: "Hello" },
+  status: "complete",
 };
 
 const FEED: ConversationFeedValue = {
