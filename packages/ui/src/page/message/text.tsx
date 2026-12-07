@@ -140,12 +140,12 @@ export function TextBlockView({
     if (decision.kind === "collapsed") {
       ensureCollapseStyles();
 
-      return (
-        <div className="hz-message-collapse" data-state="collapsed">
-          {/* The stub is the answer's own first lines, drawn at the prose scale
-              rather than re-rendered as Markdown: the slice may end mid-fence or
-              mid-emphasis, and interpreting a prefix would invent structure the
-              author did not write in one piece. */}
+      const preview =
+        block.flavor === "markdown" ? (
+          <div className="hz-message-collapse__body" data-role={role}>
+            <MarkdownBlockView block={{ ...block, text: decision.previewText }} />
+          </div>
+        ) : (
           <p
             className="hz-message-collapse__body"
             data-role={role}
@@ -153,6 +153,11 @@ export function TextBlockView({
           >
             {decision.previewText}
           </p>
+        );
+
+      return (
+        <div className="hz-message-collapse" data-state="collapsed">
+          {preview}
           <button
             type="button"
             className="hz-message-collapse__toggle"

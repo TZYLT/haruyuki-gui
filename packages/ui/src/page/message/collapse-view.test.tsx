@@ -193,4 +193,45 @@ describe("the collapsed long answer", () => {
     expect(screen.getByTestId("message-block-text").textContent).toContain(FIRST_HIDDEN_LINE);
     expect(screen.queryByRole("button")).toBeNull();
   });
+
+  it("renders the collapsed preview as Markdown for markdown blocks, including unclosed fences", () => {
+    const padding = Array.from({ length: COLLAPSE_LINE_THRESHOLD - 4 }, (_, i) => `Line ${i + 1}`);
+    const content = [
+      "## Summary heading",
+      "",
+      "Here is **bold** text and an unclosed fence:",
+      "```ts",
+      ...padding,
+      "const hiddenLine = 42;",
+      "```",
+    ].join("\n");
+
+    render(<Pane blocks={[textBlock({ text: content, flavor: "markdown" })]} />);
+
+    const stub = screen.getByTestId("message-block-text");
+    expect(stub.querySelector("h2")?.textContent).toBe("Summary heading");
+    expect(stub.querySelector("strong")?.textContent).toBe("bold");
+    expect(stub.querySelector("pre code")).not.toBeNull();
+    expect(stub.textContent).not.toContain("hiddenLine");
+  });
+
+  it("keeps non-markdown collapsed previews as literal prose", () => {
+    const padding = Array.from({ length: COLLAPSE_LINE_THRESHOLD }, (_, i) => `Line ${i + 1}`);
+    const content = ["## Not a heading", ...padding].join("\n");
+
+    render(
+      <Pane
+        blocks={[
+          textBlock({
+            text: content,
+            flavor: "plain" as unknown as TextBlock["flavor"],
+          }),
+        ]}
+      />,
+    );
+
+    const stub = screen.getByTestId("message-block-text");
+    expect(stub.querySelector("h2")).toBeNull();
+    expect(stub.textContent).toContain("## Not a heading");
+  });
 });
