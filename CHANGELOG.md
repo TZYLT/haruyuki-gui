@@ -26,6 +26,15 @@ release needs.
 Work already on the line since the `0.1.0` summary below. No tag or download
 exists for it yet.
 
+- **A Markdown answer now typesets its formulas.** Text written between `$…$` or
+  `$$…$$` is drawn with real mathematical symbols in both shells, through KaTeX; the
+  formula stylesheet and fonts ship with the package. Rendering is on by default and
+  belongs to the reader: the switch beside the system-reminder switch in the
+  conversation footer and the word `/config render-math on`, `off` and `status`
+  change the same choice, which is read back after a restart. Turning it off changes
+  only what is drawn: the engine's text is untouched, and a formula is shown as the
+  source the author typed instead of being typeset.
+
 - **The model control reports the model the engine actually runs.** The picker below
   the composer shows the engine's own reading after a change settles, so what it
   displays is what the next turn will use, and the same holds after the tab is
