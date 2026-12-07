@@ -176,7 +176,12 @@ describe("one page of the conversation's history", () => {
         // which is how the engine scopes a history read.
         expect(call.body).toEqual({
           conversation_id: "default",
-          query: { agent_id: "a-first", limit: 50, order: "desc" },
+          query: {
+            agent_id: "a-first",
+            limit: 50,
+            order: "desc",
+            include_out_of_context: true,
+          },
         });
 
         return answered(PAGE);
@@ -209,7 +214,13 @@ describe("one page of the conversation's history", () => {
 
     expect(call?.body).toEqual({
       conversation_id: "default",
-      query: { agent_id: "a-first", limit: 50, order: "desc", before: "m-7" },
+      query: {
+        agent_id: "a-first",
+        limit: 50,
+        order: "desc",
+        include_out_of_context: true,
+        before: "m-7",
+      },
     });
   });
 

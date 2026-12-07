@@ -263,6 +263,8 @@ function requestBody(request: ConversationHistoryRequest): Record<string, unknow
     // Stated rather than left to the engine's default: the mapping reverses the
     // page, and a future default change must not silently flip the conversation.
     order: "desc",
+    // Keep pre-compaction turns reachable when scrolling back through history.
+    include_out_of_context: true,
   };
 
   if (request.before !== undefined) {

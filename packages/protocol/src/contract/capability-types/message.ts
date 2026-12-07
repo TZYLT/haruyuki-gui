@@ -30,9 +30,14 @@ export interface MessageAbortInput {
   readonly run_id?: string | null;
 }
 
+export type MessageListQuery = MessageListParams & {
+  /** Include messages outside the active context window (for example pre-compaction history). */
+  readonly include_out_of_context?: boolean;
+};
+
 export interface MessageListInput {
   readonly conversation_id: string;
-  readonly query?: MessageListParams;
+  readonly query?: MessageListQuery;
 }
 
 export interface MessageSendInput {

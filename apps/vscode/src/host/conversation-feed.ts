@@ -453,6 +453,7 @@ function requestBody(pair: ConversationIdentity, before: string | null): Record<
     agent_id: pair.agentId,
     limit: HISTORY_PAGE_LIMIT,
     order: "desc",
+    include_out_of_context: true,
   };
 
   if (before !== null) query["before"] = before;

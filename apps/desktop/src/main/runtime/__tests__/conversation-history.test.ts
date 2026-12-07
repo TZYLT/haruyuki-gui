@@ -133,7 +133,12 @@ describe("readConversationHistoryPage", () => {
       capability: "message.list",
       body: {
         conversation_id: "conversation-1",
-        query: { agent_id: "agent-1", limit: HISTORY_PAGE_LIMIT, order: "desc" },
+        query: {
+          agent_id: "agent-1",
+          limit: HISTORY_PAGE_LIMIT,
+          order: "desc",
+          include_out_of_context: true,
+        },
       },
     });
     expect(reply.error).toBeNull();
@@ -149,7 +154,13 @@ describe("readConversationHistoryPage", () => {
 
     expect(bodyOf(invoke)).toEqual({
       conversation_id: "conversation-1",
-      query: { agent_id: "agent-1", limit: 10, order: "desc", before: "m9" },
+      query: {
+        agent_id: "agent-1",
+        limit: 10,
+        order: "desc",
+        include_out_of_context: true,
+        before: "m9",
+      },
     });
   });
 
@@ -286,7 +297,12 @@ describe("the reminder opt-in", () => {
     // exactly the same page.
     expect(bodyOf(invoke)).toEqual({
       conversation_id: "conversation-1",
-      query: { agent_id: "agent-1", limit: HISTORY_PAGE_LIMIT, order: "desc" },
+      query: {
+        agent_id: "agent-1",
+        limit: HISTORY_PAGE_LIMIT,
+        order: "desc",
+        include_out_of_context: true,
+      },
     });
   });
 });

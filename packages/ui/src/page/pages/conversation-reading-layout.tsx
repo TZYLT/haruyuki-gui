@@ -52,6 +52,7 @@
 
 import type { Block, BlockRole, SubagentEntity } from "@haruyuki/protocol";
 import {
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -553,6 +554,38 @@ function paneShell(
  * @param props the feed state, the blocks and the follow state
  * @returns the pane, including the pane's one scroller
  */
+const AUTO_LOAD_TOP_THRESHOLD_PX = 120;
+
+/**
+ * Trigger `onLoadOlder` when the reader scrolls near the top of a scrollable
+ * conversation pane, while keeping the explicit button as a fallback.
+ */
+function useAutoLoadOlderOnScrollTop(
+  scrollerRef: ConversationReadingPaneProps["scrollerRef"],
+  enabled: boolean,
+  onLoadOlder: () => void,
+): void {
+  const onLoadOlderRef = useRef(onLoadOlder);
+  onLoadOlderRef.current = onLoadOlder;
+
+  useEffect(() => {
+    if (!enabled) return;
+
+    const scroller = scrollerRef.current;
+    if (scroller === null) return;
+
+    const onScroll = (): void => {
+      if (scroller.scrollHeight <= scroller.clientHeight) return;
+      if (scroller.scrollTop <= AUTO_LOAD_TOP_THRESHOLD_PX) {
+        onLoadOlderRef.current();
+      }
+    };
+
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    return () => scroller.removeEventListener("scroll", onScroll);
+  }, [enabled, scrollerRef]);
+}
+
 export function ConversationReadingLayout(props: ConversationReadingPaneProps): ReactElement {
   const t = useT();
   const content = useRef<HTMLDivElement | null>(null);
@@ -572,6 +605,11 @@ export function ConversationReadingLayout(props: ConversationReadingPaneProps): 
   // words a reader was about to copy out from under them.
   useSelectionAnchor({ port: selectionPort, revision });
   usePrependedHistoryAnchor(props.scrollerRef, props.blocks, props.following);
+  useAutoLoadOlderOnScrollTop(
+    props.scrollerRef,
+    props.status === "ready" && props.hasMore && !props.loadingOlder,
+    props.onLoadOlder,
+  );
 
   return paneShell(t, props, readingBody(t, props, messageTurns(props, content)));
 }
