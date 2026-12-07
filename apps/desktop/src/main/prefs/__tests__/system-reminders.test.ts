@@ -144,7 +144,7 @@ describe("the reminder preference in the shell's store", () => {
     ).resolves.toEqual({
       ok: false,
       code: "PREFS_WRITE_FAILED",
-      message: "Your reminder setting could not be saved.",
+      message: "Your display preference could not be saved.",
     });
     expect(wiring.systemReminders()).toEqual({ show: true });
     expect(handlers.get(PREFS_STATE)?.({})).toMatchObject({

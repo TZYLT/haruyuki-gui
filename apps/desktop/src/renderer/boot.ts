@@ -75,6 +75,7 @@ function bootPayload(): {
   crash: "engine" | "renderer" | null;
   bridge: BridgeBoot;
   identity: ConversationIdentity | null;
+  renderMath: boolean | null;
 } {
   const params = new URLSearchParams(window.location.search);
   const mode = params.get("theme") === "dark" ? "dark" : "light";
@@ -84,6 +85,7 @@ function bootPayload(): {
   const appVersion = params.get("appVersion");
   const bridgeVersion = params.get("bridgeVersion");
   const frameProtocolVersion = Number(params.get("frameProtocolVersion") ?? "1");
+  const math = params.get("math");
 
   return {
     theme: { mode, contrast },
@@ -105,6 +107,10 @@ function bootPayload(): {
     // from the status, and a window that gets none reports the feed as unavailable
     // rather than asking about a conversation nobody named.
     identity: readConversationIdentity(window.location.search),
+    // `null` rather than a default: an absent parameter means the main process
+    // has no stored choice yet, and the page layer's default is the right answer
+    // then. Spelling `false` here would report a setting nobody made.
+    renderMath: math === "1" ? true : math === "0" ? false : null,
   };
 }
 

@@ -431,6 +431,13 @@ const CONFIG_CHILDREN: readonly ConversationCommandNode[] = [
       options: ["on", "off", "status"],
     },
   ),
+  // The other half of the footer's display preferences, and a display choice for
+  // the same reason: the text already is Markdown when it arrives, so this word
+  // changes only whether a parser may typeset it.
+  command("render-math", "Typeset the formulas in a Markdown answer, or draw them as text", {
+    usage: "[on|off|status]",
+    options: ["on", "off", "status"],
+  }),
 ];
 
 /**
@@ -890,6 +897,7 @@ export const LEGACY_COMMAND_PATHS: Readonly<Record<string, string>> = {
   stream: "config stream",
   "reasoning-tab": "config reasoning-tab",
   "system-reminders": "config system-reminders",
+  "render-math": "config render-math",
   mcp: "config mcp",
   hooks: "config hooks",
   secret: "config secret",

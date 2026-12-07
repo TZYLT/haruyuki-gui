@@ -37,9 +37,11 @@ import {
   type PrefsStateReply,
 } from "../../shared/bridge.js";
 import {
+  readPrefRenderMath,
   readPrefSystemReminders,
   readRailScope,
   readRailVisibility,
+  type PrefsRenderMath,
   type PrefsSystemReminders,
   type RailPreferenceScope,
   type RailVisibility,
@@ -71,13 +73,15 @@ export const PREFS_SAVE = BRIDGE_CHANNEL_NAMES.prefsSave;
 export const PREFS_UNAVAILABLE = "PREFS_UNAVAILABLE" as const;
 
 /**
- * The sentence a refused reminder write carries back to the renderer.
+ * The sentence a refused preference write carries back to the renderer.
  *
  * The shell owns the wording because only the shell knows which arm refused; the
  * renderer draws whatever sentence it is given, so a channel that never answered
- * and a file that could not be written do not have to look the same.
+ * and a file that could not be written do not have to look the same. It names no
+ * particular switch, because the same refusal covers every display preference the
+ * channel carries.
  */
-export const PREFS_WRITE_REFUSED_MESSAGE = "Your reminder setting could not be saved." as const;
+export const PREFS_WRITE_REFUSED_MESSAGE = "Your display preference could not be saved." as const;
 
 /** The refusal for a malformed IPC payload. */
 export const BAD_PAYLOAD = "BAD_PAYLOAD" as const;
@@ -137,6 +141,21 @@ export interface PrefsChannelLike {
    * read returns, and the renderer must keep showing it.
    */
   setSystemReminders?(show: boolean): Promise<PrefsSystemReminders | null>;
+  /**
+   * The stored render-math switch, or `null` when nothing usable is stored.
+   *
+   * Optional for the same reason the reminder pair is: a store assembled without
+   * this preference must refuse the write explicitly instead of accepting one
+   * that goes nowhere.
+   */
+  renderMath?(): PrefsRenderMath | null;
+  /**
+   * Store one render-math switch and answer what the store reads back.
+   *
+   * `null` means the write did not land: the previous value is what the next
+   * read returns, and the renderer must keep showing it.
+   */
+  setRenderMath?(render: boolean): Promise<PrefsRenderMath | null>;
 }
 
 /** What the preferences registrar takes. */
@@ -274,6 +293,7 @@ export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
       request.rails === true;
     const rails = wantsRails ? prefs.rails?.(readRailScope(request)) : undefined;
     const systemReminders = prefs.systemReminders?.() ?? null;
+    const renderMath = prefs.renderMath?.() ?? null;
 
     // An absent field rather than `"m"` or `"light"`: the defaults are the token
     // layer's, and a second copy here would be a default that drifts from the
@@ -284,6 +304,7 @@ export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
       ...(theme === null ? {} : { theme }),
       ...(rails === undefined ? {} : { rails }),
       ...(systemReminders === null ? {} : { systemReminders }),
+      ...(renderMath === null ? {} : { renderMath }),
     };
   });
 
@@ -294,9 +315,16 @@ export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
       const reminder = readPrefSystemReminders(request.systemReminders);
 
       // One body per concern, as with rails: a payload that names the display
-      // pair or the rails beside the switch is refused rather than half-applied,
-      // because a write that means two things cannot be read back as one.
-      if (reminder === null || "fontScale" in request || "theme" in request || "rails" in request) {
+      // pair, the rails or the parser switch beside the reminder switch is
+      // refused rather than half-applied, because a write that means two things
+      // cannot be read back as one.
+      if (
+        reminder === null ||
+        "fontScale" in request ||
+        "theme" in request ||
+        "rails" in request ||
+        "renderMath" in request
+      ) {
         return { ok: false, code: BAD_PAYLOAD };
       }
 
@@ -308,6 +336,26 @@ export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
         stored === null
           ? { ok: false, code: "PREFS_WRITE_FAILED", message: PREFS_WRITE_REFUSED_MESSAGE }
           : { ok: true, systemReminders: stored },
+      );
+    }
+
+    if (typeof request === "object" && request !== null && "renderMath" in request) {
+      const math = readPrefRenderMath(request.renderMath);
+
+      // The same rule as the branch above: a body that names the display pair or
+      // the rails beside the switch is refused, never applied in part.
+      if (math === null || "fontScale" in request || "theme" in request || "rails" in request) {
+        return { ok: false, code: BAD_PAYLOAD };
+      }
+
+      const write = prefs.setRenderMath;
+
+      if (write === undefined) return { ok: false, code: PREFS_UNAVAILABLE };
+
+      return write(math.render).then((stored): PrefsSaveReply =>
+        stored === null
+          ? { ok: false, code: "PREFS_WRITE_FAILED", message: PREFS_WRITE_REFUSED_MESSAGE }
+          : { ok: true, renderMath: stored },
       );
     }
 

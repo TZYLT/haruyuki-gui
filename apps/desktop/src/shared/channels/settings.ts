@@ -508,6 +508,7 @@ export type PrefsStateReply =
       readonly theme?: PrefTheme;
       readonly rails?: RailVisibility;
       readonly systemReminders?: PrefsSystemReminders;
+      readonly renderMath?: PrefsRenderMath;
     }
   | { readonly ok: false; readonly code: string };
 
@@ -527,7 +528,11 @@ export interface PrefsSaveRequest {
 
 /** The reply to a preferences write; `ok:false` is a refusal, never a silent success. */
 export type PrefsSaveReply =
-  | { readonly ok: true; readonly systemReminders?: PrefsSystemReminders }
+  | {
+      readonly ok: true;
+      readonly systemReminders?: PrefsSystemReminders;
+      readonly renderMath?: PrefsRenderMath;
+    }
   | { readonly ok: false; readonly code: string; readonly message?: string };
 
 /**
@@ -581,6 +586,52 @@ export function readPrefSystemReminders(value: unknown): PrefsSystemReminders | 
  */
 export interface PrefsSystemRemindersSaveRequest {
   readonly systemReminders: PrefsSystemReminders;
+}
+
+/**
+ * Whether a Markdown answer's formulas are typeset.
+ *
+ * Its own preference, beside the reminder switch and for the same reason: it
+ * describes the conversation's content rather than the window's appearance, so it
+ * is not a fourth display axis and a write that names only it is complete. The
+ * engine never consults it -- the text already is Markdown when it arrives -- so
+ * the switch changes what a parser is allowed to do to it, and nothing else.
+ */
+export interface PrefsRenderMath {
+  /** Whether formulas written between `$…$` or `$$…$$` are typeset. */
+  readonly render: boolean;
+}
+
+/** The store key the switch is persisted under. */
+export const PREF_RENDER_MATH_KEY = "renderMath.enabled" as const;
+
+/**
+ * Read one render-math switch out of a stored value or a channel body.
+ *
+ * The same reader on the way in and the way out: a value the renderer sends and
+ * a value the file already holds are held to one rule, so a reply can never
+ * describe a shape a write would have refused.
+ *
+ * @param value an untrusted value
+ * @returns the switch, or `null` when the value is not one
+ */
+export function readPrefRenderMath(value: unknown): PrefsRenderMath | null {
+  if (typeof value !== "object" || value === null) return null;
+
+  const render = (value as { readonly render?: unknown }).render;
+
+  return typeof render === "boolean" ? { render } : null;
+}
+
+/**
+ * The body a render-math write carries.
+ *
+ * Its own request shape for the same reason the reminder body has one: a write
+ * that had to name the display pair to change a parser switch would rewrite
+ * values the page may not even watch.
+ */
+export interface PrefsRenderMathSaveRequest {
+  readonly renderMath: PrefsRenderMath;
 }
 
 /**

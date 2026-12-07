@@ -37,6 +37,7 @@ import { createRoot } from "react-dom/client";
 
 import { boot, container, shellBridge } from "./boot.js";
 import { DisplayPrefsHost } from "./display-prefs-host.js";
+import { RenderMathHost } from "./render-math-host.js";
 // Imported for the side effect alone: the bridge subscriptions have to be installed
 // before the first render, so no page definition ever sees a half-wired shell.
 import "./terminal-wiring.js";
@@ -55,7 +56,16 @@ createRoot(container).render(
       bridge={shellBridge ?? null}
       initial={{ theme: boot.theme, fontScale: boot.fontScale }}
     >
-      <Shell />
+      {/*
+       * The render-math preference wraps every route for the same reason: the
+       * Markdown leaf sits below the block list, the reading layout and the
+       * conversation page, so a prop would have to be forwarded by every layer
+       * that does not read it. The boot URL's value is the first frame; the read
+       * at open confirms it.
+       */}
+      <RenderMathHost bridge={shellBridge ?? null} initial={boot.renderMath}>
+        <Shell />
+      </RenderMathHost>
     </DisplayPrefsHost>
   </StrictMode>,
 );

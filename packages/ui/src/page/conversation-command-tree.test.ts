@@ -503,7 +503,7 @@ describe("the draft reading", () => {
 
 describe("the retired tables", () => {
   it("migrates every moved word to the canonical path it names", () => {
-    expect(Object.keys(LEGACY_COMMAND_PATHS)).toHaveLength(43);
+    expect(Object.keys(LEGACY_COMMAND_PATHS)).toHaveLength(44);
 
     for (const [word, target] of Object.entries(LEGACY_COMMAND_PATHS)) {
       const reading = readConversationCommand(`/${word}`, NOTHING);
@@ -764,8 +764,8 @@ describe("the help surface", () => {
       "maintenance install-github-app",
     ];
 
-    expect(offered).toHaveLength(35);
-    expect(offered.length + hiddenLeaves.length).toBe(46);
+    expect(offered).toHaveLength(36);
+    expect(offered.length + hiddenLeaves.length).toBe(47);
   });
 
   it("renders a usage line per path and one default action per family", () => {

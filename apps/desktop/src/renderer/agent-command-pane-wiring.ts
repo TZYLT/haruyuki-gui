@@ -41,6 +41,7 @@ import { buildMemoryStoreCommandSection } from "./memory-command.js";
 import { buildMemoryConfigCommandSection } from "./memory-config-command.js";
 import { buildRecallCommandSection } from "./recall-commands.js";
 import { buildRecallEmbeddingCommandSection } from "./recall-command-embedding.js";
+import { createRenderMathCommand } from "./render-math-command.js";
 import { buildScheduleCommandSection } from "./schedule-commands.js";
 import { buildSearchCommandSection } from "./search-command.js";
 import { buildSettingsMcpHooksCommandSection } from "./settings-mcp-hooks-commands.js";
@@ -223,6 +224,12 @@ export function buildPaneCommandTransports(
      * the window draws is a decision a reader can take first.
      */
     input.bridge === null ? undefined : createSystemReminderCommand({ bridge: input.bridge }),
+    /**
+     * The formula display switch, beside the reminder one and for the same reason:
+     * it is a host-owned preference rather than an engine command, so it needs
+     * only the preload bridge and is offered before a conversation is chosen.
+     */
+    input.bridge === null ? undefined : createRenderMathCommand({ bridge: input.bridge }),
     /**
      * The Windows login item (`/schedule autostart on|off|status`). It is a fact
      * about this machine and the home the runtime published, not about one

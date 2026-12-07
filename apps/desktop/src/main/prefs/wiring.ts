@@ -34,7 +34,9 @@ import {
   isPrefFontScale,
 } from "../../shared/bridge.js";
 import {
+  PREF_RENDER_MATH_KEY,
   PREF_SYSTEM_REMINDERS_KEY,
+  type PrefsRenderMath,
   type PrefsSystemReminders,
 } from "../../shared/channels/settings.js";
 import { DEFAULT_RAIL_VISIBILITY, type RailVisibility } from "../../shared/channels/settings.js";
@@ -92,6 +94,15 @@ export interface PrefsWiring extends PrefsChannelLike {
    * next read (and the next launch) report it.
    */
   setSystemReminders(show: boolean): Promise<PrefsSystemReminders | null>;
+  /** The stored render-math switch, or `null` when nothing usable is stored. */
+  renderMath(): PrefsRenderMath | null;
+  /**
+   * Store one render-math switch and answer what the store read back.
+   *
+   * `null` means the write did not land; the previous value was restored, so the
+   * next read (and the next launch) report it.
+   */
+  setRenderMath(render: boolean): Promise<PrefsRenderMath | null>;
   /** Remove the handlers, then land a pending write and refuse later ones. */
   close(): Promise<void>;
 }
@@ -119,6 +130,7 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
 
   let railWrites = Promise.resolve();
   let reminderWrites = Promise.resolve();
+  let mathWrites = Promise.resolve();
   let closed = false;
   const readRail = (key: string): boolean | undefined => {
     const value = store.get(key);
@@ -185,6 +197,66 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
 
     return result;
   }
+
+  /**
+   * The stored render-math switch, or `null` when nothing usable is stored.
+   *
+   * The key holds a bare boolean for the same reason the reminder key does: it is
+   * one switch, and a wrapper would invite a second field the channel does not
+   * carry.
+   *
+   * @returns the switch, or `null` for a missing or unusable value
+   */
+  const renderMath = (): PrefsRenderMath | null => {
+    const stored = store.get(PREF_RENDER_MATH_KEY);
+
+    return typeof stored === "boolean" ? { render: stored } : null;
+  };
+
+  /**
+   * Write one render-math switch and answer what the store reads back.
+   *
+   * A read-back, not an echo, for the reason the reminder write is one: the value
+   * is set, flushed, and then read again, so a write the file refused cannot be
+   * reported as stored. A failure restores what the store held before the attempt.
+   *
+   * Writes are serialized so two fast toggles cannot interleave a flush, and so
+   * the second attempt's "previous value" is the first one's outcome.
+   *
+   * @param render the requested state
+   * @returns the stored state, or `null` when the write did not land
+   */
+  function persistRenderMath(render: boolean): Promise<PrefsRenderMath | null> {
+    if (closed) return Promise.resolve(null);
+
+    const result = mathWrites.then(async (): Promise<PrefsRenderMath | null> => {
+      const previous = store.get(PREF_RENDER_MATH_KEY);
+
+      store.set(PREF_RENDER_MATH_KEY, render);
+
+      const landed = await store.flushPersisted();
+
+      if (!landed) {
+        if (typeof previous === "boolean") {
+          store.set(PREF_RENDER_MATH_KEY, previous);
+        } else {
+          store.delete(PREF_RENDER_MATH_KEY);
+        }
+
+        return null;
+      }
+
+      return renderMath();
+    });
+
+    mathWrites = result.then(
+      () => undefined,
+      () => undefined,
+    );
+
+    return result;
+  }
+
   /**
    * The key one agent's rail side is stored under, in the shape a build before
    * the home split wrote.
@@ -394,6 +466,8 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
     },
     systemReminders,
     setSystemReminders: persistSystemReminders,
+    renderMath,
+    setRenderMath: persistRenderMath,
   };
 
   const disposeIpc = registerPrefsIpc({ ipc: options.ipc, prefs });
@@ -409,17 +483,25 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
     setTheme: prefs.setTheme,
     systemReminders,
     setSystemReminders: persistSystemReminders,
+    renderMath,
+    setRenderMath: persistRenderMath,
     bootParams() {
       const stored = prefs.fontScale();
       const theme = prefs.theme();
+      const math = renderMath();
 
       // Absent rather than defaulted: the renderer's fallbacks are the token
-      // layer's, so this module keeps no second copy of them. The theme keys are
-      // the two the boot URL already carries for the platform's own combination,
-      // so a stored choice overrides it in the same query string.
+      // layer's and the page layer's, so this module keeps no second copy of
+      // them. The theme keys are the two the boot URL already carries for the
+      // platform's own combination, so a stored choice overrides it in the same
+      // query string.
       return {
         ...(stored === null ? {} : { fontScale: stored }),
         ...(theme === null ? {} : { theme: theme.mode, contrast: theme.contrast }),
+        // Only when something is stored: an absent parameter means the renderer
+        // must use its own default until the state channel answers, which is a
+        // different fact from a stored `off`.
+        ...(math === null ? {} : { math: math.render ? "1" : "0" }),
       };
     },
     async close() {
@@ -434,6 +516,7 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
 
       await railWrites;
       await reminderWrites;
+      await mathWrites;
       await store.close();
     },
   };

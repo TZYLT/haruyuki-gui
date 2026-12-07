@@ -143,6 +143,7 @@ const COMMAND_DETAIL_ZH = {
   "config experiments": "开关实验功能",
   "config mods": "列出当前 Mod 命令或生成学习环境",
   "config system-reminders": "显示或隐藏提醒块；无论是否显示，引擎都会收到",
+  "config render-math": "排版 Markdown 回答中的公式，或按纯文本绘制",
   settings: "打开设置页",
   messages: "消息：历史、清空",
   "messages history": "打开消息历史",
@@ -287,6 +288,7 @@ const COMMAND_DETAIL_EN: Readonly<Record<ConversationCommandCopyPath, string>> =
   "config mods": "List active mod commands or generate a learning environment",
   "config system-reminders":
     "Show or hide the reminder blocks; the engine receives them either way",
+  "config render-math": "Typeset the formulas in a Markdown answer, or draw them as text",
   settings: "Open the settings page",
   messages: "Messages: history, clear",
   "messages history": "Open the message history",

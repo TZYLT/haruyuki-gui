@@ -1,9 +1,10 @@
 /**
- * The reminder switch's word.
+ * The display-preference words: the reminder switch and the formula switch.
  *
- * The word is a display preference: the engine keeps injecting its reminders and
- * the window decides whether to draw them, so the catalogue row must read as a
- * runnable command with the three arguments the engine accepts, and no barrier.
+ * Both are display preferences: the engine keeps injecting its reminders and the
+ * text already is Markdown, so the window decides what it draws. The catalogue
+ * rows must read as runnable commands with the three arguments each accepts, and
+ * no barrier.
  */
 
 import { describe, expect, it } from "vitest";
@@ -31,6 +32,41 @@ describe("the reminder switch word", () => {
         rawArgs: word,
       });
     }
+  });
+});
+
+describe("the formula switch word", () => {
+  it("reads the bare word as a command with no arguments", () => {
+    expect(readConversationCommand("/config render-math", NOTHING)).toEqual({
+      kind: "command",
+      path: "config render-math",
+      args: [],
+      rawArgs: "",
+    });
+  });
+
+  it("carries the argument the engine accepts", () => {
+    for (const word of ["on", "off", "status"]) {
+      expect(readConversationCommand(`/config render-math ${word}`, NOTHING), word).toEqual({
+        kind: "command",
+        path: "config render-math",
+        args: [word],
+        rawArgs: word,
+      });
+    }
+  });
+
+  it("refuses a word outside the argument window instead of reading it as one", () => {
+    expect(readConversationCommand("/config render-math maybe", NOTHING).kind).toBe("invalid");
+    expect(readConversationCommand("/config render-math on now", NOTHING).kind).toBe("invalid");
+  });
+
+  it("marks the row reachable in the help surface", () => {
+    const rows = listConversationCommands();
+    const row = rows.find((entry) => entry.path === "config render-math");
+
+    expect(row).toBeDefined();
+    expect(row?.unavailableReason).toBeUndefined();
   });
 });
 
