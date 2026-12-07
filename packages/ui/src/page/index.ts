@@ -33,6 +33,16 @@ export {
   type DisplayPrefsContextValue,
   type DisplayPrefsProviderProps,
 } from "./display-prefs.js";
+export {
+  DEFAULT_RENDER_MATH,
+  RenderMathPreference,
+  RenderMathProvider,
+  useRenderMath,
+  useRenderMathPreference,
+  type RenderMathPreferenceProps,
+  type RenderMathProviderProps,
+  type RenderMathReading,
+} from "./render-math.js";
 export { answeredApprovalUpdate, type AnsweredApproval } from "./approval-blocks.js";
 export {
   ConversationFeedProvider,

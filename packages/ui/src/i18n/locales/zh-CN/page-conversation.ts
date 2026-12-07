@@ -131,6 +131,9 @@ export const pageConversation = {
   "page.conversation.systemReminder.hide": "收起此提醒",
   "page.conversation.systemReminder.defaultOff":
     "默认关闭。尚未读到已保存的选择，因此这里是构建的默认值，而不是你设置过的选项。",
+  "page.conversation.renderMath.show": "渲染数学公式",
+  "page.conversation.renderMath.explanation": "写在 $…$ 或 $$…$$ 之间的公式会按其真实符号排版。",
+  "page.conversation.renderMath.defaultOn": "默认开启；尚未读到你保存的选择。",
   "page.composer.slashModsUnstated": "引擎尚未报告当前会话的 Mod 命令。",
   "page.composer.slashModsDocs": "Haruyuki Mod 命令文档",
   "page.composer.slashModsEmpty": "引擎未公布当前会话的 Mod 命令。",

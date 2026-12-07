@@ -36,9 +36,11 @@ import type { Token } from "markdown-it";
 import { createElement, type ReactElement, type ReactNode } from "react";
 
 import { useT, type Translator } from "../../../i18n/index.js";
+import { useRenderMath } from "../../render-math.js";
 import { ensureMessageStyles } from "../styles.js";
 
 import { codeFigure, ensureHighlightStyles } from "./highlight.js";
+import { mathFigure, mathPlugin } from "./math.js";
 
 /**
  * The protocols a link may carry.
@@ -50,7 +52,7 @@ import { codeFigure, ensureHighlightStyles } from "./highlight.js";
 const ALLOWED_PROTOCOLS: ReadonlySet<string> = new Set(["http:", "https:", "mailto:"]);
 
 /**
- * The one parser configuration this package uses.
+ * The parser options both instances share.
  *
  * `linkify` and `typographer` are off because both invent structure from prose:
  * linkify turns bare words into links the author did not write, and typographer
@@ -59,12 +61,28 @@ const ALLOWED_PROTOCOLS: ReadonlySet<string> = new Set(["http:", "https:", "mail
  * rather than of the layout -- Markdown's own rule, and the one a person writing
  * Markdown expects.
  */
-const markdown = new MarkdownIt({
+const PARSER_OPTIONS = {
   html: false,
   linkify: false,
   breaks: false,
   typographer: false,
-});
+} as const;
+
+/**
+ * The two parser configurations this package uses.
+ *
+ * They differ in exactly one way: the second also carries the formula rules of
+ * `math.ts`. Two instances rather than one instance with a flag is the point --
+ * the render-math preference is a reader's decision about whether a parser may
+ * interpret formulas at all, and the cheapest honest way to say "off" is a
+ * parser that never learned the delimiters. A runtime flag would leave the rules
+ * installed and make every token producer remember to consult it.
+ *
+ * Every other option is shared, so turning formulas on cannot change how
+ * headings, lists, links or fences are read.
+ */
+const markdown = new MarkdownIt(PARSER_OPTIONS);
+const markdownWithMath = new MarkdownIt(PARSER_OPTIONS).use(mathPlugin);
 
 /** Everything a token may become, and the class its rule is written against. */
 const TAGS: Readonly<Record<string, { readonly tag: string; readonly className?: string }>> = {
@@ -279,6 +297,44 @@ function leafNodes(token: Token, key: string, t: Translator): TreeNode[] {
         },
       ];
 
+    case "math_inline":
+    case "math_block": {
+      const display = token.type === "math_block" || token.markup === "$$";
+      const figure = mathFigure(token.content, display);
+
+      // The figure could not be built: malformed TeX, the length cap, a build
+      // without KaTeX's tree entry point, or a tree this walker does not know.
+      // The source is the only record of what the author meant, so it is drawn
+      // as written -- delimiters included -- rather than as a blank gap.
+      if (figure === null) {
+        return [
+          {
+            tag: display ? "div" : "span",
+            props: {
+              key,
+              className: display
+                ? "hz-message-md__math hz-message-md__math--block hz-message-md__math--error"
+                : "hz-message-md__math hz-message-md__math--error",
+            },
+            children: [`${token.markup}${token.content}${token.markup}`],
+          },
+        ];
+      }
+
+      if (!display) return [{ element: figure }];
+
+      // Display math is a block: the wrapper owns the block rhythm and the
+      // horizontal scroll region, so a wide formula scrolls instead of widening
+      // the page.
+      return [
+        {
+          tag: "div",
+          props: { key, className: "hz-message-md__math hz-message-md__math--block" },
+          children: [{ element: figure }],
+        },
+      ];
+    }
+
     case "image":
       return [imagePlaceholder(token, key, t)];
 
@@ -464,7 +520,9 @@ function cloneWithKey(element: ReactElement, key: string): ReactElement {
  */
 export function MarkdownContent({ source }: MarkdownContentProps): ReactElement {
   const t = useT();
-  const children = toElements(buildTree(markdown.parse(source, {}), "md", t), "md");
+  const renderMath = useRenderMath();
+  const parser = renderMath ? markdownWithMath : markdown;
+  const children = toElements(buildTree(parser.parse(source, {}), "md", t), "md");
 
   return createElement("div", { className: "hz-message-md" }, ...children);
 }

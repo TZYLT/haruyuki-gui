@@ -124,6 +124,29 @@ describe("Markdown safety", () => {
     }
   });
 
+  it("does not let a formula become an anchor", () => {
+    // KaTeX runs with `trust: false`, so `\href` is not a link to begin with.
+    // The assertion is still on the page and not on the option: the guarantee a
+    // reader relies on is "no anchor in the document", which has to hold even if
+    // a later change loosens the option or the tree walker starts copying more
+    // attributes.
+    const container = draw("$\\href{javascript:alert(1)}{x}$");
+
+    expect(container.querySelector("a")).toBeNull();
+    expect(container.querySelector("[href]")).toBeNull();
+  });
+
+  it("does not let a formula reach a URL nobody vouched for", () => {
+    // The trusted-looking case is the one that matters: with `trust: true` KaTeX
+    // would happily build an anchor, so the renderer must not depend on the
+    // destination merely looking harmless.
+    const container = draw("$\\href{https://example.test/x}{label}$");
+
+    expect(container.querySelector("a")).toBeNull();
+    expect(container.querySelector("[href]")).toBeNull();
+    expect(container.querySelector("[src]")).toBeNull();
+  });
+
   it("keeps an unsafe link's text readable while dropping its target", () => {
     // The block renderer filters after the parser, so this exercises the branch
     // that keeps the anchor and removes the href. The destination is written so

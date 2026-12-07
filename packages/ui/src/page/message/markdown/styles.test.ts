@@ -1,5 +1,5 @@
 /**
- * The Markdown and highlighting stylesheets as text.
+ * The Markdown, formula and highlighting stylesheets as text.
  *
  * jsdom applies no CSS, so the rules that carry a decision are asserted against
  * the emitted strings: which slots the prose and syntax colours name, and whether
@@ -17,6 +17,7 @@ import { describe, expect, it } from "vitest";
 import { ALL_TOKEN_SLOTS } from "../../../tokens/index.js";
 
 import { HIGHLIGHT_CSS } from "./highlight.js";
+import { MATH_CSS } from "./math.js";
 import { MARKDOWN_CSS } from "./renderer.js";
 
 /**
@@ -121,6 +122,48 @@ describe("highlight styles", () => {
     // that used the same scope name, so every rule names its container.
     for (const match of HIGHLIGHT_CSS.matchAll(/^\s*\.hljs-[^{]*\{/gm)) {
       expect(match[0]).toContain("hz-message-code__text");
+    }
+  });
+});
+
+describe("math styles", () => {
+  it("references only declared slots and never a var() fallback", () => {
+    const known = new Set(ALL_TOKEN_SLOTS);
+
+    for (const name of referencedTokens(MATH_CSS)) {
+      expect(known.has(name), name).toBe(true);
+    }
+
+    expect(MATH_CSS).not.toMatch(/var\(\s*--ui-[A-Za-z0-9-]+\s*,/);
+  });
+
+  it("names no raw colour; every colour goes through a token", () => {
+    expect(MATH_CSS).not.toMatch(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\s*\(/);
+  });
+
+  it("takes the three maths colours from their own slots", () => {
+    // The formula foreground, the display surface and the fallback colour are
+    // the three slots the token layer reserves for this feature. Naming any
+    // other family here would paint math with the prose palette while claiming
+    // to have a maths palette.
+    expect(ruleOf(MATH_CSS, ".hz-message-md__math")).toContain("color: var(--ui-math-fg)");
+    expect(ruleOf(MATH_CSS, ".hz-message-md__math--block")).toContain(
+      "background-color: var(--ui-math-bg)",
+    );
+    expect(ruleOf(MATH_CSS, ".hz-message-md__math--error")).toContain(
+      "color: var(--ui-math-error)",
+    );
+  });
+
+  it("scopes every rule under the prose container", () => {
+    // A bare `.katex` rule would restyle any other copy of KaTeX in the page,
+    // including one a future surface owns; every selector names the container.
+    for (const match of MATH_CSS.matchAll(/^\s*([^{}]+)\{/gm)) {
+      const selector = match[1] ?? "";
+
+      for (const part of selector.split(",")) {
+        expect(part.trim().startsWith(".hz-message-md")).toBe(true);
+      }
     }
   });
 });

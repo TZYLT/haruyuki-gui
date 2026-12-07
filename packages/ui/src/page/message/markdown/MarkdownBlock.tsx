@@ -17,6 +17,7 @@
 import type { TextBlock } from "@haruyuki/protocol";
 import type { ReactElement } from "react";
 
+import { ensureMathStyles } from "./math.js";
 import { MarkdownContent, ensureMarkdownStyles } from "./renderer.js";
 
 /** Props of {@link MarkdownBlockView}. */
@@ -37,6 +38,7 @@ export interface MarkdownBlockViewProps {
  */
 export function MarkdownBlockView({ block }: MarkdownBlockViewProps): ReactElement {
   ensureMarkdownStyles();
+  ensureMathStyles();
 
   const source = typeof block.text === "string" ? block.text : "";
   // `role` is a required field, but a thin object may omit it. Falling back to the

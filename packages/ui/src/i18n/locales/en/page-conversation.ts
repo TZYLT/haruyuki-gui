@@ -165,6 +165,11 @@ export const pageConversation = {
   "page.conversation.systemReminder.hide": "Hide this reminder",
   "page.conversation.systemReminder.defaultOff":
     "Off by default. No stored choice has been read yet, so this is the build's default and not a setting you made.",
+  "page.conversation.renderMath.show": "Render math formulas",
+  "page.conversation.renderMath.explanation":
+    "Formulas written between $…$ or $$…$$ are typeset with their real symbols.",
+  "page.conversation.renderMath.defaultOn":
+    "On by default; your saved choice has not been read yet.",
   "page.composer.slashModsUnstated":
     "The engine has not reported mod commands for this conversation yet.",
   "page.composer.slashModsDocs": "Haruyuki mod command reference",

@@ -197,6 +197,13 @@ async function buildExtension() {
     // expression here.
     banner: { js: `${MODULE_URL_BANNER}` },
     define: { "import.meta.url": MODULE_URL_IDENTIFIER },
+    // The host imports `@haruyuki/ui` for its command descriptors, and that
+    // package's module graph also reaches stylesheets meant for the webview
+    // document (the dock library's sheet, KaTeX's sheet and its fonts). None of
+    // that CSS belongs in a Node bundle, and letting esbuild follow it would make
+    // a host build depend on renderer font files. An empty loader keeps the
+    // import side effect-free and the boundary honest.
+    loader: { ".css": "empty" },
     // Only warnings and errors: the artifact lines below are this script's, and
     // a tool repeating the same byte count under its own format reads as two
     // different numbers for one file.

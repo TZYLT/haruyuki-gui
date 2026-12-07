@@ -32,3 +32,11 @@ export {
   highlightCode,
 } from "./highlight.js";
 export type { HighlightedCode } from "./highlight.js";
+
+export {
+  MATH_CSS,
+  MATH_STYLE_ELEMENT_ID,
+  ensureMathStyles,
+  mathFigure,
+  mathPlugin,
+} from "./math.js";

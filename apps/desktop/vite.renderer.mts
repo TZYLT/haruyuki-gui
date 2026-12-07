@@ -26,6 +26,11 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/renderer"),
     emptyOutDir: true,
+    // Fonts stay files here too, for the same reason as the editor panel: a
+    // `data:` URL is a second delivery path that the two shells' policies must
+    // then agree about. Emitting the font keeps one path in both.
+    assetsInlineLimit: (filePath: string) =>
+      /\.(woff2?|ttf|otf)$/i.test(filePath) ? false : undefined,
     // The renderer is the only side that gets minified: it is the side a user waits
     // for, and the side whose size the CSP and the cold-start budget are stated in.
     minify: true,

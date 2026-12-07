@@ -27,6 +27,13 @@ export default defineConfig({
   build: {
     outDir: path.resolve(import.meta.dirname, "dist/webview"),
     emptyOutDir: true,
+    // Fonts stay files. The panel's policy allows fonts from the panel origin
+    // and nothing else, so a font small enough for Vite's default inline limit
+    // would arrive as a `data:` URL the policy blocks -- a formula would render
+    // with a fallback face only in the editor and not in the desktop shell.
+    // Returning `undefined` keeps Vite's size rule for every other asset.
+    assetsInlineLimit: (filePath: string) =>
+      /\.(woff2?|ttf|otf)$/i.test(filePath) ? false : undefined,
     // The side a user waits for, and the one whose size the shell budgets.
     minify: true,
     sourcemap: true,
