@@ -26,6 +26,26 @@ release needs.
 Work already on the line since the `0.1.0` summary below. No tag or download
 exists for it yet.
 
+- **Display switches moved to Settings and engine reminders moved inline.** The
+  system-reminder and math-formula switches now live under **Settings → Display**
+  instead of the conversation footer. When system reminders are enabled, each turn's
+  reminders are rendered collapsed inline beside that turn in the conversation stream.
+
+- **Pre-compaction history remains reachable and auto-loads on scroll.** History
+  queries now pass `include_out_of_context: true` so turns before a compaction
+  boundary stay visible and pageable back to the first message, and scrolling near
+  the top of the conversation automatically loads older pages while keeping the
+  "Load older messages" button as a fallback.
+
+- **Live refresh for compaction, topic markers, and new agents' first conversations.**
+  Compaction boundaries and topic markers refresh automatically after turns and
+  across panes without closing and reopening the tab, and sending the first message
+  in a newly created agent's conversation preserves its assigned conversation id.
+
+- **Collapsed long Markdown messages render partial Markdown.** Long Markdown
+  answers folded at the 40-line threshold now render their visible 40-line preview
+  as Markdown instead of raw syntax.
+
 - **A Markdown answer now typesets its formulas.** Text written between `$…$` or
   `$$…$$` is drawn with real mathematical symbols in both shells, through KaTeX; the
   formula stylesheet and fonts ship with the package. Rendering is on by default and
