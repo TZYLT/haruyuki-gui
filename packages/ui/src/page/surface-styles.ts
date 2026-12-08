@@ -62,7 +62,7 @@ export const SURFACE_CSS = `
   align-items: center;
   gap: var(--ui-space-3);
   padding: var(--ui-space-2) var(--ui-space-4);
-  border-bottom: 1px solid var(--ui-color-neutral-3);
+  border-bottom: 1px solid var(--ui-color-border-subtle);
 }
 
 .hz-surface__body {
@@ -77,7 +77,7 @@ export const SURFACE_CSS = `
 .hz-surface__footer {
   flex: 0 0 auto;
   padding: var(--ui-space-3) var(--ui-space-4);
-  border-top: 1px solid var(--ui-color-neutral-3);
+  border-top: 1px solid var(--ui-color-border-subtle);
 }
 `;
 

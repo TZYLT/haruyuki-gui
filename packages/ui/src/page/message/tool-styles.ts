@@ -46,10 +46,13 @@ export const TOOL_CSS = `
 .hz-tool-call {
   min-width: var(--ui-space-0);
   overflow: hidden;
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-2);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
   background-color: var(--ui-color-surface-2);
   color: var(--ui-color-neutral-1);
+  transition:
+    border-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
 /* A command that ran and reported a problem in its content is a warning, not a
@@ -102,6 +105,11 @@ export const TOOL_CSS = `
 
 .hz-tool-call__toggle {
   cursor: pointer;
+  transition: background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-tool-call__toggle:hover {
+  background-color: var(--ui-color-surface-hover);
 }
 
 /* The three text roles of a folded row. Each one may be clipped, and each one
@@ -131,9 +139,40 @@ export const TOOL_CSS = `
   font-weight: var(--ui-font-weight-2);
 }
 
+@keyframes hz-tool-running-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.hz-tool-call[data-state="running"] .hz-tool-call__state {
+  animation: hz-tool-running-pulse 1.6s var(--ui-motion-easing-1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hz-tool-call[data-state="running"] .hz-tool-call__state {
+    animation: none;
+  }
+}
+
 .hz-tool-call__duration {
   flex: 0 0 auto;
   font-weight: var(--ui-font-weight-1);
+}
+
+@keyframes hz-tool-body-open {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 /* The body inherits the treatment's text colour, so a failure's original error
@@ -142,7 +181,8 @@ export const TOOL_CSS = `
    the one place the default frame would leak through. */
 .hz-tool-call__body {
   padding: var(--ui-space-2) var(--ui-space-4) var(--ui-space-3);
-  border-top: 1px solid var(--ui-color-neutral-3);
+  border-top: 1px solid var(--ui-color-border-subtle);
+  animation: hz-tool-body-open var(--ui-motion-duration-2) var(--ui-motion-easing-3);
 }
 
 .hz-tool-call[data-outcome="non-zero"] .hz-tool-call__body,

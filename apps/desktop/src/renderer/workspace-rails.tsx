@@ -838,6 +838,7 @@ export function WorkspaceRail(props: WorkspaceRailProps): ReactElement {
         data-workspace-rail={side}
         data-visible={visible ? "true" : "false"}
         data-width={width}
+        data-resizing={previewWidth !== null ? "true" : undefined}
         style={{ width: visible ? `${width}px` : "0px" }}
         aria-label={railName}
         aria-hidden={!visible}

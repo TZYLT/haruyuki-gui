@@ -37,10 +37,10 @@ import {
   Notification,
   protocol,
   safeStorage,
+  screen,
   session,
   shell,
 } from "electron";
-import { release as osRelease } from "node:os";
 import path from "node:path";
 
 /**
@@ -67,6 +67,7 @@ import { DROPPED_FILES_CHANNEL } from "../shared/bridge.js";
 import { createDropHandler } from "./drop-handler.js";
 import { APP_HOST, APP_SCHEME, APP_PRIVILEGES, createProtocolHandler } from "./protocol.js";
 import { bootUrl } from "./boot-url.js";
+import { bootPlatformParams, shellWindowChrome, syncTitleBarOverlay } from "./window-chrome.js";
 import { shellError } from "../shared/shell-error.js";
 import { CSP, headersFor, shouldApplyFallbackCsp } from "./csp.js";
 import { APP_NAME, chooseLocale } from "./i18n.js";
@@ -298,9 +299,7 @@ const handleEngineCrash = createEngineCrashHandler({
  */
 async function createWindow(allowedDevtools: boolean, locale: string): Promise<BrowserWindow> {
   const restored = settings.window;
-  const displays = await import("electron").then(({ screen }) =>
-    screen.getAllDisplays().map((display) => display.workArea),
-  );
+  const displays = screen.getAllDisplays().map((display) => display.workArea);
 
   // A persisted rectangle is a fact about a display layout that may no longer exist.
   // Restoring an unreachable one gives the user a window they cannot find.
@@ -331,7 +330,7 @@ async function createWindow(allowedDevtools: boolean, locale: string): Promise<B
     // Show only when the page is painted: a window that appears white and fills in
     // is the single most common complaint about Electron shells.
     show: false,
-    backgroundColor: "#ffffff",
+    ...shellWindowChrome(prefsWiring, settings),
     webPreferences: {
       // The preload is the only bridge. `nodeIntegration: false` plus `sandbox: true` is
       // what makes the three-member shape the whole attack surface.
@@ -463,7 +462,7 @@ async function createWindow(allowedDevtools: boolean, locale: string): Promise<B
   // The theme, locale and stored display preferences ride in the URL: the first
   // frame paints them, and the stored sources come last so a saved choice wins.
   const url = bootUrl([
-    { theme: settings.theme, contrast: settings.contrast, locale },
+    { theme: settings.theme, contrast: settings.contrast, locale, ...bootPlatformParams() },
     bridge?.bootParams() ?? {},
     prefsWiring?.bootParams() ?? {},
   ]);
@@ -784,6 +783,7 @@ async function main(): Promise<void> {
   settingsWritable = booted.settingsWritable;
   staleCandidates = booted.staleCandidates;
   prefsWiring = await createPrefsWiring({ userData, ipc: ipcMain, log: logSupervision });
+  prefsWiring.onThemeChange?.((t, p) => syncTitleBarOverlay(mainWindow, t, p));
 
   // Installed once with a null host so a quit before the engine start finishes
   // still clears the boot marker. The host is attached on start success.

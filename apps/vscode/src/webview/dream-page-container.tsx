@@ -71,6 +71,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 
 import {
   DreamPage,
+  useDreamTranslator,
   type DreamFailureView,
   type DreamNoteView,
   type DreamOutcome,
@@ -222,6 +223,7 @@ export interface DreamPageContainerProps {
  * @returns the shared body drawing this document's state
  */
 export function DreamPageContainer({ port }: DreamPageContainerProps): ReactElement {
+  const t = useDreamTranslator();
   const channel = useMemo<DreamPagePort>(() => port ?? createWebviewDreamPagePort(), [port]);
 
   /**
@@ -507,7 +509,7 @@ export function DreamPageContainer({ port }: DreamPageContainerProps): ReactElem
 
   const scopeKey = binding.scope === null ? NO_SCOPE_KEY : scopeKeyOf(binding.scope);
 
-  return <DreamPage actions={actions} scopeKey={scopeKey} />;
+  return <DreamPage actions={actions} scopeKey={scopeKey} t={t} />;
 }
 
 /**

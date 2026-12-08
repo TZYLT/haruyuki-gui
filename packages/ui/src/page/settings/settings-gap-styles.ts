@@ -76,8 +76,9 @@ export const SETTINGS_GAP_CSS = `
   gap: var(--ui-space-2) var(--ui-space-5);
   margin: var(--ui-space-0);
   padding: var(--ui-space-2) var(--ui-space-3);
-  border: 1px solid var(--ui-color-neutral-3);
+  border: 1px solid var(--ui-color-border-subtle);
   border-radius: var(--ui-radius-2);
+  background-color: var(--ui-color-surface-2);
 }
 
 .hz-gap-panel__scope-item {
@@ -126,9 +127,10 @@ export const SETTINGS_GAP_CSS = `
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--ui-space-2) var(--ui-space-4);
-  padding: var(--ui-space-2) var(--ui-space-3);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-2);
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
+  background-color: var(--ui-color-surface-2);
 }
 
 .hz-gap-panel__row-main {
@@ -167,7 +169,7 @@ export const SETTINGS_GAP_CSS = `
   display: inline-flex;
   align-items: center;
   padding: var(--ui-space-0) var(--ui-space-2);
-  border: 1px solid var(--ui-color-neutral-3);
+  border: 1px solid var(--ui-color-border-subtle);
   border-radius: var(--ui-radius-1);
   color: var(--ui-color-neutral-2);
   font-size: var(--ui-font-size-1);
@@ -183,10 +185,11 @@ export const SETTINGS_GAP_CSS = `
 .hz-gap-panel__form {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-2);
-  padding: var(--ui-space-3);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-2);
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
+  background-color: var(--ui-color-surface-2);
 }
 
 .hz-gap-panel__form-title {
@@ -229,7 +232,7 @@ export const SETTINGS_GAP_CSS = `
   gap: var(--ui-space-1);
   margin: var(--ui-space-0);
   padding: var(--ui-space-2) var(--ui-space-3);
-  border: 1px solid var(--ui-color-neutral-3);
+  border: 1px solid var(--ui-color-border-subtle);
   border-radius: var(--ui-radius-2);
   color: var(--ui-color-neutral-1);
   font-size: var(--ui-font-size-2);

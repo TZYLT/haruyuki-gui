@@ -15,17 +15,36 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--ui-space-2);
+  box-sizing: border-box;
   min-height: 40px;
   padding: 0 var(--ui-space-3);
-  border-block-end: 1px solid var(--ui-color-neutral-3);
+  border-block-end: 1px solid var(--ui-color-border-subtle);
   background: var(--ui-color-surface-2);
+  -webkit-app-region: drag;
 }
 
+/* Reserve space for Windows titleBarOverlay caption controls on the right. */
+:root[data-titlebar-overlay="true"] .hz-workspace-topbar {
+  padding-inline-end: calc(var(--ui-space-3) + 136px);
+}
+
+.hz-workspace-topbar__leading,
 .hz-workspace-topbar__rails,
 .hz-workspace-topbar__actions {
   display: flex;
   align-items: center;
   gap: var(--ui-space-1);
+  min-width: 0;
+}
+
+/* Keep controls, menus, and host-supplied leading items clickable inside the drag strip. */
+.hz-workspace-topbar__leading > *,
+.hz-workspace-topbar__rails > *,
+.hz-workspace-topbar__actions > *,
+.hz-workspace-topbar__button,
+.hz-workspace-topbar__more,
+.hz-workspace-topbar__menu {
+  -webkit-app-region: no-drag;
 }
 
 /* A square-ish hit area rather than bare text: the bar is one row tall, so the
@@ -33,22 +52,31 @@
 .hz-workspace-topbar__button {
   padding: var(--ui-space-1) var(--ui-space-2);
   border: 0;
-  border-radius: var(--ui-radius-1);
+  border-radius: var(--ui-radius-2);
   background: transparent;
   color: inherit;
   font: inherit;
+  line-height: var(--ui-font-lineHeight-2);
   cursor: pointer;
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    transform var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
 .hz-workspace-topbar__button[aria-pressed="true"],
 .hz-workspace-topbar__button:hover {
-  background: var(--ui-color-surface-3);
+  background: var(--ui-color-surface-hover);
+}
+
+.hz-workspace-topbar__button:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 /* Keyboard-only, and never suppressed: the bar is reached by Tab, so an entry
    without a ring is an entry a keyboard user cannot see they are standing on. */
 .hz-workspace-topbar__button:focus-visible {
-  outline: 2px solid currentColor;
+  outline: 2px solid var(--ui-color-accent-1);
   outline-offset: -2px;
 }
 
@@ -67,29 +95,56 @@
   display: flex;
   flex-direction: column;
   min-width: 160px;
+  margin-top: var(--ui-space-1);
   padding: var(--ui-space-1);
-  border: 1px solid var(--ui-color-neutral-3);
+  border: 1px solid var(--ui-color-border-subtle);
   border-radius: var(--ui-radius-2);
   background: var(--ui-color-surface-1);
-  box-shadow: 0 8px 24px var(--ui-color-shadow);
+  box-shadow:
+    0 8px 24px var(--ui-color-shadow),
+    0 2px 8px var(--ui-color-shadow-subtle);
+  animation: hz-topbar-menu-in var(--ui-motion-duration-2) var(--ui-motion-easing-3);
+}
+
+@keyframes hz-topbar-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .hz-workspace-topbar__menu button {
   padding: var(--ui-space-1) var(--ui-space-2);
   border: 0;
-  border-radius: var(--ui-radius-1);
+  border-radius: var(--ui-radius-2);
   background: transparent;
   color: inherit;
   font: inherit;
+  line-height: var(--ui-font-lineHeight-2);
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
 .hz-workspace-topbar__menu button:hover {
-  background: var(--ui-color-surface-3);
+  background: var(--ui-color-surface-hover);
 }
 
 .hz-workspace-topbar__menu button:focus-visible {
-  outline: 2px solid currentColor;
+  outline: 2px solid var(--ui-color-accent-1);
   outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hz-workspace-topbar__button:active:not(:disabled) {
+    transform: none;
+  }
+
+  .hz-workspace-topbar__menu {
+    animation: none;
+  }
 }

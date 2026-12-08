@@ -39,8 +39,20 @@ export const MESSAGE_CSS = `
   min-width: 0;
 }
 
+@keyframes hz-message-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .hz-message-block {
   min-width: 0;
+  animation: hz-message-enter var(--ui-motion-duration-2) var(--ui-motion-easing-3);
 }
 
 /* Prose is the body step of the existing scale, not a new one. The only
@@ -62,7 +74,8 @@ export const MESSAGE_CSS = `
   max-width: 100%;
   margin-inline-start: auto;
   padding: var(--ui-space-3) var(--ui-space-4);
-  border-radius: var(--ui-radius-3);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-4);
   background-color: var(--ui-color-surface-2);
   font-weight: var(--ui-font-weight-2);
 }
@@ -74,6 +87,7 @@ export const MESSAGE_CSS = `
   border-radius: var(--ui-radius-3);
   background-color: var(--ui-code-bg);
   color: var(--ui-code-fg);
+  box-shadow: 0 1px 4px var(--ui-color-shadow-subtle);
 }
 
 .hz-message-code__info {
@@ -82,6 +96,7 @@ export const MESSAGE_CSS = `
   border-bottom: 1px solid var(--ui-code-border);
   font-family: var(--ui-font-family-code);
   font-size: var(--ui-font-size-1);
+  font-weight: var(--ui-font-weight-2);
   line-height: var(--ui-font-lineHeight-2);
 }
 
@@ -113,8 +128,8 @@ export const MESSAGE_CSS = `
   gap: var(--ui-space-2);
   margin: var(--ui-space-0);
   padding: var(--ui-space-2) var(--ui-space-4);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-2);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
   background-color: var(--ui-color-surface-2);
   color: var(--ui-color-neutral-2);
   font-size: var(--ui-font-size-2);
@@ -142,7 +157,7 @@ export const MESSAGE_CSS = `
    rule at the start: visually present, visually quieter than an answer. */
 .hz-message-reasoning {
   padding-inline-start: var(--ui-space-4);
-  border-inline-start: 1px solid var(--ui-color-neutral-3);
+  border-inline-start: 2px solid var(--ui-color-border-subtle);
 }
 
 .hz-message-reasoning__toggle {
@@ -150,8 +165,9 @@ export const MESSAGE_CSS = `
   align-items: center;
   gap: var(--ui-space-2);
   margin: var(--ui-space-0);
-  padding: var(--ui-space-0);
+  padding: var(--ui-space-1) var(--ui-space-2);
   border: none;
+  border-radius: var(--ui-radius-2);
   background: transparent;
   color: var(--ui-color-neutral-2);
   font-family: var(--ui-font-family-body);
@@ -159,6 +175,25 @@ export const MESSAGE_CSS = `
   font-weight: var(--ui-font-weight-2);
   line-height: var(--ui-font-lineHeight-2);
   cursor: pointer;
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-message-reasoning__toggle:hover {
+  background-color: var(--ui-color-surface-hover);
+  color: var(--ui-color-neutral-1);
+}
+
+@keyframes hz-reasoning-open {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .hz-message-reasoning__text {
@@ -168,6 +203,7 @@ export const MESSAGE_CSS = `
   line-height: var(--ui-font-lineHeight-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  animation: hz-reasoning-open var(--ui-motion-duration-2) var(--ui-motion-easing-3);
 }
 
 /* An error keeps the danger tone for the frame and the original wording for
@@ -248,11 +284,12 @@ export const MESSAGE_CSS = `
 .hz-message-summary {
   padding: var(--ui-space-3) var(--ui-space-4);
   border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-2);
+  border-radius: var(--ui-radius-3);
   background-color: var(--ui-color-surface-2);
   color: var(--ui-color-neutral-1);
   font-size: var(--ui-font-size-2);
   line-height: var(--ui-font-lineHeight-2);
+  box-shadow: 0 1px 4px var(--ui-color-shadow-subtle);
 }
 
 .hz-message-summary__title {
@@ -268,12 +305,21 @@ export const MESSAGE_CSS = `
 
 .hz-message-summary__toggle {
   margin-block-start: var(--ui-space-2);
-  padding: var(--ui-space-0);
+  padding: var(--ui-space-1) var(--ui-space-2);
   border: none;
+  border-radius: var(--ui-radius-2);
   background: none;
   color: var(--ui-color-accent-1);
   font: inherit;
   cursor: pointer;
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-message-summary__toggle:hover {
+  background-color: var(--ui-color-surface-hover);
+  color: var(--ui-color-accent-2);
 }
 
 .hz-message-summary__toggle:focus-visible {

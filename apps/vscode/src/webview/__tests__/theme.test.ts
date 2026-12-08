@@ -22,9 +22,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ALL_TOKEN_SLOTS,
   DEFAULT_FONT_SCALE,
+  DEFAULT_THEME_PRESET,
   FONT_SCALE_ATTRIBUTE,
   THEME_CONTRAST_ATTRIBUTE,
   THEME_MODE_ATTRIBUTE,
+  THEME_PRESET_ATTRIBUTE,
   VSCODE_TOKEN_MAP,
   themeCss,
 } from "@haruyuki/ui";
@@ -77,6 +79,7 @@ afterEach(() => {
   document.body.className = "";
   document.body.removeAttribute("style");
   document.documentElement.removeAttribute(FONT_SCALE_ATTRIBUTE);
+  document.documentElement.removeAttribute(THEME_PRESET_ATTRIBUTE);
 });
 
 describe("the editor's class becomes a theme combination", () => {
@@ -256,6 +259,33 @@ describe("the panel boots at a defined font density", () => {
     shell.refresh();
 
     expect(document.documentElement.getAttribute(FONT_SCALE_ATTRIBUTE)).toBe("l");
+  });
+});
+
+describe("tone presets override editor colour slots when non-default", () => {
+  it("writes the default preset on mount and strips mapped colour slots for warm/snow", () => {
+    document.body.className = "vscode-dark";
+    document.body.style.setProperty("--vscode-editor-background", "#101418");
+    document.body.style.setProperty("--vscode-font-family", "Consolas, monospace");
+
+    const shell = bind();
+
+    expect(document.documentElement.getAttribute(THEME_PRESET_ATTRIBUTE)).toBe(
+      DEFAULT_THEME_PRESET,
+    );
+    expect(token("--ui-color-surface-1")).toBe("#101418");
+    expect(token("--ui-font-family-body")).toBe("Consolas, monospace");
+
+    shell.show({ themePreset: "warm" });
+
+    expect(document.documentElement.getAttribute(THEME_PRESET_ATTRIBUTE)).toBe("warm");
+    expect(document.documentElement.style.getPropertyValue("--ui-color-surface-1")).toBe("");
+    expect(token("--ui-font-family-body")).toBe("Consolas, monospace");
+
+    shell.show({ themePreset: "neutral" });
+
+    expect(document.documentElement.getAttribute(THEME_PRESET_ATTRIBUTE)).toBe("neutral");
+    expect(token("--ui-color-surface-1")).toBe("#101418");
   });
 });
 

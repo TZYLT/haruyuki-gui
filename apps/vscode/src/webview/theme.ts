@@ -37,11 +37,14 @@
 import {
   COLOR_SLOTS,
   DEFAULT_FONT_SCALE,
+  DEFAULT_THEME_PRESET,
   FONT_SCALE_ATTRIBUTE,
+  THEME_PRESET_ATTRIBUTE,
   VSCODE_TOKEN_MAP,
   applyFontScale,
   applyHostTokens,
   applyTheme,
+  applyThemePreset,
   hostThemeCombination,
   installTokens,
   readTheme,
@@ -159,13 +162,22 @@ export function applyShellTheme(doc?: Document): ShellTheme {
       applyFontScale(DEFAULT_FONT_SCALE, target);
     }
 
+    if (chosen.themePreset !== undefined) {
+      applyThemePreset(chosen.themePreset, target);
+    } else if (!root.hasAttribute(THEME_PRESET_ATTRIBUTE)) {
+      applyThemePreset(DEFAULT_THEME_PRESET, target);
+    }
+
     for (const slot of Object.keys(VSCODE_TOKEN_MAP)) {
       root.style.removeProperty(slot);
     }
 
     applyHostTokens(body, root);
 
-    if (chosen.theme !== undefined) {
+    if (
+      chosen.theme !== undefined ||
+      (chosen.themePreset !== undefined && chosen.themePreset !== DEFAULT_THEME_PRESET)
+    ) {
       for (const slot of Object.keys(VSCODE_TOKEN_MAP)) {
         if (COLOR_SLOTS.includes(slot)) root.style.removeProperty(slot);
       }

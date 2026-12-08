@@ -82,6 +82,15 @@ describe("markdown prose styles", () => {
   it("gives long words and long URLs somewhere to wrap", () => {
     expect(ruleOf(MARKDOWN_CSS, ".hz-message-md")).toContain("overflow-wrap: anywhere");
   });
+
+  it("explicitly paints inline code foreground and quote background so host defaults cannot leak", () => {
+    expect(ruleOf(MARKDOWN_CSS, ".hz-message-md__code")).toContain(
+      "color: var(--ui-color-neutral-1)",
+    );
+    expect(ruleOf(MARKDOWN_CSS, ".hz-message-md__quote")).toContain(
+      "background-color: transparent",
+    );
+  });
 });
 
 describe("highlight styles", () => {

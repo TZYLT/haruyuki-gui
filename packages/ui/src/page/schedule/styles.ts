@@ -31,12 +31,24 @@ export const SCHEDULE_STYLE_ELEMENT_ID = "haruyuki-ui-page-schedule";
 
 /** The schedule page's rules. */
 export const SCHEDULE_CSS = `
+@keyframes hz-schedule-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--ui-space-1));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(var(--ui-space-0));
+  }
+}
+
 .hz-schedule {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
+  min-width: var(--ui-space-0);
   gap: var(--ui-space-4);
-  padding: var(--ui-space-4) var(--ui-space-6);
+  padding: var(--ui-space-5) var(--ui-space-6);
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-3);
   line-height: var(--ui-font-lineHeight-2);
@@ -58,23 +70,35 @@ export const SCHEDULE_CSS = `
   margin: var(--ui-space-0);
   padding: var(--ui-space-0);
   list-style: none;
+  min-width: var(--ui-space-0);
 }
 
 .hz-schedule__task {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-2);
+  gap: var(--ui-space-3);
   box-sizing: border-box;
-  padding: var(--ui-space-3) var(--ui-space-4);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-2);
+  min-width: var(--ui-space-0);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
   background: var(--ui-color-surface-2);
+  box-shadow: 0 1px 2px var(--ui-color-shadow-subtle);
+  transition:
+    border-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+  animation: hz-schedule-enter var(--ui-motion-duration-2) var(--ui-motion-easing-1) both;
+}
+
+.hz-schedule__task:hover {
+  border-color: var(--ui-color-neutral-3);
 }
 
 .hz-schedule__head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
+  justify-content: space-between;
   gap: var(--ui-space-2);
 }
 
@@ -82,7 +106,8 @@ export const SCHEDULE_CSS = `
   margin: var(--ui-space-0);
   font-size: var(--ui-font-size-4);
   font-weight: var(--ui-font-weight-3);
-  line-height: var(--ui-font-lineHeight-2);
+  line-height: var(--ui-font-lineHeight-1);
+  letter-spacing: var(--ui-font-letterSpacing-1);
   overflow-wrap: anywhere;
 }
 
@@ -93,15 +118,25 @@ export const SCHEDULE_CSS = `
   gap: var(--ui-space-2);
   margin: var(--ui-space-0);
   font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
   color: var(--ui-color-neutral-2);
 }
 
 .hz-schedule__cron {
+  padding: var(--ui-space-1) var(--ui-space-2);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-1);
+  background: var(--ui-color-surface-1);
+  color: var(--ui-color-neutral-1);
   font-family: var(--ui-font-family-code);
+  font-size: var(--ui-font-size-1);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--ui-font-lineHeight-2);
   overflow-wrap: anywhere;
 }
 
 .hz-schedule__timezone {
+  line-height: var(--ui-font-lineHeight-2);
   overflow-wrap: anywhere;
 }
 
@@ -111,10 +146,14 @@ export const SCHEDULE_CSS = `
   align-items: center;
   gap: var(--ui-space-2);
   font-size: var(--ui-font-size-2);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--ui-font-lineHeight-2);
   color: var(--ui-color-neutral-2);
 }
 
 .hz-schedule__nextRun {
+  font-variant-numeric: tabular-nums;
+  line-height: var(--ui-font-lineHeight-2);
   overflow-wrap: anywhere;
 }
 
@@ -122,7 +161,8 @@ export const SCHEDULE_CSS = `
    quieter than it: the time is the answer, the source is the provenance. */
 .hz-schedule__nextRunSource {
   font-size: var(--ui-font-size-1);
-  color: var(--ui-color-neutral-3);
+  line-height: var(--ui-font-lineHeight-2);
+  color: var(--ui-color-neutral-2);
   overflow-wrap: anywhere;
 }
 
@@ -141,18 +181,28 @@ export const SCHEDULE_CSS = `
   flex-wrap: wrap;
   align-items: center;
   gap: var(--ui-space-2);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-color-warning-1);
+  border-radius: var(--ui-radius-2);
+  background: var(--ui-color-warning-2);
+  color: var(--ui-color-warning-1);
+  animation: hz-schedule-enter var(--ui-motion-duration-2) var(--ui-motion-easing-1) both;
 }
 
 .hz-schedule__notes {
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-1);
+  padding-top: var(--ui-space-2);
+  border-top: 1px solid var(--ui-color-border-subtle);
   font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
   color: var(--ui-color-neutral-2);
 }
 
 .hz-schedule__note {
   margin: var(--ui-space-0);
+  line-height: var(--ui-font-lineHeight-2);
   overflow-wrap: anywhere;
 }
 
@@ -164,6 +214,7 @@ export const SCHEDULE_CSS = `
 
 .hz-schedule__notice {
   margin: var(--ui-space-0);
+  line-height: var(--ui-font-lineHeight-2);
   overflow-wrap: anywhere;
 }
 
@@ -173,10 +224,13 @@ export const SCHEDULE_CSS = `
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-3);
+  animation: hz-schedule-enter var(--ui-motion-duration-2) var(--ui-motion-easing-1) both;
 }
 
 .hz-schedule__runsMeta {
   font-size: var(--ui-font-size-2);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--ui-font-lineHeight-2);
   color: var(--ui-color-neutral-2);
 }
 
@@ -194,10 +248,18 @@ export const SCHEDULE_CSS = `
   flex-direction: column;
   gap: var(--ui-space-1);
   box-sizing: border-box;
-  padding: var(--ui-space-2) var(--ui-space-3);
-  border: 1px solid var(--ui-color-neutral-3);
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-color-border-subtle);
   border-radius: var(--ui-radius-2);
   background: var(--ui-color-surface-2);
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    border-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-schedule__run:hover {
+  background: var(--ui-color-surface-hover);
+  border-color: var(--ui-color-neutral-3);
 }
 
 .hz-schedule__runHead {
@@ -210,17 +272,23 @@ export const SCHEDULE_CSS = `
 .hz-schedule__runTime {
   font-family: var(--ui-font-family-code);
   font-size: var(--ui-font-size-2);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--ui-font-lineHeight-2);
   overflow-wrap: anywhere;
 }
 
 .hz-schedule__runId {
+  font-family: var(--ui-font-family-code);
   font-size: var(--ui-font-size-1);
-  color: var(--ui-color-neutral-3);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--ui-font-lineHeight-2);
+  color: var(--ui-color-neutral-2);
   overflow-wrap: anywhere;
 }
 
 .hz-schedule__runReason {
   font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
 }
 
 /* The create line is a textarea, not an input: an add line carries quoted text
@@ -229,18 +297,20 @@ export const SCHEDULE_CSS = `
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-2);
+  animation: hz-schedule-enter var(--ui-motion-duration-2) var(--ui-motion-easing-1) both;
 }
 
 .hz-schedule__createLabel {
   font-size: var(--ui-font-size-2);
   font-weight: var(--ui-font-weight-2);
+  line-height: var(--ui-font-lineHeight-2);
 }
 
 .hz-schedule__createLine {
   box-sizing: border-box;
   width: 100%;
-  padding: var(--ui-space-2) var(--ui-space-3);
-  border: 1px solid var(--ui-color-neutral-3);
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-color-border-subtle);
   border-radius: var(--ui-radius-2);
   background: var(--ui-color-surface-2);
   color: var(--ui-color-neutral-1);
@@ -249,6 +319,19 @@ export const SCHEDULE_CSS = `
   line-height: var(--ui-font-lineHeight-2);
   overflow-wrap: anywhere;
   resize: vertical;
+  transition:
+    border-color var(--ui-motion-duration-2) var(--ui-motion-easing-1),
+    background-color var(--ui-motion-duration-2) var(--ui-motion-easing-1);
+}
+
+.hz-schedule__createLine:hover:not([aria-invalid="true"]) {
+  border-color: var(--ui-color-neutral-3);
+}
+
+.hz-schedule__createLine:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: 2px;
+  border-color: var(--ui-color-accent-1);
 }
 
 .hz-schedule__createLine[aria-invalid="true"] {
@@ -261,6 +344,24 @@ export const SCHEDULE_CSS = `
   gap: var(--ui-space-1);
   margin: var(--ui-space-0);
   padding-inline-start: var(--ui-space-4);
+  color: var(--ui-color-danger-1);
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hz-schedule__task,
+  .hz-schedule__outcome,
+  .hz-schedule__runs,
+  .hz-schedule__create {
+    animation: none;
+  }
+
+  .hz-schedule__task,
+  .hz-schedule__run,
+  .hz-schedule__createLine {
+    transition: none;
+  }
 }
 `;
 

@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { Button } from "../../components/index.js";
 import { useT } from "../../i18n/index.js";
 import type { ReloadCommandState } from "../conversation-transport.js";
+import "./conversation-command-feedback.css";
 import { conversationCommandReason } from "./conversation-command-routing.js";
 import type { ConversationLive } from "./conversation-live.js";
 
@@ -94,22 +95,19 @@ export function ConversationCommandFeedback({ live }: { live: ConversationLive }
 
   return (
     <>
-      {receipt === null ? null : <div role="status">{receipt}</div>}
+      {receipt === null ? null : (
+        <div className="hz-command-feedback__status" role="status">
+          {receipt}
+        </div>
+      )}
       {commandReceipt === null ? null : (
-        <div>
-          <div
-            role="status"
-            style={{
-              whiteSpace: "pre-wrap",
-              overflowWrap: "anywhere",
-              maxBlockSize: "12rem",
-              overflowY: "auto",
-            }}
-          >
+        <div className="hz-command-feedback__card">
+          <div className="hz-command-feedback__body" role="status">
             {commandReceipt}
           </div>
           {commandState?.kind === "completed" && commandState.reference === "mods" ? (
             <a
+              className="hz-command-feedback__link"
               href="https://github.com/TZYLT/haruyuki/blob/main/docs/commands.zh-CN.md#%E6%9C%AC%E5%9C%B0-modmods"
               target="_blank"
               rel="noopener noreferrer"
@@ -121,18 +119,21 @@ export function ConversationCommandFeedback({ live }: { live: ConversationLive }
               both the words and the verb, and a receipt without one draws nothing
               here -- this page never invents a follow-up for a command. */}
           {commandState?.kind === "completed" && commandState.action !== undefined ? (
-            <Button size="sm" onClick={commandState.action.run}>
-              {commandState.action.label}
-            </Button>
+            <div className="hz-command-feedback__actions">
+              <Button size="sm" onClick={commandState.action.run}>
+                {commandState.action.label}
+              </Button>
+            </div>
           ) : null}
         </div>
       )}
       {edit.open ? (
-        <div role="group" aria-label="/agent system">
+        <div className="hz-command-feedback__editor" role="group" aria-label="/agent system">
           {/* Focus moves in when the box opens: the reader just asked to edit a
               prompt, and a box they have to find with the pointer is the one
               thing a keyboard-first surface is not allowed to do. */}
           <textarea
+            className="hz-command-feedback__textarea"
             aria-label="/agent system"
             rows={4}
             value={edit.prompt}
@@ -154,9 +155,8 @@ export function ConversationCommandFeedback({ live }: { live: ConversationLive }
                 edit.apply();
               }
             }}
-            style={{ inlineSize: "100%", resize: "vertical", font: "inherit" }}
           />
-          <div>
+          <div className="hz-command-feedback__actions">
             <Button size="sm" disabled={!edit.canApply} onClick={edit.apply}>
               {t("page.conversation.model.apply")}
             </Button>
@@ -166,37 +166,49 @@ export function ConversationCommandFeedback({ live }: { live: ConversationLive }
           </div>
         </div>
       ) : null}
-      {commandIssue === null ? null : <div role="status">{issueText[commandIssue]}</div>}
+      {commandIssue === null ? null : (
+        <div className="hz-command-feedback__status" role="status">
+          {issueText[commandIssue]}
+        </div>
+      )}
       {commandDetail?.rename === undefined || live.locked ? null : (
-        <div role="group" aria-label={t("page.composer.slashRenameTarget")}>
-          <Button
-            size="sm"
-            disabled={live.commandReadiness("agent rename") !== undefined}
-            onClick={() => selectRenameTarget("agent rename")}
-          >
-            {t("page.composer.slashRenameAgent")}
-          </Button>
-          <Button
-            size="sm"
-            disabled={live.commandReadiness("session rename") !== undefined}
-            onClick={() => selectRenameTarget("session rename")}
-          >
-            {t("page.composer.slashRenameConversation")}
-          </Button>
-          <Button size="sm" onClick={() => selectRenameTarget(null)}>
-            {t("page.composer.slashRenameCancel")}
-          </Button>
+        <div
+          className="hz-command-feedback__card"
+          role="group"
+          aria-label={t("page.composer.slashRenameTarget")}
+        >
+          <div className="hz-command-feedback__actions">
+            <Button
+              size="sm"
+              disabled={live.commandReadiness("agent rename") !== undefined}
+              onClick={() => selectRenameTarget("agent rename")}
+            >
+              {t("page.composer.slashRenameAgent")}
+            </Button>
+            <Button
+              size="sm"
+              disabled={live.commandReadiness("session rename") !== undefined}
+              onClick={() => selectRenameTarget("session rename")}
+            >
+              {t("page.composer.slashRenameConversation")}
+            </Button>
+            <Button size="sm" onClick={() => selectRenameTarget(null)}>
+              {t("page.composer.slashRenameCancel")}
+            </Button>
+          </div>
         </div>
       )}
       {commandDetail === null || commandDetail.rename !== undefined ? null : (
-        <div role="status">
-          <code>{commandDetail.text}</code>
-          {commandDetail.reason === undefined
-            ? null
-            : ` ${conversationCommandReason(commandDetail.reason, t)}`}
-          {commandDetail.replacement === undefined
-            ? null
-            : ` ${t("page.composer.slashTryPath", { path: `/${commandDetail.replacement}` })}`}
+        <div className="hz-command-feedback__status" role="status">
+          <div>
+            <code>{commandDetail.text}</code>
+            {commandDetail.reason === undefined
+              ? null
+              : ` ${conversationCommandReason(commandDetail.reason, t)}`}
+            {commandDetail.replacement === undefined
+              ? null
+              : ` ${t("page.composer.slashTryPath", { path: `/${commandDetail.replacement}` })}`}
+          </div>
         </div>
       )}
     </>

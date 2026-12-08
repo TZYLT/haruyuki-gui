@@ -59,17 +59,18 @@
   min-width: 0;
 }
 
-/* The reader's bubble: a subtle accent fill, a hairline that clears the
-   non-text contrast threshold, and explicit primary ink. Both colour slots
-   already exist, so the bubble is legible in the light and the dark theme
-   without adding a palette entry.
+/* The reader's bubble: a subtle accent fill, a subtle hairline border, rounded
+   card corners, and explicit primary ink. Both colour slots already exist, so
+   the bubble is legible in the light and the dark theme without adding a
+   palette entry.
 
    Border-box is load-bearing: the shared bubble is a content-box by default, so
    its own padding and this border would push a full-measure message past the
    column and turn the pane into a horizontal scroller. */
 .hz-reading .hz-reading__turn[data-role="user"] .hz-message-text {
   box-sizing: border-box;
-  border: 1px solid var(--ui-color-neutral-3);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-4);
   background-color: var(--ui-color-accent-3);
   color: var(--ui-color-neutral-1);
 }

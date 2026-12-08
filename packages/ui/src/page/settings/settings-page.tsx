@@ -87,6 +87,7 @@
 import { useMemo, type ReactElement, type ReactNode } from "react";
 
 import { useT } from "../../i18n/index.js";
+import { useOptionalDisplayPrefs } from "../display-prefs.js";
 import { RenderMathPreference, useRenderMathPreference } from "../render-math.js";
 import {
   SystemReminderPreference,
@@ -109,6 +110,7 @@ import type {
 } from "../settings-recall/index.js";
 
 import { AutostartSection } from "./autostart-section.js";
+import { DisplaySettingsSection } from "./display-section.js";
 import { EmbeddingSettingsSection } from "./embedding-section.js";
 import type { EmbeddingActions } from "./embedding-state.js";
 import type { EmbeddingCopyOverrides } from "./embedding-copy.js";
@@ -427,9 +429,11 @@ export function SettingsPage({ params, visible = true }: SettingsPageInput = {})
       </>
     );
 
+  const displayPrefs = useOptionalDisplayPrefs();
   const reminderPreference = useReminderPreferenceReading();
   const renderMathPreference = useRenderMathPreference();
-  const displayOffered = reminderPreference !== undefined || renderMathPreference !== undefined;
+  const displayOffered =
+    displayPrefs !== null || reminderPreference !== undefined || renderMathPreference !== undefined;
 
   // An omitted key is a route this host cannot offer; a `null` value is an
   // offered route that has nothing to draw until a pair is bound. The layout
@@ -440,17 +444,22 @@ export function SettingsPage({ params, visible = true }: SettingsPageInput = {})
     ...(displayOffered
       ? {
           display: (
-            <div style={{ display: "flex", flexDirection: "column", gap: "var(--ui-space-4)" }}>
-              {reminderPreference === undefined ? null : (
-                <SystemReminderPreference
-                  show={reminderPreference.show}
-                  known={reminderPreference.known}
-                  onChange={reminderPreference.onChange}
-                  failure={reminderPreference.failure}
-                />
-              )}
-              {renderMathPreference === undefined ? null : (
-                <RenderMathPreference reading={renderMathPreference} />
+            <div className="hz-settings-display">
+              {displayPrefs === null ? null : <DisplaySettingsSection />}
+              {reminderPreference === undefined && renderMathPreference === undefined ? null : (
+                <section className="hz-settings-display__card">
+                  {reminderPreference === undefined ? null : (
+                    <SystemReminderPreference
+                      show={reminderPreference.show}
+                      known={reminderPreference.known}
+                      onChange={reminderPreference.onChange}
+                      failure={reminderPreference.failure}
+                    />
+                  )}
+                  {renderMathPreference === undefined ? null : (
+                    <RenderMathPreference reading={renderMathPreference} />
+                  )}
+                </section>
               )}
             </div>
           ),

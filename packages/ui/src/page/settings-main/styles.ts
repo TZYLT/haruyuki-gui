@@ -67,9 +67,10 @@ export const SETTINGS_MAIN_CSS = `
   flex-direction: column;
   gap: var(--ui-space-4);
   padding: var(--ui-space-5);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-2);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
   background-color: var(--ui-color-surface-2);
+  box-shadow: 0 1px 2px var(--ui-color-shadow-subtle);
 }
 
 .hz-settings-main__section-title {
@@ -218,8 +219,31 @@ export const SETTINGS_MAIN_CSS = `
    from the name it belongs to and turn the row into a mostly empty band. The
    measure is the row's own, so a narrow panel still fills it. The selector is the
    row's direct controls, not the connect form nested in the region below it. */
+.hz-settings-main__section--provider-compact .hz-settings-main__list {
+  gap: var(--ui-space-0);
+}
+
 .hz-settings-main__section--provider-compact .hz-settings-main__row {
   max-width: 40rem;
+  padding-block: var(--ui-space-3);
+  align-items: center;
+}
+
+.hz-settings-main__section--provider-compact .hz-settings-main__row + .hz-settings-main__row {
+  border-top: 1px solid var(--ui-color-border-subtle);
+}
+
+.hz-settings-main__section--provider-compact .hz-settings-main__label {
+  color: var(--ui-color-neutral-1);
+  font-weight: var(--ui-font-weight-2);
+}
+
+.hz-settings-main__section--provider-compact .hz-settings-main__row > .hz-settings-main__value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ui-space-2) var(--ui-space-4);
 }
 
 .hz-settings-main__section--provider-compact
@@ -227,6 +251,39 @@ export const SETTINGS_MAIN_CSS = `
   > .hz-settings-main__value
   > .hz-settings-main__controls {
   justify-content: flex-end;
+  margin-inline-start: auto;
+}
+
+.hz-settings-main__section--provider-compact
+  .hz-settings-main__row
+  > .hz-settings-main__value
+  > [data-testid^="settings-main-provider-region-"],
+.hz-settings-main__section--provider-compact
+  .hz-settings-main__row
+  > .hz-settings-main__value
+  > .hz-settings-main__warning,
+.hz-settings-main__section--provider-compact
+  .hz-settings-main__row
+  > .hz-settings-main__value
+  > [role="alert"],
+.hz-settings-main__section--provider-compact
+  .hz-settings-main__row
+  > .hz-settings-main__value
+  > .hz-settings-main__failure-detail {
+  flex: 1 0 100%;
+}
+
+.hz-settings-main__section--provider-compact .hz-settings-main__provider {
+  margin-top: var(--ui-space-2);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-2);
+  background-color: var(--ui-color-surface-1);
+}
+
+.hz-settings-main__section--provider-compact .hz-settings-main__provider .hz-settings-main__controls {
+  gap: var(--ui-space-3) var(--ui-space-4);
+  align-items: flex-end;
 }
 
 .hz-settings-main__field {
@@ -289,7 +346,7 @@ export const SETTINGS_MAIN_CSS = `
   align-items: center;
   gap: var(--ui-space-2);
   padding: var(--ui-space-1) var(--ui-space-3);
-  border: 1px solid var(--ui-color-neutral-3);
+  border: 1px solid var(--ui-color-border-subtle);
   border-radius: var(--ui-radius-1);
   color: var(--ui-color-neutral-2);
   font-size: var(--ui-font-size-1);

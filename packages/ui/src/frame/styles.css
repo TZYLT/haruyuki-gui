@@ -36,16 +36,80 @@
   max-height: 70%;
   overflow: auto;
   padding: var(--ui-space-3);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-2);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
   background: var(--ui-color-surface-1);
-  box-shadow: 0 8px 24px var(--ui-color-shadow);
+  box-shadow:
+    0 8px 24px var(--ui-color-shadow),
+    0 2px 8px var(--ui-color-shadow-subtle);
+  animation: hz-frame-pop-in var(--ui-motion-duration-2) var(--ui-motion-easing-3);
+}
+
+@keyframes hz-frame-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .hz-frame__dock {
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
+}
+
+/* Map Dockview chrome variables onto our semantic design tokens so light, dark,
+   high-contrast, and tone presets stay consistent across the entire dock. */
+.hz-frame__dock.dockview-theme-light,
+.hz-frame__dock .dockview-theme-light,
+.hz-frame__dock.dockview-theme-dark,
+.hz-frame__dock .dockview-theme-dark {
+  --dv-tabs-and-actions-container-font-size: var(--ui-font-size-2);
+  --dv-tabs-and-actions-container-height: 36px;
+  --dv-group-view-background-color: var(--ui-color-surface-1);
+  --dv-tabs-and-actions-container-background-color: var(--ui-color-surface-2);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--ui-color-surface-1);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--ui-color-surface-2);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--ui-color-surface-1);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--ui-color-surface-2);
+  --dv-activegroup-visiblepanel-tab-color: var(--ui-color-neutral-1);
+  --dv-activegroup-hiddenpanel-tab-color: var(--ui-color-neutral-2);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--ui-color-neutral-2);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--ui-color-neutral-2);
+  --dv-tab-divider-color: var(--ui-color-border-subtle);
+  --dv-separator-border: var(--ui-color-border-subtle);
+  --dv-paneview-header-border-color: var(--ui-color-border-subtle);
+  --dv-paneview-active-outline-color: var(--ui-color-accent-1);
+  --dv-active-sash-color: var(--ui-color-accent-1);
+  --dv-icon-hover-background-color: var(--ui-color-surface-hover);
+  --dv-tabs-container-scrollbar-color: var(--ui-color-border-subtle);
+  --dv-drag-over-background-color: var(--ui-color-accent-3);
+  --dv-drag-over-border-color: var(--ui-color-accent-1);
+  --dv-edge-dock-indicator-color: var(--ui-color-accent-1);
+  --dv-floating-box-shadow: 0 8px 24px var(--ui-color-shadow);
+  --dv-floating-border: 1px solid var(--ui-color-border-subtle);
+  --dv-context-menu-background-color: var(--ui-color-surface-1);
+  --dv-context-menu-color: var(--ui-color-neutral-1);
+  --dv-border-radius: var(--ui-radius-2);
+}
+
+.hz-frame__dock .dv-tabs-and-actions-container {
+  border-block-end: 1px solid var(--ui-color-border-subtle);
+}
+
+.hz-frame__dock .dv-tab {
+  padding: 0;
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-frame__dock .dv-tab.dv-inactive-tab:hover {
+  background-color: var(--ui-color-surface-hover);
 }
 
 /* The page's mount point inside a dock panel.
@@ -58,6 +122,8 @@
 .hz-page-host {
   height: 100%;
   min-height: 0;
+  background-color: var(--ui-color-surface-1);
+  color: var(--ui-color-neutral-1);
 }
 
 .hz-frame__empty {
@@ -70,11 +136,30 @@
 }
 
 .hz-tab {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--ui-space-2);
   min-width: 0;
-  padding: 0 var(--ui-space-2);
+  height: 100%;
+  padding: 0 var(--ui-space-3);
+  font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+}
+
+.hz-tab[data-active="true"] {
+  color: var(--ui-color-neutral-1);
+  font-weight: var(--ui-font-weight-2);
+}
+
+.hz-tab[data-active="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline: var(--ui-space-2);
+  inset-block-end: 0;
+  height: 2px;
+  border-radius: var(--ui-radius-1);
+  background-color: var(--ui-color-accent-1);
 }
 
 .hz-tab__title {
@@ -86,14 +171,51 @@
 .hz-tab__badge {
   flex: 0 0 auto;
   font-variant-numeric: tabular-nums;
+  font-size: var(--ui-font-size-1);
+  font-weight: var(--ui-font-weight-2);
+  padding: 0 var(--ui-space-1);
+  border-radius: var(--ui-radius-1);
+  background-color: var(--ui-color-accent-3);
+  color: var(--ui-color-accent-1);
 }
 
 .hz-tab__close {
   flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ui-space-6);
+  height: var(--ui-space-6);
   border: 0;
+  border-radius: var(--ui-radius-1);
   background: transparent;
+  color: var(--ui-color-neutral-2);
   cursor: pointer;
-  padding: 0 var(--ui-space-1);
+  padding: 0;
+  opacity: 0;
+  transition:
+    opacity var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-tab:hover .hz-tab__close,
+.hz-tab:focus-within .hz-tab__close,
+.hz-tab[data-active="true"] .hz-tab__close {
+  opacity: 0.7;
+}
+
+.hz-tab__close:hover,
+.hz-tab__close:focus-visible {
+  opacity: 1;
+  background-color: var(--ui-color-surface-hover);
+  color: var(--ui-color-neutral-1);
+}
+
+@media (hover: none) {
+  .hz-tab__close {
+    opacity: 0.7;
+  }
 }
 
 .hz-picker {
@@ -214,11 +336,18 @@
   min-width: 0;
   padding: var(--ui-space-1);
   border: 0;
+  border-radius: var(--ui-radius-1);
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-rail__toggle:hover,
+.hz-rail__entry:hover {
+  background-color: var(--ui-color-surface-hover);
 }
 
 .hz-rail__toggle {
@@ -276,8 +405,11 @@
   max-height: 60vh;
   overflow-y: auto;
   padding: var(--ui-space-2);
-  border: 1px solid var(--ui-color-neutral-3);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-2);
   background-color: var(--ui-color-surface-1);
+  box-shadow: 0 8px 24px var(--ui-color-shadow);
+  animation: hz-frame-pop-in var(--ui-motion-duration-2) var(--ui-motion-easing-3);
 }
 
 .hz-compact-pages {
@@ -307,6 +439,13 @@
 
 .hz-tab__close:focus-visible {
   outline: 2px solid currentColor;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hz-frame__picker,
+  .hz-compact-bar__menu {
+    animation: none;
+  }
 }
 
 .hz-frame--fallback {

@@ -19,7 +19,7 @@
  * consumer's own class cannot accidentally select a variant.
  */
 
-import { installTokens } from "../tokens/index.js";
+import { injectComponentStyleSheet } from "./ensure-styles.js";
 
 /** Marks the style element these rules live in, so injection stays idempotent. */
 const STYLE_ELEMENT_ID = "haruyuki-ui-components";
@@ -61,13 +61,20 @@ const BUTTON_CSS = `
   border: 1px solid transparent;
   cursor: pointer;
   transition:
-    background-color var(--ui-motion-duration-2) var(--ui-motion-easing-1),
-    border-color var(--ui-motion-duration-2) var(--ui-motion-easing-1);
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    border-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    transform var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    box-shadow var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
 .ui-button[data-size="sm"] {
   font-size: var(--ui-font-size-2);
   padding: var(--ui-space-2) var(--ui-space-4);
+}
+
+.ui-button:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .ui-button:focus-visible {
@@ -78,6 +85,7 @@ const BUTTON_CSS = `
   background-color: var(--ui-color-accent-1);
   color: var(--ui-color-static-1);
   border-color: var(--ui-color-accent-1);
+  box-shadow: 0 1px 2px var(--ui-color-shadow-subtle);
 }
 
 .ui-button[data-variant="primary"]:hover:not(:disabled) {
@@ -92,11 +100,13 @@ const BUTTON_CSS = `
      and the secondary action buttons vanished into the background. */
   background-color: var(--ui-color-surface-2);
   color: var(--ui-color-neutral-1);
-  border-color: var(--ui-color-neutral-3);
+  border-color: var(--ui-color-border-subtle);
+  box-shadow: 0 1px 2px var(--ui-color-shadow-subtle);
 }
 
 .ui-button[data-variant="secondary"]:hover:not(:disabled) {
-  background-color: var(--ui-color-surface-2);
+  background-color: var(--ui-color-surface-hover);
+  border-color: var(--ui-color-neutral-3);
 }
 
 .ui-button[data-variant="ghost"] {
@@ -106,13 +116,14 @@ const BUTTON_CSS = `
 }
 
 .ui-button[data-variant="ghost"]:hover:not(:disabled) {
-  background-color: var(--ui-color-surface-2);
+  background-color: var(--ui-color-surface-hover);
 }
 
 .ui-button[data-variant="danger"] {
   background-color: var(--ui-color-danger-1);
   color: var(--ui-color-static-1);
   border-color: var(--ui-color-danger-1);
+  box-shadow: 0 1px 2px var(--ui-color-shadow-subtle);
 }
 
 .ui-button[data-variant="danger"]:hover:not(:disabled) {
@@ -140,13 +151,21 @@ const INPUT_CSS = `
   /* surface-2 for the same reason as the secondary button: the page is already
      surface-1, so a field filled with it has no perceptible boundary. */
   background-color: var(--ui-color-surface-2);
-  border: 1px solid var(--ui-color-neutral-3);
+  border: 1px solid var(--ui-color-border-subtle);
   padding: var(--ui-space-2) var(--ui-space-4);
-  transition: border-color var(--ui-motion-duration-2) var(--ui-motion-easing-1);
+  transition:
+    border-color var(--ui-motion-duration-2) var(--ui-motion-easing-1),
+    background-color var(--ui-motion-duration-2) var(--ui-motion-easing-1),
+    box-shadow var(--ui-motion-duration-2) var(--ui-motion-easing-1);
+}
+
+.ui-input:hover:not([data-disabled="true"]):not([data-invalid="true"]) {
+  border-color: var(--ui-color-neutral-3);
 }
 
 .ui-input:focus-within {
   ${FOCUS_RING}
+  border-color: var(--ui-color-accent-1);
 }
 
 .ui-input[data-invalid="true"] {
@@ -217,8 +236,14 @@ const SWITCH_CSS = `
   height: var(--ui-space-7);
   border-radius: calc(var(--ui-space-7) / 2);
   background-color: var(--ui-color-neutral-3);
-  transition: background-color var(--ui-motion-duration-2) var(--ui-motion-easing-1);
+  transition:
+    background-color var(--ui-motion-duration-2) var(--ui-motion-easing-1),
+    box-shadow var(--ui-motion-duration-1) var(--ui-motion-easing-1);
   flex-shrink: 0;
+}
+
+.ui-switch:hover:not([data-disabled]) .ui-switch__track {
+  box-shadow: 0 0 0 2px var(--ui-color-surface-hover);
 }
 
 .ui-switch[data-checked] .ui-switch__track {
@@ -237,7 +262,8 @@ const SWITCH_CSS = `
   height: calc(var(--ui-space-7) - var(--ui-space-2) * 2);
   border-radius: 50%;
   background-color: var(--ui-color-static-1);
-  transition: transform var(--ui-motion-duration-2) var(--ui-motion-easing-1);
+  box-shadow: 0 1px 2px var(--ui-color-shadow-subtle);
+  transition: transform var(--ui-motion-duration-2) var(--ui-motion-easing-3);
 }
 
 .ui-switch[data-checked] .ui-switch__thumb {
@@ -278,7 +304,7 @@ const TAG_CSS = `
 .ui-tag[data-tone="neutral"] {
   background-color: var(--ui-color-surface-2);
   color: var(--ui-color-neutral-1);
-  border-color: var(--ui-color-neutral-3);
+  border-color: var(--ui-color-border-subtle);
 }
 
 .ui-tag[data-tone="accent"] {
@@ -309,6 +335,11 @@ const TAG_CSS = `
   cursor: pointer;
   color: inherit;
   border-radius: var(--ui-radius-1);
+  transition: background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.ui-tag__remove:hover:not(:disabled) {
+  background-color: var(--ui-color-surface-hover);
 }
 
 .ui-tag__remove:focus-visible {
@@ -333,10 +364,11 @@ const CONTEXT_CHIP_CSS = `
 .ui-context-chip {
   display: inline-flex;
   align-items: center;
+  gap: var(--ui-space-2);
   box-sizing: border-box;
   max-width: 100%;
   padding: var(--ui-space-1) var(--ui-space-3);
-  border: 1px solid var(--ui-color-neutral-3);
+  border: 1px solid var(--ui-color-border-subtle);
   border-radius: var(--ui-radius-1);
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-1);
@@ -346,6 +378,25 @@ const CONTEXT_CHIP_CSS = `
   white-space: nowrap;
 }
 
+.ui-context-chip__bar {
+  display: inline-flex; align-items: center; box-sizing: border-box; flex: 0 0 auto;
+  width: 3.5rem; height: 6px; overflow: hidden;
+  border: 1px solid var(--ui-color-border-subtle); border-radius: var(--ui-radius-1);
+  background-color: var(--ui-color-surface-1);
+}
+
+.ui-context-chip__fill {
+  display: flex; box-sizing: border-box; height: 100%; min-width: 2px;
+  overflow: hidden; border-radius: var(--ui-radius-1);
+  transition: width var(--ui-motion-duration-2) var(--ui-motion-easing-3);
+}
+
+.ui-context-chip__segment { flex: 0 0 auto; height: 100%; }
+.ui-context-chip__segment[data-tone="accent"] { background-color: var(--ui-color-accent-1); }
+.ui-context-chip__segment[data-tone="info"] { background-color: var(--ui-color-info-1); }
+.ui-context-chip__segment[data-tone="warning"] { background-color: var(--ui-color-warning-1); }
+.ui-context-chip__segment[data-tone="danger"] { background-color: var(--ui-color-danger-1); }
+
 .ui-context-chip--button {
   /* The two rules a button needs that a span did not: no platform background and
      no margin of its own, so the band's layout does not move when the chip
@@ -353,10 +404,14 @@ const CONTEXT_CHIP_CSS = `
   background: none;
   margin: var(--ui-space-0);
   cursor: pointer;
+  transition:
+    border-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
 .ui-context-chip--button:hover {
-  border-color: var(--ui-color-neutral-2);
+  border-color: var(--ui-color-neutral-3);
+  background-color: var(--ui-color-surface-hover);
 }
 
 .ui-context-chip--button:focus-visible {
@@ -388,13 +443,14 @@ const USAGE_BAR_CSS = `
   box-sizing: border-box;
   height: var(--ui-space-5);
   overflow: hidden;
-  border: 1px solid var(--ui-color-neutral-3);
+  border: 1px solid var(--ui-color-border-subtle);
   border-radius: var(--ui-radius-2);
   background-color: var(--ui-color-surface-2);
 }
 
 .ui-usage-bar[data-known="false"] .ui-usage-bar__track {
   border-style: dashed;
+  border-color: var(--ui-color-neutral-3);
 }
 
 .ui-usage-bar__fill {
@@ -402,7 +458,7 @@ const USAGE_BAR_CSS = `
   height: 100%;
   border-radius: inherit;
   background-color: var(--ui-color-accent-1);
-  transition: width var(--ui-motion-duration-2) var(--ui-motion-easing-1);
+  transition: width var(--ui-motion-duration-3) var(--ui-motion-easing-3);
 }
 
 .ui-usage-bar[data-overflow="true"] .ui-usage-bar__fill {
@@ -441,7 +497,7 @@ const STACKED_BAR_CSS = `
   box-sizing: border-box;
   height: var(--ui-space-6);
   overflow: hidden;
-  border: 1px solid var(--ui-color-neutral-3);
+  border: 1px solid var(--ui-color-border-subtle);
   border-radius: var(--ui-radius-2);
   background-color: var(--ui-color-surface-2);
 }
@@ -451,6 +507,9 @@ const STACKED_BAR_CSS = `
   box-sizing: border-box;
   height: 100%;
   border-inline-end: 1px solid var(--ui-color-surface-1);
+  transition:
+    width var(--ui-motion-duration-3) var(--ui-motion-easing-3),
+    flex-grow var(--ui-motion-duration-3) var(--ui-motion-easing-3);
 }
 
 .ui-stacked-bar__segment:last-child {
@@ -509,7 +568,8 @@ const ALERT_CSS = `
   line-height: var(--ui-font-lineHeight-2);
   padding: var(--ui-space-5);
   border-radius: var(--ui-radius-3);
-  border: 1px solid transparent;
+  border: 1px solid var(--ui-color-border-subtle);
+  box-shadow: 0 2px 8px var(--ui-color-shadow-subtle);
 }
 
 .ui-alert__icon {
@@ -543,6 +603,11 @@ const ALERT_CSS = `
   cursor: pointer;
   color: inherit;
   border-radius: var(--ui-radius-1);
+  transition: background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.ui-alert__dismiss:hover {
+  background-color: var(--ui-color-surface-hover);
 }
 
 .ui-alert__dismiss:focus-visible {
@@ -583,12 +648,21 @@ const SELECT_CSS = `
   gap: var(--ui-space-2);
   ${CONTROL_BASE}
   background-color: var(--ui-color-surface-2);
-  border: 1px solid var(--ui-color-neutral-3);
+  border: 1px solid var(--ui-color-border-subtle);
   padding: var(--ui-space-2) var(--ui-space-4);
   cursor: pointer;
   font-size: var(--ui-font-size-3);
   color: var(--ui-color-neutral-1);
   min-width: 0;
+  transition:
+    border-color var(--ui-motion-duration-2) var(--ui-motion-easing-1),
+    background-color var(--ui-motion-duration-2) var(--ui-motion-easing-1),
+    box-shadow var(--ui-motion-duration-2) var(--ui-motion-easing-1);
+}
+
+.ui-select__trigger:hover:not([data-disabled]):not([data-invalid="true"]) {
+  border-color: var(--ui-color-neutral-3);
+  background-color: var(--ui-color-surface-hover);
 }
 
 .ui-select__trigger:focus-visible {
@@ -623,13 +697,19 @@ const SELECT_CSS = `
 
 .ui-select__popup {
   background-color: var(--ui-color-surface-2);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-2);
-  box-shadow: 0 4px 16px var(--ui-color-shadow);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
+  box-shadow: 0 8px 24px var(--ui-color-shadow), 0 2px 8px var(--ui-color-shadow-subtle);
   padding: var(--ui-space-1);
   max-height: 18rem;
   overflow-y: auto;
   z-index: var(--ui-z-dropdown);
+  animation: ui-pop-in var(--ui-motion-duration-2) var(--ui-motion-easing-3);
+}
+
+@keyframes ui-pop-in {
+  from { opacity: 0; transform: scale(0.97) translateY(-2px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
 .ui-select__item {
@@ -642,10 +722,13 @@ const SELECT_CSS = `
   font-size: var(--ui-font-size-3);
   line-height: var(--ui-font-lineHeight-2);
   color: var(--ui-color-neutral-1);
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
 .ui-select__item[data-highlighted] {
-  background-color: var(--ui-color-surface-2);
+  background-color: var(--ui-color-surface-hover);
 }
 
 .ui-select__item[data-selected] {
@@ -667,6 +750,12 @@ const DIALOG_CSS = `
   inset: 0;
   background-color: var(--ui-color-scrim);
   z-index: var(--ui-z-overlay);
+  animation: ui-fade-in var(--ui-motion-duration-2) var(--ui-motion-easing-3);
+}
+
+@keyframes ui-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .ui-dialog__popup {
@@ -679,8 +768,9 @@ const DIALOG_CSS = `
   flex-direction: column;
   gap: var(--ui-space-4);
   background-color: var(--ui-color-surface-1);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-3);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-4);
+  box-shadow: 0 8px 24px var(--ui-color-shadow), 0 2px 8px var(--ui-color-shadow-subtle);
   padding: var(--ui-space-6);
   /* A dialog wider than the viewport is unusable on a small screen; capping it
      and allowing internal scroll is the only arrangement that still works. */
@@ -689,6 +779,12 @@ const DIALOG_CSS = `
   overflow-y: auto;
   font-family: var(--ui-font-family-body);
   color: var(--ui-color-neutral-1);
+  animation: ui-dialog-pop-in var(--ui-motion-duration-2) var(--ui-motion-easing-3);
+}
+
+@keyframes ui-dialog-pop-in {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(0.97); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
 }
 
 .ui-dialog__popup:focus-visible {
@@ -720,6 +816,14 @@ const DIALOG_CSS = `
   color: var(--ui-color-neutral-2);
   border-radius: var(--ui-radius-1);
   flex-shrink: 0;
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.ui-dialog__close:hover {
+  background-color: var(--ui-color-surface-hover);
+  color: var(--ui-color-neutral-1);
 }
 
 .ui-dialog__close:focus-visible {
@@ -753,13 +857,8 @@ const SKELETON_CSS = `
 }
 
 @keyframes ui-skeleton-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.5;
-  }
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
 }
 
 /* Visually hidden, still announced. The wait has to reach a screen reader and
@@ -832,6 +931,22 @@ const STATE_CSS = `
 }
 `;
 
+/** Disable motion transforms and entrance animations when reduced motion is requested. */
+const REDUCED_MOTION_CSS = `
+@media (prefers-reduced-motion: reduce) {
+  .ui-button:active:not(:disabled) {
+    transform: none;
+  }
+
+  .ui-select__popup,
+  .ui-dialog__backdrop,
+  .ui-dialog__popup,
+  .ui-skeleton {
+    animation: none;
+  }
+}
+`;
+
 /**
  * The full component stylesheet.
  *
@@ -852,6 +967,7 @@ export const COMPONENT_CSS = [
   DIALOG_CSS,
   SKELETON_CSS,
   STATE_CSS,
+  REDUCED_MOTION_CSS,
 ].join("\n");
 
 /**
@@ -869,24 +985,5 @@ export const COMPONENT_CSS = [
  * @returns the style element holding the component rules
  */
 export function ensureStyles(doc?: Document): HTMLStyleElement {
-  const target = doc ?? globalThis.document;
-
-  if (target === undefined) {
-    throw new Error("ensureStyles needs a Document; none was passed and none is ambient");
-  }
-
-  installTokens(target);
-
-  const existing = target.getElementById(STYLE_ELEMENT_ID);
-
-  if (existing !== null) {
-    return existing as HTMLStyleElement;
-  }
-
-  const style = target.createElement("style");
-  style.id = STYLE_ELEMENT_ID;
-  style.textContent = COMPONENT_CSS;
-  target.head.appendChild(style);
-
-  return style;
+  return injectComponentStyleSheet(STYLE_ELEMENT_ID, COMPONENT_CSS, doc);
 }

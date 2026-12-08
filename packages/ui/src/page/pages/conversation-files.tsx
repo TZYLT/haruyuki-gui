@@ -51,10 +51,12 @@ export function ConversationFiles({
   const { files, key } = state;
   if (files === undefined || key === null)
     return (
-      <>
-        {children}
-        {toolbar?.(null)}
-      </>
+      <div className="hz-conversation-files">
+        <div className="hz-conversation-composer-card">
+          {children}
+          {toolbar?.(null)}
+        </div>
+      </div>
     );
 
   const add = (items: readonly File[]) => {
@@ -84,6 +86,7 @@ export function ConversationFiles({
   );
   return (
     <div
+      className="hz-conversation-files"
       onDragOver={(event) => {
         if (event.dataTransfer.types.includes("Files")) event.preventDefault();
       }}
@@ -132,8 +135,10 @@ export function ConversationFiles({
         onDismissNotices={() => files.memory.dismissNotices(key)}
       />
       {toolbar === undefined ? attach : null}
-      {children}
-      {toolbar?.(attach)}
+      <div className="hz-conversation-composer-card">
+        {children}
+        {toolbar?.(attach)}
+      </div>
     </div>
   );
 }

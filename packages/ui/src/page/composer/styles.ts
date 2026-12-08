@@ -32,9 +32,21 @@ export const COMPOSER_CSS = `
   gap: var(--ui-space-2);
   box-sizing: border-box;
   width: 100%;
+  max-width: 46rem;
+  margin: var(--ui-space-0) auto var(--ui-space-4);
   padding: var(--ui-space-3) var(--ui-space-4);
-  border-top: 1px solid var(--ui-color-neutral-3);
-  background-color: var(--ui-color-surface-1);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-4);
+  background-color: var(--ui-color-surface-2);
+  box-shadow: 0 2px 12px var(--ui-color-shadow-subtle);
+  transition:
+    border-color var(--ui-motion-duration-2) var(--ui-motion-easing-3),
+    box-shadow var(--ui-motion-duration-2) var(--ui-motion-easing-3);
+}
+
+.hz-composer:focus-within {
+  border-color: var(--ui-color-accent-1);
+  box-shadow: 0 4px 16px var(--ui-color-shadow);
 }
 
 .hz-composer__field {
@@ -50,10 +62,10 @@ export const COMPOSER_CSS = `
   resize: none;
   overflow-y: auto;
   margin: var(--ui-space-0);
-  padding: var(--ui-space-2) var(--ui-space-3);
-  border: 1px solid var(--ui-color-neutral-3);
+  padding: var(--ui-space-2) var(--ui-space-2);
+  border: none;
   border-radius: var(--ui-radius-2);
-  background-color: var(--ui-color-surface-2);
+  background-color: transparent;
   color: var(--ui-color-neutral-1);
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-3);
@@ -64,7 +76,7 @@ export const COMPOSER_CSS = `
 
 .hz-composer__input:focus-visible {
   outline: 2px solid var(--ui-color-accent-1);
-  outline-offset: 1px;
+  outline-offset: var(--ui-space-1);
 }
 
 .hz-composer__input:disabled {
@@ -77,6 +89,44 @@ export const COMPOSER_CSS = `
   align-items: center;
   gap: var(--ui-space-2);
   flex: 0 0 auto;
+}
+
+.hz-composer__actions button {
+  padding: var(--ui-space-2) var(--ui-space-4);
+  border: 1px solid var(--ui-color-accent-1);
+  border-radius: var(--ui-radius-2);
+  background-color: var(--ui-color-accent-1);
+  color: var(--ui-color-static-1);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-2);
+  font-weight: var(--ui-font-weight-2);
+  line-height: var(--ui-font-lineHeight-2);
+  cursor: pointer;
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    border-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    transform var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-composer__actions button:hover:not(:disabled) {
+  border-color: var(--ui-color-accent-2);
+  background-color: var(--ui-color-accent-2);
+}
+
+.hz-composer__actions button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.hz-composer__actions button:disabled {
+  cursor: not-allowed;
+  border-color: var(--ui-color-border-subtle);
+  background-color: var(--ui-color-surface-1);
+  color: var(--ui-color-neutral-2);
+}
+
+.hz-composer__actions button:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: var(--ui-space-1);
 }
 
 .hz-composer__hint {
@@ -97,9 +147,16 @@ export const COMPOSER_CSS = `
 /* The stop control is the one button that must not look like the send control:
    while a turn is running, the primary action is to end it, and a reader who
    clicks "send" twice should not start a second turn by accident. */
-.hz-composer__stop {
-  color: var(--ui-color-danger-1);
+.hz-composer__actions .hz-composer__stop {
   border-color: var(--ui-color-danger-1);
+  background-color: var(--ui-color-danger-2);
+  color: var(--ui-color-danger-1);
+}
+
+.hz-composer__actions .hz-composer__stop:hover:not(:disabled) {
+  border-color: var(--ui-color-danger-1);
+  background-color: var(--ui-color-danger-1);
+  color: var(--ui-color-static-1);
 }
 `;
 

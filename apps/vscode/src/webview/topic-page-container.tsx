@@ -61,6 +61,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 
 import {
   TopicPageBody,
+  useTopicTranslator,
   type PageDefinition,
   type PageProps,
   type TopicAllMarkerView,
@@ -626,6 +627,7 @@ export interface TopicPageContainerProps {
  * @returns the shared body drawing this document's state
  */
 export function TopicPageContainer({ port }: TopicPageContainerProps): ReactElement {
+  const t = useTopicTranslator();
   const channel = useMemo<TopicPagePort>(() => port ?? createWebviewTopicPagePort(), [port]);
 
   /**
@@ -925,6 +927,7 @@ export function TopicPageContainer({ port }: TopicPageContainerProps): ReactElem
       mode={mode}
       onSelectMode={selectMode}
       list={list}
+      t={t}
       {...(retry === undefined ? {} : { onRetryList: retry })}
       {...(markControls === undefined ? {} : { mark: markControls })}
       {...(showControls === undefined ? {} : { show: showControls })}

@@ -41,6 +41,8 @@ export interface Palette {
   "--ui-color-surface-1": string;
   "--ui-color-surface-2": string;
   "--ui-color-surface-3": string;
+  "--ui-color-surface-hover": string;
+  "--ui-color-border-subtle": string;
   "--ui-color-neutral-1": string;
   "--ui-color-neutral-2": string;
   "--ui-color-neutral-3": string;
@@ -48,6 +50,7 @@ export interface Palette {
   "--ui-color-static-2": string;
   "--ui-color-scrim": string;
   "--ui-color-shadow": string;
+  "--ui-color-shadow-subtle": string;
   "--ui-color-accent-1": string;
   "--ui-color-accent-2": string;
   "--ui-color-accent-3": string;
@@ -94,15 +97,18 @@ export interface Palette {
 /** Light, normal contrast: the default theme. */
 export const LIGHT_NORMAL: Palette = {
   "--ui-color-surface-1": "#ffffff",
-  "--ui-color-surface-2": "#f7f8fa",
+  "--ui-color-surface-2": "#f6f7f9",
   "--ui-color-surface-3": "#ffffff",
-  "--ui-color-neutral-1": "#1c1f23",
-  "--ui-color-neutral-2": "#5a6572",
-  "--ui-color-neutral-3": "#868e99",
+  "--ui-color-surface-hover": "#eef0f4",
+  "--ui-color-border-subtle": "#e5e7eb",
+  "--ui-color-neutral-1": "#181a1f",
+  "--ui-color-neutral-2": "#555e6b",
+  "--ui-color-neutral-3": "#7c8594",
   "--ui-color-static-1": "#ffffff",
-  "--ui-color-static-2": "#1c1f23",
+  "--ui-color-static-2": "#181a1f",
   "--ui-color-scrim": "rgb(0 0 0 / 40%)",
-  "--ui-color-shadow": "rgb(0 0 0 / 12%)",
+  "--ui-color-shadow": "rgb(0 0 0 / 10%)",
+  "--ui-color-shadow-subtle": "rgb(0 0 0 / 5%)",
   "--ui-color-accent-1": "#1a5fd0",
   "--ui-color-accent-2": "#1550b0",
   "--ui-color-accent-3": "#e8f0fd",
@@ -114,11 +120,11 @@ export const LIGHT_NORMAL: Palette = {
   "--ui-color-success-2": "#e7f5ec",
   "--ui-color-info-1": "#0f5b8a",
   "--ui-color-info-2": "#e6f2f9",
-  "--ui-code-fg": "#1c1f23",
-  "--ui-code-bg": "#f7f8fa",
-  "--ui-code-lineNumber": "#5a6572",
+  "--ui-code-fg": "#181a1f",
+  "--ui-code-bg": "#f6f7f9",
+  "--ui-code-lineNumber": "#555e6b",
   "--ui-code-selection": "#dbe7fb",
-  "--ui-code-border": "#dfe3e9",
+  "--ui-code-border": "#e5e7eb",
   "--ui-math-fg": "#1c1f23",
   "--ui-math-error": "#b3261e",
   "--ui-math-bg": "#fbfbfc",
@@ -151,6 +157,8 @@ export const LIGHT_HIGH: Palette = {
   "--ui-color-surface-1": "#ffffff",
   "--ui-color-surface-2": "#f2f4f6",
   "--ui-color-surface-3": "#ffffff",
+  "--ui-color-surface-hover": "#e6e9ef",
+  "--ui-color-border-subtle": "#b8c0cc",
   "--ui-color-neutral-1": "#000000",
   "--ui-color-neutral-2": "#333a42",
   "--ui-color-neutral-3": "#5c646e",
@@ -158,6 +166,7 @@ export const LIGHT_HIGH: Palette = {
   "--ui-color-static-2": "#000000",
   "--ui-color-scrim": "rgb(0 0 0 / 60%)",
   "--ui-color-shadow": "rgb(0 0 0 / 28%)",
+  "--ui-color-shadow-subtle": "rgb(0 0 0 / 16%)",
   "--ui-color-accent-1": "#0b3ea8",
   "--ui-color-accent-2": "#082f80",
   "--ui-color-accent-3": "#dbe8fb",
@@ -203,16 +212,19 @@ export const LIGHT_HIGH: Palette = {
 
 /** Dark, normal contrast. */
 export const DARK_NORMAL: Palette = {
-  "--ui-color-surface-1": "#16181c",
-  "--ui-color-surface-2": "#1e2127",
-  "--ui-color-surface-3": "#262a31",
-  "--ui-color-neutral-1": "#eef1f5",
-  "--ui-color-neutral-2": "#a7b0bc",
-  "--ui-color-neutral-3": "#6c7684",
+  "--ui-color-surface-1": "#14161a",
+  "--ui-color-surface-2": "#1b1e24",
+  "--ui-color-surface-3": "#232730",
+  "--ui-color-surface-hover": "#262b35",
+  "--ui-color-border-subtle": "#2a2f3a",
+  "--ui-color-neutral-1": "#eef1f6",
+  "--ui-color-neutral-2": "#a2abb8",
+  "--ui-color-neutral-3": "#707a8a",
   "--ui-color-static-1": "#121417",
-  "--ui-color-static-2": "#16181c",
-  "--ui-color-scrim": "rgb(0 0 0 / 55%)",
-  "--ui-color-shadow": "rgb(0 0 0 / 45%)",
+  "--ui-color-static-2": "#14161a",
+  "--ui-color-scrim": "rgb(0 0 0 / 58%)",
+  "--ui-color-shadow": "rgb(0 0 0 / 42%)",
+  "--ui-color-shadow-subtle": "rgb(0 0 0 / 24%)",
   "--ui-color-accent-1": "#79aaff",
   "--ui-color-accent-2": "#9dbeff",
   "--ui-color-accent-3": "#1c2c47",
@@ -224,11 +236,11 @@ export const DARK_NORMAL: Palette = {
   "--ui-color-success-2": "#1a2f24",
   "--ui-color-info-1": "#86c8ee",
   "--ui-color-info-2": "#172a35",
-  "--ui-code-fg": "#eef1f5",
-  "--ui-code-bg": "#1e2127",
-  "--ui-code-lineNumber": "#a7b0bc",
+  "--ui-code-fg": "#eef1f6",
+  "--ui-code-bg": "#1b1e24",
+  "--ui-code-lineNumber": "#a2abb8",
   "--ui-code-selection": "#2b3d5c",
-  "--ui-code-border": "#3a4048",
+  "--ui-code-border": "#2a2f3a",
   "--ui-math-fg": "#eef1f5",
   "--ui-math-error": "#ff9a92",
   "--ui-math-bg": "#1a1d22",
@@ -261,6 +273,8 @@ export const DARK_HIGH: Palette = {
   "--ui-color-surface-1": "#0b0d10",
   "--ui-color-surface-2": "#14171b",
   "--ui-color-surface-3": "#1c2026",
+  "--ui-color-surface-hover": "#20252d",
+  "--ui-color-border-subtle": "#495260",
   "--ui-color-neutral-1": "#ffffff",
   "--ui-color-neutral-2": "#c9d1da",
   "--ui-color-neutral-3": "#8b95a2",
@@ -268,6 +282,7 @@ export const DARK_HIGH: Palette = {
   "--ui-color-static-2": "#000000",
   "--ui-color-scrim": "rgb(0 0 0 / 72%)",
   "--ui-color-shadow": "rgb(0 0 0 / 60%)",
+  "--ui-color-shadow-subtle": "rgb(0 0 0 / 40%)",
   "--ui-color-accent-1": "#a8c8ff",
   "--ui-color-accent-2": "#c7dbff",
   "--ui-color-accent-3": "#17233a",

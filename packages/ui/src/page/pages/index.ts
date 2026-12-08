@@ -54,6 +54,7 @@ export function registerSamplePages(registry: PageRegistry): void {
 }
 
 export { conversationPage } from "./conversation.js";
+export { useDreamTranslator, useTopicTranslator } from "./domain-copy.js";
 export { dreamPage, memoryPage, schedulePage, searchPage, topicsPage } from "./domain-pages.js";
 export { navPage } from "./nav.js";
 export { patternsPage } from "./patterns.js";

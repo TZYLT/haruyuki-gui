@@ -23,7 +23,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { createTranslator, LocaleProvider } from "../i18n/index.js";
 
-import { PageTray } from "./PageTray.js";
+import { PageTray, type PageTrayEntry } from "./PageTray.js";
 
 /** The catalogue the assertions read, in the locale the tests render. */
 const t = createTranslator("en");
@@ -136,5 +136,34 @@ describe("PageTray", () => {
 
       expect(document.activeElement).toBe(button);
     }
+  });
+
+  it("renders a shell-supplied entry list in order and reports clicked ids", async () => {
+    const user = userEvent.setup();
+    const onOpen = vi.fn();
+    const customEntries: readonly PageTrayEntry[] = [
+      { pageId: "terminal", icon: "refresh", key: "page.frame.tray.terminal" },
+      { pageId: "topics", icon: "link", key: "page.topic.title" },
+      { pageId: "dream", icon: "clock", key: "page.dream.title" },
+    ];
+
+    render(
+      <LocaleProvider locale="en">
+        <PageTray entries={customEntries} onOpen={onOpen} />
+      </LocaleProvider>,
+    );
+
+    const buttons = entries();
+
+    expect(buttons.map((entry) => entry.getAttribute("data-page-id"))).toEqual([
+      "terminal",
+      "topics",
+      "dream",
+    ]);
+
+    await user.click(screen.getByRole("button", { name: t("page.topic.title") }));
+    await user.click(screen.getByRole("button", { name: t("page.dream.title") }));
+
+    expect(onOpen.mock.calls).toEqual([["topics"], ["dream"]]);
   });
 });

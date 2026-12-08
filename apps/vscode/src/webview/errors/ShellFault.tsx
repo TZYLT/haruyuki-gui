@@ -31,6 +31,7 @@ import { useState, type ReactElement } from "react";
 
 import { Button, ErrorState, useT } from "@haruyuki/ui";
 
+import "./ShellFault.css";
 import { toShellFault, type FaultInput, type ShellFaultAction } from "./model.js";
 
 /** Props of {@link ShellFault}. */

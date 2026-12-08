@@ -35,7 +35,7 @@
 
 import { useMemo, type ReactElement } from "react";
 
-import { SchedulePageBody } from "@haruyuki/ui";
+import { SchedulePageBody, useT } from "@haruyuki/ui";
 import type { PageDefinition, PageProps } from "@haruyuki/ui";
 
 import { webviewApi } from "./bridge.js";
@@ -68,6 +68,7 @@ export interface SchedulePageContainerProps {
  * @returns the shared body drawing this document's state
  */
 export function SchedulePageContainer({ channel }: SchedulePageContainerProps): ReactElement {
+  const t = useT();
   const live = useMemo<SchedulePageChannel>(
     () => channel ?? createWebviewSchedulePageChannel(),
     [channel],
@@ -87,7 +88,7 @@ export function SchedulePageContainer({ channel }: SchedulePageContainerProps): 
 
   const { actions, generation } = useSchedulePageActions(live, connected);
 
-  return <SchedulePageBody key={generation} actions={actions} autoLoad={connected} />;
+  return <SchedulePageBody key={generation} actions={actions} autoLoad={connected} t={t} />;
 }
 
 /**

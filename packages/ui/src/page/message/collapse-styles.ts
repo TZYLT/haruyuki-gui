@@ -58,6 +58,17 @@ export const COLLAPSE_CSS = `
   overflow-wrap: anywhere;
 }
 
+@keyframes hz-collapse-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 /* The cut. Selected by state rather than by a second class so the markup has one
    place that says which state it is in, and a missing state leaves the body
    drawn as plain prose rather than unstyled. */
@@ -66,16 +77,21 @@ export const COLLAPSE_CSS = `
   border-block-end: 1px solid var(--ui-color-neutral-3);
 }
 
-/* A real control, so it is a button with no chrome of its own: the accent colour
-   and the pointer are the only signals that it is interactive. */
+.hz-message-collapse[data-state="expanded"] .hz-message-collapse__body {
+  animation: hz-collapse-reveal var(--ui-motion-duration-2) var(--ui-motion-easing-3);
+}
+
+/* A real control, so it is a button with no chrome of its own: the accent colour,
+   hover surface, and pointer are the signals that it is interactive. */
 .hz-message-collapse__toggle {
   display: inline-flex;
   align-items: baseline;
   align-self: flex-start;
   gap: var(--ui-space-2);
   margin: var(--ui-space-0);
-  padding: var(--ui-space-0);
+  padding: var(--ui-space-1) var(--ui-space-2);
   border: none;
+  border-radius: var(--ui-radius-2);
   background: transparent;
   color: var(--ui-color-accent-1);
   font-family: var(--ui-font-family-body);
@@ -83,6 +99,14 @@ export const COLLAPSE_CSS = `
   font-weight: var(--ui-font-weight-2);
   line-height: var(--ui-font-lineHeight-2);
   cursor: pointer;
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-message-collapse__toggle:hover {
+  background-color: var(--ui-color-surface-hover);
+  color: var(--ui-color-accent-2);
 }
 
 /* How much is hidden, in the secondary tone. It is part of the control because

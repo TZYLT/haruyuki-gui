@@ -33,6 +33,7 @@ import type { Block } from "@haruyuki/protocol";
 import {
   FONT_SCALES,
   THEME_COMBINATIONS,
+  THEME_PRESETS,
   createTerminalRouter,
   readFontScale,
   readTheme,
@@ -44,6 +45,7 @@ import {
   type TermOutputBody,
   type TerminalNotice,
   type ThemeAttrs,
+  type ThemePreset,
 } from "@haruyuki/ui";
 
 import {
@@ -88,6 +90,8 @@ export interface DisplayPrefsMessage {
   readonly theme?: ThemeAttrs;
   /** The stored density, when one was stored and is usable. */
   readonly fontScale?: FontScale;
+  /** The stored tone preset, when one was stored and is usable. */
+  readonly themePreset?: ThemePreset;
   /** The stored formula switch, when this build has a store for it. */
   readonly renderMath?: RenderMathMessage;
 }
@@ -106,6 +110,8 @@ export interface DisplayPrefsChangeMessage {
   readonly theme: ThemeAttrs;
   /** The density the user is looking at. */
   readonly fontScale: FontScale;
+  /** The tone preset the user is looking at, when chosen or stored. */
+  readonly themePreset?: ThemePreset;
   /** The formula switch the user just moved, when this change is about it. */
   readonly renderMath?: boolean;
 }
@@ -135,6 +141,18 @@ function narrowTheme(value: unknown): ThemeAttrs | null {
 function narrowFontScale(value: unknown): FontScale | null {
   for (const scale of FONT_SCALES) {
     if (scale === value) return scale;
+  }
+
+  return null;
+}
+
+/**
+ * @param value one untrusted tone preset
+ * @returns the preset, or `null` when it is not one of the declared presets
+ */
+function narrowThemePreset(value: unknown): ThemePreset | null {
+  for (const preset of THEME_PRESETS) {
+    if (preset === value) return preset;
   }
 
   return null;
@@ -186,15 +204,20 @@ export function readDisplayPrefs(raw: unknown): DisplayPrefsMessage | null {
   const theme = record["theme"] === undefined ? undefined : narrowTheme(record["theme"]);
   const fontScale =
     record["fontScale"] === undefined ? undefined : narrowFontScale(record["fontScale"]);
+  const themePreset =
+    record["themePreset"] === undefined ? undefined : narrowThemePreset(record["themePreset"]);
   const renderMath =
     record["renderMath"] === undefined ? undefined : narrowRenderMath(record["renderMath"]);
 
-  if (theme === null || fontScale === null || renderMath === null) return null;
+  if (theme === null || fontScale === null || themePreset === null || renderMath === null) {
+    return null;
+  }
 
   return {
     kind: "display.prefs",
     ...(theme === undefined ? {} : { theme }),
     ...(fontScale === undefined ? {} : { fontScale }),
+    ...(themePreset === undefined ? {} : { themePreset }),
     ...(renderMath === undefined ? {} : { renderMath }),
   };
 }
@@ -265,7 +288,8 @@ function createDisplayPrefsStore(
     if (
       next.theme.mode === state.theme.mode &&
       next.theme.contrast === state.theme.contrast &&
-      next.fontScale === state.fontScale
+      next.fontScale === state.fontScale &&
+      next.themePreset === state.themePreset
     ) {
       return;
     }
@@ -302,15 +326,23 @@ function createDisplayPrefsStore(
     adopt(published: DisplayPrefsMessage): void {
       // An axis the host did not name stays where it is: it was never stored,
       // and the document is still following the editor for it.
+      const themePreset = published.themePreset ?? state.themePreset;
+
       show({
         theme: published.theme ?? state.theme,
         fontScale: published.fontScale ?? state.fontScale,
+        ...(themePreset === undefined ? {} : { themePreset }),
       });
     },
 
     choose(next: DisplayPrefs): void {
       show(next);
-      post({ kind: "display.prefs.set", theme: next.theme, fontScale: next.fontScale });
+      post({
+        kind: "display.prefs.set",
+        theme: next.theme,
+        fontScale: next.fontScale,
+        ...(next.themePreset === undefined ? {} : { themePreset: next.themePreset }),
+      });
     },
   };
 }

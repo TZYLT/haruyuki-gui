@@ -378,7 +378,11 @@ export function SettingsLayout({
             </h1>
             {subject === null ? null : <p className="hz-settings-layout__subject">{subject}</p>}
           </header>
-          <div data-testid={`settings-route-${active}`}>
+          <div
+            key={active}
+            className="hz-settings-layout__route"
+            data-testid={`settings-route-${active}`}
+          >
             {pages[active] ?? (
               <p className="hz-settings-layout__empty">{t("page.settings.desktop.noScope")}</p>
             )}

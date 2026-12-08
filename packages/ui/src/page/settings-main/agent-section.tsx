@@ -34,6 +34,7 @@ import { Button } from "../../components/Button.js";
 import { EmptyState } from "../../components/EmptyState.js";
 import { ErrorState } from "../../components/ErrorState.js";
 import { useT } from "../../i18n/index.js";
+import { Icon } from "../../icons/index.js";
 
 import { AGENT_PERSONALITIES } from "./contract.js";
 import type { AgentRow, ModelEntry, SettingsMainActions, SettingsMainCopy } from "./contract.js";
@@ -307,7 +308,10 @@ export function AgentSection({
         {openButton(continueAgentId({ ...draft, createdAgent: null }))}
       </div>
       <details className="hz-settings-layout__create-agent">
-        <summary>{copy.createAgent}</summary>
+        <summary>
+          <Icon name="chevronDown" className="hz-settings-disclosure-chevron" />
+          {copy.createAgent}
+        </summary>
         {modelChoice}
         {personalityFields}
         <div className="hz-settings-main__controls">

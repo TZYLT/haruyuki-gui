@@ -86,6 +86,7 @@ export {
   type SettingsPageCopyPack,
 } from "./copy.js";
 export { SETTINGS_PAGE_STYLE_ELEMENT_ID, ensureSettingsPageStyles } from "./styles.js";
+export { DisplaySettingsSection } from "./display-section.js";
 export { AutostartSection, type AutostartSectionProps } from "./autostart-section.js";
 export {
   MCP_SERVERS_SECTION_LAYER,

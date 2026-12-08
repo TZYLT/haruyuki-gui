@@ -248,9 +248,7 @@ describe("the composition root's native-setting binding", () => {
     // decides once that the editor seam exists.
     const link = source("../controller-panel-link.ts");
 
-    expect(link).toContain(
-      "return createSettingsLink(options.settingsDeps, concrete, options.editor);",
-    );
+    expect(link).toContain("createSettingsLink(options.settingsDeps, concrete, options.editor)");
   });
 
   it("validates the key before building the editor command", () => {

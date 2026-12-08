@@ -592,8 +592,10 @@ export const MARKDOWN_CSS = `
 }
 
 .hz-message-md__quote {
+  margin-inline: var(--ui-space-0);
   padding-inline-start: var(--ui-space-4);
   border-inline-start: 1px solid var(--ui-color-neutral-3);
+  background-color: transparent;
   color: var(--ui-color-neutral-2);
 }
 
@@ -615,6 +617,7 @@ export const MARKDOWN_CSS = `
   padding-inline: var(--ui-space-1);
   border-radius: var(--ui-radius-1);
   background-color: var(--ui-color-surface-2);
+  color: var(--ui-color-neutral-1);
   font-family: var(--ui-font-family-code);
   font-size: var(--ui-font-size-2);
   white-space: pre-wrap;
@@ -635,6 +638,7 @@ export const MARKDOWN_CSS = `
 }
 
 .hz-message-md__rule {
+  height: 0;
   border: none;
   border-block-start: 1px solid var(--ui-color-neutral-3);
 }

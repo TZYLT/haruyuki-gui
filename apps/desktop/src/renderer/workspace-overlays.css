@@ -18,6 +18,7 @@
   justify-content: center;
   padding: var(--ui-space-6);
   background: var(--ui-color-scrim);
+  transition: opacity var(--ui-motion-duration-2) var(--ui-motion-easing-1);
 }
 
 .hz-workspace-overlay__dialog {
@@ -28,11 +29,14 @@
   inline-size: min(640px, 100%);
   max-block-size: 100%;
   padding: var(--ui-space-6);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-3);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-4);
   background: var(--ui-color-surface-1);
   color: var(--ui-color-neutral-1);
   box-shadow: 0 12px 32px var(--ui-color-shadow);
+  transition:
+    opacity var(--ui-motion-duration-2) var(--ui-motion-easing-3),
+    transform var(--ui-motion-duration-2) var(--ui-motion-easing-3);
 }
 
 /* The dialog is focused only when it has no control to focus; the ring tells a
@@ -70,17 +74,18 @@
   block-size: var(--ui-space-8);
   padding: 0;
   border: 1px solid transparent;
-  border-radius: var(--ui-radius-1);
+  border-radius: var(--ui-radius-2);
   background: transparent;
   color: inherit;
   font: inherit;
   font-size: var(--ui-font-size-4);
   line-height: 1;
   cursor: pointer;
+  transition: background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
 .hz-workspace-overlay__close:hover {
-  background: var(--ui-color-surface-3);
+  background: var(--ui-color-surface-hover);
 }
 
 .hz-workspace-overlay__close:focus-visible {
@@ -126,17 +131,20 @@
   box-sizing: border-box;
   min-block-size: var(--ui-space-9);
   padding: var(--ui-space-2) var(--ui-space-6);
-  border: 1px solid var(--ui-color-neutral-3);
+  border: 1px solid var(--ui-color-border-subtle);
   border-radius: var(--ui-radius-2);
   background: var(--ui-color-surface-2);
   color: var(--ui-color-neutral-1);
   font: inherit;
   font-size: var(--ui-font-size-3);
   cursor: pointer;
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    border-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
 .hz-workspace-overlay__button:hover {
-  background: var(--ui-color-surface-3);
+  background: var(--ui-color-surface-hover);
 }
 
 .hz-workspace-overlay__button:focus-visible {
@@ -177,8 +185,9 @@
   justify-content: space-between;
   gap: var(--ui-space-4);
   padding: var(--ui-space-3) var(--ui-space-4);
-  border-radius: var(--ui-radius-1);
+  border-radius: var(--ui-radius-2);
   cursor: pointer;
+  transition: background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
 .hz-workspace-overlay__command[aria-selected="true"] {
@@ -216,9 +225,15 @@
   width: 100%;
   padding: var(--ui-space-2);
   margin-block-end: var(--ui-space-2);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-1);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-2);
   background: var(--ui-color-surface-1);
   color: inherit;
   font: inherit;
+  transition: border-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-workspace-overlay__command-search:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: -1px;
 }

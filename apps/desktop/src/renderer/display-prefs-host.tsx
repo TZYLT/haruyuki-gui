@@ -27,28 +27,25 @@
  * reads the boot URL and mounts diagnostics, none of which a preference test needs.
  */
 
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type ReactElement,
-  type ReactNode,
-} from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
 
 import {
   applyFontScale,
   applyTheme,
+  applyThemePreset,
+  DEFAULT_THEME_PRESET,
   DisplayPrefsProvider,
   type DisplayPrefs,
   type FontScale,
   type ThemeAttrs,
+  type ThemePreset,
 } from "@haruyuki/ui";
 
 import {
   BRIDGE_CHANNEL_NAMES,
   asPrefFontScale,
   asPrefTheme,
+  asPrefThemePreset,
   type PrefsSaveRequest,
 } from "../shared/bridge.js";
 
@@ -62,11 +59,16 @@ export interface DisplayPrefsBridge {
   invoke(channel: string, ...args: unknown[]): Promise<unknown>;
 }
 
+/** Internal resolved display preferences with tone preset defaulted. */
+interface ResolvedDisplayPrefs extends DisplayPrefs {
+  readonly themePreset: ThemePreset;
+}
+
 /** Props of {@link DisplayPrefsHost}. */
 export interface DisplayPrefsHostProps {
   /** The preload's bridge, or `null` when it did not load. */
   readonly bridge: DisplayPrefsBridge | null;
-  /** The pair the boot URL resolved: the platform's or the stored one. */
+  /** The values the boot URL resolved: the platform's or the stored one. */
   readonly initial: DisplayPrefs;
   /** The subtree that may read and change the preferences. */
   readonly children: ReactNode;
@@ -77,33 +79,43 @@ interface StoredReply {
   readonly ok?: unknown;
   readonly fontScale?: unknown;
   readonly theme?: unknown;
+  readonly themePreset?: unknown;
+}
+
+function resolveInitial(initial: DisplayPrefs): ResolvedDisplayPrefs {
+  return {
+    theme: initial.theme,
+    fontScale: initial.fontScale,
+    themePreset: initial.themePreset ?? DEFAULT_THEME_PRESET,
+  };
 }
 
 /**
- * Apply a pair to the document.
+ * Apply the display preferences to the document.
  *
- * Both axes are written even when only one changed: `applyTheme` and
- * `applyFontScale` each write their own attributes, and skipping the one that did
- * not change would need a second place that remembers what the document holds.
+ * All axes are written even when only one changed: `applyTheme`, `applyThemePreset`,
+ * and `applyFontScale` each write their own attributes, and skipping the ones that
+ * did not change would need a second place that remembers what the document holds.
  *
- * @param prefs the pair to paint
+ * @param prefs the preferences to paint
  */
-function applyPrefs(prefs: DisplayPrefs): void {
+function applyPrefs(prefs: ResolvedDisplayPrefs): void {
   applyTheme(prefs.theme);
+  applyThemePreset(prefs.themePreset);
   applyFontScale(prefs.fontScale);
 }
 
 /**
- * The pair a preferences read implies, or `null` when it implies nothing new.
+ * The preferences a read implies, or `null` when it implies nothing new.
  *
- * A reply that names one axis only keeps the other where it is: the reply reports
- * what is stored, and a field nobody stored is not a request to reset it.
+ * A reply that names a subset of axes keeps the others where they are: the reply
+ * reports what is stored, and a field nobody stored is not a request to reset it.
  *
- * @param current the pair in hand
+ * @param current the preferences in hand
  * @param reply the channel's answer, untrusted
- * @returns the pair to apply, or `null` when the answer changes nothing
+ * @returns the preferences to apply, or `null` when the answer changes nothing
  */
-function readStored(current: DisplayPrefs, reply: unknown): DisplayPrefs | null {
+function readStored(current: ResolvedDisplayPrefs, reply: unknown): ResolvedDisplayPrefs | null {
   if (typeof reply !== "object" || reply === null) return null;
 
   const stored = reply as StoredReply;
@@ -112,22 +124,24 @@ function readStored(current: DisplayPrefs, reply: unknown): DisplayPrefs | null 
 
   const theme: ThemeAttrs = asPrefTheme(stored.theme) ?? current.theme;
   const fontScale: FontScale = asPrefFontScale(stored.fontScale) ?? current.fontScale;
+  const themePreset: ThemePreset = asPrefThemePreset(stored.themePreset) ?? current.themePreset;
 
   if (
     theme.mode === current.theme.mode &&
     theme.contrast === current.theme.contrast &&
-    fontScale === current.fontScale
+    fontScale === current.fontScale &&
+    themePreset === current.themePreset
   ) {
     return null;
   }
 
-  return { theme, fontScale };
+  return { theme, fontScale, themePreset };
 }
 
 /**
  * Provide, apply and persist the display preferences.
  *
- * @param props the bridge, the boot pair and the subtree
+ * @param props the bridge, the boot values and the subtree
  * @returns the provider element
  */
 export function DisplayPrefsHost({
@@ -135,28 +149,29 @@ export function DisplayPrefsHost({
   initial,
   children,
 }: DisplayPrefsHostProps): ReactElement {
-  const [prefs, setPrefs] = useState<DisplayPrefs>(initial);
+  const [prefs, setPrefs] = useState<ResolvedDisplayPrefs>(() => resolveInitial(initial));
 
   // A ref as well as the state, because the click handler and the channel reply
-  // both have to read the *latest* pair: a saved state read through a closure would
-  // be one render behind a burst of clicks and would write the older pair last.
-  const latest = useRef<DisplayPrefs>(initial);
+  // both have to read the *latest* state: a saved state read through a closure would
+  // be one render behind a burst of clicks and would write the older values last.
+  const latest = useRef<ResolvedDisplayPrefs>(resolveInitial(initial));
 
-  /** Paint a pair and make it the one the next change starts from. */
-  const show = useCallback((next: DisplayPrefs) => {
+  /** Paint a state and make it the one the next change starts from. */
+  const show = useCallback((next: ResolvedDisplayPrefs) => {
     latest.current = next;
     setPrefs(next);
     applyPrefs(next);
   }, []);
 
-  /** Send one pair to the main process; a failure is logged, never thrown. */
+  /** Send the full display state to the main process; a failure is logged, never thrown. */
   const persist = useCallback(
-    (next: DisplayPrefs) => {
+    (next: ResolvedDisplayPrefs) => {
       if (bridge === null) return;
 
       const request: PrefsSaveRequest = {
         fontScale: next.fontScale,
         theme: { mode: next.theme.mode, contrast: next.theme.contrast },
+        themePreset: next.themePreset,
       };
 
       void bridge
@@ -178,8 +193,13 @@ export function DisplayPrefsHost({
   /** What a page's setter ends in: applied now, remembered afterwards. */
   const onChange = useCallback(
     (next: DisplayPrefs) => {
-      show(next);
-      persist(next);
+      const resolved: ResolvedDisplayPrefs = {
+        theme: next.theme,
+        fontScale: next.fontScale,
+        themePreset: next.themePreset ?? latest.current.themePreset,
+      };
+      show(resolved);
+      persist(resolved);
     },
     [persist, show],
   );
@@ -211,7 +231,12 @@ export function DisplayPrefsHost({
   }, [bridge, show]);
 
   return (
-    <DisplayPrefsProvider theme={prefs.theme} fontScale={prefs.fontScale} onChange={onChange}>
+    <DisplayPrefsProvider
+      theme={prefs.theme}
+      fontScale={prefs.fontScale}
+      themePreset={prefs.themePreset}
+      onChange={onChange}
+    >
       {children}
     </DisplayPrefsProvider>
   );

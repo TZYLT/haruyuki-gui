@@ -79,7 +79,19 @@ export const STATIC_SLOTS = ["--ui-color-static-1", "--ui-color-static-2"] as co
  * only in the palette" rule had an exception nobody had written down. Keeping
  * them here also lets a host map them to its own surface elevation.
  */
-export const OVERLAY_SLOTS = ["--ui-color-scrim", "--ui-color-shadow"] as const;
+export const OVERLAY_SLOTS = [
+  "--ui-color-scrim",
+  "--ui-color-shadow",
+  "--ui-color-shadow-subtle",
+] as const;
+
+/**
+ * Chrome surface and subtle divider slots.
+ *
+ * - `surface-hover`: subtle hover fill on list rows, tabs, and ghost buttons
+ * - `border-subtle`: hairline divider and resting card border
+ */
+export const CHROME_SLOTS = ["--ui-color-surface-hover", "--ui-color-border-subtle"] as const;
 
 /** Accent steps. 1 is the base, 2 the hover fill, 3 the subtle background. */
 export const ACCENT_SLOTS = [
@@ -108,6 +120,7 @@ export const COLOR_SLOTS: readonly string[] = [
   ...ACCENT_SLOTS,
   ...STATUS_SLOTS,
   ...OVERLAY_SLOTS,
+  ...CHROME_SLOTS,
 ];
 
 /**
@@ -184,8 +197,13 @@ export const FONT_LETTER_SPACING_SLOTS: readonly string[] = [
   "--ui-font-letterSpacing-2",
 ];
 
-/** Three radii: inline, control, container. */
-export const RADIUS_SLOTS: readonly string[] = ["--ui-radius-1", "--ui-radius-2", "--ui-radius-3"];
+/** Four radii: inline, control, container, floating card. */
+export const RADIUS_SLOTS: readonly string[] = [
+  "--ui-radius-1",
+  "--ui-radius-2",
+  "--ui-radius-3",
+  "--ui-radius-4",
+];
 
 /** Stacking order. The only place a z-index may come from. */
 export const Z_SLOTS: readonly string[] = [
@@ -195,13 +213,14 @@ export const Z_SLOTS: readonly string[] = [
   "--ui-z-toast",
   "--ui-z-tooltip",
 ];
-/** Three durations and two easings. */
+/** Three durations and three easings. */
 export const MOTION_SLOTS: readonly string[] = [
   "--ui-motion-duration-1",
   "--ui-motion-duration-2",
   "--ui-motion-duration-3",
   "--ui-motion-easing-1",
   "--ui-motion-easing-2",
+  "--ui-motion-easing-3",
 ];
 
 /** Code block surface, consumed by the rendering item. */
@@ -273,6 +292,7 @@ export type TokenName =
   | (typeof ACCENT_SLOTS)[number]
   | (typeof STATUS_SLOTS)[number]
   | (typeof OVERLAY_SLOTS)[number]
+  | (typeof CHROME_SLOTS)[number]
   | (typeof SPACE_SLOTS)[number]
   | (typeof FONT_FAMILY_SLOTS)[number]
   | (typeof FONT_SIZE_SLOTS)[number]
@@ -393,3 +413,21 @@ export const FONT_SCALE_ATTRIBUTE = "data-font-scale";
  * than a coincidence about today's base values.
  */
 export const DEFAULT_FONT_SCALE: FontScale = "m";
+
+/**
+ * Orthogonal colour tone presets layered on top of mode and contrast.
+ *
+ * - `neutral`: crisp default productivity palette
+ * - `warm`: warm paper light / warm charcoal dark
+ * - `snow`: cool snow gray light / ice-slate dark
+ */
+export type ThemePreset = "neutral" | "warm" | "snow";
+
+/** Preset list in display order. */
+export const THEME_PRESETS = ["neutral", "warm", "snow"] as const satisfies readonly ThemePreset[];
+
+/** The attribute that selects a tone preset on `:root`. */
+export const THEME_PRESET_ATTRIBUTE = "data-theme-preset";
+
+/** The preset a document uses when no attribute is set. */
+export const DEFAULT_THEME_PRESET: ThemePreset = "neutral";

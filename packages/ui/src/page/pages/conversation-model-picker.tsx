@@ -266,11 +266,15 @@ export function ConversationModelPicker({ model, legacy, locked, request }: Prop
           showPicker();
         }}
       >
-        <span>{currentLabel ?? t("page.conversation.model.title")}</span>
+        <span className="hz-conversation-model__name">
+          {currentLabel ?? t("page.conversation.model.title")}
+        </span>
         {current?.effort === null || current?.effort === undefined ? null : (
-          <span>{effortName(current.effort)}</span>
+          <span className="hz-conversation-model__effort">{effortName(current.effort)}</span>
         )}
-        <span aria-hidden="true">▾</span>
+        <span className="hz-conversation-model__chevron" aria-hidden="true">
+          ▾
+        </span>
       </button>
       {open ? (
         <div

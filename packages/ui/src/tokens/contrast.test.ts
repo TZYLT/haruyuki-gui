@@ -21,6 +21,8 @@ import {
   SCALE_TOKENS,
   THEMES,
   THEME_COMBINATIONS,
+  THEME_PRESETS,
+  THEME_PRESET_TOKENS,
   contrastRatio,
   isHexColor,
   parseHex,
@@ -498,7 +500,11 @@ describe("palette contrast", () => {
     // *by definition* -- a scrim that is opaque is a black rectangle, and a
     // shadow that is opaque is a drop of paint. Every other colour slot has to
     // be an opaque hex so the contrast maths can measure it at all.
-    const TRANSLUCENT = new Set(["--ui-color-scrim", "--ui-color-shadow"]);
+    const TRANSLUCENT = new Set([
+      "--ui-color-scrim",
+      "--ui-color-shadow",
+      "--ui-color-shadow-subtle",
+    ]);
 
     for (const attrs of THEME_COMBINATIONS) {
       const tokens = paletteOf(themeKey(attrs));
@@ -525,6 +531,49 @@ describe("palette contrast", () => {
 
         expect(isHexColor(value), `${name} in ${themeKey(attrs)} is ${value}`).toBe(true);
         expect(value.length, `${name} must be opaque`).not.toBe(9);
+      }
+    }
+  });
+
+  it("keeps every tone preset combination above all WCAG AA contrast thresholds", () => {
+    for (const preset of THEME_PRESETS) {
+      for (const attrs of THEME_COMBINATIONS) {
+        const key = themeKey(attrs);
+        const merged: Record<string, string> = { ...paletteOf(key) };
+        const overrides = THEME_PRESET_TOKENS[preset][key];
+
+        if (overrides !== undefined) {
+          for (const [slot, value] of Object.entries(overrides)) {
+            if (value !== undefined) merged[slot] = value;
+          }
+        }
+
+        for (const scale of FONT_SCALES) {
+          for (const pair of TEXT_PAIRS) {
+            const minimum = thresholdFor(pair, scale);
+            const ratio = contrastRatio(
+              merged[pair.foreground] as string,
+              merged[pair.background] as string,
+            );
+
+            expect(
+              ratio,
+              `${preset}:${key}/${scale} ${pair.foreground} on ${pair.background}`,
+            ).toBeGreaterThanOrEqual(minimum);
+          }
+
+          for (const pair of NON_TEXT_PAIRS) {
+            const ratio = contrastRatio(
+              merged[pair.foreground] as string,
+              merged[pair.background] as string,
+            );
+
+            expect(
+              ratio,
+              `${preset}:${key}/${scale} ${pair.foreground} on ${pair.background}`,
+            ).toBeGreaterThanOrEqual(MIN_RATIO_LARGE_TEXT_OR_ICON);
+          }
+        }
       }
     }
   });

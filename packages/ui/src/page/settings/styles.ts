@@ -65,7 +65,7 @@ export const SETTINGS_PAGE_CSS = `
 .hz-settings-page__section {
   box-sizing: border-box;
   padding: var(--ui-space-6);
-  border-top: 1px solid var(--ui-color-neutral-3);
+  border-top: 1px solid var(--ui-color-border-subtle);
 }
 
 /* The container exists so the layout can query the space it is drawn in: a dock
@@ -80,7 +80,7 @@ export const SETTINGS_PAGE_CSS = `
 
 .hz-settings-layout {
   display: grid;
-  grid-template-columns: minmax(8rem, 11rem) minmax(0, 1fr);
+  grid-template-columns: minmax(9.5rem, 12.5rem) minmax(0, 1fr);
   height: 100%;
   min-height: 0;
   color: var(--ui-color-neutral-1);
@@ -90,47 +90,89 @@ export const SETTINGS_PAGE_CSS = `
 .hz-settings-layout__nav {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--ui-space-4);
   overflow: auto;
-  padding: 18px 10px;
-  border-inline-end: 1px solid var(--ui-color-neutral-3);
+  padding: var(--ui-space-5) var(--ui-space-3);
+  border-inline-end: 1px solid var(--ui-color-border-subtle);
   background: var(--ui-color-surface-2);
 }
 
-.hz-settings-layout__nav-title,
-.hz-settings-layout__nav h2 {
+.hz-settings-layout__nav-title {
   display: block;
-  margin: 0 8px 4px;
+  margin: var(--ui-space-0) var(--ui-space-3) var(--ui-space-1);
+  padding-bottom: var(--ui-space-2);
+  border-bottom: 1px solid var(--ui-color-border-subtle);
+  font-size: var(--ui-font-size-4);
+  font-weight: var(--ui-font-weight-3);
+  letter-spacing: var(--ui-font-letterSpacing-1);
+  color: var(--ui-color-neutral-1);
 }
 
-.hz-settings-layout__nav h2,
+.hz-settings-layout__nav section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-1);
+}
+
+.hz-settings-layout__nav section + section {
+  padding-top: var(--ui-space-4);
+  border-top: 1px solid var(--ui-color-border-subtle);
+}
+
+.hz-settings-layout__nav h2 {
+  display: block;
+  margin: var(--ui-space-0) var(--ui-space-3) var(--ui-space-1);
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-1);
+  font-weight: var(--ui-font-weight-2);
+  letter-spacing: 0.06em;
+  opacity: 0.78;
+  text-transform: uppercase;
+}
+
 .hz-settings-layout__path {
   color: var(--ui-color-neutral-2);
   font-size: var(--ui-font-size-1);
-  font-weight: 600;
+  font-weight: var(--ui-font-weight-2);
 }
 
 .hz-settings-layout__nav button {
   display: block;
   width: 100%;
-  padding: 7px 8px;
+  padding: var(--ui-space-2) var(--ui-space-3);
   border: 1px solid transparent;
-  border-radius: var(--ui-radius-1);
-  color: inherit;
+  border-radius: var(--ui-radius-2);
+  color: var(--ui-color-neutral-1);
   background: transparent;
-  font: inherit;
+  font-family: inherit;
+  font-size: var(--ui-font-size-2);
+  font-weight: var(--ui-font-weight-2);
+  line-height: var(--ui-font-lineHeight-2);
   text-align: start;
   cursor: pointer;
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    transform var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
-.hz-settings-layout__nav button:hover,
-.hz-settings-layout__nav button[aria-current="page"] {
-  background: var(--ui-color-surface-3);
+.hz-settings-segmented__option:active {
+  transform: scale(0.98);
+}
+
+.hz-settings-layout__nav button:hover {
+  background: var(--ui-color-surface-hover);
+}
+
+.hz-settings-layout__nav button:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: 2px;
 }
 
 .hz-settings-layout__nav button[aria-current="page"] {
-  border-inline-start-color: var(--ui-color-accent-1);
-  font-weight: 600;
+  background: var(--ui-color-accent-3);
+  color: var(--ui-color-accent-1);
+  font-weight: var(--ui-font-weight-3);
 }
 
 .hz-settings-layout__scroll {
@@ -142,18 +184,27 @@ export const SETTINGS_PAGE_CSS = `
 .hz-settings-layout__content {
   max-width: 50rem;
   margin-inline: auto;
-  padding: 22px clamp(14px, 3cqi, 32px) 32px;
+  padding: var(--ui-space-6) clamp(14px, 3cqi, 32px) var(--ui-space-9);
+}
+
+.hz-settings-layout__content > header {
+  padding-bottom: var(--ui-space-4);
+  margin-bottom: var(--ui-space-5);
+  border-bottom: 1px solid var(--ui-color-border-subtle);
 }
 
 .hz-settings-layout__path {
   display: flex;
-  gap: 8px;
+  gap: var(--ui-space-2);
   align-items: center;
 }
 
 .hz-settings-layout__content h1 {
-  margin: 5px 0 16px;
+  margin: var(--ui-space-1) var(--ui-space-0) var(--ui-space-0);
   font-size: var(--ui-font-size-5);
+  font-weight: var(--ui-font-weight-3);
+  line-height: var(--ui-font-lineHeight-1);
+  letter-spacing: var(--ui-font-letterSpacing-1);
 }
 
 .hz-settings-layout__content h1:focus {
@@ -162,9 +213,25 @@ export const SETTINGS_PAGE_CSS = `
 }
 
 .hz-settings-layout__subject {
-  margin: -8px 0 16px;
+  margin: var(--ui-space-1) var(--ui-space-0) var(--ui-space-0);
   color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-2);
   overflow-wrap: anywhere;
+}
+
+@keyframes hz-settings-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--ui-space-1));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hz-settings-layout__route {
+  animation: hz-settings-enter var(--ui-motion-duration-2) var(--ui-motion-easing-3) both;
 }
 
 .hz-settings-layout__empty {
@@ -186,38 +253,200 @@ export const SETTINGS_PAGE_CSS = `
 
 .hz-settings-layout__provider-picker,
 .hz-settings-layout__create-agent {
-  margin-block: 12px;
+  margin-block: var(--ui-space-3);
+  padding-top: var(--ui-space-3);
+  border-top: 1px solid var(--ui-color-border-subtle);
 }
 
 .hz-settings-layout__provider-picker summary,
 .hz-settings-layout__create-agent summary {
-  padding-block: 7px;
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  list-style: none;
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-2);
+  background: var(--ui-color-surface-1);
+  color: var(--ui-color-neutral-1);
+  font-size: var(--ui-font-size-2);
+  font-weight: var(--ui-font-weight-2);
+  line-height: var(--ui-font-lineHeight-2);
   cursor: pointer;
+  transition: background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-settings-layout__provider-picker summary::-webkit-details-marker,
+.hz-settings-layout__create-agent summary::-webkit-details-marker {
+  display: none;
+}
+
+.hz-settings-layout__provider-picker summary:hover,
+.hz-settings-layout__create-agent summary:hover {
+  background: var(--ui-color-surface-hover);
+}
+
+.hz-settings-layout__provider-picker summary:focus-visible,
+.hz-settings-layout__create-agent summary:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: 2px;
+}
+
+.hz-settings-disclosure-chevron {
+  color: var(--ui-color-neutral-2);
+  transform: rotate(-90deg);
+  transition: transform var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+details[open] > summary .hz-settings-disclosure-chevron {
+  color: var(--ui-color-neutral-1);
+  transform: rotate(0deg);
+}
+
+.hz-settings-layout__provider-picker[open] > :not(summary),
+.hz-settings-layout__create-agent[open] > :not(summary) {
+  animation: hz-settings-enter var(--ui-motion-duration-2) var(--ui-motion-easing-3) both;
 }
 
 .hz-settings-layout__provider-picker label:has(input[type="search"]),
 .hz-settings-layout__select {
   display: grid;
   max-width: 32rem;
-  gap: 5px;
-  margin-block: 8px;
+  gap: var(--ui-space-2);
+  margin-block: var(--ui-space-3);
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-2);
+  font-weight: var(--ui-font-weight-2);
 }
 
 .hz-settings-layout__provider-picker input[type="search"],
 .hz-settings-layout__select select {
   min-width: 0;
-  padding: 6px 8px;
+  padding: var(--ui-space-2) var(--ui-space-3);
   border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-1);
+  border-radius: var(--ui-radius-2);
   background: var(--ui-color-surface-1);
-  color: inherit;
-  font: inherit;
+  color: var(--ui-color-neutral-1);
+  font-family: inherit;
+  font-size: var(--ui-font-size-3);
+  line-height: var(--ui-font-lineHeight-2);
+}
+
+.hz-settings-layout__provider-picker input[type="search"]:focus-visible,
+.hz-settings-layout__select select:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: 2px;
 }
 
 .hz-settings-layout__provider-picker > ul {
   max-height: min(46vh, 24rem);
   overflow: auto;
+}
+
+.hz-settings-display {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-5);
+}
+
+.hz-settings-display__card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ui-space-4);
+  padding: var(--ui-space-5);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
+  background: var(--ui-color-surface-2);
+  box-shadow: 0 1px 2px var(--ui-color-shadow-subtle);
+}
+
+.hz-settings-display__section-title {
+  margin: var(--ui-space-0);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-4);
+  font-weight: var(--ui-font-weight-2);
+  line-height: var(--ui-font-lineHeight-1);
+}
+
+.hz-settings-display__rows {
+  display: flex;
+  flex-direction: column;
+}
+
+.hz-settings-display__row {
+  display: grid;
+  grid-template-columns: minmax(var(--ui-space-0), 9rem) minmax(var(--ui-space-0), 1fr);
+  gap: var(--ui-space-4);
+  align-items: center;
+  min-width: var(--ui-space-0);
+  padding-block: var(--ui-space-3);
+}
+
+.hz-settings-display__row:first-child {
+  padding-top: var(--ui-space-0);
+}
+
+.hz-settings-display__row:last-child {
+  padding-bottom: var(--ui-space-0);
+}
+
+.hz-settings-display__row + .hz-settings-display__row {
+  border-top: 1px solid var(--ui-color-border-subtle);
+}
+
+.hz-settings-display__label {
+  color: var(--ui-color-neutral-2);
+  font-size: var(--ui-font-size-2);
+  font-weight: var(--ui-font-weight-2);
+  line-height: var(--ui-font-lineHeight-2);
+}
+
+.hz-settings-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-self: start;
+  gap: var(--ui-space-1);
+  padding: var(--ui-space-1);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-2);
+  background: var(--ui-color-surface-1);
+}
+
+.hz-settings-segmented__option {
+  padding: var(--ui-space-1) var(--ui-space-3);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-1);
+  background: transparent;
+  color: var(--ui-color-neutral-2);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-2);
+  font-weight: var(--ui-font-weight-2);
+  line-height: var(--ui-font-lineHeight-2);
+  cursor: pointer;
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    transform var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-settings-segmented__option:active {
+  transform: scale(0.98);
+}
+
+.hz-settings-segmented__option:hover {
+  background: var(--ui-color-surface-hover);
+  color: var(--ui-color-neutral-1);
+}
+
+.hz-settings-segmented__option[aria-pressed="true"] {
+  background: var(--ui-color-accent-3);
+  color: var(--ui-color-accent-1);
+  font-weight: var(--ui-font-weight-3);
+}
+
+.hz-settings-segmented__option:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: 2px;
 }
 
 /* A narrow panel cannot afford a navigation column: the two-column grid would
@@ -234,11 +463,11 @@ export const SETTINGS_PAGE_CSS = `
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px 12px;
+    gap: var(--ui-space-1) var(--ui-space-3);
     overflow: visible;
-    padding: 8px 10px;
+    padding: var(--ui-space-2) var(--ui-space-3);
     border-inline-end: 0;
-    border-block-end: 1px solid var(--ui-color-neutral-3);
+    border-block-end: 1px solid var(--ui-color-border-subtle);
   }
 
   /* The page heading and the breadcrumb already name this page and the group;
@@ -249,8 +478,14 @@ export const SETTINGS_PAGE_CSS = `
 
   .hz-settings-layout__nav section {
     display: flex;
+    flex-direction: row;
     flex-wrap: wrap;
-    gap: 4px;
+    gap: var(--ui-space-1);
+  }
+
+  .hz-settings-layout__nav section + section {
+    padding-top: var(--ui-space-0);
+    border-top: 0;
   }
 
   /* The group names stay in the accessibility tree through the section label. */
@@ -265,12 +500,17 @@ export const SETTINGS_PAGE_CSS = `
 
   .hz-settings-layout__nav button {
     width: auto;
-    padding-inline: 8px;
+    padding-inline: var(--ui-space-3);
   }
 
   .hz-settings-layout__content {
     max-width: none;
-    padding: 14px 12px 24px;
+    padding: var(--ui-space-4) var(--ui-space-3) var(--ui-space-7);
+  }
+
+  .hz-settings-display__row {
+    grid-template-columns: minmax(var(--ui-space-0), 1fr);
+    gap: var(--ui-space-2);
   }
 }
 `;

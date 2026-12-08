@@ -30,9 +30,11 @@ import type { LayoutState } from "@haruyuki/protocol";
 import {
   BRIDGE_CHANNEL_NAMES,
   asPrefTheme,
+  asPrefThemePreset,
   isPrefFontScale,
   type PrefFontScale,
   type PrefTheme,
+  type PrefThemePreset,
   type PrefsSaveReply,
   type PrefsStateReply,
 } from "../../shared/bridge.js";
@@ -112,6 +114,10 @@ export interface PrefsChannelLike {
   theme(): PrefTheme | null;
   /** Store a mode and a contrast; the store decides when the file lands. */
   setTheme(value: PrefTheme): void;
+  /** The stored tone preset, or `null` when nothing usable is stored. */
+  themePreset?(): PrefThemePreset | null;
+  /** Store one tone preset; the store decides when the file lands. */
+  setThemePreset?(value: PrefThemePreset): void;
   /**
    * The stored rail visibility for the pair a request names.
    *
@@ -163,6 +169,8 @@ export interface PrefsIpcDeps {
   readonly ipc: IpcMainLike;
   /** `null` while the store is absent: an explicit refusal, not a silent no-op. */
   readonly prefs: PrefsChannelLike | null;
+  /** Notified when display theme or tone preset is saved at runtime. */
+  readonly onThemeChange?: (theme: PrefTheme, themePreset: PrefThemePreset) => void;
 }
 
 /** What the composition root injects. */
@@ -279,13 +287,14 @@ export function registerBridgeIpc(deps: BridgeIpcDeps): () => void {
  * @returns an idempotent disposer; a second call removes nothing
  */
 export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
-  const { ipc, prefs } = deps;
+  const { ipc, prefs, onThemeChange } = deps;
 
   ipc.handle(PREFS_STATE, (_event, request): PrefsStateReply => {
     if (prefs === null) return { ok: false, code: PREFS_UNAVAILABLE };
 
     const fontScale = prefs.fontScale();
     const theme = prefs.theme();
+    const themePreset = prefs.themePreset?.() ?? null;
     const wantsRails =
       typeof request === "object" &&
       request !== null &&
@@ -302,6 +311,7 @@ export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
       ok: true,
       ...(fontScale === null ? {} : { fontScale }),
       ...(theme === null ? {} : { theme }),
+      ...(themePreset === null ? {} : { themePreset }),
       ...(rails === undefined ? {} : { rails }),
       ...(systemReminders === null ? {} : { systemReminders }),
       ...(renderMath === null ? {} : { renderMath }),
@@ -322,6 +332,7 @@ export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
         reminder === null ||
         "fontScale" in request ||
         "theme" in request ||
+        "themePreset" in request ||
         "rails" in request ||
         "renderMath" in request
       ) {
@@ -344,7 +355,13 @@ export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
 
       // The same rule as the branch above: a body that names the display pair or
       // the rails beside the switch is refused, never applied in part.
-      if (math === null || "fontScale" in request || "theme" in request || "rails" in request) {
+      if (
+        math === null ||
+        "fontScale" in request ||
+        "theme" in request ||
+        "themePreset" in request ||
+        "rails" in request
+      ) {
         return { ok: false, code: BAD_PAYLOAD };
       }
 
@@ -361,7 +378,12 @@ export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
 
     if (typeof request === "object" && request !== null && "rails" in request) {
       const rails = readRailVisibility(request.rails);
-      if (rails === null || "fontScale" in request || "theme" in request) {
+      if (
+        rails === null ||
+        "fontScale" in request ||
+        "theme" in request ||
+        "themePreset" in request
+      ) {
         return { ok: false, code: BAD_PAYLOAD };
       }
       if (prefs.setRails === undefined) return { ok: false, code: PREFS_UNAVAILABLE };
@@ -372,14 +394,19 @@ export function registerPrefsIpc(deps: PrefsIpcDeps): () => void {
 
     const fontScale = readFontScale(request);
     const theme = readTheme(request);
+    const hasThemePreset =
+      typeof request === "object" && request !== null && "themePreset" in request;
+    const themePreset = hasThemePreset ? readThemePreset(request) : undefined;
 
-    // Both halves are required. A write that names one axis would leave the other
-    // holding a value from an earlier moment, and the file would then describe a
-    // display state nobody ever saw.
-    if (fontScale === null || theme === null) return { ok: false, code: BAD_PAYLOAD };
+    // Both halves are required; when `themePreset` is supplied it must also be valid.
+    if (fontScale === null || theme === null || themePreset === null) {
+      return { ok: false, code: BAD_PAYLOAD };
+    }
 
     prefs.setFontScale(fontScale);
     prefs.setTheme(theme);
+    if (themePreset !== undefined) prefs.setThemePreset?.(themePreset);
+    onThemeChange?.(theme, themePreset ?? prefs.themePreset?.() ?? "neutral");
 
     return { ok: true };
   });
@@ -423,6 +450,13 @@ function readTheme(request: unknown): PrefTheme | null {
   if (typeof request !== "object" || request === null) return null;
 
   return asPrefTheme((request as Record<string, unknown>)["theme"]);
+}
+
+/** Read the optional tone preset half of a write without trusting its shape. */
+function readThemePreset(request: unknown): PrefThemePreset | null {
+  if (typeof request !== "object" || request === null) return null;
+
+  return asPrefThemePreset((request as Record<string, unknown>)["themePreset"]);
 }
 
 /**

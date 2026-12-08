@@ -381,4 +381,44 @@ describe("registerPrefsIpc", () => {
 
     expect(removed.sort()).toEqual([PREFS_SAVE, PREFS_STATE].sort());
   });
+
+  it("reads, saves, validates and notifies on themePreset", () => {
+    const { ipc, handlers } = createFakeIpc();
+    const setFontScale = vi.fn();
+    const setTheme = vi.fn();
+    const setThemePreset = vi.fn();
+    const onThemeChange = vi.fn();
+
+    registerPrefsIpc({
+      ipc,
+      prefs: {
+        ...emptyStore(),
+        themePreset: () => "warm",
+        setFontScale,
+        setTheme,
+        setThemePreset,
+      },
+      onThemeChange,
+    });
+
+    expect(handlers.get(PREFS_STATE)?.(null)).toEqual({ ok: true, themePreset: "warm" });
+
+    expect(
+      handlers.get(PREFS_SAVE)?.(null, {
+        fontScale: "m",
+        theme: { mode: "dark", contrast: "normal" },
+        themePreset: "snow",
+      }),
+    ).toEqual({ ok: true });
+    expect(setThemePreset).toHaveBeenCalledWith("snow");
+    expect(onThemeChange).toHaveBeenCalledWith({ mode: "dark", contrast: "normal" }, "snow");
+
+    expect(
+      handlers.get(PREFS_SAVE)?.(null, {
+        fontScale: "m",
+        theme: { mode: "dark", contrast: "normal" },
+        themePreset: "invalid",
+      }),
+    ).toEqual({ ok: false, code: BAD_PAYLOAD });
+  });
 });

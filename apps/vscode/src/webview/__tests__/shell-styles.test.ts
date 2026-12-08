@@ -45,7 +45,18 @@ describe("the shell stylesheet", () => {
 
     // A colour here would be a second palette that the theme switch cannot
     // reach: every surface the panel draws comes from the token layer.
-    expect(css).not.toMatch(/(?:^|[ ;])color:/);
-    expect(css).not.toMatch(/background(?:-color)?:/);
+    expect(css).not.toMatch(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\s*\(/);
+    for (const match of css.matchAll(
+      /(?:^|[ ;{])(?:color|background(?:-color)?)\s*:\s*([^;}]+)/g,
+    )) {
+      expect(match[1]?.trim()).toMatch(/^(?:var\(--ui-[A-Za-z0-9-]+\)|inherit|transparent)$/);
+    }
+  });
+
+  it("neutralizes VS Code default element colours for code and blockquote", () => {
+    const css = rules();
+
+    expect(css).toContain("code { color: inherit; background-color: transparent;");
+    expect(css).toContain("blockquote { background-color: transparent;");
   });
 });

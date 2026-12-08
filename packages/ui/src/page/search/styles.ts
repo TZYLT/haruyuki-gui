@@ -45,14 +45,25 @@ export const SEARCH_STYLE_ELEMENT_ID = "haruyuki-ui-page-search";
  * than on the page.
  */
 export const SEARCH_CSS = `
+@keyframes hz-search-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--ui-space-1));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(var(--ui-space-0));
+  }
+}
+
 .hz-search {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-4);
+  gap: var(--ui-space-5);
   box-sizing: border-box;
   min-width: var(--ui-space-0);
   max-width: 100%;
-  padding: var(--ui-space-4) var(--ui-space-6);
+  padding: var(--ui-space-5) var(--ui-space-6);
   color: var(--ui-color-neutral-1);
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-3);
@@ -63,7 +74,7 @@ export const SEARCH_CSS = `
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: var(--ui-space-2);
+  gap: var(--ui-space-3);
   min-width: var(--ui-space-0);
 }
 
@@ -88,6 +99,7 @@ export const SEARCH_CSS = `
   color: var(--ui-color-neutral-2);
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-2);
+  font-weight: var(--ui-font-weight-2);
   line-height: var(--ui-font-lineHeight-2);
 }
 
@@ -104,7 +116,12 @@ export const SEARCH_CSS = `
 /* A widened scope is a warning, not an error: the search is still a search,
    but the reader must be able to see that it now covers every agent. */
 .hz-search__scope[data-all-agents="true"] {
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border: 1px solid var(--ui-color-warning-1);
+  border-radius: var(--ui-radius-2);
+  background-color: var(--ui-color-warning-2);
   color: var(--ui-color-warning-1);
+  font-weight: var(--ui-font-weight-2);
 }
 
 .hz-search__status {
@@ -122,7 +139,8 @@ export const SEARCH_CSS = `
   gap: var(--ui-space-4);
   box-sizing: border-box;
   min-width: var(--ui-space-0);
-  border-radius: var(--ui-radius-2);
+  border-radius: var(--ui-radius-3);
+  animation: hz-search-enter var(--ui-motion-duration-2) var(--ui-motion-easing-1) both;
 }
 
 .hz-search__results:focus-visible {
@@ -134,7 +152,14 @@ export const SEARCH_CSS = `
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-3);
+  box-sizing: border-box;
   min-width: var(--ui-space-0);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
+  background-color: var(--ui-color-surface-2);
+  box-shadow: 0 1px 2px var(--ui-color-shadow-subtle);
+  animation: hz-search-enter var(--ui-motion-duration-2) var(--ui-motion-easing-1) both;
 }
 
 .hz-search__conversation {
@@ -155,7 +180,9 @@ export const SEARCH_CSS = `
 }
 
 .hz-search__heading {
-  font-size: var(--ui-font-size-2);
+  color: var(--ui-color-neutral-1);
+  font-size: var(--ui-font-size-3);
+  letter-spacing: var(--ui-font-letterSpacing-1);
 }
 
 .hz-search__subheading {
@@ -165,7 +192,7 @@ export const SEARCH_CSS = `
 .hz-search__hits {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-3);
+  gap: var(--ui-space-2);
   margin: var(--ui-space-0);
   padding: var(--ui-space-0);
   list-style: none;
@@ -179,9 +206,31 @@ export const SEARCH_CSS = `
   box-sizing: border-box;
   min-width: var(--ui-space-0);
   padding: var(--ui-space-3) var(--ui-space-4);
-  border: 1px solid var(--ui-color-neutral-3);
+  border: 1px solid var(--ui-color-border-subtle);
   border-radius: var(--ui-radius-2);
-  background-color: var(--ui-color-surface-2);
+  background-color: var(--ui-color-surface-1);
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    border-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    transform var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-search__hit[tabindex="0"] {
+  cursor: pointer;
+}
+
+.hz-search__hit[tabindex="0"]:hover {
+  background-color: var(--ui-color-surface-hover);
+  border-color: var(--ui-color-neutral-3);
+}
+
+.hz-search__hit[tabindex="0"]:active {
+  transform: scale(0.99);
+}
+
+.hz-search__hit[tabindex="0"]:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: 2px;
 }
 
 .hz-search__snippet {
@@ -196,17 +245,33 @@ export const SEARCH_CSS = `
 
 .hz-search__time {
   color: var(--ui-color-neutral-2);
-  font-family: var(--ui-font-family-body);
+  font-family: var(--ui-font-family-code);
   font-size: var(--ui-font-size-1);
+  font-variant-numeric: tabular-nums;
   line-height: var(--ui-font-lineHeight-2);
   overflow-wrap: anywhere;
+}
+
+.hz-search__open {
+  align-self: flex-start;
+  color: var(--ui-color-accent-1);
+  font-family: var(--ui-font-family-body);
+  font-size: var(--ui-font-size-1);
+  font-weight: var(--ui-font-weight-2);
+  line-height: var(--ui-font-lineHeight-2);
 }
 
 .hz-search__scope-control {
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-2);
+  box-sizing: border-box;
   min-width: var(--ui-space-0);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
+  background-color: var(--ui-color-surface-2);
+  animation: hz-search-enter var(--ui-motion-duration-2) var(--ui-motion-easing-1) both;
 }
 
 .hz-search__agents {
@@ -220,18 +285,48 @@ export const SEARCH_CSS = `
 }
 
 .hz-search__agent-choice {
+  border-radius: var(--ui-radius-2);
   color: var(--ui-color-neutral-1);
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-2);
   line-height: var(--ui-font-lineHeight-2);
   overflow-wrap: anywhere;
+  transition: background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-search__agent-choice:hover {
+  background-color: var(--ui-color-surface-hover);
+}
+
+.hz-search__agent-choice label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  padding: var(--ui-space-1) var(--ui-space-2);
+  cursor: pointer;
+}
+
+.hz-search__agent-choice input[type="checkbox"] {
+  accent-color: var(--ui-color-accent-1);
+}
+
+.hz-search__agent-choice input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: 2px;
 }
 
 .hz-search__notes {
   display: flex;
   flex-direction: column;
-  gap: var(--ui-space-1);
+  gap: var(--ui-space-2);
+  box-sizing: border-box;
   min-width: var(--ui-space-0);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
+  background-color: var(--ui-color-surface-2);
+  animation: hz-search-enter var(--ui-motion-duration-2) var(--ui-motion-easing-1) both;
 }
 
 .hz-search__coverage {
@@ -249,8 +344,50 @@ export const SEARCH_CSS = `
   color: var(--ui-color-neutral-2);
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-2);
+  font-variant-numeric: tabular-nums;
   line-height: var(--ui-font-lineHeight-2);
   overflow-wrap: anywhere;
+}
+
+.hz-search__note[data-coverage-state] {
+  padding: var(--ui-space-1) var(--ui-space-3);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-2);
+}
+
+.hz-search__note[data-coverage-state="with-hits"] {
+  background-color: var(--ui-color-success-2);
+  border-color: var(--ui-color-success-1);
+  color: var(--ui-color-success-1);
+}
+
+.hz-search__note[data-coverage-state="no-hits"] {
+  background-color: var(--ui-color-surface-1);
+  color: var(--ui-color-neutral-2);
+}
+
+.hz-search__note[data-coverage-state="not-searched"] {
+  background-color: var(--ui-color-warning-2);
+  border-color: var(--ui-color-warning-1);
+  color: var(--ui-color-warning-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hz-search__results,
+  .hz-search__agent,
+  .hz-search__scope-control,
+  .hz-search__notes {
+    animation: none;
+  }
+
+  .hz-search__hit,
+  .hz-search__agent-choice {
+    transition: none;
+  }
+
+  .hz-search__hit[tabindex="0"]:active {
+    transform: none;
+  }
 }
 `;
 

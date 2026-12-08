@@ -8,7 +8,14 @@
  * so both are asserted against the real tables rather than copies.
  */
 
-import { DEFAULT_FONT_SCALE, DEFAULT_THEME, FONT_SCALES, THEME_COMBINATIONS } from "@haruyuki/ui";
+import {
+  DEFAULT_FONT_SCALE,
+  DEFAULT_THEME,
+  DEFAULT_THEME_PRESET,
+  FONT_SCALES,
+  THEME_COMBINATIONS,
+  THEME_PRESETS,
+} from "@haruyuki/ui";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -20,14 +27,18 @@ import {
   PREF_THEME_CONTRAST_KEY,
   PREF_THEME_MODES,
   PREF_THEME_MODE_KEY,
+  PREF_THEME_PRESETS,
+  PREF_THEME_PRESET_KEY,
   asPrefFontScale,
   asPrefTheme,
   asPrefThemeContrast,
   asPrefThemeMode,
+  asPrefThemePreset,
   guardChannel,
   isPrefFontScale,
   isPrefThemeContrast,
   isPrefThemeMode,
+  isPrefThemePreset,
 } from "../bridge.js";
 
 describe("the display-preference channels", () => {
@@ -46,10 +57,16 @@ describe("the display-preference channels", () => {
     expect(PREF_FONT_SCALE_KEY).toBe("ui.fontScale");
     expect(PREF_THEME_MODE_KEY).toBe("ui.theme.mode");
     expect(PREF_THEME_CONTRAST_KEY).toBe("ui.theme.contrast");
+    expect(PREF_THEME_PRESET_KEY).toBe("ui.theme.preset");
   });
 
   it("use one open key namespace, so a value written by one build is readable by the next", () => {
-    for (const key of [PREF_FONT_SCALE_KEY, PREF_THEME_MODE_KEY, PREF_THEME_CONTRAST_KEY]) {
+    for (const key of [
+      PREF_FONT_SCALE_KEY,
+      PREF_THEME_MODE_KEY,
+      PREF_THEME_CONTRAST_KEY,
+      PREF_THEME_PRESET_KEY,
+    ]) {
       expect(key.startsWith("ui.")).toBe(true);
     }
   });
@@ -143,5 +160,20 @@ describe("the theme values the transport accepts", () => {
       mode: "dark",
       contrast: "high",
     });
+  });
+
+  it("accepts only the token layer's tone presets", () => {
+    expect([...PREF_THEME_PRESETS]).toEqual([...THEME_PRESETS]);
+    expect(PREF_THEME_PRESETS).toContain(DEFAULT_THEME_PRESET);
+
+    for (const value of ["neutral", "warm", "snow"]) {
+      expect(isPrefThemePreset(value)).toBe(true);
+      expect(asPrefThemePreset(value)).toBe(value);
+    }
+
+    for (const value of ["", "warm ", "Warm", "sepia", 1, null, undefined]) {
+      expect(isPrefThemePreset(value)).toBe(false);
+      expect(asPrefThemePreset(value)).toBeNull();
+    }
   });
 });

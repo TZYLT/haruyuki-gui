@@ -174,7 +174,7 @@ vi.mock("../boot.js", () => ({
 
 import { DEFAULT_LAYOUT } from "../default-layout.js";
 import { engineReady } from "../runtime-wiring.js";
-import { desktopMemoryPage, desktopTopicsPage } from "../pending-page-host.js";
+import { desktopMemoryPage, desktopSearchPage, desktopTopicsPage } from "../pending-page-host.js";
 import { publishLayout, publishRuntimeConversation, publishRuntimeDraftHome } from "../stores.js";
 import type { PageProps } from "@haruyuki/ui";
 
@@ -323,10 +323,7 @@ describe("a memory page opened from a conversation", () => {
     expect(screen.queryByTestId("memory-graph")).toBeNull();
   });
 
-  it("leaves the other domain hosts following the window, not the tab", async () => {
-    // The pins are the memory page's alone. A topics tab opened with the same
-    // params still presents the window, which names no conversation here, so it
-    // holds no claim exactly as it did before the memory page learned to pin.
+  it("pins the pair for conversation-scoped domain hosts like topics", async () => {
     binds.acceptable.add(JSON.stringify([PINNED.agentId, PINNED.conversationId]));
     publishLayout(
       {
@@ -352,10 +349,42 @@ describe("a memory page opened from a conversation", () => {
 
     render(<TopicsPage {...pageProps(PINNED)} />);
 
-    // The topics page drew, and it read the window -- which names no conversation
-    // here -- so it never asked the engine to bind. Had its host read the tab's
-    // params too, this bind would exist.
     expect(await screen.findByTestId("topic-mode-blocks")).toBeTruthy();
+    expect(claimRequests()).toEqual([
+      expect.objectContaining({
+        agentId: PINNED.agentId,
+        conversationId: PINNED.conversationId,
+      }),
+    ]);
+  });
+
+  it("leaves cross-agent search following the window, not pinned tab params", async () => {
+    binds.acceptable.add(JSON.stringify([PINNED.agentId, PINNED.conversationId]));
+    publishLayout(
+      {
+        ...DEFAULT_LAYOUT,
+        root: {
+          type: "panel",
+          id: "panel-main",
+          activeTabId: "tab-search",
+          tabs: [
+            {
+              tabId: "tab-search",
+              pageId: "search",
+              props: { ...PINNED },
+            } satisfies LayoutTab,
+          ],
+        },
+        activePanelId: "panel-main",
+      } as LayoutDoc,
+      1,
+    );
+
+    const SearchPage = desktopSearchPage.component;
+
+    render(<SearchPage {...pageProps(PINNED)} />);
+
+    expect(await screen.findByLabelText("Search query")).toBeTruthy();
     expect(claimRequests()).toEqual([]);
   });
 

@@ -35,12 +35,27 @@ export const DREAM_STYLE_ELEMENT_ID = "haruyuki-ui-page-dream";
 
 /** The page's rules. */
 export const DREAM_CSS = `
+@keyframes hz-dream-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--ui-space-1));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(var(--ui-space-0));
+  }
+}
+
 .hz-dream {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  min-width: 0;
-  padding: var(--ui-space-4) var(--ui-space-6) var(--ui-space-8);
+  gap: var(--ui-space-4);
+  width: 100%;
+  max-width: 52rem;
+  margin-inline: auto;
+  min-width: var(--ui-space-0);
+  padding: var(--ui-space-5) var(--ui-space-6) var(--ui-space-8);
   color: var(--ui-color-neutral-1);
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-3);
@@ -50,41 +65,50 @@ export const DREAM_CSS = `
 .hz-dream__section {
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
   gap: var(--ui-space-3);
-  min-width: 0;
-  padding-block: var(--ui-space-4);
-  border-block-start: 1px solid var(--ui-color-neutral-3);
-}
-
-.hz-dream__section:first-child {
-  border-block-start: 0;
-  padding-block-start: var(--ui-space-0);
+  min-width: var(--ui-space-0);
+  padding: var(--ui-space-4);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
+  background: var(--ui-color-surface-2);
+  box-shadow: 0 1px 2px var(--ui-color-shadow-subtle);
+  transition: border-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
 .hz-dream__heading {
   margin: var(--ui-space-0);
   font-size: var(--ui-font-size-4);
   font-weight: var(--ui-font-weight-3);
-  line-height: var(--ui-font-lineHeight-2);
+  line-height: var(--ui-font-lineHeight-1);
+  letter-spacing: var(--ui-font-letterSpacing-1);
   color: var(--ui-color-neutral-1);
 }
 
 .hz-dream__rows {
   display: grid;
-  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  grid-template-columns: minmax(var(--ui-space-0), max-content) minmax(var(--ui-space-0), 1fr);
   gap: var(--ui-space-2) var(--ui-space-4);
+  align-items: baseline;
   margin: var(--ui-space-0);
+  padding: var(--ui-space-3);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-2);
+  background: var(--ui-color-surface-1);
 }
 
 .hz-dream__row-label {
   margin: var(--ui-space-0);
   color: var(--ui-color-neutral-2);
   font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
 }
 
 .hz-dream__row-value {
   margin: var(--ui-space-0);
-  min-width: 0;
+  min-width: var(--ui-space-0);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--ui-font-lineHeight-2);
   overflow-wrap: anywhere;
 }
 
@@ -92,18 +116,20 @@ export const DREAM_CSS = `
   margin: var(--ui-space-0);
   color: var(--ui-color-neutral-2);
   font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
 }
 
 .hz-dream__field {
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-1);
-  min-width: 0;
+  min-width: var(--ui-space-0);
 }
 
 .hz-dream__field-label {
   font-size: var(--ui-font-size-2);
   font-weight: var(--ui-font-weight-2);
+  line-height: var(--ui-font-lineHeight-2);
   color: var(--ui-color-neutral-1);
 }
 
@@ -122,6 +148,7 @@ export const DREAM_CSS = `
   align-items: center;
   gap: var(--ui-space-2);
   font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
 }
 
 .hz-dream__actions {
@@ -133,37 +160,52 @@ export const DREAM_CSS = `
 
 .hz-dream__notice {
   margin: var(--ui-space-0);
-  padding: var(--ui-space-2) var(--ui-space-3);
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border: 1px solid var(--ui-color-border-subtle);
   border-inline-start: 3px solid var(--ui-color-neutral-3);
-  background: var(--ui-color-surface-2);
-  border-radius: var(--ui-radius-1);
+  background: var(--ui-color-surface-1);
+  border-radius: var(--ui-radius-2);
   font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
   overflow-wrap: anywhere;
+  animation: hz-dream-enter var(--ui-motion-duration-2) var(--ui-motion-easing-1) both;
 }
 
 .hz-dream__notice[data-tone="success"] {
-  border-inline-start-color: var(--ui-color-success-1);
+  border-color: var(--ui-color-success-1);
+  background: var(--ui-color-success-2);
+  color: var(--ui-color-success-1);
 }
 
 .hz-dream__notice[data-tone="warning"] {
-  border-inline-start-color: var(--ui-color-warning-1);
+  border-color: var(--ui-color-warning-1);
+  background: var(--ui-color-warning-2);
+  color: var(--ui-color-warning-1);
 }
 
 .hz-dream__notice[data-tone="danger"] {
-  border-inline-start-color: var(--ui-color-danger-1);
+  border-color: var(--ui-color-danger-1);
+  background: var(--ui-color-danger-2);
+  color: var(--ui-color-danger-1);
 }
 
 .hz-dream__notice-title {
   margin: var(--ui-space-0);
-  font-weight: var(--ui-font-weight-2);
+  font-weight: var(--ui-font-weight-3);
+  line-height: var(--ui-font-lineHeight-2);
 }
 
 .hz-dream__detail {
   margin: var(--ui-space-0);
   color: var(--ui-color-neutral-2);
   font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.hz-dream__notice[data-tone] .hz-dream__detail {
+  color: inherit;
 }
 
 .hz-dream__note-input {
@@ -171,19 +213,25 @@ export const DREAM_CSS = `
   width: 100%;
   min-height: 5rem;
   resize: vertical;
-  padding: var(--ui-space-2) var(--ui-space-3);
+  padding: var(--ui-space-3);
   color: var(--ui-color-neutral-1);
   background: var(--ui-color-surface-1);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-1);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-2);
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-3);
   line-height: var(--ui-font-lineHeight-2);
+  transition: border-color var(--ui-motion-duration-2) var(--ui-motion-easing-1);
+}
+
+.hz-dream__note-input:hover {
+  border-color: var(--ui-color-neutral-3);
 }
 
 .hz-dream__note-input:focus-visible {
   outline: 2px solid var(--ui-color-accent-1);
-  outline-offset: 1px;
+  outline-offset: 2px;
+  border-color: var(--ui-color-accent-1);
 }
 
 .hz-dream__counter {
@@ -191,6 +239,7 @@ export const DREAM_CSS = `
   color: var(--ui-color-neutral-2);
   font-size: var(--ui-font-size-1);
   font-variant-numeric: tabular-nums;
+  line-height: var(--ui-font-lineHeight-2);
 }
 
 .hz-dream__notes {
@@ -206,10 +255,20 @@ export const DREAM_CSS = `
   display: flex;
   align-items: flex-start;
   gap: var(--ui-space-3);
-  min-width: 0;
-  padding: var(--ui-space-2) var(--ui-space-3);
-  background: var(--ui-color-surface-2);
-  border-radius: var(--ui-radius-1);
+  min-width: var(--ui-space-0);
+  padding: var(--ui-space-3);
+  background: var(--ui-color-surface-1);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-2);
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    border-color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+  animation: hz-dream-enter var(--ui-motion-duration-2) var(--ui-motion-easing-1) both;
+}
+
+.hz-dream__note:hover {
+  background: var(--ui-color-surface-hover);
+  border-color: var(--ui-color-neutral-3);
 }
 
 .hz-dream__note-body {
@@ -217,11 +276,12 @@ export const DREAM_CSS = `
   flex-direction: column;
   gap: var(--ui-space-1);
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: var(--ui-space-0);
 }
 
 .hz-dream__note-text {
   margin: var(--ui-space-0);
+  line-height: var(--ui-font-lineHeight-2);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -230,6 +290,8 @@ export const DREAM_CSS = `
   margin: var(--ui-space-0);
   color: var(--ui-color-neutral-2);
   font-size: var(--ui-font-size-1);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--ui-font-lineHeight-2);
 }
 
 .hz-dream__note-remove {
@@ -240,6 +302,20 @@ export const DREAM_CSS = `
   margin: var(--ui-space-0);
   color: var(--ui-color-neutral-2);
   font-size: var(--ui-font-size-2);
+  line-height: var(--ui-font-lineHeight-2);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hz-dream__notice,
+  .hz-dream__note {
+    animation: none;
+  }
+
+  .hz-dream__section,
+  .hz-dream__note-input,
+  .hz-dream__note {
+    transition: none;
+  }
 }
 `;
 

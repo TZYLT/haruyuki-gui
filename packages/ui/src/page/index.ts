@@ -271,6 +271,8 @@ export {
   searchPage,
   topicsPage,
   treePage,
+  useDreamTranslator,
+  useTopicTranslator,
 } from "./pages/index.js";
 
 /*
@@ -469,7 +471,9 @@ export {
   type ContextPartName,
   type ContextPartsReading,
   type ContextReading,
+  type UsageCostBreakdown,
   type UsageCounterReading,
+  type UsageHourlyBucket,
   type UsagePresentation,
   type UsageSnapshot,
   type UsageState,

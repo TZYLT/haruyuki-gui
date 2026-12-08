@@ -24,6 +24,7 @@ import {
   FONT_SCALE_ATTRIBUTE,
   THEME_CONTRAST_ATTRIBUTE,
   THEME_MODE_ATTRIBUTE,
+  THEME_PRESET_ATTRIBUTE,
   useDisplayPrefs,
 } from "@haruyuki/ui";
 
@@ -48,17 +49,22 @@ let shell: typeof Shell | null = null;
  * @returns the probe
  */
 function Probe(): ReactElement {
-  const { theme, fontScale, setTheme, setFontScale } = useDisplayPrefs();
+  const { theme, fontScale, themePreset, setTheme, setFontScale, setThemePreset } =
+    useDisplayPrefs();
 
   return (
     <div>
       <output data-testid="theme">{`${theme.mode}/${theme.contrast}`}</output>
       <output data-testid="scale">{fontScale}</output>
+      <output data-testid="preset">{themePreset}</output>
       <button type="button" onClick={() => setTheme({ mode: "dark", contrast: "high" })}>
         dark
       </button>
       <button type="button" onClick={() => setFontScale("l")}>
         large
+      </button>
+      <button type="button" onClick={() => setThemePreset("warm")}>
+        warm
       </button>
     </div>
   );
@@ -153,6 +159,7 @@ afterEach(() => {
   document.documentElement.removeAttribute(THEME_MODE_ATTRIBUTE);
   document.documentElement.removeAttribute(THEME_CONTRAST_ATTRIBUTE);
   document.documentElement.removeAttribute(FONT_SCALE_ATTRIBUTE);
+  document.documentElement.removeAttribute(THEME_PRESET_ATTRIBUTE);
   resetWebviewApi();
 });
 
@@ -276,6 +283,41 @@ describe("the display preference in the panel", () => {
     // nobody sent would be worse than no change at all.
     expect(screen.getByTestId("theme").textContent).toBe("light/normal");
     expect(rootAttribute(THEME_MODE_ATTRIBUTE)).not.toBe("sepia");
+
+    session.transport.dispose();
+  });
+
+  it("paints and posts a tone preset change, and adopts a published preset", async () => {
+    const session = createSession();
+
+    render(await shellElement(session.transport));
+
+    expect(screen.getByTestId("preset").textContent).toBe("neutral");
+
+    fireEvent.click(screen.getByRole("button", { name: "warm" }));
+
+    expect(rootAttribute(THEME_PRESET_ATTRIBUTE)).toBe("warm");
+    expect(screen.getByTestId("preset").textContent).toBe("warm");
+    expect(session.posted).toEqual([
+      {
+        kind: "display.prefs.set",
+        theme: { mode: "light", contrast: "normal" },
+        fontScale: "m",
+        themePreset: "warm",
+      },
+    ]);
+
+    session.deliver({ kind: "display.prefs", themePreset: "snow" });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("preset").textContent).toBe("snow");
+      expect(rootAttribute(THEME_PRESET_ATTRIBUTE)).toBe("snow");
+    });
+
+    session.deliver({ kind: "display.prefs", themePreset: "sepia" });
+    await settle();
+
+    expect(screen.getByTestId("preset").textContent).toBe("snow");
 
     session.transport.dispose();
   });

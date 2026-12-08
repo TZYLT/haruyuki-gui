@@ -44,17 +44,33 @@ export const APPROVAL_BAR_STYLE_ELEMENT_ID = "haruyuki-ui-page-approval-bar";
  * dark themes.
  */
 export const APPROVAL_BAR_CSS = `
+@keyframes hz-approval-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .hz-approval-bar {
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-2);
   box-sizing: border-box;
+  width: 100%;
+  max-width: 46rem;
+  margin-inline: auto;
   min-width: var(--ui-space-0);
   padding: var(--ui-space-4);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-2);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
   background-color: var(--ui-color-surface-2);
   color: var(--ui-color-neutral-1);
+  box-shadow: 0 2px 8px var(--ui-color-shadow-subtle);
+  animation: hz-approval-enter var(--ui-motion-duration-2) var(--ui-motion-easing-3);
 }
 
 /* The title is the bar's own sentence, in the body family. It is the caption step
@@ -96,8 +112,8 @@ export const APPROVAL_BAR_CSS = `
 .hz-approval-bar__input {
   margin: var(--ui-space-0);
   padding: var(--ui-space-2) var(--ui-space-3);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-1);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-2);
   background-color: var(--ui-color-surface-1);
   color: var(--ui-color-neutral-1);
   font-family: var(--ui-font-family-code);
@@ -162,7 +178,9 @@ export const APPROVAL_BAR_CSS = `
   padding: var(--ui-space-2) var(--ui-space-4);
   border-radius: var(--ui-radius-2);
   cursor: pointer;
-  transition: background-color var(--ui-motion-duration-2) var(--ui-motion-easing-1);
+  transition:
+    background-color var(--ui-motion-duration-2) var(--ui-motion-easing-1),
+    border-color var(--ui-motion-duration-2) var(--ui-motion-easing-1);
 }
 
 /* An offer is the engine's, so it takes the accent treatment: static-1 on
@@ -213,8 +231,8 @@ export const APPROVAL_BAR_CSS = `
   box-sizing: border-box;
   min-width: var(--ui-space-0);
   padding: var(--ui-space-3);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-1);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-2);
   background-color: var(--ui-color-surface-1);
 }
 
@@ -264,7 +282,9 @@ export const APPROVAL_BAR_CSS = `
   padding: var(--ui-space-2) var(--ui-space-4);
   border-radius: var(--ui-radius-2);
   cursor: pointer;
-  transition: background-color var(--ui-motion-duration-2) var(--ui-motion-easing-1);
+  transition:
+    background-color var(--ui-motion-duration-2) var(--ui-motion-easing-1),
+    border-color var(--ui-motion-duration-2) var(--ui-motion-easing-1);
 }
 
 .hz-approval-bar__confirm-accept {
@@ -279,13 +299,13 @@ export const APPROVAL_BAR_CSS = `
 }
 
 .hz-approval-bar__confirm-cancel {
-  border: 1px solid var(--ui-color-neutral-3);
-  background-color: var(--ui-color-surface-2);
+  border: 1px solid var(--ui-color-border-subtle);
+  background-color: var(--ui-color-surface-1);
   color: var(--ui-color-neutral-1);
 }
 
 .hz-approval-bar__confirm-cancel:hover {
-  background-color: var(--ui-color-surface-3);
+  background-color: var(--ui-color-surface-hover);
 }
 
 /* A keyboard user must be able to see where focus is. The ring is the accent step
@@ -293,6 +313,11 @@ export const APPROVAL_BAR_CSS = `
    gate measures for it. */
 .hz-approval-bar__suggestion:focus-visible,
 .hz-approval-bar__deny:focus-visible {
+  outline: 2px solid var(--ui-color-accent-1);
+  outline-offset: var(--ui-space-1);
+}
+
+.hz-approval-bar__allow-once:focus-visible {
   outline: 2px solid var(--ui-color-accent-1);
   outline-offset: var(--ui-space-1);
 }

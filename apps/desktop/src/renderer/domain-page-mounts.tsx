@@ -86,7 +86,9 @@ import type { MessageSearchSnippet } from "@haruyuki/core";
 
 import {
   TopicPageBody,
+  useDreamTranslator,
   useT,
+  useTopicTranslator,
   type MemoryLink,
   type SearchPageHit,
   type TopicTranslator,
@@ -349,6 +351,7 @@ export interface TopicsDomainPageMountProps extends DomainPageMountProps {
  * @returns the page body
  */
 export function TopicsDomainPageMount(props: TopicsDomainPageMountProps): ReactElement {
+  const defaultTopicT = useTopicTranslator();
   const claim = props.claimOf();
 
   const transport = useMemo(
@@ -380,12 +383,7 @@ export function TopicsDomainPageMount(props: TopicsDomainPageMountProps): ReactE
     ...(props.readOnlyReason === undefined ? {} : { readOnlyReason: props.readOnlyReason }),
   });
 
-  return (
-    <TopicPageBody
-      {...controller}
-      {...(props.translate === undefined ? {} : { t: props.translate })}
-    />
-  );
+  return <TopicPageBody {...controller} t={props.translate ?? defaultTopicT} />;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -458,6 +456,7 @@ export function ScheduleDomainPageMount(props: ScheduleDomainPageMountProps): Re
       key={bindKey}
       transport={transport}
       pane={pane}
+      t={t}
       {...(props.onOpenRunLog === undefined ? {} : { onOpenRunLog: props.onOpenRunLog })}
     />
   );
@@ -493,6 +492,7 @@ const UNREACHABLE_INVOKE: DreamInvoke = () =>
  * @returns the page body
  */
 export function DreamDomainPageMount(props: DomainPageMountProps): ReactElement {
+  const dreamT = useDreamTranslator();
   const claim = props.claimOf();
 
   const transport = useMemo(() => {
@@ -518,5 +518,5 @@ export function DreamDomainPageMount(props: DomainPageMountProps): ReactElement 
     [claim, props.pane],
   );
 
-  return <DreamPageContainer transport={transport} pane={pane} />;
+  return <DreamPageContainer transport={transport} pane={pane} t={dreamT} />;
 }

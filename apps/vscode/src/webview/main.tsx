@@ -105,13 +105,6 @@ import {
 /** The id the HTML template has to provide, and the only thing it provides. */
 export const WEBVIEW_ROOT_ID = "root";
 
-/** One row for the recovery notice's two buttons, under its message. */
-const RESTORE_ACTIONS_STYLE = {
-  display: "flex",
-  gap: "8px",
-  marginTop: "8px",
-} as const;
-
 function restoreNotice(reason: RestoreRefusalReason | null, t: ReturnType<typeof useT>): string {
   switch (reason) {
     case "engine":
@@ -252,7 +245,12 @@ export function DisplayPrefsShell({ session, children }: DisplayPrefsShellProps)
   }, [prefs]);
 
   return (
-    <DisplayPrefsProvider theme={prefs.theme} fontScale={prefs.fontScale} onChange={onChange}>
+    <DisplayPrefsProvider
+      theme={prefs.theme}
+      fontScale={prefs.fontScale}
+      {...(prefs.themePreset === undefined ? {} : { themePreset: prefs.themePreset })}
+      onChange={onChange}
+    >
       {children}
     </DisplayPrefsProvider>
   );
@@ -737,7 +735,7 @@ export function WebviewApp({ locale, pageId, restore, skills }: WebviewAppProps)
               data-reason={restoreState.reason ?? undefined}
             >
               <Banner tone="warning" message={restoreNotice(restoreState.reason, t)} />
-              <div style={RESTORE_ACTIONS_STYLE}>
+              <div className="hz-panel-notice__actions">
                 {restoreState.actions.includes("reconnect") ? (
                   <Button
                     variant="secondary"

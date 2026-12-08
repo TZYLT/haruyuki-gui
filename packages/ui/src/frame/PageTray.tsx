@@ -25,7 +25,7 @@ import type { IconName } from "../icons/index.js";
 import "./PageTray.css";
 
 /** What one tray entry shows and which page it opens. */
-interface TrayEntry {
+export interface PageTrayEntry {
   /** The page this entry opens. */
   readonly pageId: string;
   /** The glyph; a page's own tab icon where it declares one. */
@@ -43,7 +43,7 @@ interface TrayEntry {
  * registry, because the tray is a fixed product order and not a view of whatever
  * a host happened to register.
  */
-const TRAY_ENTRIES: readonly TrayEntry[] = [
+const TRAY_ENTRIES: readonly PageTrayEntry[] = [
   { pageId: "terminal", icon: "refresh", key: "page.frame.tray.terminal" },
   { pageId: "context", icon: "info", key: "page.frame.tray.context" },
   { pageId: "settings", icon: "settings", key: "page.frame.tray.settings" },
@@ -72,6 +72,8 @@ export interface PageTrayProps {
    * @param pageId the page the clicked entry names
    */
   onOpen(pageId: string): void;
+  /** Optional shell-supplied entry list; defaults to the three fixed base pages. */
+  readonly entries?: readonly PageTrayEntry[];
 }
 
 /**
@@ -80,13 +82,13 @@ export interface PageTrayProps {
  * @param props tray props
  * @returns the entry strip
  */
-export function PageTray({ onOpen }: PageTrayProps): ReactElement {
+export function PageTray({ onOpen, entries = TRAY_ENTRIES }: PageTrayProps): ReactElement {
   const t = useT();
 
   return (
     <nav className="hz-tray" aria-label={t(TRAY_LABEL.key)}>
       <ul className="hz-tray__list">
-        {TRAY_ENTRIES.map((entry) => {
+        {entries.map((entry) => {
           const label = t(entry.key);
 
           return (

@@ -31,10 +31,22 @@
 
 import type { LayoutDoc, LayoutNode, LayoutPanel, LayoutTab } from "@haruyuki/protocol";
 
-import { layoutView, publishLayout } from "./stores.js";
+import {
+  activeWorkspaceAgentId,
+  layoutView,
+  publishLayout,
+  runtimeConversationIdentity,
+} from "./stores.js";
+import { readWorkspaceSelection } from "./workspace-selection.js";
 
-/** The page id the frame's registry registers the search page under. */
-const SEARCH_PAGE_ID = "search";
+/** The domain page ids opened from the desktop tray and command palette. */
+export type DesktopDomainPageId = "search" | "schedule" | "memory" | "topics" | "dream";
+
+/** An agent/conversation pair pinned onto a domain page tab. */
+export interface ConversationPair {
+  readonly agentId: string;
+  readonly conversationId: string;
+}
 
 /** Collect every tab id in the document, so a new one cannot collide. */
 function tabIdsOf(node: LayoutNode, into: Set<string>): void {
@@ -107,26 +119,120 @@ function uniqueTabId(pageId: string, used: ReadonlySet<string>): string {
   return `${pageId}-${String(suffix)}`;
 }
 
-/** A document with the search page focused, or the same document when it already is. */
-function withSearchTab(doc: LayoutDoc): LayoutDoc | null {
-  const existing = panelWith(doc.root, SEARCH_PAGE_ID);
+/** Collect every visible conversation tab in reading order. */
+function visibleConversationTabsOf(node: LayoutNode, into: LayoutTab[]): void {
+  if (node.type === "panel") {
+    for (const tab of node.tabs) {
+      if (tab.pageId === "conversation" && tab.hidden !== true) into.push(tab);
+    }
+
+    return;
+  }
+
+  for (const child of node.children) visibleConversationTabsOf(child, into);
+}
+
+/**
+ * Resolve the conversation pair the reader is currently looking at, or one visible
+ * conversation in the current agent's layout when a non-conversation tab is active.
+ *
+ * Returns `null` when no active or open conversation belongs to the active agent;
+ * never invents an id or borrows another agent's conversation.
+ */
+export function resolveActiveConversationPair(
+  doc: LayoutDoc = layoutView.doc,
+): ConversationPair | null {
+  const selected = readWorkspaceSelection(doc);
+  if (selected.agentId !== null && selected.conversationId !== null) {
+    return { agentId: selected.agentId, conversationId: selected.conversationId };
+  }
+
+  const owner = activeWorkspaceAgentId();
+  const openTabs: LayoutTab[] = [];
+  visibleConversationTabsOf(doc.root, openTabs);
+
+  for (const tab of openTabs) {
+    const props = tab.props ?? {};
+    const follows = props["followsWindow"] !== false;
+
+    if (
+      follows &&
+      runtimeConversationIdentity != null &&
+      (owner === null || owner === runtimeConversationIdentity.agentId)
+    ) {
+      return {
+        agentId: runtimeConversationIdentity.agentId,
+        conversationId: runtimeConversationIdentity.conversationId,
+      };
+    }
+
+    const agentId = props["agentId"];
+    const conversationId = props["conversationId"];
+    if (
+      typeof agentId === "string" &&
+      agentId !== "" &&
+      typeof conversationId === "string" &&
+      conversationId !== "" &&
+      (owner === null || owner === agentId)
+    ) {
+      return { agentId, conversationId };
+    }
+  }
+
+  if (
+    runtimeConversationIdentity != null &&
+    (owner === null || owner === runtimeConversationIdentity.agentId)
+  ) {
+    return {
+      agentId: runtimeConversationIdentity.agentId,
+      conversationId: runtimeConversationIdentity.conversationId,
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Build a document with the requested domain page focused (or the same document
+ * when it is already focused with the same pinned pair).
+ */
+function withDomainTab(
+  doc: LayoutDoc,
+  pageId: DesktopDomainPageId,
+  pinPair?: ConversationPair | null,
+): LayoutDoc | null {
+  const pinnedProps: ConversationPair | undefined =
+    pageId !== "search" && pinPair !== undefined && pinPair !== null
+      ? { agentId: pinPair.agentId, conversationId: pinPair.conversationId }
+      : undefined;
+
+  const existing = panelWith(doc.root, pageId);
 
   if (existing !== null) {
-    const tab = existing.tabs.find((candidate) => candidate.pageId === SEARCH_PAGE_ID);
+    const tab = existing.tabs.find((candidate) => candidate.pageId === pageId);
 
     if (tab === undefined) return null;
+
+    const { hidden: _hidden, ...visible } = tab;
+    const propsNeedUpdate =
+      pinnedProps !== undefined &&
+      (visible.props?.["agentId"] !== pinnedProps.agentId ||
+        visible.props?.["conversationId"] !== pinnedProps.conversationId);
 
     if (
       tab.hidden !== true &&
       existing.activeTabId === tab.tabId &&
-      doc.activePanelId === existing.id
+      doc.activePanelId === existing.id &&
+      !propsNeedUpdate
     ) {
       return doc;
     }
 
-    const { hidden: _hidden, ...visible } = tab;
+    const updatedTab: LayoutTab = propsNeedUpdate
+      ? { ...visible, props: { ...(visible.props ?? {}), ...pinnedProps } }
+      : visible;
     const tabs = existing.tabs.map((candidate) =>
-      candidate.tabId === tab.tabId ? visible : candidate,
+      candidate.tabId === tab.tabId ? updatedTab : candidate,
     );
 
     return {
@@ -151,7 +257,10 @@ function withSearchTab(doc: LayoutDoc): LayoutDoc | null {
   const used = new Set<string>();
   tabIdsOf(doc.root, used);
 
-  const tab: LayoutTab = { tabId: uniqueTabId(SEARCH_PAGE_ID, used), pageId: SEARCH_PAGE_ID };
+  const tab: LayoutTab =
+    pinnedProps === undefined
+      ? { tabId: uniqueTabId(pageId, used), pageId }
+      : { tabId: uniqueTabId(pageId, used), pageId, props: { ...pinnedProps } };
 
   return {
     ...doc,
@@ -165,15 +274,31 @@ function withSearchTab(doc: LayoutDoc): LayoutDoc | null {
 }
 
 /**
- * Show the search page in this window.
+ * Show a domain page in this window, pinning the active conversation pair when
+ * applicable so switching away from a conversation tab preserves its claim.
  *
+ * @param pageId the domain page to show
  * @param save the shell's layout save path
+ * @param options optional pinning override (ignored for `search`)
  */
-export function openSearchPage(save: (doc: LayoutDoc) => void): void {
-  const next = withSearchTab(layoutView.doc);
+export function openDomainPage(
+  pageId: DesktopDomainPageId,
+  save: (doc: LayoutDoc) => void,
+  options?: { readonly pinPair?: ConversationPair | null },
+): void {
+  const next = withDomainTab(layoutView.doc, pageId, options?.pinPair);
 
   if (next === null || next === layoutView.doc) return;
 
   publishLayout(next, layoutView.revision);
   save(next);
+}
+
+/**
+ * Show the search page in this window.
+ *
+ * @param save the shell's layout save path
+ */
+export function openSearchPage(save: (doc: LayoutDoc) => void): void {
+  openDomainPage("search", save);
 }

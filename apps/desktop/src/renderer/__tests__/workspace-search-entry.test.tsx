@@ -327,3 +327,77 @@ describe("the command palette's search entry", () => {
     expect(tabTitles()).toEqual([en["page.search.title"]]);
   });
 });
+
+describe("the domain page entries in the palette and tray", () => {
+  it("opens schedule, memory, topics and dream with the active conversation pinned", async () => {
+    publishRuntimeConversation({ agentId: "agent-alpha", conversationId: "conv-42" });
+
+    const saved = await mount();
+
+    const tray = screen.getByRole("navigation", { name: en["page.frame.tray.label"] });
+    const trayPages = [...tray.querySelectorAll("button")].map((button) =>
+      button.getAttribute("data-page-id"),
+    );
+
+    expect(trayPages).toEqual([
+      "terminal",
+      "context",
+      "search",
+      "schedule",
+      "memory",
+      "topics",
+      "dream",
+      "settings",
+    ]);
+
+    for (const [pageId, label] of [
+      ["schedule", en["page.schedule.title"]],
+      ["memory", en["page.memory.title"]],
+      ["topics", en["page.topic.title"]],
+      ["dream", en["page.dream.title"]],
+    ] as const) {
+      await openPalette();
+      const option = screen.getByTestId(`workspace-overlay-option-${pageId}`);
+      expect(option.textContent).toContain(label);
+
+      await pressPaletteEntry(pageId);
+
+      const newest = saved.at(-1);
+      expect(newest).toBeDefined();
+
+      const tab = tabsOf((newest as LayoutDoc).root).find(
+        (candidate) => candidate.pageId === pageId,
+      );
+      expect(tab).toBeDefined();
+      expect(tab?.props).toEqual({ agentId: "agent-alpha", conversationId: "conv-42" });
+      expect(tabTitles()).toContain(label);
+    }
+
+    // Pressing the tray's dream icon focuses the existing tab without duplicating it.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: en["page.dream.title"] }));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    await settle();
+
+    const newest = saved.at(-1) as LayoutDoc;
+    expect(tabsOf(newest.root).filter((tab) => tab.pageId === "dream")).toHaveLength(1);
+  });
+
+  it("opens search from the tray without pinning any conversation", async () => {
+    publishRuntimeConversation({ agentId: "agent-alpha", conversationId: "conv-42" });
+
+    const saved = await mount();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: en["page.search.title"] }));
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    await settle();
+
+    const newest = saved.at(-1) as LayoutDoc;
+    const tabs = searchTabs(newest);
+    expect(tabs).toHaveLength(1);
+    expect(tabs[0]?.props).toBeUndefined();
+  });
+});

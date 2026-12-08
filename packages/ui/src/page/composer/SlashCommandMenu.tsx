@@ -100,6 +100,17 @@ export const SLASH_COMMAND_MENU_STYLE_ELEMENT_ID = "haruyuki-ui-page-composer-co
  * because it is also rendered by tests without a composer around it.
  */
 export const SLASH_COMMAND_MENU_CSS = `
+@keyframes hz-slash-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .hz-composer__commands {
   box-sizing: border-box;
   margin: var(--ui-space-0);
@@ -108,15 +119,20 @@ export const SLASH_COMMAND_MENU_CSS = `
   list-style: none;
   max-height: 12rem;
   overflow-y: auto;
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-2);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
   background-color: var(--ui-color-surface-1);
+  box-shadow:
+    0 6px 20px var(--ui-color-shadow),
+    0 1px 4px var(--ui-color-shadow-subtle);
+  animation: hz-slash-menu-in var(--ui-motion-duration-2) var(--ui-motion-easing-3);
 }
 
 .hz-composer__command-name {
   font-family: var(--ui-font-family-code);
   font-size: var(--ui-font-size-2);
   color: var(--ui-color-neutral-1);
+  transition: color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
 .hz-composer__command-desc {
@@ -133,13 +149,21 @@ export const SLASH_COMMAND_MENU_CSS = `
   cursor: pointer;
   overflow-wrap: anywhere;
   scroll-margin-block: var(--ui-space-1);
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
 /* The highlight is the only thing that moves with the arrow keys, so it has to
    be unmistakable: a reader who cannot see which row Enter will pick is being
    asked to guess. */
 .hz-composer__commands [role="option"][data-active="true"] {
-  background-color: var(--ui-color-surface-2);
+  background-color: var(--ui-color-accent-3);
+}
+
+.hz-composer__commands [role="option"][data-active="true"] .hz-composer__command-name {
+  color: var(--ui-color-accent-1);
+  font-weight: var(--ui-font-weight-2);
 }
 
 /* An unavailable row is still a word the reader may type, so it keeps its name

@@ -164,11 +164,12 @@ const FONT_LETTER_SPACING: ScaleTokens = {
   "--ui-font-letterSpacing-2": "0.02em",
 };
 
-/** Three radii: inline chip, control, container. */
+/** Four radii: inline chip, control, container, floating card. */
 const RADIUS: ScaleTokens = {
   "--ui-radius-1": "4px",
   "--ui-radius-2": "6px",
   "--ui-radius-3": "10px",
+  "--ui-radius-4": "14px",
 };
 
 /**
@@ -195,13 +196,14 @@ const Z: ScaleTokens = {
   "--ui-z-tooltip": "1300",
 };
 
-/** Three durations and two easings. */
+/** Three durations and three easings for crisp tool-grade motion. */
 const MOTION: ScaleTokens = {
   "--ui-motion-duration-1": "100ms",
   "--ui-motion-duration-2": "160ms",
-  "--ui-motion-duration-3": "240ms",
+  "--ui-motion-duration-3": "220ms",
   "--ui-motion-easing-1": "cubic-bezier(0.2, 0, 0.2, 1)",
   "--ui-motion-easing-2": "cubic-bezier(0.4, 0, 1, 1)",
+  "--ui-motion-easing-3": "cubic-bezier(0.2, 0, 0, 1)",
 };
 
 /** The complete theme-independent scale set. */

@@ -42,6 +42,7 @@ import { Button } from "../../components/Button.js";
 import { EmptyState } from "../../components/EmptyState.js";
 import { ErrorState } from "../../components/ErrorState.js";
 import { useT } from "../../i18n/index.js";
+import { Icon } from "../../icons/index.js";
 
 import type {
   ProviderRow,
@@ -162,6 +163,7 @@ function StoredProviderRow({
             <div className="hz-settings-main__controls">
               <Button
                 variant="danger"
+                size="sm"
                 loading={busy}
                 disabled={mutationPending}
                 onClick={() => void disconnect()}
@@ -170,6 +172,7 @@ function StoredProviderRow({
               </Button>
               <Button
                 variant="secondary"
+                size="sm"
                 disabled={busy}
                 onClick={() => {
                   setConfirming(false);
@@ -183,6 +186,7 @@ function StoredProviderRow({
           <div className="hz-settings-main__controls">
             <Button
               variant="secondary"
+              size="sm"
               disabled={mutationPending}
               onClick={() => setConfirming(true)}
             >
@@ -423,7 +427,10 @@ export function CompactProviderList({
 
   return (
     <details className="hz-settings-layout__provider-picker">
-      <summary>{t("page.settings.desktop.providerAdd")}</summary>
+      <summary>
+        <Icon name="chevronDown" className="hz-settings-disclosure-chevron" />
+        {t("page.settings.desktop.providerAdd")}
+      </summary>
       <label>
         {t("page.settings.desktop.providerSearch")}
         <input

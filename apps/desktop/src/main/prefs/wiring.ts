@@ -29,9 +29,13 @@ import {
   PREF_FONT_SCALE_KEY,
   PREF_THEME_CONTRAST_KEY,
   PREF_THEME_MODE_KEY,
+  PREF_THEME_PRESET_KEY,
   asPrefThemeContrast,
   asPrefThemeMode,
   isPrefFontScale,
+  isPrefThemePreset,
+  type PrefTheme,
+  type PrefThemePreset,
 } from "../../shared/bridge.js";
 import {
   PREF_RENDER_MATH_KEY,
@@ -68,6 +72,8 @@ export interface PrefsWiringOptions {
   readonly log?: (code: string, detail?: Record<string, unknown>) => void;
   /** Override the store's write window; tests shorten it instead of sleeping. */
   readonly debounceMs?: number;
+  /** Notified when display theme or tone preset is saved at runtime. */
+  readonly onThemeChange?: (theme: PrefTheme, themePreset: PrefThemePreset) => void;
 }
 
 /** What the composition root keeps: the read, the write and the lifecycle. */
@@ -103,6 +109,8 @@ export interface PrefsWiring extends PrefsChannelLike {
    * next read (and the next launch) report it.
    */
   setRenderMath(render: boolean): Promise<PrefsRenderMath | null>;
+  /** Register an additional runtime theme-change listener after construction. */
+  onThemeChange?(listener: (theme: PrefTheme, themePreset: PrefThemePreset) => void): void;
   /** Remove the handlers, then land a pending write and refuse later ones. */
   close(): Promise<void>;
 }
@@ -464,13 +472,30 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
       store.set(PREF_THEME_MODE_KEY, value.mode);
       store.set(PREF_THEME_CONTRAST_KEY, value.contrast);
     },
+    themePreset() {
+      const value = store.get(PREF_THEME_PRESET_KEY);
+
+      return isPrefThemePreset(value) ? value : null;
+    },
+    setThemePreset(value) {
+      store.set(PREF_THEME_PRESET_KEY, value);
+    },
     systemReminders,
     setSystemReminders: persistSystemReminders,
     renderMath,
     setRenderMath: persistRenderMath,
   };
 
-  const disposeIpc = registerPrefsIpc({ ipc: options.ipc, prefs });
+  const themeListeners: ((theme: PrefTheme, themePreset: PrefThemePreset) => void)[] =
+    options.onThemeChange === undefined ? [] : [options.onThemeChange];
+
+  const disposeIpc = registerPrefsIpc({
+    ipc: options.ipc,
+    prefs,
+    onThemeChange: (theme, themePreset) => {
+      for (const listener of themeListeners) listener(theme, themePreset);
+    },
+  });
 
   return {
     agentPreferences: store,
@@ -481,13 +506,19 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
     setFontScale: prefs.setFontScale,
     theme: prefs.theme,
     setTheme: prefs.setTheme,
+    themePreset: () => prefs.themePreset?.() ?? null,
+    setThemePreset: (value) => prefs.setThemePreset?.(value),
     systemReminders,
     setSystemReminders: persistSystemReminders,
     renderMath,
     setRenderMath: persistRenderMath,
+    onThemeChange(listener) {
+      themeListeners.push(listener);
+    },
     bootParams() {
       const stored = prefs.fontScale();
       const theme = prefs.theme();
+      const themePreset = prefs.themePreset?.() ?? null;
       const math = renderMath();
 
       // Absent rather than defaulted: the renderer's fallbacks are the token
@@ -498,6 +529,7 @@ export async function createPrefsWiring(options: PrefsWiringOptions): Promise<Pr
       return {
         ...(stored === null ? {} : { fontScale: stored }),
         ...(theme === null ? {} : { theme: theme.mode, contrast: theme.contrast }),
+        ...(themePreset === null ? {} : { themePreset }),
         // Only when something is stored: an absent parameter means the renderer
         // must use its own default until the state channel answers, which is a
         // different fact from a stored `off`.

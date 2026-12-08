@@ -40,16 +40,20 @@ function createBridge(answers: Readonly<Record<string, unknown>> = {}): DisplayP
  * @returns the switch buttons
  */
 function Switches(): React.ReactElement {
-  const { theme, fontScale, setTheme, setFontScale } = useDisplayPrefs();
+  const { theme, fontScale, themePreset, setTheme, setFontScale, setThemePreset } =
+    useDisplayPrefs();
 
   return (
     <div>
-      <span data-testid="value">{`${theme.mode}/${theme.contrast}/${fontScale}`}</span>
+      <span data-testid="value">{`${theme.mode}/${theme.contrast}/${fontScale}/${themePreset}`}</span>
       <button type="button" onClick={() => setTheme({ ...theme, mode: "dark" })}>
         dark
       </button>
       <button type="button" onClick={() => setFontScale("l")}>
         large
+      </button>
+      <button type="button" onClick={() => setThemePreset("snow")}>
+        snow
       </button>
     </div>
   );
@@ -60,20 +64,21 @@ function Switches(): React.ReactElement {
  *
  * @returns theme mode, contrast and density as the document carries them
  */
-function painted(): [string | null, string | null, string | null] {
+function painted(): [string | null, string | null, string | null, string | null] {
   const root = document.documentElement;
 
   return [
     root.getAttribute("data-theme"),
     root.getAttribute("data-contrast"),
     root.getAttribute("data-font-scale"),
+    root.getAttribute("data-theme-preset"),
   ];
 }
 
 beforeEach(() => {
   // jsdom keeps one document for the whole file, so a test that leaves attributes
   // behind would make the next test pass for the previous test's reason.
-  for (const attribute of ["data-theme", "data-contrast", "data-font-scale"]) {
+  for (const attribute of ["data-theme", "data-contrast", "data-font-scale", "data-theme-preset"]) {
     document.documentElement.removeAttribute(attribute);
   }
 });
@@ -94,7 +99,7 @@ describe("the desktop display-preference host", () => {
 
     // The URL's values are the first frame: waiting for the channel would show the
     // default theme for a moment and then move the page.
-    expect(painted()).toEqual(["light", "normal", "m"]);
+    expect(painted()).toEqual(["light", "normal", "m", "neutral"]);
   });
 
   it("asks the read channel once with the shared channel name", () => {
@@ -115,6 +120,7 @@ describe("the desktop display-preference host", () => {
         ok: true,
         fontScale: "l",
         theme: { mode: "dark", contrast: "high" },
+        themePreset: "warm",
       },
     });
 
@@ -126,7 +132,7 @@ describe("the desktop display-preference host", () => {
 
     await waitFor(() => expect(document.documentElement.getAttribute("data-theme")).toBe("dark"));
 
-    expect(painted()).toEqual(["dark", "high", "l"]);
+    expect(painted()).toEqual(["dark", "high", "l", "warm"]);
   });
 
   it("keeps the boot pair when the read channel stores nothing", async () => {
@@ -140,7 +146,7 @@ describe("the desktop display-preference host", () => {
 
     await waitFor(() => expect(bridge.invoke).toHaveBeenCalled());
 
-    expect(painted()).toEqual(["light", "normal", "m"]);
+    expect(painted()).toEqual(["light", "normal", "m", "neutral"]);
   });
 
   it("applies a change to the document before the write is answered", () => {
@@ -155,7 +161,7 @@ describe("the desktop display-preference host", () => {
     fireEvent.click(document.querySelector("button") as HTMLButtonElement);
 
     // The next frame must not wait for a file write.
-    expect(painted()).toEqual(["dark", "normal", "m"]);
+    expect(painted()).toEqual(["dark", "normal", "m", "neutral"]);
   });
 
   it("sends the whole display state through the save channel", () => {
@@ -170,10 +176,11 @@ describe("the desktop display-preference host", () => {
     fireEvent.click([...document.querySelectorAll("button")][1] as HTMLButtonElement);
 
     expect(bridge.invoke).toHaveBeenCalledWith(BRIDGE_CHANNEL_NAMES.prefsSave, {
-      // Both axes, not just the one the click changed: the store writes one display
+      // All axes, not just the one the click changed: the store writes one display
       // state, so a density saved against an older mode would be a state nobody saw.
       fontScale: "l",
       theme: { mode: "light", contrast: "normal" },
+      themePreset: "neutral",
     });
   });
 
@@ -188,7 +195,31 @@ describe("the desktop display-preference host", () => {
 
     fireEvent.click(document.querySelector("button") as HTMLButtonElement);
 
-    expect(document.querySelector("[data-testid='value']")?.textContent).toBe("dark/normal/m");
+    expect(document.querySelector("[data-testid='value']")?.textContent).toBe(
+      "dark/normal/m/neutral",
+    );
+  });
+
+  it("applies and persists a tone preset change", () => {
+    const bridge = createBridge({ [BRIDGE_CHANNEL_NAMES.prefsSave]: { ok: true } });
+
+    render(
+      <DisplayPrefsHost bridge={bridge} initial={BOOT}>
+        <Switches />
+      </DisplayPrefsHost>,
+    );
+
+    fireEvent.click([...document.querySelectorAll("button")][2] as HTMLButtonElement);
+
+    expect(painted()).toEqual(["light", "normal", "m", "snow"]);
+    expect(document.querySelector("[data-testid='value']")?.textContent).toBe(
+      "light/normal/m/snow",
+    );
+    expect(bridge.invoke).toHaveBeenCalledWith(BRIDGE_CHANNEL_NAMES.prefsSave, {
+      fontScale: "m",
+      theme: { mode: "light", contrast: "normal" },
+      themePreset: "snow",
+    });
   });
 
   it("still applies a change when the preload did not load", () => {
@@ -202,7 +233,7 @@ describe("the desktop display-preference host", () => {
 
     // No bridge means no persistence, but the page must not present a control that
     // does nothing at all: the document follows the choice for this session.
-    expect(painted()).toEqual(["dark", "normal", "m"]);
+    expect(painted()).toEqual(["dark", "normal", "m", "neutral"]);
   });
 
   it("logs a refused write instead of taking the change back", async () => {
@@ -220,6 +251,6 @@ describe("the desktop display-preference host", () => {
     fireEvent.click(document.querySelector("button") as HTMLButtonElement);
 
     await waitFor(() => expect(logged).toHaveBeenCalled());
-    expect(painted()).toEqual(["dark", "normal", "m"]);
+    expect(painted()).toEqual(["dark", "normal", "m", "neutral"]);
   });
 });

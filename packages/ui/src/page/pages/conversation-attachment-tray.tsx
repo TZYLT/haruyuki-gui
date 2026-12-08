@@ -135,15 +135,27 @@ export const ATTACHMENT_TRAY_STYLE_ELEMENT_ID = "haruyuki-ui-page-attachment-tra
  * reader needs to reach the send control.
  */
 export const ATTACHMENT_TRAY_CSS = `
+@keyframes hz-attachment-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 .hz-attachment-tray {
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-2);
   padding: var(--ui-space-3);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-2);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-3);
   background: var(--ui-color-surface-2);
   font-family: var(--ui-font-family-body);
+  animation: hz-attachment-enter var(--ui-motion-duration-2) var(--ui-motion-easing-3);
 }
 
 .hz-attachment-tray__heading {
@@ -204,8 +216,9 @@ export const ATTACHMENT_TRAY_CSS = `
   align-items: flex-start;
   gap: var(--ui-space-3);
   padding: var(--ui-space-2);
-  border-radius: var(--ui-radius-1);
+  border-radius: var(--ui-radius-2);
   background: var(--ui-color-surface-1);
+  animation: hz-attachment-enter var(--ui-motion-duration-2) var(--ui-motion-easing-3);
 }
 
 .hz-attachment-tray__thumb {
@@ -255,14 +268,22 @@ export const ATTACHMENT_TRAY_CSS = `
 
 .hz-attachment-tray__action {
   padding: var(--ui-space-1) var(--ui-space-2);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-1);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-2);
   background: var(--ui-color-surface-2);
   color: var(--ui-color-accent-1);
   font: inherit;
   font-size: var(--ui-font-size-1);
   line-height: var(--ui-font-lineHeight-2);
   cursor: pointer;
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    color var(--ui-motion-duration-1) var(--ui-motion-easing-1);
+}
+
+.hz-attachment-tray__action:hover:not(:disabled) {
+  background: var(--ui-color-surface-hover);
+  color: var(--ui-color-accent-2);
 }
 
 .hz-attachment-tray__action:disabled {
@@ -284,9 +305,10 @@ export const ATTACHMENT_TRAY_CSS = `
   max-height: 240px;
   overflow: auto;
   padding: var(--ui-space-2);
-  border: 1px solid var(--ui-color-neutral-3);
-  border-radius: var(--ui-radius-1);
+  border: 1px solid var(--ui-color-border-subtle);
+  border-radius: var(--ui-radius-2);
   background: var(--ui-color-surface-2);
+  animation: hz-attachment-enter var(--ui-motion-duration-2) var(--ui-motion-easing-3);
 }
 
 .hz-attachment-tray__text {

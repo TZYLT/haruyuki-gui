@@ -66,7 +66,7 @@ export type { BannerProps, BannerScene } from "./Banner.js";
 export { CompactSideRail, SideRail } from "./SideRail.js";
 export type { CompactSideRailProps, SideRailProps, SideRailSide } from "./SideRail.js";
 export { PageTray } from "./PageTray.js";
-export type { PageTrayProps } from "./PageTray.js";
+export type { PageTrayEntry, PageTrayProps } from "./PageTray.js";
 export { TopBar, WorkspaceTopBar } from "./TopBar.js";
 export type { EditAction, TopBarProps, WorkspaceTopBarProps } from "./TopBar.js";
 export { createBadgeStore, badgeText } from "./badge.js";

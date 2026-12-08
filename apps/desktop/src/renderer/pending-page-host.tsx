@@ -380,7 +380,7 @@ function DesktopSearchPage(props: PageProps): ReactElement {
  * @returns the mounted page
  */
 function DesktopSchedulePage(props: PageProps): ReactElement {
-  const host = useDesktopDomainHost(props.instanceId);
+  const host = useDesktopDomainHost(props.instanceId, props.params);
 
   return <ScheduleDomainPageMount bridge={host.bridge} pane={host.pane} claimOf={host.claimOf} />;
 }
@@ -404,7 +404,7 @@ function DesktopMemoryPage(props: PageProps): ReactElement {
  * @returns the mounted page
  */
 function DesktopTopicsPage(props: PageProps): ReactElement {
-  const host = useDesktopDomainHost(props.instanceId);
+  const host = useDesktopDomainHost(props.instanceId, props.params);
 
   return <TopicsDomainPageMount bridge={host.bridge} pane={host.pane} claimOf={host.claimOf} />;
 }
@@ -416,7 +416,7 @@ function DesktopTopicsPage(props: PageProps): ReactElement {
  * @returns the mounted page
  */
 function DesktopDreamPage(props: PageProps): ReactElement {
-  const host = useDesktopDomainHost(props.instanceId);
+  const host = useDesktopDomainHost(props.instanceId, props.params);
 
   return <DreamDomainPageMount bridge={host.bridge} pane={host.pane} claimOf={host.claimOf} />;
 }

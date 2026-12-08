@@ -340,6 +340,51 @@ describe("the preferences wiring", () => {
     await wiring.close();
     expect(readValues(file)["ui.fontScale"]).toBe("huge");
   });
+
+  it("persists themePreset, serves it in bootParams, and notifies on save", async () => {
+    const userData = temporaryUserData();
+    const { ipc, handlers } = createFakeIpc();
+    const onThemeChange = vi.fn();
+    const wiring = await createPrefsWiring({ userData, ipc, debounceMs: 5, onThemeChange });
+
+    expect(wiring.themePreset?.()).toBeNull();
+    expect(
+      handlers.get(PREFS_SAVE)?.(null, {
+        fontScale: "m",
+        theme: DARK_HIGH,
+        themePreset: "warm",
+      }),
+    ).toEqual({ ok: true });
+    expect(onThemeChange).toHaveBeenCalledWith(DARK_HIGH, "warm");
+
+    await wiring.close();
+
+    const reopened = await createPrefsWiring({ userData, ipc: createFakeIpc().ipc });
+    expect(reopened.themePreset?.()).toBe("warm");
+    expect(reopened.bootParams()).toEqual({
+      fontScale: "m",
+      theme: "dark",
+      contrast: "high",
+      themePreset: "warm",
+    });
+    await reopened.close();
+  });
+
+  it("ignores an invalid stored themePreset without failing", async () => {
+    const userData = temporaryUserData();
+    const file = prefsPath(userData, "desktop");
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(
+      file,
+      JSON.stringify({ version: 1, values: { "ui.theme.preset": "neon" } }),
+      "utf8",
+    );
+
+    const wiring = await createPrefsWiring({ userData, ipc: createFakeIpc().ipc });
+    expect(wiring.themePreset?.()).toBeNull();
+    expect(wiring.bootParams()).toEqual({});
+    await wiring.close();
+  });
 });
 
 describe("the preferences wiring's log", () => {

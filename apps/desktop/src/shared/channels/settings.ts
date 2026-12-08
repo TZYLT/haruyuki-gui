@@ -340,14 +340,19 @@ export function asPrefFontScale(value: unknown): PrefFontScale | null {
  */
 export const PREF_THEME_MODE_KEY = "ui.theme.mode" as const;
 export const PREF_THEME_CONTRAST_KEY = "ui.theme.contrast" as const;
+export const PREF_THEME_PRESET_KEY = "ui.theme.preset" as const;
 export const PREF_THEME_MODES = ["light", "dark"] as const;
 export const PREF_THEME_CONTRASTS = ["normal", "high"] as const;
+export const PREF_THEME_PRESETS = ["neutral", "warm", "snow"] as const;
 
 /** One stored theme mode. */
 export type PrefThemeMode = (typeof PREF_THEME_MODES)[number];
 
 /** One stored contrast level. */
 export type PrefThemeContrast = (typeof PREF_THEME_CONTRASTS)[number];
+
+/** One stored tone preset. */
+export type PrefThemePreset = (typeof PREF_THEME_PRESETS)[number];
 
 /** A theme combination as the two keys remember it. */
 export interface PrefTheme {
@@ -365,6 +370,11 @@ export function isPrefThemeContrast(value: unknown): value is PrefThemeContrast 
   return typeof value === "string" && PREF_THEME_CONTRASTS.some((level) => level === value);
 }
 
+/** Whether `value` is one of the three tone presets the transport accepts. */
+export function isPrefThemePreset(value: unknown): value is PrefThemePreset {
+  return typeof value === "string" && PREF_THEME_PRESETS.some((preset) => preset === value);
+}
+
 /** The theme mode a boot parameter names, or `null` when it names none. */
 export function asPrefThemeMode(value: unknown): PrefThemeMode | null {
   return isPrefThemeMode(value) ? value : null;
@@ -373,6 +383,11 @@ export function asPrefThemeMode(value: unknown): PrefThemeMode | null {
 /** The contrast a boot parameter names, or `null` when it names none. */
 export function asPrefThemeContrast(value: unknown): PrefThemeContrast | null {
   return isPrefThemeContrast(value) ? value : null;
+}
+
+/** The tone preset a boot parameter names, or `null` when it names none. */
+export function asPrefThemePreset(value: unknown): PrefThemePreset | null {
+  return isPrefThemePreset(value) ? value : null;
 }
 
 /**
@@ -506,6 +521,7 @@ export type PrefsStateReply =
       readonly ok: true;
       readonly fontScale?: PrefFontScale;
       readonly theme?: PrefTheme;
+      readonly themePreset?: PrefThemePreset;
       readonly rails?: RailVisibility;
       readonly systemReminders?: PrefsSystemReminders;
       readonly renderMath?: PrefsRenderMath;
@@ -515,15 +531,16 @@ export type PrefsStateReply =
 /**
  * What a preferences write carries: the whole display state, not one field.
  *
- * All three travel together because the renderer knows its current mode, contrast
- * and density and therefore never has a reason to send a partial state -- and a
- * partial write would make "absent" ambiguous between "leave it" and "clear it",
+ * All axes travel together because the renderer knows its current mode, contrast,
+ * tone preset and density and therefore never has a reason to send a partial state --
+ * and a partial write would make "absent" ambiguous between "leave it" and "clear it",
  * which is the ambiguity that lets a file end up with one axis from one moment and
- * another from a later one.
+ * another from a later one. `themePreset` remains optional for older callers.
  */
 export interface PrefsSaveRequest {
   readonly fontScale: PrefFontScale;
   readonly theme: PrefTheme;
+  readonly themePreset?: PrefThemePreset;
 }
 
 /** The reply to a preferences write; `ok:false` is a refusal, never a silent success. */

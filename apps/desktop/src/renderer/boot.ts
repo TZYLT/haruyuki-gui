@@ -17,12 +17,15 @@
 import {
   applyFontScale,
   applyTheme,
+  applyThemePreset,
   DEFAULT_FONT_SCALE,
+  DEFAULT_THEME_PRESET,
   type FontScale,
   type ThemeAttrs,
+  type ThemePreset,
 } from "@haruyuki/ui";
 
-import { asPrefFontScale } from "../shared/bridge.js";
+import { asPrefFontScale, asPrefThemePreset } from "../shared/bridge.js";
 import { parseCrashParams } from "./crash-page.js";
 import { readConversationIdentity, type ConversationIdentity } from "./conversation-feed-host.js";
 import type { BridgeBoot } from "./bridge.js";
@@ -69,7 +72,9 @@ declare global {
  */
 function bootPayload(): {
   theme: ThemeAttrs;
+  themePreset: ThemePreset;
   fontScale: FontScale;
+  titlebarOverlay: boolean;
   locale: string;
   panel: "diagnostics" | null;
   crash: "engine" | "renderer" | null;
@@ -89,9 +94,11 @@ function bootPayload(): {
 
   return {
     theme: { mode, contrast },
+    themePreset: asPrefThemePreset(params.get("themePreset")) ?? DEFAULT_THEME_PRESET,
     // Absent means no stored density, and the token layer's default is the right
     // answer then: the fallback is not spelled a second time here.
     fontScale: asPrefFontScale(params.get("fontScale")) ?? DEFAULT_FONT_SCALE,
+    titlebarOverlay: params.get("titlebarOverlay") === "1",
     locale: requested !== null && requested !== "" ? requested : "en",
     panel: params.get("panel") === "diagnostics" ? "diagnostics" : null,
     crash: crash === null ? null : crash.kind,
@@ -132,9 +139,14 @@ export const boot = bootPayload();
 // paper over.
 export const shellBridge = window.haruyuki;
 
-// Before the first paint, so the page never flashes the wrong theme.
+// Before the first paint, so the page never flashes the wrong theme or tone.
 applyTheme(boot.theme);
+applyThemePreset(boot.themePreset);
 
 // The density follows the theme: both arrive in the URL, and both are applied
 // before the first paint so the frame never renders at one setting and then moves.
 applyFontScale(boot.fontScale);
+
+if (boot.titlebarOverlay) {
+  document.documentElement.setAttribute("data-titlebar-overlay", "true");
+}

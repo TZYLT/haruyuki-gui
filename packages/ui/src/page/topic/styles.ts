@@ -49,20 +49,32 @@ export const TOPIC_STYLE_ELEMENT_ID = "haruyuki-ui-page-topic";
  * or pending, and the current mark exists in exactly one state.
  */
 export const TOPIC_CSS = `
+@keyframes hz-topic-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--ui-space-1));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(var(--ui-space-0));
+  }
+}
+
 .hz-topic-divider {
   display: block;
   box-sizing: border-box;
   min-width: var(--ui-space-0);
   margin: var(--ui-space-0);
-  padding-block-start: var(--ui-space-2);
-  padding-block-end: var(--ui-space-2);
-  border-block-start: 1px solid var(--ui-color-neutral-3);
+  padding-block: var(--ui-space-2);
+  border-block-start: 1px solid var(--ui-color-border-subtle);
   color: var(--ui-color-neutral-2);
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-1);
   font-weight: var(--ui-font-weight-2);
+  font-variant-numeric: tabular-nums;
   line-height: var(--ui-font-lineHeight-2);
   overflow-wrap: anywhere;
+  animation: hz-topic-enter var(--ui-motion-duration-2) var(--ui-motion-easing-1) both;
 }
 
 .hz-topic-current {
@@ -70,16 +82,25 @@ export const TOPIC_CSS = `
   box-sizing: border-box;
   min-width: var(--ui-space-0);
   margin: var(--ui-space-0);
-  padding-block-start: var(--ui-space-2);
-  padding-block-end: var(--ui-space-2);
-  border-inline-start: 2px solid var(--ui-color-neutral-3);
-  padding-inline-start: var(--ui-space-2);
-  color: var(--ui-color-neutral-2);
+  padding: var(--ui-space-2) var(--ui-space-3);
+  border-inline-start: 2px solid var(--ui-color-accent-1);
+  border-radius: var(--ui-radius-2);
+  background-color: var(--ui-color-accent-3);
+  color: var(--ui-color-accent-1);
   font-family: var(--ui-font-family-body);
   font-size: var(--ui-font-size-1);
   font-weight: var(--ui-font-weight-2);
+  font-variant-numeric: tabular-nums;
   line-height: var(--ui-font-lineHeight-2);
   overflow-wrap: anywhere;
+  animation: hz-topic-enter var(--ui-motion-duration-2) var(--ui-motion-easing-1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hz-topic-divider,
+  .hz-topic-current {
+    animation: none;
+  }
 }
 `;
 

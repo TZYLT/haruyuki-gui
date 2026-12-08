@@ -41,6 +41,8 @@ import {
   actionOf,
   applyDisplayPrefsChange,
   bridgeAnnouncementOf,
+  displayPrefsChangeOf,
+  isDisplayPrefsRequest,
   type DisplayPrefsPublished,
   type StatusMessage,
 } from "./panel-messages.js";
@@ -117,6 +119,71 @@ export interface ControllerPanelLinkOptions {
   readonly notifySettings: () => void;
 }
 
+type SettingsConcrete = Parameters<typeof createSettingsLink>[1];
+
+/**
+ * Wrap the settings link so display preferences and announcements reach it.
+ *
+ * The settings page speaks its own narrow link without status fault overlays,
+ * so it still needs the display-preference poster and message handler that
+ * sibling panels get from `createPageLink`.
+ */
+function withSettingsDisplayPrefs(
+  inner: PanelLink,
+  concrete: SettingsConcrete,
+  pageId: PageId,
+  instanceKey: string | null,
+  options: Pick<
+    ControllerPanelLinkOptions,
+    "prefs" | "prefsPosters" | "publishDisplayPrefs" | "log"
+  >,
+): PanelLink {
+  let disposed = false;
+
+  const post = (message: DisplayPrefsPublished): void => {
+    if (disposed) return;
+
+    try {
+      concrete.webview.postMessage(message);
+    } catch {
+      // A closed panel refuses the message; there is nothing left to update.
+    }
+  };
+
+  options.prefsPosters.set(pageId, instanceKey, post);
+
+  return {
+    receive(raw: unknown): void {
+      if (disposed) return;
+
+      if (bridgeAnnouncementOf(raw) !== null) {
+        options.publishDisplayPrefs();
+        return;
+      }
+
+      if (isDisplayPrefsRequest(raw) || displayPrefsChangeOf(raw) !== null) {
+        applyDisplayPrefsChange(
+          raw,
+          options.prefs,
+          options.publishDisplayPrefs,
+          post,
+          (code, detail) => options.log.event(code, detail),
+        );
+        return;
+      }
+
+      inner.receive(raw);
+    },
+    dispose(): void {
+      if (disposed) return;
+
+      disposed = true;
+      options.prefsPosters.drop(pageId, instanceKey, post);
+      inner.dispose();
+    },
+  };
+}
+
 /**
  * Build the factory that produces one document's link.
  *
@@ -134,7 +201,13 @@ export function createControllerPanelLink(options: ControllerPanelLinkOptions): 
       // the same pair before its first settings action arrives.
       options.notifySettings();
 
-      return createSettingsLink(options.settingsDeps, concrete, options.editor);
+      return withSettingsDisplayPrefs(
+        createSettingsLink(options.settingsDeps, concrete, options.editor),
+        concrete,
+        pageId,
+        instanceKey,
+        options,
+      );
     }
 
     const pageHome = servedHome();

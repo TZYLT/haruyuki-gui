@@ -39,7 +39,7 @@
  * picture of a measurement, not a progress control.
  */
 
-import type { CSSProperties, ReactElement } from "react";
+import type { CSSProperties, ReactElement, ReactNode } from "react";
 
 import { ensureStyles } from "./styles.js";
 import type { BaseProps } from "./types.js";
@@ -67,6 +67,10 @@ export interface StackedBarSlice {
   readonly tone: StackedBarTone;
   /** Its figure, in the same unit as {@link StackedBarProps.total}. */
   readonly value: number;
+  /** Optional native tooltip shown when hovering the slice. */
+  readonly title?: string | undefined;
+  /** Optional content rendered inside the slice when the bar is tall enough. */
+  readonly content?: ReactNode | undefined;
 }
 
 /** Props of {@link StackedBar}. */
@@ -138,8 +142,11 @@ export function StackedBar({
               className={`${BASE}__segment`}
               key={slice.key}
               data-tone={slice.tone}
+              title={slice.title}
               style={share}
-            />
+            >
+              {slice.content}
+            </span>
           );
         })}
       </div>

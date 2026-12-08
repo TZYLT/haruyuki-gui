@@ -22,9 +22,11 @@
 import {
   FONT_SCALES,
   THEME_COMBINATIONS,
+  THEME_PRESETS,
   type DisplayPrefs,
   type FontScale,
   type ThemeAttrs,
+  type ThemePreset,
 } from "@haruyuki/ui";
 import type { Block } from "@haruyuki/protocol";
 
@@ -95,6 +97,7 @@ export const DISPLAY_PREF_KEYS = {
   fontScale: "ui.fontScale",
   themeMode: "ui.theme.mode",
   themeContrast: "ui.theme.contrast",
+  themePreset: "ui.theme.preset",
 } as const;
 
 /**
@@ -129,6 +132,8 @@ export interface DisplayPrefsPublished {
   readonly theme?: ThemeAttrs;
   /** The stored density, when it is one of the three steps. */
   readonly fontScale?: FontScale;
+  /** The stored tone preset, when it is one of the declared presets. */
+  readonly themePreset?: ThemePreset;
   /** The formula switch, when this build stores one. */
   readonly renderMath?: RenderMathPublished;
 }
@@ -268,6 +273,18 @@ function scaleOf(value: unknown): FontScale | null {
 }
 
 /**
+ * @param value one untrusted tone preset
+ * @returns the preset, or `null` when it is not one of the declared presets
+ */
+function presetOf(value: unknown): ThemePreset | null {
+  for (const preset of THEME_PRESETS) {
+    if (preset === value) return preset;
+  }
+
+  return null;
+}
+
+/**
  * Read the pair a panel's store holds, as the message that publishes it.
  *
  * A field is absent rather than defaulted when nothing usable is stored: the
@@ -285,12 +302,14 @@ export function storedDisplayPrefs(read: (key: string) => unknown): DisplayPrefs
     read(DISPLAY_PREF_KEYS.themeContrast),
   );
   const fontScale = scaleOf(read(DISPLAY_PREF_KEYS.fontScale));
+  const themePreset = presetOf(read(DISPLAY_PREF_KEYS.themePreset));
   const renderMath = storedRenderMath();
 
   return {
     kind: "display.prefs",
     ...(theme === null ? {} : { theme }),
     ...(fontScale === null ? {} : { fontScale }),
+    ...(themePreset === null ? {} : { themePreset }),
     ...(renderMath === null ? {} : { renderMath }),
   };
 }
@@ -347,7 +366,9 @@ export function displayPrefsChangeOf(raw: unknown): DisplayPrefsChangeReading {
 
   if (record["kind"] !== "display.prefs.set") return null;
 
-  const named = ["theme", "fontScale", "renderMath"].some((key) => record[key] !== undefined);
+  const named = ["theme", "fontScale", "themePreset", "renderMath"].some(
+    (key) => record[key] !== undefined,
+  );
 
   if (!named) return { kind: "refused" };
 
@@ -355,15 +376,28 @@ export function displayPrefsChangeOf(raw: unknown): DisplayPrefsChangeReading {
 
   if (renderMath !== undefined && typeof renderMath !== "boolean") return { kind: "refused" };
 
-  // The pair is validated when either of its halves is named: a message that
-  // carried one axis alone cannot be completed from the other, and accepting it
+  // The pair is validated when any display axis is named: a message that
+  // carried one axis alone cannot be completed from the others, and accepting it
   // would paint a combination nobody sent.
-  const namedPair = record["theme"] !== undefined || record["fontScale"] !== undefined;
+  const namedPair =
+    record["theme"] !== undefined ||
+    record["fontScale"] !== undefined ||
+    record["themePreset"] !== undefined;
   const theme = record["theme"];
   const wire =
     typeof theme === "object" && theme !== null ? (theme as Record<string, unknown>) : null;
   const combination = wire === null ? null : combinationOf(wire["mode"], wire["contrast"]);
   const fontScale = scaleOf(record["fontScale"]);
+  const rawPreset = record["themePreset"];
+  let themePreset: ThemePreset | undefined;
+
+  if (rawPreset !== undefined) {
+    const parsedPreset = presetOf(rawPreset);
+
+    if (parsedPreset === null) return { kind: "refused" };
+
+    themePreset = parsedPreset;
+  }
 
   if (namedPair && (combination === null || fontScale === null)) return { kind: "refused" };
 
@@ -371,7 +405,11 @@ export function displayPrefsChangeOf(raw: unknown): DisplayPrefsChangeReading {
     kind: "change",
     prefs:
       namedPair && combination !== null && fontScale !== null
-        ? { theme: combination, fontScale }
+        ? {
+            theme: combination,
+            fontScale,
+            ...(themePreset === undefined ? {} : { themePreset }),
+          }
         : null,
     renderMath: typeof renderMath === "boolean" ? renderMath : null,
   };
@@ -393,6 +431,9 @@ export function storeDisplayPrefs(store: Pick<PanelPrefsStore, "set">, prefs: Di
   store.set(DISPLAY_PREF_KEYS.themeMode, prefs.theme.mode);
   store.set(DISPLAY_PREF_KEYS.themeContrast, prefs.theme.contrast);
   store.set(DISPLAY_PREF_KEYS.fontScale, prefs.fontScale);
+  if (prefs.themePreset !== undefined) {
+    store.set(DISPLAY_PREF_KEYS.themePreset, prefs.themePreset);
+  }
 }
 
 /**
@@ -445,7 +486,10 @@ export function applyDisplayPrefsChange(
     return;
   }
 
-  if (reading.prefs !== null) storeDisplayPrefs(store, reading.prefs);
+  if (reading.prefs !== null) {
+    storeDisplayPrefs(store, reading.prefs);
+    if (reading.renderMath === null) publish();
+  }
 
   if (reading.renderMath === null) return;
 

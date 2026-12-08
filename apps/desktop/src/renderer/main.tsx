@@ -55,7 +55,7 @@ createRoot(container).render(
      */}
     <DisplayPrefsHost
       bridge={shellBridge ?? null}
-      initial={{ theme: boot.theme, fontScale: boot.fontScale }}
+      initial={{ theme: boot.theme, themePreset: boot.themePreset, fontScale: boot.fontScale }}
     >
       {/*
        * The render-math preference wraps every route for the same reason: the

@@ -15,7 +15,8 @@
   width: 32px;
   min-height: 0;
   padding: var(--ui-space-2) 0;
-  border-inline-end: 1px solid var(--ui-color-neutral-3);
+  background: var(--ui-color-surface-2);
+  border-inline-end: 1px solid var(--ui-color-border-subtle);
 }
 
 .hz-tray__list {
@@ -23,11 +24,11 @@
   flex-direction: column;
   gap: var(--ui-space-1);
   margin: 0;
-  padding: 0;
+  padding: 0 var(--ui-space-1);
   list-style: none;
 }
 
-/* A square entry filling the strip's inner width: the whole square is the hit
+/* A square pill filling the strip's inner width: the whole square is the hit
    area, which is what makes a one-icon column usable at all. */
 .hz-tray__entry {
   display: flex;
@@ -36,22 +37,37 @@
   width: 100%;
   aspect-ratio: 1;
   padding: 0;
-  border: 0;
-  border-radius: var(--ui-radius-1);
+  border: 1px solid transparent;
+  border-radius: var(--ui-radius-2);
   background: transparent;
-  color: inherit;
+  color: var(--ui-color-neutral-2);
   cursor: pointer;
+  transition:
+    background-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    border-color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    color var(--ui-motion-duration-1) var(--ui-motion-easing-1),
+    transform var(--ui-motion-duration-1) var(--ui-motion-easing-1);
 }
 
 .hz-tray__entry:hover {
-  background: var(--ui-color-surface-3);
+  background: var(--ui-color-surface-hover);
+  border-color: var(--ui-color-border-subtle);
+  color: var(--ui-color-neutral-1);
+}
+
+.hz-tray__entry:active {
+  transform: scale(0.95);
 }
 
 /* Keyboard-only, and never suppressed. The strip is reached by Tab, so an entry
-   without a ring is an entry a keyboard user cannot see they are standing on.
-   `currentColor` keeps the ring in the theme's foreground instead of adding a
-   colour of its own. */
+   without a ring is an entry a keyboard user cannot see they are standing on. */
 .hz-tray__entry:focus-visible {
-  outline: 2px solid currentColor;
+  outline: 2px solid var(--ui-color-accent-1);
   outline-offset: -2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hz-tray__entry:active {
+    transform: none;
+  }
 }
