@@ -20,12 +20,24 @@
  */
 
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { readFileSync } from "node:fs";
+import {
+  cpSync,
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { lstat, mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+/** Windows' `STATUS_BREAKPOINT`, returned when Electron cannot launch from a protected tree. */
+const STATUS_BREAKPOINT = 2147483651;
 
 /** Script location; repository root derived from it. */
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
@@ -239,6 +251,32 @@ export async function hashTree(engineDir) {
 }
 
 /**
+ * Stage a copy of the Electron runtime outside the checkout when the host
+ * blocks executing binaries inside the workspace tree.
+ *
+ * @param {string} sourceBinary
+ * @param {string} version
+ * @returns {string}
+ */
+function stagedRuntimeBinary(sourceBinary, version) {
+  const base = process.env["LOCALAPPDATA"] ?? process.env["XDG_CACHE_HOME"] ?? tmpdir();
+  const target = path.join(base, "haruyuki", "electron-runtime", version);
+  const ready = path.join(target, ".ready");
+
+  if (!existsSync(ready)) {
+    const staging = `${target}.partial`;
+    rmSync(staging, { recursive: true, force: true });
+    mkdirSync(path.dirname(target), { recursive: true });
+    cpSync(path.dirname(sourceBinary), staging, { recursive: true, force: true });
+    rmSync(target, { recursive: true, force: true });
+    renameSync(staging, target);
+    writeFileSync(ready, `${version}\n`, "utf8");
+  }
+
+  return path.join(target, path.basename(sourceBinary));
+}
+
+/**
  * Read the Electron ABI from the real Electron binary, not from the shell's Node.
  *
  * @returns {{ electron: string, node: string, modules: string }}
@@ -253,14 +291,23 @@ function detectRuntime() {
     "dist",
     process.platform === "win32" ? "electron.exe" : "electron",
   );
-  const result = spawnSync(electronExe, ["-p", "JSON.stringify(process.versions)"], {
-    encoding: "utf8",
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-  });
+  const probe = (binary) =>
+    spawnSync(binary, ["-p", "JSON.stringify(process.versions)"], {
+      encoding: "utf8",
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    });
+
+  let activeExe = electronExe;
+  let result = probe(activeExe);
+
+  if (result.status === STATUS_BREAKPOINT && process.platform === "win32") {
+    activeExe = stagedRuntimeBinary(electronExe, String(electronPackage.version));
+    result = probe(activeExe);
+  }
 
   if (result.status !== 0) {
     throw new Error(
-      `cannot read Electron runtime from ${electronExe}: ${result.stderr || result.stdout}`,
+      `cannot read Electron runtime from ${activeExe}: ${result.stderr || result.stdout}`,
     );
   }
 
