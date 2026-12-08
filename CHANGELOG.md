@@ -23,8 +23,46 @@ release needs.
 
 ## [Unreleased]
 
-Work already on the line since the `0.1.0` summary below. No tag or download
-exists for it yet.
+Work landed after the `1.0.0` release candidate will collect here.
+
+## [1.0.0] — unreleased
+
+First release candidate prepared locally from the main line (version bumped from
+`0.1.0` to `1.0.0`; no git tag or published download exists yet). Collects the
+work ready on main since the `0.1.0` baseline below:
+
+### Added
+
+- **Desktop side-rail MemFS and Context & Turn cards.** Added a **MemFS** card
+  (latest commit message, `+`/`-` diff counts, 7-day commits, and exact repository
+  size in bytes) and a **Context & Turn** card (last-call context occupancy,
+  three-part breakdown, reasoning tokens, and live turn steps/clock/in/out
+  counters) to the Desktop workspace side rails.
+- **Enhanced Context & Usage visualization and composer ContextChip bar.** Added a
+  three-part context occupancy bar below the conversation composer, a hero
+  cumulative-usage readout, a 4-week daily activity heatmap, and embedded
+  proportion bars with Overview and Detail views on the Context & Cost page.
+
+### Changed
+
+- **Desktop domain page launchers, aligned domain page styling, and VS Code fault/theme polish.**
+  Added entries for **Search**, **Schedule**, **Memory folder**, **Topics**, and
+  **Dream** to the Desktop left icon tray (`PageTray`) and top command palette,
+  preserving the active conversation claim when opening conversation-scoped
+  domain tabs and wiring host locale translations across those pages; aligned the
+  Search, Schedule, Memory, Topics, and Dream page stylesheets with the updated
+  card/border/motion tokens; added styling for the VS Code engine-unavailable
+  fault view, restore notice bar, and workspace sidebar, and synced tone preset
+  selection (`ui.theme.preset`) in VS Code display preferences.
+
+- **Refined desktop UI/UX, tone presets, and integrated window chrome.**
+  Introduced subtle border, hover surface, shadow, and motion tokens alongside
+  three selectable tone presets (**Neutral**, **Warm**, **Snow**) under
+  **Settings → Display**; redesigned base components, the floating composer card,
+  message/reasoning disclosures, the Context & Cost summary cards, and the
+  Settings navigation/provider layout with CSS micro-interactions that respect
+  `prefers-reduced-motion`; hid the native desktop menu bar and integrated a
+  theme-synced `titleBarOverlay` into the top bar on Windows.
 
 - **Display switches moved to Settings and engine reminders moved inline.** The
   system-reminder and math-formula switches now live under **Settings → Display**
@@ -462,6 +500,13 @@ autostart status` and the settings switch now quote the scheduled task's own
 
 ### Fixed
 
+- **Memory codec, topic divider anchoring, proportion bar overflow, layout saving,
+  and conversation scroll restoration.** Fixed memory-list codec decoding when
+  envelopes are unwrapped, corrected topic divider placement relative to turns,
+  prevented narrow proportion-bar slices from overflowing or cluttering tight
+  segments, resolved Dockview-to-`LayoutDoc` serialization rejections on split
+  trees and duplicate hidden tab ids (with validation failure logging), and
+  preserved conversation scroll positions when switching away and back.
 - Commands typed in a pinned conversation act on that conversation. Rename,
   fork, branch-and-ask and `/resume` use the pinned pane's own agent even while
   the window shows another agent, instead of refusing or resolving against the

@@ -1,142 +1,120 @@
-# haruyuki-gui
+# Haruyuki Desktop
 
-English · [Simplified Chinese](README.md)
+English · [简体中文](README.md)
 
-> **AIGC Statement**: The code and documentation of this project are largely generated with AI assistance and then reviewed, adjudicated, and verified by human maintainers. AI-generated content may contain logic errors, outdated information, or security flaws; this project is provided **"AS IS"**. Before use or redistribution, please review, test, and assess risks yourself. If you find problems, you are welcome to report them in the repository's issues.
+> [!WARNING]
+> **AIGC Statement & Usage Notice**
+>
+> Large parts of this project's code and documentation are generated with AI assistance and then reviewed, adjudicated, and verified by human maintainers. AI-generated content may contain logic errors, stale details, or security defects; this project is provided **"AS IS"**. Please review, test, and evaluate risks yourself before use or redistribution, and report issues in the repository's issue tracker.
 
 ## 1. What This Project Is
 
-**Haruyuki-gui is a desktop application based on Haruyuki, along with derivative plugins that provide similar functionality.**
+**Haruyuki Desktop provides the official Electron desktop application and VS Code extension for the local-first companion agent runtime [Haruyuki](https://github.com/TZYLT/haruyuki), built over one shared protocol, session core, and UI package.**
 
-Haruyuki itself is a cost-saving companion agent runtime with complex mechanisms and rich use cases; a TUI can no longer meet the needs of long-term use. Therefore, Haruyuki-gui is dedicated to giving it a usable and beautiful GUI, making long-term and multi-scenario use possible. Our design strives to stay close to everyday scenarios, but there may still be oversights; we ask for your understanding and welcome contributions of different ideas.
+Haruyuki is designed around long-term companionship and local ownership—featuring prefix freezing, topic-guided compaction, a Git-backed MemFS memory store, passive/vector recall, and background reflection/Dreaming. Because a terminal UI alone becomes crowded for extended daily workflows, Haruyuki Desktop turns the runtime into a visual workspace for chatting, inspecting memory and context cost, and managing agents entirely on your own machine.
 
-This section and the next describe **what you can see once you have the package**, not the internal plan; how to run it, the commands, and the layout are in sections 3 to 6.
+### Goals
 
-### Our Goals
+| Goal | What it means |
+| --- | --- |
+| **Capable, everyday dual shells** | More than a plain chat window: covers conversation, split reading, memory palace, topics, schedule, Dream, search, terminal, and settings, sharing the same page bodies across Desktop and VS Code. |
+| **100% local and self-contained** | Zero cloud services and zero outbound telemetry. Agent state, memory repositories, secrets, drafts, and diagnostic logs stay on your machine. |
+| **Clear visualization & daily polish** | Ships theme tone presets, crisp Markdown/math rendering, and GUI-first visualizations for context composition, usage heatmaps, MemFS commits, and per-turn metrics. |
 
-| Goal                                            | Meaning                                                                                                                                                           |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **All-in-one, easy-to-use desktop application** | Cover the full capabilities needed for daily use, rather than a window that can only chat; its derivative plugins will also strive to do the same.                |
-| **Fully local and self-contained**              | No dependence on any cloud service. State, data, and configuration all reside on your own machine.                                                                |
-| **Good visual design and visualization**        | The interface itself must be good-looking and the information understandable—turning a powerful runtime into an application people are willing to open every day. |
+### Core Highlights
+
+| Feature | Summary |
+| --- | --- |
+| **Unified Desktop & VS Code shells** | Electron Desktop and the VS Code extension share `@haruyuki/protocol`, `@haruyuki/core`, and `@haruyuki/ui`, reading the same local history and engine homes. |
+| **Visual Context, Usage & Turn insights** | Shows a 3-part context composition bar below the composer; the **Context & Cost** page renders a hero usage figure, a 4-week activity heatmap, proportion bars, and detailed breakdowns; Desktop side rails feature live **Context & Turn** and **MemFS** cards. |
+| **Flexible workspace & split reading** | Desktop supports fast agent switching, draggable side-rail cards, split panes for the same conversation with scroll-position restoration, and per-agent layouts/drafts; VS Code restores open conversations and domain tabs across reloads. |
+| **Rich conversation & safety controls** | Streaming Markdown with KaTeX mathematical typesetting, collapsible long replies, tool execution details with explicit single-use vs. confirmed standing approvals, read-only subagent transcripts, and inline system-reminder toggles. |
+| **Memory, topics, recall & automation** | Built-in UI and slash commands for MemFS browsing, memory palace graph & backup-guarded reset, topic markers & preview-first `/compact`, vector recall builds/resets, scheduled tasks, and on-demand Dream runs. |
+| **Themes, tone presets & integrated chrome** | **Settings → Display** includes light/dark, contrast modes, and Neutral / Warm / Snow tone presets, paired with an integrated theme-synced window titlebar on Windows. |
 
 ## 2. Current Status
 
-This section reflects `main@b7330b84` on the main branch (version `0.1.0`).
+This section reflects `main@3de7a41c` on the main branch (version `1.0.0`). Full release details are recorded in [`CHANGELOG.md`](CHANGELOG.md). Every item sits in one of three states:
 
-This version is **a foundation that installs and starts**, not a finished application that can chat. Every line below sits in exactly one of three states, and there is no fourth:
-
-- **Available** — you can actually open and use it in the artifact or in a development build;
-- **Shell only, not wired** — the code or the surface exists, but the entry point is not connected, so a user cannot reach it or get real data;
-- **Not started** — not written yet.
+- **Available** — implemented, wired, and usable in packaged artifacts or local builds;
+- **Shell only, not wired** — UI or layout scaffold exists without live backing data or entry;
+- **Not started** — not implemented yet.
 
 **Available**
 
-- **One command produces the packages**: `node apps/desktop/scripts/release.mjs` chains dependency install, engine staging, the build, the Windows directory package and zip, and the release manifest with checksums. When the contract pins an engine source commit, provide the reviewed local build and its matching `PROVENANCE.json` before packaging.
-- **The Linux single-file package is produced inside a container**: `bash apps/desktop/scripts/verify-linux-package.sh` enters the image, runs the same pipeline and produces the `AppImage`, plus the survival and paint probes. **Without Docker there is no Linux artifact**; the manifest then says `not-built` with a reason instead of pretending.
-- **A window that opens**: the artifact is a zip; unzip it into any empty directory and double-click `Haruyuki.exe`. It verifies the bundled engine at start-up and the interface becomes usable once that passes.
-- **An about window**: menu "Help → About Haruyuki". It shows the application version, the engine version and where it came from, the result of the last start-up verification, the runtime environment, local entry points to the three licence documents, the repository URL and a feedback link. Everything comes from the package and from this machine's own records, so **it works offline**.
-- **Check for updates**: a button in that same window, which **only goes online when you click it**, with five distinguishable outcomes; when the quota is exhausted or the network is down it will **not** say "up to date".
-- **The terminal page**: open Terminal from the Desktop page tray; each terminal tab is its own session, commands and output travel over the render bridge's command channel and its `stream` frame channel, and a session starts by itself once the engine is ready. **With no engine** the page carries a readable status line rather than a blank surface.
-- **The page launcher strip**: the window's leftmost column holds three fixed entries — Terminal, Context and cost, and Settings. Clicking one opens that page in the main area; when the page is already open, the click brings its tab forward instead of opening a second copy. The strip is an entry point only: it holds no content, cannot be dragged and cannot be reordered.
-- **The context and cost page**: in Desktop, open it from the Context and cost entry in the page tray; in VS Code, from **Open Haruyuki Page** in the Command Palette or the "Context and cost" row in the sidebar; the Desktop composer also accepts `/context`, and `/usage` opens the same page and lands on the usage section when that section is shown. The page shows this conversation's context: the context total the engine reported, the upper limit (the first layer to state one, checking the conversation override, then the agent configuration, then the model catalog), the total's share of that limit, and a three-part estimate split into system, tools and messages. When no layer states a limit, the page says the limit is unknown and draws no percentage; when no total has been reported, it says so; a report with no three-part breakdown says that instead of filling in zeroes; and a conversation with no context reading at all says so rather than drawing a bar at zero. The page does not only print numbers: the share of the limit is drawn as a bar (full when the total exceeds the limit, with the figure still telling the truth), the three-part split is drawn as a stacked bar with a legend whose denominator is the total the engine measured (when the three parts add up to less than that total, the bar leaves the remainder empty instead of pretending to be full), and the desktop usage section draws its four billing buckets — uncached input, cached input read, cache write and output — as another stacked bar with a legend, plus an estimated-cost row when the engine provides one (the engine omits it for a model with no price, and then no row is drawn rather than `$ 0.00`). The usage section also names its own source — the engine's usage ledger — and its dimension, the agent's cumulative ledger rows, and says that ledger keeps conversation ids and no run id, so no figure belongs to a run; when the engine has priced nothing for those tokens the section says there is no cost figure and that this is not zero cost, instead of leaving an empty cost row. When the shell cannot read that ledger, the section says the capability is missing rather than hiding itself. The usage section whose figure is the agent's cumulative usage, totalled per agent rather than per conversation; before the engine has answered for this agent, it says the agent has no usage on record instead of drawing a zero. **The page is wired and reachable from the entries above in both shells, but a walkthrough in a real window has not been done** — the evidence for the numbers stops at component tests and jsdom; nobody has clicked through this page in a real window. The panel shell now carries the usage section too, and both shells share one reading and one convergence path (when the engine has answered nothing for this agent, the page says the agent has no usage on record rather than drawing a zero). **The composer also accepts two commands that set or ask, in both shells**: `/context-limit <tokens> [--override]` sets or resets this conversation's maximum context window — it really changes the engine's setting, writes it back to local state, and the page shows the new limit immediately; with no number it resets to the model catalogue's default, and `--override` is the only switch that lifts the two guards (never below 30000, never above the model default). `/context pending` asks which prefix changes this conversation registered but has not applied; with no frozen prefix it says so instead of saying there are no changes, and when the engine does not answer it says so rather than claiming there are no changes or that the engine does not support it. Both shells parse the words and write back through the same shared code; the panel's session store is written by the core child, so the page shows the new limit immediately, and the engine's own words are quoted only when the engine actually refuses.
-- **The legal documents ship with the package**: the package root carries `LICENSE`, `NOTICE`, `THIRD-PARTY`, `LICENSE.electron.txt` and `LICENSES.chromium.html`, and `resources/engine/` carries the engine's own `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.md`. Missing any one of them is a defect, not a slimmer package.
-- **The pattern gallery**: in VS Code, "Open page → Gallery" shows every basic component in the four states a page chooses between, plus the four surface slots and the shared empty/loading/error blocks. The toolbar switches theme, contrast and text size; the choice applies to both pages at once and survives a restart.
-- **Chat one turn on the conversation page**: Enter sends, Shift+Enter inserts a newline, and the answer appears as it is generated — markdown, syntax highlighting and collapsible reasoning included — and can be stopped while it runs. A send that fails keeps the text in the box and says why; it never clears silently. **Pressing Enter while an IME is composing does not send.** Drafts are kept per conversation, survive switching away, and are cleared on success. The empty, loading and error states are still explicit, and "load older" is still there.
-- **Message rendering**: a turn, a fenced code block that wraps instead of hiding the end of a line, a collapsed tool call with its arguments one expansion away, collapsed reasoning, an error's original text, and a visible placeholder for a block type this version does not know.
-- **Formulas in a message**: the conversation page typesets `$…$` inline and `$$…$$` display formulas in a Markdown answer with their real mathematical symbols (KaTeX; both shells do it, and the stylesheet and fonts ship with the package). It is **on by default**; the switch under **Settings → Display** and `/config render-math on`, `off` and `status` change the same choice, which is stored locally and read back after a restart, and until that stored value has been read Settings says the value is this build's default. Turning it off changes only what is drawn: the engine's text is untouched, and a formula is shown as the source the author wrote instead of being typeset.
-- **A waiting approval can be answered**: before the engine changes anything on the machine it asks, and a strip appears with the tool name, its raw arguments, the blocked path (only when the engine named one), which tool call above the request belongs to, **the options the engine itself offered**, an "allow just this once" of its own, and a separate "Deny". **"Allow just this once" is always there**, including when the engine also offered a standing option: forcing a call the reader meant to permit into a refusal would be wrong. **Verified end to end in the desktop shell**: refusing lets the turn continue, and approving really runs the command. The panel shell has not had the same six steps walked.
-- **The one answer that outlives the request asks twice**: choosing the engine's own standing offer — the one that says it will not ask again — first opens a confirmation quoting the engine's sentence word for word, plus one line saying the rule is remembered by the engine and there is no place in this interface to cancel it. Focus lands on cancel, so a key already in flight backs out rather than agreeing, and while the confirmation is open no second answer can be sent from that strip. Refusing stays outside it and keeps working.
-- **A tool call shows how it ended, not just that it ran**: a success folds to one line; a command that exited non-zero folds too but carries an exit code and the first line of its error in the warning colour; a tool that failed, was interrupted or was refused opens with the engine's original error. **A call that is still running can be expanded** — it folds to one line and the arguments are one click away, because a command that hangs would otherwise leave nothing on screen but a label. **A call still waiting for approval cannot be folded**: it has produced nothing yet, and its arguments are already on the strip.
-- **A conversation's workflow runs and the engine's reminders**: the conversation page's footer lists the workflow runs the engine retains for this conversation — their status, the agents in them and their token usage; a run the engine no longer lists says so as "no longer listed" instead of vanishing from the list, and a run row can be dismissed by hand, which hides it on this page only. The reminder blocks the engine injects are off by default, and the switch that decides it sits under **Settings → Display**: turning it on renders each turn's reminders collapsed inline inside the conversation stream, and turning it off hides them. The same preference is reachable from the composer as `/config system-reminders on`, `off` and `status`, where `status` reads the current value. The engine receives the reminders either way, because this is a display preference rather than an injection switch. The switch is stored locally and read back after a restart; until the stored value has been read, Settings says the value is this build's default rather than a choice you made.
-- **Delegated work and the shape of a long conversation**: when the agent hands work to a subagent the stream gains one line saying how many runs there are and how many are still going, and opening it shows that run's own messages read-only — no composer, no approvals — with the reading position unchanged when you come back. A topic the engine has named appears as a labelled divider where it ends. And while turns are queued, a line above the composer says how many, so a message that has not started is visibly received rather than lost. **Example content:** the engine does not name a topic until enough of the conversation precedes the mark, so a short conversation legitimately shows no divider at all.
-- **A directory in use is explained**: starting a second Haruyuki on the home another instance holds shows that instance, the directory, and two ways out — choose another directory or quit. The first instance is unaffected. The panel shell reports the same cause in its existing fault surface.
-- **Choose a conversation and column**: use the Desktop sidebar to open a conversation or create one. The conversation tab menu can open a conversation in an existing or new column. In VS Code, open the Haruyuki sidebar to select a conversation. Existing tabs stay open when another conversation opens. Two views of the same conversation mirror the draft while the focused view can edit and send. After quitting Desktop normally, reopen the same conversation to keep editing its draft.
-- **VS Code workspace**: open Haruyuki from the Activity Bar. Switch agents at the top and use the native Conversations tree to open, rename, fork, pin, or delete a conversation. The tree shows up to 500 conversations, with pinned conversations first and included in the limit. Delete requires confirmation. A normal open focuses an existing tab. Use **Open in Editor Group** to open a second view, and VS Code restores those conversation tabs in their groups after a window reload. The Search, Schedule, Memory, Topics and Dream pages open from the sidebar rows and from their own command-palette commands: **Search Conversations**, **Schedule**, **Memory**, **Topics** and **Dream**. **All five read from the engine through the panel host**, and a missing claim or a dropped link shows a failure instead of an empty result. A focused result answers Enter by opening its conversation at the message it names. Those page tabs come back in their groups after a window reload. The notification switch is stored in VS Code settings.
-- **Desktop workspace**: switch agents in the top bar and see the selected agent's conversations in the sidebar. Each agent in an engine home keeps its own tabs, splits, sidebar widths, card placement and visibility. Use the handles to show or hide the sidebars, drag a card by its title to place it, or use the arrow to move it to the opposite side. Use the top bar to find commands, open Settings or restore the current agent's default layout. Open About from Help or the action search to check for updates on demand.
-- **Desktop composer**: choose a model and reasoning effort below the input. Changes apply to the current conversation, with legacy default conversations using the agent's model configuration. Use the plus button on the same row to add images or UTF-8 files, or drop files or paste images. Preview the plain text and confirm before sending. Image understanding depends on the current model. Closing a conversation's last view clears unsent attachments.
-- **VS Code model picker**: open a conversation and select **Model & reasoning** below the input. The picker lists the models the engine offers and reads back the active model after a change.
-- **The panel reads the same history**: the editor shell's panel shows the same conversation page with the same real history, the same gallery, and the same three axes. Reach it from the command palette ("Open Haruyuki Panel") or the activity-bar view; the panel takes its engine directory from the `haruyuki.enginePath` setting.
-- **Both shells draw the same page bodies**: the conversation, settings and context pages each have one shared body, mounted from the same components by Desktop and the VS Code panel. The conversation page is the same reading column in both; Settings browses the same App & engine / Current agent / Current conversation groups in both, opened in VS Code with **Open Haruyuki Settings**; and the context page is the same grouped reading in both. The panel-only flat settings page and the classic conversation and context arrangements have been removed, so the shells no longer draw two copies of a page.
-- **Settings and first chat**: open Settings from the Desktop top bar and browse App & engine, Current agent, and Current conversation. Providers shows stored configurations first. Use Add a provider to search the catalogue and open one connection form. Choose an initial model when creating an agent under Manage agents. The VS Code command **Open Haruyuki Settings** opens the provider connection, initial model selection and composer entry. A reply in the composer is the live check.
-- **Engine home and session settings**: choose a home explicitly to open its history. The shell saves the choice after the engine starts. Desktop stores drafts by engine home. Switch back to a home to resume editing its drafts. When you open Settings from a conversation, Current conversation shows that conversation's working directory, toolset and permission rules. Permission rules are read-only. Permission level changes require an engine that reports the session is unlocked. Choosing the level that bypasses all approval prompts requires a separate confirmation. Settings also offers a per-home autostart switch: it registers or removes the scheduled-tick task for that engine home (it does not make the window itself start at login) and reads the state back from Task Scheduler; a machine that cannot register one shows the system's own refusal instead of a silent switch. The evidence for that path stops at unit and host tests: this build has not been walked on a real Windows account. In VS Code, while no agent exists yet, the first-run guide carries the same engine-home body: it shows the current home, can adopt the terminal home or choose another folder, and opens the editor's own Engine path and Notification settings. The agent-list read that decides whether the guide is the right route is bounded: when no answer arrives, the ordinary settings page opens with the failure and a retry instead of a loading line that never ends.
-- **Recall, the vector index and hidden conversations**: where the engine offers them, use Settings to manage the recall index, read the selected agent's vector index and read hidden conversations for that agent. The index status describes the build the engine reported, and a build's progress comes from the last status read because the page does not poll; the page never turns "the engine accepted the request" into "the index is available". The vector-index section shows the configuration the engine resolved, the device and the stored spaces, and can write the index's own six build keys, reading the engine's new value back after a write. Resetting vector spaces asks for a preview first: the engine lists every space the target matches, nothing is deleted until the reader confirms, and only that set of ids is deleted; a set that changed since the preview makes the engine refuse the whole call, so nothing is deleted. Both are also on the conversation command line, which offers the preview/confirm reset and one build option the settings page does not have. `/recall embedding reset [current|model|all] [--model <id>] [--confirm]` is the same preview/confirm pair the settings page offers: without `--confirm` it asks for a preview and deletes nothing, the confirm form first shows the shell's own native confirmation and then sends the same target and model with exactly the ids the preview returned (`expected_spaces`), a set that changed in between makes the engine refuse the whole call and the command prints both id sets and says to preview again, the model target requires `--model`, and `nothing_deleted` is reported as such. `/recall embedding build --keep-after-exit` (also `/memory recall embedding build`) asks the engine to keep building after the window closes — the option travels only as the wire field `keep_after_exit`, because the signed build input declares `mode` alone, and the build acknowledgement has no field that repeats it, so the receipt says the request carried it and does not claim the engine honoured it, and the option is refused together with `--cancel`. The settings page remains the graphical entry for the reset. Hidden conversations are read-only here.
-- **MCP servers and hooks on the settings page**: the MCP-server section lists the agent's stored servers and can add, edit and remove them, reading the stored list back after a save; a value can be shown or hidden, and a failed reveal says it failed instead of showing an empty value. The hooks section lists events and matchers for the user, project and project-local layers, can add, edit and remove rows, and says which layer a save writes to. Both sections offer editing only when the host supplies a write action; where it does not, the section says so and shows the stored content alone.
-- **Search, Schedule, Memory, Topics and Dream read from the engine in both shells**: all five open from the sidebar or the command palette, in Desktop through the main process and in VS Code through the panel host. The search page states its scope in text: the current agent by default, or a set of agents the host verified — including every agent in that verified list in one press — and a widening the host cannot verify is refused rather than attempted silently; results are grouped by agent and conversation, each confirmed agent's coverage is stated (matched, searched without a match, or not searched with the host's reason), and no match is "this search found nothing" rather than a failure. The schedule page creates a task from one line of `add` flags that the grammar validates before sending anything, and reads a single task's run history. The memory page resets a store only after copying it completely, Git history included, to a backup location and reading the backup back; when the backup cannot be made or read back, the store is left unchanged. The Dream page starts a run within a budget and clears the whole note queue. The topic page rebuilds one topic's text and exports it. **Nobody has walked these five pages in a real window**: the evidence stops at component, route and host tests. Where a host supplies no write verb for an action, the control is not drawn and the page says why in its place.
-- **Screenshot comparison**: `pnpm ui:shots` captures the gallery in a real browser and `pnpm ui:shots:compare` compares the result byte-for-byte with the committed baseline, refusing to call the result a regression when the browser version moved.
+- **Electron Desktop workspace & VS Code extension**: choose or create an engine home directory, connect model providers (e.g., DeepSeek) in Settings, create/switch agents, manage conversations, attach images or previewed UTF-8 files, and retain per-agent tabs, splits, rail layouts, scroll positions, and drafts.
+- **Full conversation & slash-command workflow**: Enter-to-send / Shift+Enter newline (IME-safe), stream cancellation, pre-compaction history paging with auto-load on scroll-to-top, topic dividers, tool approval confirmation, and the full `/` command tree (`/compact`, `/context`, `/usage`, `/topic`, `/search`, `/memory`, `/recall`, `/schedule`, `/dream`, `/config`, `/cd`, `/reload`, `/maintenance`, etc.).
+- **Domain pages & side-rail cards**: Search, Schedule, Memory (with palace graph and backup-guarded reset), Topics (with preview and export), Dream, Context & Cost, Terminal, and grouped Settings (recall, vector index, MCP servers, hooks, and scheduled-tick autostart) are wired in both shells; Desktop side rails include live **Context & Turn** and **MemFS** cards.
+- **Reproducible packaging & offline diagnostics**: single-command Windows Desktop `.zip` packaging (with bundled verified engine) and VS Code `.vsix` build, offline About dialog with local legal documents, and on-demand update checking.
 
 **Shell only, not wired**
 
-- **The navigation and file-tree sample pages**: what the frame registers there are sample pages whose content is **example data** and says so; they are not connected to real files or to any route.
-- **The panel is not a second window**: one editor tab per page, reopening a page only reveals the tab it already has, and closing one page releases only that page. There is **no** second tab strip or splitter inside the panel — arrangement belongs to the editor, not to us. A theme, contrast or text-size choice **is** remembered.
+- **Sample placeholder pages**: the navigation and file-tree demo pages registered in the frame render labeled sample data and do not connect to real filesystem routes.
+- **VS Code inner tab/split chrome**: panel arrangement stays delegated to VS Code editor groups; several secondary surfaces (such as the VS Code cumulative usage section, panel approval flow, and real-window walkthroughs of the five domain pages) rely on host/component test coverage rather than an interactive desktop walkthrough.
 
 **Not started**
 
-- The file tree and the editor are still pending.
-- Registering the application itself as a login item is not started: the autostart switch in Settings registers only that engine home's scheduled-tick task, and does not make the window a login item.
-- One search covering the whole engine home is not started, because the engine states no permission fact for which agents one search may span; the search page can widen only to a set of agents the host verified.
-- No automatic updates, no automatic downloads, no automatic restarts, and none will be added: the update check runs once, when you click it.
+- Built-in file tree and code editor.
+- Registering the GUI window itself as an OS login item (Settings autostart manages only the engine home's scheduled-tick task).
+- Unscoped cross-home search across all arbitrary agents (search widens only to host-verified agent sets).
+- Automatic background downloads or silent self-updates.
 
-**Unverified items** (not "not built", but "not verified") are collected in section 7, including the Linux hands-on experience and the first launch on a clean Windows machine.
+## 3. Quick Start
 
-## 3. Three Steps to Run It
+### End Users
 
-### If you want to produce the packages yourself (maintainer path)
+- **Desktop (Windows)**: download `Haruyuki-<version>-win-x64.zip` from Releases, extract it to an empty folder, and double-click `Haruyuki.exe`. If Windows SmartScreen prompts on first launch, choose **More info → Run anyway**.
+- **Desktop (Linux)**: download `Haruyuki-<version>-linux-x86_64.AppImage`, mark it executable (`chmod +x`), and launch it (see section 7 if `libfuse2` is absent).
+- **VS Code Extension**: install `haruyuki-<version>.vsix` via **Extensions → Install from VSIX...** or `code --install-extension haruyuki-<version>.vsix`. Set `haruyuki.enginePath` in VS Code settings if the engine is not on `PATH`.
 
-1. **Clone and enter the directory**
+**First-time setup in 3 steps**:
+1. Open **Settings** (gear icon on Desktop, or **Open Haruyuki Settings** in VS Code) to confirm your engine home and add a model API key under **Providers**.
+2. Select or create an agent under **Agents** and pick its initial model.
+3. Open a **Conversation** tab and start chatting; type `/` to explore available commands, or inspect model, reasoning effort, and context occupancy below the composer.
+
+### Maintainers / Build from Source
+
+1. **Clone and install dependencies** (Node >= 24, pnpm `10.24.0`):
 
    ```bash
    git clone https://github.com/TZYLT/haruyuki-gui.git && cd haruyuki-gui
-   ```
-
-2. **Install dependencies** (Node 24; set corepack up as in section 4 first)
-
-   ```bash
    corepack enable pnpm --install-directory "$(dirname "$(command -v node)")"
    pnpm install --frozen-lockfile
    ```
 
-3. **Run one command** (it prepares the runtime and downloads Electron if needed)
+2. **Run in development or build the extension**:
 
    ```bash
-   node apps/desktop/scripts/release.mjs --win-only        # Windows: artifacts + manifest + checksums
-   node apps/desktop/scripts/release.mjs --skip-bundle     # stop at the runtime tree and its lock
-   bash apps/desktop/scripts/verify-linux-package.sh       # Linux single-file package (runs in a container)
+   pnpm --filter @haruyuki/desktop build && pnpm --filter @haruyuki/desktop start
+   pnpm vscode:build
    ```
 
-   **Do not omit `--win-only` on Windows**: giving no platform flag means "do both", and the Linux half has to be done on Linux, so on this machine it fails with `exit 1` (after about 7 seconds). The Linux artifact comes from the third command, which starts its own container. If this version simply has no Linux package, `--win-only` alone is enough: the manifest records Linux as not required for this version (`skipped`/`not-required`). **Do not add `--linux-not-built=...`** - that flag answers "Linux was asked for and this machine cannot do it", and giving it together with `--win-only` is a usage error (`exit 2`).
+3. **Build release packages**:
 
-   Artifacts land in `apps/desktop/release/`: on Windows `Haruyuki-<version>-win-x64.zip` plus `win-unpacked/`; on Linux `Haruyuki-<version>-linux-x86_64.AppImage` (note `x86_64`).
-   Creating the tag, creating the Release and uploading the attachments **is yours to do by hand**; the command prints the upload steps at the end.
+   ```bash
+   node apps/desktop/scripts/release.mjs --win-only        # Windows zip + manifest + checksums
+   node apps/desktop/scripts/release.mjs --skip-bundle     # stop after runtime tree and lock
+   bash apps/desktop/scripts/verify-linux-package.sh       # Linux AppImage inside container
+   ```
 
-### If you only want to use it (user path)
-
-- **Windows**: download `Haruyuki-<version>-win-x64.zip` → unzip into an empty directory → double-click `Haruyuki.exe`. No Node, no terminal. **The first launch is blocked by SmartScreen**; see section 7.
-- **Linux**: download `Haruyuki-<version>-linux-x86_64.AppImage` → `chmod +x` → run it. The two equivalent workarounds when `libfuse2` is missing are in section 7.
+   > On Windows, pass `--win-only` and do not combine it with `--linux-not-built=...`. Packaged outputs land under `apps/desktop/release/` (`Haruyuki-<version>-win-x64.zip`, `SHA256SUMS`, `release-manifest.json`). Creating tags and uploading GitHub Releases is performed manually by maintainers.
 
 ## 4. Environment Requirements
 
-Everything below is a **measured** finding of this project rather than general knowledge; following it saves a full round of self-doubt.
+Verified prerequisites for building and packaging from source:
 
-| Requirement                    | Value                                                                                  | Why it is written here                                                                                                                                                               |
-| ------------------------------ | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Node.js                        | `>= 24` (`24.22.3` measured on the development machine)                                | Declared by `engines` in the root `package.json`                                                                                                                                     |
-| pnpm                           | `10.24.0`                                                                              | Pinned by `packageManager`; the version wall is a known risk, do not use another version                                                                                             |
-| corepack                       | `corepack enable pnpm --install-directory <the directory node lives in>`               | `corepack pnpm` and `pnpm` are not equivalent, and child processes then cannot find pnpm                                                                                             |
-| electron                       | the binary is downloaded on first `require`                                            | the `electron` dependency here has no `postinstall`; run `pnpm --filter @haruyuki/desktop setup:electron` when needed, and the release command does it once automatically            |
-| electron-builder               | run `pnpm install --frozen-lockfile` on the packaging machine first                    | the main checkout's `node_modules` may not have it, and `pnpm exec electron-builder` then reports not found                                                                          |
-| Docker Desktop                 | **must be running for the Linux package**: `27.5.1` or newer, WSL2 backend             | without Docker there is no Linux artifact (the manifest says `not-built` with a reason instead of pretending); with the daemon down, `docker info` reports `Internal Server Error`   |
-| Registry mirror                | prefix every image with `docker.m.daocloud.io`                                         | **the official Docker Hub site is not reachable from this project's development network** (measured timeout). It is written here because it saves a person ten minutes of self-doubt |
-| Container image                | `docker.m.daocloud.io/library/node:24-bookworm-slim`                                   | digest `sha256:5ba3c1ded6eada2ea16582327a87c672fb3889fca362ee3ac0d78ed742b583c0`; it has Node 24 and glibc                                                                           |
-| GUI libraries in the container | `libglib2.0-0`, `libnss3`, `libgbm1`, `libgtk-3-0`, `libxss1`, `libasound2`, `libdrm2` | without any of them the Electron binary does not even get through dynamic linking (it reports that `libglib-2.0.so.0` cannot be found). This was found by a probe                    |
-| Build tools in the container   | `python3`, `make`, `g++`                                                               | the terminal component has no prebuilt Linux artifact and must be compiled there; the exit code of `apt-get` only proves "the command succeeded", so check each package              |
-| How to start in the container  | an unprivileged user plus `Xvfb :99 -screen 0 1280x800x24`                             | as root, Chromium always refuses to start, and this project does **not** trade `--no-sandbox` for a green line                                                                       |
-| User machine (Linux)           | `libfuse2`                                                                             | absent by default since Ubuntu 22.04; without it use `--appimage-extract`, see section 7                                                                                             |
-| Network                        | `registry.npmjs.org`, the Electron release page on GitHub, `nodejs.org/dist`           | offline builds are out of scope for this project                                                                                                                                     |
+| Requirement | Value / Command | Notes |
+| --- | --- | --- |
+| Node.js | `>= 24` (tested `24.22.3`) | Declared in root `package.json` `engines` |
+| pnpm | `10.24.0` | Pinned via `packageManager`; enable via `corepack enable pnpm --install-directory <node dir>` |
+| Electron | Downloaded on demand | No `postinstall` script; run `pnpm --filter @haruyuki/desktop setup:electron` if needed |
+| Engine artifact | Matches `snapshot.json` pin | For clone-pinned engines, place the reviewed build and `PROVENANCE.json` in `_research/engine-<version>/` |
+| Docker Desktop | `>= 27.5.1` (WSL2 backend) | Required only for building the Linux `AppImage` (`docker.m.daocloud.io/library/node:24-bookworm-slim` + GUI libs) |
+| Network | npmjs / GitHub / Electron mirrors | Required to install dependencies and fetch Electron binaries |
 
-## 5. Command List
+## 5. Command Reference
 
-This table is **generated; do not edit it by hand**: the command names and whether a script still exists come from the `scripts` of the root and `apps/*` `package.json` files, while the purpose and the exit code come from `scripts/docs/command-notes.json`. After changing a manifest, run `node scripts/docs/gen-command-table.mjs`; the `docs` segment of `pnpm verify` judges whether the table is stale. A new script with no note, a note naming a removed script, or a note whose registered file is gone all turn the gate red.
+Generated from the workspace `package.json` manifests and `scripts/docs/command-notes.json`. Do not edit the table manually; run `node scripts/docs/gen-command-table.mjs` after changing scripts.
 
 <!-- BEGIN GENERATED:commands -->
 
@@ -200,94 +178,38 @@ This table is **generated; do not edit it by hand**: the command names and wheth
 
 <!-- END GENERATED:commands -->
 
-**Exit code semantics of `release.mjs`** (the three commands share one set; a judge script never invents its own):
+**`release.mjs` exit codes**: `0` all requested targets succeeded or were validly skipped; `1` a requested target failed; `2` nothing attempted (`error: prerequisite failed`, `error: usage`, or `error: version conflict`); `3` sole requested target cannot run on this host. Flags: `--win-only`, `--linux-only`, `--skip-install`, `--skip-fetch`, `--skip-bundle`, `--linux-not-built=<docker-unavailable|machine-offline|toolchain-missing>`.
 
-- `0` every requested target succeeded, or was skipped for lack of a capability;
-- `1` a target was attempted and failed;
-- `2` **nothing was attempted**: a prerequisite failed, the command line was bad, or this version number already carries a tag. Three sources share one code, but **each writes its own fixed first-line prefix**, so the exit code alone cannot tell them apart and the log can:
-  - `error: prerequisite failed` — installing dependencies or fetching the engine did not finish;
-  - `error: usage` — the command line cannot be acted on;
-  - `error: version conflict: tag exists` / `error: version conflict: tag list unreadable` — the version has been published, or the tag list could not be read (unknown also refuses, because "unknown" has to be louder than "no").
-- `3` the only requested target cannot be done on this machine.
+## 6. Repository Layout
 
-Options: `--win-only`, `--linux-only` (mutually exclusive; neither means both), `--skip-install`, `--skip-fetch`, `--skip-bundle`, `--linux-not-built=<docker-unavailable|machine-offline|toolchain-missing>` (**only meaningful for a requested target**: giving it with `--win-only` is a usage error). A version that already carries a tag is **refused, and leaves no file behind**.
+- `apps/` — application shells: `desktop/` (Electron Desktop) and `vscode/` (VS Code extension)
+- `packages/` — shared workspace packages: `core/` (session & engine client), `protocol/` (wire contracts & types), `ui/` (shared components, pages, and design tokens)
+- `scripts/` — verification gates and self-tests invoked by `pnpm verify` / `pnpm verify:full`
+- `fixtures/` — deterministic samples for gate and screenshot tests (not runtime data)
+- Maintainer & legal files — `ARCHITECTURE.md`, `CONTRIBUTING.md`, `AGENTS.md`, `CHANGELOG.md`, `LICENSE`, `NOTICE`, `THIRD-PARTY`
 
-## 6. Directory Structure
+Build and release artifacts (`apps/desktop/dist/`, `apps/desktop/runtime/`, `apps/desktop/release/`, `apps/vscode/dist/`) stay out of Git.
 
-One level only, enough to decide roughly where things live.
+## 7. Artifacts, Verification, and Known Limits
 
-- `apps/` — the two application shells: `desktop/` (the Electron desktop app) and `vscode/` (the editor extension)
-- `packages/` — the three shared packages: `core/` (sessions and engine conversation), `protocol/` (messages and contracts), `ui/` (components and styles)
-- `scripts/` — every gate script and their self-tests; this is what `pnpm verify` runs
-- `fixtures/` — fixed samples for the gate self-tests (red and green in pairs), not product data
-- repository root — the workspace declaration (`package.json`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`), configuration (`tsconfig.base.json`, `eslint.config.mjs`, `vitest.config.mts`), the three legal documents and these two READMEs
-- maintainer documents — `ARCHITECTURE.md` (the three seams, the five packages, frames and state machines), `CONTRIBUTING.md` (gates, commit and release discipline), `AGENTS.md` (hard rules for collaborating agents), `CHANGELOG.md` (history is append-only)
+- **Artifact names**: Windows `Haruyuki-<version>-win-x64.zip` (`Haruyuki.exe` at archive root), Linux `Haruyuki-<version>-linux-x86_64.AppImage`, and VS Code `haruyuki-<version>.vsix`.
+- **Checksum verification**: match downloaded archives against `SHA256SUMS` (`Get-FileHash .\Haruyuki-<version>-win-x64.zip -Algorithm SHA256` on Windows, `sha256sum -c SHA256SUMS` on Linux). Binaries are unsigned; checksums verify byte integrity only.
+- **Platform notes**: click **More info → Run anyway** on the initial Windows SmartScreen prompt; on Linux systems without `libfuse2`, install `libfuse2` or run `--appimage-extract` followed by `./squashfs-root/AppRun`.
+- **Known limits**:
+  - Linux `AppImage` artifacts are verified for process startup and archive unpacking inside the Debian container, not interactively on desktop distributions; clean-machine Windows first launch outside the build host also awaits independent testing.
+  - Configuring a remote embedding endpoint for vector recall sends recall query strings to that endpoint; built-in and loopback endpoints make no external network calls.
 
-Artifacts never enter the repository: `apps/desktop/release/`, `apps/desktop/dist/` and `apps/desktop/runtime/` are all generated locally.
+## 8. Privacy, Data, and Documentation
 
-## 7. Artifacts and Verification
+- **Local by default**: conversation history, MemFS repositories, diagnostic/feedback logs, workspace layouts, and preferences are stored on local disk with zero telemetry or crash upload.
+- **Documentation policy**: [`README.md`](README.md) and [`README.en.md`](README.en.md) match across contract sections and never cite internal identifiers; maintainer documents (`ARCHITECTURE.md`, `CONTRIBUTING.md`, `AGENTS.md`, `CHANGELOG.md`) are maintained in English only.
 
-**Artifact names** (the version changes; copy the architecture segment, do not rewrite it):
+## 9. License and Notices
 
-- Windows: `Haruyuki-<version>-win-x64.zip`, with `Haruyuki.exe` at the package root once unzipped;
-- Linux: `Haruyuki-<version>-linux-x86_64.AppImage` (it is `x86_64`, not `x64`).
+Licensed under **Apache License 2.0**; see [LICENSE](LICENSE).
 
-**Windows SmartScreen**: this package is **not signed**. The first double-click shows "Windows protected your PC"; click "More info → Run anyway". That is **expected friction, not a fault**, and the application will not prompt again.
+- [NOTICE](NOTICE) carries required upstream and third-party attributions.
+- [THIRD-PARTY](THIRD-PARTY) lists third-party components shipped in distributed artifacts (excluding dev-only dependencies).
+- Packaged Electron apps also include `LICENSE.electron.txt` and `LICENSES.chromium.html`, plus the engine's `LICENSE`, `NOTICE`, and `THIRD-PARTY-NOTICES.md` under `resources/engine/`, all readable offline from **About Haruyuki**.
 
-**Linux missing `libfuse2`** (absent by default since Ubuntu 22.04): install `sudo apt install libfuse2`; or take the equivalent path without unpacking it:
-
-```bash
-./Haruyuki-<version>-linux-x86_64.AppImage --appimage-extract
-./squashfs-root/AppRun
-```
-
-**Verifying a downloaded package**: each Release body carries a hash table and the same content is shipped as a `SHA256SUMS` file; the two are identical line by line.
-
-```bash
-# Linux
-sha256sum -c SHA256SUMS
-```
-
-```powershell
-# Windows: compare line by line with SHA256SUMS
-Get-FileHash .\Haruyuki-<version>-win-x64.zip -Algorithm SHA256
-```
-
-A hash proves "these two things have the same bytes"; it does **not** prove "who published them" — a signature would, and this project does not sign. So it cannot defend against the download page itself being changed. That is a premise, not an omission.
-
-**Linux unverified list** (registered as **unverified**, not as "supported"):
-
-- **Double-click launch**: unverified. The build container has no desktop environment and no FUSE.
-- **Desktop integration** (icon, menu entry, file association): unverified.
-- **Rendering on a real display**: unverified. Inside the container only process survival and artifact unpacking were checked; there is no screenshot tool to prove "the window was actually painted".
-- **Multiple distributions**: unverified. It has only been run in the Debian bookworm build image, never on a second or third distribution.
-
-In addition, **the first launch on another clean Windows machine** is also unverified — start-up has only been checked from another directory on the packaging machine.
-
-**Conversation commands.** Type `/` in the Desktop or VS Code composer to browse command groups, arguments, and flags. Submit `/help` to see command paths and why an action may be unavailable. `/session id` shows the current conversation ID, and `/compact` opens a compaction preview. Open compaction settings with `/compact config`, agent secrets with `/config secret`, or experimental features with `/config experiments`. Use `/cd <path>` to change the conversation's working directory and see the value read back from the engine. The current engine determines availability for `/reload` and its mod commands. The originating conversation shows the command result in its composer. Both shells answer these words: `/recall` and `/memory recall` with `status`, `on`, `off`, `build` (the transcript index, not the vector index) and `config`; `/recall embedding` with its switch, status, connection (weight and depth), stored spaces, build (`--keep-after-exit` asks the engine to keep building after the window closes; the receipt does not repeat it), the six build keys, the device and `reset` (preview first, then delete the stored spaces after confirming), plus `--json` for the engine's own structured answer; `/config mcp`, `/config hooks`, `/config system-reminders` and `/config render-math` (`on`, `off` and `status`: whether a formula in a Markdown answer is typeset, the same choice as the formula switch in the conversation footer); `/maintenance feedback` (which writes the feedback report to the local log), `/maintenance bg`, `/maintenance workflows` and `/maintenance sessions`; `/memory init` (the engine runs its own initialization and its own sentence is shown; the receipt does not claim the memory was rebuilt); `/memory memfs` with `enable`, `disable`, `sync` and `reset` and `/memory remote` with `set <url>`, `unset`, `status` and `push` (a bare word prints its usage; a changing verb asks in the memory page's own words first and a dismissed question sends nothing; a reset prints the backup the host verified, and a push prints the engine's own answer; a disabled store is reported from the disable answer, never from a folder listing); `/memory palace` (opens the memory page and draws this agent's memory files with the links the engine resolved between them; a node opens that file through the page's own reader, a referenced file that is not listed is reported rather than drawn, and an answer that states no links is reported as unreadable rather than as a store with none); `/dream config` (a bare word reads this agent's resolved dream settings; a word that names a setting and a value writes that one value into this agent's layer, reads the record again and prints what the engine now holds, and a write that was not read back says so); `/memory config` (a bare word reads the sleep-time reflection record and prints the engine's values; a word that names a key and a value writes that one value and prints what the engine read back, and a write that was not read back says so instead of claiming it took effect); and `/dream`, `/schedule`, `/search` (which searches this conversation's agent's messages by text and date range, with `--limit`, `--from`, `--to` and `--mode`; a bare `/search` prints its usage, and `--all-agents` is refused with the sentence that says this build holds no whole-agent grant), and `/topic` with its `list`, `search`, `show` and `mark` words (a quoted title may be followed by a summary; an unquoted line is the whole title). One word is declared but not performed by this build, and saying it explains why: the hidden `/maintenance install-github-app`.
-
-## 8. This Project's Documentation Policy
-
-This README is for people who want to use the project or take part in it, and assumes no internal reading. It holds itself to six rules:
-
-1. **What this project is** — section 1 describes what you get; section 3 onward is hands-on.
-2. **Environment requirements** — every line in section 4 was learned by running into it, not by general knowledge; Docker and the registry mirror in particular, without which there is no Linux artifact.
-3. **How to run it after cloning** — section 3, within three steps; the user path (double-click the artifact) is there too.
-4. **Command list** — section 5 is generated from the `package.json` files: every script in the root and `apps/*`, plus the repository's release scripts, none missing; the exit-code semantics sit below the table.
-5. **Directory structure** — section 6, one level only.
-6. **No internal identifiers** — this document cites no internal design documents, adjudication records, phase plans, work package codes or internal terminology; if a statement is unclear, ask in an issue, there is no other document to read first.
-
-The maintainer documents (`ARCHITECTURE.md`, `CONTRIBUTING.md`, `AGENTS.md`, `CHANGELOG.md`) exist in English only: the same fact written twice usually yields two truths of different ages. The README is the exception, because it addresses users and contributors at once.
-
-The two READMEs **correspond line by line** on contract-level content: environment requirements, installation steps, command list, directory structure, and licence and statements have the same number of entries with the same meaning and allow their own prose elsewhere. If the two sides disagree, the side with fewer entries is the defect.
-
-## 9. Licence and Statements
-
-Released under the Apache License 2.0; see [LICENSE](LICENSE) for the full text.
-
-- [NOTICE](NOTICE) records third-party attributions that must travel with distributions and specifies when new entries need to be added.
-- [THIRD-PARTY](THIRD-PARTY) is the list and registration rules for third-party components actually distributed with artifacts; dev-only dependencies are not listed.
-- The package root also carries Electron's `LICENSE.electron.txt` and `LICENSES.chromium.html`; `resources/engine/` also carries the engine's own `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.md`, shipped unchanged.
-- The three buttons in the about window open those three **local files** (not web pages); they work offline as well.
-
-To the extent required by applicable law, unless otherwise agreed in writing, all contributions are provided "AS IS", without any express or implied warranties.
+Unless required by applicable law or agreed to in writing, this software and all contributions are provided on an **"AS IS"** basis without warranties of any kind.
