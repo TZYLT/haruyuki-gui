@@ -379,4 +379,25 @@ describe("createMemoryTransport", () => {
 
     expect(reply.ok ? null : reply.code).toBe("unreadable-answer");
   });
+
+  it("invokes commit-diff payload with sha and claim", async () => {
+    const { invoke, transport } = harnessOf({
+      ok: true,
+      operation: "commit-diff",
+      reading: { sha: "abc1234", diff: "+line\n-old" },
+    });
+
+    const reply = await transport.commitDiff?.({ sha: "abc1234" });
+
+    expect(invoke).toHaveBeenCalledWith(MEMORY_TRANSPORT_CHANNEL, {
+      operation: "commit-diff",
+      sha: "abc1234",
+      claim: CLAIM,
+    });
+    expect(reply).toEqual({
+      ok: true,
+      operation: "commit-diff",
+      reading: { sha: "abc1234", diff: "+line\n-old" },
+    });
+  });
 });

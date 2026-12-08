@@ -17,6 +17,7 @@ import {
   WorkspaceTopBar,
   useT,
   type AppFrameProps,
+  type PageTrayEntry,
 } from "@haruyuki/ui";
 
 import {
@@ -32,7 +33,12 @@ import { shellBridge } from "./boot.js";
 import { DEFAULT_LAYOUT } from "./default-layout.js";
 import { frameRegistry } from "./frame-registry.js";
 import { runtimeGate } from "./runtime-wiring.js";
-import { openSearchPage } from "./search-page-open.js";
+import {
+  openDomainPage,
+  openSearchPage,
+  resolveActiveConversationPair,
+  type DesktopDomainPageId,
+} from "./search-page-open.js";
 import { openConversationPage, openSettingsPage } from "./settings-page-host.js";
 import {
   activateWorkspaceAgentLayout,
@@ -64,6 +70,8 @@ import {
   type SessionCommandPorts,
 } from "./workspace-session-command-transport.js";
 import { WorkspaceAgentSwitcher, type AgentSwitcherCopy } from "./workspace-agent-header.js";
+import { WorkspaceMemfsCard } from "./workspace-rail-memfs.js";
+import { WorkspaceContextTurnCard } from "./workspace-rail-context-turn.js";
 import { WorkspaceOverlays, type WorkspaceOverlay } from "./workspace-overlays.js";
 import {
   sameWorkspaceFirstRunStatus,
@@ -108,6 +116,8 @@ interface WorkspaceWindowProps {
  * rather than on the control the reader sees.
  */
 const WORKSPACE_INPUT_SELECTOR = "textarea.hz-composer__input";
+
+const RAIL_INFO_CARD_IDS = ["context", "memory"] as const;
 
 /**
  * Whether a keystroke would land in an element.
@@ -177,6 +187,23 @@ function resetDocument(doc: LayoutDoc): LayoutDoc {
     root: { ...root, tabs: keptTabs(doc.root) },
     extras: resetWorkspaceRailLayout(doc.extras),
   };
+}
+
+const DESKTOP_TRAY_ENTRIES: readonly PageTrayEntry[] = [
+  { pageId: "terminal", icon: "refresh", key: "page.frame.tray.terminal" },
+  { pageId: "context", icon: "info", key: "page.frame.tray.context" },
+  { pageId: "search", icon: "search", key: "page.search.title" },
+  { pageId: "schedule", icon: "calendar", key: "page.schedule.title" },
+  { pageId: "memory", icon: "file", key: "page.memory.title" },
+  { pageId: "topics", icon: "link", key: "page.topic.title" },
+  { pageId: "dream", icon: "clock", key: "page.dream.title" },
+  { pageId: "settings", icon: "settings", key: "page.frame.tray.settings" },
+];
+
+type PinnedDomainPageId = Exclude<DesktopDomainPageId, "search">;
+
+function isPinnedDomainPageId(pageId: string): pageId is PinnedDomainPageId {
+  return pageId === "schedule" || pageId === "memory" || pageId === "topics" || pageId === "dream";
 }
 
 export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
@@ -252,6 +279,7 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
   }, [agentId]);
   const [dragChannel] = useState(createWorkspaceRailDragChannel);
   const [openOverlay, setOverlay] = useState<"none" | "about" | "command-palette">("none");
+  const [memfsRefresh, setMemfsRefresh] = useState(0);
   // Which first-run posture the reader closed, if any. The answer itself, not a
   // boolean: a dismissal is about the posture the reader saw, and "skip setup"
   // must not also hide a read that fails afterwards.
@@ -410,6 +438,10 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
   // published and saved through this window's own save path. The page itself
   // decides which agents it may search, so the request pins nothing.
   const openSearch = () => openSearchPage((next) => void saveLayout(next));
+  const openDomain = (pageId: PinnedDomainPageId) =>
+    openDomainPage(pageId, (next) => void saveLayout(next), {
+      pinPair: resolveActiveConversationPair(),
+    });
   const openDiagnostics =
     shellBridge === undefined
       ? undefined
@@ -451,6 +483,10 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
   const commands = [
     { id: "settings", label: t("page.topbar.settings"), run: openSettings },
     { id: "search", label: t("page.workspace.searchConversations"), run: openSearch },
+    { id: "schedule", label: t("page.schedule.title"), run: () => openDomain("schedule") },
+    { id: "memory", label: t("page.memory.title"), run: () => openDomain("memory") },
+    { id: "topics", label: t("page.topic.title"), run: () => openDomain("topics") },
+    { id: "dream", label: t("page.dream.title"), run: () => openDomain("dream") },
     { id: "about", label: t("common.about.title"), run: () => setOverlay("about") },
     ...(openDiagnostics === undefined
       ? []
@@ -531,8 +567,12 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
     if (!nav.creating) refocusPending.current = false;
   }, [setupOpen, workspace.phase, doc, startRequest, nav.creating]);
 
-  const rails = readWorkspaceRailLayout(doc.extras);
-  const railLayout = rails.status === "ok" ? rails.layout : defaultWorkspaceRailLayout();
+  const rails = readWorkspaceRailLayout(doc.extras, RAIL_INFO_CARD_IDS);
+  const railLayout =
+    rails.status === "ok" ? rails.layout : defaultWorkspaceRailLayout(RAIL_INFO_CARD_IDS);
+  const activePair = resolveActiveConversationPair(doc);
+  const railAgentId = activePair?.agentId ?? fence.agentId ?? agentId;
+  const railConversationId = activePair?.conversationId ?? null;
   const visible = { left: !prefs.visibility.leftHidden, right: !prefs.visibility.rightHidden };
   const leftRail = t("page.frame.sideRail.left");
   const rightRail = t("page.frame.sideRail.right");
@@ -629,7 +669,22 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
             pageScope={DesktopPageScope}
             loadConversations={loadConversations}
             workspace={{
-              renderTray: (openPage) => <PageTray onOpen={openPage} />,
+              renderTray: (openPage) => (
+                <PageTray
+                  entries={DESKTOP_TRAY_ENTRIES}
+                  onOpen={(pageId) => {
+                    if (pageId === "search") {
+                      openSearch();
+                      return;
+                    }
+                    if (isPinnedDomainPageId(pageId)) {
+                      openDomain(pageId);
+                      return;
+                    }
+                    openPage(pageId);
+                  }}
+                />
+              ),
               renderRail: (side, actions) => (
                 <WorkspaceRail
                   side={side}
@@ -659,7 +714,30 @@ export function WorkspaceWindow(props: WorkspaceWindowProps): ReactElement {
                       header: nav.render(actions),
                       body: null,
                     },
-                    infoCards: [],
+                    infoCards: [
+                      {
+                        id: "context",
+                        title: t("page.workspace.rail.contextTurn"),
+                        content: (
+                          <WorkspaceContextTurnCard
+                            agentId={railAgentId}
+                            conversationId={railConversationId}
+                            onTurnFinished={() => setMemfsRefresh((n) => n + 1)}
+                          />
+                        ),
+                      },
+                      {
+                        id: "memory",
+                        title: t("page.workspace.rail.memfs"),
+                        content: (
+                          <WorkspaceMemfsCard
+                            agentId={railAgentId}
+                            conversationId={railConversationId}
+                            refreshSignal={memfsRefresh}
+                          />
+                        ),
+                      },
+                    ],
                   }}
                   onVisibilityChange={(requestedSide, next) => {
                     if (visible[requestedSide] !== next) void prefs.toggle(requestedSide);

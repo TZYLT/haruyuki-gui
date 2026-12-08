@@ -238,6 +238,12 @@ export interface MemoryFileAtRefRunReading {
   readonly content: string;
 }
 
+/** One successful commit diff read. */
+export interface MemoryCommitDiffRunReading {
+  readonly sha: string;
+  readonly diff: string;
+}
+
 /** One write receipt. */
 export interface MemoryWriteRunReceipt {
   readonly path: string;
@@ -352,6 +358,11 @@ export type MemoryRunSuccess =
       readonly ok: true;
       readonly operation: "file-at-ref";
       readonly reading: MemoryFileAtRefRunReading;
+    }
+  | {
+      readonly ok: true;
+      readonly operation: "commit-diff";
+      readonly reading: MemoryCommitDiffRunReading;
     }
   | { readonly ok: true; readonly operation: "write"; readonly reading: MemoryWriteRunReceipt }
   | { readonly ok: true; readonly operation: "delete"; readonly reading: MemoryDeleteRunReceipt };

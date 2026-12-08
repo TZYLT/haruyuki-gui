@@ -32,7 +32,7 @@ export type MemoryActionOutcome =
     };
 
 /** The four read operations, as the page spells them. */
-export const READ_OPERATIONS = ["list", "read", "history", "file-at-ref"] as const;
+export const READ_OPERATIONS = ["list", "read", "history", "file-at-ref", "commit-diff"] as const;
 
 /** One operation from {@link READ_OPERATIONS}. */
 export type ReadOperation = (typeof READ_OPERATIONS)[number];
@@ -66,6 +66,11 @@ export interface MemoryFileAtRefActionRequest {
   readonly agentId: string;
   readonly path: string;
   readonly ref: string;
+}
+
+export interface MemoryCommitDiffActionRequest {
+  readonly agentId: string;
+  readonly sha: string;
 }
 
 /** One successful reading, in the shape the shared action produces. */
@@ -114,12 +119,18 @@ export interface MemoryFileAtRefReadingView {
   readonly content: string;
 }
 
+export interface MemoryCommitDiffReadingView {
+  readonly sha: string;
+  readonly diff: string;
+}
+
 /** The read slice of the action the route drives. */
 export interface MemoryReadPorts {
   readonly list: (request: MemoryListActionRequest) => Promise<MemoryActionOutcome>;
   readonly readFile: (request: MemoryReadActionRequest) => Promise<MemoryActionOutcome>;
   readonly history: (request: MemoryHistoryActionRequest) => Promise<MemoryActionOutcome>;
   readonly fileAtRef: (request: MemoryFileAtRefActionRequest) => Promise<MemoryActionOutcome>;
+  readonly commitDiff?: (request: MemoryCommitDiffActionRequest) => Promise<MemoryActionOutcome>;
 }
 
 /** One read request as the page stated it, without the claim the route verifies. */
@@ -139,6 +150,10 @@ export type MemoryReadRequest =
       readonly operation: "file-at-ref";
       readonly path: string;
       readonly ref: string;
+    }
+  | {
+      readonly operation: "commit-diff";
+      readonly sha: string;
     };
 
 /** One successful read answer, in the shape the page receives. */
@@ -150,6 +165,11 @@ export type MemoryReadReply =
       readonly ok: true;
       readonly operation: "file-at-ref";
       readonly reading: MemoryFileAtRefReadingView;
+    }
+  | {
+      readonly ok: true;
+      readonly operation: "commit-diff";
+      readonly reading: MemoryCommitDiffReadingView;
     };
 
 /**
@@ -277,6 +297,18 @@ function readFileAtRefReading(value: unknown): MemoryFileAtRefReadingView | null
   return { filePath, ref, content };
 }
 
+/** @param value the action's value @returns the commit diff reading, or `null` */
+function readCommitDiffReading(value: unknown): MemoryCommitDiffReadingView | null {
+  if (!isRecord(value)) return null;
+
+  const sha = stringOf(value["sha"]);
+  const diff = stringOf(value["diff"]);
+
+  if (sha === null || diff === null) return null;
+
+  return { sha, diff };
+}
+
 /* ------------------------------------------------------------------------- */
 /* The read operation                                                        */
 /* ------------------------------------------------------------------------- */
@@ -317,8 +349,20 @@ function callReadAction(
         ...(request.filePath === undefined ? {} : { filePath: request.filePath }),
         ...(request.limit === undefined ? {} : { limit: request.limit }),
       });
-    default:
+    case "file-at-ref":
       return ports.fileAtRef({ agentId, path: request.path, ref: request.ref });
+    case "commit-diff":
+      return ports.commitDiff === undefined
+        ? Promise.resolve({
+            ok: false,
+            failure: { code: "unsupported", message: "memory commit diff is not wired" },
+          })
+        : ports.commitDiff({ agentId, sha: request.sha });
+    default:
+      return Promise.resolve({
+        ok: false,
+        failure: { code: "invalid-request", message: "unsupported read operation" },
+      });
   }
 }
 
@@ -352,12 +396,19 @@ function readReplyOf(request: MemoryReadRequest, value: unknown): MemoryReadSett
         ? { kind: "unreadable", detail: "the action answered no readable history" }
         : { kind: "answered", reply: { ok: true, operation: "history", reading } };
     }
-    default: {
+    case "file-at-ref": {
       const reading = readFileAtRefReading(value);
 
       return reading === null
         ? { kind: "unreadable", detail: "the action answered no readable ref file" }
         : { kind: "answered", reply: { ok: true, operation: "file-at-ref", reading } };
+    }
+    default: {
+      const reading = readCommitDiffReading(value);
+
+      return reading === null
+        ? { kind: "unreadable", detail: "the action answered no readable commit diff" }
+        : { kind: "answered", reply: { ok: true, operation: "commit-diff", reading } };
     }
   }
 }

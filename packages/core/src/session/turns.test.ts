@@ -554,4 +554,65 @@ describe("a caller can ask which turn owns a message or a run", () => {
     expect(table.turnOfRun("c-1", "local-run-2")?.turnRef).toBe("c-1#1");
     expect(table.turns()).toHaveLength(1);
   });
+
+  it("accumulates steps, input/output, and reasoning tokens across usage reports inside one turn", () => {
+    const table = createTurnTable();
+
+    table.ingest(delta(100, "local-run-1", { messageId: "m-1" }));
+    table.ingest({
+      ...base(200),
+      kind: "usage.reported",
+      runId: "local-run-1",
+      authorAgentId: "agent-a",
+      runtimeAgentId: "agent-a",
+      usage: {
+        promptTokens: 100,
+        cachedInputTokens: 900,
+        completionTokens: 40,
+        reasoningTokens: 15,
+        stepCount: 1,
+      },
+    });
+    table.ingest({
+      ...base(450),
+      kind: "usage.reported",
+      runId: "local-run-1",
+      authorAgentId: "agent-a",
+      runtimeAgentId: "agent-a",
+      usage: {
+        promptTokens: 60,
+        cachedInputTokens: 1100,
+        completionTokens: 80,
+        reasoningTokens: 25,
+        stepCount: 1,
+      },
+    });
+    table.ingest(
+      finished(
+        500,
+        "t-1",
+        {},
+        {
+          usage: {
+            promptTokens: 60,
+            cachedInputTokens: 1100,
+            completionTokens: 80,
+            reasoningTokens: 25,
+          },
+        },
+      ),
+    );
+    table.ingest(stopped(600, "end_turn", "local-run-1"));
+
+    const turn = table.get("c-1#1");
+    expect(turn).toMatchObject<Partial<TurnEntity>>({
+      steps: 2,
+      inputTokens: 2160,
+      outputTokens: 120,
+      reasoningTokens: 40,
+      startedAt: 100,
+      finishedAt: 600,
+      open: false,
+    });
+  });
 });

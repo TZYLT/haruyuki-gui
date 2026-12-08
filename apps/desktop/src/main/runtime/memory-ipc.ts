@@ -74,6 +74,8 @@ import type {
 
 export type {
   MemoryActionOutcome,
+  MemoryCommitDiffActionRequest,
+  MemoryCommitDiffReadingView,
   MemoryEncoding,
   MemoryFileAtRefActionRequest,
   MemoryFileAtRefReadingView,
@@ -124,6 +126,7 @@ export const MEMORY_FILE_OPERATIONS = [
   "delete",
   "history",
   "file-at-ref",
+  "commit-diff",
 ] as const;
 
 /** The nine store-lifecycle operations the same route answers. */
@@ -505,6 +508,13 @@ export function readMemoryIpcRequest(raw: unknown): MemoryIpcRequest | null {
         ...(limit === undefined ? {} : { limit }),
       };
     }
+    case "commit-diff": {
+      const sha = textOf(raw["sha"], MAX_REF_CHARS);
+
+      if (sha === null) return null;
+
+      return { ...base, operation: "commit-diff", sha };
+    }
     default: {
       const path = textOf(raw["path"], MAX_PATH_CHARS);
       const ref = textOf(raw["ref"], MAX_REF_CHARS);
@@ -830,6 +840,7 @@ function pathOf(request: MemoryIpcRequest): string | undefined {
 
   switch (request.operation) {
     case "list":
+    case "commit-diff":
       return undefined;
     case "history":
       return request.filePath;

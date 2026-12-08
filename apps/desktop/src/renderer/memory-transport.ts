@@ -96,6 +96,7 @@ export const MEMORY_TRANSPORT_OPERATIONS = [
   "delete",
   "history",
   "file-at-ref",
+  "commit-diff",
 ] as const;
 
 /** One operation from {@link MEMORY_TRANSPORT_OPERATIONS}. */
@@ -151,6 +152,11 @@ export interface MemoryFileAtRefTransportRequest {
   readonly path: string;
   /** The revision the content is read at. */
   readonly ref: string;
+}
+
+/** One commit diff request as the caller states it; the transport adds the claim. */
+export interface MemoryCommitDiffTransportRequest {
+  readonly sha: string;
 }
 
 /**
@@ -250,6 +256,10 @@ export interface MemoryTransport {
   history(request?: MemoryHistoryTransportRequest): Promise<MemoryTransportReply<"history">>;
   /** Read one file at one revision. Never rejects for a foreseeable failure. */
   fileAtRef(request: MemoryFileAtRefTransportRequest): Promise<MemoryTransportReply<"file-at-ref">>;
+  /** Read unified diff for one commit. Optional for hosts/harnesses that only mount file ops. */
+  commitDiff?: (
+    request: MemoryCommitDiffTransportRequest,
+  ) => Promise<MemoryTransportReply<"commit-diff">>;
   /**
    * Enable the agent's memory store.
    *
@@ -604,6 +614,14 @@ export function createMemoryTransport(options: MemoryTransportOptions): MemoryTr
         { operation: "file-at-ref", path: request.path, ref: request.ref, claim: options.claim },
         "file-at-ref",
         "memory.file-at-ref.unreadable-answer",
+      );
+    },
+
+    async commitDiff(request) {
+      return send(
+        { operation: "commit-diff", sha: request.sha, claim: options.claim },
+        "commit-diff",
+        "memory.commit-diff.unreadable-answer",
       );
     },
 

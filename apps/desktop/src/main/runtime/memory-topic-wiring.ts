@@ -236,6 +236,7 @@ export function registerMemoryTopicWiring(
       deleteFile: memory.deleteFile,
       history: memory.history,
       fileAtRef: memory.fileAtRef,
+      commitDiff: memory.commitDiff,
     },
     // The store-lifecycle verbs ride the same channel and the same verified
     // claim; only the backup location comes from the application profile.

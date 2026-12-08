@@ -61,6 +61,7 @@ const USAGE_FIELDS = [
   ["cached_input_tokens", "cachedInputTokens"],
   ["cache_write_tokens", "cacheWriteTokens"],
   ["reasoning_tokens", "reasoningTokens"],
+  ["step_count", "stepCount"],
   ["context_tokens", "contextTokens"],
   ["context_system_tokens", "contextSystemTokens"],
   ["context_messages_tokens", "contextMessagesTokens"],

@@ -113,6 +113,33 @@ function readUsage(value: unknown): UsageSnapshot | null {
   return value as UsageSnapshot;
 }
 
+function readNonNegativeNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+}
+
+function readStepDelta(usage: UsageSnapshot): number {
+  const stepCount = usage["stepCount"];
+  return typeof stepCount === "number" && Number.isInteger(stepCount) && stepCount > 0
+    ? stepCount
+    : 1;
+}
+
+function foldTurnUsage(
+  record: TurnRecord,
+  usage: UsageSnapshot,
+): Pick<TurnRecord, "steps" | "inputTokens" | "outputTokens" | "reasoningTokens"> {
+  return {
+    steps: (record.steps ?? 0) + readStepDelta(usage),
+    inputTokens:
+      (record.inputTokens ?? 0) +
+      readNonNegativeNumber(usage["promptTokens"]) +
+      readNonNegativeNumber(usage["cachedInputTokens"]),
+    outputTokens: (record.outputTokens ?? 0) + readNonNegativeNumber(usage["completionTokens"]),
+    reasoningTokens:
+      (record.reasoningTokens ?? 0) + readNonNegativeNumber(usage["reasoningTokens"]),
+  };
+}
+
 /**
  * Read one field by name off a change.
  *
@@ -322,6 +349,10 @@ export function createTurnTable(options: TurnTableOptions = {}): TurnTable {
       open: true,
       blocks: [],
       usage: null,
+      steps: 0,
+      inputTokens: 0,
+      outputTokens: 0,
+      reasoningTokens: 0,
       incomplete: false,
       startedAt: at,
       finishedAt: null,
@@ -524,7 +555,7 @@ export function createTurnTable(options: TurnTableOptions = {}): TurnTable {
           const usage = readUsage(fieldOf(change, "usage"));
 
           if (usage !== null) {
-            keep({ ...open, usage, runId: open.runId ?? runId });
+            keep({ ...open, ...foldTurnUsage(open, usage), usage, runId: open.runId ?? runId });
           }
 
           counts.attributed += 1;
@@ -628,12 +659,15 @@ export function createTurnTable(options: TurnTableOptions = {}): TurnTable {
           const usage = readUsage(fieldOf(change, "usage"));
           const stopReason = readString(fieldOf(change, "stopReason"));
           const incomplete = fieldOf(change, "incomplete") === true;
+          const folded =
+            usage !== null && (pending.steps ?? 0) === 0 ? foldTurnUsage(pending, usage) : {};
 
           // The same record, filled in: the ref, the open flag and the start
           // time are untouched, and no second record appears. A turn already
           // flagged incomplete stays incomplete, because a gap happened.
           keep({
             ...pending,
+            ...folded,
             turnId,
             runId: pending.runId ?? runId,
             usage: usage ?? pending.usage,

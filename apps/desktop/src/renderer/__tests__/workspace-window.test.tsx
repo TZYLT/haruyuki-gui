@@ -18,8 +18,7 @@
  *   reachable from the rail's own tests: the rule lives in the window's
  *   `onLayoutChange`, and the shortcuts live in a `document` listener only the
  *   window installs. The structure card crossing into a hidden rail is therefore
- *   dragged for real, and the info-card half -- which production cannot reach,
- *   because the window passes `infoCards: []` -- is driven through a one-button
+ *   dragged for real, and the info-card half is driven through a one-button
  *   rail fixture that reports the same layout change the real rail would.
  *
  * Why the resize cases are here
@@ -140,7 +139,10 @@ const host = vi.hoisted(() => ({
 }));
 
 vi.mock("../boot.js", () => ({ shellBridge: wire.bridge }));
-vi.mock("../runtime-wiring.js", () => ({ runtimeGate: gate.runtimeGate }));
+vi.mock("../runtime-wiring.js", () => ({
+  runtimeGate: gate.runtimeGate,
+  engineReady: { subscribe: () => () => undefined, get: () => true },
+}));
 vi.mock("../workspace-navigation.js", () => ({ useWorkspaceNavigation: () => nav }));
 vi.mock("../workspace-agent-header.js", () => ({ WorkspaceAgentSwitcher: () => null }));
 vi.mock("../settings-page-host.js", () => ({
@@ -459,7 +461,7 @@ describe("WorkspaceWindow rails", () => {
     await flush();
 
     expect(writtenSide(log, "right")).toEqual([STRUCTURE_CARD_ID]);
-    expect(writtenSide(log, "left")).toEqual([]);
+    expect(writtenSide(log, "left")).toEqual(["context", "memory"]);
     expect(savedRails()).toEqual([{ ...DEFAULT_RAIL_VISIBILITY, rightHidden: false }]);
     expect(railVisible("right")).toBe(true);
     expect(railVisible("left")).toBe(true);

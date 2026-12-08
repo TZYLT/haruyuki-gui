@@ -125,6 +125,7 @@ export type UsageSnapshot = {
   readonly cachedInputTokens?: number;
   readonly cacheWriteTokens?: number;
   readonly reasoningTokens?: number;
+  readonly stepCount?: number;
   readonly contextTokens?: number;
   readonly contextSystemTokens?: number;
   readonly contextMessagesTokens?: number;

@@ -88,6 +88,14 @@ export type TurnEntity = {
   /** Block ids, in render order. */
   readonly blocks: readonly string[];
   readonly usage: UsageSnapshot | null;
+  /** Number of model request steps accumulated during this turn. */
+  readonly steps?: number | undefined;
+  /** Total input tokens (uncached + cached) accumulated during this turn. */
+  readonly inputTokens?: number | undefined;
+  /** Total output tokens accumulated during this turn. */
+  readonly outputTokens?: number | undefined;
+  /** Total reasoning tokens accumulated during this turn. */
+  readonly reasoningTokens?: number | undefined;
   readonly incomplete: boolean;
   readonly startedAt: number;
   /** Null until the turn is closed. */
