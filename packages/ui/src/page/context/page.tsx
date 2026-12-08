@@ -264,14 +264,18 @@ function CompactionSection({ entry }: { readonly entry: { open(): void } }): Rea
 
   return (
     <section className="hz-context__section" aria-labelledby={`${headingId}-heading`}>
-      <h2 className="hz-context__heading" id={`${headingId}-heading`}>
-        {t("page.context.compaction.heading")}
-      </h2>
-      <p className="hz-context__note">{t("page.context.compaction.hint")}</p>
-      <div className="hz-context__actions">
-        <Button variant="secondary" onClick={() => entry.open()}>
-          {t("page.context.compaction.open")}
-        </Button>
+      <div className="hz-context__compaction-row">
+        <div className="hz-context__compaction-copy">
+          <h2 className="hz-context__heading" id={`${headingId}-heading`}>
+            {t("page.context.compaction.heading")}
+          </h2>
+          <p className="hz-context__note">{t("page.context.compaction.hint")}</p>
+        </div>
+        <div className="hz-context__actions">
+          <Button variant="secondary" onClick={() => entry.open()}>
+            {t("page.context.compaction.open")}
+          </Button>
+        </div>
       </div>
     </section>
   );

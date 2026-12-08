@@ -240,4 +240,72 @@ describe("reading a reply that wrapped a state", () => {
   it("drops an answer about another agent", () => {
     expect(readUsageReply({ ok: true, state: readState("agent-b") }, "agent-a")).toBeNull();
   });
+
+  it("extracts extended turns, steps, cost breakdown, and hourly buckets when present", () => {
+    const state = {
+      status: "read",
+      agentId: "agent-a",
+      reading: {
+        totals: {
+          turns: 3,
+          steps: 5,
+          prompt: 100,
+          cachedInput: 400,
+          cacheWrite: 50,
+          completion: 60,
+          reasoning: 20,
+          wallMs: 5200,
+          apiMs: 3100,
+          cost: {
+            input: 0.0001,
+            cacheRead: 0.00004,
+            cacheWrite: 0.00005,
+            output: 0.00024,
+            total: 0.00043,
+          },
+        },
+        runs: [],
+        buckets: [
+          {
+            tsHour: "2026-12-08T14",
+            turns: 3,
+            steps: 5,
+            prompt: 100,
+            cachedInput: 400,
+            cacheWrite: 50,
+            completion: 60,
+            reasoning: 20,
+            wallMs: 5200,
+            apiMs: 3100,
+            cost: {
+              input: 0.0001,
+              cacheRead: 0.00004,
+              cacheWrite: 0.00005,
+              output: 0.00024,
+              total: 0.00043,
+            },
+          },
+        ],
+      },
+      readAt: 1,
+    };
+
+    const snapshot = readUsageSnapshot(state);
+    expect(snapshot?.status).toBe("read");
+    if (snapshot?.status === "read") {
+      expect(snapshot.totals.turns).toBe(3);
+      expect(snapshot.totals.steps).toBe(5);
+      expect(snapshot.totals.costBreakdown?.cacheRead).toBe(0.00004);
+      expect(snapshot.hourlyBuckets).toHaveLength(1);
+    }
+
+    const presented = usagePresentationOf(snapshot).usage;
+    expect(presented.status).toBe("ready");
+    if (presented.status === "ready") {
+      expect(presented.turns).toBe(3);
+      expect(presented.steps).toBe(5);
+      expect(presented.reasoning).toBe(20);
+      expect(presented.hourlyBuckets).toHaveLength(1);
+    }
+  });
 });

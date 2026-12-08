@@ -30,7 +30,12 @@
  * taking the whole reading down with it.
  */
 
-import type { UsageCounterReading, UsageSnapshot } from "./usage-presentation.js";
+import type {
+  UsageCostBreakdown,
+  UsageCounterReading,
+  UsageHourlyBucket,
+  UsageSnapshot,
+} from "./usage-presentation.js";
 
 /** A plain record, or `null`. */
 function recordOf(value: unknown): Record<string, unknown> | null {
@@ -44,20 +49,69 @@ function amountOf(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
+/** An optional counter, returning `undefined` when absent or invalid. */
+function optionalAmountOf(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
 /**
- * The money estimate a reading carried, or `null`.
- *
- * @param value the raw `totals.cost` member
- * @returns the total to draw, or `null`
+ * The per-bucket USD breakdown a reading carried, or `null` when unpriced/malformed.
  */
-function costOf(value: unknown): number | null {
+function costSplitOf(value: unknown): UsageCostBreakdown | null {
   const split = recordOf(value);
 
   if (split === null) return null;
 
   const total = amountOf(split["total"]);
+  if (total === null || total <= 0) return null;
 
-  return total !== null && total > 0 ? total : null;
+  return {
+    input: amountOf(split["input"]) ?? 0,
+    cacheRead: amountOf(split["cacheRead"]) ?? 0,
+    cacheWrite: amountOf(split["cacheWrite"]) ?? 0,
+    output: amountOf(split["output"]) ?? 0,
+    total,
+  };
+}
+
+/**
+ * Parse the sparse per-hour buckets emitted by `usage.aggregate`.
+ */
+function readHourlyBuckets(rawBuckets: unknown): readonly UsageHourlyBucket[] {
+  if (!Array.isArray(rawBuckets)) return [];
+
+  const buckets: UsageHourlyBucket[] = [];
+  for (const item of rawBuckets) {
+    const entry = recordOf(item);
+    if (entry === null) continue;
+
+    const tsHour = entry["tsHour"];
+    if (typeof tsHour !== "string" || tsHour.length < 10) continue;
+
+    const prompt = amountOf(entry["prompt"]);
+    const cachedInput = amountOf(entry["cachedInput"]);
+    const cacheWrite = amountOf(entry["cacheWrite"]);
+    const completion = amountOf(entry["completion"]);
+    if (prompt === null || cachedInput === null || cacheWrite === null || completion === null) {
+      continue;
+    }
+
+    buckets.push({
+      tsHour,
+      turns: amountOf(entry["turns"]) ?? 0,
+      steps: amountOf(entry["steps"]) ?? 0,
+      prompt,
+      cachedInput,
+      cacheWrite,
+      completion,
+      reasoning: amountOf(entry["reasoning"]) ?? 0,
+      wallMs: amountOf(entry["wallMs"]) ?? 0,
+      apiMs: amountOf(entry["apiMs"]) ?? 0,
+      cost: costSplitOf(entry["cost"]),
+    });
+  }
+
+  return buckets;
 }
 
 /**
@@ -96,7 +150,7 @@ export function readUsageSnapshot(value: unknown): UsageSnapshot | null {
   const reading = recordOf(state["reading"]);
   const totals = reading === null ? null : recordOf(reading["totals"]);
 
-  if (totals === null) return null;
+  if (reading === null || totals === null) return null;
 
   const prompt = amountOf(totals["prompt"]);
   const cachedInput = amountOf(totals["cachedInput"]);
@@ -114,6 +168,12 @@ export function readUsageSnapshot(value: unknown): UsageSnapshot | null {
     return null;
   }
 
+  const costSplit = costSplitOf(totals["cost"]);
+  const turns = optionalAmountOf(totals["turns"]);
+  const steps = optionalAmountOf(totals["steps"]);
+  const wallMs = optionalAmountOf(totals["wallMs"]);
+  const apiMs = optionalAmountOf(totals["apiMs"]);
+
   const counters: UsageCounterReading = {
     prompt,
     cachedInput,
@@ -121,10 +181,19 @@ export function readUsageSnapshot(value: unknown): UsageSnapshot | null {
     completion,
     reasoning,
     // Cost is read but never required: see the module note.
-    cost: costOf(totals["cost"]),
+    cost: costSplit === null ? null : costSplit.total,
+    ...(turns !== undefined ? { turns } : {}),
+    ...(steps !== undefined ? { steps } : {}),
+    ...(wallMs !== undefined ? { wallMs } : {}),
+    ...(apiMs !== undefined ? { apiMs } : {}),
+    ...(costSplit !== null ? { costBreakdown: costSplit } : {}),
   };
 
-  return { status: "read", agentId, totals: counters };
+  const hourlyBuckets = readHourlyBuckets(reading["buckets"]);
+
+  return hourlyBuckets.length > 0
+    ? { status: "read", agentId, totals: counters, hourlyBuckets }
+    : { status: "read", agentId, totals: counters };
 }
 
 /**

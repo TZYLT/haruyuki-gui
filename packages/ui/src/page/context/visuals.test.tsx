@@ -15,6 +15,7 @@
 
 // @vitest-environment jsdom
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { LocaleProvider } from "../../i18n/index.js";
@@ -30,6 +31,7 @@ import {
 } from "./contract.js";
 import { ContextPage } from "./page.js";
 import { ContextPageProvider } from "./provider.js";
+import { CONTEXT_PAGE_CSS } from "./styles.js";
 
 const zh = zhCN;
 
@@ -526,5 +528,87 @@ describe("the usage section's honesty", () => {
     renderPage({ usage: READY_USAGE });
 
     expect(screen.queryByTestId("context-usage-unbilled")).toBeNull();
+  });
+
+  it("renders the 4-week heatmap on Overview and switches to Detail cost & 14-day history", async () => {
+    const user = userEvent.setup();
+    const now = new Date();
+    const year = String(now.getFullYear()).padStart(4, "0");
+    const month = String(now.getMonth() + 1).padStart(2, "0");
+    const day = String(now.getDate()).padStart(2, "0");
+    const tsHour = `${year}-${month}-${day}T10`;
+
+    renderPage({
+      usage: {
+        ...READY_USAGE,
+        turns: 4,
+        steps: 7,
+        reasoning: 2,
+        wallMs: 3200,
+        apiMs: 1800,
+        costBreakdown: {
+          input: 0.00123,
+          cacheRead: 0.00045,
+          cacheWrite: 0.00067,
+          output: 0.00234,
+          total: 0.00469,
+        },
+        hourlyBuckets: [
+          {
+            tsHour,
+            turns: 4,
+            steps: 7,
+            prompt: 10,
+            cachedInput: 2,
+            cacheWrite: 3,
+            completion: 4,
+            reasoning: 2,
+            wallMs: 3200,
+            apiMs: 1800,
+            cost: {
+              input: 0.00123,
+              cacheRead: 0.00045,
+              cacheWrite: 0.00067,
+              output: 0.00234,
+              total: 0.00469,
+            },
+          },
+        ],
+      },
+    });
+
+    expect(screen.getByTestId("context-usage-heatmap")).toBeTruthy();
+    expect(screen.getByTestId("context-usage-buckets-bar").textContent).toContain(
+      en["page.context.usage.prompt"],
+    );
+    expect(screen.queryByTestId("context-usage-cost-table")).toBeNull();
+
+    await user.click(screen.getByTestId("context-usage-tab-detail"));
+
+    expect(screen.getByTestId("context-usage-detail-bar")).toBeTruthy();
+    expect(screen.getByTestId("context-usage-cost-table").textContent).toContain("$ 0.00123");
+    expect(screen.getByTestId("context-usage-history").textContent).toContain(`${month}-${day}`);
+  });
+
+  it("allows proportion bar segments to shrink for gaps and omits copy on very narrow slices", () => {
+    renderPage({
+      usage: {
+        status: "ready",
+        total: 1000,
+        includesPerRun: null,
+        buckets: { prompt: 78, cachedInput: 912, cacheWrite: 0, completion: 10 },
+      },
+    });
+
+    const bar = screen.getByTestId("context-usage-buckets-bar");
+    const segments = [...bar.querySelectorAll<HTMLElement>(".ui-stacked-bar__segment")];
+    // 3 non-zero slices (prompt 7.8%, cachedInput 91.2%, completion 1.0%)
+    expect(segments).toHaveLength(3);
+    // 1.0% slice gets no embedded copy text, while retaining native tooltip title.
+    expect(segments[2]?.textContent).toBe("");
+    expect(segments[2]?.getAttribute("title")).toContain("10 tokens");
+
+    expect(CONTEXT_PAGE_CSS).toContain("flex: 0 1 auto;");
+    expect(CONTEXT_PAGE_CSS).toContain("padding: 0;");
   });
 });

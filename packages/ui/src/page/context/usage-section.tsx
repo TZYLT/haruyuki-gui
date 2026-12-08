@@ -39,15 +39,23 @@
  * or a test can name it without reading a generated one.
  */
 
-import { useEffect, useId, useRef, type ReactElement } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactElement } from "react";
 
-import { EmptyState, ErrorState, Skeleton, StackedBar } from "../../components/index.js";
+import { EmptyState, ErrorState, Skeleton } from "../../components/index.js";
 import { useT, type Translator } from "../../i18n/index.js";
 
 import { bucketRows, compositionSummary } from "./composition.js";
 import { costText, costToShow, type UsageState } from "./contract.js";
 import { Figure, tokensText } from "./figure.js";
 import { CompositionLegend } from "./legend.js";
+import { formatHitRate, summarizeUsageAnalytics } from "./usage-analytics.js";
+import { UsageCostTable } from "./usage-cost-table.js";
+import { UsageHeatmap } from "./usage-heatmap.js";
+import { UsageHistory } from "./usage-history.js";
+import { UsageProportionBar } from "./usage-proportion-bar.js";
+
+/** The two tabs of the Usage section, mirroring TUI Overview / Detail. */
+type UsageTab = "overview" | "detail";
 
 /** The ready arm: the only one that carries figures. */
 type ReadyUsage = Extract<UsageState, { readonly status: "ready" }>;
@@ -138,11 +146,8 @@ export function UsageSection({
   // section and asking for it again remains a new event.
   const landed = useRef<string | null>(null);
 
-  // No dependency list on purpose: whether a render is a new request is what the
-  // guard below answers, and the params value it compares is a fresh record on
-  // every render. The section can also be absent while the host has no figures
-  // yet -- the landing must still happen when it appears, which is why this
-  // effect also watches `usage.status` by running after every render.
+  const [tab, setTab] = useState<UsageTab>("overview");
+
   useEffect(() => {
     // The same request drawn again -- a second render, a tab switched to, a pane
     // shown again -- was already honoured, and moving the reader twice for one
@@ -178,9 +183,42 @@ export function UsageSection({
       ref={section}
       aria-labelledby={`${headingId}-heading`}
     >
-      <h2 className="hz-context__heading" id={`${headingId}-heading`}>
-        {t("page.context.usage.heading")}
-      </h2>
+      <div className="hz-context__section-head">
+        <h2 className="hz-context__heading" id={`${headingId}-heading`}>
+          {t("page.context.usage.heading")}
+        </h2>
+
+        {usage.status === "ready" ? (
+          <div
+            className="hz-context__tabs"
+            role="tablist"
+            aria-label={t("page.context.usage.tabsLabel")}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "overview"}
+              className="hz-context__tab"
+              data-active={tab === "overview" ? "true" : undefined}
+              data-testid="context-usage-tab-overview"
+              onClick={() => setTab("overview")}
+            >
+              {t("page.context.usage.tabOverview")}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "detail"}
+              className="hz-context__tab"
+              data-active={tab === "detail" ? "true" : undefined}
+              data-testid="context-usage-tab-detail"
+              onClick={() => setTab("detail")}
+            >
+              {t("page.context.usage.tabDetail")}
+            </button>
+          </div>
+        ) : null}
+      </div>
 
       {/* The source is stated in every arm, including the ones with no figure:
           "which ledger did not answer" is part of the answer. */}
@@ -210,7 +248,7 @@ export function UsageSection({
         />
       ) : null}
 
-      {usage.status === "ready" ? <UsageReady usage={usage} /> : null}
+      {usage.status === "ready" ? <UsageReady usage={usage} tab={tab} /> : null}
     </section>
   );
 }
@@ -248,38 +286,102 @@ function runDimensionText(t: Translator, includesPerRun: boolean | null): string
  * @param props the ready reading
  * @returns the section's body
  */
-function UsageReady({ usage }: { readonly usage: ReadyUsage }): ReactElement {
+function UsageReady({
+  usage,
+  tab,
+}: {
+  readonly usage: ReadyUsage;
+  readonly tab: UsageTab;
+}): ReactElement {
   const t = useT();
   const rows = bucketRows(t, usage.buckets, usage.total);
-  // A slice needs a figure and a tone, and `bucketRows` gives an unreported
-  // bucket no tone. Filtering keeps "a slice is only drawn from a measurement"
-  // in one expression instead of behind a fallback colour.
-  const slices = rows.flatMap((row) =>
-    row.tone === null || row.value === null
-      ? []
-      : [{ key: row.key, tone: row.tone, value: row.value }],
-  );
   const cost = costToShow(usage.cost);
+  const hasHourly = usage.hourlyBuckets !== undefined && usage.hourlyBuckets.length > 0;
+  const analytics = useMemo(
+    () =>
+      summarizeUsageAnalytics({
+        ...(usage.buckets === undefined ? {} : { buckets: usage.buckets }),
+        ...(usage.hourlyBuckets === undefined ? {} : { hourlyBuckets: usage.hourlyBuckets }),
+      }),
+    [usage.buckets, usage.hourlyBuckets],
+  );
+  const hasKpiStrip =
+    hasHourly || analytics.overallCacheHitRate !== null || usage.turns !== undefined;
+
+  if (tab === "detail") {
+    return (
+      <>
+        <UsageCostTable
+          total={usage.total}
+          buckets={usage.buckets}
+          cost={usage.cost}
+          costBreakdown={usage.costBreakdown}
+          turns={usage.turns}
+          steps={usage.steps}
+          reasoning={usage.reasoning}
+          wallMs={usage.wallMs}
+          apiMs={usage.apiMs}
+        />
+        <UsageHistory
+          chartDays={analytics.chartDays}
+          tableDays={analytics.tableDays}
+          maxDayTokens={analytics.maxChartDayTokens}
+        />
+        <div className="hz-context__secondary">
+          <p className="hz-context__note" data-testid="context-usage-dimension">
+            {t("page.context.usage.dimension")}
+          </p>
+          <p className="hz-context__note" data-testid="context-usage-run-dimension">
+            {runDimensionText(t, usage.includesPerRun)}
+          </p>
+        </div>
+      </>
+    );
+  }
 
   return (
     <>
-      <dl className="hz-context__figures">
-        <Figure label={t("page.context.usage.total")} value={tokensText(t, usage.total)} />
-      </dl>
+      <div className="hz-context__usage-hero">
+        <dl className="hz-context__hero-figure">
+          <dt className="hz-context__hero-label">{t("page.context.usage.total")}</dt>
+          <dd className="hz-context__hero-value">{tokensText(t, usage.total)}</dd>
+        </dl>
+      </div>
 
-      <p className="hz-context__note" data-testid="context-usage-dimension">
-        {t("page.context.usage.dimension")}
-      </p>
-      <p className="hz-context__note" data-testid="context-usage-run-dimension">
-        {runDimensionText(t, usage.includesPerRun)}
-      </p>
+      {hasKpiStrip ? (
+        <dl className="hz-context__kpi-strip">
+          {hasHourly ? (
+            <Figure
+              label={t("page.context.usage.todayTokens")}
+              value={tokensText(t, analytics.todayTokens)}
+            />
+          ) : null}
+          {analytics.overallCacheHitRate !== null ? (
+            <Figure
+              label={t("page.context.usage.hitRate")}
+              value={formatHitRate(analytics.overallCacheHitRate)}
+            />
+          ) : null}
+          {hasHourly ? (
+            <Figure
+              label={t("page.context.usage.streak")}
+              value={t("page.context.usage.daysUnit", { count: analytics.streakDays })}
+            />
+          ) : null}
+          {usage.turns !== undefined ? (
+            <Figure label={t("page.context.usage.turns")} value={`${usage.turns}`} />
+          ) : null}
+        </dl>
+      ) : null}
+
+      {hasHourly ? <UsageHeatmap heatmap={analytics.heatmap} /> : null}
 
       {/* No breakdown, no bar: a host that read only the aggregate has nothing to
           split, and an empty strip would say the four buckets summed to nothing. */}
       {usage.buckets === undefined ? null : (
         <>
-          <StackedBar
-            slices={slices}
+          <UsageProportionBar
+            rows={rows}
             total={usage.total}
             label={compositionSummary(t("page.context.usage.chart"), rows)}
             data-testid="context-usage-buckets-bar"
@@ -305,6 +407,15 @@ function UsageReady({ usage }: { readonly usage: ReadyUsage }): ReactElement {
           <p className="hz-context__note">{t("page.context.usage.costNote")}</p>
         </div>
       )}
+
+      <div className="hz-context__secondary">
+        <p className="hz-context__note" data-testid="context-usage-dimension">
+          {t("page.context.usage.dimension")}
+        </p>
+        <p className="hz-context__note" data-testid="context-usage-run-dimension">
+          {runDimensionText(t, usage.includesPerRun)}
+        </p>
+      </div>
     </>
   );
 }

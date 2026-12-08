@@ -57,7 +57,9 @@ export type {
 } from "./contract.js";
 export { usagePresentationOf, usageTotalOf } from "./usage-presentation.js";
 export type {
+  UsageCostBreakdown,
   UsageCounterReading,
+  UsageHourlyBucket,
   UsagePresentation,
   UsageSnapshot,
 } from "./usage-presentation.js";

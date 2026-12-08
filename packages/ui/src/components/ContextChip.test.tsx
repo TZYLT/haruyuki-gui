@@ -264,4 +264,50 @@ describe("the context chip as a control", () => {
     expect(contextChip(view(), onOpen)).toBeTruthy();
     expect(contextChip(null, onOpen)).toBeUndefined();
   });
+
+  it("draws the occupancy bar with 3-part segments when parts are reported and omits it without a limit", () => {
+    const { container, rerender } = render(
+      <LocaleProvider locale="en">
+        <ContextChip
+          view={view({
+            tokens: 45_000,
+            limit: 1_000_000,
+            percentage: 4.5,
+            parts: { system: 10_000, tools: 25_000, messages: 10_000 },
+          })}
+        />
+      </LocaleProvider>,
+    );
+
+    const chip = container.querySelector(".ui-context-chip");
+    expect(chip?.textContent).toBe("45k/1M(4.5%)");
+    expect(chip?.getAttribute("title")).toContain("10k");
+    expect(chip?.getAttribute("title")).toContain("25k");
+
+    const segments = [...container.querySelectorAll<HTMLElement>(".ui-context-chip__segment")];
+    expect(segments.map((node) => node.getAttribute("data-tone"))).toEqual([
+      "accent",
+      "info",
+      "warning",
+    ]);
+
+    rerender(
+      <LocaleProvider locale="en">
+        <ContextChip view={view({ tokens: 84_000, limit: 128_000, parts: null })} />
+      </LocaleProvider>,
+    );
+
+    const solidSegments = [...container.querySelectorAll<HTMLElement>(".ui-context-chip__segment")];
+    expect(solidSegments).toHaveLength(1);
+    expect(solidSegments[0]?.getAttribute("data-tone")).toBe("accent");
+
+    rerender(
+      <LocaleProvider locale="en">
+        <ContextChip view={view({ tokens: 84_000, limit: null, percentage: null })} />
+      </LocaleProvider>,
+    );
+
+    expect(container.querySelector(".ui-context-chip__bar")).toBeNull();
+    expect(container.querySelector(".ui-context-chip")?.textContent).toBe("84k");
+  });
 });

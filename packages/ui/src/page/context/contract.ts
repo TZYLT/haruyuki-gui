@@ -27,6 +27,8 @@
 
 import type { ContextView } from "@haruyuki/protocol";
 
+import type { UsageCostBreakdown, UsageHourlyBucket } from "./usage-presentation.js";
+
 /** The three estimated components, in the order the page reads them. */
 export const CONTEXT_PART_NAMES = ["system", "tools", "messages"] as const;
 
@@ -168,6 +170,20 @@ export type UsageState =
        * a cost row it was not given, and never derives one from tokens.
        */
       readonly cost?: number | null;
+      /** Total conversational turns in the aggregate ledger rows. */
+      readonly turns?: number;
+      /** Total model calls across those turns. */
+      readonly steps?: number;
+      /** Reasoning tokens (a subset of `completion`, never added to `total`). */
+      readonly reasoning?: number;
+      /** Wall-clock milliseconds spent across the aggregate rows. */
+      readonly wallMs?: number;
+      /** Model API milliseconds spent across the aggregate rows. */
+      readonly apiMs?: number;
+      /** Per-bucket USD cost breakdown when priced by the engine. */
+      readonly costBreakdown?: UsageCostBreakdown | null;
+      /** Sparse local-hour ledger buckets (`YYYY-MM-DDTHH`) for heatmap & history. */
+      readonly hourlyBuckets?: readonly UsageHourlyBucket[];
     };
 
 /** The compaction entry's action, injected so the page starts no compaction. */

@@ -46,7 +46,12 @@
 import type { ReactElement } from "react";
 
 import { useT } from "../i18n/index.js";
-import { printedPercent, shareToShow, type ContextPageView } from "../page/context/contract.js";
+import {
+  printedPercent,
+  shareToShow,
+  type ContextPageView,
+  type ContextPartName,
+} from "../page/context/contract.js";
 
 import { ensureStyles } from "./styles.js";
 import type { BaseProps } from "./types.js";
@@ -159,6 +164,88 @@ function chipText(view: ContextPageView | null, t: ReturnType<typeof useT>): str
   return `${used}/${compactTokens(view.limit)}(${percentText(t, share)})`;
 }
 
+/** Ordered three-part tones matching the context page's composition bar. */
+const CHIP_PART_SPECS: readonly {
+  readonly key: ContextPartName;
+  readonly tone: "accent" | "info" | "warning";
+}[] = [
+  { key: "system", tone: "accent" },
+  { key: "tools", tone: "info" },
+  { key: "messages", tone: "warning" },
+];
+
+type ChipSegment = {
+  readonly key: string;
+  readonly tone: "accent" | "info" | "warning" | "danger";
+  readonly widthPercent: number;
+};
+
+/**
+ * Resolve the visual segments and tooltip for a chip reading with a known ceiling.
+ *
+ * Inside the filled portion (`used / limit`), segments represent the 3-way
+ * composition (`system`, `tools`, `messages`) when reported; otherwise a single
+ * solid fill colored by occupancy threshold.
+ */
+function chipBarData(
+  view: ContextPageView,
+  share: number,
+  t: ReturnType<typeof useT>,
+): {
+  readonly fillPercent: number;
+  readonly overflow: boolean;
+  readonly segments: readonly ChipSegment[];
+  readonly title: string | undefined;
+} {
+  const clamped = Math.min(100, Math.max(0, share));
+  const overflow = share > 100;
+
+  const partLabels: Record<ContextPartName, string> = {
+    system: t("page.context.parts.system"),
+    tools: t("page.context.parts.tools"),
+    messages: t("page.context.parts.messages"),
+  };
+
+  const positiveParts: {
+    readonly key: ContextPartName;
+    readonly tone: "accent" | "info" | "warning";
+    readonly value: number;
+  }[] = [];
+
+  if (view.parts !== null) {
+    for (const spec of CHIP_PART_SPECS) {
+      const value = view.parts[spec.key];
+      if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+        positiveParts.push({ key: spec.key, tone: spec.tone, value });
+      }
+    }
+  }
+
+  if (positiveParts.length > 0) {
+    const partSum = positiveParts.reduce((sum, part) => sum + part.value, 0);
+    const segments: ChipSegment[] = positiveParts.map((part) => ({
+      key: part.key,
+      tone: part.tone,
+      widthPercent: (part.value / partSum) * 100,
+    }));
+    const title = positiveParts
+      .map((part) => `${partLabels[part.key]}: ${compactTokens(part.value)}`)
+      .join(" · ");
+
+    return { fillPercent: clamped, overflow, segments, title };
+  }
+
+  const solidTone: ChipSegment["tone"] =
+    share > 100 ? "danger" : share >= 85 ? "warning" : "accent";
+
+  return {
+    fillPercent: clamped,
+    overflow,
+    segments: [{ key: "total", tone: solidTone, widthPercent: 100 }],
+    title: undefined,
+  };
+}
+
 /**
  * Render one conversation's context occupancy.
  *
@@ -177,13 +264,37 @@ export function ContextChip({
   const t = useT();
   const text = chipText(view, t);
 
-  if (text === null) return null;
+  if (text === null || view === null) return null;
+
+  const share = shareToShow(view);
+  const barData =
+    view.limit !== null && view.limit > 0 && share !== null ? chipBarData(view, share, t) : null;
 
   const classes = className === undefined ? BASE : `${BASE} ${className}`;
+  const bar =
+    barData === null ? null : (
+      <span
+        className={`${BASE}__bar`}
+        aria-hidden="true"
+        data-overflow={barData.overflow ? "true" : undefined}
+      >
+        <span className={`${BASE}__fill`} style={{ width: `${barData.fillPercent}%` }}>
+          {barData.segments.map((segment) => (
+            <span
+              key={segment.key}
+              className={`${BASE}__segment`}
+              data-tone={segment.tone}
+              style={{ width: `${segment.widthPercent}%` }}
+            />
+          ))}
+        </span>
+      </span>
+    );
 
   if (onOpen === undefined) {
     return (
-      <span className={classes} style={style} data-testid={testId}>
+      <span className={classes} style={style} title={barData?.title} data-testid={testId}>
+        {bar}
         {text}
       </span>
     );
@@ -194,6 +305,7 @@ export function ContextChip({
       type="button"
       className={`${classes} ${BASE}--button`}
       style={style}
+      title={barData?.title}
       data-testid={testId ?? CHIP_TEST_ID}
       // The figure is the visible text, and the action is what pressing it does.
       // The name carries both: a name that only said "open" would hide the number
@@ -202,6 +314,7 @@ export function ContextChip({
       aria-label={`${text} ${t("a11y.contextChip.open")}`}
       onClick={onOpen}
     >
+      {bar}
       {text}
     </button>
   );

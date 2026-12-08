@@ -52,6 +52,30 @@
 
 import type { UsageState } from "./contract.js";
 
+/** Engine-reported USD breakdown across billing buckets. */
+export interface UsageCostBreakdown {
+  readonly input: number;
+  readonly cacheRead: number;
+  readonly cacheWrite: number;
+  readonly output: number;
+  readonly total: number;
+}
+
+/** One hourly ledger bucket emitted by `usage.aggregate`. */
+export interface UsageHourlyBucket {
+  readonly tsHour: string;
+  readonly turns: number;
+  readonly steps: number;
+  readonly prompt: number;
+  readonly cachedInput: number;
+  readonly cacheWrite: number;
+  readonly completion: number;
+  readonly reasoning: number;
+  readonly wallMs: number;
+  readonly apiMs: number;
+  readonly cost: UsageCostBreakdown | null;
+}
+
 /** The counters this module needs from one reading. */
 export interface UsageCounterReading {
   readonly prompt: number;
@@ -69,6 +93,11 @@ export interface UsageCounterReading {
    * the sum of both.
    */
   readonly cost: number | null;
+  readonly turns?: number;
+  readonly steps?: number;
+  readonly wallMs?: number;
+  readonly apiMs?: number;
+  readonly costBreakdown?: UsageCostBreakdown | null;
 }
 
 /**
@@ -81,7 +110,12 @@ export interface UsageCounterReading {
  */
 export type UsageSnapshot =
   | { readonly status: "never-read"; readonly agentId: string }
-  | { readonly status: "read"; readonly agentId: string; readonly totals: UsageCounterReading }
+  | {
+      readonly status: "read";
+      readonly agentId: string;
+      readonly totals: UsageCounterReading;
+      readonly hourlyBuckets?: readonly UsageHourlyBucket[];
+    }
   | { readonly status: "failed"; readonly agentId: string; readonly message: string };
 
 /** What the host injects: the arm the page draws. */
@@ -130,6 +164,14 @@ export function usagePresentationOf(snapshot: UsageSnapshot | null): UsagePresen
     return { usage: { status: "error", detail: snapshot.message } };
   }
 
+  const hasExtended =
+    snapshot.totals.turns !== undefined ||
+    snapshot.totals.steps !== undefined ||
+    snapshot.totals.wallMs !== undefined ||
+    snapshot.totals.apiMs !== undefined ||
+    snapshot.totals.costBreakdown !== undefined ||
+    (snapshot.hourlyBuckets !== undefined && snapshot.hourlyBuckets.length > 0);
+
   return {
     usage: {
       status: "ready",
@@ -150,6 +192,17 @@ export function usagePresentationOf(snapshot: UsageSnapshot | null): UsagePresen
       // `null` when the engine did not price the reading, so the page draws no
       // cost row at all rather than a zero it would have to explain.
       cost: snapshot.totals.cost,
+      ...(snapshot.totals.turns !== undefined ? { turns: snapshot.totals.turns } : {}),
+      ...(snapshot.totals.steps !== undefined ? { steps: snapshot.totals.steps } : {}),
+      ...(hasExtended ? { reasoning: snapshot.totals.reasoning } : {}),
+      ...(snapshot.totals.wallMs !== undefined ? { wallMs: snapshot.totals.wallMs } : {}),
+      ...(snapshot.totals.apiMs !== undefined ? { apiMs: snapshot.totals.apiMs } : {}),
+      ...(snapshot.totals.costBreakdown !== undefined
+        ? { costBreakdown: snapshot.totals.costBreakdown }
+        : {}),
+      ...(snapshot.hourlyBuckets !== undefined && snapshot.hourlyBuckets.length > 0
+        ? { hourlyBuckets: snapshot.hourlyBuckets }
+        : {}),
     },
   };
 }
