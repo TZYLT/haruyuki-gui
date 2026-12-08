@@ -112,75 +112,7 @@ Haruyuki 面向长期相处与本地自持设计，具备前缀冻结、话题�
 | Docker Desktop | `>= 27.5.1`（WSL2 后端） | 仅构建 Linux `AppImage` 时需要（默认使用 `docker.m.daocloud.io/library/node:24-bookworm-slim` 与 GUI 构建依赖） |
 | 网络访问 | npmjs / GitHub / Electron 发布源 | 用于安装依赖与拉取 Electron 二进制 |
 
-## 5. 命令清单
-
-以下表格由脚本根据仓库内 `package.json` 与 `scripts/docs/command-notes.json` 自动生成，请勿手工修改；变更脚本后请运行 `node scripts/docs/gen-command-table.mjs` 重新生成。
-
-<!-- BEGIN GENERATED:commands -->
-
-**包脚本（根 `package.json` 与 `apps/*/package.json` 的 `scripts`，按声明顺序）**
-
-| 命令                                                      | 用途                                                                                                               | 退出码                                                                                                   |
-| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `pnpm typecheck`                                          | 工作区各包与门禁脚本的类型检查                                                                                     | `0` 通过；非 `0` 有类型错误或配置错误（tsc 自己的退出码）                                                |
-| `pnpm lint`                                               | ESLint 扫全仓                                                                                                      | `0` 通过；`1` 有告警或错误；`2` ESLint 自身的配置或参数错误                                              |
-| `pnpm verify`                                             | 全部门禁，一条命令跑完默认段                                                                                       | `0` 全绿；`1` 至少一段失败；`2` 聚合器自身坏了                                                           |
-| `pnpm verify:full`                                        | 再加三项仓库纪律检查（文件体积、循环依赖、模块归属）                                                               | 同上                                                                                                     |
-| `pnpm contract:update`                                    | 从引擎源码重生成契约快照；必须显式给 `--engine <dir>`，`package.json` 里的别名没带这个参数，直接跑会按用法错误退出 | `0` 写出并通过自检；`2` 输入坏、缺参数或快照降级（什么都没写）                                           |
-| `pnpm contract:check`                                     | 契约产物与真源一致（另有 `contract:diff`、`contract:generate`）                                                    | `0` 一致；`1` 有不一致；`2` 输入或用法错误                                                               |
-| `pnpm tokens:check`                                       | 设计令牌与调色板的一致性                                                                                           | `0` 干净；`1` 发现违规；`2` 门禁自身坏了                                                                 |
-| `pnpm i18n:check`                                         | 文案目录的完整性与一致性                                                                                           | `0` 干净；`1` 发现违规；`2` 门禁自身坏了                                                                 |
-| `pnpm fixtures:check`                                     | 录制样本的格式与头部                                                                                               | `0` 干净；`1` 发现违规；`2` 门禁自身坏了（`--help` 退 `0`）                                              |
-| `pnpm ui:e2e`                                             | 浏览器里的布局与本地化检查                                                                                         | `0` 干净；`1` 发现违规；`2` 没有可用浏览器或脚本坏了                                                     |
-| `pnpm ui:shots`                                           | 用 Edge 给样板间截图（四态 × 主题 × 密度），可选与入库基线逐字节比对                                               | `0` 截图完成或与基线一致；`1` 与基线有差异；`2` 没有可用浏览器、基线缺失或浏览器版本与基线记录的版本不同 |
-| `pnpm ui:shots:compare`                                   | 截图并直接与 `fixtures/page/shots/` 里的基线比对，输出写进 `.tmp/`                                                 | 同 `ui:shots`                                                                                            |
-| `pnpm perf:check`                                         | 五项性能基线；超过目标 1.5 倍是警告，超过 2 倍才失败                                                               | `0` 没有超 2 倍；`1` 有指标超 2 倍；`2` 脚本自身坏了                                                     |
-| `pnpm contract:diff`                                      | 打印两份契约快照的差异；给一个参数表示与本仓已提交的快照比                                                         | `0` 无差异；`1` 有差异；`2` 输入或用法错误                                                               |
-| `pnpm contract:generate`                                  | 由已提交的契约输入重生成能力名到 wire id 的映射表                                                                  | `0` 写出；`2` 能力表不合法或输入坏（什么都没写）                                                         |
-| `pnpm test`                                               | 单元测试（vitest）                                                                                                 | `0` 全过；`1` 有用例失败                                                                                 |
-| `pnpm desktop:smoke:supervision`                          | 在真机上跑监督探针（转到 `@haruyuki/desktop` 的 `smoke:supervision`）                                              | `0` 全部通过；`1` 有失败或跳过；`2` 前置产物缺失（Electron 二进制、引擎包等）                            |
-| `pnpm release:verify`                                     | 判已打包的产物能否启动并画出窗口，以及引擎能否就绪                                                                 | `0` 判过；`1` 判不过；`2` 脚本或输入坏；`3` 树里没有可判的产物                                           |
-| `pnpm vscode:build`                                       | 构建编辑器扩展（转到 `@haruyuki/vscode` 的 `build`）                                                               | `0` 每个目标都写出了产物；`1` 至少一个目标失败                                                           |
-| `pnpm vscode:test`                                        | 只跑编辑器扩展的测试                                                                                               | `0` 全过；`1` 有用例失败                                                                                 |
-| `pnpm hooks:install`                                      | 让 git 指向版本化的提交钩子（重复运行无害）                                                                        | `0` 已装或已存在；`1` 不在仓库里或钩子目录不可用；`2` 环境坏                                             |
-| `pnpm record`                                             | 把一次真实的引擎会话录成回放样本（需要本机引擎与凭据）                                                             | `0` 录完；`1` 这次运行失败或没录完；`2` 用法错误或缺少要用的产物                                         |
-| `pnpm b2:demo`                                            | 跑引擎客户端的验收演示（一套剧本式的端到端用例）                                                                   | `0` 通过；`1` 失败                                                                                       |
-| `pnpm terminal:probe`                                     | 终端栈的版本与接线回归探针（四个 xterm 包、样式表、滚动缓冲）                                                      | `0` 全部成立；`1` 有一条不成立                                                                           |
-| `pnpm --filter @haruyuki/desktop setup:electron`          | 手动下载 Electron 二进制（本仓的依赖没有 postinstall）                                                             | `0` 已就位；非 `0` 下载失败                                                                              |
-| `pnpm --filter @haruyuki/desktop build`                   | 构建主进程、渲染层与探针三份产物                                                                                   | `0` 三个都写出；非 `0` 至少一个失败                                                                      |
-| `pnpm --filter @haruyuki/desktop build:main`              | 只构建主进程（esbuild）                                                                                            | `0` 写出；非 `0` 构建失败                                                                                |
-| `pnpm --filter @haruyuki/desktop build:renderer`          | 只构建渲染层（vite）                                                                                               | `0` 写出；非 `0` 构建失败                                                                                |
-| `pnpm --filter @haruyuki/desktop start`                   | 用本机构建产物开窗；安装的运行时若无法从本检出启动，自动改用检出之外的运行时副本再试一次（开发者路径）             | Electron 进程的退出码                                                                                    |
-| `pnpm --filter @haruyuki/desktop typecheck`               | 只对这个应用做类型检查                                                                                             | `0` 通过；非 `0` 有类型错误或配置错误（tsc 自己的退出码）                                                |
-| `pnpm --filter @haruyuki/desktop build:probe`             | 只构建监督探针                                                                                                     | `0` 写出；非 `0` 构建失败                                                                                |
-| `pnpm --filter @haruyuki/desktop package:dir`             | 用 electron-builder 打 Windows 目录包（不含压缩与清单）                                                            | `0` 成功；其余由 electron-builder 决定                                                                   |
-| `pnpm --filter @haruyuki/desktop smoke:engine`            | 判随包引擎能否被找到并起得来                                                                                       | `0` 通过；`1` 失败；`2` 引擎产物缺失                                                                     |
-| `pnpm --filter @haruyuki/desktop smoke:supervision`       | 在真机上构建并运行监督探针，判引擎退出后的收尾                                                                     | `0` 全部通过；`1` 有失败或跳过；`2` 前置产物缺失                                                         |
-| `pnpm --filter @haruyuki/desktop verify:gui-host`         | 在真实主进程里跑宿主接口的断言                                                                                     | `0` 全部通过；`1` 有一条失败；`2` 产物缺失                                                               |
-| `pnpm --filter @haruyuki/desktop verify:bridge-transport` | 判渲染桥的三条通道是否按帧正确投递                                                                                 | `0` 全部通过；`1` 有一条失败；`2` 产物缺失                                                               |
-| `pnpm --filter @haruyuki/desktop verify:bootstrap-error`  | 判启动失败时错误页是否撑住、窗口是否还在                                                                           | `0` 撑住了；`1` 没撑住；`2` 产物缺失                                                                     |
-| `pnpm --filter @haruyuki/desktop verify:media`            | 判媒体与内容面的断言（真实主进程，不靠截图）                                                                       | `0` 全部通过；`1` 有一条失败；`2` 产物缺失                                                               |
-| `pnpm --filter @haruyuki/desktop verify:host-port`        | 在真实主进程里判宿主接口的实现（目录、通知、路径）                                                                 | `0` 全部通过；`1` 有一条失败；`2` 产物缺失                                                               |
-| `pnpm --filter @haruyuki/vscode typecheck`                | 只对编辑器扩展做类型检查                                                                                           | `0` 通过；非 `0` 有类型错误或配置错误（tsc 自己的退出码）                                                |
-| `pnpm --filter @haruyuki/vscode build`                    | 构建扩展包与它的 webview 产物                                                                                      | `0` 每个目标都写出；`1` 至少一个目标失败                                                                 |
-| `pnpm --filter @haruyuki/vscode test`                     | 只跑扩展的测试                                                                                                     | `0` 全过；`1` 有用例失败                                                                                 |
-
-**仓库内脚本文件（不经过 `package.json`，只由 `command-notes.json` 登记）**
-
-| 命令                                                | 用途                                            | 退出码                                                         |
-| --------------------------------------------------- | ----------------------------------------------- | -------------------------------------------------------------- |
-| `node apps/desktop/scripts/manifest.mjs`            | 单独重写发布清单与校验和（单一产出者）          | `0` 写出且两张表一致；`2` 输入不足以描述一次构建               |
-| `node apps/desktop/scripts/release.mjs`             | 一条命令出产物与清单（退出码语义见下面的散文）  | `0` / `1` / `2` / `3`                                          |
-| `node apps/desktop/scripts/verify-artifacts.mjs`    | 判有没有解包树与至少一个压缩包                  | `0` 有；`1` 没有；`2` 发布目录不存在                           |
-| `bash apps/desktop/scripts/verify-linux-package.sh` | 在容器里产出 Linux 单文件包，并做存活与绘制探针 | `0` 通过；`1` 产物起不来；`3` 这台机器做不了（没有 Docker 等） |
-| `node apps/desktop/scripts/verify-manifest.mjs`     | 判清单与磁盘是否逐条相符、两处哈希是否一致      | `0` 相符；`1` 不相符；`2` 没有清单可判                         |
-| `node apps/desktop/scripts/verify-round-one.mjs`    | 判“运行时树与锁是否就位”                        | 与 `release.mjs` 同一套                                        |
-
-<!-- END GENERATED:commands -->
-
-**`release.mjs` 退出码约定**：`0` 全部请求目标成功（或合法跳过）；`1` 某个目标尝试后失败；`2` 未尝试任何目标（`error: prerequisite failed` / `error: usage` / `error: version conflict`）；`3` 唯一请求的目标在当前机器上不可执行。常用选项：`--win-only`、`--linux-only`、`--skip-install`、`--skip-fetch`、`--skip-bundle`、`--linux-not-built=<docker-unavailable|machine-offline|toolchain-missing>`。
-
-## 6. 目录结构
+## 5. 目录结构
 
 - `apps/` — 两个应用壳：`desktop/`（Electron 桌面端）与 `vscode/`（VS Code 扩展）
 - `packages/` — 三个共享包：`core/`（会话与引擎对接）、`protocol/`（消息与契约）、`ui/`（组件、页面正文与样式令牌）
@@ -190,7 +122,7 @@ Haruyuki 面向长期相处与本地自持设计，具备前缀冻结、话题�
 
 本地构建与发布产物（`apps/desktop/dist/`、`apps/desktop/runtime/`、`apps/desktop/release/`、`apps/vscode/dist/`）不纳入 Git 版本库。
 
-## 7. 产物、校验与已知限制
+## 6. 产物、校验与已知限制
 
 - **产物命名**：Windows 为 `Haruyuki-<版本>-win-x64.zip`（根含 `Haruyuki.exe`），Linux 为 `Haruyuki-<版本>-linux-x86_64.AppImage`，VS Code 扩展为 `haruyuki-<版本>.vsix`。
 - **校验下载文件**：使用发布页的 `SHA256SUMS` 逐一核对文件哈希（Windows 可用 `Get-FileHash .\Haruyuki-<版本>-win-x64.zip -Algorithm SHA256`，Linux 可用 `sha256sum -c SHA256SUMS`）。本项目产物未进行代码签名，哈希仅用于校验下载完整性。
@@ -199,12 +131,12 @@ Haruyuki 面向长期相处与本地自持设计，具备前缀冻结、话题�
   - Linux `AppImage` 仅在构建容器内完成存活与解包探测，尚未在真实桌面发行版（如桌面环境、FUSE、托盘集成）上逐项实机点击走查；另一台全新 Windows 机器上的首次启动也尚待独立环境验证。
   - 若使用远程向量嵌入端点，每轮被动召回会将查询文本发往你配置的地址；内置或回环端点不出网。
 
-## 8. 数据隐私与文档说明
+## 7. 数据隐私与文档说明
 
 - **完全本地**：所有会话历史、记忆仓、诊断与反馈日志、工作区布局及本地偏好均存储在本机目录，绝不收集遥测数据或自动上传错误报告。
 - **文档规范**：[`README.md`](README.md) 与 [`README.en.md`](README.en.md) 面向用户与贡献者，契约级条款保持中英一致，不引用任何内部编号；维护文档（`ARCHITECTURE.md`、`CONTRIBUTING.md`、`AGENTS.md`、`CHANGELOG.md`）仅维护英文单份以免双份漂移。
 
-## 9. 许可与声明
+## 8. 许可与声明
 
 本项目以 **Apache License 2.0** 授权，详见 [LICENSE](LICENSE)。
 
