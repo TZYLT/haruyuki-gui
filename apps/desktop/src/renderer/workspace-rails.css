@@ -61,6 +61,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-2);
+  min-width: 0;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -70,6 +71,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--ui-space-1);
+  min-width: 0;
   padding: var(--ui-space-2);
   border: 1px solid var(--ui-color-border-subtle);
   border-radius: var(--ui-radius-3);
@@ -291,6 +293,8 @@
 .workspace-agent-header,
 .hz-workspace-conversation-list {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: var(--ui-space-1);
   padding: var(--ui-space-1);
 }
@@ -337,10 +341,16 @@
 .hz-workspace-conversation-list__rows,
 .hz-workspace-conversation-list__skeleton {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 2px;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+.hz-workspace-conversation-list__item {
+  min-width: 0;
 }
 
 @keyframes hz-rail-pulse {
@@ -377,11 +387,15 @@
 .hz-workspace-conversation-list__legacy,
 .hz-workspace-conversation-list__action,
 .workspace-agent-header__retry {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: var(--ui-space-2);
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 32px;
+  overflow: hidden;
   padding: var(--ui-space-1) var(--ui-space-2);
   border: 1px solid transparent;
   border-radius: var(--ui-radius-2);
