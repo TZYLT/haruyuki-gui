@@ -85,7 +85,7 @@ export function decodeMemfsCommit(raw: unknown): DecodedMemfsCommit | null {
 }
 
 /**
- * Derive MemFS rail metrics from `memory.list`, `memory.history`, and
+ * Derive MemFS rail metrics from memory file entries, commit history, and
  * the newest commit's unified diff.
  */
 export function summarizeMemfsCard(input: {

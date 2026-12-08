@@ -50,31 +50,9 @@
  * is a reading, not something this layer or the page could compute.
  */
 
-import type { UsageState } from "./contract.js";
+import type { UsageCostBreakdown, UsageHourlyBucket, UsageState } from "./contract.js";
 
-/** Engine-reported USD breakdown across billing buckets. */
-export interface UsageCostBreakdown {
-  readonly input: number;
-  readonly cacheRead: number;
-  readonly cacheWrite: number;
-  readonly output: number;
-  readonly total: number;
-}
-
-/** One hourly ledger bucket emitted by `usage.aggregate`. */
-export interface UsageHourlyBucket {
-  readonly tsHour: string;
-  readonly turns: number;
-  readonly steps: number;
-  readonly prompt: number;
-  readonly cachedInput: number;
-  readonly cacheWrite: number;
-  readonly completion: number;
-  readonly reasoning: number;
-  readonly wallMs: number;
-  readonly apiMs: number;
-  readonly cost: UsageCostBreakdown | null;
-}
+export type { UsageCostBreakdown, UsageHourlyBucket } from "./contract.js";
 
 /** The counters this module needs from one reading. */
 export interface UsageCounterReading {

@@ -77,7 +77,15 @@ const READY = {
   total: 19,
   includesPerRun: null,
   buckets: { prompt: 10, cachedInput: 2, cacheWrite: 3, completion: 4 },
+  reasoning: 90,
   cost: 0.00115212,
+  costBreakdown: {
+    input: 0.00115212,
+    cacheRead: 0,
+    cacheWrite: 0,
+    output: 0,
+    total: 0.00115212,
+  },
 } as const;
 
 /** The bridge a fake preload would expose. */

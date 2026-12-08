@@ -89,7 +89,7 @@ describe("the feedback owner", () => {
 
     const text = await readFile(join(root, "feedback", entries[0] ?? ""), "utf8");
 
-    expect(text).toContain("app: 0.1.0 (VS Code 1.144.0)");
+    expect(text).toContain("app: 1.0.0 (VS Code 1.144.0)");
     expect(text).toContain("locale zh-cn");
   });
 

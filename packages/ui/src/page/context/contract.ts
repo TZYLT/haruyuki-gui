@@ -27,8 +27,6 @@
 
 import type { ContextView } from "@haruyuki/protocol";
 
-import type { UsageCostBreakdown, UsageHourlyBucket } from "./usage-presentation.js";
-
 /** The three estimated components, in the order the page reads them. */
 export const CONTEXT_PART_NAMES = ["system", "tools", "messages"] as const;
 
@@ -114,6 +112,30 @@ export type ContextReading =
   | { readonly status: "error"; readonly detail: string }
   | { readonly status: "unavailable" }
   | { readonly status: "ready"; readonly view: ContextPageView };
+
+/** Engine-reported USD breakdown across billing buckets. */
+export interface UsageCostBreakdown {
+  readonly input: number;
+  readonly cacheRead: number;
+  readonly cacheWrite: number;
+  readonly output: number;
+  readonly total: number;
+}
+
+/** One hourly ledger bucket emitted by `usage.aggregate`. */
+export interface UsageHourlyBucket {
+  readonly tsHour: string;
+  readonly turns: number;
+  readonly steps: number;
+  readonly prompt: number;
+  readonly cachedInput: number;
+  readonly cacheWrite: number;
+  readonly completion: number;
+  readonly reasoning: number;
+  readonly wallMs: number;
+  readonly apiMs: number;
+  readonly cost: UsageCostBreakdown | null;
+}
 
 /**
  * The usage section's state.
