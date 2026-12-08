@@ -55,7 +55,13 @@ module.exports = {
   executableName: "Haruyuki",
   electronVersion: "45.3.2",
   electronDist: path.join(REPO_ROOT, "node_modules", "electron", "dist"),
-  npmRebuild: false,
+  // Returning `false` from `beforeBuild` tells electron-builder that all app
+  // dependencies are already bundled (skipping both native rebuilds and the
+  // workspace `node_modules` collector, which otherwise runs `npm list --all`
+  // under `npx` and stalls for 30+ minutes). Note `npmRebuild: false` must NOT
+  // be set alongside it because `electron-builder` returns before `beforeBuild`
+  // when `npmRebuild === false`.
+  beforeBuild: () => false,
   asar: true,
   directories: {
     output: path.join(PACKAGE_DIR, "release"),
