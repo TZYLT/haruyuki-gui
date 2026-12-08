@@ -188,6 +188,8 @@ export interface ConversationReadingPaneProps {
    * the page keeps between an empty list and a missing one.
    */
   readonly dividerBefore?: ReadonlyMap<string, string> | undefined;
+  /** Topic dividers placed directly after a message group (trailing anchor with no later message). */
+  readonly dividerAfter?: ReadonlyMap<string, string> | undefined;
   /**
    * The engine's whole topic index, when the host named one.
    *
@@ -390,6 +392,8 @@ function messageTurns(
         const role = group.blocks[0]?.role ?? "assistant";
         const title =
           props.dividerBefore === undefined ? undefined : props.dividerBefore.get(group.messageId);
+        const afterTitle =
+          props.dividerAfter === undefined ? undefined : props.dividerAfter.get(group.messageId);
         const openTitle = openTopic?.atMessageId === group.messageId ? openTopic.title : undefined;
         const turnReminders = remindersByMessage.get(group.messageId);
 
@@ -420,6 +424,7 @@ function messageTurns(
               expandedMessageIds={props.expandedMessageIds}
               onToggleExpanded={props.onToggleExpanded}
             />
+            {afterTitle === undefined ? null : <TopicDivider title={afterTitle} />}
           </div>
         );
       })}

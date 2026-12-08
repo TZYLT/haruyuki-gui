@@ -174,17 +174,22 @@ type EnvelopeRead =
  * purpose: several handlers send empty payload members on a refusal, so reading
  * the member first would turn "the engine said no" into "there is nothing
  * there".
+ *
+ * `frame-reader.ts` strips `success` from successful replies before forwarding
+ * `data`, so an omitted `success` (with no `error` string) is treated as a
+ * payload envelope too (matching `topic-decode.ts`).
  */
 function readEnvelope(response: unknown): EnvelopeRead {
   const record = readRecord(response);
   if (record === null) return { kind: "unreadable", problem: "payload" };
   const success = record["success"];
-  if (typeof success !== "boolean") return { kind: "unreadable", problem: "payload" };
-  if (!success) {
-    const rawError = record["error"];
-    const message =
-      typeof rawError === "string" && rawError.trim() !== "" ? rawError : REFUSAL_FALLBACK_TEXT;
-    return { kind: "refused", message };
+  if (success !== undefined && typeof success !== "boolean") {
+    return { kind: "unreadable", problem: "payload" };
+  }
+  const rawError = record["error"];
+  const message = typeof rawError === "string" && rawError.trim() !== "" ? rawError : null;
+  if (success === false || (success === undefined && message !== null)) {
+    return { kind: "refused", message: message ?? REFUSAL_FALLBACK_TEXT };
   }
   return { kind: "payload", record };
 }

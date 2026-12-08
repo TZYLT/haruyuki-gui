@@ -96,11 +96,13 @@ export function groupByMessage(blocks: readonly Block[]): readonly MessageGroup[
   return groups;
 }
 
-/** A divider to draw above one message group. */
+/** A divider to draw above (or below, at the page tail) one message group. */
 export interface GroupDivider {
-  /** The group this divider sits above. */
+  /** The group this divider sits adjacent to (above by default, below when {@link after} is true). */
   readonly beforeMessageId: string;
-  /** The topic that ends where this group starts. */
+  /** True when the marker's anchor is the last message on the page, so the line sits below it. */
+  readonly after?: true | undefined;
+  /** The topic that ends where this group sits. */
   readonly title: string;
 } /**
  * A named topic the engine accepted that no following block has closed yet.
@@ -140,7 +142,11 @@ export function dividersFor(
   blocks: readonly TopicBoundary[],
   groups: readonly MessageGroup[],
 ): readonly GroupDivider[] {
-  const onPage = new Set(groups.map((group) => group.messageId));
+  const indexByMessageId = new Map<string, number>();
+  for (let i = 0; i < groups.length; i += 1) {
+    const group = groups[i];
+    if (group !== undefined) indexByMessageId.set(group.messageId, i);
+  }
   const dividers: GroupDivider[] = [];
   const taken = new Set<string>();
 
@@ -158,30 +164,47 @@ export function dividersFor(
 
     // Where this divider belongs.
     //
-    // The engine cuts the context a couple of user turns *before* the place
-    // somebody tagged, so a block carries two positions: the cut it was computed
-    // from and the anchor the marker was actually placed at. Drawing the cut is
-    // honest about the engine's arithmetic and surprising to the reader, who put
-    // the marker somewhere and then saw the line two turns earlier. The anchor is
-    // what they did; the cut is what the engine did with it.
+    // In `topic_list`, `block.anchorMessageId` is where the marker that ended
+    // `block` was placed (the last message of that topic), whereas
+    // `next.boundaryMessageId` is the rewound context cut computed a couple of
+    // user turns earlier. Drawing at the cut moves the divider turns backward
+    // from where the user tagged; placing it right after `block.anchorMessageId`
+    // (before the following message group, or after the turn when no newer
+    // message exists yet) matches where the marker was created.
     //
-    // So the anchor wins when it is on the page. Falling back to the cut keeps a
-    // divider visible for a marker placed before the page's first message, where
-    // the anchor has no row to sit above.
-    // `undefined` and `null` both mean "the engine named no anchor", so the test is
-    // on the value rather than on one of the two absences.
-    const anchored = typeof next.anchorMessageId === "string" ? next.anchorMessageId : null;
-    const before = anchored !== null && onPage.has(anchored) ? anchored : next.boundaryMessageId;
+    // Falling back to `next.boundaryMessageId` keeps dividers visible when a
+    // block carries no anchor on this page (e.g. summarizer markers or older
+    // messages outside the window).
+    const blockAnchor = typeof block.anchorMessageId === "string" ? block.anchorMessageId : null;
+    let beforeMessageId: string | undefined;
+    let after = false;
 
-    // Not on this page: the divider has no honest position, so it is not drawn.
-    if (!onPage.has(before)) continue;
+    if (blockAnchor !== null) {
+      const anchorIdx = indexByMessageId.get(blockAnchor);
+      if (anchorIdx !== undefined) {
+        const followingGroup = groups[anchorIdx + 1];
+        if (followingGroup !== undefined) {
+          beforeMessageId = followingGroup.messageId;
+        } else {
+          beforeMessageId = blockAnchor;
+          after = true;
+        }
+      }
+    }
+
+    if (beforeMessageId === undefined) {
+      if (!indexByMessageId.has(next.boundaryMessageId)) continue;
+      beforeMessageId = next.boundaryMessageId;
+    }
+
+    const dedupeKey = `${after ? "after" : "before"}:${beforeMessageId}`;
 
     // Two topics that end at the same message: the first title wins, matching
     // how the engine itself absorbs a clamped marker into the block it ends.
-    if (taken.has(before)) continue;
+    if (taken.has(dedupeKey)) continue;
 
-    taken.add(before);
-    dividers.push({ beforeMessageId: before, title });
+    taken.add(dedupeKey);
+    dividers.push(after ? { beforeMessageId, after: true, title } : { beforeMessageId, title });
   }
 
   return dividers;

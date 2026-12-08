@@ -15,10 +15,16 @@
  *   branch of its own beyond calling these two functions.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { WorkspaceConversationPair } from "../workspace-agent-layout.js";
-import { recallScroll, rememberScroll, scrollMemoryKey } from "../workspace-scroll-memory.js";
+import {
+  recallScroll,
+  rememberScroll,
+  restoreScroll,
+  scrollMemoryKey,
+  type ScrollMemoryTarget,
+} from "../workspace-scroll-memory.js";
 
 /** One conversation, named the same way in two homes. */
 const PAIR: WorkspaceConversationPair = {
@@ -93,5 +99,42 @@ describe("the conversation scroll memory", () => {
     }
 
     expect(recallScroll(first)).toBeNull();
+  });
+
+  it("waits until scrollHeight exceeds clientHeight before restoring zero offset and calls onSettled", () => {
+    const callbacks: FrameRequestCallback[] = [];
+    const originalRaf = globalThis.requestAnimationFrame;
+    const originalCancel = globalThis.cancelAnimationFrame;
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      callbacks.push(cb);
+      return callbacks.length;
+    }) as typeof requestAnimationFrame;
+    globalThis.cancelAnimationFrame = vi.fn();
+
+    try {
+      const target: { scrollTop: number; scrollHeight: number; clientHeight: number } = {
+        scrollTop: 0,
+        scrollHeight: 400,
+        clientHeight: 400,
+      };
+      const onSettled = vi.fn();
+      const cancel = restoreScroll(() => target as ScrollMemoryTarget, 0, { onSettled });
+
+      // Frame 1: content still unloaded (reachable === 0) -> should NOT settle yet
+      callbacks.shift()?.(0);
+      expect(onSettled).not.toHaveBeenCalled();
+
+      // Frame 2: content loaded (scrollHeight > clientHeight) -> settles at 0
+      target.scrollHeight = 1200;
+      target.scrollTop = 500;
+      callbacks.shift()?.(16);
+      expect(target.scrollTop).toBe(0);
+      expect(onSettled).toHaveBeenCalledTimes(1);
+
+      cancel();
+    } finally {
+      globalThis.requestAnimationFrame = originalRaf;
+      globalThis.cancelAnimationFrame = originalCancel;
+    }
   });
 });

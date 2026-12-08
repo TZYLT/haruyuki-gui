@@ -58,7 +58,12 @@ import { useConversationFeed } from "../conversation-feed.js";
 // yet, and widening it from here would make one page's need the whole layer's
 // contract.
 import { ApprovalBar, type ApprovalAnswer } from "../message/approval-bar.js";
-import { compactionCutsFor, dividersFor, groupByMessage } from "../message/grouping.js";
+import {
+  compactionCutsFor,
+  dividersFor,
+  groupByMessage,
+  type TopicBoundary,
+} from "../message/grouping.js";
 import { withExpanded, type ExpandedMessageIds } from "../message/index.js";
 import type { PageDefinition, PageProps } from "../types.js";
 import { ConversationCommandFeedback } from "./conversation-command-feedback.js";
@@ -297,7 +302,7 @@ export type ConversationPageProps = PageProps<ConversationPageParams> & {
    * and hands over the boundaries; absent means not known yet, so no divider is
    * drawn.
    */
-  readonly topicBoundaries?: readonly { boundaryMessageId: string; title: string | null }[];
+  readonly topicBoundaries?: readonly TopicBoundary[];
   /**
    * Open one run's read-only transcript.
    *
@@ -623,9 +628,15 @@ function ConversationPage(props: ConversationPageProps) {
   // render anyway, and a memo keyed on it would never hit.
   const topicDividers =
     topicBoundaries === undefined ? [] : dividersFor(topicBoundaries, groupByMessage(live.blocks));
-  const dividerBefore = new Map(
-    topicDividers.map((divider) => [divider.beforeMessageId, divider.title]),
-  );
+  const dividerBefore = new Map<string, string>();
+  const dividerAfter = new Map<string, string>();
+  for (const divider of topicDividers) {
+    if (divider.after === true) {
+      dividerAfter.set(divider.beforeMessageId, divider.title);
+    } else {
+      dividerBefore.set(divider.beforeMessageId, divider.title);
+    }
+  }
 
   // Where a compaction folded the history, read from the summary rows already in
   // the blocks. The commit receipt is deliberately not consulted: it describes
@@ -741,6 +752,7 @@ function ConversationPage(props: ConversationPageProps) {
     hasMore: feed.hasMore,
     blocks: live.blocks,
     dividerBefore,
+    ...(dividerAfter.size === 0 ? {} : { dividerAfter }),
     ...(topicBoundaries === undefined ? {} : { topicBoundaries }),
     compactionCuts,
     expandedMessageIds: expandedMessages,

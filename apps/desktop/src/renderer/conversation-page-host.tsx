@@ -159,12 +159,15 @@ function DesktopConversationPage(props: PageProps): ReactElement {
     consumeTransientConversationParams();
   }, [request, pair]);
 
+  const restoringRef = useRef(false);
+
   useEffect(() => {
     const node = host.current;
 
     if (node === null || memoryKey === null) return;
 
     const onScroll = (event: Event): void => {
+      if (restoringRef.current) return;
       const target = event.target;
 
       if (!(target instanceof HTMLElement)) return;
@@ -175,7 +178,15 @@ function DesktopConversationPage(props: PageProps): ReactElement {
 
     node.addEventListener("scroll", onScroll, true);
 
-    return () => node.removeEventListener("scroll", onScroll, true);
+    return () => {
+      if (!restoringRef.current) {
+        const scroller = node.querySelector<HTMLElement>(SCROLLER_SELECTOR);
+        if (scroller !== null && scroller.scrollHeight > scroller.clientHeight) {
+          rememberScroll(memoryKey, scroller.scrollTop);
+        }
+      }
+      node.removeEventListener("scroll", onScroll, true);
+    };
   }, [memoryKey]);
 
   useEffect(() => {
@@ -185,10 +196,21 @@ function DesktopConversationPage(props: PageProps): ReactElement {
 
     if (saved === null) return;
 
-    return restoreScroll(
+    restoringRef.current = true;
+    const cancel = restoreScroll(
       () => host.current?.querySelector<HTMLElement>(SCROLLER_SELECTOR) ?? null,
       saved,
+      {
+        onSettled: () => {
+          restoringRef.current = false;
+        },
+      },
     );
+
+    return () => {
+      restoringRef.current = false;
+      cancel();
+    };
   }, [memoryKey]);
 
   return (

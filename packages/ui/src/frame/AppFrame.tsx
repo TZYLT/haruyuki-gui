@@ -65,7 +65,7 @@ import { FrameHostProvider, type FrameHost } from "./host-context.js";
 import { firstInstanceOf, instanceOf, pageIdOfPanel, pageParamsOf } from "./instance.js";
 import { hiddenTabCount, hideTab as hideTabInDoc } from "./layout/hidden.js";
 import { swapSidePanels } from "./layout/sides.js";
-import { docEquals, sameSelection, tabsToActivate, toDockview, toLayoutDoc } from "./layout/map.js";
+import * as layoutMap from "./layout/map.js";
 import { PageHost } from "./PageHost.js";
 import { PageTab } from "./PageTab.js";
 import { PagePicker } from "./PagePicker.js";
@@ -315,10 +315,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
       return existing.id;
     }
 
-    let id: string;
-    do {
-      id = `${pageId}-${String(++nextTab)}`;
-    } while (api.getPanel(id) !== undefined);
+    const id = layoutMap.nextAvailableTabId(pageId, latest.current, api, () => ++nextTab);
     const side: SideRailSide | null =
       target === "side-left" ? "left" : target === "side-right" ? "right" : null;
     const base: Omit<AddPanelOptions, "position" | "floating"> = {
@@ -511,9 +508,10 @@ export function AppFrame(props: AppFrameProps): ReactElement {
    * Dockview's shape for a document: a workspace host restores the frame's own
    * tab header, the default path leaves the restored tab to dockview's header.
    */
-  const dockviewSerialized = (doc: LayoutDoc) =>
-    toDockview(doc, size(), props.workspace === undefined ? {} : { tabComponent: "__tab__" })
-      .serialized;
+  const dockviewSerialized = (doc: LayoutDoc) => {
+    const opts = props.workspace === undefined ? {} : { tabComponent: "__tab__" };
+    return layoutMap.toDockview(doc, size(), opts).serialized;
+  };
 
   /**
    * Replace dockview's default tab title with the page's localized title.
@@ -568,7 +566,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
         if (!open.has(id)) temporary.current.delete(id);
       }
 
-      const next = toLayoutDoc(event.api.toJSON() as never, latest.current);
+      const next = layoutMap.toLayoutDoc(event.api.toJSON() as never, latest.current);
       latest.current = next;
       saveRef.current(next);
     });
@@ -688,7 +686,7 @@ export function AppFrame(props: AppFrameProps): ReactElement {
     const displayed = props.workspace === undefined ? props.doc : withoutLayoutExtras(props.doc);
     const live =
       props.workspace === undefined ? latest.current : withoutLayoutExtras(latest.current);
-    if (docEquals(displayed, live)) {
+    if (layoutMap.docEquals(displayed, live)) {
       latest.current = props.doc;
       applied.current = props.doc;
       return;
@@ -701,12 +699,13 @@ export function AppFrame(props: AppFrameProps): ReactElement {
     // strips from the save it echoes back.
     const previous =
       props.workspace === undefined ? applied.current : withoutLayoutExtras(applied.current);
-    if (sameSelection(displayed, live) || sameSelection(displayed, previous)) {
+    if (layoutMap.sameSelection(displayed, live) || layoutMap.sameSelection(displayed, previous)) {
       applying.current = true;
 
       try {
         // The active panel's tab last, so its group is the one left in front.
-        for (const tabId of tabsToActivate(props.doc)) api.getPanel(tabId)?.api.setActive();
+        for (const tabId of layoutMap.tabsToActivate(props.doc))
+          api.getPanel(tabId)?.api.setActive();
       } finally {
         applying.current = false;
       }

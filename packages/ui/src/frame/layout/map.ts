@@ -248,11 +248,15 @@ function toDocNode(
     return panel;
   }
 
-  const children = (node.data as SerializedNode[]).map((child) =>
-    toDocNode(child, orthogonal(orientation), panels),
+  const rawChildren = node.data as SerializedNode[];
+  const children = rawChildren.map((child) => toDocNode(child, orthogonal(orientation), panels));
+  if (children.length === 0) return { type: "panel", id: "main", tabs: [] };
+  if (children.length === 1) return children[0]!;
+
+  const sizes = rawChildren.map((child) => child.size);
+  const allPositive = sizes.every(
+    (size): size is number => typeof size === "number" && Number.isFinite(size) && size > 0,
   );
-  const sizes = (node.data as SerializedNode[]).map((child) => child.size ?? 1);
-  const total = sizes.reduce((sum, size) => sum + size, 0);
 
   const split: LayoutNode = {
     type: "split",
@@ -260,9 +264,17 @@ function toDocNode(
     children,
   };
 
-  if (total !== 0) split.sizes = sizes.map((size) => size / total);
+  if (allPositive) {
+    const total = sizes.reduce((sum, size) => sum + size, 0);
+    if (total > 0) split.sizes = sizes.map((size) => size / total);
+  }
 
   return split;
+}
+
+/** @param doc layout document @returns every tabId in the document (visible and hidden) */
+export function allTabIds(doc: LayoutDoc): Set<string> {
+  return new Set(panelsOf(doc.root).flatMap((panel) => panel.tabs.map((tab) => tab.tabId)));
 }
 
 /** @param node a document node @returns its panels in reading order */
@@ -290,12 +302,17 @@ export function toLayoutDoc(serialized: SerializedLayout, previous: LayoutDoc): 
     serialized.panels,
   );
   const nextPanels = new Map(panelsOf(next).map((panel) => [panel.id, panel]));
+  const seenTabIds = new Set<string>();
+  for (const panel of nextPanels.values()) {
+    for (const tab of panel.tabs) seenTabIds.add(tab.tabId);
+  }
 
   for (const panel of panelsOf(previous.root)) {
     const target = nextPanels.get(panel.id);
 
     if (target === undefined) {
-      const hidden = panel.tabs.filter((tab) => tab.hidden === true);
+      const hidden = panel.tabs.filter((tab) => tab.hidden === true && !seenTabIds.has(tab.tabId));
+      for (const tab of hidden) seenTabIds.add(tab.tabId);
 
       if (hidden.length > 0) {
         nextPanels.set(panel.id, { type: "panel", id: panel.id, tabs: hidden });
@@ -312,7 +329,10 @@ export function toLayoutDoc(serialized: SerializedLayout, previous: LayoutDoc): 
 
     for (const tab of panel.tabs) {
       if (tab.hidden === true) {
-        merged.push(tab);
+        if (!seenTabIds.has(tab.tabId)) {
+          seenTabIds.add(tab.tabId);
+          merged.push(tab);
+        }
         continue;
       }
 
@@ -334,10 +354,15 @@ export function toLayoutDoc(serialized: SerializedLayout, previous: LayoutDoc): 
     // A panel whose every tab was hidden has no grid leaf; keep its node by
     // appending it to the root split. It is invisible, not deleted.
     const visibleIds = new Set(panelsOf(next).map((panel) => panel.id));
+    let appended = false;
 
     for (const panel of nextPanels.values()) {
-      if (!visibleIds.has(panel.id)) next.children.push(panel);
+      if (!visibleIds.has(panel.id)) {
+        next.children.push(panel);
+        appended = true;
+      }
     }
+    if (appended) delete next.sizes;
   }
 
   const extras = previous.extras === undefined ? {} : { extras: previous.extras };
@@ -484,4 +509,24 @@ export function tabsToActivate(doc: LayoutDoc): readonly string[] {
     ...selection.tabIds.filter((tabId) => tabId !== selection.activeTabId),
     selection.activeTabId,
   ];
+}
+
+/**
+ * Allocate a fresh tab id under `pageId` that is neither open in the live
+ * dockview grid nor present anywhere (visible or hidden) in `doc`.
+ */
+export function nextAvailableTabId(
+  pageId: string,
+  doc: LayoutDoc,
+  panels: { getPanel(id: string): unknown },
+  nextIndex: () => number,
+): string {
+  const knownTabs = allTabIds(doc);
+  let id: string;
+
+  do {
+    id = `${pageId}-${String(nextIndex())}`;
+  } while (panels.getPanel(id) !== undefined || knownTabs.has(id));
+
+  return id;
 }

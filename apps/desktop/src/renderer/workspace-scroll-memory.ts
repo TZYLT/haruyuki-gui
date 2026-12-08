@@ -89,6 +89,10 @@ export interface ScrollMemoryTarget {
   readonly clientHeight: number;
 }
 
+export interface RestoreScrollOptions {
+  readonly onSettled?: () => void;
+}
+
 /**
  * Set a scroller to a remembered offset, waiting for its content to be tall
  * enough to reach it.
@@ -101,16 +105,23 @@ export interface ScrollMemoryTarget {
  *
  * @param readScroller reads the pane's scroller, or null before it mounts
  * @param top the offset to restore
+ * @param options optional callbacks when restore settles or gives up
  * @returns a cancel function; calling it stops the attempts
  */
 export function restoreScroll(
   readScroller: () => ScrollMemoryTarget | null,
   top: number,
+  options?: RestoreScrollOptions,
 ): () => void {
   let frame = 0;
   let attempts = 0;
   const started = Date.now();
   let settled = false;
+
+  const finish = (): void => {
+    settled = true;
+    options?.onSettled?.();
+  };
 
   const attempt = (): void => {
     if (settled) return;
@@ -120,17 +131,20 @@ export function restoreScroll(
 
     if (scroller !== null) {
       const reachable = scroller.scrollHeight - scroller.clientHeight;
+      const timedOut = Date.now() - started > 2_000;
 
-      if (reachable >= top || Date.now() - started > 2_000) {
+      // Do not settle immediately on an empty/unloaded scroller (`reachable <= 0`)
+      // for small or zero offsets before history renders and scrolls to bottom.
+      if ((reachable > 0 && reachable >= top) || timedOut) {
         scroller.scrollTop = top;
-        settled = true;
+        finish();
 
         return;
       }
     }
 
     if (attempts > 240 && Date.now() - started > 4_000) {
-      settled = true;
+      finish();
 
       return;
     }

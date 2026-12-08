@@ -139,10 +139,26 @@ describe("dividersFor", () => {
 });
 
 describe("where a divider sits, given a marker's anchor", () => {
-  it("draws at the anchor, not at the cut the engine computed from it", () => {
-    // The engine rewinds a boundary by a couple of user turns when it decides where
-    // the context is cut. The reader put the marker somewhere; showing them the
-    // cut instead moved the line backwards for no reason they could see.
+  it("draws right after the block's own anchor, not at the rewound cut", () => {
+    // `block.anchorMessageId` is where the reader tagged the end of the topic;
+    // `next.boundaryMessageId` is the context cut rewound a couple of user turns.
+    // The divider sits after the anchor (i.e. before the group that follows it).
+    const groups = groupByMessage([
+      blockAt("b1", "m-1"),
+      blockAt("b2", "m-3"),
+      blockAt("b3", "m-5"),
+      blockAt("b4", "m-7"),
+    ]);
+
+    const dividers = dividersFor(
+      [{ ...topicBlock("m-1", "Probe topic"), anchorMessageId: "m-5" }, topicBlock("m-3", null)],
+      groups,
+    );
+
+    expect(dividers).toEqual([{ beforeMessageId: "m-7", title: "Probe topic" }]);
+  });
+
+  it("places the divider after the last group when the anchor is the newest message", () => {
     const groups = groupByMessage([
       blockAt("b1", "m-1"),
       blockAt("b2", "m-3"),
@@ -150,21 +166,21 @@ describe("where a divider sits, given a marker's anchor", () => {
     ]);
 
     const dividers = dividersFor(
-      [topicBlock("m-1", "Probe topic"), { ...topicBlock("m-3", null), anchorMessageId: "m-7" }],
+      [{ ...topicBlock("m-1", "Probe topic"), anchorMessageId: "m-7" }, topicBlock("m-3", null)],
       groups,
     );
 
-    expect(dividers).toEqual([{ beforeMessageId: "m-7", title: "Probe topic" }]);
+    expect(dividers).toEqual([{ beforeMessageId: "m-7", after: true, title: "Probe topic" }]);
   });
 
   it("falls back to the cut when the anchor is not on this page", () => {
-    // A marker placed before the page's first message has no row to sit above. The
-    // cut is still a position the engine named, so the divider is drawn there
-    // rather than dropped.
+    // A marker placed before the page's first message has no row on this page.
+    // The next block's cut is still a position the engine named, so the divider is
+    // drawn above it rather than dropped.
     const groups = groupByMessage([blockAt("b1", "m-1"), blockAt("b2", "m-5")]);
 
     const dividers = dividersFor(
-      [topicBlock("m-1", "Probe topic"), { ...topicBlock("m-5", null), anchorMessageId: "m-0" }],
+      [{ ...topicBlock("m-1", "Probe topic"), anchorMessageId: "m-0" }, topicBlock("m-5", null)],
       groups,
     );
 
@@ -176,11 +192,36 @@ describe("where a divider sits, given a marker's anchor", () => {
     const groups = groupByMessage([blockAt("b1", "m-1"), blockAt("b2", "m-5")]);
 
     const dividers = dividersFor(
-      [topicBlock("m-1", "Probe topic"), { ...topicBlock("m-5", null), anchorMessageId: null }],
+      [{ ...topicBlock("m-1", "Probe topic"), anchorMessageId: null }, topicBlock("m-5", null)],
       groups,
     );
 
     expect(dividers).toEqual([{ beforeMessageId: "m-5", title: "Probe topic" }]);
+  });
+
+  it("uses each block's own anchor across multiple topics", () => {
+    const groups = groupByMessage([
+      blockAt("b1", "m-1"),
+      blockAt("b2", "m-2"),
+      blockAt("b3", "m-3"),
+      blockAt("b4", "m-4"),
+      blockAt("b5", "m-5"),
+      blockAt("b6", "m-6"),
+    ]);
+
+    const dividers = dividersFor(
+      [
+        { ...topicBlock("m-1", "First topic"), anchorMessageId: "m-2" },
+        { ...topicBlock("m-1", "Second topic"), anchorMessageId: "m-5" },
+        topicBlock("m-3", null),
+      ],
+      groups,
+    );
+
+    expect(dividers).toEqual([
+      { beforeMessageId: "m-3", title: "First topic" },
+      { beforeMessageId: "m-6", title: "Second topic" },
+    ]);
   });
 });
 

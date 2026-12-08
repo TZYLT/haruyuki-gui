@@ -297,4 +297,83 @@ describe("document selection", () => {
 
     expect(tabsToActivate(doc)).toEqual([]);
   });
+
+  it("omits sizes when any split child reports zero or non-finite size, and unwraps single-child branches", () => {
+    const previous = singlePanel();
+    const zeroSized: SerializedLayout = {
+      grid: {
+        root: {
+          type: "branch",
+          size: 800,
+          data: [
+            {
+              type: "branch",
+              size: 0,
+              data: [
+                { type: "leaf", size: 400, data: { id: "a", views: ["t1"], activeView: "t1" } },
+              ],
+            },
+            { type: "leaf", size: 800, data: { id: "b", views: ["t2"], activeView: "t2" } },
+          ],
+        },
+        width: 800,
+        height: 600,
+        orientation: "HORIZONTAL",
+      },
+      panels: {
+        t1: { id: "t1", contentComponent: "__page__", params: { pageId: "conversation" } },
+        t2: { id: "t2", contentComponent: "__page__", params: { pageId: "settings" } },
+      },
+    };
+
+    const doc = toLayoutDoc(zeroSized, previous);
+    expect(doc.root.type).toBe("split");
+    if (doc.root.type !== "split") return;
+    expect(doc.root.sizes).toBeUndefined();
+    // Single-child nested branch unwrapped to its panel
+    expect(doc.root.children[0]?.type).toBe("panel");
+  });
+
+  it("clears split sizes if hidden-only panels are re-appended and deduplicates hidden tabIds", () => {
+    const previous: LayoutDoc = {
+      version: 1,
+      root: {
+        type: "split",
+        orientation: "horizontal",
+        sizes: [0.5, 0.5],
+        children: [
+          {
+            type: "panel",
+            id: "hidden-panel",
+            tabs: [{ tabId: "t1", pageId: "search", hidden: true }],
+          },
+          { type: "panel", id: "main", tabs: [{ tabId: "t1", pageId: "conversation" }] },
+        ],
+      },
+    };
+    const serialized: SerializedLayout = {
+      grid: {
+        root: {
+          type: "branch",
+          size: 1000,
+          data: [
+            { type: "leaf", size: 500, data: { id: "left", views: ["t1"], activeView: "t1" } },
+            { type: "leaf", size: 500, data: { id: "main", views: ["t2"], activeView: "t2" } },
+          ],
+        },
+        width: 1000,
+        height: 600,
+        orientation: "HORIZONTAL",
+      },
+      panels: {
+        t1: { id: "t1", contentComponent: "__page__", params: { pageId: "conversation" } },
+        t2: { id: "t2", contentComponent: "__page__", params: { pageId: "settings" } },
+      },
+    };
+
+    const doc = toLayoutDoc(serialized, previous);
+    // Duplicate hidden tab t1 was not restored because visible tab t1 already exists;
+    // therefore hidden-panel has 0 hidden tabs and wasn't appended, and no duplicate tabId remains.
+    expect(JSON.stringify(doc).match(/"tabId":"t1"/g)).toHaveLength(1);
+  });
 });

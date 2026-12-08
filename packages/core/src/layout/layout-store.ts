@@ -410,6 +410,11 @@ export function createLayoutStore(options: LayoutStoreOptions): LayoutStore {
     const validation = validateLayoutDoc(next, known, log);
 
     if (!validation.ok) {
+      log?.(validation.code, {
+        file: basename(layoutPath),
+        step: "save",
+        ...(validation.detail === undefined ? {} : { detail: validation.detail }),
+      });
       return validation.detail === undefined
         ? { ok: false, code: validation.code }
         : { ok: false, code: validation.code, detail: validation.detail };
@@ -435,6 +440,11 @@ export function createLayoutStore(options: LayoutStoreOptions): LayoutStore {
     const mergedValidation = validateLayoutDoc(merged, known, log);
 
     if (!mergedValidation.ok) {
+      log?.(mergedValidation.code, {
+        file: basename(layoutPath),
+        step: "save",
+        ...(mergedValidation.detail === undefined ? {} : { detail: mergedValidation.detail }),
+      });
       return mergedValidation.detail === undefined
         ? { ok: false, code: mergedValidation.code }
         : { ok: false, code: mergedValidation.code, detail: mergedValidation.detail };
