@@ -20,6 +20,7 @@
  *   "a win-unpacked tree that starts".
  */
 
+const fs = require("node:fs/promises");
 const path = require("node:path");
 
 /** This package directory (`apps/desktop`). */
@@ -88,19 +89,35 @@ module.exports = {
   ],
   extraResources: [
     {
-      // `from: runtime/engine` loses `node_modules` because electron-builder's
-      // filter drops `node_modules` at the root of every `from` directory. Copy
-      // the parent (`runtime/`) and select `engine/**`, so the engine's
-      // `node_modules` is a child path and survives.
-      from: path.join(PACKAGE_DIR, "runtime"),
-      to: ".",
-      filter: ["engine/**/*"],
-    },
-    {
       from: path.join(PACKAGE_DIR, "runtime", "watchdog.cjs"),
       to: "runtime/watchdog.cjs",
     },
   ],
+  // Copy `runtime/engine` in `afterPack` rather than through `extraResources`:
+  // `electron-builder` runs single-threaded JS glob matching across every file
+  // under `extraResources`, which stalls for ~30 minutes on 58,000+ engine
+  // files, whereas `fs.cp` places the exact same verified tree under
+  // `resources/engine/` before zipping and before `runtime-lock.json` checks.
+  async afterPack(context) {
+    const source = path.join(PACKAGE_DIR, "runtime", "engine");
+    const resourcesDir =
+      context.electronPlatformName === "darwin"
+        ? path.join(
+            context.appOutDir,
+            `${context.packager.appInfo.productFilename}.app`,
+            "Contents",
+            "Resources",
+          )
+        : path.join(context.appOutDir, "resources");
+    const target = path.join(resourcesDir, "engine");
+
+    await fs.rm(target, { recursive: true, force: true });
+    await fs.cp(source, target, {
+      recursive: true,
+      preserveTimestamps: true,
+      verbatimSymlinks: true,
+    });
+  },
   // Artifact names come from here, and `release.mjs` reads the output directory
   // rather than assembling these strings -- but a name that the release
   // checklist and the Release body both quote has to be stable, so it is
