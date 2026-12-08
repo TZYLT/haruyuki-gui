@@ -54,6 +54,11 @@ import type { CapabilityName } from "@haruyuki/protocol";
 import { completionOf } from "./capability-names";
 import type { CompletionMode } from "./capability-names";
 import {
+  isChunkedCapability,
+  isIncompleteListChunk,
+  mergeChunkedListData,
+} from "./chunked-response";
+import {
   diagnosticFor,
   duplicateIdError,
   notConnectedError,
@@ -319,6 +324,7 @@ interface InFlightEntry {
   resolve: (result: CommandResult) => void;
   reject: (error: EngineClientError) => void;
   timer: ChannelTimer;
+  chunks?: Record<string, unknown>[];
 }
 
 /**
@@ -603,12 +609,28 @@ export class EngineChannel implements Channel {
    *          stranger (a late answer, a duplicate, or a push)
    */
   private settle(response: DecodedResponse, raw: unknown): boolean {
+    const pending = this.table.get(response.requestId);
+    if (pending === undefined) {
+      return false;
+    }
+    if (
+      response.ok &&
+      isChunkedCapability(pending.capability) &&
+      isIncompleteListChunk(response.data)
+    ) {
+      (pending.chunks ??= []).push(response.data);
+      return true;
+    }
     const entry = this.takeEntry(response.requestId);
     if (entry === undefined) {
       return false;
     }
     if (response.ok) {
-      entry.resolve({ ok: true, data: response.data, raw });
+      const data =
+        entry.chunks !== undefined && entry.chunks.length > 0
+          ? mergeChunkedListData(entry.chunks, response.data)
+          : response.data;
+      entry.resolve({ ok: true, data, raw });
       return true;
     }
     const kind = diagnosticFor(response.error.code);
