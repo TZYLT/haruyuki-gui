@@ -5,7 +5,7 @@
   "publisher": "haruyuki",
   "private": true,
   "type": "module",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "main": "./dist/extension.cjs",
   "exports": {
     ".": "./src/index.ts"
